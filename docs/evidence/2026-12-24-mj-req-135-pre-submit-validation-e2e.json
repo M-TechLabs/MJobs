@@ -1,22 +1,23 @@
 {
   "schema_version": 1,
   "evidence_id": "MJ-REQ-135-PRE-SUBMIT-VALIDATION-E2E-20261224",
-  "review_round": 4,
-  "recorded_at_utc": "2026-12-24T21:51:02Z",
+  "review_round": 5,
+  "recorded_at_utc": "2026-12-25T01:30:15Z",
   "requirement_id": "MJ-REQ-135",
   "github_issue": 136,
   "issue_title": "[MJ-REQ-135] Application Validation",
   "status": "PARTIAL",
-  "scope": "One headless end-to-end mock ATS test covering all ten MJ-REQ-135 pre-submit checks, plus fail-closed fixes for the pre-submit gaps exposed in review: exact canonical POST path enforcement (rejecting trailing-slash, percent-encoded and unrecognized form-action rewrites), actual review and confirmation-submit payload verification, non-vacuous sensitive-question coverage, confirmation-stage CAPTCHA/AUTH barrier handling including blocked-check timeout recovery, browser-auth-required metadata recording after clean session end, and corrected requirement mapping.",
+  "scope": "One headless end-to-end mock ATS test covering all ten MJ-REQ-135 pre-submit checks, plus fail-closed fixes for the pre-submit gaps exposed in review: exact canonical POST path enforcement, actual review and confirmation-submit payload verification, non-vacuous sensitive-question coverage, confirmation-stage CAPTCHA/AUTH barrier handling, browser-auth-required metadata recording, and the frozen-browser RQ timeout recovery fix. Current origin/main was merged into the branch at 49b451bd843cb7f9d05e239a62b1297047f80496.",
   "repository": "M-TechLabs/MJobs",
   "source": {
     "branch": "MulattoTech/finish-136-pre-submit-validation-e2e",
-    "base_commit": "0be392b3203fe9ac5c14eae4218a0def9ba78dad",
-    "parent_commit": "0be392b3203fe9ac5c14eae4218a0def9ba78dad",
-    "main_merge_base": "1115d2d649c93a83d74003087395b7cb8b2f5d2d",
-    "prior_reviewed_head": "0be392b3203fe9ac5c14eae4218a0def9ba78dad",
-    "tested_commit": "d1ebd20bd5268e424b367744a92c6f8cd7406750",
-    "tested_tree": "e5d598dd921ff31673df5b51f6d2e2e2c4d4643c",
+    "base_commit": "49b451bd843cb7f9d05e239a62b1297047f80496",
+    "parent_commit": "49b451bd843cb7f9d05e239a62b1297047f80496",
+    "upstream_main_merged": "24508a073e1d74b9f11497d1a5b1013a260bf777",
+    "main_merge_base": "24508a073e1d74b9f11497d1a5b1013a260bf777",
+    "prior_reviewed_head": "e78a86a255b091dca2837f81114cb528546b7615",
+    "tested_commit": "0be8f98df373f46dfdff9ee35c2358ec9d054e48",
+    "tested_tree": "3131e2578af732405e6f6c56fe337a23a6092d4c",
     "evidence_only_on_top": true,
     "changed_paths": [
       "services/applications/mock_adapter.py",
@@ -24,58 +25,64 @@
       "tests/integration/test_ambiguous_submission_145.py"
     ],
     "review_fix_changed_paths": [
-      "services/applications/mock_adapter.py",
-      "tests/browser/test_mock_application_validation_135.py"
+      "services/applications/mock_adapter.py"
     ],
     "source_sha256": {
-      "services/applications/mock_adapter.py": "4E402490FD162654BBBF99E38EE41BA1A8CE2BB69CF7474B2B839231D4CA5AE7",
+      "services/applications/mock_adapter.py": "AD959BAD3753478F316E01B3B1F22E5729F6C115485B98F22255B16A0DDA929B",
       "services/applications/preflight.py": "E22936336AD2AC14CA489628D4ACB51BFFE06D3B08B67F13848B93943F504AF9",
       "tests/browser/test_mock_application_validation_135.py": "5B330FEB2F5F45B5753B0C25A843CE227C022B3E6D7E75C106FB2FC493B200CF",
       "tests/integration/test_ambiguous_submission_145.py": "98F70E64F661E3D399B076A7872DA4A1E49445FD9913BF1F4A9A1F3F5DBE6279"
     }
   },
   "test_environment": {
-    "os": "Windows",
-    "python": "3.12.10",
+    "os": "Windows local plus disposable Linux container for RQ workhorse test",
+    "python": "3.12.10 local; 3.12.16 in Linux container",
     "database": "isolated temporary SQLite",
     "ats": "local synthetic loopback mock-ats fixture",
-    "browser": "headless Playwright Chromium owned profile; no visible window"
+    "browser": "headless Playwright Chromium owned profile; no visible window",
+    "linux_container_image": "mjobs-main-integration:bf2ed4f"
   },
   "gaps_exposed_and_fixed": [
     {
+      "check": "frozen-browser RQ timeout recovery",
+      "observation": "On prior head e78a86a25, handle_browser_failure called _page_barrier(page) on a frozen browser inside try/except Exception during the frozen mock browser RQ timeout path; Playwright's navigation timeout was followed by a blocking page probe that delayed/swallowed RQ's one-shot JobTimeoutException, so the work-horse was SIGKILLed by the RQ monitor at 90s and a stopped Chromium was left unreaped.",
+      "fix": "The failure-only barrier probe now runs only for responsive-looking Playwright failures and uses a bounded DOM evaluate (1000ms), skips RQ timeout/death-penalty and non-Playwright errors, and catches only PlaywrightError so RQ BaseTimeoutException propagates; no page inspection occurs on the RQ timeout path. The submit safety guards and confirmation-stage CAPTCHA/AUTH barrier fallback are preserved.",
+      "verified": "test_frozen_mock_browser_timeout_reaps_captured_descendants passed in a disposable Linux container in 41.62s with mechanism rq-timeout-exception, observation_error null, terminal_after_seconds 30.128, browser process EXITED, SQL state DEAD_LETTERED with error JobTimeoutException, and RQ status finished; the container was removed."
+    },
+    {
       "check": "protected POST path canonicalization",
       "observation": "On prior reviewed head 0be392b32, guarded_route compared raw path text only against exact canonical paths, so rewritten form actions such as /ats/review/B/, /ats/%72eview/B, /ats/submit/B/ and /ats/%73ubmit/B bypassed the guard; trailing-slash redirects and encoded paths could deliver tampered fields to the server and produce a receipt.",
-      "fix": "guarded_route now requires the exact canonical raw path for review and submit POSTs and fails closed on every other POST with a local 400 and ApplicationValidationError, without forwarding to the mock ATS.",
-      "verified": "The E2E test adds four form-action rewrite probes: review trailing slash and percent-encoded action both observe REVIEW_REQUIRED, review=0, submit=0, receipt not_found, no SUBMITTING audit; submit trailing slash and percent-encoded action both observe SUBMISSION_UNCONFIRMED, review=1, submit=0, receipt not_found, no APPLICATION_SUBMITTED audit."
+      "fix": "guarded_route requires the exact canonical raw path for review and submit POSTs and fails closed on every other POST with a local 400 and ApplicationValidationError, without forwarding to the mock ATS.",
+      "verified": "Four form-action rewrite probes cover review trailing slash/percent-encoded action and submit trailing slash/percent-encoded action; all are blocked before server delivery."
     },
     {
       "check": "confirmation-stage submit payload",
       "observation": "On prior reviewed head e43701332, page-script tampering with the confirmation answer or application_id on the Submit mock application click reached the mock ATS POST /ats/submit/{requisition} (submit request count 1) instead of being blocked before server delivery.",
       "fix": "mock_adapter verifies the actual bounded form-urlencoded submit payload in the guarded browser route and requires exact application_id, approved fixture answer and confirmed consent before forwarding; mismatches receive a local 400, raise ApplicationValidationError before recording APPLICATION_SUBMITTED, and fail closed as SUBMISSION_UNCONFIRMED with no server submit request.",
-      "verified": "The E2E test covers separate submit-click tampering of answer and application_id: each observes ApplicationValidationError, SUBMISSION_UNCONFIRMED, review=1, submit=0, receipt not_found, attempt SUBMISSION_UNCONFIRMED, and no APPLICATION_SUBMITTED audit."
+      "verified": "Separate submit-click tampering of answer and application_id each observe ApplicationValidationError, SUBMISSION_UNCONFIRMED, review=1, submit=0, receipt not_found, attempt SUBMISSION_UNCONFIRMED, and no APPLICATION_SUBMITTED audit."
     },
     {
       "check": "no CAPTCHA",
-      "observation": "On base cfaa53fdd, a CAPTCHA marker injected into the review/confirmation response (data-sitekey) was ignored and the flow reached CONFIRMED with review=1, submit=1. On the prior reviewed head 32044ae37, a confirmation-stage CAPTCHA marker blocking the confirm checkbox could surface as a REVIEW_REQUIRED Locator.check timeout instead of USER_INTERVENTION_REQUIRED.",
-      "fix": "mock_adapter classifies auth and CAPTCHA/intervention barriers using the shared selector contract on initial, review, and confirmation stages, checks before confirmation actions, and classifies a barrier observed during browser failure instead of only REVIEW_REQUIRED. Blocked check timeouts with a recognized barrier return USER_INTERVENTION_REQUIRED cleanly.",
+      "observation": "On base cfaa53fdd, a CAPTCHA marker injected into the review/confirmation response (data-sitekey) was ignored and the flow reached CONFIRMED with review=1, submit=1. On prior reviewed head 32044ae37, a confirmation-stage CAPTCHA marker blocking the confirm checkbox could surface as a REVIEW_REQUIRED Locator.check timeout instead of USER_INTERVENTION_REQUIRED.",
+      "fix": "mock_adapter classifies auth and CAPTCHA/intervention barriers on initial, review, and confirmation stages, checks before confirmation actions, and uses the bounded failure-only barrier probe to classify barriers observed during browser failures instead of only REVIEW_REQUIRED.",
       "verified": "The E2E test observes USER_INTERVENTION_REQUIRED with trace CAPTCHA_REQUIRED, attempt USER_INTERVENTION_REQUIRED, review=1, submit=0, no receipt, and no SUBMITTING audit for response-stage marker, dynamic confirmation marker, CAPTCHA-only page, and blocked-check timeout cases."
     },
     {
       "check": "correct identity and correct contact information",
-      "observation": "On base cfaa53fdd, page-script changes to the rendered Name and Email values after autofill were not detected and the flow reached CONFIRMED. On the prior reviewed head 32044ae37, an injected page script changing Name and Email on the Review click bypassed the pre-click readback and produced a review POST with changed identity and CONFIRMED with receipt.",
-      "fix": "mock_adapter reads back rendered Name and Email before the review POST and verifies the actual browser multipart review payload (exact name, email, country, remote, reviewed consent, and resume/cover PDF sizes and sha256 hashes) inside the guarded browser route before the request can reach the mock ATS. A mismatch fails closed before any review POST reaches the server.",
-      "verified": "The E2E test observes REVIEW_REQUIRED with ApplicationValidationError, review=0, submit=0, no receipt, and no SUBMITTING audit for both post-autofill mutation and submit-click mutation cases."
+      "observation": "On base cfaa53fdd, page-script changes to rendered Name and Email after autofill were not detected and the flow reached CONFIRMED; on prior reviewed head 32044ae37, click-time mutation bypassed pre-click readback and produced a review POST with changed identity and CONFIRMED with receipt.",
+      "fix": "mock_adapter reads back rendered Name and Email before the review POST and verifies the actual browser multipart review payload (exact name, email, country, remote, reviewed consent, and resume/cover PDF sizes and sha256 hashes) inside the guarded browser route before delivery.",
+      "verified": "Both post-autofill and submit-click identity/contact mutation cases observe REVIEW_REQUIRED with ApplicationValidationError, review=0, submit=0, no receipt, and no SUBMITTING audit."
     },
     {
       "check": "no unexpected sensitive question",
       "observation": "Review found check #8 answer_review assertion vacuous because baseline preflight has no answer_review rows.",
-      "fix": "The E2E test explicitly injects a required sensitive question into mock ATS metadata and asserts fail-closed preflight UNKNOWN.",
+      "fix": "The E2E test injects a required sensitive question into mock ATS metadata and asserts fail-closed preflight UNKNOWN before browser launch.",
       "verified": "The sensitive-question scenario observes UNKNOWN with reason UNEXPECTED_SENSITIVE_REQUIRED_QUESTION, browser_opened=false, attempts=[], review=0, submit=0, no receipt, and no authorization decision."
     },
     {
       "check": "review/confirmation AUTH barriers",
       "observation": "Review found review/confirmation AUTH barriers skipped record_browser_profile_auth_required; the merged known-edge note also claimed the browser-failure path could not write AUTH metadata after the session closed.",
-      "fix": "The shared barrier-stop helper sets DeferredProfileUse.auth_required for AUTH barriers on initial, review, confirmation and browser-failure paths; write_after records use and auth-required metadata after a clean owned session end. Regression coverage includes the blocked-check browser-failure timeout path.",
+      "fix": "The shared barrier-stop helper sets DeferredProfileUse.auth_required for AUTH barriers on initial, review, confirmation and browser-failure paths; write_after records use and auth-required metadata after a clean owned session end.",
       "verified": "Both confirmation AUTH scenarios observe AUTH_REQUIRED, trace AUTH_REQUIRED, attempt AUTH_REQUIRED, no receipt, no SUBMITTING audit, and exactly one record_browser_profile_auth_required call after clean session end."
     }
   ],
@@ -94,29 +101,34 @@
   "requirement_mapping_note": "Issue #136 maps to MJ-REQ-135 (Application Validation); MJ-REQ-136 maps to issue #137. Merge commit e43701332 incorrectly carried the trailer Requirement: MJ-REQ-136; source commit bedab39e923e4108a50f77b1537fadb74710adf4 records the correction, and this refresh keeps Requirement #136 / MJ-REQ-135.",
   "executed_checks": [
     {
+      "command": "docker run --rm --name mjobs-rq-freeze-<random> --cpus 2 --memory 4g -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 -e PLAYWRIGHT_BROWSERS_PATH=/opt/playwright -e MJOBS_REDIS_URL=redis://127.0.0.1:6379/0 -v <worktree>:/workspace:ro -w /workspace --entrypoint bash mjobs-main-integration:bf2ed4f -lc \"redis-server --daemonize yes --save '' --appendonly no --databases 16 --logfile /tmp/redis.log && python -u -m pytest -q tests/integration/test_rq_workhorse_recovery.py::RqWorkhorseRecoveryTests::test_frozen_mock_browser_timeout_reaps_captured_descendants -p no:cacheprovider -s\"",
+      "result": "PASS",
+      "tests": 1,
+      "details": "Disposable Linux container test passed in 41.62s: mechanism rq-timeout-exception, observation_error null, terminal_after_seconds 30.128, operation state DEAD_LETTERED with error JobTimeoutException, RQ status finished, browser process EXITED; container removed automatically and verified absent via docker ps -a filter."
+    },
+    {
       "command": "python -m pytest -q tests/browser/test_mock_application_validation_135.py -p no:cacheprovider",
       "result": "PASS",
       "tests": 1,
       "subtests": 6,
-      "details": "Runs on exact tested source commit d1ebd20bd5268e424b367744a92c6f8cd7406750 / tree e5d598dd921ff31673df5b51f6d2e2e2c4d4643c; includes all ten pre-submit checks and the four form-action rewrite probes."
+      "details": "Runs on exact tested tree 3131e2578af732405e6f6c56fe337a23a6092d4c; includes all ten pre-submit checks, submit payload tamper probes, form-action rewrite probes, and confirmation barrier fallback cases."
     },
     {
-      "command": "python -m pytest -q tests/browser/test_mock_application.py tests/integration/test_application_preflight.py tests/integration/test_application_validation_135.py tests/integration/test_ambiguous_submission_145.py tests/integration/test_application_supporting_documents.py tests/integration/test_mock_adapter_profile_metadata_order.py tests/unit/test_browser_profile_metadata.py tests/browser/test_mock_answer_bindings.py -p no:cacheprovider",
+      "command": "python -m pytest -q tests/browser/test_mock_application.py tests/integration/test_mock_adapter_profile_metadata_order.py tests/integration/test_ambiguous_submission_145.py tests/integration/test_application_preflight.py tests/integration/test_application_validation_135.py -p no:cacheprovider",
       "result": "PASS",
-      "tests": 101,
-      "skips": 2,
+      "tests": 44,
       "subtests": 7,
-      "details": "Runs on the same tested tree e5d598dd921ff31673df5b51f6d2e2e2c4d4643c. The 2 skips are POSIX-only metadata cases (POSIX FIFO fixture and POSIX metadata file mode) and are not claimed as passed."
+      "details": "Runs on exact tested tree 3131e2578af732405e6f6c56fe337a23a6092d4c."
     },
     {
-      "command": "python -m tools.verification.catalogue && python -m tools.verification.progress validate && python -m tools.verification.progress_dashboard --check && python -m tools.ci.check_repository && python -m py_compile services/applications/mock_adapter.py tests/browser/test_mock_application_validation_135.py && git diff --check",
+      "command": "python -m tools.verification.catalogue && python -m tools.verification.progress validate && python -m tools.verification.progress_dashboard --check && python -m tools.ci.check_repository && python -m py_compile services/applications/mock_adapter.py && git diff --check",
       "result": "PASS",
       "details": "Catalogue PASS; progress journal validation PASS; progress dashboard CURRENT; public repository policy PASS (0 errors); py_compile PASS; git diff --check clean."
     },
     {
       "command": "python -m tools.verification.commit_provenance --commit HEAD",
       "result": "PASS",
-      "details": "Provenance complete for 2 source files on source commit d1ebd20bd5268e424b367744a92c6f8cd7406750."
+      "details": "Provenance complete for 1 source file on source commit 0be8f98df373f46dfdff9ee35c2358ec9d054e48."
     }
   ],
   "not_run_or_limited": {
@@ -125,14 +137,13 @@
     "postgresql": "NOT_RUN",
     "live_native_ats_or_external_network": "NOT_RUN",
     "full_repository_suites": "NOT_RUN",
-    "docker_fixture": "NOT_RUN; no Docker or Compose stack was started",
+    "docker_fixture": "Only the bounded disposable Linux test container above ran; it was removed and no Compose fixture was started",
     "gitleaks": "NOT_RUN locally; only the CI secret-scan job or approved Docker temp-clone path is authorized and no local binary was used",
     "external_application_submission": "OFF"
   },
   "limitations": [
-    "MJ-REQ-135 and issue #136 remain PARTIAL; this record verifies only the bounded local headless mock ATS pre-submit validation slice and the gaps fixed above.",
+    "MJ-REQ-135 and issue #136 remain PARTIAL; this record verifies only the bounded local headless mock ATS pre-submit validation slice, the review follow-up fixes, and the frozen-browser RQ timeout regression.",
     "Live provider/native ATS behavior, hosted CI / required, independent non-author review, PostgreSQL concurrency and full repository suites are not claimed.",
-    "The two POSIX-only browser-profile metadata tests in the targeted set were skipped on Windows and are not claimed as passed.",
     "Canonical acceptance matrices and single-writer planning files were not changed; coordinator/integration owner retains acceptance, PR arming/merge, and issue closure."
   ],
   "safety": {
@@ -141,7 +152,7 @@
     "personal_data": "NOT_USED; explicit fictional fixture profile only",
     "gui_or_desktop_window": "NONE; headless Chromium only",
     "old_evidence_folders": "NOT_ACCESSED; C:\\Tools\\Diagnostics and other old evidence folders were not opened or executed",
-    "docker_or_long_lived_processes": "NONE_STARTED",
+    "docker_disposable_cleanup": "VERIFIED: --rm container exited 0 and docker ps -a filter found no mjobs-rq container; no Docker Desktop or long-lived host process started",
     "secret_or_settings_changes": "NONE"
   }
 }
