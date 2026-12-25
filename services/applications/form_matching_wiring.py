@@ -8,8 +8,15 @@ ambiguous, malformed, duplicate, or absent evidence yields
 
 The visual/OCR tier belongs to issue #132 (OCR) and is intentionally not wired
 here. Every resolver call attests ``trusted_visual_ocr_capability=False``, so
-an observation with no earlier evidence fails closed to manual review. No
-answer, control value, or page text is retained in a result or audit payload.
+an observation with no earlier evidence fails closed to manual review. Per the
+2026-12-25 owner decision on #131, ``nearby_text`` contains only text the page
+explicitly associates with the control (``aria-labelledby`` or
+``aria-describedby``; wrapping and ``for`` labels are extracted into
+``labels``). ``section_heading`` and ``fieldset_legend`` are retained only as
+bounded context metadata and are not used as ``SURROUNDING_TEXT`` or
+``CONTROLLED_FUZZY`` matching evidence. Loose or unlinked surrounding text is
+intentionally not extracted and is deferred (issue #2154). No answer, control
+value, or page text is retained in a result or audit payload.
 """
 from __future__ import annotations
 
@@ -206,9 +213,7 @@ def _control_text_values(control):
     values = []
     labels = control.get("labels", [])
     values.extend(labels)
-    for key in (
-            "aria_label", "placeholder", "nearby_text", "section_heading",
-            "fieldset_legend", "name", "id"):
+    for key in ("aria_label", "placeholder", "nearby_text", "name", "id"):
         value = control.get(key)
         if isinstance(value, str):
             values.append(value)
@@ -273,7 +278,7 @@ def _field_evidence(spec, controls):
         if any(
             _normalize(control.get(key)) in {label_norm, field_id_norm}
             and _normalize(control.get(key))
-            for key in ("placeholder", "nearby_text", "section_heading", "fieldset_legend")
+            for key in ("placeholder", "nearby_text")
         )
     ]
     fuzzy_candidates = []
@@ -446,6 +451,41 @@ _MATCH_CONTROL_SCRIPT = r"""(form, request) => {
     }
     return null;
   };
+  const doc = form.ownerDocument || document;
+  const idCounts = new Map();
+  for (const node of doc.querySelectorAll('[id]')) {
+    const id = node.getAttribute('id');
+    if (!id) continue;
+    idCounts.set(id, (idCounts.get(id) || 0) + 1);
+  }
+  const resolveExplicitText = (element, attrName) => {
+    const raw = element.getAttribute(attrName);
+    if (!raw) return { tooLong: false, value: null };
+    const ids = raw.trim().split(/\s+/).filter(Boolean);
+    if (!ids.length) return { tooLong: false, value: null };
+    const seen = new Set();
+    const parts = [];
+    for (const id of ids) {
+      if (seen.has(id)) continue;
+      seen.add(id);
+      if (idCounts.get(id) !== 1) return { tooLong: false, value: null };
+      const target = doc.getElementById(id);
+      if (!target || target === element) return { tooLong: false, value: null };
+      if (target.matches('input,select,textarea')) {
+        return { tooLong: false, value: null };
+      }
+      if (Array.from(target.querySelectorAll('input,select,textarea'))
+          .some(ctrl => ctrl !== element)) {
+        return { tooLong: false, value: null };
+      }
+      const text = textOf(target);
+      if (text !== null) parts.push(text);
+    }
+    if (!parts.length) return { tooLong: false, value: null };
+    const joined = parts.join(' ');
+    if (joined.length > maxText) return { tooLong: true, value: null };
+    return { tooLong: false, value: joined };
+  };
   const all = Array.from(form.querySelectorAll('input,select,textarea'));
   if (all.length > maxControls) return null;
   const controls = [];
@@ -464,6 +504,13 @@ _MATCH_CONTROL_SCRIPT = r"""(form, request) => {
         labels.push(text);
       }
     }
+    const labelledBy = resolveExplicitText(element, 'aria-labelledby');
+    if (labelledBy.tooLong) return null;
+    const describedBy = labelledBy.value === null
+      ? resolveExplicitText(element, 'aria-describedby')
+      : { tooLong: false, value: null };
+    if (describedBy.tooLong) return null;
+    const nearbyText = labelledBy.value !== null ? labelledBy.value : describedBy.value;
     let headingText = null;
     let section = element.parentElement;
     while (section && section !== form.parentElement) {
@@ -515,7 +562,7 @@ _MATCH_CONTROL_SCRIPT = r"""(form, request) => {
       aria_label: values.aria_label,
       role: values.role || implicitRole(element),
       labels,
-      nearby_text: null,
+      nearby_text: nearbyText,
       section_heading: headingText,
       fieldset_legend: legendText,
       adapter_fields: matched,
