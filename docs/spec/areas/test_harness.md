@@ -342,6 +342,34 @@ confirmation
 
 against controlled fixtures.
 
+### 1.0 scope amendment (owner decision, 2026-12-25)
+
+The original requirement text above is preserved unchanged. For 1.0,
+automatic filling is **deferred to after 1.0** for these nine adapters:
+
+```text
+BambooHR (#2136)
+Dayforce (#2137)
+generic HTML (#2138)
+iCIMS (#2139)
+Jobvite (#2140)
+Oracle Taleo (#2141)
+SuccessFactors (#2142)
+Teamtailor (#2143)
+Workday (#2144)
+```
+
+For these nine, a review hand-off to the user is enough for 1.0: the adapter
+must detect the ATS (or, for generic HTML, fall back to the generic review path
+when no ATS is detected) and hand forms to human review without automated
+filling. Automatic filling (field fill, upload, validation and confirmation) is
+**not met** for these nine and must not be recorded as met.
+
+The full seven-stage proof (ATS detection, navigation, field fill, upload,
+question handling, validation, confirmation) against controlled fixtures still
+applies to the other seven adapters: Ashby, Breezy, Greenhouse, Lever,
+Recruitee, SmartRecruiters and Workable.
+
 ---
 
 
