@@ -18,6 +18,7 @@ from packages.persistence.store import now, upsert
 from services.company_discovery.monitoring import (
     FIELDS, company_discovery_profile_on, source_version,
 )
+from services.discovery.pause import COMPANY_PAUSED_CODE, is_company_paused
 from workers.dispatch import enqueue_operation
 
 
@@ -26,6 +27,7 @@ RECEIPT = 'FIXTURE_COMPANY_SOURCE_REFRESHED'
 ACTIVE = {'QUEUED', 'RUNNING'}
 SWITCH_REFUSAL_CODES = frozenset({
     'AUTOMATION_COMPANY_DISCOVERY_DISABLED', 'COMPANY_DISCOVERY_DISABLED',
+    COMPANY_PAUSED_CODE,
 })
 
 
@@ -191,11 +193,18 @@ def schedule_fixture_sources(store, origin, at=None):
                 continue
             # Profile -> source -> monitor -> operation is the import lock order.
             try:
-                _validate(connection, origin, initial, lock=True)
+                source = _validate(connection, origin, initial, lock=True)
                 monitor = _row(connection, m.company_source_monitoring, initial['id'], lock=True)
                 _validate(connection, origin, monitor)
             except ValueError as error:
                 skipped.append(dict(source_id=initial['source_id'], reason=str(error)))
+                continue
+            if is_company_paused(connection, source['company_id']):
+                skipped.append(dict(
+                    source_id=initial['source_id'],
+                    company_id=source['company_id'],
+                    reason=COMPANY_PAUSED_CODE,
+                ))
                 continue
             if monitor['status'] == 'BLOCKED':
                 continue
@@ -203,7 +212,7 @@ def schedule_fixture_sources(store, origin, at=None):
             if previous and previous['state'] in ACTIVE:
                 continue
             if previous and monitor['status'] == 'SCHEDULED':
-                if (previous['state'] == 'BLOCKED'
+                if (previous['state'] in {'BLOCKED', 'FAILED', 'DEAD_LETTERED'}
                         and previous['error'] in SWITCH_REFUSAL_CODES):
                     # A switch refusal happens before the source is touched; it is
                     # not a monitor failure. Release the stale pointer so a later
@@ -265,6 +274,8 @@ def _authorize(connection, origin, operation, *, lock=False):
         raise ValueError('FIXTURE_MONITOR_OPERATION_INVALID')
     monitor = _row(connection, m.company_source_monitoring, operation['entity_id'])
     source = _validate(connection, origin, monitor, lock=lock)
+    if is_company_paused(connection, source['company_id']):
+        raise ValueError(COMPANY_PAUSED_CODE)
     monitor = _row(connection, m.company_source_monitoring, operation['entity_id'], lock=lock)
     binding = monitor['source_snapshot']['fixture']
     if (monitor['status'] != 'SCHEDULED' or monitor['operation_id'] != operation['id'] or monitor['revision'] != params.get('monitoring_revision')
