@@ -43,9 +43,8 @@ def _defer_automatic_gc():
 
 
 # The limit on a real cancellation commit. A slow hosted runner has taken 0.42 s
-# with no reader at all, so it sits above that and below both the reader hold
-# (a commit blocked by one still breaks it) and the product's 1 s watcher wait
-# (past which the timing guard's negative control would trip another assertion).
+# with no reader at all, so it sits above that and below the reader hold
+# (a commit blocked by one still breaks it).
 # The primary proof is the untimed "no premature read" assertion.
 READER_HOLD_SECONDS = 1.0
 COMMIT_LIMIT_SECONDS = .7
@@ -425,6 +424,65 @@ class OperationCancellationCommitTests(unittest.TestCase):
             with self.assertRaisesRegex(AssertionError, "Local polling delayed durable cancellation"):
                 self.exercise_pending_commit("DISCOVER", "mjobs-remoteok-cancellation")
         self.assertEqual(self.store.engine.pool.checkedout(), 0)
+
+    def test_pending_cancellation_pauses_source_poll_without_durable_read(self):
+        identifier = self.seed()
+        local = operations.register_operation_cancellation(identifier)
+        self.addCleanup(operations.unregister_operation_cancellation, identifier, local)
+        attempt = local.stage()
+        self.addCleanup(attempt.resolve, False)
+        with self.store.engine.connect() as blocker:
+            blocker.exec_driver_sql("BEGIN EXCLUSIVE")
+            result = operations.check_source_transport_cancelled(
+                self.store, identifier, 1, local, timeout=0,
+            )
+        self.assertIsNone(result)
+        self.assertTrue(local.pending())
+
+    def test_watcher_waits_for_unresolved_commit_without_durable_read(self):
+        identifier = self.seed()
+        local = operations.register_operation_cancellation(identifier)
+        self.addCleanup(operations.unregister_operation_cancellation, identifier, local)
+        attempt = local.stage()
+        self.addCleanup(attempt.resolve, False)
+        wait_entered = threading.Event()
+        observed_timeouts = []
+        outcomes = []
+        original_wait = local.wait_for_commit
+
+        def observe_wait(*args, **kwargs):
+            observed_timeouts.append(kwargs.get("timeout", 1))
+            wait_entered.set()
+            return original_wait(*args, **kwargs)
+
+        def watcher():
+            try:
+                operations.check_cancelled(self.store, identifier, 1, local)
+                outcomes.append("RUNNING")
+            except operations.OperationCancelled:
+                outcomes.append("CANCELLED")
+            except BaseException as error:
+                outcomes.append(type(error).__name__)
+
+        with patch.object(local, "wait_for_commit", side_effect=observe_wait):
+            watcher_thread = threading.Thread(
+                target=watcher, name="mjobs-remoteok-cancellation", daemon=True,
+            )
+            watcher_thread.start()
+            try:
+                self.assertTrue(wait_entered.wait(5), "Owned watcher never awaited commit")
+                self.assertEqual(observed_timeouts, [None])
+                with self.store.engine.connect() as blocker:
+                    blocker.exec_driver_sql("BEGIN EXCLUSIVE")
+                    self.assertTrue(
+                        watcher_thread.is_alive(),
+                        "Watcher fell through to a durable read while commit was unresolved",
+                    )
+            finally:
+                attempt.resolve(True)
+                watcher_thread.join(5)
+        self.assertFalse(watcher_thread.is_alive())
+        self.assertEqual(outcomes, ["CANCELLED"])
 
     def assert_execution_thread_negative_control(self, *, precommit_delay=0):
         # A non-watcher name takes the real SQL path and must trip the read-lock

@@ -90,13 +90,14 @@ class _LocalCancellation:
         return attempt
 
     def wait_for_commit(self, timeout=1):
-        deadline = time.monotonic() + timeout
+        deadline = None if timeout is None else time.monotonic() + timeout
         while True:
             with self._lock:
                 attempt = self._attempt
             if attempt is None:
                 return False
-            if not attempt.resolved.wait(max(0, deadline - time.monotonic())):
+            remaining = None if deadline is None else max(0, deadline - time.monotonic())
+            if not attempt.resolved.wait(remaining):
                 return False
             if attempt.committed:
                 return True
@@ -105,8 +106,13 @@ class _LocalCancellation:
                     return False
             # A failed attempt may already have a successor. Observe that
             # transaction without restarting this call's finite wait budget.
-            if time.monotonic() >= deadline:
+            if deadline is not None and time.monotonic() >= deadline:
                 return False
+
+    def pending(self):
+        with self._lock:
+            attempt = self._attempt
+        return attempt is not None and not attempt.resolved.is_set()
 
 
 _LOCAL_CANCELLATIONS: dict[str, _LocalCancellation] = {}
@@ -592,9 +598,12 @@ def check_cancelled(store, operation_id, attempt_count=None, local_cancellation=
                 "mjobs-remotive-cancellation", "mjobs-remoteok-cancellation",
                 "mjobs-wwr-cancellation",
             }
-            and local_cancellation.wait_for_commit()):
+            and local_cancellation.wait_for_commit(timeout=None)):
         # The staged token pauses this watcher's SQLite polling, but only a
         # committed transaction authorizes request-owned I/O interruption.
+        # Wait until the attempt resolves: a time-limited wait that fell
+        # through to the durable read while the writer transaction was still
+        # open would contend with its lock and misreport unavailable control.
         # Execution threads always read the durable row below.
         raise OperationCancelled("Operation no longer authorized to continue")
     row = _read_operation_control(store, operation_id)
@@ -611,8 +620,15 @@ def check_source_transport_cancelled(store, operation_id, attempt_count, local_c
     or absent local attempts still require the same bounded durable row read.
     This is not an authorization shortcut for execution or persistence paths.
     """
-    if local_cancellation is not None and local_cancellation.wait_for_commit(timeout=timeout):
-        raise OperationCancelled("Operation no longer authorized to continue")
+    if local_cancellation is not None:
+        if local_cancellation.wait_for_commit(timeout=timeout):
+            raise OperationCancelled("Operation no longer authorized to continue")
+        if local_cancellation.pending():
+            # The cancellation transaction is still resolving. Keep socket
+            # polling paused without issuing a durable read that would contend
+            # with the in-flight SQLite writer; the next poll observes its
+            # outcome once it resolves.
+            return
     check_cancelled(store, operation_id, attempt_count, local_cancellation)
 
 
