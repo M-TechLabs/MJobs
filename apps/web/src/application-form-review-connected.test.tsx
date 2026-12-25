@@ -268,4 +268,86 @@ describe('connected application form review hydration', () => {
         .resolves.toEqual({ status: 'error', fields: [] });
     }
   });
+
+  it('rejects malformed OCR keys, dimensions, lines, line_count, and missing outer precedence', async () => {
+    const validOcr = {
+      status: 'REVIEW_REQUIRED',
+      reason: 'OCR_TEXT_REVIEW_REQUIRED',
+      invoked: true,
+      source_precedence: 'OCR_FALLBACK_ELIGIBLE',
+      engine: 'tesseract',
+      language: 'eng',
+      page_segmentation: 6,
+      input_sha256: 'c'.repeat(64),
+      image_width: 640,
+      image_height: 240,
+      line_count: 1,
+      word_count: 2,
+      confidence_min: 85,
+      confidence_mean: 90,
+      truncated: false,
+      redacted: false,
+      lines: [{ text: 'First name', confidence: 85 }],
+    };
+    const { redacted: _omit, ...missingKeyOcr } = validOcr;
+    const invalidPayloads: Record<string, unknown>[] = [
+      // Absent or null outer source_precedence with non-null ocr
+      { ocr: validOcr },
+      { source_precedence: null, ocr: validOcr },
+      // Missing or extra OCR keys
+      { source_precedence: 'OCR_FALLBACK_ELIGIBLE', ocr: missingKeyOcr },
+      { source_precedence: 'OCR_FALLBACK_ELIGIBLE', ocr: { ...validOcr, extra: 'unexpected' } },
+      // Invalid or incomplete image dimensions
+      { source_precedence: 'OCR_FALLBACK_ELIGIBLE', ocr: { ...validOcr, image_width: 640, image_height: null } },
+      { source_precedence: 'OCR_FALLBACK_ELIGIBLE', ocr: { ...validOcr, image_width: 0, image_height: 100 } },
+      { source_precedence: 'OCR_FALLBACK_ELIGIBLE', ocr: { ...validOcr, image_width: 2401, image_height: 100 } },
+      { source_precedence: 'OCR_FALLBACK_ELIGIBLE', ocr: { ...validOcr, image_width: 2400, image_height: 2000 } },
+      // Inconsistent line_count or malformed lines entries
+      { source_precedence: 'OCR_FALLBACK_ELIGIBLE', ocr: { ...validOcr, line_count: 2 } },
+      { source_precedence: 'OCR_FALLBACK_ELIGIBLE', ocr: { ...validOcr, lines: [{ text: ' padded ', confidence: 85 }] } },
+      { source_precedence: 'OCR_FALLBACK_ELIGIBLE', ocr: { ...validOcr, lines: [{ text: 'bad\nline', confidence: 85 }] } },
+      { source_precedence: 'OCR_FALLBACK_ELIGIBLE', ocr: { ...validOcr, lines: [{ text: 'ok', confidence: 85, extra: true }] } },
+      { source_precedence: 'OCR_FALLBACK_ELIGIBLE', ocr: { ...validOcr, lines: [{ text: 'ok', confidence: 101 }] } },
+    ];
+    for (const extra of invalidPayloads) {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+        ...base, ...completedResponse, ...extra,
+      }));
+      await expect(createApplicationFormReviewClient(base.profile_id, base.application_id, fetcher).load())
+        .resolves.toEqual({ status: 'error', fields: [] });
+    }
+  });
+
+  it('marks truncated OCR summaries as uncertain even when confidence is high', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      ...base,
+      ...completedResponse,
+      source_precedence: 'OCR_FALLBACK_ELIGIBLE',
+      ocr: {
+        status: 'REVIEW_REQUIRED',
+        reason: 'OCR_TEXT_REVIEW_REQUIRED',
+        invoked: true,
+        source_precedence: 'OCR_FALLBACK_ELIGIBLE',
+        engine: 'tesseract',
+        language: 'eng',
+        page_segmentation: 6,
+        input_sha256: 'd'.repeat(64),
+        image_width: 640,
+        image_height: 240,
+        line_count: 1,
+        word_count: 2,
+        confidence_min: 92,
+        confidence_mean: 95,
+        truncated: true,
+        redacted: false,
+        lines: [{ text: 'Should stay hidden', confidence: 92 }],
+      },
+    }));
+
+    const snapshot = await createApplicationFormReviewClient(base.profile_id, base.application_id, fetcher).load();
+    expect(snapshot.status).toBe('completed');
+    expect(snapshot.ocr?.uncertain).toBe(true);
+    expect(snapshot.ocr?.truncated).toBe(true);
+    expect(JSON.stringify(snapshot)).not.toContain('Should stay hidden');
+  });
 });

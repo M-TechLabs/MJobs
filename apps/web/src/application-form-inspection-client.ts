@@ -59,9 +59,38 @@ const OCR_ALLOWED_REASONS = new Set([
   ...OCR_FLEXIBLE_REASONS,
 ]);
 const OCR_SHA256 = /^[a-f0-9]{64}$/;
+const OCR_MAX_IMAGE_DIMENSION = 2400;
+const OCR_MAX_IMAGE_PIXELS = 4_000_000;
 const OCR_MAX_LINES = 80;
+const OCR_MAX_LINE_CHARS = 240;
 const OCR_MAX_WORDS = 1000;
 const OCR_MIN_CONFIDENCE = 70;
+const OCR_LINE_CONTROL = /[\x00-\x1f\x7f]/;
+const OCR_RESULT_KEYS = new Set([
+  'status',
+  'reason',
+  'invoked',
+  'source_precedence',
+  'engine',
+  'language',
+  'page_segmentation',
+  'input_sha256',
+  'image_width',
+  'image_height',
+  'line_count',
+  'word_count',
+  'confidence_min',
+  'confidence_mean',
+  'truncated',
+  'redacted',
+  'lines',
+]);
+const OCR_LINE_KEYS = new Set(['text', 'confidence']);
+
+function hasExactKeys(value: Record<string, unknown>, expected: ReadonlySet<string>): boolean {
+  const keys = Object.keys(value);
+  return keys.length === expected.size && keys.every(key => expected.has(key));
+}
 
 function isBoundedInt(value: unknown, min: number, max: number): value is number {
   return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
@@ -81,7 +110,7 @@ function parseOcrSummary(
   outerPrecedence: FormSourcePrecedence | null | undefined,
 ): ApplicationFormOcrSummary | null | 'invalid' {
   if (value === undefined || value === null) return null;
-  if (!record(value)) return 'invalid';
+  if (!record(value) || !hasExactKeys(value, OCR_RESULT_KEYS)) return 'invalid';
   if (value.status !== 'REVIEW_REQUIRED') return 'invalid';
   const reason = value.reason;
   if (typeof reason !== 'string' || !OCR_ALLOWED_REASONS.has(reason)) return 'invalid';
@@ -91,9 +120,7 @@ function parseOcrSummary(
   if (OCR_INVOKED_ONLY_REASONS.has(reason) && !invoked) return 'invalid';
   const sourcePrecedence = parseSourcePrecedence(value.source_precedence);
   if (sourcePrecedence === undefined || sourcePrecedence === null) return 'invalid';
-  if (outerPrecedence !== undefined && outerPrecedence !== null && sourcePrecedence !== outerPrecedence) {
-    return 'invalid';
-  }
+  if (outerPrecedence !== sourcePrecedence) return 'invalid';
   if (reason === 'OCR_PRECEDENCE_NOT_ELIGIBLE' && sourcePrecedence === 'OCR_FALLBACK_ELIGIBLE') return 'invalid';
   if (reason !== 'OCR_PRECEDENCE_NOT_ELIGIBLE' && sourcePrecedence !== 'OCR_FALLBACK_ELIGIBLE') return 'invalid';
   if (invoked) {
@@ -107,9 +134,31 @@ function parseOcrSummary(
   if (inputSha256 !== null && (typeof inputSha256 !== 'string' || !OCR_SHA256.test(inputSha256))) {
     return 'invalid';
   }
+  const imageWidth = value.image_width;
+  const imageHeight = value.image_height;
+  if ((imageWidth === null) !== (imageHeight === null)) return 'invalid';
+  if (imageWidth !== null) {
+    if (!isBoundedInt(imageWidth, 1, OCR_MAX_IMAGE_DIMENSION)
+        || !isBoundedInt(imageHeight, 1, OCR_MAX_IMAGE_DIMENSION)
+        || imageWidth * imageHeight > OCR_MAX_IMAGE_PIXELS) {
+      return 'invalid';
+    }
+  }
+  const lines = value.lines;
+  if (!Array.isArray(lines) || lines.length > OCR_MAX_LINES) return 'invalid';
+  for (const line of lines) {
+    if (!record(line) || !hasExactKeys(line, OCR_LINE_KEYS)) return 'invalid';
+    const text = line.text;
+    if (typeof text !== 'string' || text.length === 0 || text.trim() !== text
+        || text.length > OCR_MAX_LINE_CHARS || OCR_LINE_CONTROL.test(text)) {
+      return 'invalid';
+    }
+    if (!isBoundedInt(line.confidence, 0, 100)) return 'invalid';
+  }
   const lineCount = value.line_count;
   const wordCount = value.word_count;
-  if (!isBoundedInt(lineCount, 0, OCR_MAX_LINES) || !isBoundedInt(wordCount, 0, OCR_MAX_WORDS)) {
+  if (!isBoundedInt(lineCount, 0, OCR_MAX_LINES) || lineCount !== lines.length
+      || !isBoundedInt(wordCount, 0, OCR_MAX_WORDS)) {
     return 'invalid';
   }
   if (lineCount > 0 && !OCR_TEXT_REASONS.has(reason)) return 'invalid';
@@ -135,6 +184,7 @@ function parseOcrSummary(
     confidenceMin: lineCount > 0 ? (confidenceMin as number) : null,
     confidenceMean: lineCount > 0 ? (confidenceMean as number) : null,
     uncertain: reason === 'OCR_TEXT_UNCERTAIN'
+      || value.truncated
       || (typeof confidenceMin === 'number' && confidenceMin < OCR_MIN_CONFIDENCE),
     truncated: value.truncated,
     redacted: value.redacted,
