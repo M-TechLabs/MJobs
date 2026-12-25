@@ -4,6 +4,8 @@ from __future__ import annotations
 from contextlib import nullcontext
 from copy import deepcopy
 from datetime import datetime, timezone
+import base64
+import binascii
 import hashlib
 import json
 import re
@@ -38,9 +40,56 @@ _POSTING_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _SHA256 = re.compile(r"^[a-f0-9]{64}$")
 _MAX_JOBS = 100
 _MAX_SOURCES = 100
+_MAX_SOURCE_CURSOR_OFFSET = 1_000_000
+_MAX_SOURCE_CURSOR_LENGTH = 512
 _MAX_APPLICATIONS = 100
 _MAX_NOTES = 100
 _MAX_EVIDENCE = 200
+
+
+class CompanyWorkspaceSourceCursorOutOfRange(Exception):
+    """Raised when a source cursor points past currently available sources."""
+
+
+def _source_cursor_scope(profile_id: str, company_id: str) -> str:
+    payload = json.dumps(
+        {"company_id": company_id, "profile_id": profile_id, "sort": "company_name,id"},
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def _encode_source_cursor(scope: str, offset: int) -> str:
+    raw = json.dumps(
+        {"v": 1, "scope": scope, "offset": offset},
+        sort_keys=True, separators=(",", ":"), ensure_ascii=True,
+    ).encode("utf-8")
+    return base64.urlsafe_b64encode(raw).decode("ascii")
+
+
+def _decode_source_cursor(cursor, expected_scope: str) -> int:
+    if (not isinstance(cursor, str) or not cursor
+            or len(cursor) > _MAX_SOURCE_CURSOR_LENGTH):
+        raise ValueError("COMPANY_WORKSPACE_SOURCE_CURSOR_INVALID")
+    try:
+        raw_bytes = cursor.encode("ascii")
+        decoded = base64.b64decode(raw_bytes, altchars=b"-_", validate=True)
+        if base64.urlsafe_b64encode(decoded).decode("ascii") != cursor:
+            raise ValueError()
+        payload = json.loads(decoded.decode("utf-8"))
+        if (
+            not isinstance(payload, dict)
+            or set(payload) != {"v", "scope", "offset"}
+            or type(payload["v"]) is not int
+            or payload["v"] != 1
+            or payload["scope"] != expected_scope
+            or type(payload["offset"]) is not int
+            or not 1 <= payload["offset"] <= _MAX_SOURCE_CURSOR_OFFSET
+        ):
+            raise ValueError()
+        return payload["offset"]
+    except (ValueError, TypeError, UnicodeDecodeError, binascii.Error):
+        raise ValueError("COMPANY_WORKSPACE_SOURCE_CURSOR_INVALID") from None
 
 
 def _code(value):
@@ -531,17 +580,31 @@ def _notes(connection, store, profile_id, company_id):
     return tracking["notes"][:_MAX_NOTES]
 
 
-def build_company_workspace(store, profile_id: str, company_id: str) -> dict:
+def build_company_workspace(
+    store, profile_id: str, company_id: str, *,
+    source_limit: int = _MAX_SOURCES, source_cursor: str | None = None,
+) -> dict:
     """Project current persisted evidence in one snapshot without fetching or writing.
 
-    Collections retain the archived overview limits. This is not saved snapshot
-    history and does not create, refresh or restore company evidence. Its digest
-    identifies the evaluated projection, including time-dependent source quality;
-    it is not a database version or a mutation replay token.
+    Collections retain the archived overview limits. The company source listing
+    is cursor-paginated up to 100 rows per page in deterministic (company name,
+    source id) order; other collections retain their fixed bounds. This is not
+    saved snapshot history and does not create, refresh or restore company
+    evidence. Its digest identifies the evaluated projection, including the
+    displayed source page and time-dependent source quality; it is not a
+    database version or a mutation replay token.
     """
     if (not isinstance(company_id, str) or not company_id or company_id != company_id.strip()
             or len(company_id) > 128):
         raise ValueError("COMPANY_WORKSPACE_COMPANY_ID_INVALID")
+    if (isinstance(source_limit, bool) or not isinstance(source_limit, int)
+            or not 1 <= source_limit <= _MAX_SOURCES):
+        raise ValueError("COMPANY_WORKSPACE_SOURCE_LIMIT_INVALID")
+    source_scope = _source_cursor_scope(profile_id, company_id)
+    source_offset = (
+        0 if source_cursor is None
+        else _decode_source_cursor(source_cursor, source_scope)
+    )
     evaluated_at = datetime.now(timezone.utc)
     with store.read_snapshot() as connection:
         profile = store.profile(profile_id, connection=connection)
@@ -557,10 +620,18 @@ def build_company_workspace(store, profile_id: str, company_id: str) -> dict:
         candidate_domains = _candidate_domains(connection, company_id)
         source_page = list_company_source_view_page(
             store, profile_id, company_id=company_id, connection=connection, at=evaluated_at,
-            limit=_MAX_SOURCES,
+            limit=source_limit, offset=source_offset,
         )
         source_total_count = source_page["total_count"]
+        if source_cursor is not None and (
+                source_total_count == 0 or source_offset >= source_total_count):
+            raise CompanyWorkspaceSourceCursorOutOfRange()
         source_views = source_page["company_sources"]
+        has_more_sources = source_offset + len(source_views) < source_total_count
+        next_source_cursor = (
+            _encode_source_cursor(source_scope, source_offset + len(source_views))
+            if has_more_sources and source_views else None
+        )
         source_views = [{**row, "quality": _quality_view(row["quality"])} for row in source_views]
         company_source_ids = set(connection.execute(select(m.company_sources.c.id).where(
             m.company_sources.c.company_id == company_id)).scalars())
@@ -585,8 +656,11 @@ def build_company_workspace(store, profile_id: str, company_id: str) -> dict:
             "company": company, "domains": domains,
             "candidate_domains": candidate_domains, "sources": sources,
             "source_listing": {
-                "limit": _MAX_SOURCES,
+                "limit": source_limit,
+                "offset": source_offset,
                 "total_count": source_total_count,
+                "has_more": has_more_sources,
+                "next_cursor": next_source_cursor,
                 "truncated": source_total_count > len(source_views),
             },
             "source_health": source_health, "jobs": jobs, "applications": applications,
