@@ -24,6 +24,7 @@ from services.company_discovery.public_client import PublicCompanyClient, Public
 from services.company_discovery.public_resolution import resolve_public_company
 from services.company_discovery.requests import _website
 from services.company_discovery.sources import _url
+from services.discovery.pause import COMPANY_PAUSED_CODE, is_company_paused
 from services.discovery.source_timing import monotonic_elapsed_ms as _monotonic_elapsed_ms
 from services.discovery.sources.errors import SourceError
 from workers.dispatch import enqueue_operation
@@ -610,6 +611,8 @@ def queue_rediscovery(store, source_id, profile_id, expected_source_version,
         if not associated:
             raise ValueError('MONITOR_REDISCOVERY_SOURCE_OUT_OF_SCOPE')
         _validate(c, source, monitor)
+        if is_company_paused(c, source['company_id']):
+            raise ValueError(COMPANY_PAUSED_CODE)
         if _active(c, monitor['operation_id']) or _active(c, monitor['rediscovery_operation_id']):
             raise ValueError('MONITOR_ACTIVE_OPERATION')
         pending = c.execute(select(m.audit.c.id).where(
@@ -873,6 +876,8 @@ def queue_verify(store, source_id, profile_id, expected_source_version, monitori
         if not associated:
             raise ValueError('MONITOR_VERIFY_SOURCE_OUT_OF_SCOPE')
         _validate(c, source, monitor)
+        if is_company_paused(c, source['company_id']):
+            raise ValueError(COMPANY_PAUSED_CODE)
         if monitor['status'] in {'BLOCKED', 'REDISCOVERY_REQUIRED'}:
             raise ValueError('MONITOR_REVIEW_REQUIRED')
         if _active(c, monitor['operation_id']) or _active(c, monitor['rediscovery_operation_id']):
@@ -945,6 +950,8 @@ def queue_refresh(store, source_id, profile_id):
         _begin(c)
         source, monitor = _source(c, source_id, lock=True), _monitor(c, source_id, lock=True)
         _validate(c, source, monitor)
+        if is_company_paused(c, source['company_id']):
+            raise ValueError(COMPANY_PAUSED_CODE)
         if _active(c, monitor['operation_id']) or _active(c, monitor['rediscovery_operation_id']):
             raise ValueError('MONITOR_ACTIVE_OPERATION')
         if monitor['status'] in {'BLOCKED', 'REDISCOVERY_REQUIRED'}:
@@ -970,6 +977,13 @@ def schedule_company_sources(store, at=None):
             _begin(c)
             source = _source(c, source_id, lock=True)
             if not supported_source(source):
+                continue
+            if is_company_paused(c, source['company_id']):
+                skipped.append(dict(
+                    source_id=source_id,
+                    company_id=source['company_id'],
+                    reason=COMPANY_PAUSED_CODE,
+                ))
                 continue
             monitor = _monitor(c, source_id, lock=True)
             try:
@@ -1021,6 +1035,8 @@ def _authorize(connection, operation, rediscovery=False, lock_operation=False):
     source_id = params.get('monitoring_source_id') if rediscovery else operation['entity_id']
     source, monitor = _source(connection, source_id), _monitor(connection, source_id)
     _validate(connection, source, monitor)
+    if is_company_paused(connection, source['company_id']):
+        raise ValueError(COMPANY_PAUSED_CODE)
     pointer = 'rediscovery_operation_id' if rediscovery else 'operation_id'
     if monitor[pointer] != operation['id'] or monitor['revision'] != params.get('monitoring_revision'):
         raise ValueError('MONITOR_OPERATION_SUPERSEDED')
@@ -1949,7 +1965,7 @@ def refresh_company_source(store, operation, check=None):
                 if (current and current['operation_id'] == operation['id'] and current['revision'] == params.get('monitoring_revision')
                         and live['attempt_count'] == operation['attempt_count'] and live['state'] == 'RUNNING'):
                     cancelled = isinstance(failure, OperationCancelled) or live['cancel_requested']
-                    deferred = code == 'MONITOR_RATE_DEFERRED'
+                    deferred = code in {'MONITOR_RATE_DEFERRED', COMPANY_PAUSED_CODE}
                     failures = current['failure_count'] + (0 if cancelled or deferred else 1)
                     if cancelled or deferred:
                         state = 'IDLE'
