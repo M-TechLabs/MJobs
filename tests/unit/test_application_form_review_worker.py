@@ -1109,6 +1109,201 @@ class ApplicationFormReviewWorkerTests(unittest.TestCase):
                 self.assertTrue(form_ocr._SLOT.acquire(blocking=False))
                 form_ocr._SLOT.release()
 
+    def test_rendered_observer_uses_real_dom_ax_availability_and_bounded_screenshot(self):
+        from fixtures.form_scans import custom_rendered_form
+        from services.applications import form_ocr
+        from services.applications.form_rendered_observer import (
+            AVAILABLE_ABSENT,
+            AVAILABLE_USABLE,
+            STATUS_OBSERVED,
+            STATUS_UNCERTAIN,
+            RenderedFormObservation,
+        )
+        from services.applications.form_source_precedence import (
+            MANUAL_REVIEW_REQUIRED,
+            OCR_FALLBACK_ELIGIBLE,
+            SOURCE_DATA_AVAILABLE,
+        )
+
+        empty_analysis = {"status": "ANALYZED", "reason": None, "fields": []}
+        image = custom_rendered_form(width=320, height=180)
+        header = "\t".join(form_ocr._TSV_HEADER)
+        tsv = header + "\n5\t1\t1\t1\t1\t1\t0\t0\t1\t1\t96\tEmail\n"
+
+        # 1. DOM usable -> SOURCE_DATA_AVAILABLE, zero OCR, still REVIEW_REQUIRED.
+        op_dom = self.make_operation(request_id="obs-dom", input_fingerprint="a1" * 32)
+        dom_obs = RenderedFormObservation(
+            dom_available=AVAILABLE_USABLE,
+            accessibility_available=AVAILABLE_ABSENT,
+            screenshot_png=None,
+            status=STATUS_OBSERVED,
+            reason="OBSERVED_SOURCE_DATA_AVAILABLE",
+        )
+        patch_dom, _ = self.with_analysis_service(empty_analysis)
+        observer_dom = Mock(return_value=dom_obs)
+        forbidden = AssertionError("OCR must not run when rendered DOM/AX is usable")
+        with (
+            patch_dom,
+            patch("services.applications.form_ocr._run_tool", side_effect=forbidden),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+        ):
+            res_dom = handle_form_review(
+                self.store, op_dom, fetch_html=Mock(return_value="<form></form>"),
+                check=lambda: None, observe_rendered_form=observer_dom,
+            )
+        observer_dom.assert_called_once()
+        self.assertTrue(observer_dom.call_args.kwargs["capture_screenshot"])
+        self.assertEqual(res_dom["status"], "REVIEW_REQUIRED")
+        self.assertEqual(res_dom["source_precedence"], SOURCE_DATA_AVAILABLE)
+        self.assertIsNone(res_dom["ocr"])
+
+        # 2. AX usable -> SOURCE_DATA_AVAILABLE, zero OCR, still REVIEW_REQUIRED.
+        op_ax = self.make_operation(request_id="obs-ax", input_fingerprint="a2" * 32)
+        ax_obs = RenderedFormObservation(
+            dom_available=AVAILABLE_ABSENT,
+            accessibility_available=AVAILABLE_USABLE,
+            screenshot_png=None,
+            status=STATUS_OBSERVED,
+            reason="OBSERVED_SOURCE_DATA_AVAILABLE",
+        )
+        patch_ax, _ = self.with_analysis_service(empty_analysis)
+        with (
+            patch_ax,
+            patch("services.applications.form_ocr._run_tool", side_effect=forbidden),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+        ):
+            res_ax = handle_form_review(
+                self.store, op_ax, fetch_html=Mock(return_value="<form></form>"),
+                check=lambda: None, observe_rendered_form=Mock(return_value=ax_obs),
+            )
+        self.assertEqual(res_ax["status"], "REVIEW_REQUIRED")
+        self.assertEqual(res_ax["source_precedence"], SOURCE_DATA_AVAILABLE)
+        self.assertIsNone(res_ax["ocr"])
+
+        # 3. Both ABSENT + bounded screenshot + capability True -> OCR fallback review-only.
+        op_ocr = self.make_operation(request_id="obs-ocr", input_fingerprint="a3" * 32)
+        absent_obs = RenderedFormObservation(
+            dom_available=AVAILABLE_ABSENT,
+            accessibility_available=AVAILABLE_ABSENT,
+            screenshot_png=image,
+            status=STATUS_OBSERVED,
+            reason="OBSERVED_STRUCTURED_SOURCES_ABSENT",
+        )
+        calls = []
+
+        def tool(executable, args, timeout, check=None):
+            calls.append(args)
+            Path(args[1] + ".tsv").write_text(tsv, encoding="utf-8")
+
+        patch_ocr, _ = self.with_analysis_service(empty_analysis)
+        with (
+            patch_ocr,
+            patch("services.applications.form_ocr.RESOURCE_LIMITS_AVAILABLE", True),
+            patch("services.applications.form_ocr.shutil.which", side_effect=lambda name: "/fake/" + name),
+            patch("services.applications.form_ocr._run_tool", side_effect=tool),
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+        ):
+            res_ocr = handle_form_review(
+                self.store, op_ocr, fetch_html=Mock(return_value="<form></form>"),
+                check=lambda: None, observe_rendered_form=Mock(return_value=absent_obs),
+            )
+            replay_ocr = handle_form_review(
+                self.store, op_ocr,
+                fetch_html=Mock(side_effect=AssertionError("replay refetched")),
+                check=lambda: None,
+                observe_rendered_form=Mock(side_effect=AssertionError("replay re-observed")),
+            )
+        self.assertEqual(len(calls), 1)
+        self.assertEqual(res_ocr["status"], "REVIEW_REQUIRED")
+        self.assertEqual(res_ocr["analysis"]["reason"], "OCR_FALLBACK_REVIEW_REQUIRED")
+        self.assertEqual(res_ocr["source_precedence"], OCR_FALLBACK_ELIGIBLE)
+        self.assertTrue(res_ocr["ocr"]["invoked"])
+        self.assertEqual(replay_ocr, res_ocr)
+
+        # 4. Uncertain / invalid / crashing observer -> MANUAL_REVIEW_REQUIRED, zero OCR.
+        for idx, observer_fn in enumerate((
+            Mock(return_value=RenderedFormObservation(
+                dom_available=None, accessibility_available=None, screenshot_png=None,
+                status=STATUS_UNCERTAIN, reason="OBSERVER_SCRIPT_PRESENT",
+            )),
+            Mock(return_value=RenderedFormObservation(
+                dom_available=AVAILABLE_USABLE, accessibility_available=AVAILABLE_ABSENT,
+                screenshot_png=image, status=STATUS_OBSERVED, reason="BAD_CONTRADICTION",
+            )),
+            Mock(side_effect=RuntimeError("synthetic browser failure")),
+        )):
+            with self.subTest(case=idx):
+                op_hold = self.make_operation(
+                    request_id=f"obs-hold-{idx}",
+                    input_fingerprint=f"b{idx}" * 32,
+                )
+                patch_hold, _ = self.with_analysis_service(empty_analysis)
+                with (
+                    patch_hold,
+                    patch("services.applications.form_ocr._run_tool", side_effect=forbidden),
+                    patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+                ):
+                    res_hold = handle_form_review(
+                        self.store, op_hold, fetch_html=Mock(return_value="<form></form>"),
+                        check=lambda: None, observe_rendered_form=observer_fn,
+                    )
+                self.assertEqual(res_hold["status"], "REVIEW_REQUIRED")
+                self.assertEqual(res_hold["source_precedence"], MANUAL_REVIEW_REQUIRED)
+                self.assertIsNone(res_hold["ocr"])
+
+        # 5. Structured metadata or challenge-blocked analysis never invokes observer.
+        op_meta = self.make_operation(request_id="obs-skip-meta", input_fingerprint="c1" * 32)
+        never_called = Mock(side_effect=AssertionError("observer must not run"))
+        handle_form_review(
+            self.store, op_meta,
+            fetch_html=Mock(return_value="<form><input id='email' name='email' type='email'></form>"),
+            check=lambda: None, observe_rendered_form=never_called,
+        )
+        never_called.assert_not_called()
+
+        op_chal = self.make_operation(request_id="obs-skip-chal", input_fingerprint="c2" * 32)
+        handle_form_review(
+            self.store, op_chal,
+            fetch_html=Mock(return_value="<form><div class='cf-turnstile'></div></form>"),
+            check=lambda: None, observe_rendered_form=never_called,
+        )
+        never_called.assert_not_called()
+
+        # 6. Disabled OCR capability disables screenshot capture.
+        op_nocap = self.make_operation(request_id="obs-nocap", input_fingerprint="c3" * 32)
+        observer_nocap = Mock(return_value=RenderedFormObservation(
+            dom_available=AVAILABLE_ABSENT, accessibility_available=AVAILABLE_ABSENT,
+            screenshot_png=None, status=STATUS_OBSERVED,
+            reason="OBSERVED_STRUCTURED_SOURCES_ABSENT",
+        ))
+        patch_nocap, _ = self.with_analysis_service(empty_analysis)
+        with (
+            patch_nocap,
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", False),
+        ):
+            res_nocap = handle_form_review(
+                self.store, op_nocap, fetch_html=Mock(return_value="<form></form>"),
+                check=lambda: None, observe_rendered_form=observer_nocap,
+            )
+        self.assertFalse(observer_nocap.call_args.kwargs["capture_screenshot"])
+        self.assertEqual(res_nocap["source_precedence"], MANUAL_REVIEW_REQUIRED)
+        self.assertIsNone(res_nocap["ocr"])
+
+        # 7. Cancellation propagates from observer with zero audit.
+        op_cancel = self.make_operation(request_id="obs-cancel", input_fingerprint="c4" * 32)
+        patch_cancel, _ = self.with_analysis_service(empty_analysis)
+        with (
+            patch_cancel,
+            self.assertRaises(OperationCancelled),
+        ):
+            handle_form_review(
+                self.store, op_cancel, fetch_html=Mock(return_value="<form></form>"),
+                check=lambda: None,
+                observe_rendered_form=Mock(side_effect=OperationCancelled("cancelled")),
+            )
+        self.assertEqual(self.audit_events(op_cancel["id"]), [])
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
     @unittest.skipUnless(
         form_ocr.local_form_ocr_capability(),
         "Local Tesseract is only available in the supported Linux image",

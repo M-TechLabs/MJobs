@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-24T12:46:39Z",
+  "generated_at": "2026-12-25T16:43:23Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -171,8 +171,10 @@
         "docs/evidence/2026-12-12-source-continuity-browser-and-usage.json",
         "docs/evidence/2026-12-13-mj-ref-015-shared-admission.json",
         "docs/evidence/2026-12-13-mj-ref-015-budget-settings-visibility.json",
-        "docs/evidence/2026-12-22-mj-ref-015-main-reverification.json"
-      ]
+        "docs/evidence/2026-12-22-mj-ref-015-main-reverification.json",
+        "docs/evidence/2026-12-25-acceptance-records-126-143-385-150-154-402.md"
+      ],
+      "note": "PARTIAL on current main 80faed5f3fbb46e0db2c6f127ae1cd095a984fe5. Focused telemetry, provider-admission, fallback, budget, privacy and aggregation tests passed (151 tests, 159 subtests); the three relevant web files passed 27/27 and the production build passed. Criteria 2, 3 and 5 are demonstrated; criteria 1 and 4 remain partial: production consumers do not use configured fallback chains and failed/non-completed evaluation attempts are not durably recorded; budget/rate configuration remains environment-only, shared admission is opt-in, deployment does not wire the settings by default, and the mounted usage view does not expose live worker spend/warning totals. Owner decision limits 1.0 cost reporting to USD and does not require paid live billing verification. Deployed PostgreSQL/Redis proof and live provider billing are NOT_RUN."
     },
     "MJ-REF-016": {
       "result": "PASS",
@@ -272,8 +274,11 @@
       ]
     },
     "MJ-REF-032": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-25-acceptance-records-126-143-385-150-154-402.md"
+      ],
+      "note": "PASS on current main 80faed5f3fbb46e0db2c6f127ae1cd095a984fe5; issue #402 closed at 2026-12-25T16:06:31Z after owner acceptance of the five local-only criteria. The #2208 PR-head proof and a current-main rerun against a mounted local app and temporary SQLite demonstrated an explicitly loopback-bound optional bridge, named read/navigate/fill tools with validation and MJobs policy checks, rejection of the unsupported fill, profile preservation/redaction, and zero application rows. The current-main real-app test passed 7 tests. Real sites, remote browser sessions and real submissions are NOT_RUN; no external action is claimed."
     },
     "MJ-REF-033": {
       "result": "PARTIAL",
@@ -382,9 +387,10 @@
     "MJ-REF-047": {
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-12-24-mj-ref-047-per-job-tasks-reminders.json"
+        "docs/evidence/2026-12-24-mj-ref-047-per-job-tasks-reminders.json",
+        "docs/evidence/2026-12-25-acceptance-records-126-143-385-150-154-402.md"
       ],
-      "note": "All three acceptance criteria are locally verified on merged origin/main b46cc934d137abbe1f9a6c3603146296a8ab1add (PRs #1776/#1930/#2048) with targeted Python, Vitest, web build and headless Chromium checks; overall remains PARTIAL because prerequisite MJ-REQ-153 is PARTIAL with issue #154 open (workspace/queue/company/application pause-resume controls unverified) and queue foundations MJ-PR-034/042/055/073 are not complete. Hosted CI, independent review and PostgreSQL/live acceptance are not claimed."
+      "note": "PARTIAL on current main 80faed5f3fbb46e0db2c6f127ae1cd095a984fe5. All three task/reminder criteria were rechecked with focused unit/integration/routes/headless browser tests (33 passed); the mounted job-task component tests passed 10 and now include application links, and the current main mounts ApplicationJobTasks and reminder-to-application navigation. The browser workflow remains job-linked only, so a complete application-linked browser task/reminder journey is NOT_RUN. MJ-REQ-153/#154 is reverified PASS in this batch; remaining required queue foundations are MJ-PR-034 INTEGRATED_PARTIAL, MJ-PR-042 QUEUED, MJ-PR-055 IN_PROGRESS and MJ-PR-073 INTEGRATED_PARTIAL (MJ-PR-148 is MERGED). Keep PARTIAL until these prerequisites and the application-linked browser journey are proven."
     },
     "MJ-REF-048": {
       "result": "PARTIAL",

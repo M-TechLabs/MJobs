@@ -286,7 +286,7 @@
       "priority": "P3",
       "area": "untriaged",
       "category": "subfeature",
-      "status": "NOT_RUN",
+      "status": "PASS",
       "triage_required": true
     },
     {
@@ -1999,7 +1999,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-126",
@@ -2191,7 +2191,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "bookkeeping",
-      "status": "NOT_RUN"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-150",
@@ -2223,7 +2223,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REQ-154",
@@ -3443,9 +3443,9 @@
     }
   ],
   "summary": {
-    "PASS": 326,
-    "NOT_RUN": 36,
-    "PARTIAL": 63
+    "PASS": 330,
+    "NOT_RUN": 33,
+    "PARTIAL": 62
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }
