@@ -17,7 +17,7 @@ from packages.domain.safety import Policy
 from packages.persistence import models as m
 from packages.persistence.resume_outcomes import bindings as resume_outcome_bindings
 from packages.persistence.store import Store, identity, now
-from services.applications import adapter_confidence
+from services.applications import adapter_confidence, auto_submit_facts
 from services.applications.preflight import build_preflight_result
 from services.data_export import export_profile_backup
 from services.discovery import pipeline
@@ -388,6 +388,123 @@ class AutoSubmitRuleApiTests(unittest.TestCase):
                          if item["id"] == "duplicate_application")
         self.assertIs(criterion["value"], True)
         self.assertIs(criterion["passed"], False)
+
+    def _insert_sibling_application(
+            self, *, state="PREPARED", target="MOCK", submitted_at=None,
+            same_route_key=True, requisition_override=None, url_override=None):
+        application = self._application()
+        route = self._row(m.routes, m.routes.c.id, application["route_id"])
+        job = self._row(m.jobs, m.jobs.c.id, application["job_id"])
+        sibling_job_id = uuid4().hex
+        sibling_route_id = uuid4().hex
+        sibling_app_id = uuid4().hex
+        requisition = (
+            requisition_override if requisition_override is not None
+            else route["requisition"] if same_route_key else f"other-{uuid4().hex[:8]}"
+        )
+        url = (
+            url_override if url_override is not None
+            else route["url"] if same_route_key
+            else f"https://jobs.example/distinct-{uuid4().hex[:8]}"
+        )
+        with self.store.engine.begin() as c:
+            c.execute(m.jobs.insert().values(
+                **{**job, "id": sibling_job_id,
+                   "requisition": requisition}))
+            c.execute(m.routes.insert().values(
+                **{**route, "id": sibling_route_id, "job_id": sibling_job_id,
+                   "provider": "lever" if same_route_key else route["provider"],
+                   "tenant": "other-tenant" if same_route_key else route["tenant"],
+                   "requisition": requisition,
+                   "url": url}))
+            c.execute(m.applications.insert().values(
+                **{**application, "id": sibling_app_id,
+                   "job_id": sibling_job_id, "route_id": sibling_route_id,
+                   "state": state, "target": target,
+                   "submitted_at": submitted_at}))
+        return sibling_app_id
+
+    def test_route_alias_with_prior_submission_is_a_duplicate(self):
+        self._insert_sibling_application(state="CONFIRMED", submitted_at=now())
+        _, criteria = self._get()
+        criterion = criteria["duplicate_application"]
+        self.assertIs(criterion["value"], True)
+        self.assertIs(criterion["passed"], False)
+        self.assertEqual(criterion["reason"], "RULE_FAILED")
+        self.assertEqual(criterion["basis"], "ROUTE_ALIAS_SUBMISSION_HISTORY")
+
+    def test_route_alias_with_tracking_or_resume_outcome_is_a_duplicate(self):
+        sibling_id = self._insert_sibling_application(state="PREPARED")
+        with self.store.engine.begin() as c:
+            c.execute(m.audit.insert().values(
+                id=uuid4().hex,
+                entity_id=identity("application-tracking", "fixture", sibling_id),
+                action="APPLICATION_PIPELINE_STATUS",
+                payload={"status": "APPLIED", "sequence": 1},
+                timestamp=now()))
+        _, criteria = self._get()
+        self.assertIs(criteria["duplicate_application"]["value"], True)
+        self.assertEqual(criteria["duplicate_application"]["basis"],
+                         "ROUTE_ALIAS_SUBMISSION_HISTORY")
+
+        with self.store.engine.begin() as c:
+            c.execute(m.audit.delete().where(
+                m.audit.c.entity_id == identity(
+                    "application-tracking", "fixture", sibling_id)))
+            c.execute(resume_outcome_bindings.insert().values(
+                id=uuid4().hex, profile_id="fixture",
+                application_id=sibling_id, document_id="resume",
+                document_version=1, document_sha256="0" * 64,
+                variant_id="variant", reported_at=now(),
+                request_id="alias-resume-1", created_at=now()))
+        _, criteria = self._get()
+        self.assertIs(criteria["duplicate_application"]["value"], True)
+        self.assertEqual(criteria["duplicate_application"]["basis"],
+                         "ROUTE_ALIAS_SUBMISSION_HISTORY")
+
+    def test_distinct_route_prior_submission_is_not_a_duplicate(self):
+        self._insert_sibling_application(
+            state="CONFIRMED", submitted_at=now(), same_route_key=False)
+        _, criteria = self._get()
+        self.assertIs(criteria["duplicate_application"]["value"], False)
+        self.assertIs(criteria["duplicate_application"]["passed"], True)
+        self.assertEqual(criteria["duplicate_application"]["basis"],
+                         "APPLICATION_SUBMISSION_HISTORY")
+
+    def test_malformed_tracking_event_fails_closed_as_duplicate(self):
+        with self.store.engine.begin() as c:
+            c.execute(m.audit.insert().values(
+                id=uuid4().hex,
+                entity_id=identity(
+                    "application-tracking", "fixture", self.application_id),
+                action="APPLICATION_PIPELINE_STATUS",
+                payload={"status": "NOT_A_VALID_STATUS", "sequence": 1},
+                timestamp=now()))
+        _, criteria = self._get()
+        self.assertIs(criteria["duplicate_application"]["value"], True)
+        self.assertIs(criteria["duplicate_application"]["passed"], False)
+        self.assertEqual(criteria["duplicate_application"]["reason"], "RULE_FAILED")
+
+    def test_unresolvable_route_identity_fails_closed_as_unknown(self):
+        with patch.object(
+                auto_submit_facts, "route_underlying_key",
+                side_effect=ValueError("APPLICATION_ROUTE_IDENTITY_UNAVAILABLE")):
+            _, criteria = self._get()
+        criterion = criteria["duplicate_application"]
+        self.assertIsNone(criterion["value"])
+        self.assertIs(criterion["passed"], False)
+        self.assertEqual(criterion["reason"], "RULE_FACT_UNKNOWN")
+        self.assertEqual(criterion["basis"], "ROUTE_IDENTITY_UNAVAILABLE")
+
+    def test_duplicate_history_bound_exceeded_fails_closed_as_unknown(self):
+        self._insert_sibling_application(state="PREPARED", same_route_key=False)
+        with patch.object(auto_submit_facts, "_DUPLICATE_HISTORY_BOUND", 0):
+            _, criteria = self._get()
+        criterion = criteria["duplicate_application"]
+        self.assertIsNone(criterion["value"])
+        self.assertIs(criterion["passed"], False)
+        self.assertEqual(criterion["reason"], "RULE_FACT_UNKNOWN")
+        self.assertEqual(criterion["basis"], "DUPLICATE_HISTORY_BOUND_EXCEEDED")
 
     def test_other_profile_and_unknown_application_are_not_found(self):
         for path in (f"/profiles/other/applications/{self.application_id}",

@@ -28,15 +28,14 @@ from services.applications.provider_registry import configured_application_regis
 from services.automation.source_submission_policy import (
     resolve_source_submission_policy,
 )
-from services.tracking.applications import ENTITY_PREFIX
+from services.dedupe.routes import route_underlying_key
+from services.tracking.applications import has_applied_tracking_evidence
 
 _SUBMISSION_STATES = frozenset({
     "SUBMITTING", "SUBMISSION_UNCONFIRMED", "CONFIRMED", "EXTERNALLY_APPLIED"})
-_APPLIED_PIPELINE_STATUSES = frozenset({
-    "APPLIED", "RECRUITER_CONTACT", "INTERVIEW", "TECHNICAL_INTERVIEW",
-    "FINAL_INTERVIEW", "OFFER", "REJECTED", "WITHDRAWN"})
 _UNRESOLVED_REASONS = frozenset({
     "UNMAPPED_REQUIRED_QUESTION", "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"})
+_DUPLICATE_HISTORY_BOUND = 1000
 
 
 def _current_preflight(connection, application) -> dict | None:
@@ -76,33 +75,80 @@ def _sensitive_review_required(preflight: dict) -> bool | None:
     return False if _questions_resolved(preflight) is True else None
 
 
-def _already_applied(connection, application) -> bool:
-    """Any recorded sign of an earlier application counts.
-
-    A later tracking reset does not erase the earlier report: denying is safe,
-    applying twice is not.
-    """
+def _row_has_application_evidence(
+        connection, profile_id: str, application_id: str,
+        state, submitted_at, target) -> bool:
+    """Return True when durable evidence proves an application was sent."""
     # Restore rewrites state, submission time and tracking, but keeps target.
-    if (application["state"] in _SUBMISSION_STATES
-            or application.get("submitted_at") is not None
-            or application["target"] == "EXTERNAL_REPORTED"):
+    if (state in _SUBMISSION_STATES
+            or submitted_at is not None
+            or target == "EXTERNAL_REPORTED"):
         return True
-    events = connection.execute(select(m.audit.c.action, m.audit.c.payload).where(
-        m.audit.c.entity_id == identity(
-            ENTITY_PREFIX, application["profile_id"], application["id"]),
-        m.audit.c.action.in_((
-            "EXTERNAL_APPLICATION_REPORTED", "APPLICATION_PIPELINE_STATUS")),
-    ))
-    # .all(): returning from an unfinished cursor can keep a SQLite read lock.
-    for action, payload in events.all():
-        if (action == "EXTERNAL_APPLICATION_REPORTED"
-                or payload.get("status") in _APPLIED_PIPELINE_STATUSES):
-            return True
+    if has_applied_tracking_evidence(connection, profile_id, application_id):
+        return True
     # A reported resume version or outcome means an application was sent.
     return connection.execute(select(resume_outcome_bindings.c.id).where(
-        resume_outcome_bindings.c.profile_id == application["profile_id"],
-        resume_outcome_bindings.c.application_id == application["id"],
+        resume_outcome_bindings.c.profile_id == profile_id,
+        resume_outcome_bindings.c.application_id == application_id,
     ).limit(1)).first() is not None
+
+
+def _already_applied(connection, application, route=None) -> tuple[bool | None, str]:
+    """Any recorded sign of an earlier application counts, including aliases.
+
+    A later tracking reset does not erase the earlier report: denying is safe,
+    applying twice is not. Duplicate canonical jobs can still hold separate
+    route rows for the same employer requisition or canonical URL, so sibling
+    applications for the same profile sharing ``route_underlying_key`` are
+    checked as well.
+    """
+    profile_id = application["profile_id"]
+    application_id = application["id"]
+    if _row_has_application_evidence(
+            connection, profile_id, application_id,
+            application["state"], application.get("submitted_at"),
+            application["target"]):
+        return True, "APPLICATION_SUBMISSION_HISTORY"
+    if route is None:
+        return None, "ROUTE_NOT_FOUND"
+    try:
+        current_key = route_underlying_key(dict(route))
+    except (TypeError, ValueError):
+        return None, "ROUTE_IDENTITY_UNAVAILABLE"
+    rows = connection.execute(select(
+        m.applications.c.id.label("application_id"),
+        m.applications.c.state.label("application_state"),
+        m.applications.c.target.label("application_target"),
+        m.applications.c.submitted_at.label("application_submitted_at"),
+        m.routes.c.id.label("route_id"), m.routes.c.company_id,
+        m.routes.c.provider, m.routes.c.tenant, m.routes.c.requisition,
+        m.routes.c.url,
+    ).select_from(m.applications.join(
+        m.routes, m.applications.c.route_id == m.routes.c.id,
+    )).where(
+        m.applications.c.profile_id == profile_id,
+        m.applications.c.id != application_id,
+    ).order_by(m.routes.c.id).limit(_DUPLICATE_HISTORY_BOUND + 1)).mappings().all()
+    if len(rows) > _DUPLICATE_HISTORY_BOUND:
+        return None, "DUPLICATE_HISTORY_BOUND_EXCEEDED"
+    for row in rows:
+        alias_route = {
+            "id": row["route_id"], "company_id": row["company_id"],
+            "provider": row["provider"], "tenant": row["tenant"],
+            "requisition": row["requisition"], "url": row["url"],
+        }
+        try:
+            matches_route = route_underlying_key(alias_route) == current_key
+        except (TypeError, ValueError):
+            return None, "ROUTE_ALIAS_IDENTITY_UNAVAILABLE"
+        if not matches_route:
+            continue
+        if _row_has_application_evidence(
+                connection, profile_id, row["application_id"],
+                row["application_state"], row["application_submitted_at"],
+                row["application_target"]):
+            return True, "ROUTE_ALIAS_SUBMISSION_HISTORY"
+    return False, "APPLICATION_SUBMISSION_HISTORY"
 
 
 def _adapter_confidence(route) -> tuple[int | None, str]:
@@ -241,9 +287,9 @@ def build_auto_submit_facts(connection, application: dict) -> tuple[dict, dict]:
     fact("captcha", True if stopped else None,
          "RECORDED_CAPTCHA_STOP" if stopped else "NO_CAPTCHA_OBSERVATION")
 
-    # One application row exists per profile and canonical job.
-    fact("duplicate_application", _already_applied(connection, application),
-         "APPLICATION_SUBMISSION_HISTORY")
+    # Check this application and any route-alias applications for the profile.
+    duplicate, duplicate_basis = _already_applied(connection, application, route)
+    fact("duplicate_application", duplicate, duplicate_basis)
 
     source_enabled, source_basis = _source_autosubmit_enabled(
         connection, application, route, current)
