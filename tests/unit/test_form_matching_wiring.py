@@ -148,6 +148,42 @@ def test_surrounding_text_tier_resolves_one_control():
     assert result["fields"][0]["control_id"] == "control-0"
 
 
+def test_explicit_nearby_text_resolves_one_control():
+    result = _match(
+        "custom_note", "Additional context",
+        [_control(nearby_text="Additional context", name="custom-field")],
+    )
+    assert result["status"] == "PASS"
+    assert result["fields"][0]["tier"] == SURROUNDING_TEXT
+    assert result["fields"][0]["control_id"] == "control-0"
+
+
+def test_unlinked_absent_nearby_text_leaves_field_for_user():
+    result = _match(
+        "custom_note", "Additional context",
+        [_control(nearby_text=None, name="custom-field")],
+    )
+    assert result["status"] == "REVIEW_REQUIRED"
+    assert result["reason"] == REASON_OCR_FALLBACK_UNAVAILABLE
+    assert result["fields"][0]["status"] == MANUAL_REVIEW_REQUIRED
+    assert result["fields"][0]["control_id"] is None
+
+
+def test_shared_explicit_nearby_text_fails_closed_as_ambiguous():
+    result = _match(
+        "custom_note", "Additional context",
+        [
+            _control("control-a", nearby_text="Additional context", name="field-a"),
+            _control("control-b", nearby_text="Additional context", name="field-b"),
+        ],
+    )
+    assert result["status"] == "REVIEW_REQUIRED"
+    assert result["reason"] == REASON_AMBIGUOUS_MATCH
+    assert result["fields"][0]["status"] == MANUAL_REVIEW_REQUIRED
+    assert result["fields"][0]["tier"] == SURROUNDING_TEXT
+    assert result["fields"][0]["control_id"] is None
+
+
 def test_controlled_fuzzy_tier_resolves_one_qualified_control():
     result = _match(
         "custom_note", "Phone Number",

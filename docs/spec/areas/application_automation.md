@@ -264,10 +264,19 @@ Use:
 2 labels
 3 ARIA roles
 4 semantic DOM
-5 surrounding text
+5 surrounding text (explicitly associated only — see owner decision below)
 6 controlled fuzzy matching
 7 visual/OCR fallback
 ```
+
+**Owner decision (2026-12-25):** Tier 5 (`surrounding text`) uses nearby text
+**only** when the page itself explicitly ties that text to the control (for
+example `aria-labelledby`, `aria-describedby`, or a wrapping/`for` `<label>`).
+Otherwise the field is left for the user (`MANUAL_REVIEW_REQUIRED`). Loose or
+unlinked surrounding text (adjacent siblings or arbitrary container copy without
+an explicit control association) is **not used** and is **deferred** — not
+marked met (follow-up: #2154). The visual/OCR fallback tier (issue #132) and
+live-site verification for MJ-REQ-130 remain open.
 
 ---
 
