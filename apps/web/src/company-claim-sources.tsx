@@ -63,10 +63,15 @@ export type SavedLetterWithClaims={
   generation_context?:unknown;company_claims?:unknown;
 };
 
-/** Origin and address of the company context saved with a letter, if it used any. */
+/** Origin and address of the company context saved with a letter, if it used any.
+ * Older letters may record it only in the job snapshot; the server counts both. */
 export function savedCompanyContext(generationContext:unknown):{origin:'USER_PROVIDED'|'GENERATED';sourceUrl:string}|null{
-  if(!isRecord(generationContext)||!isRecord(generationContext.company_context))return null;
-  const context=generationContext.company_context;
+  const saved=isRecord(generationContext)?generationContext:{};
+  const snapshot=isRecord(saved.job_snapshot)?saved.job_snapshot:{};
+  const attributes=isRecord(snapshot.attributes)?snapshot.attributes:{};
+  const used=saved.company_context||attributes.approved_company_context;
+  if(!used)return null;
+  const context=isRecord(used)?used:{};
   return {origin:context.content_origin==='USER_PROVIDED'?'USER_PROVIDED':'GENERATED',
     sourceUrl:isText(context.source_url)?context.source_url:'the company source'};
 }
@@ -74,9 +79,10 @@ export function savedCompanyContext(generationContext:unknown):{origin:'USER_PRO
 /** Source sentences for a saved letter, wherever that letter's text is shown. */
 export function SavedLetterClaimSources({letter}:{letter:SavedLetterWithClaims}){
   const context=savedCompanyContext(letter.generation_context);
-  if(!context)return null;
-  const claims=parseCompanyClaims(letter.company_claims,context.origin);
-  if(!claims)return <p role="alert">The source sentences for the company claims in this letter are unavailable.
+  // A null list is the server saying company text was used and cannot be shown.
+  if(!context&&letter.company_claims!==null)return null;
+  const claims=context&&parseCompanyClaims(letter.company_claims,context.origin);
+  if(!context||!claims)return <p role="alert">The source sentences for the company claims in this letter are unavailable.
     Do not use this letter until you prepare a new version.</p>;
   return <CompanyClaimSources claims={claims} sourceUrl={context.sourceUrl}/>;
 }
