@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-24T23:59:30Z",
+  "timestamp": "2026-12-25T09:14:28Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1749,7 +1749,7 @@
         "docs/evidence/2026-12-24-mj-req-127-windows-private-files.md",
         "docs/evidence/2026-12-24-mj-req-127-acceptance-evidence.json"
       ],
-      "note": "Merged evidence record docs/evidence/2026-12-24-mj-req-127-acceptance-evidence.json records PASS for both stated criteria after independent exact-head GO. PR #2117 head ab5ac22c3b1f21cc11e3c6c8f2b3b838e98fb6ee passed CI / required in run 51693576106; complete hosted unit/integrity, web build, policy and secret-scan jobs passed. Hosted Integration worker was skipped by scope routing; targeted local integration and guarded disposable PostgreSQL checks passed. Evidence remains scoped to exercised code paths and synthetic fixtures; real operator credentials/files and provider/mailbox calls were not used.",
+      "note": "Evidence record docs/evidence/2026-12-24-mj-req-127-acceptance-evidence.json records both criteria PASS after read-only independent review by Codex (gpt-6-luna, medium) on origin/main c37c4925b895086b57c24e81a6a7c9b43b9ff9e6; the reviewer ran no tests and records exact inspection commands. PR #2117 head ab5ac22c3b1f21cc11e3c6c8f2b3b838b6a706dd passed CI / required in run 51693576106, including unit/integrity, web, policy and secret-scan checks; its Integration worker was skipped by scope routing. Targeted local integration and guarded disposable PostgreSQL checks passed. Evidence is limited to exercised paths and synthetic fixtures; no real operator credentials/files or provider calls were used.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
