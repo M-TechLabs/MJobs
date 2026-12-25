@@ -12,7 +12,7 @@ from services.discovery.sources import registry
 from services.discovery.sources.errors import SourceError
 
 
-COMPANY_ATS_PROVIDERS = frozenset({"greenhouse", "lever", "recruitee", "workable"})
+COMPANY_ATS_PROVIDERS = frozenset({"greenhouse", "lever", "recruitee", "workable", "smartrecruiters"})
 GLOBAL_SOURCE_PROVIDERS = frozenset({"remotive", "wwr", "remoteok", "arbeitnow", "usajobs", "yubhub"})
 PUBLIC_LISTING_PROVIDERS = frozenset({"testedrecruits"})
 BROWSER_SOURCE_PROVIDERS = frozenset({"browser", "accessibility"})
@@ -76,6 +76,18 @@ def _recruitee_job(*, tenant: str = "acme", slug: str = "senior-python-engineer"
     }
 
 
+def _smartrecruiters_job(*, tenant: str = "acme", identifier: str = "12345678") -> dict:
+    return {
+        "id": identifier,
+        "name": "Senior Python Engineer",
+        "company": {"identifier": tenant, "name": "Acme Corporation"},
+        "releasedDate": "2026-10-20T12:00:00Z",
+        "applyUrl": f"https://jobs.smartrecruiters.com/{tenant}/{identifier}-senior-python-engineer",
+        "location": {"city": "Remote", "country": "United States", "remote": True},
+        "jobAd": {"sections": {"jobDescription": {"text": "Remote Python role."}}},
+    }
+
+
 def _adapter(provider: str, *, invalid_response: httpx.Response | None = None):
     if provider == "greenhouse":
         policy = {"provider": provider, "tenant": "AcMe"}
@@ -106,6 +118,22 @@ def _adapter(provider: str, *, invalid_response: httpx.Response | None = None):
         def respond(request: httpx.Request) -> httpx.Response:
             return invalid_response or httpx.Response(
                 200, json={"offers": [_recruitee_job()]})
+
+    elif provider == "smartrecruiters":
+        policy = {"provider": provider, "tenant": "AcMe"}
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            if invalid_response is not None:
+                return invalid_response
+            if request.url.path.endswith("/postings"):
+                job = _smartrecruiters_job()
+                return httpx.Response(200, json={
+                    "limit": 50, "offset": 0, "totalFound": 1,
+                    "content": [{"id": job["id"], "name": job["name"],
+                                 "company": job["company"]}],
+                })
+            job_id = request.url.path.rsplit("/", 1)[-1]
+            return httpx.Response(200, json=_smartrecruiters_job(identifier=job_id))
 
     else:  # pragma: no cover - the exact registry assertion guards this helper
         raise AssertionError(provider)
@@ -171,7 +199,8 @@ class CompanySourceContractSustain224Tests(unittest.TestCase):
         for provider, missing_tenant in (
                 ("greenhouse", ""), ("lever", "global:"),
                 ("recruitee", ""), ("recruitee", "www"),
-                ("workable", ""), ("workable", "www")):
+                ("workable", ""), ("workable", "www"),
+                ("smartrecruiters", "")):
             with self.subTest(provider=provider, case="missing-tenant"):
                 with self.assertRaises(ValueError):
                     registry.source_adapter({"provider": provider, "tenant": missing_tenant})
@@ -187,6 +216,7 @@ class CompanySourceContractSustain224Tests(unittest.TestCase):
             "lever": {**_lever_job(), "id": "not-a-provider-id"},
             "recruitee": {**_recruitee_job(), "slug": "../escape"},
             "workable": {**_workable_job(), "shortcode": "x"},
+            "smartrecruiters": {**_smartrecruiters_job(), "id": "../escape"},
         }
         cross_tenant = {
             "greenhouse": _greenhouse_job(tenant="other-company"),
@@ -197,6 +227,7 @@ class CompanySourceContractSustain224Tests(unittest.TestCase):
                 "url": "https://apply.workable.com/other-company/j/ABC123",
                 "application_url": "https://apply.workable.com/other-company/j/ABC123/apply",
             },
+            "smartrecruiters": _smartrecruiters_job(tenant="other-company"),
         }
         for provider in sorted(COMPANY_ATS_PROVIDERS):
             adapter = _adapter(provider)
