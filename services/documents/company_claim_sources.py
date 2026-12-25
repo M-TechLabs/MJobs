@@ -5,6 +5,7 @@ fragment can drop a qualifier or a negation. The reviewer therefore sees every
 whole sentence that quotes a claim, plus the text just before it. This module
 errs towards showing more text, never less.
 """
+from bisect import bisect_right
 import html
 import json
 import re
@@ -83,24 +84,64 @@ def _segments(snapshot):
         yield "EMPLOYER_STATEMENT", blocks, False
 
 
+def _spans(block):
+    """The sentences of a block and where each one sits in it."""
+    sentences = list(_sentences(block))
+    spans, position = [], 0
+    for sentence in sentences:
+        position = block.index(sentence, position)
+        spans.append((position, position + len(sentence)))
+        position += len(sentence)
+    return sentences, spans
+
+
+def _touched(spans, start, end):
+    """First and last sentence a quote touches, or None."""
+    found = [i for i, (a, b) in enumerate(spans) if a < end and b > start]
+    return (found[0], found[-1]) if found else None
+
+
+def _crossing_sources(needle, lines):
+    """Sources for quotes that run across the lines of an employer statement.
+
+    The support check reads the statement as one piece of text, so a quote it
+    accepts can start on one line and end on another.
+    """
+    joined = " ".join(lines)
+    starts, position = [], 0
+    for line in lines:
+        starts.append(position)
+        position += len(line) + 1
+    sentences, spans = _spans(joined)
+    for start, end in _quoting_spans(needle, joined):
+        line = bisect_right(starts, start) - 1
+        touched = _touched(spans, start, end)
+        if line == bisect_right(starts, end - 1) - 1 or not touched:
+            continue
+        first, last = touched
+        sentence = joined[spans[first][0]:spans[last][1]]
+        preceding = [sentences[first - 1]] if first else []
+        lead_in = next((text for text in reversed(lines[max(line - _LEAD_IN_REACH, 0):line])
+                        if text.endswith(":")), "")
+        if lead_in and lead_in not in sentence and lead_in not in preceding:
+            preceding.insert(0, lead_in)
+        yield {"origin": "EMPLOYER_STATEMENT", "sentence": sentence,
+               "preceding": preceding, "cut_off": False}
+
+
 def _claim_sources(claim, groups):
     needle = _clean(claim).casefold()
     found = []
     for origin, blocks, truncated in groups:
         previous, lead_in, lead_at = "", "", 0
         for number, block in enumerate(blocks):
-            sentences = list(_sentences(block))
-            spans, position = [], 0
-            for sentence in sentences:
-                position = block.index(sentence, position)
-                spans.append((position, position + len(sentence)))
-                position += len(sentence)
+            sentences, spans = _spans(block)
             for start, end in _quoting_spans(needle, block):
                 # A quote can run across sentences: show all that it touches.
-                touched = [i for i, (a, b) in enumerate(spans) if a < end and b > start]
+                touched = _touched(spans, start, end)
                 if not touched:
                     continue
-                first, last = touched[0], touched[-1]
+                first, last = touched
                 before = sentences[first - 1] if first else previous
                 preceding = [before] if before else []
                 if lead_in and number - lead_at <= _LEAD_IN_REACH and lead_in != before:
@@ -118,6 +159,10 @@ def _claim_sources(claim, groups):
                 previous = sentences[-1]
                 if previous.endswith(":"):
                     lead_in, lead_at = previous, number
+        if origin == "EMPLOYER_STATEMENT":
+            for source in _crossing_sources(needle, blocks):
+                if source not in found:
+                    found.append(source)
     return found
 
 
