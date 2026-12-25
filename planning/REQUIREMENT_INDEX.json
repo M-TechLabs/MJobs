@@ -1975,7 +1975,7 @@
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "PASS"
+      "status": "NOT_RUN"
     },
     {
       "id": "MJ-REQ-123",
@@ -1991,7 +1991,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "bookkeeping",
-      "status": "PASS"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REQ-125",
@@ -3443,9 +3443,9 @@
     }
   ],
   "summary": {
-    "PASS": 368,
-    "NOT_RUN": 17,
-    "PARTIAL": 40
+    "PASS": 366,
+    "NOT_RUN": 18,
+    "PARTIAL": 41
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }

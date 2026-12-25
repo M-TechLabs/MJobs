@@ -1,6 +1,6 @@
 {
   "schema_version": 1,
-  "timestamp": "2026-12-25T22:07:00Z",
+  "timestamp": "2026-12-25T22:26:00Z",
   "overall_result": "PARTIAL",
   "requirements": [
     {
@@ -1740,7 +1740,7 @@
     },
     {
       "requirement_id": "MJ-REQ-124",
-      "result": "PASS",
+      "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-09-29-mock-spine.md",
         "docs/evidence/2026-12-14-protected-pipeline-and-guard-evidence.json",
@@ -1749,7 +1749,7 @@
         "docs/evidence/2026-12-14-mj-req-124-local-form-preparation.json",
         "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #1993 and #2039. All six first-run defaults are enforced (Discovery ON, Scoring ON, Resume tailoring ON, Cover-letter generation ON, Form preparation ON, Final unattended submission OFF); explicit opt-in is required to enable unattended submission and generic profile saves refuse silent enablement. Targeted run on db234fbbe19f14575f0f0a992c598088c47ee01e: 11 passed.",
+      "note": "The selected job and profile now retain the first-run tailoring default on. The normal Prepare Application action produces the requested resume and cover letter from approved facts, while an explicit opt-out remains honored. Whole automation defaults and explicit unattended enablement remain partial.\n\nControlled Windows restore now succeeds with verified private owned leaves. Existing permissive POSIX leaves and files are refused by descriptor checks with a function-level Linux proof. The first-run preparation preference follows in its own slice.\n\nThe current profile's durable default now gates only automatic local rehearsal. Explicit OFF and existing first-run/form-analysis prerequisites remain observable. Composed acceptance of all six defaults remains open.\n\n2026-12-25 reconciliation (db234fbbe19f14575f0f0a992c598088c47ee01e): kept PARTIAL per review finding and the #125 closing comment, which states the canonical matrix remains PARTIAL for broader composed acceptance. First-run defaults and explicit unattended-submission enablement passed 11 targeted tests on db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #1993 and #2039; composed acceptance of all six defaults remains open.",
       "priority": "P4",
       "area": "application_automation",
       "category": "bookkeeping"
@@ -4624,7 +4624,7 @@
         "docs/evidence/2026-12-24-mj-req-122-a04-smartrecruiters-live-read.json",
         "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2009 for the five child-requirement criteria (loaded-DOM review-first adapter). Site terms bar automated access; recorded refusal counts as the bounded live check under the 2026-12-24 owner decision. Fixtures/contract tests, limitations and no circumvention are recorded. Autofill/upload/submission remain unsupported and OFF.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2009 for the five child-requirement criteria (loaded-DOM review-first adapter). PASS rests on the owner's recorded refusal decision (2026-12-24) treating the documented NOT_PERFORMED_SITE_RULES refusal as satisfying the bounded live check, although docs/evidence/2026-12-24-mj-req-122-a04-smartrecruiters-live-read.json records all_met: false and bounded_live_read_only_validation: NOT_PERFORMED (candidate terms bar automatic access to other users' content/data; reach over job postings unclear). Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -4690,7 +4690,7 @@
         "docs/evidence/2026-12-24-mj-req-122-a09-bamboohr-live-read.json",
         "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2010 for the five child-requirement criteria (route-only, fail-closed adapter). Site terms bar automated copying; recorded refusal counts as the bounded live check under the 2026-12-24 owner decision. Form semantics, autofill, upload and submission remain unsupported and OFF.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2010 for the five child-requirement criteria (route-only, fail-closed adapter). PASS rests on the owner's recorded refusal decision (2026-12-24) treating the documented NOT_PERFORMED_SITE_RULES refusal as satisfying the bounded live check, although docs/evidence/2026-12-24-mj-req-122-a09-bamboohr-live-read.json records all_met: false and bounded_live_read_only_validation: NOT_PERFORMED (terms of service bar robots/automated devices from monitoring or copying Service content). Form semantics, autofill, upload and submission remain unsupported and OFF.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -4728,7 +4728,7 @@
         "docs/evidence/2026-12-24-mj-req-122-l02-icims-live-read.json",
         "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2042 for the five child-requirement criteria (review-first static adapter). Site terms bar automated access; recorded refusal counts as the bounded live check under the 2026-12-24 owner decision. Autofill/upload/submission remain unsupported and OFF.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #2042 for the five child-requirement criteria (review-first static adapter). PASS rests on the owner's recorded refusal decision (2026-12-24) treating the documented NOT_PERFORMED_SITE_RULES refusal as satisfying the bounded live check, although docs/evidence/2026-12-24-mj-req-122-l02-icims-live-read.json records all_met: false and bounded_live_read_only_validation: NOT_PERFORMED (website terms of use bar any automatic device; reach over hosted career portals unclear). Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature"
@@ -4741,7 +4741,7 @@
         "docs/evidence/2026-12-24-mj-req-122-l03-jobvite-live-read.json",
         "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #1995 for the five child-requirement criteria (review-first static adapter). Recorded site-rules refusal satisfies the bounded live check per the 2026-12-25 owner decision on #358. Autofill/upload/submission remain unsupported and OFF.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #1995 for the five child-requirement criteria (review-first static adapter). PASS rests on the owner's recorded refusal decision (2026-12-25 on #358) treating the documented NOT_PERFORMED_SITE_RULES refusal as satisfying the bounded live check, although docs/evidence/2026-12-24-mj-req-122-l03-jobvite-live-read.json records all_met: false and bounded_live_read_only_validation: NOT_PERFORMED (terms bar scraping site materials and cover Site-related services; reach over one automated read unclear). Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature"
@@ -4754,7 +4754,7 @@
         "docs/evidence/2026-12-24-mj-req-122-l04-successfactors-live-read.json",
         "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #1998 for the five child-requirement criteria (review-first static adapter). sap.com robots.txt disallows generic automated access; recorded refusal counts as the bounded live check per the 2026-12-24 owner decision. Autofill/upload/submission remain unsupported and OFF.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PR #1998 for the five child-requirement criteria (review-first static adapter). PASS rests on the owner's recorded refusal decision (2026-12-24) treating the documented NOT_PERFORMED_SITE_RULES refusal as satisfying the bounded live check, although docs/evidence/2026-12-24-mj-req-122-l04-successfactors-live-read.json records all_met: false and bounded_live_read_only_validation: NOT_PERFORMED (sap.com/robots.txt disallows all paths for generic clients; no visitor terms found). Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature"
@@ -4768,20 +4768,20 @@
         "docs/evidence/2026-12-24-mj-req-122-l05-taleo-review-fix.json",
         "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #2013 and #2052 for the five child-requirement criteria (review-first static adapter). Site terms bar automated access; recorded refusal counts as the bounded live check per the 2026-12-24 owner decision. Autofill/upload/submission remain unsupported and OFF.",
+      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #2013 and #2052 for the five child-requirement criteria (review-first static adapter). PASS rests on the owner's recorded refusal decision (2026-12-24) treating the documented NOT_PERFORMED_SITE_RULES refusal as satisfying the bounded live check, although docs/evidence/2026-12-24-mj-req-122-l05-taleo-live-read.json records all_met: false and bounded_live_read_only_validation: NOT_PERFORMED (Oracle website terms bar robots/automated access without written permission; no separate permitting terms found). Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature"
     },
     {
       "requirement_id": "MJ-REQ-122.L06",
-      "result": "PASS",
+      "result": "NOT_RUN",
       "evidence": [
         "docs/evidence/2026-12-23-mj-req-122-l06-dayforce-adapter.json",
         "docs/evidence/2026-12-24-mj-req-122-l06-dayforce-live-read.json",
         "docs/evidence/2026-12-25-capability-matrix-reconciliation.md"
       ],
-      "note": "PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #2008 and #2052 for the five child-requirement criteria (review-first static adapter). Site terms bar automated access; recorded refusal counts as the bounded live check per the 2026-12-24 owner decision. Autofill/upload/submission remain unsupported and OFF.",
+      "note": "NOT_RUN on main db234fbbe19f14575f0f0a992c598088c47ee01e via merged PRs #2008 and #2052 (review-first static adapter). Corrected rationale: docs/evidence/2026-12-24-mj-req-122-l06-dayforce-live-read.json records that jobs.dayforcehcm.com/robots.txt holds comment lines only (no User-agent, Allow or Disallow rule) and neither published terms document covers an anonymous candidate portal visitor, with outcome NOT_PERFORMED_SITE_RULES, bounded_live_read_only_validation: NOT_PERFORMED and all_met: false. The closing comment on #361 references Orca item 95 (2026-12-24), which is not reproduced in-repo to confirm coverage of unclear/absent-terms refusals, so kept non-PASS pending explicit recorded owner confirmation. Autofill/upload/submission remain unsupported and OFF.",
       "priority": "P5",
       "area": "application_automation",
       "category": "major-feature"
