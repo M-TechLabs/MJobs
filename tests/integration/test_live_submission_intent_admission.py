@@ -29,7 +29,13 @@ class LiveSubmissionIntentAdmissionTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(dict(PROFILE))
+        self.store.save_profile(dict(PROFILE) | {"preferences": {
+            "automation_switches": {"auto_submit_enabled": True},
+            "source_submission_policy": {
+                "sources": {},
+                "unknown": {"autofill": True, "autosubmit": True},
+            },
+        }})
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
         self.application_id = prepare(
