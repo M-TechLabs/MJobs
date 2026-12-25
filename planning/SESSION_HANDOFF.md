@@ -1198,3 +1198,9 @@ latest `origin/main` `c5c5fc3db` merged (no rebase/force); carries unpublished #
 PR; review NO-GO paraphrase bypasses fixed locally. Details, executed checks, open checklist and
 NOT_RUN gaps are in `docs/evidence/2026-12-22-mj-req-107-legal-declarations.md`. Next: connected
 browser save/reload/withdraw run, independent re-review, hosted CI and integration.
+
+### #2196 refreshed acceptance records after #2175 — 2026-12-25
+
+- Branch `codex/acceptance-records-123-148-135-468-460-465` includes current `origin/main` `604da263c73f6e74f97b1679608726329f7ed5ec`, merged normally; pre-record-refresh candidate was `956374983f1a18811a00a829671e1ab42b1a5be9`. PR #2196 remains OPEN/DRAFT and is being updated by normal push.
+- Refreshed #123/MJ-REQ-122 PASS for the amended 1.0 review-handoff scope; #148/MJ-REQ-147 PARTIAL because actual provider submit-once was NOT_RUN; #135/MJ-REQ-134 PARTIAL because real provider upload acceptance is NOT_RUN; #468/MJ-REF-057 PASS after issue #101 closed and all three criteria remained met; #460/MJ-REF-049 PARTIAL because #459/MJ-REF-048 and campaign-lineage criteria remain partial; #465/MJ-REF-054 PARTIAL because MJ-REQ-137 remains PARTIAL. The #465 headless prepare/review/download browser check was rerun after `npm ci` and a successful web build: 1 passed in 7.71s.
+- Planning reconciler, catalogue validator, progress validator, dashboard check and `git diff --check` passed. Evidence and matrix updates are local; hosted checks on this refreshed PR head and independent review are NOT_RUN. No issue was closed and no external provider/submission was used.

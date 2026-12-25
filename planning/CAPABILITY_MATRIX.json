@@ -1694,7 +1694,7 @@
         "docs/evidence/2026-12-25-mj-req-224-scope-amendment.md",
         "docs/evidence/2026-12-25-acceptance-records-123-148-135-468-460-465.md"
       ],
-      "note": "PASS for the 1.0 adapter scope under the 2026-12-25 owner-approved MJ-REQ-224 amendment. The seven adapters still in full scope (Ashby, Breezy, Greenhouse, Lever, Recruitee, SmartRecruiters and Workable) have controlled-fixture evidence for all seven stages; the nine named review-only adapters meet the 1.0 detection and human-review hand-off criterion. Automated filling, upload, validation and confirmation for those nine are deferred and remain NOT_MET. The 364-test/642-subtest targeted receipt was recorded by Dylan at source a778dd1077e35ab55704ab46c00b0275acd2d5b3; amendment PR #2146 merged at 2614a5537f5ca15800c790118881a77afc5c8269. Live ATS/provider behavior is NOT_RUN and is not claimed.",
+      "note": "PASS for the 1.0 adapter scope under the 2026-12-25 owner-approved MJ-REQ-224 amendment. The seven adapters still in full scope (Ashby, Breezy, Greenhouse, Lever, Recruitee, SmartRecruiters and Workable) have controlled-fixture evidence for all seven stages; the nine named review-only adapters meet the 1.0 detection and human-review hand-off criterion. Focused adapter matrix, capability, registry, safety and seven-provider controlled-flow tests passed on candidate 0faaba03d11dea9b09a966b896c9f9093e3169dc; amended review UI tests (16 passed each) passed on 956374983f1a18811a00a829671e1ab42b1a5be9. Automated filling, upload, validation and confirmation for the nine remain NOT_MET. The prior 364-test/642-subtest receipt was recorded by Dylan at source a778dd1077e35ab55704ab46c00b0275acd2d5b3; amendment PR #2146 merged at 2614a5537f5ca15800c790118881a77afc5c8269. Live ATS/provider behavior is NOT_RUN and is not claimed.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -1831,7 +1831,7 @@
         "docs/evidence/2026-10-10-verified-upload-bytes.json",
         "docs/evidence/2026-12-25-acceptance-records-123-148-135-468-460-465.md"
       ],
-      "note": "Prepared document bytes are hash-checked and frozen before browser admission; selected browser Files are SHA-256 checked after attachment and again before review; supporting selections are pinned to request identity. At candidate b11b6ad4b4be6be90ce7f8bfba06cf75d194100b, focused unit (9 passed, 17 subtests), integration (6 passed), and browser (5 passed) tests passed. Real ATS/provider upload acceptance is NOT_RUN; result remains PARTIAL.",
+      "note": "Prepared document bytes are hash-checked and frozen before browser admission; selected browser Files are SHA-256 checked after attachment and again before review; supporting selections are pinned to request identity. Focused unit (9 passed, 17 subtests), integration (6 passed), and browser (5 passed) tests passed on candidate 0faaba03d11dea9b09a966b896c9f9093e3169dc. Later merged main changes through 956374983f1a18811a00a829671e1ab42b1a5be9 did not change the upload path or its test inputs. Real ATS/provider upload acceptance is NOT_RUN; result remains PARTIAL.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -1991,7 +1991,7 @@
       "evidence": [
         "docs/evidence/2026-12-25-acceptance-records-123-148-135-468-460-465.md"
       ],
-      "note": "At candidate b11b6ad4b4be6be90ce7f8bfba06cf75d194100b, route-identity unit tests (3 passed, 3 subtests) and apply-through-all integration tests (6 passed). The route destination explanation browser test skipped both cases because apps/web/dist/index.html is absent, so the required source-to-destination explanation UI remains unverified; PARTIAL.",
+      "note": "At candidate 0faaba03d11dea9b09a966b896c9f9093e3169dc, route-identity unit tests (3 passed, 3 subtests) and apply-through-all integration tests (6 passed); the headless route destination explanation browser test passed (2 passed) on candidate 956374983f1a18811a00a829671e1ab42b1a5be9. The review-only fixture prepares one application for the resolved destination and proves the source-to-destination explanation; external/provider submission remains OFF and was not exercised, so the literal submit-once behavior is NOT_RUN and this requirement remains PARTIAL.",
       "priority": "P4",
       "area": "application_automation",
       "category": "bookkeeping"
