@@ -38,40 +38,59 @@ export type CampaignDrilldown = {
     offers: CampaignFunnelEvent[];
     rejections: CampaignFunnelEvent[];
     withdrawals: CampaignFunnelEvent[];
+    unknown: CampaignFunnelApplication[];
   };
   truncated: boolean;
+};
+export type CampaignAnalyticsGroup = {
+  campaign_id: string | null;
+  campaign_name: string | null;
+  source: string;
+  sample_sizes: {
+    search_runs: number;
+    runs_with_new_job_counts: number;
+    runs_missing_new_job_counts: number;
+    match_batches: number;
+    match_results: number;
+    applications: number;
+    raw_application_events: number;
+    deduplicated_application_events: number;
+    outcome_unknown: number;
+  };
+  known_new_jobs: number;
+  discovered_jobs: number | null;
+  qualified_matches: number | null;
+  applications: number;
+  responses: number;
+  interviews: number;
+  outcomes: {offers: number; rejections: number; withdrawals: number; unknown: number};
+  configurations: CampaignConfiguration[];
+  time_series: {date: string; search_runs: number; runs_with_new_job_counts: number; known_new_jobs: number; discovered_jobs: number | null}[];
+  attribution_coverage: 'DISCOVERY_ONLY' | 'DISCOVERY_AND_FUNNEL' | 'UNATTRIBUTED';
+  drilldown: CampaignDrilldown;
 };
 export type CampaignAnalyticsReport = {
   profile_id: string;
   window: {start_at: string | null; end_at: string | null};
-  campaigns: {
-    campaign_id: string | null;
-    campaign_name: string | null;
-    source: string;
-    sample_sizes: {
-      search_runs: number;
-      runs_with_new_job_counts: number;
-      runs_missing_new_job_counts: number;
-      match_batches: number;
-      match_results: number;
-      applications: number;
-      raw_application_events: number;
-      deduplicated_application_events: number;
-      outcome_unknown: number;
-    };
-    known_new_jobs: number;
-    discovered_jobs: number | null;
-    qualified_matches: number | null;
-    applications: number;
-    responses: number;
-    interviews: number;
-    outcomes: {offers: number; rejections: number; withdrawals: number; unknown: number};
-    configurations: CampaignConfiguration[];
-    time_series: {date: string; search_runs: number; runs_with_new_job_counts: number; known_new_jobs: number; discovered_jobs: number | null}[];
-    attribution_coverage: 'DISCOVERY_ONLY' | 'DISCOVERY_AND_FUNNEL' | 'UNATTRIBUTED';
-    drilldown: CampaignDrilldown;
-  }[];
+  campaigns: CampaignAnalyticsGroup[];
   limitations: string[];
+};
+type FunnelStage =
+  | 'all'
+  | 'qualified_matches'
+  | 'applications'
+  | 'responses'
+  | 'interviews'
+  | 'offers'
+  | 'rejections'
+  | 'withdrawals'
+  | 'unknown';
+type StageSpec = {
+  key: Exclude<FunnelStage, 'all'>;
+  label: string;
+  count: number | null;
+  denominator: string | null;
+  displayed: number;
 };
 type Request = (path: string) => Promise<CampaignAnalyticsReport>;
 const defaultRequest: Request = path => api<CampaignAnalyticsReport>(path);
@@ -108,6 +127,199 @@ function stableConfigurationValue(value: unknown): string {
 
 export function campaignConfigurationKey(configuration: CampaignConfiguration): string {
   return stableConfigurationValue(configuration);
+}
+
+function observationalRate(numerator: number | null, denominator: number): string {
+  if (numerator === null || denominator <= 0) return 'unknown';
+  return `${((numerator / denominator) * 100).toFixed(1)}% (${numerator}/${denominator})`;
+}
+
+function shortConfigVersion(version: string | null): string | null {
+  if (!version) return null;
+  return version.length > 19 ? `${version.slice(0, 15)}…` : version;
+}
+
+function coverageLabel(coverage: CampaignAnalyticsGroup['attribution_coverage']): string {
+  if (coverage === 'DISCOVERY_AND_FUNNEL') return 'Discovery + funnel';
+  if (coverage === 'DISCOVERY_ONLY') return 'Discovery only';
+  return 'Unattributed';
+}
+
+function CampaignGroupCard({campaign}: {campaign: CampaignAnalyticsGroup}) {
+  const [selectedStage, setSelectedStage] = useState<FunnelStage>('all');
+  const stages: StageSpec[] = [
+    {
+      key: 'qualified_matches',
+      label: 'Qualified matches',
+      count: campaign.qualified_matches,
+      denominator: campaign.sample_sizes.match_results > 0
+        ? `${campaign.sample_sizes.match_results} captured`
+        : null,
+      displayed: campaign.drilldown.qualified_matches.length,
+    },
+    {
+      key: 'applications',
+      label: 'Applications',
+      count: campaign.applications,
+      denominator: null,
+      displayed: campaign.drilldown.applications.length,
+    },
+    {
+      key: 'responses',
+      label: 'Responses',
+      count: campaign.responses,
+      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      displayed: campaign.drilldown.responses.length,
+    },
+    {
+      key: 'interviews',
+      label: 'Interviews',
+      count: campaign.interviews,
+      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      displayed: campaign.drilldown.interviews.length,
+    },
+    {
+      key: 'offers',
+      label: 'Offers',
+      count: campaign.outcomes.offers,
+      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      displayed: campaign.drilldown.outcomes.offers.length,
+    },
+    {
+      key: 'rejections',
+      label: 'Rejections',
+      count: campaign.outcomes.rejections,
+      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      displayed: campaign.drilldown.outcomes.rejections.length,
+    },
+    {
+      key: 'withdrawals',
+      label: 'Withdrawals',
+      count: campaign.outcomes.withdrawals,
+      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      displayed: campaign.drilldown.outcomes.withdrawals.length,
+    },
+    {
+      key: 'unknown',
+      label: 'Unknown outcomes',
+      count: campaign.outcomes.unknown,
+      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      displayed: campaign.drilldown.outcomes.unknown.length,
+    },
+  ];
+  const maxStageCount = stages.reduce(
+    (max, stage) => (stage.count !== null && stage.count > max ? stage.count : max),
+    1,
+  );
+  const maxDayJobs = campaign.time_series.reduce(
+    (max, day) => (day.known_new_jobs > max ? day.known_new_jobs : max),
+    1,
+  );
+  const show = (stage: Exclude<FunnelStage, 'all'>) =>
+    selectedStage === 'all' || selectedStage === stage;
+  const activeStageSpec = selectedStage === 'all'
+    ? null
+    : stages.find(stage => stage.key === selectedStage) || null;
+  const totalDisplayed = stages.reduce((sum, stage) => sum + stage.displayed, 0);
+  const totalExpected = stages.reduce((sum, stage) => sum + (stage.count ?? 0), 0);
+  const visibleDisplayed = activeStageSpec ? activeStageSpec.displayed : totalDisplayed;
+  const visibleExpected = activeStageSpec ? activeStageSpec.count : totalExpected;
+  const qualifiedRate = observationalRate(campaign.qualified_matches, campaign.sample_sizes.match_results);
+  const responseRate = observationalRate(campaign.responses, campaign.applications);
+  const interviewRate = observationalRate(campaign.interviews, campaign.applications);
+  const unknownOutcomeRate = observationalRate(campaign.outcomes.unknown, campaign.applications);
+
+  return <article className="fact">
+    <div className="campaign-analytics-head">
+      <h3>{campaign.campaign_name || (campaign.campaign_id ? 'Campaign name unavailable' : 'Unattributed saved search')}</h3>
+      <span className={`campaign-analytics-coverage is-${campaign.attribution_coverage.toLowerCase()}`}>
+        {coverageLabel(campaign.attribution_coverage)}
+      </span>
+    </div>
+    <p>Source: {campaign.source}</p>
+    <p>Search runs: {campaign.sample_sizes.search_runs}. Runs with job counts: {campaign.sample_sizes.runs_with_new_job_counts} of {campaign.sample_sizes.search_runs}; missing counts: {campaign.sample_sizes.runs_missing_new_job_counts}.</p>
+    <p>Known newly discovered jobs: {campaign.known_new_jobs}. {campaign.discovered_jobs === null ? 'Complete discovered-job total is unknown because some runs have no count.' : `Discovered jobs: ${campaign.discovered_jobs}.`}</p>
+    <p>{campaign.qualified_matches === null ? 'Qualified matches: unknown (no captured campaign match batches in this window).' : `Qualified matches: ${campaign.qualified_matches} from ${campaign.sample_sizes.match_results} captured match results.`}</p>
+    <p>Applications: {campaign.applications}; responses: {campaign.responses}; interviews: {campaign.interviews}; outcomes: {campaign.outcomes.offers} offers, {campaign.outcomes.rejections} rejections, {campaign.outcomes.withdrawals} withdrawals, {campaign.outcomes.unknown} unknown.</p>
+    <p className="campaign-analytics-denominators">
+      Sample sizes: {campaign.sample_sizes.match_batches} campaign match batch{campaign.sample_sizes.match_batches === 1 ? '' : 'es'}; {campaign.sample_sizes.raw_application_events} raw application event{campaign.sample_sizes.raw_application_events === 1 ? '' : 's'} deduplicated to {campaign.sample_sizes.deduplicated_application_events}. Observational rates: qualified {qualifiedRate}, response {responseRate}, interview {interviewRate}, unknown outcome {unknownOutcomeRate}.
+    </p>
+    <section className="campaign-funnel-chart" aria-label="Funnel chart">
+      <div className="campaign-section-head">
+        <h4>Observational funnel chart</h4>
+        <button
+          type="button"
+          className="quiet campaign-stage-reset"
+          aria-pressed={selectedStage === 'all'}
+          onClick={() => setSelectedStage('all')}
+        >
+          All stages
+        </button>
+      </div>
+      <div className="campaign-funnel-bars" role="group" aria-label="Funnel stage filters">
+        {stages.map(stage => {
+          const isSelected = selectedStage === stage.key;
+          const isUnknown = stage.count === null;
+          const width = !isUnknown && stage.count! > 0
+            ? Math.max(4, Math.round((stage.count! / maxStageCount) * 100))
+            : 0;
+          return <button
+            key={stage.key}
+            type="button"
+            className={`campaign-funnel-row${isSelected ? ' is-selected' : ''}${isUnknown ? ' is-unknown' : ''}`}
+            aria-pressed={isSelected}
+            data-stage={stage.key}
+            data-count={isUnknown ? 'unknown' : String(stage.count)}
+            onClick={() => setSelectedStage(current => current === stage.key ? 'all' : stage.key)}
+          >
+            <span className="campaign-funnel-label">{stage.label}</span>
+            <span className="campaign-funnel-track" aria-hidden="true">
+              <span className={`campaign-funnel-fill is-${stage.key}`} style={{width: `${width}%`}}/>
+            </span>
+            <span className="campaign-funnel-value">
+              {isUnknown ? 'Unknown' : stage.count}
+              {stage.denominator ? <small> / {stage.denominator}</small> : null}
+            </span>
+          </button>;
+        })}
+      </div>
+    </section>
+    {campaign.configurations.length > 0 && <section aria-label="Historical campaign configuration"><h4>Captured campaign configuration</h4><ul>{campaign.configurations.map(config => <li key={campaignConfigurationKey(config)}><strong>{config.name}</strong> · version captured <time>{config.updated_at}</time><pre>{JSON.stringify(config, null, 2)}</pre></li>)}</ul></section>}
+    <section aria-label="Daily campaign event totals"><h4>Daily discovery counts</h4>{campaign.time_series.length ? <ul className="campaign-daily-list">{campaign.time_series.map(day => {
+      const width = day.known_new_jobs > 0
+        ? Math.max(4, Math.round((day.known_new_jobs / maxDayJobs) * 100))
+        : 0;
+      return <li key={day.date} className="campaign-daily-row">
+        <span>{day.date}: {day.search_runs} runs; {day.runs_with_new_job_counts} counted; {day.discovered_jobs === null ? `${day.known_new_jobs} known jobs, total unknown` : `${day.discovered_jobs} jobs`}</span>
+        <span className="campaign-funnel-track" aria-hidden="true">
+          <span className={`campaign-funnel-fill${day.discovered_jobs === null ? ' is-partial' : ''}`} style={{width: `${width}%`}}/>
+        </span>
+      </li>;
+    })}</ul> : <p>No daily events in this window.</p>}</section>
+    <section aria-label="Funnel drill-through"><h4>Funnel drill-through</h4>
+      <p>{campaign.drilldown.truncated ? 'Deduplicated records counted above; the displayed drill-through list is truncated.' : 'Deduplicated records counted above.'}</p>
+      <p className="campaign-drilldown-reconciliation">
+        {activeStageSpec && activeStageSpec.count === null
+          ? 'Qualified matches are unknown because no campaign match batches were captured in this window.'
+          : `Showing ${visibleDisplayed} of ${visibleExpected} deduplicated record${visibleExpected === 1 ? '' : 's'}${activeStageSpec ? ` for ${activeStageSpec.label.toLowerCase()}` : ''}.`}
+      </p>
+      {activeStageSpec && activeStageSpec.count === null
+        ? <p>No captured match batches in this window.</p>
+        : visibleDisplayed === 0
+          ? <p>{activeStageSpec ? `No records for ${activeStageSpec.label.toLowerCase()} in this window.` : 'No attributed funnel records in this window.'}</p>
+          : <ul className="campaign-drilldown-list">
+            {show('qualified_matches') && campaign.drilldown.qualified_matches.map((record, index) => <li key={`match:${index}:${record.job_id}:${record.evaluated_at}`}>Qualified match · job {record.job_id} · score {record.score} · evaluated {record.evaluated_at}</li>)}
+            {show('applications') && campaign.drilldown.applications.map((record, index) => <li key={`application:${index}:${record.application_id}`}>Application · {record.application_id} · job {record.job_id} · {record.lineage_status}{record.campaign_configuration_version ? <> · <span title={record.campaign_configuration_version}>config {shortConfigVersion(record.campaign_configuration_version)}</span></> : ''} · created {record.created_at || 'unknown'}</li>)}
+            {show('responses') && campaign.drilldown.responses.map((record, index) => <li key={`response:${index}:${record.application_id}:${record.occurred_at}`}>Response · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
+            {show('interviews') && campaign.drilldown.interviews.map((record, index) => <li key={`interview:${index}:${record.application_id}:${record.occurred_at}`}>Interview · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
+            {show('offers') && campaign.drilldown.outcomes.offers.map((record, index) => <li key={`offer:${index}:${record.application_id}:${record.occurred_at}`}>Offer · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
+            {show('rejections') && campaign.drilldown.outcomes.rejections.map((record, index) => <li key={`rejection:${index}:${record.application_id}:${record.occurred_at}`}>Rejection · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
+            {show('withdrawals') && campaign.drilldown.outcomes.withdrawals.map((record, index) => <li key={`withdrawal:${index}:${record.application_id}:${record.occurred_at}`}>Withdrawal · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
+            {show('unknown') && campaign.drilldown.outcomes.unknown.map((record, index) => <li key={`unknown:${index}:${record.application_id}`}>Unknown outcome · {record.application_id} · job {record.job_id} · {record.lineage_status} · created {record.created_at || 'unknown'}</li>)}
+          </ul>}
+    </section>
+    <p>{campaign.attribution_coverage === 'DISCOVERY_ONLY' ? 'Campaign attribution covers discovery runs only.' : campaign.attribution_coverage === 'DISCOVERY_AND_FUNNEL' ? 'Campaign attribution includes explicit downstream lineage records.' : 'This activity is unattributed to a campaign; records without deterministic campaign lineage are shown here as unknown/unattributed.'}</p>
+  </article>;
 }
 
 export function CampaignAnalytics({profileId, startAt, endAt, request = defaultRequest}: {
@@ -192,31 +404,10 @@ export function CampaignAnalytics({profileId, startAt, endAt, request = defaultR
     {visible && <>
       <p>Profile-scoped saved-search discovery records. Window: {visible.window.start_at || 'all available history'} through {visible.window.end_at || 'now'}.</p>
       {!visible.campaigns.length && <p>No campaign events are recorded in this window.</p>}
-      {visible.campaigns.map((campaign, index) => <article className="fact" key={`${campaign.campaign_id || 'unattributed'}:${campaign.source}:${index}`}>
-        <h3>{campaign.campaign_name || (campaign.campaign_id ? 'Campaign name unavailable' : 'Unattributed saved search')}</h3>
-        <p>Source: {campaign.source}</p>
-        <p>Search runs: {campaign.sample_sizes.search_runs}. Runs with job counts: {campaign.sample_sizes.runs_with_new_job_counts} of {campaign.sample_sizes.search_runs}; missing counts: {campaign.sample_sizes.runs_missing_new_job_counts}.</p>
-        <p>Known newly discovered jobs: {campaign.known_new_jobs}. {campaign.discovered_jobs === null ? 'Complete discovered-job total is unknown because some runs have no count.' : `Discovered jobs: ${campaign.discovered_jobs}.`}</p>
-        <p>{campaign.qualified_matches === null ? 'Qualified matches: unknown (no captured campaign match batches in this window).' : `Qualified matches: ${campaign.qualified_matches} from ${campaign.sample_sizes.match_results} captured match results.`}</p>
-        <p>Applications: {campaign.applications}; responses: {campaign.responses}; interviews: {campaign.interviews}; outcomes: {campaign.outcomes.offers} offers, {campaign.outcomes.rejections} rejections, {campaign.outcomes.withdrawals} withdrawals, {campaign.outcomes.unknown} unknown.</p>
-        {campaign.configurations.length > 0 && <section aria-label="Historical campaign configuration"><h4>Captured campaign configuration</h4><ul>{campaign.configurations.map(config => <li key={campaignConfigurationKey(config)}><strong>{config.name}</strong> · version captured <time>{config.updated_at}</time><pre>{JSON.stringify(config, null, 2)}</pre></li>)}</ul></section>}
-        <section aria-label="Daily campaign event totals"><h4>Daily discovery counts</h4>{campaign.time_series.length ? <ul>{campaign.time_series.map(day => <li key={day.date}>{day.date}: {day.search_runs} runs; {day.runs_with_new_job_counts} counted; {day.discovered_jobs === null ? `${day.known_new_jobs} known jobs, total unknown` : `${day.discovered_jobs} jobs`}</li>)}</ul> : <p>No daily events in this window.</p>}</section>
-        <section aria-label="Funnel drill-through"><h4>Funnel drill-through</h4>
-          <p>{campaign.drilldown.truncated ? 'Deduplicated records counted above; the displayed drill-through list is truncated.' : 'Deduplicated records counted above.'}</p>
-          {campaign.drilldown.qualified_matches.length + campaign.drilldown.applications.length + campaign.drilldown.responses.length + campaign.drilldown.interviews.length + campaign.drilldown.outcomes.offers.length + campaign.drilldown.outcomes.rejections.length + campaign.drilldown.outcomes.withdrawals.length === 0
-            ? <p>No attributed funnel records in this window.</p>
-            : <ul>
-              {campaign.drilldown.qualified_matches.map((record, index) => <li key={`match:${index}:${record.job_id}:${record.evaluated_at}`}>Qualified match · job {record.job_id} · score {record.score} · evaluated {record.evaluated_at}</li>)}
-              {campaign.drilldown.applications.map((record, index) => <li key={`application:${index}:${record.application_id}`}>Application · {record.application_id} · job {record.job_id} · {record.lineage_status} · created {record.created_at || 'unknown'}</li>)}
-              {campaign.drilldown.responses.map((record, index) => <li key={`response:${index}:${record.application_id}:${record.occurred_at}`}>Response · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
-              {campaign.drilldown.interviews.map((record, index) => <li key={`interview:${index}:${record.application_id}:${record.occurred_at}`}>Interview · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
-              {campaign.drilldown.outcomes.offers.map((record, index) => <li key={`offer:${index}:${record.application_id}:${record.occurred_at}`}>Offer · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
-              {campaign.drilldown.outcomes.rejections.map((record, index) => <li key={`rejection:${index}:${record.application_id}:${record.occurred_at}`}>Rejection · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
-              {campaign.drilldown.outcomes.withdrawals.map((record, index) => <li key={`withdrawal:${index}:${record.application_id}:${record.occurred_at}`}>Withdrawal · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
-            </ul>}
-        </section>
-        <p>{campaign.attribution_coverage === 'DISCOVERY_ONLY' ? 'Campaign attribution covers discovery runs only.' : campaign.attribution_coverage === 'DISCOVERY_AND_FUNNEL' ? 'Campaign attribution includes explicit downstream lineage records.' : 'This activity is unattributed to a campaign; records without deterministic campaign lineage are shown here as unknown/unattributed.'}</p>
-      </article>)}
+      {visible.campaigns.map((campaign, index) => <CampaignGroupCard
+        key={`${visible.profile_id}:${visible.window.start_at || ''}:${visible.window.end_at || ''}:${campaign.campaign_id || 'unattributed'}:${campaign.source}:${index}`}
+        campaign={campaign}
+      />)}
       <ul>{visible.limitations.map((item, index) => <li key={`${index}:${item}`}>{item}</li>)}</ul>
     </>}
   </section>;

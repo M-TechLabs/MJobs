@@ -692,6 +692,171 @@
   border-top: 1px solid var(--color-border);
 }
 
+.campaign-analytics-head,
+.campaign-section-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: space-between;
+  gap: var(--space-2);
+}
+
+.campaign-analytics-head h3,
+.campaign-section-head h4 {
+  margin: 0;
+}
+
+.campaign-analytics-coverage {
+  display: inline-flex;
+  align-items: center;
+  padding: 2px var(--space-2);
+  border-radius: var(--radius-pill);
+  border: 1px solid var(--color-border);
+  background: var(--color-surface-raised);
+  color: var(--color-muted);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+}
+
+.campaign-analytics-coverage.is-discovery_and_funnel {
+  color: var(--color-success);
+  background: var(--color-success-bg);
+  border-color: var(--color-success-border);
+}
+
+.campaign-analytics-coverage.is-unattributed {
+  color: var(--color-warning);
+  background: var(--color-warning-bg);
+  border-color: var(--color-warning-border);
+}
+
+.campaign-analytics-denominators,
+.campaign-drilldown-reconciliation {
+  font-size: var(--type-sm);
+  color: var(--color-muted);
+}
+
+.campaign-funnel-chart {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+}
+
+.campaign-stage-reset[aria-pressed="true"] {
+  background: var(--color-selection);
+  color: var(--color-selection-text);
+  border-color: var(--color-border-control);
+}
+
+.campaign-funnel-bars {
+  display: grid;
+  gap: var(--space-2);
+}
+
+.campaign-funnel-row {
+  display: grid;
+  grid-template-columns: minmax(120px, 160px) minmax(80px, 1fr) minmax(90px, auto);
+  align-items: center;
+  gap: var(--space-3);
+  width: 100%;
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-control);
+  text-align: left;
+}
+
+.campaign-funnel-row:hover {
+  background: var(--color-hover);
+}
+
+.campaign-funnel-row.is-selected {
+  background: var(--color-selection);
+  border-color: var(--color-primary);
+}
+
+.campaign-funnel-row.is-unknown .campaign-funnel-value {
+  color: var(--color-muted);
+  font-weight: var(--weight-body);
+}
+
+.campaign-funnel-track {
+  display: block;
+  height: 10px;
+  border-radius: var(--radius-pill);
+  background: var(--color-surface-raised);
+  border: 1px solid var(--color-border);
+  overflow: hidden;
+}
+
+.campaign-funnel-fill {
+  display: block;
+  height: 100%;
+  border-radius: var(--radius-pill);
+  background: var(--color-primary);
+}
+
+.campaign-funnel-fill.is-unknown,
+.campaign-funnel-fill.is-partial {
+  background: var(--color-warning);
+}
+
+.campaign-funnel-fill.is-rejections,
+.campaign-funnel-fill.is-withdrawals {
+  background: var(--color-danger);
+}
+
+.campaign-funnel-value {
+  text-align: right;
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+.campaign-funnel-value small {
+  color: var(--color-muted);
+  font-weight: var(--weight-body);
+}
+
+.campaign-daily-list {
+  display: grid;
+  gap: var(--space-2);
+  list-style: none;
+  padding: 0;
+  margin: var(--space-2) 0 0;
+}
+
+.campaign-daily-row {
+  display: grid;
+  grid-template-columns: minmax(200px, 1fr) minmax(80px, 1fr);
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--type-sm);
+}
+
+.campaign-drilldown-list {
+  display: grid;
+  gap: var(--space-1);
+  overflow-wrap: anywhere;
+}
+
+@media (max-width: 780px) {
+  .campaign-funnel-row,
+  .campaign-daily-row {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-1);
+  }
+
+  .campaign-funnel-value {
+    text-align: left;
+  }
+}
+
 @media (max-width: 1100px) {
   .saved-search-tech-grid {
     grid-template-columns: repeat(3, minmax(0, 1fr));
