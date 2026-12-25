@@ -526,10 +526,10 @@ class CompanyNameConfirmationMigrationTests(unittest.TestCase):
                     ))
                 with patch.dict(os.environ, {"MJOBS_DATABASE_URL": url}):
                     with self.assertRaises(RuntimeError):
-                        command.downgrade(config, "20261222sf01")
+                        command.downgrade(config, "20261224ro01")
                     with engine.begin() as connection:
                         connection.execute(m.company_name_confirmations.delete())
-                    command.downgrade(config, "20261222sf01")
+                    command.downgrade(config, "20261224ro01")
                 self.assertFalse(
                     inspect(engine).has_table("company_name_confirmations"),
                 )

@@ -1,14 +1,14 @@
 """Persist profile-scoped exact company-name confirmations for cover letters.
 
 Revision ID: 20261225cn01
-Revises: 20261222sf01
+Revises: 20261224ro01
 """
 from alembic import op
 import sqlalchemy as sa
 
 
 revision = "20261225cn01"
-down_revision = "20261222sf01"
+down_revision = "20261224ro01"
 branch_labels = None
 depends_on = None
 
