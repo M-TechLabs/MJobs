@@ -179,7 +179,7 @@ def _job_source_resolution(connection, job_ids):
                 m.postings.join(
                     m.posting_value_candidates,
                     m.posting_value_candidates.c.posting_id == m.postings.c.id,
-                ).join(
+                ).outerjoin(
                     m.source_quality_observations,
                     m.source_quality_observations.c.id
                     == m.posting_value_candidates.c.quality_observation_id,
@@ -317,6 +317,7 @@ def _application_lineage(connection, profile_id, application_ids):
             receipts[row["entity_id"]].append(row)
     for application_id in application_ids:
         candidates = []
+        timestamp_invalid = False
         for row in receipts.get(application_id, ()):
             payload = row["payload"]
             if not isinstance(payload, dict):
@@ -327,9 +328,20 @@ def _application_lineage(connection, profile_id, application_ids):
             raw_campaign = config.get("campaign_id")
             if raw_campaign is None:
                 continue
-            document_version = payload.get("document_version")
-            if type(document_version) is not int or document_version < 0:
+            moment = _parse_utc(row["timestamp"])
+            if moment is None:
+                timestamp_invalid = True
+                continue
+            raw_document_version = payload.get("document_version")
+            if raw_document_version is None:
                 document_version = 0
+                version_invalid = False
+            elif type(raw_document_version) is not int or raw_document_version < 0:
+                document_version = 0
+                version_invalid = True
+            else:
+                document_version = raw_document_version
+                version_invalid = False
             version = config.get("campaign_configuration_version")
             version = (version if isinstance(version, str)
                        and _CONFIGURATION_VERSION.fullmatch(version) else None)
@@ -337,20 +349,41 @@ def _application_lineage(connection, profile_id, application_ids):
                 "campaign_id": raw_campaign if _valid_id(raw_campaign) else None,
                 "valid": _valid_id(raw_campaign),
                 "version": version,
-                "key": (_parse_utc(row["timestamp"]) or datetime.min.replace(tzinfo=timezone.utc),
-                        document_version),
+                "moment": moment,
                 "document_version": document_version,
+                "version_invalid": version_invalid,
                 "timestamp": _canonical(row["timestamp"]),
                 "row_id": row["id"],
             })
-        if not candidates:
+        if timestamp_invalid:
+            lineage[application_id] = {
+                "campaign_id": None, "status": "INVALID",
+                "configuration_version": None,
+            }
+        elif not candidates:
             lineage[application_id] = {
                 "campaign_id": None, "status": "MISSING",
                 "configuration_version": None,
             }
         else:
-            newest = max(candidate["key"] for candidate in candidates)
-            winning = [candidate for candidate in candidates if candidate["key"] == newest]
+            newest_moment = max(candidate["moment"] for candidate in candidates)
+            at_newest_moment = [
+                candidate for candidate in candidates
+                if candidate["moment"] == newest_moment
+            ]
+            if any(candidate["version_invalid"] for candidate in at_newest_moment):
+                lineage[application_id] = {
+                    "campaign_id": None, "status": "INVALID",
+                    "configuration_version": None,
+                }
+                continue
+            newest_version = max(
+                candidate["document_version"] for candidate in at_newest_moment
+            )
+            winning = [
+                candidate for candidate in at_newest_moment
+                if candidate["document_version"] == newest_version
+            ]
             if any(not candidate["valid"] for candidate in winning):
                 lineage[application_id] = {
                     "campaign_id": None, "status": "INVALID",
@@ -364,14 +397,13 @@ def _application_lineage(connection, profile_id, application_ids):
                     "configuration_version": None,
                 }
             else:
-                winner = max(
-                    winning,
-                    key=lambda item: (item["document_version"], item["row_id"]),
-                )
+                versions = {candidate["version"] for candidate in winning}
                 lineage[application_id] = {
-                    "campaign_id": winner["campaign_id"],
+                    "campaign_id": next(iter(campaign_ids)),
                     "status": "ATTRIBUTED",
-                    "configuration_version": winner["version"],
+                    "configuration_version": (
+                        next(iter(versions)) if len(versions) == 1 else None
+                    ),
                 }
     return lineage
 
@@ -403,7 +435,7 @@ def _application_events(connection, profile_id, apps_by_id, start, end):
             if not isinstance(payload, dict):
                 continue
             status = payload.get("status")
-            attribution = payload.get("attribution", "USER_REPORTED")
+            attribution = payload.get("attribution")
             stage = _STATUS_STAGES.get(status)
             if stage is None or attribution not in _USER_ATTRIBUTIONS:
                 continue
@@ -706,19 +738,27 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
         withdrawals = sorted(entry["withdrawals"],
                              key=lambda item: (item["occurred_at"], item["application_id"],
                                                item["record_kind"], item["kind"]))
-        outcome_app_ids = {record["application_id"] for records in
-                           (offers, rejections, withdrawals) for record in records}
-        outcome_unknown = len(entry["window_app_ids"] - outcome_app_ids)
-        drilldown_matches, truncated_matches = _bounded(matches)
-        drilldown_applications, truncated_apps = _bounded([
+        public_applications = [
             {key: value for key, value in item.items() if not key.startswith("_")}
             for item in applications
-        ])
+        ]
+        outcome_app_ids = {record["application_id"] for records in
+                           (offers, rejections, withdrawals) for record in records}
+        unknown_outcomes = [
+            item for item in public_applications
+            if item["application_id"] not in outcome_app_ids
+        ]
+        outcome_unknown = len(unknown_outcomes)
+        drilldown_matches, truncated_matches = _bounded(matches)
+        drilldown_applications, truncated_apps = _bounded(public_applications)
         drilldown_responses, truncated_responses = _bounded(responses)
         drilldown_interviews, truncated_interviews = _bounded(interviews)
         drilldown_offers, truncated_offers = _bounded(offers)
         drilldown_rejections, truncated_rejections = _bounded(rejections)
         drilldown_withdrawals, truncated_withdrawals = _bounded(withdrawals)
+        drilldown_unknown_outcomes, truncated_unknown_outcomes = _bounded(
+            unknown_outcomes,
+        )
         has_funnel = bool(batches or applications or responses or interviews
                           or offers or rejections or withdrawals)
         if sample_size == 0 and not has_funnel:
@@ -765,7 +805,7 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
             },
             "configurations": sorted(
                 report_configurations.values(),
-                key=lambda item: (item.get("updated_at", ""), item["name"]),
+                key=lambda item: (item.get("updated_at", ""), item.get("name", "")),
             ) if campaign_id else [],
             "time_series": time_series,
             "attribution_coverage": coverage,
@@ -778,11 +818,12 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
                     "offers": drilldown_offers,
                     "rejections": drilldown_rejections,
                     "withdrawals": drilldown_withdrawals,
+                    "unknown": drilldown_unknown_outcomes,
                 },
                 "truncated": any((
                     truncated_matches, truncated_apps, truncated_responses,
                     truncated_interviews, truncated_offers, truncated_rejections,
-                    truncated_withdrawals,
+                    truncated_withdrawals, truncated_unknown_outcomes,
                 )),
             },
         })

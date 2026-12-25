@@ -589,7 +589,14 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
                              item["outcomes"]["rejections"])
             self.assertEqual(len(drilldown["outcomes"]["withdrawals"]),
                              item["outcomes"]["withdrawals"])
+            self.assertEqual(len(drilldown["outcomes"]["unknown"]),
+                             item["outcomes"]["unknown"])
             self.assertFalse(drilldown["truncated"])
+        self.assertEqual(
+            [record["application_id"] for record in
+             unattributed_feed_a["drilldown"]["outcomes"]["unknown"]],
+            ["app-legacy"],
+        )
 
         # Cross-group totals partition the underlying profile records in-window.
         with self.store.engine.connect() as connection:
@@ -797,6 +804,143 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
             [("campaign-a", "UNKNOWN", 1)],
         )
 
+    def test_candidate_missing_quality_observation_stays_unknown(self):
+        self._job("job-dangling-obs")
+        self._source_candidate("job-dangling-obs", "resolved",
+                               timestamp="2026-10-01T08:00:00Z",
+                               resolved_source=True)
+        source_id = "feed-a"
+        source = self.sources[source_id]
+        company_source_id = self.company_sources[source_id]
+        posting_id = "post-job-dangling-obs-dangling"
+        raw = {"synthetic": True, "label": "dangling"}
+        checksum = hashlib.sha256(
+            json.dumps(raw, sort_keys=True, separators=(",", ":")).encode()
+        ).hexdigest()
+        snapshot_id = identity(posting_id, checksum)
+        with self.store.engine.connect() as connection:
+            connection.exec_driver_sql("PRAGMA foreign_keys = OFF")
+            try:
+                connection.execute(m.postings.insert().values(
+                    id=posting_id, job_id="job-dangling-obs",
+                    source=source["endpoint"], source_job_id="native-dangling",
+                    source_url=source["endpoint"],
+                    application_url=f"https://{source_id}.example.test/apply/dangling",
+                    raw=raw, fetched_at="2026-10-01T08:05:00Z",
+                ))
+                connection.execute(m.posting_snapshots.insert().values(
+                    id=snapshot_id, posting_id=posting_id, raw=raw,
+                    sha256=checksum, retrieved_at="2026-10-01T08:05:00Z",
+                ))
+                connection.execute(m.posting_value_candidates.insert().values(
+                    id=identity("posting-value", posting_id, "dangling"),
+                    posting_id=posting_id,
+                    posting_snapshot_id=snapshot_id,
+                    company_source_id=company_source_id,
+                    quality_observation_id="missing-observation-id",
+                    observed_at="2026-10-01T08:05:00Z",
+                    first_party_observed=None,
+                    normalized={"title": "Role job-dangling-obs", "attributes": {}},
+                    application_url="",
+                ))
+                connection.commit()
+            finally:
+                connection.exec_driver_sql("PRAGMA foreign_keys = ON")
+        self._application("app-dangling-obs", "job-dangling-obs",
+                          created_at="2026-10-08T12:00:00Z")
+        self._receipt("app-dangling-obs", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T12:00:00Z")
+        body = self._report("2026-10-08T00:00:00Z", "2026-10-09T00:00:00Z")
+        self.assertEqual(
+            [(item["campaign_id"], item["source"], item["applications"])
+             for item in body["campaigns"]],
+            [("campaign-a", "UNKNOWN", 1)],
+        )
+
+    def test_receipt_with_unparseable_timestamp_fails_closed_as_invalid(self):
+        self._job("job-bad-ts", "feed-a")
+        self._application("app-bad-ts", "job-bad-ts",
+                          created_at="2026-10-08T12:00:00Z")
+        self._receipt("app-bad-ts", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T12:00:00Z")
+        self._receipt("app-bad-ts", "campaign-b", CONFIG_V2,
+                      timestamp="not-a-timestamp")
+        body = self._report("2026-10-08T00:00:00Z", "2026-10-09T00:00:00Z")
+        report, = body["campaigns"]
+        self.assertIsNone(report["campaign_id"])
+        self.assertEqual(report["attribution_coverage"], "UNATTRIBUTED")
+        record, = report["drilldown"]["applications"]
+        self.assertEqual(record["application_id"], "app-bad-ts")
+        self.assertEqual(record["lineage_status"], "INVALID")
+        self.assertIsNone(record["campaign_configuration_version"])
+
+    def test_conflicting_config_version_on_same_newest_campaign_clears_version(self):
+        self._job("job-conflict-ver", "feed-a")
+        self._application("app-conflict-ver", "job-conflict-ver",
+                          created_at="2026-10-08T12:00:00Z")
+        self._receipt("app-conflict-ver", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T12:00:00Z", document_version=1)
+        self._receipt("app-conflict-ver", "campaign-a", CONFIG_V2,
+                      timestamp="2026-10-08T12:00:00Z", document_version=1)
+        body = self._report("2026-10-08T00:00:00Z", "2026-10-09T00:00:00Z")
+        report, = body["campaigns"]
+        self.assertEqual(report["campaign_id"], "campaign-a")
+        record, = report["drilldown"]["applications"]
+        self.assertEqual(record["lineage_status"], "ATTRIBUTED")
+        self.assertIsNone(record["campaign_configuration_version"])
+
+    def test_malformed_document_version_at_newest_timestamp_fails_closed(self):
+        self._job("job-bad-dv-new", "feed-a")
+        self._application("app-bad-dv-new", "job-bad-dv-new",
+                          created_at="2026-10-08T12:00:00Z")
+        self._receipt("app-bad-dv-new", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T12:00:00Z", document_version=2)
+        self._receipt("app-bad-dv-new", "campaign-b", CONFIG_V2,
+                      timestamp="2026-10-08T12:00:00Z", document_version="v2")
+        self._job("job-bad-dv-stale", "feed-a")
+        self._application("app-bad-dv-stale", "job-bad-dv-stale",
+                          created_at="2026-10-08T12:00:00Z")
+        self._receipt("app-bad-dv-stale", "campaign-b", CONFIG_V1,
+                      timestamp="2026-10-01T12:00:00Z", document_version=-1)
+        self._receipt("app-bad-dv-stale", "campaign-a", CONFIG_V2,
+                      timestamp="2026-10-08T12:00:00Z", document_version=1)
+        body = self._report("2026-10-08T00:00:00Z", "2026-10-09T00:00:00Z")
+        groups = {(item["campaign_id"], item["source"]): item
+                  for item in body["campaigns"]}
+        good, = groups[("campaign-a", "feed-a")]["drilldown"]["applications"]
+        self.assertEqual(good["application_id"], "app-bad-dv-stale")
+        self.assertEqual(good["lineage_status"], "ATTRIBUTED")
+        bad, = groups[(None, "feed-a")]["drilldown"]["applications"]
+        self.assertEqual(bad["application_id"], "app-bad-dv-new")
+        self.assertEqual(bad["lineage_status"], "INVALID")
+
+    def test_pipeline_status_missing_explicit_attribution_is_excluded(self):
+        self._job("job-no-attr", "feed-a")
+        self._application("app-no-attr", "job-no-attr",
+                          created_at="2026-10-08T12:00:00Z")
+        self._receipt("app-no-attr", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T12:00:00Z")
+        with self.store.engine.begin() as connection:
+            connection.execute(m.audit.insert().values(
+                id=identity("application-tracking-event", "fixture",
+                            "app-no-attr", "missing-attr"),
+                entity_id=identity("application-tracking", "fixture",
+                                   "app-no-attr"),
+                action="APPLICATION_PIPELINE_STATUS",
+                payload={"status": "INTERVIEW", "sequence": 1},
+                timestamp="2026-10-09T09:00:00Z",
+            ))
+        body = self._report("2026-10-08T00:00:00Z", "2026-10-10T00:00:00Z")
+        report, = body["campaigns"]
+        self.assertEqual(report["interviews"], 0)
+        self.assertEqual(report["sample_sizes"]["raw_application_events"], 0)
+        self.assertEqual(report["outcomes"]["unknown"], 1)
+        self.assertEqual(
+            [item["application_id"] for item in
+             report["drilldown"]["outcomes"]["unknown"]],
+            ["app-no-attr"],
+        )
+
     def test_drillthrough_truncates_display_lists_but_keeps_exact_counts(self):
         profile_version = self.store.profile("fixture")["version"]
         count = 501
@@ -852,8 +996,10 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
         report, = body["campaigns"]
         self.assertEqual(report["applications"], count)
         self.assertEqual(report["responses"], count)
+        self.assertEqual(report["outcomes"]["unknown"], count)
         self.assertEqual(len(report["drilldown"]["applications"]), 500)
         self.assertEqual(len(report["drilldown"]["responses"]), 500)
+        self.assertEqual(len(report["drilldown"]["outcomes"]["unknown"]), 500)
         self.assertTrue(report["drilldown"]["truncated"])
 
     def test_time_window_filters_each_stage_and_preserves_configuration(self):

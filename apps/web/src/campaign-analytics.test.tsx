@@ -20,7 +20,7 @@ const report = (profile_id: string, overrides: Partial<CampaignAnalyticsReport> 
     attribution_coverage: 'DISCOVERY_ONLY',
     drilldown: {
       qualified_matches: [], applications: [], responses: [], interviews: [],
-      outcomes: {offers: [], rejections: [], withdrawals: []}, truncated: false,
+      outcomes: {offers: [], rejections: [], withdrawals: [], unknown: []}, truncated: false,
     },
   }], limitations: ['Observational counts do not establish cause.'], ...overrides,
 });
@@ -237,47 +237,95 @@ describe('CampaignAnalytics', () => {
     expect(host.textContent).toContain('Applications: 0; responses: 0; interviews: 0; outcomes: 0 offers, 0 rejections, 0 withdrawals, 0 unknown.');
     expect(host.textContent).toContain('Funnel drill-through');
   });
-  it('renders attributed funnel counts and deduplicated drill-through records', async () => {
+  it('renders attributed funnel counts, chart bars, and interactive stage drill-through', async () => {
     const base = report('profile-a').campaigns[0];
+    const configVersion = `sha256:${'a'.repeat(64)}`;
     const funnel: CampaignAnalyticsReport['campaigns'][number] = {
       ...base,
       qualified_matches: 1,
       applications: 2,
       responses: 1,
       interviews: 1,
-      outcomes: {offers: 1, rejections: 1, withdrawals: 0, unknown: 0},
+      outcomes: {offers: 1, rejections: 0, withdrawals: 0, unknown: 1},
       sample_sizes: {
         ...base.sample_sizes, match_batches: 2, match_results: 2, applications: 2,
-        raw_application_events: 12, deduplicated_application_events: 4, outcome_unknown: 0,
+        raw_application_events: 12, deduplicated_application_events: 3, outcome_unknown: 1,
       },
       attribution_coverage: 'DISCOVERY_AND_FUNNEL',
       drilldown: {
         qualified_matches: [{job_id: 'job-1', evaluated_at: '2026-10-08T10:00:00.000000+00:00', score: 80}],
-        applications: [{
-          application_id: 'app-1', job_id: 'job-1',
-          created_at: '2026-10-08T12:00:00.000000+00:00', state: 'PREPARED',
-          target: 'REAL', lineage_status: 'ATTRIBUTED',
-          campaign_configuration_version: `sha256:${'a'.repeat(64)}`,
-        }],
+        applications: [
+          {
+            application_id: 'app-1', job_id: 'job-1',
+            created_at: '2026-10-08T12:00:00.000000+00:00', state: 'PREPARED',
+            target: 'REAL', lineage_status: 'ATTRIBUTED',
+            campaign_configuration_version: configVersion,
+          },
+          {
+            application_id: 'app-2', job_id: 'job-2',
+            created_at: '2026-10-08T13:00:00.000000+00:00', state: 'PREPARED',
+            target: 'REAL', lineage_status: 'ATTRIBUTED',
+            campaign_configuration_version: null,
+          },
+        ],
         responses: [{
           application_id: 'app-1', record_kind: 'PIPELINE_STATUS',
           kind: 'RECRUITER_CONTACT', occurred_at: '2026-10-10T09:00:00.000000+00:00',
           attribution: 'USER_REPORTED',
         }],
-        interviews: [],
-        outcomes: {offers: [], rejections: [], withdrawals: []},
+        interviews: [{
+          application_id: 'app-1', record_kind: 'PIPELINE_STATUS',
+          kind: 'INTERVIEW', occurred_at: '2026-10-11T09:00:00.000000+00:00',
+          attribution: 'USER_REPORTED',
+        }],
+        outcomes: {
+          offers: [{
+            application_id: 'app-1', record_kind: 'PIPELINE_STATUS',
+            kind: 'OFFER', occurred_at: '2026-10-12T09:00:00.000000+00:00',
+            attribution: 'USER_REPORTED',
+          }],
+          rejections: [],
+          withdrawals: [],
+          unknown: [{
+            application_id: 'app-2', job_id: 'job-2',
+            created_at: '2026-10-08T13:00:00.000000+00:00', state: 'PREPARED',
+            target: 'REAL', lineage_status: 'ATTRIBUTED',
+            campaign_configuration_version: null,
+          }],
+        },
         truncated: false,
       },
     };
     await mount(<CampaignAnalytics profileId="profile-a" request={async () => report('profile-a', {campaigns: [funnel]})}/>);
     expect(host.textContent).toContain('Qualified matches: 1 from 2 captured match results.');
-    expect(host.textContent).toContain('Applications: 2; responses: 1; interviews: 1; outcomes: 1 offers, 1 rejections, 0 withdrawals, 0 unknown.');
+    expect(host.textContent).toContain('Applications: 2; responses: 1; interviews: 1; outcomes: 1 offers, 0 rejections, 0 withdrawals, 1 unknown.');
+    expect(host.textContent).toContain('Sample sizes: 2 campaign match batches; 12 raw application events deduplicated to 3.');
+    expect(host.textContent).toContain('Observational rates: qualified 50.0% (1/2), response 50.0% (1/2), interview 50.0% (1/2), unknown outcome 50.0% (1/2).');
     expect(host.textContent).toContain('Campaign attribution includes explicit downstream lineage records.');
+    const chart = host.querySelector('section[aria-label="Funnel chart"]')!;
+    expect(chart.querySelector('[data-stage="qualified_matches"]')?.getAttribute('data-count')).toBe('1');
+    expect(chart.querySelector('[data-stage="applications"]')?.getAttribute('data-count')).toBe('2');
+    expect(chart.querySelector('[data-stage="unknown"]')?.getAttribute('data-count')).toBe('1');
     const drill = host.querySelector('section[aria-label="Funnel drill-through"]')!;
     expect(drill.textContent).toContain('Deduplicated records counted above.');
+    expect(drill.textContent).toContain('Showing 7 of 7 deduplicated records.');
     expect(drill.textContent).toContain('job-1');
     expect(drill.textContent).toContain('app-1');
     expect(drill.textContent).toContain('RECRUITER_CONTACT');
+    expect(drill.querySelector(`[title="${configVersion}"]`)).not.toBeNull();
+
+    await act(async () => {fireEvent.click(chart.querySelector('[data-stage="responses"]')!);});
+    expect(drill.textContent).toContain('Showing 1 of 1 deduplicated record for responses.');
+    expect(drill.textContent).toContain('RECRUITER_CONTACT');
+    expect(drill.textContent).not.toContain('Qualified match');
+
+    await act(async () => {fireEvent.click(chart.querySelector('[data-stage="unknown"]')!);});
+    expect(drill.textContent).toContain('Showing 1 of 1 deduplicated record for unknown outcomes.');
+    expect(drill.textContent).toContain('Unknown outcome · app-2');
+    expect(drill.textContent).not.toContain('RECRUITER_CONTACT');
+
+    await act(async () => {fireEvent.click(chart.querySelector('[data-stage="unknown"]')!);});
+    expect(drill.textContent).toContain('Showing 7 of 7 deduplicated records.');
   });
   it('reports an unavailable response and retries only on explicit request', async () => {
     const request = vi.fn()

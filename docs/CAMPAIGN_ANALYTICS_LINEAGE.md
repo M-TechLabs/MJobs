@@ -10,13 +10,14 @@ campaign attribution from event timing, job overlap, or source overlap.
 | --- | --- | --- |
 | Discovered jobs | `SEARCH_RUN_COMPLETED` / `_FAILED` / `_CANCELLED` audit events | Event must carry a valid `campaign_id` and a `campaign_snapshot` with the same id. Legacy runs without that pair are reported with `campaign_id: null` and `attribution_coverage: "UNATTRIBUTED"`. |
 | Qualified matches | Immutable `selected_search_match_snapshots` + `selected_search_match_results` | Snapshot `search_profile_id` is the campaign id and its `evaluated_at` must be in the window. A job is counted once per campaign at its earliest qualifying capture in the window when its captured score is at least 75 (the existing strong-match boundary). Replayed or later captures of the same job do not add another match. |
-| Applications | `DOCUMENTS_PREPARED` audit receipt on the application with `preparation_config.campaign_id` | The newest explicit campaign receipt, ordered by receipt timestamp then `document_version`, wins. Exact duplicate receipts for the same campaign remain one link. Stale malformed receipts older than the newest explicit receipt are ignored; a malformed newest receipt is `INVALID`. If the newest timestamp/version has conflicting campaign ids the link is `AMBIGUOUS`; no campaign receipt is `MISSING`. All three are unattributed (`campaign_id: null`) and never guessed. |
-| Responses | Explicit user-reported `APPLICATION_PIPELINE_STATUS` (`RECRUITER_CONTACT`, including reviewed email-status `USER_REPORTED_EMAIL` records) or observed resume-outcome events (`RESPONSE`, `SCREEN`) | Counted per attributed application; duplicate events for the same application and stage count once using the earliest in-window event. |
+| Applications | `DOCUMENTS_PREPARED` audit receipt on the application with `preparation_config.campaign_id` | The newest explicit campaign receipt, ordered by receipt UTC timestamp then `document_version`, wins. Exact duplicate receipts for the same campaign remain one link. If two newest receipts agree on `campaign_id` but disagree on `campaign_configuration_version`, the campaign stays attributed and `campaign_configuration_version` is `null`. Stale malformed campaign ids or document versions older than the newest receipt timestamp are ignored; a malformed newest campaign id or malformed `document_version` at the newest timestamp is `INVALID`. Any campaign receipt with an unparseable or timezone-naive timestamp makes receipt ordering indeterminate and fails closed as `INVALID`. If the newest timestamp/version has conflicting campaign ids the link is `AMBIGUOUS`; no campaign receipt is `MISSING`. All three are unattributed (`campaign_id: null`) and never guessed. |
+| Responses | Explicit user-reported `APPLICATION_PIPELINE_STATUS` (`RECRUITER_CONTACT`, including reviewed email-status `USER_REPORTED_EMAIL` records; payloads missing explicit `attribution` are excluded) or observed resume-outcome events (`RESPONSE`, `SCREEN`) | Counted per attributed application; duplicate events for the same application and stage count once using the earliest in-window event. |
 | Interviews | Explicit user-reported pipeline status (`INTERVIEW`, `TECHNICAL_INTERVIEW`, `FINAL_INTERVIEW`, including `USER_REPORTED_EMAIL`) or observed resume-outcome event (`INTERVIEW`) | Counted per attributed application and deduplicated across both event stores and repeated statuses. |
 | Outcomes | Explicit user-reported pipeline status (including `USER_REPORTED_EMAIL`) or observed resume-outcome event (`OFFER`, `REJECTED`, `WITHDRAWN`) | Offers, rejections and withdrawals are counted per attributed application with the same cross-store deduplication. `outcomes.unknown` is the number of attributed applications created in the window with no outcome event in the window. |
 
 Job source lineage is resolved from immutable posting candidate observations
-(`source_quality_observations.configured_source_id`, falling back to the
+(`source_quality_observations.configured_source_id`, left-joined so candidates
+missing a quality observation are never silently dropped, falling back to the
 candidate's normalized `attributes.source_id`). A group source is used only
 when every candidate observation for that job resolves to the same unique
 source; any unresolved or conflicting observation is reported as
@@ -40,9 +41,9 @@ job's recorded `attributes.source_id` when it is valid, otherwise `UNKNOWN`.
   `deduplicated_application_events`, and `outcome_unknown`.
 - `drilldown` returns the deduplicated records counted in each stage
   (`qualified_matches`, `applications`, `responses`, `interviews`,
-  `outcomes.offers` / `rejections` / `withdrawals`) and a `truncated` flag
-  when a list exceeds the 500-record display bound. Counts remain exact when
-  the display list is truncated.
+  `outcomes.offers` / `rejections` / `withdrawals` / `unknown`) and a
+  `truncated` flag when any list exceeds the 500-record display bound. Counts
+  remain exact when a display list is truncated.
 - Out-of-window application rows never create a campaign/source group by
   themselves; groups require an in-window discovery run, match capture or
   attributed application/stage event. An empty window therefore returns no
@@ -67,6 +68,7 @@ job's recorded `attributes.source_id` when it is valid, otherwise `UNKNOWN`.
   stale malformed receipts, partially unresolved source observations, the
   500-record drill-through truncation bound, and a generated campaign
   preparation receipt.
-- `apps/web/src/campaign-analytics.test.tsx` and
-  `tests/browser/test_campaign_analytics_connected_460.py` cover mounted
-  rendering and truthful unknown/unattributed readback.
+- `apps/web/src/campaign-analytics.tsx`, `apps/web/src/campaign-analytics.test.tsx`,
+  and `tests/browser/test_campaign_analytics_connected_460.py` cover mounted
+  rendering, the observational funnel and daily discovery charts, interactive
+  stage drill-through reconciliation, and truthful unknown/unattributed readback.
