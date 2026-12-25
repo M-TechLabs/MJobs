@@ -406,6 +406,8 @@
         || row.job_id !== expected.jobId
         || row.profile_version !== expected.profileVersion
         || saved.review_status !== 'APPROVED'
+        || saved.user_edited !== true
+        || saved.edited_text_sha256 !== expected.previewSha256
         || saved.base_document_version !== expected.baseDocumentVersion
         || saved.profile_id !== expected.profileId
         || saved.profile_version !== expected.profileVersion
@@ -532,6 +534,8 @@
         backendOrigin: identity.backendOrigin,
       },
       previewText: response.preview_text,
+      companyClaimTexts: (response.company_claims || []).map(claim => claim.text),
+      companyClaimsHaveSources: (response.company_claims || []).every(claim => claim.sources.length > 0),
       companyClaimsText: companyClaimsText(response),
       beforeText,
       beforeStyle,
@@ -542,6 +546,25 @@
         content_status: response.company_context.content_status,
         source_url: response.company_context.source_url,
       },
+    };
+  }
+
+  // User edits remain bound to the exact verified preview. Every company claim
+  // must retain its generated, source-grounded wording before it can be saved.
+  function adaptCoverLetterEdit({ reviewed, text }) {
+    if (!reviewed || reviewed.status !== 'READY_FOR_USER_REVIEW'
+        || !reviewed.identity || !validText(text, MAX_COVER_TEXT) || !text.trim()
+        || reviewed.companyClaimsHaveSources !== true
+        || !Array.isArray(reviewed.companyClaimTexts)
+        || reviewed.companyClaimTexts.some(claim => typeof claim !== 'string'
+          || !claim.trim() || !text.includes(claim))) return blocked();
+    return {
+      status: 'READY_FOR_REVIEW',
+      identity: reviewed.identity,
+      beforeText: reviewed.previewText,
+      afterText: text,
+      factEvidence: reviewed.factEvidence,
+      companyClaimsText: reviewed.companyClaimsText,
     };
   }
 
@@ -796,7 +819,7 @@
   }
 
   const api = {
-    adaptResumeDraftReview, adaptCoverLetterPreview, adaptResumeDraftEdit,
+    adaptResumeDraftReview, adaptCoverLetterPreview, adaptCoverLetterEdit, adaptResumeDraftEdit,
     validateResumeSaveReceipt, validateCoverLetterApplication,
     validateCoverLetterSaveReceipt, validateReviewedCoverLetterReadback,
     coverIssuedFingerprints, resumePreviewFingerprint, sha256Hex,

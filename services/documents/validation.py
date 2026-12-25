@@ -210,6 +210,63 @@ def validate_assertions(kind, paragraphs, profile, fact_ids, job_title=None, tem
     return _claim_evidence(fact_ids, eligible, profile_facts)
 
 
+def validate_reviewed_cover_letter_edit(paragraphs, profile, fact_ids, company_claims):
+    """Validate an explicitly user-edited letter against retained provenance.
+
+    Freeform wording is user-authored, while its source fact set and every
+    company claim remain bound to the checked generated preview. New dates or
+    numeric claims without a career fact or cited company source are rejected.
+    """
+    if (not isinstance(paragraphs, list) or not paragraphs or len(paragraphs) > 100
+            or any(not isinstance(text, str) or len(text) > 4000
+                   for text in paragraphs)):
+        raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter paragraphs are invalid')
+    if not any(text.strip() for text in paragraphs):
+        raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter is empty')
+    profile_facts = profile.get('facts') if isinstance(profile, dict) else None
+    if not isinstance(profile_facts, list):
+        raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter facts are unavailable')
+    eligible = {}
+    for row in profile_facts:
+        if (isinstance(row, dict) and isinstance(row.get('fact_id'), str)
+                and row.get('verified') is True and row.get('user_approved') is True
+                and type(row.get('confidence')) in (int, float) and row['confidence'] >= 80
+                and isinstance(row.get('source'), str) and row['source'].strip()
+                and isinstance(row.get('text'), str) and row['text'].strip()):
+            eligible[row['fact_id']] = row['text']
+    if (not isinstance(fact_ids, list) or not fact_ids
+            or any(not isinstance(identifier, str) for identifier in fact_ids)
+            or len(set(fact_ids)) != len(fact_ids)
+            or any(identifier not in eligible for identifier in fact_ids)):
+        raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter references unapproved or missing career facts')
+    if not isinstance(company_claims, list):
+        raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter company claims are unavailable')
+    full_text = '\n\n'.join(paragraphs)
+    trusted_source_texts = [eligible[identifier] for identifier in fact_ids]
+    for claim in company_claims:
+        if (not isinstance(claim, dict) or not isinstance(claim.get('text'), str)
+                or not claim['text'].strip() or not isinstance(claim.get('sources'), list)
+                or not claim['sources'] or claim['text'] not in full_text):
+            raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter removed or ungrounded a company claim')
+        trusted_source_texts.append(claim['text'])
+        for source in claim['sources']:
+            if (not isinstance(source, dict) or not isinstance(source.get('sentence'), str)
+                    or not source['sentence'].strip()):
+                raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter company source evidence is invalid')
+            preceding = source.get('preceding', [])
+            if (not isinstance(preceding, list)
+                    or any(not isinstance(value, str) for value in preceding)):
+                raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter company source evidence is invalid')
+            trusted_source_texts.append(source['sentence'])
+            trusted_source_texts.extend(value for value in preceding if value.strip())
+    _reject_novel_tokens(paragraphs, trusted_source_texts)
+    return {
+        **_claim_evidence(fact_ids, eligible, profile_facts),
+        'strategy': 'USER_REVIEWED_TEXT_BOUND_TO_APPROVED_FACTS_AND_SOURCE_GROUNDED_COMPANY_CLAIMS',
+        'company_claims_preserved': len(company_claims),
+    }
+
+
 def validate_formats(paths, paragraphs):
     if not {'docx', 'pdf'}.issubset(paths):
         raise PreparationError('DOCUMENT_CONTENT_MISMATCH', 'Required document formats are missing')

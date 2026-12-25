@@ -1,5 +1,6 @@
 """Real local API serialization into the companion's tailoring review adapters (MJ-REF-057)."""
 import copy
+import hashlib
 import json
 import shutil
 import subprocess
@@ -13,6 +14,9 @@ from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
+from services.documents.generate import prepare
+from services.documents.errors import PreparationError
+from services.documents.validation import validate_reviewed_cover_letter_edit
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
@@ -124,6 +128,71 @@ const data = JSON.parse(require('node:fs').readFileSync(process.argv[3], 'utf8')
         self.assertIsNone(result["beforeText"])
         tampered = self._run_node(probe, {**payload, "tamper": True})
         self.assertEqual(tampered["status"], "BLOCKED")
+
+    def test_reviewed_cover_letter_edit_saves_exact_text_with_current_provenance(self):
+        profile = self.client.get("/profiles/fixture").json()
+        job = self._job()
+        preview_response = self.client.post(
+            f"/profiles/fixture/jobs/{self.job['id']}/cover-letter-preview",
+            json={
+                "expected_profile_version": profile["version"],
+                "expected_job_fingerprint": job["cover_letter_preview_fingerprint"],
+                "style": "warm", "length": "concise",
+            },
+        )
+        self.assertEqual(preview_response.status_code, 200, preview_response.text)
+        preview = preview_response.json()
+        edited_text = preview["preview_text"] + "\n\nI would welcome the opportunity to contribute."
+        application_id = prepare(self.store, self.job["id"], "fixture", self.root / "documents")
+        saved = self.client.post(
+            f"/profiles/fixture/applications/{application_id}/cover-letter-reviews",
+            json={
+                "expected_profile_version": profile["version"],
+                "expected_job_fingerprint": job["cover_letter_preview_fingerprint"],
+                "expected_base_document_version": 1,
+                "style": "warm", "length": "concise",
+                "preview_sha256": hashlib.sha256(edited_text.encode("utf-8")).hexdigest(),
+                "reviewed_text": edited_text,
+                "request_id": "companion-edited-review-468",
+            },
+        )
+        self.assertEqual(saved.status_code, 201, saved.text)
+        documents = self.client.get(
+            f"/profiles/fixture/applications/{application_id}/documents",
+        ).json()["documents"]
+        row = next(item for item in documents if item["id"] == saved.json()["document_id"])
+        self.assertEqual(row["preview_text"], edited_text)
+        self.assertEqual(row["generation_context"]["reviewed_preview_sha256"],
+                         hashlib.sha256(edited_text.encode("utf-8")).hexdigest())
+        self.assertTrue(row["generation_context"]["user_edited"])
+        self.assertEqual(row["generation_context"]["source_fact_fingerprints"],
+                         preview["source_fact_fingerprints"])
+
+    def test_reviewed_cover_letter_edit_blocks_removed_or_ungrounded_company_claims(self):
+        fact_ids = [row.get("fact_id") or row["id"] for row in self.profile["facts"][:1]]
+        claim = {
+            "field": "summary", "text": "builds regional infrastructure",
+            "sources": [{"sentence": "Example Systems builds regional infrastructure.",
+                         "preceding": [], "origin": "PAGE", "cut_off": False}],
+        }
+        supported = (
+            "I would welcome the opportunity.\n\n"
+            "Example Systems builds regional infrastructure."
+        ).splitlines()
+        receipt = validate_reviewed_cover_letter_edit(
+            supported, self.profile, fact_ids, [claim],
+        )
+        self.assertEqual(receipt["company_claims_preserved"], 1)
+        self.assertEqual(receipt["strategy"],
+                         "USER_REVIEWED_TEXT_BOUND_TO_APPROVED_FACTS_AND_SOURCE_GROUNDED_COMPANY_CLAIMS")
+        with self.assertRaises(PreparationError):
+            validate_reviewed_cover_letter_edit(
+                ["I would welcome the opportunity."], self.profile, fact_ids, [claim],
+            )
+        with self.assertRaises(PreparationError):
+            validate_reviewed_cover_letter_edit(
+                ["I would lead 250 teams."], self.profile, fact_ids, [],
+            )
 
     def test_real_resume_draft_edit_preview_and_save_serialize_into_companion_adapters(self):
         profile = self.client.get("/profiles/fixture").json()
