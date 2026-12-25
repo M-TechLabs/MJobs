@@ -231,8 +231,11 @@ class FakeAPI:
                 self.ready_status, json=deepcopy(self.ready),
                 request=httpx.Request("GET", "http://127.0.0.1:18732/ready"),
             )
-        if (method, path) == ("GET", "/company-sources"):
-            return {"company_sources": []}
+        if (method, path) == ("GET", "/company-sources") or (
+            method == "GET" and path.startswith("/company-sources?")
+        ):
+            return {"company_sources": [], "total_count": 0, "limit": 100,
+                    "has_more": False, "next_cursor": None}
         if (method, path) == ("GET", "/operations"):
             return {"operations": deepcopy(self.operations)}
         if (method, path) == ("GET", "/sources"):

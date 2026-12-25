@@ -83,8 +83,8 @@ from services.ai.cost_controls import AICostPolicy, CandidateScore
 from apps.api.credential_errors import credential_error_boundary
 from services.credentials.vault import CredentialCipher
 from services.company_discovery.public_client import PublicFetchError
-from services.company_discovery.sources import (list_company_job_sources, set_company_source_watch,
-    list_company_source_view_page, set_company_source_pin,
+from services.company_discovery.sources import (list_company_job_sources, list_company_job_sources_page,
+    set_company_source_watch, list_company_source_view_page, set_company_source_pin,
     set_company_source_enabled, list_company_catalog)
 from services.documents.uploads import MAX_UPLOAD_BYTES, UploadIntegrityError, list_resumes, save_resume, read_resume
 from services.documents.alignment_preview import build_alignment_preview
@@ -1028,6 +1028,12 @@ COMPANY_SOURCE_LEGACY_PAGE_SIZE = 100
 
 def _company_sources_pagination_scope(profile_id: str | None) -> str:
     payload = {"profile_id": profile_id, "sort": "company_name,id"}
+    encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
+    return hashlib.sha256(encoded).hexdigest()
+
+
+def _company_sources_registry_pagination_scope(company_id: str | None) -> str:
+    payload = {"company_id": company_id, "sort": "company_id,provider,tenant,id"}
     encoded = json.dumps(payload, sort_keys=True, separators=(",", ":"), ensure_ascii=True).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
 
@@ -2258,8 +2264,50 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         return update_source_control(set_company_source_enabled, source_id, enabled=value.enabled)
 
     @app.get("/company-sources")
-    def company_sources(company_id: str | None = Query(default=None, min_length=1, max_length=128)):
-        return {"company_sources": list_company_job_sources(store, company_id)}
+    def company_sources(
+        company_id: str | None = Query(default=None, min_length=1, max_length=128),
+        limit: int | None = Query(default=None, ge=1, le=100),
+        cursor: str | None = Query(default=None, min_length=1, max_length=512),
+    ):
+        """List company sources from the registry, bounded even when pagination is omitted.
+
+        Legacy callers that omit both limit and cursor keep the original
+        {company_sources: [...]} body while the result fits in one 100-row page;
+        once truncated, the response carries explicit total_count/limit/has_more/
+        next_cursor fields so remaining sources stay reachable.
+        """
+        paginated = limit is not None or cursor is not None
+        scope = _company_sources_registry_pagination_scope(company_id)
+        if not paginated:
+            page_size = COMPANY_SOURCE_LEGACY_PAGE_SIZE
+            offset = 0
+            page = list_company_job_sources_page(store, company_id, limit=page_size, offset=offset)
+            rows = page["company_sources"]
+            total_count = page["total_count"]
+            legacy_truncated = total_count > len(rows)
+        else:
+            page_size = 40 if limit is None else limit
+            offset = _decode_company_sources_cursor(cursor, scope) if cursor is not None else 0
+            page = list_company_job_sources_page(store, company_id, limit=page_size, offset=offset)
+            rows = page["company_sources"]
+            total_count = page["total_count"]
+            if cursor is not None and (total_count == 0 or offset >= total_count):
+                raise HTTPException(
+                    409,
+                    "Company sources pagination cursor points past available results; refresh the listing",
+                )
+            legacy_truncated = False
+        if not paginated and not legacy_truncated:
+            return {"company_sources": rows}
+        has_more = (offset + len(rows)) < total_count
+        next_cursor = _encode_company_sources_cursor(scope, offset + len(rows)) if (has_more and rows) else None
+        return {
+            "company_sources": rows,
+            "total_count": total_count,
+            "limit": page_size,
+            "next_cursor": next_cursor,
+            "has_more": has_more,
+        }
 
     @app.put('/company-sources/{source_id}/monitoring')
     def company_source_monitoring(source_id: str, value: CompanyMonitoringInput):

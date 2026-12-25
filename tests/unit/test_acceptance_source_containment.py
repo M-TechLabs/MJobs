@@ -221,7 +221,7 @@ class PublicSourcePauseHealthTests(_PublicSourceFixture, unittest.TestCase):
         self.assertTrue(proof["scheduler_contained"])
         self.assertEqual(owner._initial_all_sources, {})
         self.assertEqual(owner._initial_company_sources, {})
-        self.assertIn(("GET", "/company-sources", {}), self.api.calls)
+        self.assertIn(("GET", "/company-sources", {"params": {"limit": 100}}), self.api.calls)
         self.assertTrue(all(method == "GET" for method, _, _ in self.api.calls))
         self.assertEqual(self.docker.pause_calls, ["b" * 64])
         self.assertEqual(self.docker.unpause_calls, [])
@@ -299,7 +299,7 @@ class PublicSourcePauseHealthTests(_PublicSourceFixture, unittest.TestCase):
             owner("preflight", self.context(provider="remotive"))
         self.assertIsNone(owner._initial_all_sources)
         self.assertIsNone(owner._initial_company_sources)
-        self.assertFalse(any(path == "/company-sources" for _, path, _ in self.api.calls))
+        self.assertFalse(any(path.startswith("/company-sources") for _, path, _ in self.api.calls))
         self.assertTrue(owner.claim_path.exists())
         self.assertEqual(self.docker.unpause_calls, [])
 
@@ -475,9 +475,16 @@ class AsyncChildAPI(containment_fixtures.FakeAPI):
         return value
 
     def request(self, method, path, **kwargs):
-        if method == "GET" and path == "/company-sources":
+        if method == "GET" and (path == "/company-sources" or path.startswith("/company-sources?")):
             self.calls.append((method, path, deepcopy(kwargs)))
-            return {"company_sources": deepcopy(self.company_sources)}
+            rows = deepcopy(self.company_sources)
+            return {
+                "company_sources": rows,
+                "total_count": len(rows),
+                "limit": 100,
+                "has_more": False,
+                "next_cursor": None,
+            }
         if method == "GET" and path.endswith("/children"):
             self.calls.append((method, path, deepcopy(kwargs)))
             assert kwargs["params"] == {"attempt": 1}
