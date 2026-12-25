@@ -11,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 import httpx
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
 from sqlalchemy import select, update
 
 from packages.domain.safety import Fact, select_verified_facts
@@ -90,6 +90,48 @@ def _page_barrier(page):
         if page.locator(selector).count() > 0:
             return "INTERVENTION"
     return None
+
+
+def _is_rq_timeout_error(error):
+    """Recognize RQ's one-shot death-penalty timeout without swallowing it."""
+    try:
+        from rq.timeouts import BaseTimeoutException
+    except ImportError:
+        BaseTimeoutException = ()
+    return isinstance(error, BaseTimeoutException)
+
+
+def _failure_page_barrier(page, error):
+    """Inspect only a responsive Playwright failure, never a frozen browser."""
+    if (page is None or not isinstance(error, PlaywrightError)
+            or _is_rq_timeout_error(error)):
+        return None
+    try:
+        barrier = page.locator("body").evaluate(
+            """() => {
+              if (document.querySelector('[data-auth-required]')) return 'AUTH';
+              for (const selector of [
+                '[data-intervention="CAPTCHA"]', '[data-sitekey]',
+                'iframe[src*="captcha" i]', 'iframe[src*="turnstile" i]',
+                'iframe[src*="challenges.cloudflare.com" i]',
+                '[class*="captcha" i]', '[id*="captcha" i]', '[data-cf-chl]'
+              ]) {
+                if (document.querySelector(selector)) return 'CAPTCHA';
+              }
+              for (const selector of [
+                '[data-intervention]', '[class*="challenge" i]',
+                '[id*="challenge" i]'
+              ]) {
+                if (document.querySelector(selector)) return 'INTERVENTION';
+              }
+              return null;
+            }""",
+            timeout=1000,
+        )
+        return barrier if barrier in {"AUTH", "CAPTCHA", "INTERVENTION"} else None
+    except PlaywrightError:
+        # Preserve RQ death-penalty exceptions by catching only Playwright errors.
+        return None
 
 
 def _stop_for_detected_barrier(store, application_id, barrier, *, current_state="FILLING",
@@ -1064,12 +1106,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 store.transition(application_id, ["SUBMITTING"], "CONFIRMED" if receipt else "SUBMISSION_UNCONFIRMED",
                                  "RECONCILE_CONFIRMATION", receipt)
             elif current == "FILLING":
-                barrier = None
-                if page is not None:
-                    try:
-                        barrier = _page_barrier(page)
-                    except Exception:
-                        barrier = None
+                barrier = _failure_page_barrier(page, error)
                 if barrier is not None:
                     _stop_for_detected_barrier(
                         store, application_id, barrier, current_state=current,
@@ -1081,14 +1118,16 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             elif current == "READY_TO_SUBMIT":
                 store.transition(application_id, [current], "REVIEW_REQUIRED",
                                  "FORM_OR_DOCUMENT_ERROR")
-            if debug_capture:
+            if debug_capture and not _is_rq_timeout_error(error):
                 try:
                     capture_browser_failure(
                         page, root / "debug-captures", attempt_id=attempt_id,
                         step=failed_step, configured_url=route.get("url"),
                         error=error, events=browser_events, check=check,
                     )
-                except Exception:
+                except Exception as capture_error:
+                    if _is_rq_timeout_error(capture_error):
+                        raise
                     # Diagnostics must never alter application state or shadow
                     # the original browser failure.
                     pass
