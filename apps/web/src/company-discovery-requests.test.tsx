@@ -47,6 +47,7 @@ describe('company discovery requests', () => {
     const html = renderToStaticMarkup(<CompanyDiscoveryRequests rows={[row]} busy={false} onReview={vi.fn()} onDismiss={vi.fn()} />);
     expect(html).toContain('I confirm this website belongs to Example Systems');
     expect(html).toContain('exact website above');
+    expect(html).toContain('exact company name shown');
     expect(html).toContain('user-confirmed identity');
     expect(html).toContain('independent verification');
     expect(html).toContain('No application will be submitted');
@@ -55,13 +56,15 @@ describe('company discovery requests', () => {
 
   it('accepts identity confirmation only for the same request, revision, and exact website', () => {
     const draft: IdentityConfirmationDraft = {
-      requestId: 'request-1', revision: 2, sourceWebsite: '', website: 'https://employer.example', confirmed: true,
+      requestId: 'request-1', revision: 2, sourceWebsite: '', website: 'https://employer.example',
+      companyName: 'Example Systems', confirmed: true,
     };
     expect(identityConfirmationMatches(row, 'https://employer.example', draft)).toBe(true);
     expect(identityConfirmationMatches(row, 'https://other.example', draft)).toBe(false);
     expect(identityConfirmationMatches({...row, revision: 3}, 'https://employer.example', draft)).toBe(false);
     expect(identityConfirmationMatches({...row, id: 'request-2'}, 'https://employer.example', draft)).toBe(false);
     expect(identityConfirmationMatches({...row, selected_website: 'https://approved.example'}, 'https://employer.example', draft)).toBe(false);
+    expect(identityConfirmationMatches({...row, company_name: 'Renamed Employer'}, 'https://employer.example', draft)).toBe(false);
     expect(identityConfirmationMatches(row, 'https://employer.example', undefined)).toBe(false);
   });
   it('retains a selected website value and makes completed rows non-actionable', () => {
@@ -78,5 +81,24 @@ describe('company discovery requests', () => {
     expect(html).toContain('Status unavailable');
     expect(html).toContain('No reason recorded');
     expect(html).not.toContain('Verified');
+  });
+
+  it('renders Highest observed match in the canonical MJ-REQ-112 format instead of a bare percentage', () => {
+    const html = renderToStaticMarkup(<CompanyDiscoveryRequests rows={[row]} busy={false} onReview={vi.fn()} onDismiss={vi.fn()} />);
+    expect(html).toContain('<strong>Highest observed match:</strong> 91/100 — Excellent Match');
+    expect(html).not.toContain('91%');
+
+    const zeroHtml = renderToStaticMarkup(<CompanyDiscoveryRequests rows={[{...row, highest_match_score: 0}]} busy={false} onReview={vi.fn()} onDismiss={vi.fn()} />);
+    expect(zeroHtml).toContain('<strong>Highest observed match:</strong> 0/100 — Poor Match');
+  });
+
+  it('renders Unscored with an honest reason when highest_match_score is null or invalid', () => {
+    const nullHtml = renderToStaticMarkup(<CompanyDiscoveryRequests rows={[{...row, highest_match_score: null}]} busy={false} onReview={vi.fn()} onDismiss={vi.fn()} />);
+    expect(nullHtml).toContain('<strong>Highest observed match:</strong> Unscored — no match score recorded for this request.');
+    expect(nullHtml).not.toMatch(/\d(%|\/100)/);
+
+    const invalidHtml = renderToStaticMarkup(<CompanyDiscoveryRequests rows={[{...row, highest_match_score: 150}]} busy={false} onReview={vi.fn()} onDismiss={vi.fn()} />);
+    expect(invalidHtml).toContain('<strong>Highest observed match:</strong> Unscored — recorded match score is invalid.');
+    expect(invalidHtml).not.toMatch(/150(%|\/100)/);
   });
 });

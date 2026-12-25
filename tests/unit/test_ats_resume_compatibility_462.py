@@ -67,6 +67,27 @@ class AtsResumeCompatibility462Tests(unittest.TestCase):
         self.assertEqual(result["score_kind"], "LOCAL_FORMAT_PARSE_COMPATIBILITY")
         self.assertEqual(result["scoring_explanation"]["eligible_signal_ids"], ["format", "text"])
         self.assertTrue(all(item["evidence_refs"] and item["explanation"] for item in result["signals"]))
+        self.assertEqual(result["profile"]["evidence"], [{
+            "id": "local-parser-contract",
+            "source": "canonical://parser-contract",
+            "sha256": hashlib.sha256(b"canonical synthetic parser contract\n").hexdigest(),
+        }])
+
+    def test_inverted_profile_date_range_fails_closed_as_invalid(self):
+        record = profile()
+        record[0]["effective_from"] = "2027-12-31"
+        record[0]["expires_on"] = "2026-01-01"
+        result = evaluate_ats_resume_compatibility(
+            b"Synthetic resume text\n", "txt", profile_id="inverted-v1",
+            registry_authority=RegistryAuthority(record),
+            selected_document_sha256=hashlib.sha256(b"Synthetic resume text\n").hexdigest(),
+            as_of="2026-12-14",
+        )
+        self.assertEqual(result["status"], "UNKNOWN")
+        self.assertEqual(result["reason"], "PROFILE_EVIDENCE_MISMATCH_OR_INVALID")
+        self.assertEqual(result["signals"], [])
+        self.assertIsNone(result["scoring_explanation"])
+        self.assertNotIn("profile", result)
 
     def test_plausible_but_mismatched_evidence_hash_is_rejected(self):
         record = profile()

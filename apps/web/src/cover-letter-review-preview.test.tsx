@@ -1,3 +1,4 @@
+import {SavedLetterClaimSources} from './company-claim-sources';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -30,6 +31,7 @@ function preview(overrides:Partial<CoverLetterPreviewResult>={}):CoverLetterPrev
     company_identity:'SOURCE_LISTED',
     company_context:{content_origin:'USER_PROVIDED',content_status:'UNVERIFIED',
       content:'Northwind supports regional infrastructure.',source_url:'https://careers.northwind.example/about'},
+    company_claims:[{field:'user_provided',text:'Northwind supports regional infrastructure.',sources:[]}],
     read_only:true,document_created:false,...overrides,
   };
 }
@@ -49,6 +51,16 @@ describe('user-reviewed cover letter preview',()=>{
     );
     expect(result.profile_id).toBe('profile-exact');
     expect(result.job_id).toBe('job-exact');
+  });
+
+  it('shows a blocked reason instead of a letter when the company is not verified',async()=>{
+    const api=vi.fn(async()=>{throw Object.assign(new Error('blocked'),{code:'COVER_LETTER_COMPANY_UNVERIFIED',status:422});});
+    const client=createCoverLetterPreviewClient({...selection,api});
+
+    await expect(client.generate({style:'warm',length:'NORMAL'})).rejects.toMatchObject({
+      code:'COMPANY_UNVERIFIED',
+    });
+    await expect(client.generate({style:'warm',length:'NORMAL'})).rejects.toThrow(/blocked until this company is verified/);
   });
 
   it('preserves the exact owner when encoding a profile ID with boundary spaces',async()=>{
@@ -122,7 +134,9 @@ describe('user-reviewed cover letter preview',()=>{
   });
 
   it('accepts and labels reviewed source-grounded generated company context',()=>{
-    const generated=preview({company_context:{
+    const generated=preview({company_claims:[{field:'summary',text:'supports regional infrastructure',sources:[
+      {origin:'PAGE',sentence:'Northwind no longer supports regional infrastructure.',preceding:['Our history.'],cut_off:false},
+    ]}],company_context:{
       content_origin:'GENERATED',content_status:'SOURCE_GROUNDED',
       content:'{"company_name":"Northwind Systems","summary":"Northwind supports regional infrastructure."}',
       rendered_content:'Northwind supports regional infrastructure. Industry: Logistics',
@@ -136,6 +150,28 @@ describe('user-reviewed cover letter preview',()=>{
     expect(html).toContain('AI-GENERATED / SOURCE-GROUNDED');
     expect(html).toContain('Northwind supports regional infrastructure. Industry: Logistics');
     expect(html).not.toContain('USER_PROVIDED / CONTENT UNVERIFIED');
+    expect(html).toContain('<blockquote>Northwind no longer supports regional infrastructure.</blockquote>');
+    expect(html).toContain('Text just before: Our history.');
+    expect(html).toContain('It does not check meaning.');
+  });
+
+  it('refuses a preview whose company claims cannot all be reviewed',()=>{
+    const context={content_origin:'GENERATED' as const,content_status:'SOURCE_GROUNDED' as const,
+      content:'{}',source_url:'https://careers.northwind.example/about'};
+    for(const company_claims of [undefined,[],[{field:'summary' as const,text:'supports',sources:[]}]]){
+      expect(()=>validateCoverLetterPreview(preview({company_context:context,company_claims}),selection))
+        .toThrow('A company claim is missing its source sentence.');
+    }
+    expect(()=>validateCoverLetterPreview(preview({company_claims:undefined}),selection)).toThrow(CoverLetterPreviewError);
+  });
+
+  it('warns instead of staying silent when a saved letter cannot show its sources',()=>{
+    const generation_context={company_context:{content_origin:'GENERATED',source_url:'https://careers.northwind.example/about'}};
+    for(const company_claims of [null,undefined,[]]){
+      expect(renderToStaticMarkup(<SavedLetterClaimSources letter={{generation_context,company_claims}}/>))
+        .toContain('are unavailable');
+    }
+    expect(renderToStaticMarkup(<SavedLetterClaimSources letter={{generation_context:{},company_claims:[]}}/>)).toBe('');
   });
 
   it('rejects company context with a mismatched or unverified origin/status pair',()=>{

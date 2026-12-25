@@ -33,6 +33,7 @@ from services.documents import tailor
 from services.documents.artifacts import _fsync_directory
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.errors import PreparationError
+from services.documents.language import resolve_language_metadata
 from services.documents.rewrite_review import build_rewrite_review
 
 PROMPT_VERSION = "resume-fact-rewrites-v1"
@@ -376,7 +377,8 @@ def resolve_trace(connection, profile, job, output_dir, review, selected_ids, re
 
 
 def prepare_reviewed(store, profile_id, draft_id, output_dir, *,
-                     reviewed_sha256, reviewed_fact_ids, confirm_reviewed=False):
+                     reviewed_sha256, reviewed_fact_ids, confirm_reviewed=False,
+                     source_language=None, document_language=None):
     """Publish only the exact reviewed proposal; this path never calls a provider."""
     if confirm_reviewed is not True:
         _fail("AI_RESUME_REVIEW_REQUIRED")
@@ -385,6 +387,9 @@ def prepare_reviewed(store, profile_id, draft_id, output_dir, *,
     if (reviewed_sha256 != digest or type(reviewed_fact_ids) is not list
             or reviewed_fact_ids != draft["selected_fact_ids"]):
         _fail("AI_RESUME_REVIEW_CHANGED")
+    language_metadata = resolve_language_metadata(
+        store, profile_id, draft["job_id"], source_language, document_language,
+    )
     from services.documents.generate import prepare
     application_id = prepare(
         store, draft["job_id"], profile_id, output_dir,
@@ -393,6 +398,8 @@ def prepare_reviewed(store, profile_id, draft_id, output_dir, *,
         tailor_fact_ids=draft["selected_fact_ids"],
         tailor_fact_rewrites=[{**item, "reviewed": True} for item in draft["rewrites"]],
         ai_resume_review={"draft_id": draft_id, "sha256": digest},
+        source_language=language_metadata["source_language"],
+        document_language=language_metadata["document_language"],
     )
     application = store.application(application_id)
     return {"application_id": application_id, "draft_id": draft_id,

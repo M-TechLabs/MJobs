@@ -101,4 +101,12 @@ describe('web entrypoint characterization', () => {
     expect(mainSource).toContain("import { ResumeImpactAnalysisConnected } from './resume-impact-analysis';");
     expect(mainSource).toContain(`<ResumeImpactAnalysisConnected key={\`impact:\${profileId}:\${detail.id}:\${editor.version}:\${detail.alignment_fingerprint}\`} profileId={profileId} jobId={detail.id} profileVersion={editor.version} jobFingerprint={detail.alignment_fingerprint}/>`);
   });
+
+  it('mounts job and application task views and opens the linked application from reminders', () => {
+    expect(mainSource).toContain("import { ApplicationJobTasks, JobTasks, type JobTaskApplicationOption } from './job-tasks';");
+    expect(mainSource).toContain('applications={apps.filter(app=>app.profile_id===profileId&&app.job_id===detail.id)');
+    expect(mainSource).toContain('applicationId={selectedApp.id} client={jobTasksClient}');
+    expect(mainSource).toContain('onOpenApplication={applicationId=>{void showApp(applicationId)');
+  });
+
 });

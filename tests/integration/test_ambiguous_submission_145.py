@@ -19,8 +19,10 @@ from services.applications.mock_adapter import MOCK_FORM_MATCH_SELECTORS, apply_
 from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.mock_admission_review_fixture import _CONFIRMATION, _PRE_REVIEW
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 # Visible labels the mock ATS form renders for each fixture control name
@@ -260,8 +262,10 @@ class AmbiguousSubmission145Tests(unittest.TestCase):
         self.fixture = fixture_server()
         self.origin = self.fixture.__enter__()
         discover(self.store, self.origin, "fixture")
+        verify_discovered_jobs(self.store)
         self.job = next(job for job in self.store.jobs("fixture") if job["requisition"] == "B")
         self.app_id = prepare(self.store, self.job["id"], "fixture", self.root)
+        record_mock_slot_reviews(self.store, self.app_id, self.origin)
 
     def tearDown(self):
         self.fixture.__exit__(None, None, None)

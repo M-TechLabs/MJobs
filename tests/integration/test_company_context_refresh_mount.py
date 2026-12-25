@@ -694,6 +694,20 @@ class CompanyContextRefreshMountTests(unittest.TestCase):
         self.assertEqual(self._rows(), accepted_baseline)
         self.assertEqual(self._revision_rows()[0], accepted_row)
 
+        # A fragment of a longer source word is not a quote of the source.
+        provider.raw = self._valid_summary("Acme builds regional infra")
+        unsupported = self._refresh_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version, expected_revision=1,
+            request_id="mount-unsupported-fragment",
+        )
+        self.assertEqual(unsupported.status_code, 409, unsupported.text)
+        self.assertEqual(
+            unsupported.json()["detail"]["code"],
+            "COMPANY_CONTEXT_SUMMARY_UNSUPPORTED",
+        )
+        self.assertEqual(self._rows(), accepted_baseline)
+
         provider.raw = self._valid_summary("Acme expands regional infrastructure.")
         self.pages = {"/about": "Acme expands regional infrastructure."}
         second = self._refresh_request(

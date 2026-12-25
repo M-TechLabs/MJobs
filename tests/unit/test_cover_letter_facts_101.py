@@ -1,4 +1,5 @@
 """SQLite-backed cover-letter fact and job binding proof for MJ-REQ-100."""
+from tests.integration.verified_company_fixture import verify_job_company
 from pathlib import Path
 import tempfile
 import unittest
@@ -33,14 +34,9 @@ class CoverLetterFacts101Tests(unittest.TestCase):
                     discover(store, origin, "fixture")
                     job = next(row for row in store.jobs("fixture")
                                if row["requisition"] == "B")
-                    # The local fixture's company page and ATS are explicitly
-                    # fictional first-party evidence; pin that identity in the
-                    # synthetic job snapshot consumed by deterministic prepare.
-                    with store.engine.begin() as connection:
-                        attributes = dict(job.get("attributes") or {})
-                        attributes["company_identity"] = "VERIFIED_SOURCE"
-                        connection.execute(update(m.jobs).where(m.jobs.c.id == job["id"])
-                                           .values(attributes=attributes))
+                    # Synthetic verified company feed: letters require proof of
+                    # company identity, not a pinned attribute.
+                    verify_job_company(store, job)
                     application_id = prepare(store, job["id"], "fixture", root,
                                              profile_version=version)
 
@@ -57,7 +53,7 @@ class CoverLetterFacts101Tests(unittest.TestCase):
                 self.assertEqual(letter["facts_used"][0]["source"],
                                  "synthetic approved work history")
                 self.assertEqual(letter["generation_context"]["company_identity"],
-                                 "VERIFIED_SOURCE")
+                                 "VERIFIED")
 
                 letter_path = root / application_id / letter["files"]["txt"]
                 saved_text = letter_path.read_text(encoding="utf-8")
@@ -71,6 +67,41 @@ class CoverLetterFacts101Tests(unittest.TestCase):
                 self.assertIsNotNone(rejected_letter["preview_error"])
             finally:
                 store.engine.dispose()
+
+    def test_confirmed_manual_entry_preserves_user_entered_origin(self):
+        from services.documents.cover_letter import (
+            build_cover_letter,
+            with_verified_company_identity,
+        )
+
+        job = {
+            "id": "manual-job",
+            "title": "Platform Engineer",
+            "company": "Example Corp",
+            "skills": ["Python"],
+            "description": "Responsibilities:\n- Build Python services.\n",
+            "attributes": {"company_identity": "USER_ENTERED_UNVERIFIED"},
+        }
+        verified_job = with_verified_company_identity(job)
+        self.assertEqual(verified_job["attributes"]["company_identity"], "VERIFIED")
+        self.assertEqual(verified_job["attributes"]["company_identity_origin"], "USER_ENTERED")
+        profile = {
+            "id": "fixture",
+            "name": "Test Applicant",
+            "facts": [{
+                "id": "fact-python",
+                "kind": "skill",
+                "text": "Built Python services in production.",
+                "source": "Manual entry",
+                "verified": True,
+                "user_approved": True,
+                "confidence": 95,
+            }],
+        }
+        _, context = build_cover_letter(profile, verified_job, profile["facts"])
+        self.assertEqual(context["company_identity"], "VERIFIED")
+        self.assertEqual(context["company_identity_origin"], "USER_ENTERED")
+        self.assertNotIn("company_identity_origin", context["job_snapshot"]["attributes"])
 
 
 if __name__ == "__main__":

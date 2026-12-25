@@ -335,6 +335,16 @@ company_aliases = table("company_aliases", Column("company_id", ForeignKey("comp
                         Column("verified", Boolean, nullable=False), Column("source", String(200), nullable=False),
                         Column("evidence", JSON, nullable=False), Column("created_at", String(64), nullable=False),
                         constraints=(UniqueConstraint("company_id", "normalized_alias"),))
+company_name_confirmations = table(
+    "company_name_confirmations",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("company_id", ForeignKey("companies.id"), nullable=False),
+    Column("company_name", String(200), nullable=False),
+    Column("job_id", String(128), nullable=False),
+    Column("created_at", String(64), nullable=False),
+    constraints=(UniqueConstraint("profile_id", "company_id",
+                                  name="uq_company_name_confirmation_scope"),),
+)
 company_domains = table("company_domains", Column("company_id", ForeignKey("companies.id"), nullable=False),
                         Column("domain", String(253), nullable=False), Column("confidence", Float, nullable=False),
                         Column("verified", Boolean, nullable=False), Column("verification_method", String(64), nullable=False),
@@ -943,7 +953,9 @@ applications = table("applications", Column("job_id", ForeignKey("canonical_jobs
                      Column("fact_ids", JSON, nullable=False), Column("trace", JSON, nullable=False),
                      Column("document_version", Integer, nullable=False, server_default="1"),
                      Column("confirmation", JSON), Column("created_at", String(64), nullable=False), Column("submitted_at", String(64)),
-                     constraints=(UniqueConstraint("job_id", "profile_id"),
+                     constraints=(UniqueConstraint(
+                                      "job_id", "profile_id", "route_id",
+                                      name="uq_applications_job_profile_route"),
                                   CheckConstraint(APPLICATION_STATE_CHECK,
                                                   name="ck_applications_state_valid")))
 Index("ix_applications_profile_created_id", applications.c.profile_id,

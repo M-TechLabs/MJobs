@@ -15,6 +15,7 @@ from services.discovery.pipeline import discover
 from services.documents import generate
 from services.documents.errors import PreparationError
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 @pytest.fixture
@@ -25,6 +26,7 @@ def generation(tmp_path):
     store.save_profile({**PROFILE, 'id': profile_id})
     with fixture_server() as origin:
         discover(store, origin, profile_id)
+        verify_discovered_jobs(store)
     job_id = store.jobs(profile_id)[0]['id']
     output = tmp_path / 'approved'
     output.mkdir()

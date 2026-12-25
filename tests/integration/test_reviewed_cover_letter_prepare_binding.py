@@ -28,6 +28,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, identity
 from services.applications.upload_integrity import snapshot_prepared
 from services.discovery.pipeline import discover
+from tests.integration.verified_company_fixture import verify_job_company
 from services.company_discovery.company_context import review_company_context, save_company_context
 from services.company_discovery.company_context_refresh import (
     refresh_company_context,
@@ -53,6 +54,9 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
         self.store.save_profile(deepcopy(PROFILE))
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+        self.job = next(row for row in self.store.jobs("fixture")
+                        if row["requisition"] == "B")
+        verify_job_company(self.store, self.job)
         self.job = next(row for row in self.store.jobs("fixture")
                         if row["requisition"] == "B")
         self.application_id = prepare(
@@ -747,6 +751,8 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
         self.assertEqual(saved_context["company_source_id"], source["id"])
         self.assertEqual(saved_context["id"], context["id"])
         self.assertEqual(saved_context["content_sha256"], context["content_sha256"])
+        self.assertEqual(snapshot["attributes"]["company_identity"], "VERIFIED")
+        self.assertNotIn("description", snapshot)
         saved_text = (self.output / self.application_id / rows[0]["files"]["txt"])
         self.assertIn(context["content"], saved_text.read_text(encoding="utf-8"))
 
@@ -803,6 +809,58 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
                              {row["id"] for row in current})
         finally:
             reopened.engine.dispose()
+
+    def test_reviewed_letter_and_reprepare_preserve_declared_spanish_languages(self):
+        prepare(
+            self.store, self.job["id"], "fixture", self.output,
+            source_language="es-MX", document_language="es",
+        )
+        approved, base, profile = self._approve(
+            request_id="reviewed-cover-letter-spanish-languages",
+        )
+        self.assertEqual(approved.status_code, 201, approved.text)
+        reviewed = approved.json()
+        with self.store.engine.connect() as connection:
+            letter = dict(connection.execute(select(m.documents).where(
+                m.documents.c.id == reviewed["document_id"],
+            )).mappings().one())
+        self.assertEqual(letter["generation_context"]["source_language"], "es-mx")
+        self.assertEqual(letter["generation_context"]["document_language"], "es")
+        self._assert_language_artifacts(letter, "es")
+
+        response = self._reprepare(reviewed, base, profile)
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["document_version"], reviewed["version"])
+        with self.store.engine.connect() as connection:
+            promoted = [dict(row) for row in connection.execute(select(m.documents).where(
+                m.documents.c.application_id == self.application_id,
+                m.documents.c.version == reviewed["version"],
+            )).mappings()]
+        self.assertEqual({row["kind"] for row in promoted}, {"resume", "cover-letter"})
+        for row in promoted:
+            with self.subTest(kind=row["kind"]):
+                self.assertEqual(
+                    row["generation_context"]["source_language"], "es-mx",
+                )
+                self.assertEqual(
+                    row["generation_context"]["document_language"], "es",
+                )
+                self._assert_language_artifacts(row, "es")
+
+    def _assert_language_artifacts(self, row, language_tag):
+        from docx import Document
+        from docx.oxml.ns import qn
+        from pypdf import PdfReader
+
+        docx = Document(str(self.output / self.application_id / row["files"]["docx"]))
+        self.assertTrue(docx.paragraphs)
+        for paragraph in docx.paragraphs:
+            for run in paragraph.runs:
+                language = run._element.rPr.find(qn("w:lang"))
+                self.assertIsNotNone(language)
+                self.assertEqual(language.get(qn("w:val")), language_tag)
+        pdf = PdfReader(str(self.output / self.application_id / row["files"]["pdf"]))
+        self.assertEqual(str(pdf.trailer["/Root"]["/Lang"]), language_tag)
 
     def test_reviewed_generated_context_approval_then_reprepare_does_not_go_stale(self):
         source, context = self._attach_generated_reviewed_context()

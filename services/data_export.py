@@ -281,6 +281,17 @@ def _jobs(connection, profile, profile_id):
         (m.applications.c.route_id.is_not(None), m.applications.c.route_id),
         else_=route_choice.c.route_id,
     )
+    primary_application_id = (
+        select(m.applications.c.id)
+        .where(
+            m.applications.c.job_id == m.jobs.c.id,
+            m.applications.c.profile_id == profile_id,
+        )
+        .order_by(m.applications.c.created_at, m.applications.c.id)
+        .limit(1)
+        .correlate(m.jobs)
+        .scalar_subquery()
+    )
     statement = select(
         m.jobs.c.id, m.companies.c.name.label("company"), m.jobs.c.requisition,
         m.jobs.c.title, m.jobs.c.description, m.jobs.c.skills, m.jobs.c.location,
@@ -293,8 +304,7 @@ def _jobs(connection, profile, profile_id):
         .outerjoin(m.matches, (m.matches.c.job_id == m.jobs.c.id)
                    & (m.matches.c.profile_id == profile_id)
                    & (m.matches.c.profile_version == profile["version"]))
-        .outerjoin(m.applications, (m.applications.c.job_id == m.jobs.c.id)
-                   & (m.applications.c.profile_id == profile_id))
+        .outerjoin(m.applications, m.applications.c.id == primary_application_id)
         .outerjoin(route_choice, route_choice.c.job_id == m.jobs.c.id)
         .outerjoin(m.routes, m.routes.c.id == route_id)
     ).order_by(m.jobs.c.title, m.companies.c.name, m.jobs.c.id).limit(MAX_EXPORT_ROWS + 1)
@@ -461,6 +471,23 @@ def preview_sheets_tracker(store, profile_id: str, headers, rows) -> dict:
 
 def _profile_rows(connection, table, profile_id, columns):
     return _bounded_rows(connection, table, profile_id, columns)
+
+
+def _confirmed_company_names(connection, profile_id):
+    """This profile's exact company-name confirmations that are still current.
+
+    The section name avoids "confirmation", which the export sanitizer drops as
+    submission evidence.
+    """
+    table = m.company_name_confirmations
+    return _collect_rows(connection, select(
+        table.c.id, table.c.company_id, table.c.company_name, table.c.job_id,
+        table.c.created_at,
+    ).select_from(table.join(
+        m.companies, (m.companies.c.id == table.c.company_id)
+        & (m.companies.c.name == table.c.company_name),
+    )).where(table.c.profile_id == profile_id)
+        .order_by(table.c.id).limit(MAX_EXPORT_ROWS + 1))
 
 
 def _document_file_records(store, connection, profile_id, output_dir):
@@ -718,6 +745,7 @@ def export_profile_backup(store, profile_id: str, *, output_dir=None) -> dict:
             "company_discovery_requests": discovery_requests,
             "company_discovery_history": discovery_history,
             "jobs": jobs,
+            "confirmed_company_names": _confirmed_company_names(connection, profile_id),
             "job_matches": _profile_rows(
                 connection, m.matches, profile_id,
                 ("id", "job_id", "profile_version", "score", "missing", "components"),

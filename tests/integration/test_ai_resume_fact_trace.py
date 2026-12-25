@@ -10,16 +10,21 @@ from contextlib import redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
+from docx import Document
+from docx.oxml.ns import qn
+from pypdf import PdfReader
 from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
 from services.ai.providers import AIProviderError, ProviderCapabilities
 from services.documents import ai_resume, tailor
+from services.company_discovery.domains import confirm_company_name
 from services.documents.errors import PreparationError
 from services.documents.generate import prepare
 from services.documents.history import application_documents
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 
 SOURCE = "Managed 40 Linux servers in 2020-2022."
 PROPOSAL = "Maintained 40 Linux servers during 2020-2022."
@@ -83,6 +88,10 @@ class AIResumeTests(unittest.TestCase):
                 "tenant": "ai-resume", "requisition": "AI-RESUME",
                 "url": "https://jobs.example.test/ai-resume",
             })
+        job = self.store.job("ai-resume-job")
+        verify_job_company(self.store, job)
+        confirm_company_name(self.store, job["company_id"], job["company"],
+                             profile_id="fixture", job_id=job["id"])
         self.provider = FixtureProvider()
         self.request_number = 0
 
@@ -165,6 +174,35 @@ class AIResumeTests(unittest.TestCase):
         self.assertEqual(historical["facts_used"][0]["text"], SOURCE)
         self.assertEqual(historical["generation_context"]["ai_proposal"], trace)
         self.assertIsNone(historical["preview_error"])
+
+    def test_reviewed_ai_resume_preserves_declared_application_languages(self):
+        application_id = prepare(
+            self.store, "ai-resume-job", "fixture", self.output,
+            source_language="es-MX", document_language="es",
+        )
+        draft = self.request()
+        accepted = self.accept(draft)
+        self.assertEqual(accepted["application_id"], application_id)
+        rows = [
+            row for row in application_documents(
+                self.store, application_id, self.output,
+            ) if row["version"] == accepted["document_version"]
+        ]
+        self.assertEqual({row["kind"] for row in rows}, {"resume", "cover-letter"})
+        for row in rows:
+            with self.subTest(kind=row["kind"]):
+                context = row["generation_context"]
+                self.assertEqual(context["source_language"], "es-mx")
+                self.assertEqual(context["document_language"], "es")
+                docx = Document(str(self.output / application_id / row["files"]["docx"]))
+                self.assertTrue(docx.paragraphs)
+                for paragraph in docx.paragraphs:
+                    for run in paragraph.runs:
+                        language = run._element.rPr.find(qn("w:lang"))
+                        self.assertIsNotNone(language)
+                        self.assertEqual(language.get(qn("w:val")), "es")
+                pdf = PdfReader(str(self.output / application_id / row["files"]["pdf"]))
+                self.assertEqual(str(pdf.trailer["/Root"]["/Lang"]), "es")
 
     def test_minimum_prompt_no_contact_unselected_unapproved_or_source_metadata(self):
         self.request()

@@ -147,16 +147,19 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(self._application_and_operation_state(), self.before_state)
         self.assertEqual(self.before_state, ([], []))
 
-    def _create_application(self, profile_id, job_id, application_id):
+    def _create_application(self, profile_id, job_id, application_id, *,
+                            route_id=None,
+                            created_at="2026-12-14T17:00:00+00:00"):
         profile = self.store.profile(profile_id)
         with self.store.engine.begin() as connection:
             connection.execute(m.applications.insert().values(
                 id=application_id, job_id=job_id,
-                route_id="route-1" if job_id == "job-1" else f"route-{job_id}",
+                route_id=(route_id if route_id is not None else
+                          "route-1" if job_id == "job-1" else f"route-{job_id}"),
                 profile_id=profile_id, profile_version=profile["version"],
                 state="DRAFT", target="MOCK", fact_ids=[], trace=[],
                 document_version=1, confirmation=None,
-                created_at="2026-12-14T17:00:00+00:00", submitted_at=None,
+                created_at=created_at, submitted_at=None,
             ))
 
     def _add_matched_job(self, job_id, title):
@@ -314,6 +317,89 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertNotIn("UNCLASSIFIED_FAILURE", response.text)
         self.assertEqual(self._application_and_operation_state()[1], [])
         self.assertEqual(self._decision_event_state(), [])
+
+    def test_attention_includes_every_channel_application_without_truncating_jobs(self):
+        self._add_matched_job("job-second", "Second channel role")
+        with self.store.engine.begin() as connection:
+            for job_id in ("job-1", "job-second"):
+                connection.execute(m.routes.insert(), {
+                    "id": f"route-{job_id}-channel",
+                    "job_id": job_id, "company_id": "company-1",
+                    "provider": "fixture", "tenant": "fixture",
+                    "requisition": f"{job_id}-channel",
+                    "url": f"https://jobs.example.invalid/{job_id}/channel",
+                })
+        self._create_application(
+            "profile-a", "job-1", "application-job1-primary",
+            route_id="route-1", created_at="2026-12-14T18:30:00+00:00",
+        )
+        self._create_application(
+            "profile-a", "job-1", "application-job1-channel",
+            route_id="route-job-1-channel",
+            created_at="2026-12-14T18:20:00+00:00",
+        )
+        self._create_application(
+            "profile-a", "job-second", "application-job2-primary",
+            route_id="route-job-second",
+            created_at="2026-12-14T18:10:00+00:00",
+        )
+        self._create_application(
+            "profile-a", "job-second", "application-job2-channel",
+            route_id="route-job-second-channel",
+            created_at="2026-12-14T18:00:00+00:00",
+        )
+        self._persist_preflight(
+            "application-job2-channel",
+            observed_at="2026-12-14T16:45:00+00:00",
+        )
+
+        response = self._get("profile-a")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        items = {item["job_id"]: item for item in response.json()["items"]}
+        self.assertEqual(set(items), {"job-1", "job-second"})
+        self.assertEqual(items["job-1"]["kind"], "NEW_MATCH")
+        self.assertEqual(items["job-second"]["kind"], "ATTENTION")
+        self.assertEqual(
+            items["job-second"]["event_at"], "2026-12-14T16:45:00+00:00",
+        )
+
+    def test_attention_keeps_latest_blocker_across_channel_applications(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.routes.insert(), {
+                "id": "route-job-1-channel",
+                "job_id": "job-1", "company_id": "company-1",
+                "provider": "fixture", "tenant": "fixture",
+                "requisition": "job-1-channel",
+                "url": "https://jobs.example.invalid/job-1/channel",
+            })
+        self._create_application(
+            "profile-a", "job-1", "application-newer-blocker",
+            route_id="route-1", created_at="2026-12-14T18:30:00+00:00",
+        )
+        self._create_application(
+            "profile-a", "job-1", "application-older-blocker",
+            route_id="route-job-1-channel",
+            created_at="2026-12-14T18:00:00+00:00",
+        )
+        self._persist_preflight(
+            "application-newer-blocker",
+            observed_at="2026-12-14T16:50:00+00:00",
+        )
+        self._persist_preflight(
+            "application-older-blocker",
+            observed_at="2026-12-14T16:00:00+00:00",
+        )
+
+        response = self._get("profile-a")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        items = {item["job_id"]: item for item in response.json()["items"]}
+        self.assertEqual(set(items), {"job-1"})
+        self.assertEqual(items["job-1"]["kind"], "ATTENTION")
+        self.assertEqual(
+            items["job-1"]["event_at"], "2026-12-14T16:50:00+00:00",
+        )
 
     def test_current_preflight_and_document_blockers_are_attention_items(self):
         for job_id, title in (
@@ -657,6 +743,64 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertNotEqual(self.store.profile("profile-a")["version"], expected_version)
         self.assertNotEqual(self.store.profile("profile-a")["name"], original_name)
         self.assertEqual(self._decision_event_state(), audit_before)
+        self._assert_no_application_or_operation_side_effect()
+
+    def test_decision_accepts_item_returned_beyond_default_limit_of_25(self):
+        profile = self.store.profile("profile-a")
+        job_rows = []
+        route_rows = []
+        match_rows = []
+        audit_rows = []
+        for index in range(26):
+            job_id = f"batch-job-{index:02d}"
+            job_rows.append({
+                "id": job_id, "company_id": "company-1", "requisition": job_id,
+                "title": f"Batch role {index:02d}",
+                "description": "Synthetic role description", "skills": [],
+                "location": "Remote", "remote_type": "REMOTE", "attributes": {},
+            })
+            route_rows.append({
+                "id": f"route-{job_id}", "job_id": job_id, "company_id": "company-1",
+                "provider": "fixture", "tenant": "fixture", "requisition": job_id,
+                "url": f"https://jobs.example.invalid/{job_id}",
+            })
+            match_rows.append({
+                "id": f"match-profile-a-{job_id}", "job_id": job_id,
+                "profile_id": "profile-a", "profile_version": profile["version"],
+                "score": 80, "missing": [], "components": {"matched": ["Python"]},
+            })
+            audit_rows.append({
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                                job_id, profile["version"]),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {"job_id": job_id, "profile_version": profile["version"]},
+                "timestamp": f"2026-12-14T16:{index:02d}:00+00:00",
+            })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), job_rows)
+            connection.execute(m.routes.insert(), route_rows)
+            connection.execute(m.matches.insert(), match_rows)
+            connection.execute(m.audit.insert(), audit_rows)
+
+        default_batch = self._get("profile-a")
+        self.assertEqual(default_batch.status_code, 200, default_batch.text)
+        self.assertEqual(len(default_batch.json()["items"]), 25)
+        self.assertTrue(default_batch.json()["has_more"])
+        self.assertNotIn("job-1", [item["job_id"] for item in default_batch.json()["items"]])
+
+        expanded_batch = self.client.get("/profiles/profile-a/daily-review-inbox", params={
+            "day": DAY, "timezone": ZONE, "limit": 27,
+        })
+        self.assertEqual(expanded_batch.status_code, 200, expanded_batch.text)
+        items = expanded_batch.json()["items"]
+        self.assertEqual(len(items), 27)
+        self.assertFalse(expanded_batch.json()["has_more"])
+        self.assertEqual(items[-1]["job_id"], "job-1")
+
+        decision = self._decision("profile-a", status="REVIEWED", request_id="review-tail",
+                                  profile_version=profile["version"], job_id="job-1")
+        self.assertEqual(decision.status_code, 200, decision.text)
+        self.assertEqual(decision.json()["status"], "REVIEWED")
         self._assert_no_application_or_operation_side_effect()
 
 

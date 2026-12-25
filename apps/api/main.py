@@ -29,7 +29,7 @@ from starlette.datastructures import MutableHeaders
 from packages.persistence import models as m
 from packages.persistence.store import ProfileVersionConflict, Store, identity, now
 from packages.domain.operation_mode import parse_operation_mode, operation_mode_from_env
-from packages.domain.profile import ContactDetails, JobPreferences
+from packages.domain.profile import LEGAL_DECLARATION_FIELDS, ContactDetails, JobPreferences
 from apps.api.automation_global_switches import (
     create_automation_global_switches_router,
     require_company_discovery_profile,
@@ -58,13 +58,16 @@ from services.documents.answers import (
     save_answer_confidence_policy, validate_answer_export_application_id,
 )
 from services.dedupe.reviews import list_duplicate_reviews, record_review_decision
-from services.dedupe.routes import (application_destination_explanation,
+from services.dedupe.routes import (application_channel_policy,
+                                    application_destination_explanation,
                                     application_route_explanation,
-                                    load_job_routes, list_route_choices, plan_application_routes,
+                                    load_job_routes, list_route_choices,
+                                    plan_application_routes,
+                                    plan_preparation_application,
                                     project_route_canonical_ats_identity,
                                     project_route_plan_canonical_ats_identity,
                                     qualify_route_authority, route_authority, save_verified_redirect_destination,
-                                    source_provenance_inventory)
+                                    source_provenance_inventory, route_channel_proof)
 from services.dedupe.route_redirects import resolve_aggregator_redirect
 from services.company_discovery.triggers import queue_company_discovery
 from services.applications.knowledge import (application_adapter_knowledge,
@@ -354,6 +357,14 @@ class AnswerConfidencePolicyInput(BaseModel):
     minimum_question_match_confidence: float = Field(ge=0.75, le=1)
 
 
+class ApplicationAnswerReviewInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    question_id: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]{1,80}$")
+    question: str = Field(min_length=1, max_length=2000)
+    answer_id: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]{1,80}$")
+    form_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class ProviderCredentialInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     secret: SecretStr = Field(min_length=1, max_length=16_384)
@@ -433,6 +444,14 @@ class ApplicationInput(DiscoveryBaseInput):
     include_resume_contact: bool = Field(default=False, strict=True)
     cover_letter_length: Literal["VERY_SHORT", "CONCISE", "NORMAL", "DETAILED"] = "NORMAL"
     cover_letter_style: Literal["professional", "warm", "technical", "direct", "conversational", "formal"] = "professional"
+    source_language: str = Field(
+        default="en", strict=True, min_length=2, max_length=35,
+        pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$",
+    )
+    document_language: str | None = Field(
+        default=None, strict=True, min_length=2, max_length=35,
+        pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$",
+    )
     tailor_fact_ids: list[Annotated[str,Field(strict=True,min_length=1,max_length=128)]] | None = Field(default=None,min_length=1,max_length=1000)
     tailor_fact_rewrites: list[ResumeFactRewriteInput] | None = Field(default=None,min_length=1,max_length=100)
     expected_profile_version: str | None = Field(default=None,min_length=64,max_length=64)
@@ -812,6 +831,7 @@ class DiscoveryRequestRevisionInput(BaseModel):
 class DiscoveryRequestReviewInput(DiscoveryRequestRevisionInput):
     website: str = Field(min_length=1, max_length=2000)
     confirm_company_identity: bool = False
+    confirmed_company_name: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class CompanyMonitoringInput(BaseModel):
@@ -1206,6 +1226,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_manual_auth_router(store, mock_origin, output_dir, operation_mode))
     from apps.api.fixture_company_monitoring import create_fixture_company_monitoring_router
     app.include_router(create_fixture_company_monitoring_router(store, mock_origin, operation_mode))
+    from apps.api.fixture_company_identity import create_fixture_company_identity_router
+    app.include_router(create_fixture_company_identity_router(store, operation_mode))
     from apps.api.company_discovery_activity import create_company_discovery_activity_router
     app.include_router(create_company_discovery_activity_router(store))
     from apps.api.company_discovery_queue import create_company_discovery_queue_router
@@ -1234,6 +1256,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_profile_section_recommendations_router(store))
     from apps.api.cover_letter_preview import create_cover_letter_preview_router
     app.include_router(create_cover_letter_preview_router(store, output_dir))
+    from apps.api.company_name_confirmation import create_company_name_confirmation_router
+    app.include_router(create_company_name_confirmation_router(store))
     from apps.api.interview_preparation import create_interview_preparation_router
     app.include_router(create_interview_preparation_router(store))
     from apps.api.job_tasks import create_job_tasks_router, profile_job_authority
@@ -1744,9 +1768,15 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 and 'form_preparation_enabled' not in value.preferences.model_fields_set):
             payload['preferences'].pop('form_preparation_enabled')
         if ('preferences' in payload
+                and 'application_channel_policy' not in value.preferences.model_fields_set):
+            payload['preferences'].pop('application_channel_policy')
+        if ('preferences' in payload
                 and 'automation_switches' not in value.preferences.model_fields_set):
             payload['preferences'].pop('automation_switches')
         if 'preferences' in payload:
+            for field in LEGAL_DECLARATION_FIELDS:
+                if field not in value.preferences.model_fields_set:
+                    payload['preferences'].pop(field)
             # The model dump omits default rules, so restore an explicit value:
             # disabled-and-empty must clear saved rules, not look like omission.
             if 'application_rules' in value.preferences.model_fields_set:
@@ -2174,6 +2204,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         from services.company_discovery.requests import approve_discovery_request
         if operation_mode != 'PERSONAL':
             raise HTTPException(409, 'Company website review requires a personal workspace')
+        if value.confirm_company_identity and not value.confirmed_company_name:
+            raise HTTPException(409, 'DISCOVERY_IDENTITY_NAME_CONFIRMATION_REQUIRED')
         with store.engine.connect() as connection:
             request_profile = connection.execute(select(
                 m.company_discovery_requests.c.profile_id,
@@ -2831,6 +2863,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             result["tracking"] = read_job_tracking(store, profile_id, job_id)
             application = store.job_application_summary(profile_id, job_id)
             result["application"] = application
+            applications = store.job_application_summaries(profile_id, job_id)
             if application:
                 from services.tracking.applications import list_application_tracking
                 tracking = list_application_tracking(
@@ -2838,6 +2871,15 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 )[application["id"]]
                 application["pipeline_status"] = tracking["status"]
                 application["pipeline_attribution"] = tracking["attribution"]
+            if applications:
+                from services.tracking.applications import list_application_tracking
+                tracking = list_application_tracking(
+                    store, profile_id, [row["id"] for row in applications],
+                )
+                for row in applications:
+                    row["pipeline_status"] = tracking[row["id"]]["status"]
+                    row["pipeline_attribution"] = tracking[row["id"]]["attribution"]
+            result["applications"] = applications
         result["routes"] = [
             project_route_canonical_ats_identity(route)
             for route in result["routes"]
@@ -3074,6 +3116,13 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         from services.dedupe.source_values import require_route_review
         from services.documents.tailor import eligible_rows, select_resume_rows, validate_user_rewrites
         from services.documents.errors import PreparationError
+        from services.documents.language import document_language_metadata
+        try:
+            language_metadata = document_language_metadata(
+                value.source_language, value.document_language,
+            )
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
         profile = store.profile(value.profile_id)
         require_profile_automation_switch(profile, "application_prep_enabled")
         require_profile_automation_switch(profile, "document_generation_enabled")
@@ -3165,6 +3214,61 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         selected_routes = [option["preferred_route"] for option in route_plan["selected"]]
         if operation_mode == "PERSONAL" and any(route["provider"] == "mock-ats" for route in selected_routes):
             raise HTTPException(409, "Fictional applications are unavailable in personal mode")
+        try:
+            channel_policy = application_channel_policy(profile)
+            with store.engine.connect() as connection:
+                existing_applications = [
+                    dict(row) for row in connection.execute(
+                        select(m.applications).where(
+                            m.applications.c.job_id == value.job_id,
+                            m.applications.c.profile_id == value.profile_id,
+                        ).order_by(m.applications.c.created_at, m.applications.c.id)
+                    ).mappings()
+                ]
+            channel_fanout_routes = []
+            if (value.route_mode == "ALL_DISTINCT"
+                    and channel_policy == "SEPARATE_APPLICATIONS"
+                    and len(selected_routes) > 1):
+                seen_channel_proofs = set()
+                for route in selected_routes:
+                    proof = route_channel_proof(route)
+                    if proof is None:
+                        raise ValueError("APPLICATION_CHANNEL_EVIDENCE_REQUIRED")
+                    if proof not in seen_channel_proofs:
+                        seen_channel_proofs.add(proof)
+                        channel_fanout_routes.append(route)
+                if len(channel_fanout_routes) < 2:
+                    channel_fanout_routes = []
+            else:
+                channel_fanout_routes = []
+
+            planned_targets = []
+            planning_applications = list(existing_applications)
+            planning_routes = {route["id"]: route for route in routes}
+            targets = channel_fanout_routes or selected_routes[:1]
+            for target_route in targets:
+                planned = plan_preparation_application(
+                    value.job_id, value.profile_id, target_route,
+                    planning_applications, planning_routes, channel_policy,
+                )
+                planned_targets.append(planned)
+                if planned["existing"] is None:
+                    planning_applications.append({
+                        "id": planned["application_id"],
+                        "job_id": value.job_id,
+                        "profile_id": value.profile_id,
+                        "route_id": target_route["id"],
+                        "created_at": "",
+                    })
+            planned_target = planned_targets[0]
+        except ValueError as error:
+            code = str(error)
+            status = 409 if code in {
+                "APPLICATION_CHANNEL_EVIDENCE_REQUIRED",
+                "APPLICATION_CHANNEL_AMBIGUOUS",
+                "APPLICATION_CHANNEL_POLICY_INVALID",
+            } else 422
+            raise HTTPException(status, code) from None
         from services.matching.preparation_priority import admission_snapshot
         from services.matching.user_match_feedback import (
             list_feedback_preferences, list_feedback_preferences_on,
@@ -3188,10 +3292,16 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                if value.campaign_id is not None else {}),
             **({'ai_evaluation_run_id': value.ai_evaluation_run_id} if value.ai_evaluation_run_id else {}),
             "route_mode": value.route_mode, "route_id": value.route_id,
+            **({"application_channel_fanout": True,
+                "application_channel_route_ids": [
+                    route["id"] for route in channel_fanout_routes
+                ]} if channel_fanout_routes else {}),
             "tailor_resume": value.tailor_resume,
             "include_resume_contact": value.include_resume_contact,
             "cover_letter_length": value.cover_letter_length,
             "cover_letter_style": value.cover_letter_style,
+            "source_language": language_metadata["source_language"],
+            "document_language": language_metadata["document_language"],
             **({'cover_letter_story_ids': value.cover_letter_story_ids,
                 'cover_letter_story_job_fingerprint': value.expected_job_fingerprint}
                if value.cover_letter_story_ids is not None else {}),
@@ -3205,8 +3315,12 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                if value.role_lens_id is not None else {}),
         }, connection=operation_connection, preparation_priority=priority,
             reuse_saved_tailor_resume="tailor_resume" not in value.model_fields_set)
-        return {**operation, "application_id": identity(value.job_id, value.profile_id),
-                "route_mode": route_plan["mode"], "route_ids": [route["id"] for route in selected_routes]}
+        return {**operation, "application_id": planned_target["application_id"],
+                **({"application_ids": [
+                    item["application_id"] for item in planned_targets
+                ]} if channel_fanout_routes else {}),
+                "route_mode": route_plan["mode"], "route_ids": [route["id"] for route in selected_routes],
+                "application_channel_mode": planned_target["mode"]}
 
     @app.post("/applications", status_code=202)
     def application(value: ApplicationInput):
@@ -3220,7 +3334,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         application_row = store.application(application_id)
         if application_row["profile_id"] != profile_id:
             raise NoResultFound("Application is not owned by this profile")
-        if (application_row["id"] != identity(application_row["job_id"], profile_id)
+        if (not isinstance(application_row["id"], str)
+                or re.fullmatch(r"[0-9a-f]{64}", application_row["id"]) is None
                 or application_row["document_version"] != value.expected_document_version
                 or application_row["profile_version"] != value.expected_application_profile_version
                 or application_row["state"] != value.expected_state):
@@ -3273,6 +3388,17 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 connection, data["route_id"], operation_mode=operation_mode,
                 registry=application_registry)
             data["attempts"] = [dict(row) for row in connection.execute(select(m.attempts).where(m.attempts.c.application_id == application_id).order_by(m.attempts.c.started_at)).mappings()]
+            route_row = connection.execute(select(m.routes).where(
+                m.routes.c.id == data["route_id"],
+                m.routes.c.job_id == data["job_id"],
+            )).mappings().one_or_none()
+            if route_row is not None:
+                qualified_route = qualify_route_authority(connection, [dict(route_row)])[0]
+                data["channel_identity"] = route_channel_proof(qualified_route)
+                data["channel_evidence_authority"] = qualified_route.get("authority")
+            else:
+                data["channel_identity"] = None
+                data["channel_evidence_authority"] = None
         data["route_choices"] = list_route_choices(store, application_id)
         has_route_plan = bool(data.get("job_id"))
         if has_route_plan:
@@ -3293,7 +3419,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         application = store.application(application_id)
         if application["profile_id"] != profile_id:
             raise NoResultFound("Application is not owned by this profile")
-        return {"documents": application_documents(store, application_id, output_dir)}
+        from services.documents.history import application_omitted_documents
+        return {"documents": application_documents(store, application_id, output_dir),
+                "omitted_documents": application_omitted_documents(store, application_id)}
 
     @app.get("/profiles/{profile_id}/applications/{application_id}/answers")
     def application_answer_bank(profile_id: str, application_id: str):
@@ -3302,6 +3430,41 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             raise NoResultFound("Application is not owned by this profile")
         # Expose only the active profile bank inside its profile-scoped route.
         return {"answers": store.profile(profile_id).get("answers", [])}
+
+    @app.post("/profiles/{profile_id}/applications/{application_id}/answers/review", status_code=201)
+    def review_application_answer(profile_id: str, application_id: str,
+                                  value: ApplicationAnswerReviewInput):
+        from services.applications.answer_review_gate import record_application_answer_review
+
+        application = store.application(application_id)
+        if application["profile_id"] != profile_id:
+            raise NoResultFound("Application is not owned by this profile")
+        try:
+            review = record_application_answer_review(
+                store,
+                profile_id,
+                application_id,
+                question_id=value.question_id,
+                question=value.question,
+                answer_id=value.answer_id,
+                form_fingerprint=value.form_fingerprint,
+            )
+        except ValueError as error:
+            raise HTTPException(422, {"code": str(error)}) from None
+        return review
+
+    @app.get("/profiles/{profile_id}/applications/{application_id}/answers/reviews")
+    def list_application_answer_reviews_api(profile_id: str, application_id: str):
+        from services.applications.answer_review_gate import list_application_answer_reviews
+
+        application = store.application(application_id)
+        if application["profile_id"] != profile_id:
+            raise NoResultFound("Application is not owned by this profile")
+        try:
+            reviews = list_application_answer_reviews(store, profile_id, application_id)
+        except ValueError as error:
+            raise HTTPException(404, {"code": str(error)}) from None
+        return {"reviews": reviews}
 
     @app.post("/profiles/{profile_id}/applications/{application_id}/sensitive-answer-suggestion")
     def sensitive_answer_suggestion(profile_id: str, application_id: str,

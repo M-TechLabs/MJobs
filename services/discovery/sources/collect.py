@@ -1361,10 +1361,12 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     "error_category": operation_category,
                     "provider": source["provider"],
                 })
-        if (bound is not None and profile_id is not None
-                and source["provider"] in {"greenhouse", "lever"}):
-            from services.company_discovery.source_failure import queue_broken_source_rediscovery
-            if failure_kind is not None:
+        if bound is not None and profile_id is not None and failure_kind is not None:
+            from services.company_discovery.source_failure import (
+                FIRST_PARTY_PROVIDERS,
+                queue_broken_source_rediscovery,
+            )
+            if source["provider"] in FIRST_PARTY_PROVIDERS:
                 try:
                     queue_broken_source_rediscovery(
                         store, source_id, profile_id, failure_kind,

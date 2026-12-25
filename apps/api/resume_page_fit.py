@@ -27,6 +27,14 @@ class PageFitPreviewInput(BaseModel):
     resume_story_ids: list[str] | None = Field(default=None, min_length=1, max_length=50)
     expected_profile_version: str | None = Field(default=None, min_length=64, max_length=64)
     expected_job_fingerprint: str | None = Field(default=None, min_length=64, max_length=64)
+    source_language: str | None = Field(
+        default=None, min_length=2, max_length=35,
+        pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$",
+    )
+    document_language: str | None = Field(
+        default=None, min_length=2, max_length=35,
+        pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$",
+    )
 
     @model_validator(mode="after")
     def selected_resume_stories_require_snapshots(self):
@@ -45,7 +53,8 @@ class PageFitReviewInput(BaseModel):
 
 def _default_preview_runner(store, profile_id, job_id, output_dir, target_pdf_pages,
                             resume_story_ids=None, expected_profile_version=None,
-                            expected_job_fingerprint=None):
+                            expected_job_fingerprint=None, source_language=None,
+                            document_language=None):
     from services.documents.generate import preview_resume_page_fit
 
     return preview_resume_page_fit(
@@ -53,6 +62,8 @@ def _default_preview_runner(store, profile_id, job_id, output_dir, target_pdf_pa
         resume_story_ids=resume_story_ids,
         expected_profile_version=expected_profile_version,
         resume_story_job_fingerprint=expected_job_fingerprint,
+        source_language=source_language,
+        document_language=document_language,
     )
 
 
@@ -210,14 +221,21 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
                 or value.expected_job_fingerprint != target_fingerprint(job)):
             raise HTTPException(409, {"code": "RESUME_PAGE_FIT_PREVIEW_STALE"})
         result = None
+        preview_options = {}
+        if value.source_language is not None:
+            preview_options["source_language"] = value.source_language
+        if value.document_language is not None:
+            preview_options["document_language"] = value.document_language
         try:
             if value.resume_story_ids is None:
                 result = preview_runner(
                     store, profile_id, job_id, output_dir, value.target_pdf_pages,
+                    **preview_options,
                 )
             else:
                 result = preview_runner(
                     store, profile_id, job_id, output_dir, value.target_pdf_pages,
+                    **preview_options,
                     resume_story_ids=value.resume_story_ids,
                     expected_profile_version=value.expected_profile_version,
                     expected_job_fingerprint=value.expected_job_fingerprint,
@@ -289,6 +307,10 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
         measured_unmet = (page_fit["measurement_available"] and
                           page_fit["page_count"] is not None and
                           page_fit["page_count"] > page_fit["page_target"])
+        generation_context = {"page_fit": page_fit}
+        for language_key in ("source_language", "document_language"):
+            if isinstance(result.get(language_key), str):
+                generation_context[language_key] = result[language_key]
         return {
             "profile_id": profile_id,
             "job_id": job_id,
@@ -300,7 +322,7 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
                 f"/profiles/{profile_id}/jobs/{job_id}/resume-page-fit-previews/"
                 f"{preview_id}/resume.pdf"
             ),
-            "generation_context": {"page_fit": page_fit},
+            "generation_context": generation_context,
         }
 
     @router.get("/profiles/{profile_id}/jobs/{job_id}/resume-page-fit-previews/{preview_id}/resume.pdf")

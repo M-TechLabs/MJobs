@@ -19,6 +19,8 @@ from services.applications.attempt_history import read_attempt_history, AttemptC
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 
@@ -51,7 +53,9 @@ class UploadIntegrityBrowserTests(unittest.TestCase):
         self.store.migrate(); self.store.bind_workspace_mode("FIXTURE"); self.store.save_profile(dict(PROFILE))
         self.fixture = fixture_server(); self.origin = self.fixture.__enter__()
         discover(self.store, self.origin, "fixture")
+        verify_discovered_jobs(self.store)
         self.app_id = prepare(self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
+        record_mock_slot_reviews(self.store, self.app_id, self.origin)
         with self.store.engine.connect() as connection:
             self.documents = [dict(row) for row in connection.execute(select(m.documents).where(
                 m.documents.c.application_id == self.app_id)).mappings()]

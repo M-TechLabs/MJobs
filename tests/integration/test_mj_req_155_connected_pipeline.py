@@ -20,6 +20,7 @@ from packages.persistence.store import Store
 from services.discovery.sources.collect import collect_source, configure_source
 from services.discovery.sources.remotive import Remotive
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 from workers.tasks import execute_operation
 
 
@@ -114,6 +115,7 @@ class ConnectedPipelineTests(unittest.TestCase):
                 .where(m.postings.c.job_id == selected["id"])
             ).mappings().one()
         self.assertEqual(candidate["normalized"]["attributes"]["source_id"], source_id)
+        verify_job_company(self.store, selected)
 
         application = create_app(
             self.store, "http://127.0.0.1:1", self.output,

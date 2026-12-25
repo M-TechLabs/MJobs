@@ -8,7 +8,9 @@ import re
 from services.documents import tailor
 from services.documents.cover_letter import (
     _approved_company_context, build_cover_letter, company_context_text,
+    require_verified_company, with_verified_company_identity,
 )
+from services.documents.company_claim_sources import company_claim_sources
 from services.documents.errors import PreparationError
 from services.company_discovery.company_context import approved_company_context_for_job
 
@@ -163,10 +165,14 @@ def build_cover_letter_preview(
     expected_job_fingerprint,
     facts_profile_id=_UNSPECIFIED_PROFILE_ID,
     approved_company_context=_UNSPECIFIED_COMPANY_CONTEXT,
+    company_identity_verified=False,
     style="professional",
     length="normal",
 ):
     """Build a deterministic draft and provenance without saving a document.
+
+    Letters are blocked unless `company_identity_verified` is exactly True,
+    computed server-side from the verified company source.
 
     `expected_job_fingerprint` must come from `cover_letter_preview_fingerprint`
     over the same current saved job snapshot. The profile version and fact
@@ -220,11 +226,13 @@ def build_cover_letter_preview(
             or job_data["fingerprint"] != expected_job_fingerprint):
         _fail("COVER_LETTER_PREVIEW_JOB_STALE", "The target job changed; reload the saved job")
     _validate_job_evidence(preview_job)
+    require_verified_company(company_identity_verified)
 
     fact_rows = _current_fact_rows(facts, profile)
     try:
         paragraphs, context = build_cover_letter(
-            profile, preview_job, list(fact_rows.values()), style=style, length=length
+            profile, with_verified_company_identity(preview_job), list(fact_rows.values()),
+            style=style, length=length
         )
     except PreparationError:
         raise
@@ -344,6 +352,12 @@ def build_cover_letter_preview(
         "responsibility_source": responsibility_source,
     }
 
+    company_claims = company_claim_sources(approved_context) if approved_context else []
+    if (approved_context and approved_context["content_origin"] == "GENERATED"
+            and not all(claim["sources"] for claim in company_claims)):
+        _fail("COVER_LETTER_PREVIEW_EVIDENCE_INVALID",
+              "A company claim has no source sentence to review")
+
     preview_text = "\n\n".join(paragraphs)
     if not preview_text.strip() or len(preview_text) > 20000:
         _fail("COVER_LETTER_PREVIEW_RESULT_INVALID", "The deterministic preview is not within supported bounds")
@@ -368,6 +382,7 @@ def build_cover_letter_preview(
         "company_context": company_context,
         "company_context_evidence": company_context_evidence,
         "company_context_caveat": company_context_caveat,
+        "company_claims": company_claims,
         "job_evidence": job_evidence,
         "style": context["style"],
         "length": context["length"],

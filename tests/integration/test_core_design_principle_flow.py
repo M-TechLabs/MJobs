@@ -32,9 +32,11 @@ from services.discovery.pipeline import discover
 from services.discovery.search_history import list_search_history
 from services.discovery.search_profiles import get_search_profile, save_search_profile
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_lever_form_review_flow import _disposable_postgres_url
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 PROFILE_IDS = ("fixture", "uncertain", "auth", "captcha")
@@ -227,6 +229,7 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
 
             for profile_id in PROFILE_IDS[1:]:
                 discover(self.store, origin, profile_id)
+            verify_discovered_jobs(self.store)
 
             jobs = {row["requisition"]: row for row in self.store.jobs("fixture")}
             self.assertEqual(set(jobs), {"A", "B"})
@@ -256,7 +259,9 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
             company_id = identity(origin + "/company")
             self.assertTrue(directly_monitored(self.store, company_id))
             source_view = list_company_source_view(self.store, "fixture")
-            direct_source = next(row for row in source_view if row["company_id"] == company_id)
+            direct_source = next(row for row in source_view
+                                 if row["company_id"] == company_id
+                                 and row["provider"] == "mock-ats")
             self.assertEqual(direct_source["provider"], "mock-ats")
             self.assertEqual(direct_source["tenant"], "example")
             self.assertTrue(direct_source["enabled"])
@@ -300,6 +305,7 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
             self.assertEqual(main_application["route_id"], preferred["id"])
             self.assertEqual(main_application["fact_ids"], ["python", "sql"])
 
+            record_mock_slot_reviews(self.store, application_ids["fixture"], origin)
             dry_run = apply_mock(
                 self.store, application_ids["fixture"], origin, self.root, submit=False,
                 request_id="core-design-dry-run",
@@ -315,6 +321,7 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
                 application_ids["uncertain"],
                 f"{origin}/ats/apply/{requisition}?dynamic=unknown",
             )
+            record_mock_slot_reviews(self.store, application_ids["uncertain"], origin)
             uncertain = apply_mock(
                 self.store, application_ids["uncertain"], origin, self.root, submit=True,
                 request_id="core-design-uncertain",
@@ -327,6 +334,7 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
                 application_ids["auth"],
                 f"{origin}/ats/apply/{requisition}?auth_expired=true",
             )
+            record_mock_slot_reviews(self.store, application_ids["auth"], origin)
             auth = apply_mock(
                 self.store, application_ids["auth"], origin, self.root, submit=True,
                 request_id="core-design-auth",
@@ -339,6 +347,7 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
                 application_ids["captcha"],
                 f"{origin}/ats/apply/{requisition}?challenge=true",
             )
+            record_mock_slot_reviews(self.store, application_ids["captcha"], origin)
             captcha = apply_mock(
                 self.store, application_ids["captcha"], origin, self.root, submit=True,
                 request_id="core-design-captcha",
@@ -398,9 +407,11 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
 
         with fixture_server() as origin:
             discover(self.store, origin, "submitted")
+            verify_discovered_jobs(self.store)
             safe_job = next(row for row in self.store.jobs("submitted")
                             if row["requisition"] == "B")
             application_id = self._prepare("submitted", safe_job["id"])
+            record_mock_slot_reviews(self.store, application_id, origin)
             result = apply_mock(
                 self.store, application_id, origin, self.root, submit=True,
                 request_id="core-design-owned-mock-submit",

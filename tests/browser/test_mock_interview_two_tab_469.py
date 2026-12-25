@@ -278,7 +278,7 @@ class MockInterviewTwoTab469Tests(unittest.TestCase):
                         expect(first_b.get_by_role("status").filter(has_text=no_audio)).to_be_visible()
                         self.assertEqual(clips(tab_b), [])
                         downloads = []
-                        tab_a.on("download", downloads.append)
+                        tab_a.on("download", lambda item: downloads.append(item))
                         first_a.get_by_role("button", name="Export audio recording", exact=True).click()
                         expect(first_a.get_by_role("status").filter(
                             has_text="was deleted, possibly in another tab, so it was not exported.")).to_be_visible()

@@ -106,6 +106,32 @@ class ResumePageFitApiTests(unittest.TestCase):
         self.assertEqual(self.calls["generate"], [])
         self.assertEqual(self.counts(), before)
 
+    def test_explicit_preview_language_fields_reach_runner_and_preview_context(self):
+        self.preview_result = {
+            **self.preview_result,
+            "source_language": "es-mx",
+            "document_language": "es",
+        }
+        response = self.client.post(self.url(), json={
+            "target_pdf_pages": 1,
+            "source_language": "es-MX",
+            "document_language": "es",
+        })
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(self.preview_story_options[-1], {
+            "source_language": "es-MX",
+            "document_language": "es",
+        })
+        context = response.json()["generation_context"]
+        self.assertEqual(context["source_language"], "es-mx")
+        self.assertEqual(context["document_language"], "es")
+        invalid = self.client.post(self.url(), json={
+            "target_pdf_pages": 1,
+            "source_language": "English",
+        })
+        self.assertEqual(invalid.status_code, 422, invalid.text)
+
     def test_preview_binds_explicit_resume_story_selection_to_profile_and_job(self):
         profile = self.store.profile("fixture")
         story = create_story(self.store, "fixture", {

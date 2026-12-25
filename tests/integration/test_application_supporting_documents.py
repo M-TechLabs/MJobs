@@ -12,8 +12,10 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from sqlalchemy import select, update
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class ApplicationSupportingDocumentTests(unittest.TestCase):
@@ -27,6 +29,7 @@ class ApplicationSupportingDocumentTests(unittest.TestCase):
         self.store.save_profile({**PROFILE, "id": "other", "email": "other@example.invalid"})
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         self.job_id = self.store.jobs("fixture")[0]["id"]
         self.application_id = prepare(self.store, self.job_id, "fixture", self.root)
         self.client = TestClient(create_app(
@@ -144,6 +147,7 @@ class ApplicationSupportingDocumentTests(unittest.TestCase):
                 connection.execute(update(m.routes).where(
                     m.routes.c.id == route_id,
                 ).values(url=f"{origin}/ats/apply/{route['requisition']}"))
+            record_mock_slot_reviews(self.store, self.application_id, origin)
 
             result = apply_mock(
                 self.store, self.application_id, origin, self.root, submit=False,

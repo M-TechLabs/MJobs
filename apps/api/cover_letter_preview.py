@@ -31,6 +31,7 @@ _ERROR_STATUS = {
     "COVER_LETTER_OPTIONS_INVALID": 422,
     "COVER_LETTER_JOB_CONTEXT_MISSING": 422,
     "COVER_LETTER_RELEVANT_FACTS_MISSING": 422,
+    "COVER_LETTER_COMPANY_UNVERIFIED": 422,
 }
 
 
@@ -45,6 +46,7 @@ class CoverLetterReviewRequest(CoverLetterPreviewRequest):
     expected_base_document_version: int = Field(ge=1)
     preview_sha256: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
     request_id: str = Field(min_length=1, max_length=128, pattern=r"^[A-Za-z0-9][A-Za-z0-9._:-]*$")
+    reviewed_text: str | None = Field(default=None, min_length=1, max_length=20000)
 
 
 def _profile(store, profile_id: str) -> dict:
@@ -69,6 +71,14 @@ def _job(store, job_id: str) -> dict:
     return dict(row)
 
 
+def _company_identity_verified(store, job: dict, profile_id: str) -> bool:
+    from services.company_discovery.company_context import company_identity_verified
+    with store.engine.connect() as connection:
+        return company_identity_verified(
+            connection, job.get("id"), job.get("company_id"), profile_id,
+            job.get("company"))
+
+
 def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRouter:
     """Build a preview exclusively from current local saved snapshots."""
     router = APIRouter()
@@ -86,6 +96,7 @@ def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRout
                 expected_profile_version=request.expected_profile_version,
                 expected_job_fingerprint=request.expected_job_fingerprint,
                 approved_company_context=company_context,
+                company_identity_verified=_company_identity_verified(store, job, profile_id),
                 style=request.style,
                 length=request.length,
             )
@@ -140,6 +151,7 @@ def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRout
                 expected_profile_version=request.expected_profile_version,
                 expected_job_fingerprint=request.expected_job_fingerprint,
                 approved_company_context=company_context,
+                company_identity_verified=_company_identity_verified(store, job, profile_id),
                 style=request.style,
                 length=request.length,
             )
@@ -153,6 +165,7 @@ def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRout
                 preview=preview,
                 preview_sha256=request.preview_sha256,
                 request_id=request.request_id,
+                reviewed_text=request.reviewed_text,
             )
         except PreparationError as error:
             status = _ERROR_STATUS.get(error.code, 422)

@@ -21,7 +21,9 @@ from services.applications.mock_adapter import apply_mock
 from services.applications.preflight import build_preflight_result, persist_preflight, questionnaire_fingerprint
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class MockDynamicReviewTests(unittest.TestCase):
@@ -40,6 +42,7 @@ class MockDynamicReviewTests(unittest.TestCase):
         self.fixture = fixture_server()
         self.origin = self.fixture.__enter__()
         discover(self.store, self.origin, "fixture")
+        verify_discovered_jobs(self.store)
         self.application_id = prepare(self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
         with self.store.engine.begin() as connection:
             app = self.store.application(self.application_id)
@@ -59,6 +62,18 @@ class MockDynamicReviewTests(unittest.TestCase):
         return apply_mock(self.store, self.application_id, self.origin, self.root, submit=submit)
 
     def observe(self):
+        application = self.store.application(self.application_id)
+        with self.store.engine.connect() as connection:
+            route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == application["route_id"])).mappings().one())
+        questionnaire = httpx.get(
+            f"{self.origin}/ats/questions/{route['requisition']}?dynamic=known",
+            trust_env=False).json()
+        form_fp = questionnaire_fingerprint(questionnaire)
+        record_mock_slot_reviews(
+            self.store, self.application_id, self.origin,
+            route=route, form_fingerprint=form_fp,
+        )
         self.assertEqual(self.run_application()["state"], "REVIEW_REQUIRED")
         response = self.client.get(self.path)
         self.assertEqual(response.status_code, 200, response.text)

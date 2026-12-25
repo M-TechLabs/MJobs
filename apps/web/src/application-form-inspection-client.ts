@@ -1,8 +1,14 @@
-import type { ApplicationFormReviewField } from './application-form-review';
+import type {
+  ApplicationFormOcrSummary,
+  ApplicationFormReviewField,
+  FormSourcePrecedence,
+} from './application-form-review';
 
 export type ApplicationFormReviewSnapshot = {
   status: 'idle' | 'unavailable' | 'completed' | 'error';
   fields: ApplicationFormReviewField[];
+  sourcePrecedence?: FormSourcePrecedence | null;
+  ocr?: ApplicationFormOcrSummary | null;
 };
 
 type ReviewIdentity = { requestId?: string; operationId?: string; routeId?: string };
@@ -18,6 +24,174 @@ const safeFieldId = (value: unknown): value is string => typeof value === 'strin
   && value.match(/^[A-Za-z0-9_][A-Za-z0-9_.:\-\[\]]{0,99}$/)?.[0] === value;
 const terminal = new Set(['COMPLETED', 'FAILED', 'DEAD_LETTERED', 'BLOCKED', 'CANCELLED', 'DISCARDED']);
 const pending = new Set(['QUEUED', 'RUNNING', 'RETRY_PENDING', 'RETRYING', 'PENDING']);
+
+const ALLOWED_SOURCE_PRECEDENCE = new Set<FormSourcePrecedence>([
+  'OCR_FALLBACK_ELIGIBLE',
+  'SOURCE_DATA_AVAILABLE',
+  'MANUAL_REVIEW_REQUIRED',
+]);
+const OCR_NEVER_INVOKED_REASONS = new Set([
+  'OCR_PRECEDENCE_NOT_ELIGIBLE',
+  'OCR_BACKEND_UNAVAILABLE',
+  'OCR_BUSY',
+  'OCR_IMAGE_INVALID',
+  'OCR_IMAGE_TOO_LARGE',
+]);
+const OCR_TEXT_REASONS = new Set([
+  'OCR_TEXT_REVIEW_REQUIRED',
+  'OCR_TEXT_UNCERTAIN',
+]);
+const OCR_INVOKED_ONLY_REASONS = new Set([
+  ...OCR_TEXT_REASONS,
+  'OCR_TOOL_TIMEOUT',
+  'OCR_TOOL_LAUNCH_FAILED',
+  'OCR_TOOL_FAILED',
+  'OCR_OUTPUT_MISSING',
+  'OCR_OUTPUT_INVALID',
+  'OCR_TEXT_EMPTY',
+]);
+const OCR_FLEXIBLE_REASONS = new Set([
+  'OCR_STORAGE_UNAVAILABLE',
+]);
+const OCR_ALLOWED_REASONS = new Set([
+  ...OCR_NEVER_INVOKED_REASONS,
+  ...OCR_INVOKED_ONLY_REASONS,
+  ...OCR_FLEXIBLE_REASONS,
+]);
+const OCR_SHA256 = /^[a-f0-9]{64}$/;
+const OCR_MAX_IMAGE_DIMENSION = 2400;
+const OCR_MAX_IMAGE_PIXELS = 4_000_000;
+const OCR_MAX_LINES = 80;
+const OCR_MAX_LINE_CHARS = 240;
+const OCR_MAX_WORDS = 1000;
+const OCR_MIN_CONFIDENCE = 70;
+const OCR_LINE_CONTROL = /[\x00-\x1f\x7f]/;
+// Match Python str.strip() whitespace exactly (includes U+0085 and U+001C-U+001F; excludes U+FEFF).
+const OCR_PY_EDGE_WHITESPACE = /^[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]|[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]$/;
+const OCR_RESULT_KEYS = new Set([
+  'status',
+  'reason',
+  'invoked',
+  'source_precedence',
+  'engine',
+  'language',
+  'page_segmentation',
+  'input_sha256',
+  'image_width',
+  'image_height',
+  'line_count',
+  'word_count',
+  'confidence_min',
+  'confidence_mean',
+  'truncated',
+  'redacted',
+  'lines',
+]);
+const OCR_LINE_KEYS = new Set(['text', 'confidence']);
+
+function hasExactKeys(value: Record<string, unknown>, expected: ReadonlySet<string>): boolean {
+  const keys = Object.keys(value);
+  return keys.length === expected.size && keys.every(key => expected.has(key));
+}
+
+function isBoundedInt(value: unknown, min: number, max: number): value is number {
+  return typeof value === 'number' && Number.isInteger(value) && value >= min && value <= max;
+}
+
+function parseSourcePrecedence(value: unknown): FormSourcePrecedence | null | undefined {
+  if (value === undefined) return undefined;
+  if (value === null) return null;
+  if (typeof value === 'string' && ALLOWED_SOURCE_PRECEDENCE.has(value as FormSourcePrecedence)) {
+    return value as FormSourcePrecedence;
+  }
+  return undefined;
+}
+
+function parseOcrSummary(
+  value: unknown,
+  outerPrecedence: FormSourcePrecedence | null | undefined,
+): ApplicationFormOcrSummary | null | 'invalid' {
+  if (value === undefined || value === null) return null;
+  if (!record(value) || !hasExactKeys(value, OCR_RESULT_KEYS)) return 'invalid';
+  if (value.status !== 'REVIEW_REQUIRED') return 'invalid';
+  const reason = value.reason;
+  if (typeof reason !== 'string' || !OCR_ALLOWED_REASONS.has(reason)) return 'invalid';
+  const invoked = value.invoked;
+  if (typeof invoked !== 'boolean') return 'invalid';
+  if (OCR_NEVER_INVOKED_REASONS.has(reason) && invoked) return 'invalid';
+  if (OCR_INVOKED_ONLY_REASONS.has(reason) && !invoked) return 'invalid';
+  const sourcePrecedence = parseSourcePrecedence(value.source_precedence);
+  if (sourcePrecedence === undefined || sourcePrecedence === null) return 'invalid';
+  if (outerPrecedence !== sourcePrecedence) return 'invalid';
+  if (reason === 'OCR_PRECEDENCE_NOT_ELIGIBLE' && sourcePrecedence === 'OCR_FALLBACK_ELIGIBLE') return 'invalid';
+  if (reason !== 'OCR_PRECEDENCE_NOT_ELIGIBLE' && sourcePrecedence !== 'OCR_FALLBACK_ELIGIBLE') return 'invalid';
+  if (invoked) {
+    if (value.engine !== 'tesseract' || value.language !== 'eng' || value.page_segmentation !== 6) {
+      return 'invalid';
+    }
+  } else if (value.engine !== null || value.language !== null || value.page_segmentation !== null) {
+    return 'invalid';
+  }
+  const inputSha256 = value.input_sha256;
+  if (inputSha256 !== null && (typeof inputSha256 !== 'string' || !OCR_SHA256.test(inputSha256))) {
+    return 'invalid';
+  }
+  const imageWidth = value.image_width;
+  const imageHeight = value.image_height;
+  if ((imageWidth === null) !== (imageHeight === null)) return 'invalid';
+  if (imageWidth !== null) {
+    if (!isBoundedInt(imageWidth, 1, OCR_MAX_IMAGE_DIMENSION)
+        || !isBoundedInt(imageHeight, 1, OCR_MAX_IMAGE_DIMENSION)
+        || imageWidth * imageHeight > OCR_MAX_IMAGE_PIXELS) {
+      return 'invalid';
+    }
+  }
+  const lines = value.lines;
+  if (!Array.isArray(lines) || lines.length > OCR_MAX_LINES) return 'invalid';
+  for (const line of lines) {
+    if (!record(line) || !hasExactKeys(line, OCR_LINE_KEYS)) return 'invalid';
+    const text = line.text;
+    if (typeof text !== 'string' || text.length === 0 || OCR_PY_EDGE_WHITESPACE.test(text)
+        || Array.from(text).length > OCR_MAX_LINE_CHARS || OCR_LINE_CONTROL.test(text)) {
+      return 'invalid';
+    }
+    if (!isBoundedInt(line.confidence, 0, 100)) return 'invalid';
+  }
+  const lineCount = value.line_count;
+  const wordCount = value.word_count;
+  if (!isBoundedInt(lineCount, 0, OCR_MAX_LINES) || lineCount !== lines.length
+      || !isBoundedInt(wordCount, 0, OCR_MAX_WORDS)) {
+    return 'invalid';
+  }
+  if (lineCount > 0 && !OCR_TEXT_REASONS.has(reason)) return 'invalid';
+  if (lineCount === 0 && OCR_TEXT_REASONS.has(reason)) return 'invalid';
+  const confidenceMin = value.confidence_min;
+  const confidenceMean = value.confidence_mean;
+  if (lineCount > 0) {
+    if (!isBoundedInt(confidenceMin, 0, 100) || !isBoundedInt(confidenceMean, 0, 100)) return 'invalid';
+  } else if (confidenceMin !== null || confidenceMean !== null) {
+    return 'invalid';
+  }
+  if (typeof value.truncated !== 'boolean' || typeof value.redacted !== 'boolean') return 'invalid';
+  // Never carry OCR line text into UI state; retain review-only provenance metadata only.
+  return {
+    reason,
+    invoked,
+    sourcePrecedence,
+    engine: invoked ? 'tesseract' : null,
+    language: invoked ? 'eng' : null,
+    inputSha256Prefix: typeof inputSha256 === 'string' ? inputSha256.slice(0, 12) : null,
+    lineCount,
+    wordCount,
+    confidenceMin: lineCount > 0 ? (confidenceMin as number) : null,
+    confidenceMean: lineCount > 0 ? (confidenceMean as number) : null,
+    uncertain: reason === 'OCR_TEXT_UNCERTAIN'
+      || value.truncated
+      || (typeof confidenceMin === 'number' && confidenceMin < OCR_MIN_CONFIDENCE),
+    truncated: value.truncated,
+    redacted: value.redacted,
+  };
+}
 
 function matchesScope(value: Record<string, unknown>, profileId: string, applicationId: string, expected: ReviewIdentity) {
   return (value.profile_id === undefined || value.profile_id === profileId)
@@ -57,7 +231,15 @@ export function parseApplicationFormReviewSnapshot(
     fields.push({ name, type: field.type, required: field.required,
       reviewRequired: typeof field.review_reason === 'string' && field.review_reason.trim().length > 0 });
   }
-  return { status: 'completed', fields };
+  if (value.source_precedence !== undefined && value.source_precedence !== null
+      && parseSourcePrecedence(value.source_precedence) === undefined) return empty('error');
+  const sourcePrecedence = parseSourcePrecedence(value.source_precedence);
+  const ocr = parseOcrSummary(value.ocr, sourcePrecedence);
+  if (ocr === 'invalid') return empty('error');
+  const snapshot: ApplicationFormReviewSnapshot = { status: 'completed', fields };
+  if (sourcePrecedence !== undefined) snapshot.sourcePrecedence = sourcePrecedence;
+  if (ocr !== null) snapshot.ocr = ocr;
+  return snapshot;
 }
 
 /** Start one explicit read-only review. A stale or cancelled scope cannot queue follow-up work. */

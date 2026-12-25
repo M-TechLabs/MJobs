@@ -15,7 +15,9 @@ from services.applications.preflight import latest_preflight
 from services.discovery.pipeline import MockClient, discover
 from services.documents.answers import save_answer_confidence_policy
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 def metadata(label="Country"):
@@ -41,6 +43,7 @@ def prepared(workspace, profile):
     store, origin, root, _ = workspace
     store.save_profile(profile)
     discover(store, origin, "fixture")
+    verify_discovered_jobs(store)
     job = next(row for row in store.jobs() if row["requisition"] == "B")
     return prepare(store, job["id"], "fixture", root)
 
@@ -81,6 +84,7 @@ def test_worker_gate_survives_slot_normalization(worker_workspace, scenario):
 def test_policy_failure_or_change_blocks_browser_admission(worker_workspace, failure):
     store, origin, root, profile = worker_workspace
     application_id = prepared(worker_workspace, profile)
+    record_mock_slot_reviews(store, application_id, origin, questionnaire=metadata())
 
     def change_policy():
         save_answer_confidence_policy(store, "fixture", {
@@ -142,8 +146,10 @@ def test_public_profile_api_numeric_confidence_reaches_passed_worker_preflight(w
         assert persisted["answers"][0]["user_approved"] is True
 
         discover(store, origin, "fixture")
+        verify_discovered_jobs(store)
         job = next(row for row in store.jobs() if row["requisition"] == "B")
         application_id = prepare(store, job["id"], "fixture", root)
+        record_mock_slot_reviews(store, application_id, origin, questionnaire=metadata())
         application = store.application(application_id)
         with store.engine.connect() as connection:
             route = dict(connection.execute(select(m.routes).where(

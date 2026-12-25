@@ -86,3 +86,10 @@ Changed or unavailable credentials block without falling back to environment
 keys. Runtime-configured and legacy plans retain their original source. A call
 already in flight cannot be recalled; a concurrent rotation prevents publication
 and later calls. Preview/history disclose the source without returning secrets.
+
+Provider invoice reconciliation reports US dollars only. Charges billed in another
+currency, including their tax and credits, are marked `NOT_CONVERTED`
+(`currency_provenance: NOT_CONVERTED`) with no USD amounts and are excluded from
+USD aggregate totals; any supplied exchange rate is ignored. No live billing
+verification or live provider calls are performed, and tests use synthetic
+invoices only.

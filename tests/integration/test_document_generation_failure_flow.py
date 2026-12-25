@@ -20,6 +20,7 @@ from services.discovery.pipeline import discover
 from tests.integration.test_spine import PROFILE
 from fixtures.mock_server import fixture_server
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class DocumentGenerationFailureFlowTests(unittest.TestCase):
@@ -46,6 +47,7 @@ class DocumentGenerationFailureFlowTests(unittest.TestCase):
                 self.store, origin, self.root, operation_mode="FIXTURE")) as client:
             client.put("/profiles", json=PROFILE).raise_for_status()
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             job = self.store.jobs("fixture")[0]
             queued_response = client.post("/applications", json={
                 "profile_id": "fixture",
@@ -136,6 +138,7 @@ class DocumentGenerationFailureFlowTests(unittest.TestCase):
                 self.store, origin, self.root, operation_mode="FIXTURE")) as client:
             client.put("/profiles", json=PROFILE).raise_for_status()
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             job = self.store.jobs("fixture")[0]
             queued_response = client.post("/applications", json={
                 "profile_id": "fixture",

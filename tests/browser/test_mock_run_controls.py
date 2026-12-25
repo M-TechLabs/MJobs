@@ -25,6 +25,8 @@ from packages.persistence.store import Store
 from services.applications.attempt_history import read_attempt_history
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -94,8 +96,10 @@ class MockRunBrowserHarness(unittest.TestCase):
 
     def seed_workflow(self):
         discover(self.store, self.fixture, "fixture")
+        verify_discovered_jobs(self.store)
         self.job = self.store.jobs("fixture")[0]
         self.app_id = prepare(self.store, self.job["id"], "fixture", self.root)
+        record_mock_slot_reviews(self.store, self.app_id, self.fixture)
 
     def open_initial_view(self):
         self.open_application()
@@ -150,7 +154,7 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         uncertain["verified"] = False
         uncertain["user_approved"] = False
         self.store.save_profile(profile)
-        self.seed_workflow()
+        self.app_id = prepare(self.store, self.job["id"], "fixture", self.root)
 
         initial_run = self.panel.get_by_role("button", name="Run dry-run", exact=True)
         expect(initial_run).to_be_enabled()
@@ -220,6 +224,8 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         self.assertEqual(self.client_application()["question_preflight"]["is_current"], False)
         expect(self.panel.get_by_role("button", name="Submit to local mock", exact=True)).to_be_disabled()
 
+        # The replacement answer is reviewed for this application before it may fill.
+        record_mock_slot_reviews(self.store, self.app_id, self.fixture)
         with self.page.expect_response(lambda response:
                 response.request.method == "POST" and urlsplit(response.url).path.endswith("/mock-run")) as fresh:
             self.panel.get_by_role("button", name="Run dry-run", exact=True).click()

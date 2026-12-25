@@ -31,9 +31,11 @@ from services.applications.attempt_history import read_attempt_history
 from services.applications.run_requests import queue_mock_run, read_mock_run
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from workers.operations import recover_expired
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 POSTGRES_URL_ENV = "MJOBS_APPLICATION_CRASH_POSTGRES_URL"
@@ -113,8 +115,10 @@ class ApplicationWorkerCrashTests(unittest.TestCase):
         profile = dict(PROFILE, id=self.profile_id, email=f"{self.profile_id}@example.test")
         self.store.save_profile(profile)
         discover(self.store, self.origin, self.profile_id)
+        verify_discovered_jobs(self.store)
         job = self.store.jobs(self.profile_id)[0]
         self.application_id = prepare(self.store, job["id"], self.profile_id, self.root)
+        record_mock_slot_reviews(self.store, self.application_id, self.origin)
         self.worker_env = {
             key: os.environ[key]
             for key in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA")

@@ -25,6 +25,8 @@ from services.discovery.search_profiles import save_search_profile
 from services.tracking.applications import add_application_note, set_application_pipeline_status
 from workers.dispatch import enqueue_operation
 from workers.operations import claim
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.test_fleet_t11_audit_failure_recovery import (
     PRIVATE_ERROR_CANARY, exercise_public_prepare_failure_recovery,
@@ -53,8 +55,10 @@ class AuditHistoryBrowserTests(unittest.TestCase):
             })
             with fixture_server() as fixture_origin:
                 discover(store, fixture_origin, "fixture")
+                verify_discovered_jobs(store)
                 application_id = prepare(store, store.jobs("fixture")[0]["id"],
                                          "fixture", root)
+                record_mock_slot_reviews(store, application_id, fixture_origin)
                 submitted = apply_mock(store, application_id, fixture_origin, root,
                                        submit=True)
                 self.assertEqual(submitted["state"], "CONFIRMED")

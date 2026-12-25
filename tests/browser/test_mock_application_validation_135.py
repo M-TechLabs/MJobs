@@ -22,7 +22,9 @@ from services.applications.errors import ApplicationValidationError
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class _FlowRecorder:
@@ -334,6 +336,7 @@ class MockApplicationValidation135Tests(unittest.TestCase):
 
                 with fixture_server() as origin:
                     discover(store, origin, "fixture")
+                    verify_discovered_jobs(store)
                     job = next(row for row in store.jobs() if row["requisition"] == "B")
                     app_id = prepare(store, job["id"], "fixture", root)
                     with patch.object(
@@ -346,6 +349,12 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                                 "record_browser_profile_auth_required",
                                 side_effect=observed_auth_required), \
                             question_patch:
+                        record_mock_slot_reviews(
+                            store, app_id, origin,
+                            # Keep the deliberately unexpected sensitive question
+                            # unanswered so preflight must stop before review.
+                            slots={} if mutation == "sensitive_question" else None,
+                        )
                         check = None
                         if remaining_seconds is not None:
                             check = lambda: None

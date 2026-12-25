@@ -300,4 +300,105 @@ describe('ProfileLedger (Career Ledger #1851)', () => {
       host.remove();
     }
   });
+
+  it('mounts profile application rules and reports edits as a profile preference', () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const onPreferenceChange = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      act(() => {
+        root.render(<ProfileLedger {...makeProps({ onPreferenceChange })} />);
+      });
+      expect(host.textContent).toContain('Automatic application rules');
+      expect(host.textContent).toContain('They do not enable or submit applications.');
+      const addRule = Array.from(host.querySelectorAll('button')).find(button => button.textContent === 'Add rule');
+      expect(addRule).toBeTruthy();
+      act(() => addRule!.click());
+      expect(onPreferenceChange).toHaveBeenCalledWith('application_rules', {
+        enabled: false,
+        rules: [{ id: 'profile-rule-1', field: 'match_score', op: 'gte', value: 85, allow_unknown: false }],
+      });
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+});
+
+describe('MJ-REQ-107 legal declarations', () => {
+  const declarations = [
+    ['profile-criminal-history', 'criminal_history_attestation'],
+    ['profile-minimum-age', 'minimum_age_attestation'],
+    ['profile-conflicts', 'conflict_of_interest_disclosure'],
+    ['profile-legal-certifications', 'legal_certifications'],
+    ['profile-non-compete', 'non_compete_obligations'],
+  ] as const;
+
+  it('starts every declaration blank', () => {
+    const host = document.createElement('div');
+    host.innerHTML = renderToStaticMarkup(<ProfileLedger {...makeProps()} />);
+    for (const [id] of declarations) {
+      expect(host.querySelector<HTMLInputElement>(`#${id}`)?.value).toBe('');
+      expect(host.querySelector(`label[for="${id}"]`)).not.toBeNull();
+    }
+  });
+
+  it('reports only what the user types, to the matching preference', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const onPreferenceChange = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => { root.render(<ProfileLedger {...makeProps({ onPreferenceChange })} />); });
+    expect(onPreferenceChange).not.toHaveBeenCalled();
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    for (const [id, key] of declarations) {
+      const input = host.querySelector<HTMLInputElement>(`#${id}`)!;
+      await act(async () => {
+        setValue.call(input, 'Typed by the user');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(onPreferenceChange).toHaveBeenLastCalledWith(key, 'Typed by the user');
+    }
+    expect(onPreferenceChange).toHaveBeenCalledTimes(declarations.length);
+    await act(async () => { root.unmount(); });
+    host.remove();
+  });
+
+  it('shows saved declarations and reports clearing one as withdrawal', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const saved: Partial<ProfileRecord> = {
+      preferences: {
+        criminal_history_attestation: 'Saved disclosure',
+        minimum_age_attestation: 'Saved age declaration',
+        conflict_of_interest_disclosure: 'Saved conflict declaration',
+        legal_certifications: 'Saved certification declaration',
+        non_compete_obligations: 'Saved non-compete declaration',
+      },
+    };
+    const onPreferenceChange = vi.fn();
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    await act(async () => {
+      root.render(<ProfileLedger {...makeProps({
+        editor: makeProfile(saved), baseline: makeProfile(saved), onPreferenceChange,
+      })} />);
+    });
+    const setValue = Object.getOwnPropertyDescriptor(HTMLInputElement.prototype, 'value')!.set!;
+    for (const [id, key] of declarations) {
+      const input = host.querySelector<HTMLInputElement>(`#${id}`)!;
+      expect(input.value).not.toBe('');
+      await act(async () => {
+        setValue.call(input, '');
+        input.dispatchEvent(new Event('input', { bubbles: true }));
+      });
+      expect(onPreferenceChange).toHaveBeenLastCalledWith(key, '');
+    }
+    expect(onPreferenceChange).toHaveBeenCalledTimes(declarations.length);
+    await act(async () => { root.unmount(); });
+    host.remove();
+  });
 });
