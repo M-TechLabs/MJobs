@@ -1,0 +1,471 @@
+"""MJ-REQ-153 company-wide pause/resume across sources, discovery, and queues (Refs #154)."""
+from __future__ import annotations
+
+import tempfile
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+
+from sqlalchemy import select, update
+
+from packages.persistence import models as m
+from packages.persistence.store import Store, now
+from services.automation.queue_pause import filter_paused_queue_rows, queue_pause_reason
+from services.company_discovery.fixture_monitoring import (
+    MARKER,
+    SWITCH_REFUSAL_CODES,
+    _authorize as fixture_authorize,
+    schedule_fixture_sources,
+)
+from services.company_discovery.monitoring import (
+    _authorize as monitoring_authorize,
+    configure_monitoring,
+    queue_rediscovery,
+    queue_refresh,
+    queue_verify,
+    schedule_company_sources,
+    source_version,
+)
+from services.discovery.pause import (
+    COMPANY_AUTOMATION_PAUSE_ACTION,
+    COMPANY_PAUSED_CODE,
+    DISCOVERY_PAUSE_CODES,
+    company_pause_state,
+    discovery_pause_reason,
+    is_company_paused,
+    pause_company,
+    paused_company_ids,
+    resume_company,
+    set_company_paused,
+)
+from tests.integration.test_spine import PROFILE
+from workers.dispatch import enqueue_operation
+
+
+def _seed_profile(store: Store, profile_id: str = "profile-1") -> None:
+    profile = {
+        **PROFILE,
+        "id": profile_id,
+        "preferences": {
+            **(PROFILE.get("preferences") or {}),
+            "automation_switches": {
+                "discovery_enabled": True,
+                "company_discovery_enabled": True,
+                "ai_processing_enabled": True,
+                "document_generation_enabled": True,
+                "application_prep_enabled": True,
+                "auto_submit_enabled": False,
+            },
+        },
+    }
+    store.save_profile(profile)
+    stamp = now()
+    with store.engine.begin() as connection:
+        connection.execute(
+            m.search_profiles.insert().values(
+                id=f"search-{profile_id}",
+                profile_id=profile_id,
+                name="All roles",
+                enabled=True,
+                criteria={},
+                source_ids=[],
+                created_at=stamp,
+                updated_at=stamp,
+            )
+        )
+
+
+def _seed_company(store: Store, company_id: str, name: str, domain: str) -> None:
+    with store.engine.begin() as connection:
+        connection.execute(
+            m.companies.insert().values(id=company_id, name=name, domain=domain)
+        )
+        connection.execute(
+            m.company_domains.insert().values(
+                id=f"dom-{company_id}",
+                company_id=company_id,
+                domain=domain,
+                confidence=1.0,
+                verified=True,
+                verification_method="VERIFIED_EXISTING_DOMAIN",
+                first_seen_at=now(),
+                last_verified_at=now(),
+                evidence={"record": "v=mjobs-verify"},
+            )
+        )
+
+
+def _seed_company_source(
+    store: Store,
+    source_id: str,
+    company_id: str,
+    domain: str,
+    *,
+    provider: str = "json_feed",
+    strategy: str = "PUBLIC_JSON",
+    tenant: str | None = None,
+    endpoint: str | None = None,
+    career_url: str | None = None,
+    collector_source_id: str | None = None,
+) -> dict:
+    career = career_url or f"https://{domain}/careers"
+    feed = endpoint or f"https://{domain}/jobs.json"
+    with store.engine.begin() as connection:
+        connection.execute(
+            m.company_sources.insert().values(
+                id=source_id,
+                company_id=company_id,
+                provider=provider,
+                tenant=tenant or company_id,
+                endpoint=feed,
+                discovered_automatically=True,
+                origin="AUTO_DISCOVERED",
+                ats_tenant_id=None,
+                career_url=career,
+                search_url=None,
+                feed_url=None,
+                public_api_url=feed,
+                collection_strategy=strategy,
+                confidence=0.9,
+                enabled=True,
+                priority="NORMAL",
+                last_validation=None,
+                last_success=None,
+                collector_source_id=collector_source_id,
+            )
+        )
+        return dict(
+            connection.execute(
+                select(m.company_sources).where(m.company_sources.c.id == source_id)
+            ).mappings().one()
+        )
+
+
+def _seed_job_and_app(store: Store, company_id: str, job_id: str, app_id: str, profile_id: str = "profile-1") -> None:
+    with store.engine.begin() as connection:
+        connection.execute(
+            m.jobs.insert().values(
+                id=job_id,
+                company_id=company_id,
+                requisition=f"req-{job_id}",
+                title="Staff Engineer",
+                description="Build systems",
+                skills=[],
+                location="Remote",
+                remote_type="REMOTE",
+                attributes={},
+            )
+        )
+        route_id = f"route-{job_id}"
+        connection.execute(
+            m.routes.insert().values(
+                id=route_id,
+                job_id=job_id,
+                company_id=company_id,
+                provider="mock-ats",
+                tenant=company_id,
+                requisition=f"req-{job_id}",
+                url=f"https://example.test/{job_id}",
+            )
+        )
+        profile = store.profile(profile_id, connection=connection)
+        connection.execute(
+            m.applications.insert().values(
+                id=app_id,
+                job_id=job_id,
+                route_id=route_id,
+                profile_id=profile_id,
+                profile_version=profile["version"],
+                state="QUEUED",
+                target="MOCK",
+                fact_ids=[],
+                trace=[],
+                document_version=1,
+                confirmation=None,
+                created_at=now(),
+                submitted_at=None,
+            )
+        )
+
+
+class CompanyPauseResumeTests(unittest.TestCase):
+    def setUp(self):
+        self.tempdir = tempfile.TemporaryDirectory()
+        self.addCleanup(self.tempdir.cleanup)
+        db_path = Path(self.tempdir.name) / "company-pause.db"
+        self.store = Store(f"sqlite:///{db_path}")
+        self.addCleanup(self.store.engine.dispose)
+        self.store.migrate()
+        self.store.bind_workspace_mode("PERSONAL")
+        _seed_profile(self.store, "profile-1")
+        _seed_company(self.store, "co-a", "Acme Systems", "acme.example")
+        _seed_company(self.store, "co-b", "Beta Corp", "beta.example")
+
+    def test_pause_resume_persistence_revisions_and_fail_closed_malformed_row(self):
+        self.assertIn(COMPANY_PAUSED_CODE, DISCOVERY_PAUSE_CODES)
+        self.assertIn(COMPANY_PAUSED_CODE, SWITCH_REFUSAL_CODES)
+        with self.store.engine.connect() as conn:
+            self.assertFalse(is_company_paused(conn, "co-a"))
+            self.assertEqual(company_pause_state(conn, "co-a")["revision"], 0)
+            self.assertEqual(paused_company_ids(conn, ["co-a", "co-b"]), set())
+
+        paused = pause_company(self.store, "co-a", reason="Waiting on referral", expected_revision=0)
+        self.assertTrue(paused["paused"])
+        self.assertEqual(paused["revision"], 1)
+        self.assertEqual(paused["reason"], "Waiting on referral")
+
+        with self.assertRaisesRegex(ValueError, "COMPANY_PAUSE_REVISION_CONFLICT"):
+            resume_company(self.store, "co-a", expected_revision=0)
+        with self.assertRaisesRegex(ValueError, "COMPANY_NOT_FOUND"):
+            pause_company(self.store, "missing-co")
+        with self.assertRaisesRegex(ValueError, "COMPANY_ID_INVALID"):
+            pause_company(self.store, "   ")
+        with self.assertRaisesRegex(ValueError, "COMPANY_PAUSE_VALUE_INVALID"):
+            set_company_paused(self.store, "co-a", "yes")  # type: ignore[arg-type]
+
+        with self.store.engine.connect() as conn:
+            self.assertTrue(is_company_paused(conn, "co-a"))
+            self.assertFalse(is_company_paused(conn, "co-b"))
+            self.assertEqual(paused_company_ids(conn, ["co-a", "co-b"]), {"co-a"})
+
+        resumed = resume_company(self.store, "co-a", reason="Referral closed", expected_revision=1)
+        self.assertFalse(resumed["paused"])
+        self.assertEqual(resumed["revision"], 2)
+        self.assertTrue(resumed["previous_paused"])
+
+        with self.store.engine.connect() as conn:
+            self.assertFalse(is_company_paused(conn, "co-a"))
+            self.assertEqual(paused_company_ids(conn, ["co-a", "co-b"]), set())
+
+        # Malformed latest audit row fails closed as paused.
+        with self.store.engine.begin() as conn:
+            conn.execute(
+                m.audit.insert().values(
+                    id="zzz-corrupt",
+                    entity_id="co-a",
+                    action=COMPANY_AUTOMATION_PAUSE_ACTION,
+                    payload={"paused": "not-a-bool"},
+                    timestamp=(datetime.now(timezone.utc) + timedelta(days=1)).isoformat(),
+                )
+            )
+        with self.store.engine.connect() as conn:
+            self.assertTrue(is_company_paused(conn, "co-a"))
+            self.assertEqual(company_pause_state(conn, "co-a")["reason"], "COMPANY_PAUSE_STATE_INVALID")
+            self.assertEqual(paused_company_ids(conn, ["co-a", "co-b"]), {"co-a"})
+
+    def test_monitoring_skips_all_sources_for_paused_company_and_preserves_state(self):
+        src_a1 = _seed_company_source(
+            self.store, "src-a1", "co-a", "acme.example", career_url="https://acme.example/careers",
+            endpoint="https://acme.example/jobs.json",
+        )
+        src_a2 = _seed_company_source(
+            self.store, "src-a2", "co-a", "acme.example", provider="rss", strategy="RSS",
+            career_url="https://acme.example/team", endpoint="https://acme.example/feed.xml",
+        )
+        src_b1 = _seed_company_source(
+            self.store, "src-b1", "co-b", "beta.example", career_url="https://beta.example/careers",
+            endpoint="https://beta.example/jobs.json",
+        )
+        with self.store.engine.begin() as conn:
+            self.store._audit(conn, "profile-1", "COMPANY_SOURCE_ENROLLED", {"company_id": "co-a"})
+        for src in (src_a1, src_a2, src_b1):
+            configure_monitoring(self.store, src["id"], source_version(src), 0, 3600)
+
+        with self.store.engine.connect() as conn:
+            before_a1 = dict(conn.execute(select(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == "src-a1")).mappings().one())
+
+        pause_company(self.store, "co-a", reason="Pause Acme")
+        result = schedule_company_sources(self.store, at=datetime.now(timezone.utc) + timedelta(hours=2))
+        scheduled_ids = {item["source_id"] for item in result["scheduled"]}
+        skipped_by_source = {item["source_id"]: item["reason"] for item in result["skipped"]}
+
+        self.assertEqual(scheduled_ids, {"src-b1"})
+        self.assertEqual(skipped_by_source["src-a1"], COMPANY_PAUSED_CODE)
+        self.assertEqual(skipped_by_source["src-a2"], COMPANY_PAUSED_CODE)
+
+        # Monitor state is untouched while paused.
+        with self.store.engine.connect() as conn:
+            after_a1 = dict(conn.execute(select(m.company_source_monitoring).where(
+                m.company_source_monitoring.c.source_id == "src-a1")).mappings().one())
+        self.assertEqual(after_a1["status"], before_a1["status"])
+        self.assertEqual(after_a1["next_due"], before_a1["next_due"])
+        self.assertEqual(after_a1["failure_count"], before_a1["failure_count"])
+        self.assertEqual(after_a1["enabled"], before_a1["enabled"])
+
+        # Manual queue entrypoints also fail closed with COMPANY_PAUSED.
+        with self.assertRaisesRegex(ValueError, COMPANY_PAUSED_CODE):
+            queue_refresh(self.store, "src-a1", "profile-1")
+        with self.assertRaisesRegex(ValueError, COMPANY_PAUSED_CODE):
+            queue_verify(self.store, "src-a1", "profile-1", source_version(src_a1), 1, "req-verify-paused")
+        with self.assertRaisesRegex(ValueError, COMPANY_PAUSED_CODE):
+            queue_rediscovery(self.store, "src-a1", "profile-1", source_version(src_a1), 1, "req-redisc-paused")
+
+        # Resume restores scheduling cleanly for both sources of co-a.
+        resume_company(self.store, "co-a")
+        resumed_result = schedule_company_sources(self.store, at=datetime.now(timezone.utc) + timedelta(hours=2))
+        self.assertEqual({item["source_id"] for item in resumed_result["scheduled"]}, {"src-a1", "src-a2"})
+
+    def test_in_flight_monitoring_authorize_rejects_paused_company(self):
+        src_a = _seed_company_source(self.store, "src-auth-a", "co-a", "acme.example")
+        configure_monitoring(self.store, src_a["id"], source_version(src_a), 0, 3600)
+        enqueued = queue_refresh(self.store, src_a["id"], "profile-1")
+        op_id = enqueued["operation_id"]
+        lease = (datetime.now(timezone.utc) + timedelta(minutes=5)).isoformat()
+        with self.store.engine.begin() as conn:
+            conn.execute(update(m.operations).where(m.operations.c.id == op_id).values(
+                state="RUNNING", attempt_count=1, lease_expires_at=lease))
+            op = dict(conn.execute(select(m.operations).where(m.operations.c.id == op_id)).mappings().one())
+        pause_company(self.store, "co-a")
+        with self.store.engine.connect() as conn:
+            with self.assertRaisesRegex(ValueError, COMPANY_PAUSED_CODE):
+                monitoring_authorize(conn, op)
+
+    def test_discovery_and_queue_pause_gates_respect_company_pause(self):
+        _seed_job_and_app(self.store, "co-a", "job-a", "app-a")
+        _seed_job_and_app(self.store, "co-b", "job-b", "app-b")
+        with self.store.engine.begin() as conn:
+            conn.execute(
+                m.job_sources.insert().values(
+                    id="js-a",
+                    provider="greenhouse",
+                    tenant="acme",
+                    name="Acme Greenhouse",
+                    enabled=True,
+                    strategy="API",
+                    capabilities={},
+                    poll_interval=3600,
+                    concurrency=1,
+                    request_timeout=10,
+                    rate_limit=30,
+                    jitter_seconds=0,
+                    health_status="HEALTHY",
+                )
+            )
+            conn.execute(
+                m.company_sources.insert().values(
+                    id="cs-board-a",
+                    company_id="co-a",
+                    provider="greenhouse",
+                    tenant="acme",
+                    endpoint="https://boards-api.greenhouse.io/v1/boards/acme/jobs",
+                    discovered_automatically=True,
+                    origin="AUTO_DISCOVERED",
+                    ats_tenant_id=None,
+                    career_url="https://acme.example/careers",
+                    search_url=None,
+                    feed_url=None,
+                    public_api_url=None,
+                    collection_strategy="API",
+                    confidence=0.95,
+                    enabled=True,
+                    priority="NORMAL",
+                    last_validation=None,
+                    last_success=None,
+                    collector_source_id="js-a",
+                )
+            )
+
+        pause_company(self.store, "co-a")
+
+        with self.store.engine.connect() as conn:
+            self.assertEqual(
+                discovery_pause_reason(self.store, conn, "DISCOVER", "profile-1", {"company_id": "co-a"}),
+                COMPANY_PAUSED_CODE,
+            )
+            self.assertEqual(
+                discovery_pause_reason(self.store, conn, "DISCOVER", "profile-1", {"source_id": "js-a"}),
+                COMPANY_PAUSED_CODE,
+            )
+            self.assertIsNone(
+                discovery_pause_reason(self.store, conn, "DISCOVER", "profile-1", {"company_id": "co-b"}),
+            )
+            self.assertEqual(
+                queue_pause_reason(self.store, conn, "AI_EVALUATE_QUEUED", "profile-1", {"job_id": "job-a"}),
+                COMPANY_PAUSED_CODE,
+            )
+            self.assertEqual(
+                queue_pause_reason(self.store, conn, "PREPARE", "profile-1", {"application_id": "app-a"}),
+                COMPANY_PAUSED_CODE,
+            )
+            self.assertIsNone(
+                queue_pause_reason(self.store, conn, "AI_EVALUATE_QUEUED", "profile-1", {"job_id": "job-b"}),
+            )
+            rows = [
+                {"id": "op-a-job", "kind": "AI_EVALUATE_QUEUED", "entity_id": "profile-1", "params": {"job_id": "job-a"}},
+                {"id": "op-a-app", "kind": "PREPARE", "entity_id": "profile-1", "params": {"application_id": "app-a"}},
+                {"id": "op-b-job", "kind": "AI_EVALUATE_QUEUED", "entity_id": "profile-1", "params": {"job_id": "job-b"}},
+            ]
+            self.assertEqual([r["id"] for r in filter_paused_queue_rows(conn, rows)], ["op-b-job"])
+
+        resume_company(self.store, "co-a")
+        with self.store.engine.connect() as conn:
+            self.assertIsNone(
+                discovery_pause_reason(self.store, conn, "DISCOVER", "profile-1", {"source_id": "js-a"}),
+            )
+            self.assertEqual([r["id"] for r in filter_paused_queue_rows(conn, rows)], ["op-a-job", "op-a-app", "op-b-job"])
+
+    def test_fixture_monitoring_skips_paused_company_and_releases_paused_pointer(self):
+        with tempfile.TemporaryDirectory() as tmp:
+            store = Store(f"sqlite:///{Path(tmp) / 'fixture.db'}")
+            try:
+                store.migrate()
+                store.bind_workspace_mode("FIXTURE")
+                _seed_profile(store, "profile-1")
+                _seed_company(store, "co-fix", "Fixture Co", "localhost")
+                origin = "http://127.0.0.1:18080"
+                src = _seed_company_source(
+                    store, "src-fix", "co-fix", "127.0.0.1:18080",
+                    provider="mock-ats", strategy="FIXTURE", tenant="fixture-co",
+                    career_url=f"{origin}/ats/fixture-co",
+                    endpoint=f"{origin}/ats/fixture-co/jobs",
+                )
+                due = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+                with store.engine.begin() as conn:
+                    store._audit(conn, "profile-1", "COMPANY_SOURCE_ENROLLED", {"company_id": "co-fix"})
+                from services.company_discovery.fixture_monitoring import configure_fixture_monitoring
+                configure_fixture_monitoring(store, origin, "profile-1", src["id"], source_version(src), 0, 300)
+                with store.engine.begin() as conn:
+                    conn.execute(update(m.company_source_monitoring).where(
+                        m.company_source_monitoring.c.source_id == src["id"]).values(next_due=due))
+
+                pause_company(store, "co-fix")
+                skipped = schedule_fixture_sources(store, origin, at=datetime.now(timezone.utc))
+                self.assertEqual(skipped["scheduled"], [])
+                self.assertEqual(skipped["skipped"], [
+                    {"source_id": "src-fix", "company_id": "co-fix", "reason": COMPANY_PAUSED_CODE},
+                ])
+
+                # Simulate a previously scheduled op that ended BLOCKED with COMPANY_PAUSED.
+                with store.engine.begin() as conn:
+                    op_id = enqueue_operation(
+                        store, "COMPANY_DISCOVER", src["id"],
+                        {"fixture_monitoring": MARKER, "fixture_source_id": src["id"], "fetch_mode": "FIXTURE", "fixture_origin": origin},
+                        connection=conn,
+                    )
+                    conn.execute(update(m.operations).where(m.operations.c.id == op_id).values(
+                        state="BLOCKED", error=COMPANY_PAUSED_CODE))
+                    conn.execute(update(m.company_source_monitoring).where(
+                        m.company_source_monitoring.c.source_id == src["id"]).values(
+                            status="SCHEDULED", operation_id=op_id, failure_count=0))
+                    op = dict(conn.execute(select(m.operations).where(m.operations.c.id == op_id)).mappings().one())
+
+                with store.engine.connect() as conn:
+                    with self.assertRaisesRegex(ValueError, COMPANY_PAUSED_CODE):
+                        fixture_authorize(conn, origin, op)
+
+                resume_company(store, "co-fix")
+                resumed = schedule_fixture_sources(store, origin, at=datetime.now(timezone.utc))
+                self.assertEqual(len(resumed["scheduled"]), 1)
+                self.assertNotEqual(resumed["scheduled"][0]["operation_id"], op_id)
+                with store.engine.connect() as conn:
+                    monitor = dict(conn.execute(select(m.company_source_monitoring).where(
+                        m.company_source_monitoring.c.source_id == src["id"])).mappings().one())
+                self.assertEqual(monitor["failure_count"], 0)
+                self.assertEqual(monitor["status"], "SCHEDULED")
+            finally:
+                store.engine.dispose()
+
+
+if __name__ == "__main__":
+    unittest.main()
