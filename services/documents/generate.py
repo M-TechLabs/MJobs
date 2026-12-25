@@ -688,6 +688,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
         cover_letter_paragraphs, cover_letter_context = build_cover_letter(
             profile, job, profile["facts"], cover_letter_style, cover_letter_length,
             selected_stories=selected_stories)
+        cover_letter_context["job_id"] = job["id"]
         if role_lens:
             cover_letter_context["role_lens"] = role_lens
             cover_letter_context["job_snapshot"]["role_lens"] = role_lens
