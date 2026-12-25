@@ -4,7 +4,7 @@
     "route_normalization": true,
     "form_metadata_extraction": true,
     "human_review_for_uncertainty": true,
-    "mock_fixture_upload": false,
+    "mock_fixture_upload": true,
     "document_upload": false,
     "live_form_interaction": false,
     "submission": false

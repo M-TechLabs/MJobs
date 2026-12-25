@@ -159,7 +159,13 @@ def test_advertised_fixture_upload_has_a_callable_entrypoint(provider):
         assert callable(getattr(adapter, "upload_mock_fixture_documents", None))
 
 
-@pytest.mark.parametrize("provider", ("greenhouse", "lever", "recruitee", "workday"))
+@pytest.mark.parametrize(
+    "provider",
+    (
+        "ashby", "breezy", "greenhouse", "lever", "recruitee",
+        "smartrecruiters", "workable", "workday",
+    ),
+)
 def test_fixture_upload_cancellation_precedes_page_or_document_inspection(provider):
     adapter = get_provider(provider)
     upload = getattr(adapter, "upload_mock_fixture_documents")
@@ -180,7 +186,6 @@ def test_fixture_upload_cancellation_precedes_page_or_document_inspection(provid
 @pytest.mark.parametrize(
     "provider, error",
     (
-        ("recruitee", "RECRUITEE_DOCUMENT_UPLOAD_UNSUPPORTED"),
         ("workday", "WORKDAY_FIXTURE_UPLOAD_UNAVAILABLE"),
     ),
 )

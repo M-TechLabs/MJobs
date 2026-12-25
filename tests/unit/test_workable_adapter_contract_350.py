@@ -199,11 +199,16 @@ class WorkableAdapterContract350Tests(unittest.TestCase):
         # Fixture-only capabilities, when declared, must match implemented methods.
         for capability, method in (
             ("mock_fixture_upload", "upload_mock_fixture_documents"),
-            ("mock_fixture_field_fill", "fill_mock_fixture_fields"),
-            ("mock_fixture_confirmation", "detect_mock_fixture_confirmation"),
         ):
             implemented = callable(getattr(self.adapter, method, None))
             self.assertIs(declared.get(capability, False), implemented, capability)
+        # Owned-fixture field fill and confirmation are carried by owned_fixture_actions.
+        for action, method in (
+            ("field_fill", "fill_mock_fixture_fields"),
+            ("confirmation", "detect_mock_fixture_confirmation"),
+        ):
+            implemented = callable(getattr(self.adapter, method, None))
+            self.assertIs(action in self.adapter.owned_fixture_actions, implemented, action)
         for name in (
             "fill", "click", "goto", "press_key", "set_input_files",
             "submit", "submit_application", "confirm",

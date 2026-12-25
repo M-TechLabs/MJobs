@@ -35,7 +35,7 @@ def test_declares_only_inspection_and_review_capabilities():
         "route_normalization": True,
         "form_metadata_extraction": True,
         "human_review_for_uncertainty": True,
-        "mock_fixture_upload": False,
+        "mock_fixture_upload": True,
         "document_upload": False,
         "live_form_interaction": False,
         "submission": False,

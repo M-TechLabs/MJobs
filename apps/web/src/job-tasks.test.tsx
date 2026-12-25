@@ -5,12 +5,18 @@ import { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { fireEvent, getByLabelText, getByRole, queryByLabelText, queryByRole, waitFor } from '@testing-library/dom';
-import { JobTasks, type JobTask, type JobTaskClient, type JobTaskReminder } from './job-tasks';
+import {
+  ApplicationJobTasks,
+  JobTasks,
+  type JobTask,
+  type JobTaskClient,
+  type JobTaskReminder,
+} from './job-tasks';
 
 const task: JobTask = {
   id: 'task-1', title: 'Prepare interview notes', due_local: '2026-12-16T10:30',
   timezone: 'America/Chicago', fold: 0, due_at: '2026-12-16T16:30:00+00:00',
-  status: 'OPEN', snoozed_until: null,
+  status: 'OPEN', snoozed_until: null, application_id: null,
   history: [{ type: 'created', timestamp: '2026-12-14T12:00:00+00:00', sequence: 1 }],
   completion_history: [],
 };
@@ -38,6 +44,31 @@ describe('job tasks component', () => {
     expect(html).toContain('Completing a task never submits an application.');
     expect(html).toContain('IANA timezone');
     expect(html).toContain('type="datetime-local"');
+  });
+
+  it('renders an explicit application-link field and a dedicated application task panel', () => {
+    const client: JobTaskClient = {
+      read: vi.fn().mockResolvedValue([task]),
+      readReminders: vi.fn().mockResolvedValue([]),
+      acknowledgeReminder: vi.fn().mockResolvedValue(undefined),
+      create: vi.fn(), edit: vi.fn(), snooze: vi.fn(), complete: vi.fn(), cancel: vi.fn(),
+    };
+    const jobHtml = renderToStaticMarkup(<JobTasks profileId="fixture" jobId="job-1"
+      client={client} applications={[{ id: 'app-1', label: 'Synthetic application' }]}/>);
+    expect(jobHtml).toContain('New task linked application');
+    expect(jobHtml).toContain('Job only');
+    expect(jobHtml).toContain('Synthetic application');
+
+    const panelHtml = renderToStaticMarkup(<ApplicationJobTasks profileId="fixture"
+      jobId="job-1" applicationId="app-1" client={client}/>);
+    expect(panelHtml).toContain('Application tasks');
+    expect(panelHtml).toContain('Tasks for this application');
+    expect(panelHtml).toContain('New tasks are linked to this application.');
+    expect(panelHtml).toContain('Completing a task never submits an application.');
+
+    const missingJobHtml = renderToStaticMarkup(<ApplicationJobTasks profileId="fixture"
+      jobId="" applicationId="app-1" client={client}/>);
+    expect(missingJobHtml).toContain('Save this application with a job before adding tasks.');
   });
 
   describe('connected task lifecycle', () => {
@@ -75,6 +106,7 @@ describe('job tasks component', () => {
           value: Parameters<JobTaskClient['create']>[2]) => {
           const created: JobTask = { ...task, id: 'task-2', title: value.title,
             due_local: value.due_local, timezone: value.timezone,
+            application_id: value.application_id ?? null,
             history: [{ type: 'created', timestamp: '2026-12-14T12:01:00+00:00', sequence: 1 }],
             completion_history: [] };
           saved = [...saved, created]; return created;
@@ -121,6 +153,16 @@ describe('job tasks component', () => {
       if (jobId === 'job-1') {
         await waitFor(() => expect(getByRole(container, 'list', { name: 'Due reminders for this job' })).toBeTruthy());
       }
+    }
+
+    async function renderApplication(profileId = 'fixture', jobId = 'job-1',
+                                     applicationId = 'app-1') {
+      await act(async () => {
+        root.render(<ApplicationJobTasks profileId={profileId} jobId={jobId}
+          applicationId={applicationId} client={client}/>);
+      });
+      await waitFor(() => expect(client.read).toHaveBeenCalledWith(profileId, jobId));
+      await waitFor(() => expect(queryByRole(container, 'status')).toBeNull());
     }
 
     it('isolates deferred same-job scan and acknowledgement across profile changes', async () => {
@@ -297,6 +339,135 @@ describe('job tasks component', () => {
       await waitFor(() => expect(getByRole(container, 'alert').textContent).toContain('could not be dismissed'));
       expect(container.textContent).toContain('Prepare interview notes');
       expect(container.textContent).not.toContain('private ack detail');
+    });
+
+    it('links new and edited job tasks to an explicitly chosen application', async () => {
+      await act(async () => {
+        root.render(<JobTasks profileId="fixture" jobId="job-1" client={client}
+          applications={[{ id: 'app-1', label: 'Synthetic application' }]}/>);
+      });
+      await waitFor(() => expect(client.read).toHaveBeenCalledWith('fixture', 'job-1'));
+      await waitFor(() => expect(queryByRole(container, 'status')).toBeNull());
+      const linkSelect = getByLabelText(container, 'New task linked application') as HTMLSelectElement;
+      expect(linkSelect.value).toBe('');
+      fireEvent.change(linkSelect, { target: { value: 'app-1' } });
+      fireEvent.change(getByRole(container, 'textbox', { name: 'New task title' }),
+        { target: { value: 'Send application follow-up' } });
+      fireEvent.change(getByLabelText(container, 'New task due date'),
+        { target: { value: '2026-12-18T09:00' } });
+      fireEvent.click(getByRole(container, 'button', { name: 'Add task' }));
+      await waitFor(() => expect(client.create).toHaveBeenCalledWith('fixture', 'job-1',
+        expect.objectContaining({ title: 'Send application follow-up',
+          application_id: 'app-1', request_id: expect.any(String) })));
+      await waitFor(() => expect(getByLabelText(container,
+        'Task title for Send application follow-up')).toBeTruthy());
+
+      fireEvent.change(getByRole(container, 'textbox', { name: 'New task title' }),
+        { target: { value: 'Job-only follow-up' } });
+      fireEvent.change(getByLabelText(container, 'New task due date'),
+        { target: { value: '2026-12-19T09:00' } });
+      await waitFor(() => expect((getByRole(container, 'button', { name: 'Add task' }) as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(getByRole(container, 'button', { name: 'Add task' }));
+      await waitFor(() => expect(client.create).toHaveBeenLastCalledWith('fixture', 'job-1',
+        expect.objectContaining({ application_id: null })));
+    });
+
+    it('shows application links on job tasks and lets an edit change the link', async () => {
+      saved = [{ ...task, application_id: 'app-1' }];
+      vi.mocked(client.edit).mockImplementation(async (_profile, _job, _id, value) => {
+        const updated: JobTask = { ...saved[0], ...value, id: 'task-1',
+          application_id: value.application_id ?? null };
+        saved = [updated];
+        return updated;
+      });
+      await act(async () => {
+        root.render(<JobTasks profileId="fixture" jobId="job-1" client={client}
+          applications={[{ id: 'app-1', label: 'Synthetic application' }]}/>);
+      });
+      await waitFor(() => expect(client.read).toHaveBeenCalledWith('fixture', 'job-1'));
+      await waitFor(() => expect(container.textContent).toContain(
+        'Linked to application: Synthetic application'));
+      const row = container.querySelector<HTMLElement>('[data-task-id="task-1"]');
+      if (!row) throw new Error('Synthetic task row was not rendered');
+      const linkSelect = getByLabelText(row,
+        'Linked application for Prepare interview notes') as HTMLSelectElement;
+      expect(linkSelect.value).toBe('app-1');
+      fireEvent.change(linkSelect, { target: { value: '' } });
+      fireEvent.click(getByRole(row, 'button', { name: 'Save task' }));
+      await waitFor(() => expect(client.edit).toHaveBeenCalledWith('fixture', 'job-1', 'task-1',
+        expect.objectContaining({ application_id: null })));
+      await waitFor(() => expect(container.textContent).not.toContain('Linked to application'));
+
+      saved = [{ ...task, application_id: 'app-unknown' }];
+      vi.mocked(client.read).mockResolvedValue([{ ...task, application_id: 'app-unknown' }]);
+      await render('other', 'job-1');
+      expect(container.textContent).toContain('Linked to an application.');
+      expect(queryByLabelText(container, 'New task linked application')).toBeNull();
+    });
+
+    it('shows only application-linked tasks and reminders in the application panel and creates linked tasks', async () => {
+      const linked = { ...task, id: 'task-linked', title: 'Linked follow-up',
+        application_id: 'app-1' };
+      const otherApp = { ...task, id: 'task-other-app', title: 'Other application task',
+        application_id: 'app-2' };
+      const jobOnly = { ...task, id: 'task-job-only', title: 'Job-only task',
+        application_id: null };
+      saved = [linked, otherApp, jobOnly];
+      reminders = [
+        { reminder_id: 'reminder-linked', task_id: linked.id, profile_id: 'fixture',
+          job_id: 'job-1', title: linked.title, due_at: task.due_at,
+          reminder_at: task.due_at, sequence: 1, application_id: 'app-1' },
+        { reminder_id: 'reminder-job-only', task_id: jobOnly.id, profile_id: 'fixture',
+          job_id: 'job-1', title: jobOnly.title, due_at: task.due_at,
+          reminder_at: task.due_at, sequence: 1, application_id: null },
+        { reminder_id: 'reminder-other-app', task_id: otherApp.id, profile_id: 'fixture',
+          job_id: 'job-1', title: otherApp.title, due_at: task.due_at,
+          reminder_at: task.due_at, sequence: 1, application_id: 'app-2' },
+      ];
+      await renderApplication();
+      expect(container.textContent).toContain('Linked follow-up');
+      expect(container.textContent).toContain('Linked to this application.');
+      expect(container.textContent).not.toContain('Job-only task');
+      expect(container.textContent).not.toContain('Other application task');
+      expect(getByRole(container, 'list', { name: 'Due reminders for this application' })
+        .textContent).toContain('Linked follow-up');
+      expect(container.textContent).not.toContain('Job-only task');
+      expect(container.textContent).not.toContain('Other application task');
+
+      fireEvent.change(getByRole(container, 'textbox', { name: 'New task title' }),
+        { target: { value: 'Application interview prep' } });
+      fireEvent.change(getByLabelText(container, 'New task due date'),
+        { target: { value: '2026-12-18T09:00' } });
+      await waitFor(() => expect((getByRole(container, 'button', { name: 'Add task' }) as HTMLButtonElement).disabled).toBe(false));
+      fireEvent.click(getByRole(container, 'button', { name: 'Add task' }));
+      await waitFor(() => expect(client.create).toHaveBeenCalledWith('fixture', 'job-1',
+        expect.objectContaining({ title: 'Application interview prep',
+          application_id: 'app-1', request_id: expect.any(String) })));
+      await waitFor(() => expect((getByLabelText(container,
+        'Task title for Application interview prep') as HTMLInputElement).value)
+        .toBe('Application interview prep'));
+
+      const linkedRow = container.querySelector<HTMLElement>('[data-task-id="task-linked"]');
+      if (!linkedRow) throw new Error('Synthetic linked task row was not rendered');
+      fireEvent.change(getByLabelText(linkedRow, 'Task title for Linked follow-up'),
+        { target: { value: 'Updated linked follow-up' } });
+      fireEvent.click(getByRole(linkedRow, 'button', { name: 'Save task' }));
+      await waitFor(() => expect(client.edit).toHaveBeenCalledWith('fixture', 'job-1',
+        'task-linked', expect.objectContaining({ title: 'Updated linked follow-up' })));
+      const editCall = vi.mocked(client.edit).mock.calls.at(-1);
+      expect(editCall?.[3]).not.toHaveProperty('application_id');
+
+      const dismiss = getByRole(container, 'button',
+        { name: 'Dismiss reminder for Linked follow-up' }) as HTMLButtonElement;
+      await waitFor(() => expect(dismiss.disabled).toBe(false));
+      fireEvent.click(dismiss);
+      await waitFor(() => expect(client.acknowledgeReminder).toHaveBeenCalledWith(
+        'fixture', 'reminder-linked', { request_id: expect.any(String) }));
+
+      await renderApplication('fixture', 'job-1', 'app-2');
+      expect(container.textContent).toContain('Other application task');
+      expect(container.textContent).not.toContain('Linked follow-up');
+      expect((getByLabelText(container, 'New task title') as HTMLInputElement).value).toBe('');
     });
   });
 });
