@@ -86,6 +86,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         proposal = body["generated_answer"]
         self.assertTrue(proposal["generated"])
         self.assertTrue(proposal["review_required"])
+        self.assertFalse(proposal["approved"])
         self.assertEqual(
             proposal["text"],
             "I use Terraform for deployments. I use Ansible for configuration.")
@@ -123,20 +124,32 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
                      proposal["fact_ids"])
         approved = self.client.post(self.generate_url, json={
             "question": "Which tools do you use?"})
-        self.assertFalse(approved.json()["generated_answer"]["review_required"])
-        exported = self.client.post(self.export_url, json=request)
-        self.assertEqual(exported.status_code, 201, exported.text)
+        self.assertTrue(approved.json()["generated_answer"]["review_required"])
+        self.assertFalse(approved.json()["generated_answer"]["approved"])
+        self.assertTrue(approved.json()["review_gate"]["review_required"])
+        # Even an approved generated answer is never automatically reusable.
+        reused = self.client.post(self.export_url, json=request)
+        self.assertEqual(reused.status_code, 422, reused.text)
+        manual = self.client.post(self.export_url, json={
+            "profile_id": "fixture",
+            "items": [{
+                "question": "Which tools do you use?",
+                "text": proposal["text"],
+                "reviewed": True,
+            }],
+        })
+        self.assertEqual(manual.status_code, 201, manual.text)
         documents = self.client.get(
             f"/profiles/fixture/applications/{self.application_id}/documents").json()["documents"]
         row = next(item for item in documents
-                   if item["id"] == exported.json()["document_id"])
+                   if item["id"] == manual.json()["document_id"])
         item = row["generation_context"]["items"][0]
-        self.assertEqual(item["answer_mode"], "GENERATED_FACTUAL")
-        self.assertEqual(item["source"], "Generated from approved profile facts")
-        self.assertEqual(item["confidence_tier"], "GENERATED_FACTUAL")
-        self.assertEqual(item["confidence_tier_score"], 0.85)
-        self.assertEqual(item["confidence_reason"], "VERBATIM_APPROVED_FACTS")
-        self.assertEqual(item["generated_fact_ids"], proposal["fact_ids"])
+        self.assertEqual(item["answer_mode"], "USER_ENTERED")
+        self.assertEqual(item["source"], "Entered and reviewed for this application")
+        self.assertEqual(item["confidence_tier"], "UNKNOWN")
+        self.assertEqual(item["confidence_reason"], "NO_SAVED_ANSWER_EVIDENCE")
+        self.assertIsNone(item["answer_id"])
+        self.assertNotIn("generated_fact_ids", item)
 
         denied_text = self.client.post(self.export_url, json={
             "profile_id": "fixture",
@@ -191,7 +204,7 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         self.assertEqual(none_found.status_code, 200, none_found.text)
         self.assertEqual(none_found.json()["answer_confidence"], {
             "tier": "UNKNOWN", "score": 0.30,
-            "reason": "REVIEW_REQUIRED"})
+            "reason": "NO_MATCHING_APPROVED_FACTS"})
         allowlisted_none = self.client.post(self.generate_url, json={
             "question": "Which programming languages have you used?"})
         self.assertEqual(allowlisted_none.status_code, 200, allowlisted_none.text)
@@ -424,13 +437,14 @@ class AnswerConfidenceTiersApiTests(unittest.TestCase):
         matched, request = self.assert_needs_approval(
             safe["question"], "safe", safe["text"])
         self.assertEqual(matched.status_code, 200, matched.text)
-        self.assertEqual(matched.json()["review_gate"]["reason"], "APPROVAL_REQUIRED")
+        self.assertEqual(matched.json()["review_gate"]["reason"], "REVIEW_REQUIRED")
         self.approve(safe["question"], safe["text"])
         after = self.client.post(self.match_url, json={"question": safe["question"]})
-        self.assertFalse(after.json()["review_gate"]["review_required"])
+        self.assertTrue(after.json()["review_gate"]["review_required"])
+        self.assertEqual(after.json()["review_gate"]["reason"], "REVIEW_REQUIRED")
         self.assertTrue(after.json()["candidates"][0]["approved"])
         exported = self.client.post(self.export_url, json=request)
-        self.assertEqual(exported.status_code, 201, exported.text)
+        self.assertEqual(exported.status_code, 422, exported.text)
 
         self.assertEqual(self.put_profile(dict(
             PROFILE, facts=FACTS,

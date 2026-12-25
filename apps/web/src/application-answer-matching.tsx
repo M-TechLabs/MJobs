@@ -1,6 +1,6 @@
 import React from 'react';
 import { isSensitiveSavedAnswerQuestion } from './saved-answer-question-policy';
-import { isAutoReuseQuestion, isSafeAutoReuseAnswer } from './answer-matching';
+import { isSensitiveAnswerQuestion } from './answer-matching';
 import {
   selectApplicationAnswerSuggestion,
   type ApplicationAnswerMatchCandidate,
@@ -41,7 +41,8 @@ const responseScopeMatches = (
 
 const isSelectableCandidate = (candidate: ApplicationAnswerMatchCandidate) =>
   candidate.verified && candidate.user_approved && candidate.confidence >= 80 && candidate.score >= 0.75 &&
-  !isSensitiveSavedAnswerQuestion(candidate.question);
+  !isSensitiveSavedAnswerQuestion(candidate.question) &&
+  !isSensitiveAnswerQuestion(candidate.text);
 
 export function ApplicationAnswerMatching({
   profileId,
@@ -52,7 +53,6 @@ export function ApplicationAnswerMatching({
   minimumMatchScore,
   onFindMatches,
   onSelectDraft,
-  onApprove,
   loading = false,
   error = null,
   onRetry,
@@ -62,8 +62,7 @@ export function ApplicationAnswerMatching({
   const scopeMatches = response !== null && responseScopeMatches(response, activeScope);
   const candidates = scopeMatches
     ? response.candidates.filter(candidate=>isSelectableCandidate(candidate)&&
-        isAutoReuseQuestion(question)&&isAutoReuseQuestion(candidate.question)&&
-        isSafeAutoReuseAnswer(question,candidate.text)&&isSafeAutoReuseAnswer(candidate.question,candidate.text))
+        !isSensitiveAnswerQuestion(question))
     : [];
 
   const selectCandidate = (candidate: ApplicationAnswerMatchCandidate) => {
@@ -83,7 +82,7 @@ export function ApplicationAnswerMatching({
     <h3 id="application-answer-matching-heading">Saved answer matches</h3>
     <p className="muted">
       Matches are suggestions based on saved questions. Review the source and answer for this application before using any text.
-      Unreviewed draft: selecting one only adds draft text; it is not saved, approved, or sent.
+      Unreviewed draft: every match requires your review for this application; selecting one only adds draft text, and it is not saved, approved for reuse, or sent.
     </p>
     <button type="button" aria-label="Find saved answer matches" disabled={loading || !profileId || !applicationId || !question.trim()} onClick={onFindMatches}>
       Find saved answer matches
@@ -117,22 +116,13 @@ export function ApplicationAnswerMatching({
                   <p><strong>Suggested answer:</strong> {candidate.text}</p>
                   <p><strong>Source:</strong> {candidate.source}</p>
                   <p><strong>Confidence:</strong> {candidate.confidence}% (saved Answer Bank confidence)</p>
-                  <p><strong>Approval status:</strong> {candidate.approved
-                    ? 'You approved this exact answer for this question'
-                    : 'Not yet approved for this question'}</p>
-                  {!candidate.approved && onApprove && <button
-                    type="button"
-                    aria-label={`Approve this exact answer: ${candidate.text}`}
-                    onClick={() => onApprove(candidate)}
-                  >
-                    Approve this exact answer for this question
-                  </button>}
+                  <p><strong>Review status:</strong> Review required for this application</p>
                   {!meetsThresholds && <p id={thresholdNoteId}>This candidate does not meet the active saved-answer thresholds and cannot be selected.</p>}
                   <button
                     type="button"
                     aria-label={`Select answer as draft: ${candidate.text}`}
                     aria-describedby={!meetsThresholds ? thresholdNoteId : undefined}
-                    disabled={!meetsThresholds || candidate.approved !== true}
+                    disabled={!meetsThresholds}
                     onClick={() => selectCandidate(candidate)}
                   >
                     Select answer as draft

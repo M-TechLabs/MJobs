@@ -1,11 +1,9 @@
 """Application answer confidence tiers and thresholds (MJ-REQ-105).
 
 A tier describes the local evidence behind an answer. It never approves,
-exports, fills, or submits it: deliberate per-job review still applies at
-every tier. Missing or unusable evidence is UNKNOWN.
-
-Callers must check verification and approval of a saved answer before they
-describe its question match with :func:`saved_match_confidence`.
+exports, fills, or submits it: every saved or generated answer always requires
+deliberate per-application review at every tier. Missing or unusable evidence
+is UNKNOWN.
 """
 import math
 import re
@@ -146,7 +144,7 @@ def generated_factual_confidence(question, response, fact_ids, profile_facts,
     The GENERATED_FACTUAL tier needs every cited fact to be verified, approved,
     sourced, and confident enough, and the response to consist only of those
     fact texts. Paraphrases cannot be proven locally and stay UNKNOWN. A tier
-    never permits automatic use; only an explicit approval does.
+    never permits automatic use; the proposal always requires review.
     """
     # Review imports the matcher, which imports this module.
     from services.answers.review import is_review_sensitive_question
@@ -159,9 +157,6 @@ def generated_factual_confidence(question, response, fact_ids, profile_facts,
         return unknown_confidence("QUESTION_MISSING")
     if is_review_sensitive_question(question):
         return unknown_confidence("SENSITIVE_QUESTION")
-    from services.documents.answer_auto_reuse import is_auto_reuse_question
-    if not is_auto_reuse_question(question):
-        return unknown_confidence("REVIEW_REQUIRED")
     if (not isinstance(response, str) or not response.strip()
             or len(response) > _MAX_RESPONSE_LENGTH):
         return unknown_confidence("RESPONSE_MISSING")
@@ -192,9 +187,6 @@ def generated_factual_confidence(question, response, fact_ids, profile_facts,
                 or not isinstance(text, str) or not text.strip()):
             return unknown_confidence("EVIDENCE_NOT_APPROVED")
         if is_review_sensitive_question(text):
-            return unknown_confidence("SENSITIVE_EVIDENCE")
-        from services.documents.answer_auto_reuse import is_automatic_fact_allowed
-        if not is_automatic_fact_allowed(text):
             return unknown_confidence("SENSITIVE_EVIDENCE")
         fact_texts.append(text.strip())
 

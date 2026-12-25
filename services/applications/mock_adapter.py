@@ -32,7 +32,6 @@ from services.applications.form_classification_receipts import (
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
     bind_mock_answer_slots,
-    preflight_profile_answers,
     same_mock_question,
 )
 from services.applications.application_adapter import (
@@ -361,10 +360,11 @@ def _preflight(store, application, route, profile, document_kinds, client,
                 "document_version": application["document_version"], **observed,
             })
     approvals = active_answer_approvals(store, profile)
-    bindings = (answer_bindings if isinstance(answer_bindings, dict)
-                else bind_mock_answer_slots(profile.get("answers", []), approvals))
+    # No automatic answer reuse: never bind saved-bank answers to mock slots.
+    bindings = {}
     preflight_questionnaire = _questionnaire_with_mock_answer_bindings(questionnaire, bindings)
-    preflight_profile = preflight_profile_answers(profile, bindings)
+    # Keep every profile answer so preflight assesses each mapped answer id.
+    preflight_profile = profile
     try:
         policy = validate_answer_confidence_policy(
             get_answer_confidence_policy(store, application["profile_id"]))

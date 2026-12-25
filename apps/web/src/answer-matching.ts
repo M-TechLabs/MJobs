@@ -127,176 +127,16 @@ export const normalizeAnswerQuestion = (value:string) => {
   return normalized;
 };
 
-// Strict finite exact-question allowlist for automatic reuse, aligned with
-// services/documents/answer_auto_reuse.py. No open-ended question slots.
-const exactAutoReuseQuestions = new Map<string,string>();
-const autoReuseDeny = /\b(?:hiv|aids|ptsd|post[-\s]?traumatic\s+stress(?:\s+disorder)?|asthma|epilepsy|seizures?|diabetes|cancer\w*|depression|anxiety|adhd|mental\s+(?:health|illness|condition|disorder)|pregnan\w*|hospitaliz\w*|medical|health|healthcare|patient|clinical|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*|blood\s+pressure|migraines?|disab\w*|chronic\s+(?:pain|illness|condition)|fatigue|recovery|symptoms?|tumou?r\w*|chemotherapy|being\s+treated|treated\s+(?:for|with)|salary|pay|payroll|compensation|wage|income|bonus|equity|earn\w*|day\s+rate|hourly\s+rate|annual\s+rate|usd|dollars?|age|aged|birth\w*|born|race|racial|ethnic\w*|gender|sex|sexual|relig\w*|veteran\w*|marital|citizen\w*|visa|sponsor\w*|criminal|convict\w*|felon\w*|arrest\w*|ssn|social\s+security|national\s+id|attest\w*|certif\w*|swear\w*|affirm\w*|declar\w*|legal|attorney|lawyer|cpa|licen[cs]\w*|identity)\b/i;
-const addAutoReuseQuestions = (type:string,values:Iterable<string>) => {
-  for(const value of values){
-    const key=normalizeAnswerQuestion(value);
-    if(key)exactAutoReuseQuestions.set(key,type);
-  }
-};
-addAutoReuseQuestions('how_heard_about_job',[
-  'How did you hear about this job?','How did you hear about this position?','How did you hear about this role?',
-  'How did you hear about this opening?','How did you hear about this opportunity?','How did you hear about this vacancy?',
-  'How did you hear about the job?','How did you hear about the position?','How did you hear about the role?',
-  'How did you hear about the opening?','How did you hear about the opportunity?','How did you hear about the vacancy?',
-  'How did you hear about us?','How did you hear about our company?','How did you hear about the company?',
-  'How did you hear about this company?','How did you hear about the employer?','How did you hear of this job?',
-  'How did you hear of us?','Where did you hear about this job?','Where did you hear about this position?',
-  'Where did you hear about this role?','Where did you hear about the job?','Where did you hear about us?',
-  'Where did you hear about our company?','How did you find out about this job?','How did you find out about this position?',
-  'How did you find out about this opening?','How did you find out about this role?','How did you learn about this job?',
-  'How did you learn about the role?','How did you learn about this role?','How did you learn about this opening?','How did you learn about this position?',
-  'What is your referral source?','Referral source','Source of application',
-]);
-const portfolioBases=[
-  'portfolio','portfolio url','portfolio link','portfolio or profile','personal website','personal website url',
-  'website','website url','linkedin','linkedin profile','linkedin url','linkedin profile url','github',
-  'github profile','github url','github profile url','professional profile','professional profile url',
-  'professional profile link','profile url','profile link',
-];
-const portfolioPrefixes=[
-  '','your ','what is your ','what s your ','please share your ','please provide your ','please enter your ',
-  'share your ','provide your ','enter your ','paste your ','link to your ','link to ','links to ',
-];
-addAutoReuseQuestions('portfolio_or_profile_link',
-  portfolioPrefixes.flatMap(prefix=>portfolioBases.map(base=>`${prefix}${base}`)));
-addAutoReuseQuestions('preferred_name',[
-  'Preferred name','Preferred first name','Preferred name optional','Preferred name if any',
-  'What is your preferred name?',"What's your preferred name?",'What is your preferred first name?',
-  'Please enter your preferred name','Please provide your preferred name','Please share your preferred name',
-  'What should we call you?','How should we address you?','How should we call you?',
-  'What would you like to be called?','How would you like to be addressed?',
-  'How would you like us to address you?','What name would you like to be called?',
-  'Name you prefer','Name you prefer to be called',
-]);
-addAutoReuseQuestions('technical_tools_used',[
-  'Which tools do you use?','What tools do you use?','Which tools have you used?','What tools have you used?',
-  'Which tools are you using?','What tools are you using?','Which technologies have you used?',
-  'What technologies have you used?','Which programming languages have you used?',
-  'What programming languages have you used?','Which programming languages do you use?',
-  'What programming languages do you use?','What coding languages have you worked with?',
-  'Which coding languages have you worked with?','Which ITSM tools have you used?',
-  'Which IT service management tools have you used?','Which CRM tools have you used?',
-  'What CRM systems have you used?','Which customer relationship management systems have you used?',
-  'What cloud providers have you used?','Which cloud platforms have you worked with?',
-  'Which cloud platforms have you used?','Which software have you used?','What software have you used?',
-  'Which frameworks have you used?','What frameworks have you used?',
-]);
-addAutoReuseQuestions('weekend_availability',[
-  'Weekend availability','Availability on weekends','Availability for weekends','Availability weekends',
-  'Can you work weekends?','Could you work weekends?','Can you work on weekends?',
-  'Are you available to work weekends?','Are you available to work on weekends?',
-  'Are you available on weekends?','Are you available for weekends?','Are you available weekends?',
-  'Would you be available to work weekends?','Are you able to work weekends?',
-  'Do you have weekend availability?',
-]);
-const autoReuseTools=[
-  'python','java','javascript','typescript','c','c++','c#','f#','.net','vb.net','objective-c','sql','nosql',
-  'go','golang','rust','ruby','ruby on rails','php','kotlin','swift','scala','r','bash','powershell','perl',
-  'lua','dart','flutter','elixir','erlang','haskell','julia','matlab','sas','spss','react','react native',
-  'angular','vue','vue.js','next.js','node.js','express','django','flask','fastapi','spring','spring boot',
-  'rails','docker','kubernetes','helm','terraform','ansible','puppet','chef','jenkins','github actions',
-  'gitlab ci','circleci','argocd','git','github','gitlab','aws','amazon web services','azure','google cloud',
-  'google cloud platform','gcp','linux','unix','windows','postgresql','postgres','mysql','sql server',
-  'microsoft sql server','oracle','mongodb','redis','elasticsearch','cassandra','dynamodb','kafka',
-  'rabbitmq','spark','apache spark','hadoop','airflow','apache airflow','databricks','snowflake','bigquery',
-  'graphql','rest','rest apis','html','css','sass','tailwind css','webpack','vite','jest','pytest','selenium',
-  'playwright','jira','confluence','servicenow','salesforce','workday','hubspot','zendesk','asana','trello',
-  'notion','excel','microsoft excel','tableau','power bi','looker','datadog','splunk','prometheus','grafana',
-  'nginx','apache','iam','oauth','okta','active directory','sharepoint','microsoft teams','slack','zoom',
-  'figma','photoshop','illustrator','sap','quickbooks','netsuite','ci/cd',
-];
-const autoReuseNumbers=[...Array.from({length:10},(_,index)=>String(index+1)),'15','20'];
-const yearsTemplates=[
-  'how many years of experience do you have with {tool}',
-  'how many years of experience have you had with {tool}',
-  'how many years of experience with {tool} do you have',
-  'how many years of {tool} experience do you have',
-  'how many years of professional experience do you have with {tool}',
-  'how many years of professional experience have you had with {tool}',
-  'how many years of relevant experience do you have with {tool}',
-  'how many years of hands on experience do you have with {tool}',
-  'how many years have you worked with {tool}',
-  'how many years have you used {tool}',
-  'how many years have you been using {tool}',
-  'how many years did you work with {tool}',
-  'how many years did you use {tool}',
-  'what number of years of experience do you have with {tool}',
-  'years of experience with {tool}',
-  'years of experience in {tool}',
-  'years of experience using {tool}',
-  'years with {tool}',
-  'years using {tool}',
-  'years of {tool} experience',
-  'years {tool} experience',
-];
-const yearsNumberTemplates=[
-  'do you have {n} years of {tool} experience',
-  'do you have {n}+ years of {tool} experience',
-  'do you have {n} + years of {tool} experience',
-  'do you have {n}+years of {tool} experience',
-  'do you have {n} years of experience with {tool}',
-  'do you have {n}+ years of experience with {tool}',
-  'do you have {n} + years of experience with {tool}',
-  'do you have at least {n} years of experience with {tool}',
-  'do you have at least {n} years of {tool} experience',
-  'do you have over {n} years of experience with {tool}',
-  'do you have more than {n} years of experience with {tool}',
-  'do you have {n} years working with {tool}',
-  'do you have {n}+ years working with {tool}',
-  'do you have {n} years working in {tool}',
-  'do you have {n}+ years working in {tool}',
-];
-for(const tool of autoReuseTools){
-  addAutoReuseQuestions('years_with_technical_tool',
-    yearsTemplates.map(template=>template.replace('{tool}',tool)));
-  for(const number of autoReuseNumbers){
-    addAutoReuseQuestions('years_with_technical_tool',
-      yearsNumberTemplates.map(template=>template.replace('{tool}',tool).replace('{n}',number)));
-  }
-}
-const fixedStructuredSlot=(labels:string[])=>new Set(labels.map(label=>normalizeAnswerQuestion(label)));
-const fixedStructuredSlots=new Map<string,Set<string>>([
-  ['country',fixedStructuredSlot(['Country'])],
-  ['remote',fixedStructuredSlot(['Remote role','Remote work'])],
-  ['fixture_question',fixedStructuredSlot(['Approved fixture answer','Fictional test question'])],
-  ['region',fixedStructuredSlot(['State or province'])],
-  ['state',fixedStructuredSlot(['State or province'])],
-  ['weekend_availability',fixedStructuredSlot(['Can you work weekends?','Are you available to work weekends?','Weekend availability'])],
-  ['availability_weekends',fixedStructuredSlot(['Can you work weekends?','Are you available to work weekends?','Weekend availability'])],
-  ['can_work_weekends',fixedStructuredSlot(['Can you work weekends?','Are you available to work weekends?','Weekend availability'])],
-]);
-const normalizeFieldType = (fieldType:unknown) =>
-  typeof fieldType==='string'?fieldType.trim().toLowerCase().replace(/[\s-]+/g,'_'):'';
-
+// Automatic answer reuse is disabled (MJ-REQ-105): always ask for review.
+// These compatibility exports never authorize reuse or mark any question or
+// answer as automatically safe.
 export function classifyAutoReuseQuestion(question:string,fieldType?:unknown):string|null {
-  if(typeof question!=='string'||!question.trim()||question.length>2000)return null;
-  if(isSensitiveAnswerQuestion(question)||isRestrictedPersonalContent(question)||autoReuseDeny.test(question))return null;
-  const normalized=normalizeAnswerQuestion(question);
-  const key=normalized.endsWith(' please')?normalized.slice(0,-' please'.length):normalized;
-  if(!key)return null;
-  const derived=exactAutoReuseQuestions.get(key);
-  if(derived)return derived;
-  const labels=fixedStructuredSlots.get(normalizeFieldType(fieldType));
-  if(labels?.has(key))return 'structured_fixed_slot';
   return null;
 }
-
-export const isAutoReuseQuestion = (question:string,fieldType?:unknown) =>
-  classifyAutoReuseQuestion(question,fieldType)!==null;
-
-const safeAutoReuseText = (value:string,maxLength:number) =>
-  typeof value==='string'&&Boolean(value.trim())&&value.length<=maxLength&&
-  !isSensitiveAnswerQuestion(value)&&!isRestrictedPersonalContent(value)&&!autoReuseDeny.test(value);
-
-export const isSafeAutoReuseAnswer = (question:string,answerText:string,fieldType?:unknown) =>
-  classifyAutoReuseQuestion(question,fieldType)!==null&&safeAutoReuseText(answerText,4000);
-
+export const isAutoReuseQuestion = (question:string,fieldType?:unknown) => false;
+export const isSafeAutoReuseAnswer = (question:string,answerText:string,fieldType?:unknown) => false;
 export const isAutomaticQuestionAllowed = isAutoReuseQuestion;
-export const isAutomaticFactAllowed = (factText:string) => safeAutoReuseText(factText,2000);
+export const isAutomaticFactAllowed = (factText:string) => false;
 
 export const sameAnswerQuestion = (left:string,right:string) => {
   const key=normalizeAnswerQuestion(left);
@@ -453,24 +293,23 @@ export function matchingSavedAnswers(question:string,answers:ReusableAnswerCandi
   const matches=answers.flatMap(answer=>{
     if(!answer.question?.trim()||!answer.text.trim()||!answer.source.trim()||
        answer.verified!==true||answer.user_approved!==true||
-       !Number.isFinite(answer.confidence)||answer.confidence<minimumConfidence||answer.confidence>100)return [];
+       !Number.isFinite(answer.confidence)||answer.confidence<minimumConfidence||answer.confidence>100||
+       isSensitiveAnswerQuestion(answer.question)||isSensitiveAnswerQuestion(answer.text))return [];
     const match=matchAnswerQuestion(question,answer.question);
     return match&&match.score>=minimumMatch&&answerConfidenceAllowed(savedAnswerConfidence(match),policy)
       ?[{answer,match}]:[];
   });
+  // Differing saved values for the same question are never presented as a
+  // usable choice; the user must resolve the conflict for this application.
+  if(new Set(matches.map(({answer})=>answer.text.trim().replace(/\s+/g,' '))).size>1)return [];
   return matches.sort((left,right)=>right.match.score-left.match.score||left.answer.id.localeCompare(right.answer.id));
 }
 
-/** Automatically usable suggestions: only answers the user approved for this question. */
+/**
+ * No saved answer is automatically usable. Suggestions remain advisory via
+ * {@link matchingSavedAnswers} and every one requires explicit application review.
+ */
 export function suggestAnswers(question:string,answers:ReusableAnswerCandidate[],
   policy?:AnswerSuggestionPolicy,approvals:readonly AnswerApproval[]=[]):SuggestedAnswer[] {
-  if(!isAutoReuseQuestion(question))return [];
-  const approved=matchingSavedAnswers(question,answers,policy)
-    .filter(({answer})=>isAutoReuseQuestion(answer.question??'')&&
-      isSafeAutoReuseAnswer(answer.question??'',answer.text)&&
-      isSafeAutoReuseAnswer(question,answer.text)&&
-      isAnswerApproved(approvals,question,answer.text));
-  // One approval exists per question; differing approved values are never usable.
-  if(new Set(approved.map(({answer})=>answer.text.trim().replace(/\s+/g,' '))).size>1)return [];
-  return approved.slice(0,3);
+  return [];
 }

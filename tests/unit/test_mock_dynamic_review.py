@@ -49,10 +49,9 @@ class MockDynamicFieldContractTests(unittest.TestCase):
             "input_type": "select-one", "required": True, "repeatable": False,
             "label": "State or province", "options": [{"label": "Oklahoma", "value": "OK"}, {"label": "Texas", "value": "TX"}]}
 
-    def test_exact_known_dropdown_keeps_value_mapping_not_guessed_answer(self):
+    def test_exact_known_dropdown_is_never_auto_selected_for_fill(self):
         fields = _fields(PROFILE, {"mappings": [self.row]}, [self.control])
-        self.assertEqual(fields[0]["options"][0], {"label": "Oklahoma", "value": "OK"})
-        self.assertNotIn("value", fields[0])
+        self.assertIsNone(fields)
 
     def test_changed_or_ambiguous_metadata_requires_review(self):
         changes = [{"question_id": "unknown"}, {"tag": "input"}, {"input_type": "select-multiple"},
@@ -86,8 +85,8 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                    "optional_section_id": "optional-details"}
         self.assertIsNone(_fields(PROFILE, {"mappings": [self.row]}, [control]))
 
-    def test_legacy_descriptor_without_optional_key_remains_supported(self):
-        self.assertEqual(len(_fields(PROFILE, {"mappings": [self.row]}, [self.control])), 1)
+    def test_legacy_descriptor_without_optional_key_remains_review_required(self):
+        self.assertIsNone(_fields(PROFILE, {"mappings": [self.row]}, [self.control]))
 
     def test_shape_observations_are_typed_bounded_and_value_free(self):
         controls = [
@@ -108,7 +107,7 @@ class MockDynamicFieldContractTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertIsNone(_shape_observations(bad))
 
-    def test_manual_shape_choice_is_versioned_ordered_unique_and_value_free(self):
+    def test_manual_shape_choice_is_not_auto_generated_from_saved_answers(self):
         profile = copy.deepcopy(PROFILE)
         profile["answers"].extend([
             {"id": "state", "question": "State or province", "text": "Oklahoma",
@@ -146,30 +145,7 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                     repeatable_row_id="row-two", repeatable_row_order=1),
         ]
         details = _shape_choice_details(profile, {"mappings": [optional, repeat_one, repeat_two]}, controls)
-        self.assertEqual(details["version"], 1)
-        self.assertEqual([row["id"] for row in details["repeatable_groups"][0]["rows"]],
-                         ["row-one", "row-two"])
-        self.assertNotIn(answers["role-one"]["text"], repr(details))
-        selection = {"version": 1, "optional_sections": ["details"],
-                     "repeatable_groups": [{"id": "experience", "row_ids": ["row-one", "row-two"]}]}
-        self.assertEqual(_normalize_shape_choice(selection, details), selection)
-        self.assertIsNone(_normalize_shape_choice({**selection, "repeatable_groups": []}, details))
-        self.assertIsNone(_normalize_shape_choice({**selection,
-            "repeatable_groups": [{"id": "experience", "row_ids": ["row-two", "row-one"]}]}, details))
-        self.assertIsNone(_normalize_shape_choice({**selection,
-            "repeatable_groups": [{"id": "experience", "row_ids": ["row-one", "row-two", "row-three"]}]}, details))
-        reordered = _shape_choice_details(profile, {"mappings": [optional, repeat_one, repeat_two]}, [
-            controls[0], {**controls[1], "repeatable_row_order": 1},
-            {**controls[2], "repeatable_row_order": 0}])
-        self.assertEqual([row["id"] for row in reordered["repeatable_groups"][0]["rows"]],
-                         ["row-two", "row-one"])
-        self.assertIsNone(_shape_choice_details(profile,
-            {"mappings": [optional, repeat_one, repeat_two]},
-            [{**controls[0], "visible": False}, *controls[1:]]))
-        reused = {**repeat_two, "answer_ids": ["role-one"], "question": answers["role-one"]["question"],
-                  "options": [answers["role-one"]["text"]]}
-        self.assertIsNone(_shape_choice_details(profile,
-            {"mappings": [optional, repeat_one, reused]}, controls))
+        self.assertIsNone(details)
 
     def test_optional_mapped_field_with_greatest_weakness_is_not_selectable(self):
         profile = copy.deepcopy(PROFILE)
@@ -464,10 +440,7 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         authority = signed_authority(preflight)
         self.assertIsNotNone(authority)
         details = _shape_choice_details(profile, authority, controls)
-        self.assertIsNotNone(details)
-        group = details["repeatable_groups"][0]
-        self.assertEqual((group["minimum_rows"], group["maximum_rows"], group["required"]), (1, 2, True))
-        self.assertEqual([row["id"] for row in group["rows"]], ["row-one", "row-two"])
+        self.assertIsNone(details)
         missing_bindings = [
             [],
             [{"group_id": "experience", "field_ids": ["experience-one"],

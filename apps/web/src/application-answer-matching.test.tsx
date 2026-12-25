@@ -83,7 +83,8 @@ describe('application answer matching picker', () => {
     expect(markup).toContain('<strong>Suggested answer:</strong>');
     expect(markup).toContain('<strong>Confidence:</strong> 94%');
     expect(markup).toContain(candidate.source);
-    expect(markup).toContain('You approved this exact answer for this question');
+    expect(markup).toContain('Review required for this application');
+    expect(markup).not.toContain('You approved this exact answer for this question');
     expect(markup).toContain('Confidence:</strong> 94% (saved Answer Bank confidence)');
     expect(markup).toContain('Unreviewed draft');
     expect(markup).not.toContain('Export');
@@ -115,6 +116,7 @@ describe('application answer matching picker', () => {
       verified: true,
       user_approved: true,
       explanation: candidate.explanation,
+      review_required: true,
     });
   });
 
@@ -270,20 +272,28 @@ describe('application answer matching picker', () => {
 
 });
 
-describe('application answer approval', () => {
-  it('offers approval and blocks selection for an unapproved candidate', () => {
+describe('application answer review gate', () => {
+  it('keeps every candidate review-required and selectable as an unreviewed draft', () => {
     const scope = {profileId: 'p', applicationId: 'a', question: 'Which tools do you use?'};
-    const markup = renderToStaticMarkup(<ApplicationAnswerMatching
-      {...scope}
-      response={{scope, profile_id: 'p', application_id: 'a', question: scope.question, candidates: [{
+    const onSelectDraft = vi.fn();
+    const props = {
+      ...scope,
+      response: {scope, profile_id: 'p', application_id: 'a', question: scope.question, candidates: [{
         answer_id: 'saved', question: scope.question, text: 'Terraform', source: 'Synthetic',
         confidence: 95, verified: true, user_approved: true, approved: false,
-        method: 'EXACT_NORMALIZATION', score: 1, explanation: 'Identical.',
-      }]}}
-      onFindMatches={() => {}} onSelectDraft={() => {}} onApprove={() => {}}
-    />);
-    expect(markup).toContain('Not yet approved for this question');
-    expect(markup).toContain('Approve this exact answer for this question');
-    expect(markup).toMatch(/disabled=""[^>]*>Select answer as draft/);
+        method: 'EXACT_NORMALIZATION' as const, score: 1, explanation: 'Identical.',
+      }]},
+      onFindMatches: () => {}, onSelectDraft,
+    };
+    const markup = renderToStaticMarkup(<ApplicationAnswerMatching {...props} />);
+    expect(markup).toContain('Review required for this application');
+    expect(markup).not.toContain('Approve this exact answer for this question');
+    const selectButton = findButtons(ApplicationAnswerMatching(props))
+      .find(button => button.props['aria-label'] === 'Select answer as draft: Terraform');
+    expect(selectButton?.props.disabled).toBe(false);
+    selectButton?.props.onClick?.();
+    expect(onSelectDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      reviewed: false, review_required: true,
+    }));
   });
 });

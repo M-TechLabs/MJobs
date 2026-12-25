@@ -5,8 +5,6 @@ import math
 import re
 
 from packages.domain.safety import Fact
-from services.documents.answer_approvals import is_answer_approved
-from services.documents.answer_auto_reuse import is_safe_auto_reuse_answer
 from services.documents.answers import normalize_question
 
 
@@ -54,30 +52,8 @@ def _eligible_fact(answer: dict) -> Fact | None:
 
 
 def bind_mock_answer_slots(answers, approvals=()) -> dict[str, Fact]:
-    """Return only unique, approved exact-question answers for supported mock slots.
-
-    Legacy fixed IDs remain usable only when they have no saved question. A saved
-    different question always defeats that ID fallback. Ambiguous or ineligible
-    candidates produce no binding, so callers must leave that question unresolved.
-    """
-    if not isinstance(answers, (list, tuple)):
-        return {}
-    bindings = {}
-    for slot_id, label in MOCK_ANSWER_SLOTS.items():
-        candidates = [answer for answer in answers
-                      if isinstance(answer, dict) and _matches_slot(answer, slot_id, label)]
-        if len(candidates) != 1:
-            continue
-        fact = _eligible_fact(candidates[0])
-        if (fact is not None and is_answer_approved(approvals, label, fact.text)
-                and is_safe_auto_reuse_answer(label, fact.text, field_type=slot_id)):
-            bindings[slot_id] = fact
-    counts = {}
-    for fact in bindings.values():
-        counts[fact.id] = counts.get(fact.id, 0) + 1
-    bindings = {slot_id: fact for slot_id, fact in bindings.items()
-                if counts[fact.id] == 1}
-    return bindings
+    """Return no automatic slot bindings: every saved answer requires review."""
+    return {}
 
 
 def preflight_profile_answers(profile: dict, bindings: dict[str, Fact]) -> dict:

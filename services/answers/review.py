@@ -1,7 +1,8 @@
 """Value-free reuse decisions shared by answer suggestions and preflight.
 
-A match is advisory evidence only. It does not approve an answer for export,
-autofill, or submission. Existing application-specific review remains required.
+A match is advisory evidence only. No saved or generated answer is ever
+automatically reusable: every path returns ``review_required=True`` and a
+deliberate review for the specific application remains required.
 """
 from __future__ import annotations
 
@@ -17,7 +18,6 @@ from services.documents.answers import (
     match_answer_question,
     validate_answer_confidence_policy,
 )
-from services.documents.answer_approvals import is_answer_approved, question_key
 from services.documents.answer_confidence import (
     confidence_allowed,
     saved_match_confidence,
@@ -160,6 +160,25 @@ _FIRST_PERSON_CREDENTIAL_STATEMENT = re.compile(
     r"\b(?:i\s+(?:have|hold|held|possess|obtained|received|earned)|i['’]m)\b"
     r"[^.!?]{0,40}\b(?:licen[cs]e|licen[cs]ed|certification|certified|credential|"
     r"degree|diploma|bachelors?|masters?|ph\.?d)\b", re.IGNORECASE)
+# Additional deny vocabulary for stored answer text. Sensitive wording in a
+# saved answer must never be suggested as a reusable value.
+_RESTRICTED_ANSWER_TEXT = re.compile(
+    r"\b(?:hiv|aids|ptsd|post[-\s]?traumatic\s+stress(?:\s+disorder)?|asthma|"
+    r"epilepsy|seizures?|diabetes|cancer\w*|depression|anxiety|adhd|"
+    r"mental\s+(?:health|illness|condition|disorder)|pregnan\w*|hospitaliz\w*|"
+    r"medical|health|healthcare|patient|clinical|diagnos\w*|illness\w*|"
+    r"disease\w*|medication\w*|treatment\w*|blood\s+pressure|migraines?|"
+    r"disabilit\w*|chronic\s+(?:pain|illness|condition)|fatigue|recovery|"
+    r"symptoms?|tumou?r\w*|chemotherapy|being\s+treated|treated\s+(?:for|with)|"
+    r"salary|pay|payroll|compensation|wage|income|bonus|equity|earn\w*|"
+    r"day\s+rate|hourly\s+rate|annual\s+rate|usd|dollars?|"
+    r"age|aged|birth\w*|born|race|racial|ethnic\w*|gender|sex|sexual|"
+    r"relig\w*|veteran\w*|marital|citizen\w*|visa|sponsor\w*|criminal|"
+    r"convict\w*|felon\w*|arrest\w*|ssn|social\s+security|national\s+id|"
+    r"attest\w*|certif\w*|swear\w*|affirm\w*|declar\w*|legal|attorney|"
+    r"lawyer|cpa|licen[cs]\w*|identity)\b",
+    re.IGNORECASE,
+)
 _BINDING_FIELDS = ("id", "question", "text", "source", "confidence", "verified",
                    "user_approved", "requires_review", "allowed_for_auto_use")
 
@@ -247,25 +266,16 @@ def _snapshot_value(value):
     return {"invalid_type": type(value).__name__}
 
 
-def _approval_binding(approvals, question):
-    """Bind a fingerprint to this question's approval so revocation changes it."""
-    key = question_key(question)
-    bound = sorted(item["text"] for item in approvals or ()
-                   if key and isinstance(item, dict) and item.get("question_key") == key
-                   and isinstance(item.get("text"), str))
-    return {"approved": bound} if bound else {}
-
-
 def assess_answer_review(question, profile_answers, policy=None, *, expected_fingerprint=None,
                          approvals=(), field_type=None):
     """Assess one question against a bounded immutable saved-answer snapshot.
 
-    Only answers whose exact text the user approved for this question are
-    returned; anything else is APPROVAL_REQUIRED.
-    ``matches`` contains IDs and matching evidence, never answer values. A
-    conflicting, unknown, sensitive, or changed snapshot returns no reusable IDs.
-    Consumers can bind a pending review to ``fingerprint`` and re-evaluate on
-    resume; an old fingerprint cannot establish approval of new answer bytes.
+    Every answer requires deliberate review for the specific application, so
+    the result is always ``review_required=True``. ``matches`` contains only
+    value-free IDs and matching evidence for suggestions; it never authorizes
+    automatic reuse. ``approvals`` and ``field_type`` are accepted for backwards
+    compatibility but are never consulted. A conflicting, unknown, sensitive,
+    or changed snapshot returns no matches.
     """
     policy = validate_answer_confidence_policy(
         dict(DEFAULT_ANSWER_CONFIDENCE_POLICY) if policy is None else policy,
@@ -278,13 +288,12 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
     encoded_rows = sorted(json.dumps(row, sort_keys=True, ensure_ascii=True) for row in bindings)
     encoded = json.dumps({"schema": 1, "question": question if valid_question else None,
                           "answers": encoded_rows, "policy": policy,
-                          "valid_rows": valid_rows,
-                          **_approval_binding(approvals, question)},
+                          "valid_rows": valid_rows},
                          sort_keys=True, ensure_ascii=True)
     fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
     def decision(reason, matches=None):
-        return {"review_required": reason is not None, "reason": reason,
+        return {"review_required": True, "reason": reason,
                 "fingerprint": fingerprint, "matches": matches or []}
 
     if expected_fingerprint is not None and (
@@ -296,15 +305,8 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
         return decision("UNKNOWN_ANSWER")
     if is_review_sensitive_question(question):
         return decision("SENSITIVE_QUESTION")
-    from services.documents.answer_auto_reuse import (
-        classify_auto_reuse_question,
-        is_safe_auto_reuse_answer,
-    )
-    allowlisted_question = classify_auto_reuse_question(question, field_type) is not None
 
     matches = []
-    approved = []
-    approved_values = set()
     values = set()
     ids = set()
     for row in rows:
@@ -315,18 +317,18 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
                 or not math.isfinite(row["confidence"])
                 or not policy["minimum_saved_answer_confidence"] <= row["confidence"] <= 100):
             continue
-        if is_review_sensitive_question(row["question"]):
+        if (is_review_sensitive_question(row["question"])
+                or _RESTRICTED_ANSWER_TEXT.search(row["question"])):
+            continue
+        if (is_review_sensitive_question(row["text"])
+                or is_restricted_personal_content(row["text"])
+                or _RESTRICTED_ANSWER_TEXT.search(row["text"])):
             continue
         match = match_answer_question(question, row["question"], policy["minimum_question_match_confidence"])
         if match is None:
             continue
         if not confidence_allowed(saved_match_confidence(match), policy):
             continue
-        if (not allowlisted_question
-                or classify_auto_reuse_question(row["question"], field_type) is None):
-            return decision("REVIEW_REQUIRED")
-        if not is_safe_auto_reuse_answer(question, row["text"], field_type):
-            return decision("REVIEW_REQUIRED")
         if row.get("requires_review") is True or row.get("allowed_for_auto_use") is False:
             return decision("CHANGED_ANSWER")
         if row["id"] in ids:
@@ -334,14 +336,10 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
         ids.add(row["id"])
         values.add(" ".join(row["text"].split()))
         matches.append({"answer_id": row["id"], **match})
-        if is_answer_approved(approvals, question, row["text"]):
-            approved.append(matches[-1])
-            approved_values.add(" ".join(row["text"].split()))
-    if not approved:
-        if len(values) > 1:
-            return decision("CONFLICTING_ANSWERS")
-        return decision("APPROVAL_REQUIRED" if matches else "UNKNOWN_ANSWER")
-    if len(approved_values) > 1:
+    if len(values) > 1:
         return decision("CONFLICTING_ANSWERS")
-    approved.sort(key=lambda item: (-item["score"], item["answer_id"]))
-    return decision(None, approved)
+    if not matches:
+        return decision("UNKNOWN_ANSWER")
+    matches.sort(key=lambda item: (-item["score"], item["answer_id"]))
+    # Never auto-use: every matching answer still requires explicit review.
+    return decision("REVIEW_REQUIRED", matches)

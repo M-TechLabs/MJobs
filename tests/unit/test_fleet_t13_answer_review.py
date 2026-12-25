@@ -52,9 +52,10 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         review = body["review_gate"]
-        self.assertFalse(review["review_required"])
-        self.assertIsNone(review["reason"])
+        self.assertTrue(review["review_required"])
+        self.assertEqual(review["reason"], "REVIEW_REQUIRED")
         self.assertEqual(len(review["fingerprint"]), 64)
+        self.assertEqual(body["answer_confidence"]["tier"], "EXACT_APPROVED")
         self.assertEqual([item["answer_id"] for item in body["candidates"]],
                          ["exact-experience"])
 
@@ -67,7 +68,8 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
                 approvals=active_answer_approvals(reopened, persisted_profile),
             )
             self.assertEqual(readback["fingerprint"], review["fingerprint"])
-            self.assertFalse(readback["review_required"])
+            self.assertTrue(readback["review_required"])
+            self.assertEqual(readback["reason"], "REVIEW_REQUIRED")
         finally:
             reopened.engine.dispose()
 

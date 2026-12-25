@@ -15,46 +15,64 @@ from services.answers.review import (
 from services.documents.answer_approvals import question_key
 from services.documents.answer_auto_reuse import (
     classify_auto_reuse_question,
+    is_auto_reuse_question,
+    is_automatic_fact_allowed,
+    is_automatic_question_allowed,
     is_safe_auto_reuse_answer,
 )
 
 
 class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
-    def test_reviewer_strict_allowlist_examples_fail_closed(self):
+    def test_retired_allowlist_never_authorizes_automatic_reuse(self):
         row = {"id": "saved", "question": "", "text": "Synthetic safe answer",
                "source": "Synthetic", "confidence": 100, "verified": True,
                "user_approved": True}
         for question in (
+            "How did you hear about this job?",
+            "Which tools do you use?",
+            "Can you work weekends?",
+            "Preferred name",
+            "How many years of experience do you have with Python?",
             "Which tools do you use to track HIV patients?",
-            "How many years of experience do you have with HIV tracking tools?",
             "How many years of experience do you have with leadership?",
             "What is your greatest weakness?",
         ):
             with self.subTest(question=question):
                 self.assertIsNone(classify_auto_reuse_question(question))
+                self.assertFalse(is_auto_reuse_question(question))
+                self.assertFalse(is_automatic_question_allowed(question))
                 result = assess_answer_review(
                     question, [{**row, "question": question}],
                     approvals=[{"question_key": question_key(question),
                                 "text": row["text"], "fact_ids": []}],
                 )
                 self.assertTrue(result["review_required"])
-                self.assertEqual(result["matches"], [])
-        for field_type in ("fixture_question", "Website", "country"):
-            with self.subTest(field_type=field_type):
-                question = "What is your greatest weakness?"
-                self.assertIsNone(classify_auto_reuse_question(question, field_type))
+        for question in (
+            "What is your race?",
+            "Are you legally authorized to work in the United States?",
+        ):
+            with self.subTest(sensitive=question):
                 result = assess_answer_review(
                     question, [{**row, "question": question}],
                     approvals=[{"question_key": question_key(question),
                                 "text": row["text"], "fact_ids": []}],
-                    field_type=field_type,
                 )
                 self.assertTrue(result["review_required"])
+                self.assertEqual(result["reason"], "SENSITIVE_QUESTION")
                 self.assertEqual(result["matches"], [])
+        for field_type in ("fixture_question", "Website", "country", "remote",
+                           "weekend_availability", "state"):
+            for question in ("Country", "Remote role", "Approved fixture answer",
+                             "Weekend availability", "State or province",
+                             "What is your greatest weakness?"):
+                with self.subTest(field_type=field_type, question=question):
+                    self.assertIsNone(classify_auto_reuse_question(question, field_type))
+                    self.assertFalse(is_auto_reuse_question(question, field_type))
         for text in ("Salary 150000 USD", "I am HIV positive"):
             with self.subTest(text=text):
                 question = "How did you hear about this job?"
                 self.assertFalse(is_safe_auto_reuse_answer(question, text))
+                self.assertFalse(is_automatic_fact_allowed(text))
                 result = assess_answer_review(
                     question, [{**row, "question": question, "text": text}],
                     approvals=[{"question_key": question_key(question),
@@ -63,62 +81,34 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
                 self.assertTrue(result["review_required"])
                 self.assertEqual(result["matches"], [])
 
-    def test_shared_auto_reuse_allowlist_table(self):
-        root = Path(__file__).resolve().parents[2]
-        web = root / "apps" / "web" / "src"
-        cases = json.loads((web / "answer-auto-reuse-cases.json").read_text(encoding="utf-8"))
-        sensitivity = json.loads((web / "answer-sensitivity-cases.json").read_text(encoding="utf-8"))
-        row = {"id": "saved", "question": "", "text": "Synthetic safe answer",
-               "source": "Synthetic", "confidence": 100, "verified": True, "user_approved": True}
-        for question in cases["allow_questions"]:
-            with self.subTest(allow=question):
-                self.assertIsNotNone(classify_auto_reuse_question(question))
-                result = assess_answer_review(
-                    question, [{**row, "question": question}],
-                    approvals=[{"question_key": question_key(question),
-                                "text": row["text"], "fact_ids": []}],
-                )
-                self.assertFalse(result["review_required"])
-                self.assertIsNone(result["reason"])
-        for question in [*cases["must_ask_questions"], *sensitivity["sensitive"]]:
-            with self.subTest(must_ask=question):
-                self.assertIsNone(classify_auto_reuse_question(question))
-        for question in cases["must_ask_questions_not_sensitive"]:
-            with self.subTest(ordinary_not_allowlisted=question):
-                self.assertFalse(is_review_sensitive_question(question))
-                self.assertIsNone(classify_auto_reuse_question(question))
-        for pair in cases["allow_answers"]:
-            with self.subTest(allow_answer=pair):
-                self.assertTrue(is_safe_auto_reuse_answer(pair["question"], pair["text"]))
-        for pair in cases["must_ask_answers"]:
-            with self.subTest(must_ask_answer=pair):
-                self.assertFalse(is_safe_auto_reuse_answer(pair["question"], pair["text"]))
-        for pair in cases["structured_fields"]:
-            with self.subTest(structured=pair):
-                self.assertIsNotNone(
-                    classify_auto_reuse_question(pair["question"], pair["field_type"]))
-        for pair in cases["must_ask_structured_fields"]:
-            with self.subTest(must_ask_structured=pair):
-                self.assertIsNone(
-                    classify_auto_reuse_question(pair["question"], pair["field_type"]))
-
-    def test_shared_auto_reuse_fixture_matches_browser(self):
+    def test_retired_allowlist_matches_browser_fail_closed(self):
         node = shutil.which("node")
         if node is None:
-            self.skipTest("node unavailable for cross-language auto-reuse parity")
+            self.skipTest("node unavailable for cross-language review parity")
         root = Path(__file__).resolve().parents[2]
-        web = root / "apps" / "web" / "src"
-        cases = json.loads((web / "answer-auto-reuse-cases.json").read_text(encoding="utf-8"))
-        matcher_path = web / "answer-matching.ts"
-        questions = [*cases["allow_questions"], *cases["must_ask_questions"]]
-        answers = [*cases["allow_answers"], *cases["must_ask_answers"]]
-        structured = [*cases["structured_fields"], *cases["must_ask_structured_fields"]]
+        matcher_path = root / "apps" / "web" / "src" / "answer-matching.ts"
+        questions = [
+            "How did you hear about this job?", "Preferred name",
+            "Which tools do you use?", "Can you work weekends?",
+            "How many years of experience do you have with Python?",
+            "What is your greatest weakness?", "What is your race?",
+        ]
+        answers = [
+            {"question": "How did you hear about this job?", "text": "LinkedIn"},
+            {"question": "How did you hear about this job?", "text": "Salary 150000 USD"},
+            {"question": "Which tools do you use?", "text": "Synthetic safe answer"},
+        ]
+        structured = [
+            {"question": "Country", "field_type": "country"},
+            {"question": "What is your greatest weakness?", "field_type": "fixture_question"},
+        ]
         script = (
             "import fs from 'node:fs';\n"
-            f"import {{classifyAutoReuseQuestion, isSafeAutoReuseAnswer}} from {json.dumps(matcher_path.as_uri())};\n"
+            f"import {{classifyAutoReuseQuestion, isAutoReuseQuestion, isSafeAutoReuseAnswer}} from {json.dumps(matcher_path.as_uri())};\n"
             "const input = JSON.parse(fs.readFileSync(0, 'utf8'));\n"
             "process.stdout.write(JSON.stringify({"
             "questions: input.questions.map(q => classifyAutoReuseQuestion(q)),"
+            "allowed: input.questions.map(q => isAutoReuseQuestion(q)),"
             "answers: input.answers.map(a => isSafeAutoReuseAnswer(a.question, a.text)),"
             "structured: input.structured.map(p => classifyAutoReuseQuestion(p.question, p.field_type))}));\n"
         )
@@ -135,6 +125,8 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
             [classify_auto_reuse_question(question) for question in questions],
             browser["questions"],
         )
+        self.assertEqual([is_auto_reuse_question(question) for question in questions],
+                         browser["allowed"])
         self.assertEqual(
             [is_safe_auto_reuse_answer(pair["question"], pair["text"]) for pair in answers],
             browser["answers"],

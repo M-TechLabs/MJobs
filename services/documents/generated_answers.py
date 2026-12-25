@@ -1,8 +1,9 @@
 """Deterministic review-only producer of generated factual answer proposals.
 
 The producer composes answer text only from cited, verified, user-approved fact
-texts. It never saves, approves, exports, fills, or submits anything. A proposal
-requires review until the user has approved that exact text for this question.
+texts. It never saves, approves, exports, fills, or submits anything. Every
+proposal always requires review for the specific application; no approval or
+allowlist makes a generated answer automatically reusable.
 """
 from __future__ import annotations
 
@@ -14,7 +15,6 @@ from services.documents.answer_confidence import (
     generated_factual_confidence,
     unknown_confidence,
 )
-from services.documents.answer_approvals import is_answer_approved
 
 
 _QUESTION = re.compile(r"[A-Za-z0-9]+")
@@ -99,13 +99,13 @@ def _compose_fact_texts(fact_texts):
     return combined
 
 
-def _proposal(confidence, *, text=None, fact_ids=None, generated=False, approved=False):
+def _proposal(confidence, *, text=None, fact_ids=None, generated=False):
     return {
         "text": text,
         "fact_ids": list(fact_ids or []),
         "source": "Generated from approved profile facts" if generated else None,
-        "review_required": not approved,
-        "approved": approved,
+        "review_required": True,
+        "approved": False,
         "generated": generated,
         "answer_confidence": confidence,
     }
@@ -134,9 +134,6 @@ def propose_generated_factual_answer(question, profile_facts, policy=None,
         return _proposal(unknown_confidence("QUESTION_MISSING"))
     if is_review_sensitive_question(question):
         return _proposal(unknown_confidence("SENSITIVE_QUESTION"))
-    from services.documents.answer_auto_reuse import is_auto_reuse_question
-    if not is_auto_reuse_question(question, field_type):
-        return _proposal(unknown_confidence("REVIEW_REQUIRED"))
     if not isinstance(profile_facts, (list, tuple)):
         return _proposal(unknown_confidence("EVIDENCE_MISSING"))
 
@@ -177,5 +174,4 @@ def propose_generated_factual_answer(question, profile_facts, policy=None,
         confidence, policy, "CONFIGURED_TIER_THRESHOLD_NOT_MET")
     if accepted.get("tier") != "GENERATED_FACTUAL":
         return _proposal(accepted)
-    return _proposal(accepted, text=response, fact_ids=selected_ids, generated=True,
-                     approved=is_answer_approved(approvals, question, response, selected_ids))
+    return _proposal(accepted, text=response, fact_ids=selected_ids, generated=True)

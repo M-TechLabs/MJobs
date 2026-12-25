@@ -1,5 +1,5 @@
 import { isRequestTimeout, withRequestDeadline } from './api';
-import {isAutoReuseQuestion, isSafeAutoReuseAnswer, isSensitiveAnswerQuestion} from './answer-matching';
+import {isSensitiveAnswerQuestion} from './answer-matching';
 import {isSensitiveSavedAnswerQuestion} from './saved-answer-question-policy';
 
 export type ApplicationAnswerMatchMethod='EXACT_NORMALIZATION'|'FUZZY'|'CURATED_SEMANTIC';
@@ -21,9 +21,12 @@ export type ApplicationAnswerMatchCandidate={
   explanation:string;
   confidence_tier?:string;
   confidence_reason?:string;
+  review_required?:boolean;
 };
 
 export type ApplicationAnswerConfidence={tier:string;score:number;reason:string};
+
+export type ApplicationAnswerReviewGate={review_required:boolean;reason:string|null;fingerprint?:string};
 
 export type ApplicationAnswerStoryFactProvenance={fact_id:string;fingerprint:string};
 
@@ -47,6 +50,7 @@ export type ApplicationAnswerMatchResponse={
   question:string;
   candidates:ApplicationAnswerMatchCandidate[];
   answer_confidence?:ApplicationAnswerConfidence;
+  review_gate?:ApplicationAnswerReviewGate;
   /** Optional only for existing view fixtures; the network client requires this field. */
   story_references?:ApplicationAnswerStoryReference[];
 };
@@ -70,11 +74,12 @@ export type ApplicationAnswerSuggestionDraft={
   verified:boolean;
   user_approved:boolean;
   explanation:string;
+  review_required:true;
 };
 
 export type ApplicationAnswerSelectionResult=
   | {ok:true;draft:ApplicationAnswerSuggestionDraft}
-  | {ok:false;reason:'STALE_SCOPE'|'SENSITIVE_QUESTION'|'REVIEW_REQUIRED'|'BELOW_THRESHOLD'|'INVALID_CANDIDATE'|'APPROVAL_REQUIRED'};
+  | {ok:false;reason:'STALE_SCOPE'|'SENSITIVE_QUESTION'|'REVIEW_REQUIRED'|'BELOW_THRESHOLD'|'INVALID_CANDIDATE'};
 
 export type ApplicationAnswerSelectionThresholds={minimumConfidence?:number;minimumMatchScore?:number};
 
@@ -195,6 +200,20 @@ export async function matchApplicationAnswers(
     if(!Array.isArray(payload.candidates)||payload.candidates.length>maxCandidates||!payload.candidates.every(isCandidate))
       throw invalidResponse();
     if(!isStoryReferenceList(payload.story_references))throw invalidResponse();
+    let reviewGate:ApplicationAnswerReviewGate|undefined;
+    if('review_gate' in payload){
+      const gate=payload.review_gate;
+      if(!isRecord(gate)||typeof gate.review_required!=='boolean'||
+         !(gate.reason===null||typeof gate.reason==='string')||
+         ('fingerprint' in gate&&gate.fingerprint!==undefined&&
+          (typeof gate.fingerprint!=='string'||!/^[0-9a-f]{64}$/.test(gate.fingerprint))))
+        throw invalidResponse();
+      reviewGate={
+        review_required:gate.review_required,
+        reason:gate.reason as string|null,
+        ...(gate.fingerprint!==undefined?{fingerprint:gate.fingerprint as string}:{}),
+      };
+    }
 
     assertCurrentScope();
     return {
@@ -204,11 +223,11 @@ export async function matchApplicationAnswers(
       question:payload.question,
       candidates:payload.candidates.filter(candidate=>
         !isSensitiveSavedAnswerQuestion(candidate.question)&&
-        isAutoReuseQuestion(scope.question)&&isAutoReuseQuestion(candidate.question)&&
-        isSafeAutoReuseAnswer(scope.question,candidate.text)&&isSafeAutoReuseAnswer(candidate.question,candidate.text)),
+        !isSensitiveAnswerQuestion(candidate.text)),
       ...(isRecord(payload.answer_confidence)&&typeof payload.answer_confidence.tier==='string'&&
           typeof payload.answer_confidence.score==='number'&&typeof payload.answer_confidence.reason==='string'
         ?{answer_confidence:{tier:payload.answer_confidence.tier,score:payload.answer_confidence.score,reason:payload.answer_confidence.reason}}:{}),
+      ...(reviewGate?{review_gate:reviewGate}:{}),
       story_references:payload.story_references,
     };
   }, fetcher);
@@ -225,11 +244,8 @@ export function selectApplicationAnswerSuggestion(
   if(isSensitiveAnswerQuestion(activeScope.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
   if(!isCandidate(candidate))return {ok:false,reason:'INVALID_CANDIDATE'};
   if(isSensitiveSavedAnswerQuestion(candidate.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
-  if(!isAutoReuseQuestion(activeScope.question)||!isAutoReuseQuestion(candidate.question)||
-     !isSafeAutoReuseAnswer(activeScope.question,candidate.text)||
-     !isSafeAutoReuseAnswer(candidate.question,candidate.text))
+  if(isSensitiveAnswerQuestion(candidate.text))
     return {ok:false,reason:'REVIEW_REQUIRED'};
-  if(candidate.approved!==true)return {ok:false,reason:'APPROVAL_REQUIRED'};
   const minimumConfidence=Math.max(80,thresholds.minimumConfidence??80);
   const minimumMatchScore=Math.max(0.75,thresholds.minimumMatchScore??0.75);
   if(!Number.isFinite(minimumConfidence)||minimumConfidence>100||
@@ -252,5 +268,6 @@ export function selectApplicationAnswerSuggestion(
     verified:candidate.verified,
     user_approved:candidate.user_approved,
     explanation:candidate.explanation,
+    review_required:true,
   }};
 }

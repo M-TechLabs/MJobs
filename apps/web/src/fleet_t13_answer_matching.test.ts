@@ -1,5 +1,5 @@
 import {describe, expect, it} from 'vitest';
-import {answerQuestionKey, suggestAnswers, type AnswerSuggestionPolicy,
+import {answerQuestionKey, matchingSavedAnswers, suggestAnswers, type AnswerSuggestionPolicy,
   type ReusableAnswerCandidate} from './answer-matching';
 
 const question = 'Can you work weekends?';
@@ -7,13 +7,19 @@ const saved = (id: string, text: string, confidence = 100): ReusableAnswerCandid
   id, question, text, confidence, source: 'Synthetic user entry', verified: true, user_approved: true,
 });
 
-// Every listed text is treated as approved, so an empty result proves another gate.
+// Advisory question matches are suggestions only; suggestAnswers never auto-reuses.
 const approved = (label: string, answers: ReusableAnswerCandidate[], policy?: AnswerSuggestionPolicy) =>
-  suggestAnswers(label, answers, policy, answers.map(answer => ({
-    question: label, question_key: answerQuestionKey(label), text: answer.text.trim(), fact_ids: [],
-  })));
+  matchingSavedAnswers(label, answers, policy);
 
 describe('Team 13 legacy answer review gates', () => {
+  it('never automatically reuses an approved-looking saved answer', () => {
+    const answers = [saved('yes', 'Yes')];
+    expect(suggestAnswers(question, answers, undefined, answers.map(answer => ({
+      question, question_key: answerQuestionKey(question), text: answer.text.trim(), fact_ids: [],
+    })))).toEqual([]);
+    expect(approved(question, answers)).toHaveLength(1);
+  });
+
   it('withholds conflicting eligible answers rather than selecting a ranked value', () => {
     expect(approved(question, [saved('yes', 'Yes'), saved('no', 'No')])).toEqual([]);
   });

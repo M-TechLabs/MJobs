@@ -22,7 +22,8 @@ def test_matching_profile_edit_and_reopen_rejects_previous_review():
         before = fixture.client.post(url, json={"question": question})
         assert before.status_code == 200, before.text
         pending = before.json()["review_gate"]
-        assert pending["review_required"] is False
+        assert pending["review_required"] is True
+        assert pending["reason"] == "REVIEW_REQUIRED"
         assert [row["answer_id"] for row in before.json()["candidates"]] == ["semantic-itsm"]
 
         # Reopen the actual persisted workspace before resuming the same review.

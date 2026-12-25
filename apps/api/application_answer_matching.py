@@ -22,10 +22,6 @@ from services.documents.answer_approvals import (
     is_answer_approved,
     revoke_answer_approval,
 )
-from services.documents.answer_auto_reuse import (
-    is_auto_reuse_question,
-    is_safe_auto_reuse_answer,
-)
 from services.documents.generated_answers import propose_generated_factual_answer
 from services.documents.tailor import target_fingerprint
 
@@ -63,8 +59,7 @@ def _candidate_matches(question, profile_answers, policy, approvals=(), field_ty
                 or not math.isfinite(confidence)
                 or confidence < policy["minimum_saved_answer_confidence"]
                 or is_review_sensitive_question(saved_question)
-                or not is_auto_reuse_question(saved_question, field_type)
-                or not is_safe_auto_reuse_answer(saved_question, answer_text, field_type)):
+                or is_review_sensitive_question(answer_text)):
             continue
         match = answer_service.match_answer_question(
             question,
@@ -92,6 +87,7 @@ def _candidate_matches(question, profile_answers, policy, approvals=(), field_ty
             "explanation": _EXPLANATIONS[tier["tier"]],
             "confidence_tier": tier["tier"],
             "confidence_reason": tier["reason"],
+            "review_required": True,
         })
     candidates.sort(key=lambda candidate: (
         not candidate["approved"], -candidate["score"], candidate["answer_id"]))
@@ -277,16 +273,11 @@ def create_application_answer_matching_router(store) -> APIRouter:
         matching_answer_ids = {
             match["answer_id"] for match in answer_review["matches"]
         }
-        candidates = _candidate_matches(
-            question, profile.get("answers", []), policy, approvals, field_type)
-        if answer_review["reason"] == "APPROVAL_REQUIRED":
-            # Offered for the user to approve; none is usable yet.
-            pass
-        elif answer_review["review_required"]:
-            candidates = []
-        else:
-            candidates = [candidate for candidate in candidates
-                          if candidate["answer_id"] in matching_answer_ids]
+        candidates = [
+            candidate for candidate in _candidate_matches(
+                question, profile.get("answers", []), policy, approvals, field_type)
+            if candidate["answer_id"] in matching_answer_ids
+        ] if matching_answer_ids else []
         story_references = _story_reference_rows(store, profile_id)
 
         try:
@@ -331,12 +322,13 @@ def create_application_answer_matching_router(store) -> APIRouter:
                 409, {"code": "ANSWER_MATCH_CONTEXT_STALE"},
             )
 
-        if answer_review["review_required"]:
-            answer_confidence = unknown_confidence(answer_review["reason"])
-        elif candidates:
+        # Suggestions still carry their confidence tier, but every candidate is
+        # advisory only and review is always required for this application.
+        if candidates:
             answer_confidence = saved_match_confidence(candidates[0])
         else:
-            answer_confidence = unknown_confidence("NO_ELIGIBLE_SAVED_ANSWER")
+            answer_confidence = unknown_confidence(
+                answer_review["reason"] or "NO_ELIGIBLE_SAVED_ANSWER")
 
         return {
             "profile_id": profile_id,
@@ -345,7 +337,7 @@ def create_application_answer_matching_router(store) -> APIRouter:
             "candidates": candidates,
             "answer_confidence": answer_confidence,
             "review_gate": {
-                "review_required": answer_review["review_required"],
+                "review_required": True,
                 "reason": answer_review["reason"],
                 "fingerprint": answer_review["fingerprint"],
             },
@@ -419,10 +411,9 @@ def create_application_answer_matching_router(store) -> APIRouter:
             "generated_answer": proposal,
             "answer_confidence": proposal["answer_confidence"],
             "review_gate": {
-                "review_required": proposal["review_required"],
+                "review_required": True,
                 "reason": (proposal["answer_confidence"]["reason"]
-                           if not proposal["generated"]
-                           else "APPROVAL_REQUIRED" if proposal["review_required"] else None),
+                           if not proposal["generated"] else "REVIEW_REQUIRED"),
             },
             "external_submission": "OFF",
         }

@@ -280,7 +280,7 @@ class GeneratedFactualProducerTests(unittest.TestCase):
         self.assertFalse(blocked["generated"])
         self.assertIsNone(blocked["text"])
 
-    def test_producer_output_needs_approval_of_the_exact_text(self):
+    def test_producer_output_always_requires_review_even_with_matching_approval(self):
         policy = validate_answer_confidence_policy({
             "minimum_saved_answer_confidence": 80,
             "minimum_question_match_confidence": 0.75,
@@ -290,7 +290,8 @@ class GeneratedFactualProducerTests(unittest.TestCase):
                     "fact_ids": ["terraform", "ansible"]}
         approved = propose_generated_factual_answer(
             QUESTION, FACTS, policy, approvals=[approval])
-        self.assertEqual((approved["approved"], approved["review_required"]), (True, False))
+        self.assertEqual((approved["approved"], approved["review_required"]), (False, True))
+        self.assertTrue(approved["generated"])
         for changed in ({**approval, "text": "I use Terraform for deployments"},
                         {**approval, "question_key": question_key("Which tools have you used?")}):
             with self.subTest(changed=changed):

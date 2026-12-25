@@ -190,6 +190,7 @@ describe('application answer matching API client',()=>{
       question:scope.question,reviewed:false,method:'CURATED_SEMANTIC',score:0.95,
       saved_question:'Can you work weekends?',source:'Reviewed application answer',confidence:93,
       explanation:'Question wording matches the curated weekend availability paraphrase.',verified:true,user_approved:true,
+      review_required:true,
     }});
     expect(selectApplicationAnswerSuggestion(
       result.candidates[2],result.scope,{...scope,applicationId:'application-2'},
@@ -202,12 +203,27 @@ describe('application answer matching API client',()=>{
     )).toEqual({ok:false,reason:'BELOW_THRESHOLD'});
     expect(selectApplicationAnswerSuggestion(
       {...result.candidates[2],approved:false},result.scope,scope,
-    )).toEqual({ok:false,reason:'APPROVAL_REQUIRED'});
+    )).toMatchObject({ok:true,draft:{reviewed:false,review_required:true}});
     expect(selectApplicationAnswerSuggestion(
       {...result.candidates[2],user_approved:false},result.scope,scope,
     )).toEqual({ok:false,reason:'BELOW_THRESHOLD'});
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe('/profiles/profile%2Fone/applications/application%20two/answers/match');
+  });
+
+  it('preserves the review gate and never auto-reuses an approved candidate',async()=>{
+    const reviewGate={review_required:true,reason:'REVIEW_REQUIRED',fingerprint:'a'.repeat(64)};
+    const approvedCandidate={...candidates[0],approved:true,review_required:true};
+    vi.stubGlobal('fetch',vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      ...apiResponse,candidates:[approvedCandidate],review_gate:reviewGate,
+    })));
+
+    const result=await matchApplicationAnswers(scope,()=>scope);
+
+    expect(result.review_gate).toEqual(reviewGate);
+    expect(result.candidates).toEqual([approvedCandidate]);
+    expect(selectApplicationAnswerSuggestion(result.candidates[0],result.scope,scope))
+      .toMatchObject({ok:true,draft:{reviewed:false,review_required:true}});
   });
 
   it.each([

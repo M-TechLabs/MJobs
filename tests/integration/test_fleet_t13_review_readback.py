@@ -28,7 +28,8 @@ def test_answer_review_reopens_and_detects_durable_edit(tmp_path):
     original = store.profile("synthetic-t13")
     approvals = approvals_for(original["answers"], QUESTION)
     pending = assess_answer_review(QUESTION, original["answers"], approvals=approvals)
-    assert pending["review_required"] is False
+    assert pending["review_required"] is True
+    assert pending["reason"] == "REVIEW_REQUIRED"
     store.engine.dispose()
 
     reopened = Store(uri)

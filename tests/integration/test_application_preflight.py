@@ -69,7 +69,7 @@ class ApplicationPreflightTests(unittest.TestCase):
         }])
         self.assertNotIn("Controlled fictional", str(result))
 
-    def test_missing_optional_answer_does_not_fail_required_question_preflight(self):
+    def test_missing_optional_answer_does_not_hide_required_answer_review(self):
         questionnaire = {
             "provider": "mock-ats", "tenant": "example", "requisition": "B", "revision": 1,
             "questions": [
@@ -83,8 +83,11 @@ class ApplicationPreflightTests(unittest.TestCase):
         result = approved_preflight(PROFILE, {"provider": "mock-ats", "tenant": "example",
                                                    "requisition": "B"}, questionnaire, set())
 
-        self.assertEqual(result["result"], "PASS")
-        self.assertEqual(result["missing"], [])
+        self.assertEqual(result["result"], "UNKNOWN")
+        self.assertEqual(result["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
+        self.assertEqual(result["answer_review"][0]["question_id"], "country")
+        self.assertTrue(result["answer_review"][0]["review_required"])
+        self.assertEqual(result["missing"][0]["question_id"], "country")
 
     def test_missing_required_fact_is_reported_by_identifier(self):
         questionnaire = {
@@ -126,8 +129,6 @@ class ApplicationPreflightTests(unittest.TestCase):
         questionnaire = {
             "provider": "mock-ats", "tenant": "example", "requisition": "B", "revision": 1,
             "questions": [
-                {"id": "country", "label": "Country", "required": True,
-                 "requirements": {"answer_ids": ["country"]}},
                 {"id": "gender", "label": "What is your gender?", "required": True,
                  "requirements": {"answer_ids": ["gender-answer"]}},
             ],

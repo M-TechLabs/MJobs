@@ -171,8 +171,8 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         self.assertEqual(body["profile_id"], "aligned")
         self.assertEqual(body["application_id"], aligned_application_id)
         self.assertEqual(body["question"], question)
-        self.assertFalse(body["review_gate"]["review_required"])
-        self.assertIsNone(body["review_gate"]["reason"])
+        self.assertTrue(body["review_gate"]["review_required"])
+        self.assertEqual(body["review_gate"]["reason"], "REVIEW_REQUIRED")
         candidates = body["candidates"]
         self.assertEqual([item["answer_id"] for item in candidates],
                          ["exact-experience", "fuzzy-experience"])
@@ -185,6 +185,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
             self.assertGreaterEqual(candidate["confidence"], 80)
             self.assertTrue(candidate["source"])
             self.assertTrue(candidate["explanation"])
+            self.assertIs(candidate["review_required"], True)
         self.assertNotIn("selected", body)
         self.assertNotIn("approved", body)
         self.assertNotIn("export", body)
@@ -227,7 +228,8 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
 
         self.assertEqual(matched.status_code, 200, matched.text)
         body = matched.json()
-        self.assertFalse(body["review_gate"]["review_required"])
+        self.assertTrue(body["review_gate"]["review_required"])
+        self.assertEqual(body["review_gate"]["reason"], "REVIEW_REQUIRED")
         self.assertEqual(
             [candidate["answer_id"] for candidate in body["candidates"]],
             ["float-confidence-answer"],

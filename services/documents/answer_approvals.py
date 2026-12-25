@@ -1,12 +1,13 @@
-"""Explicit per-question approval of exact answer text (MJ-REQ-105).
+"""Recorded per-question approval metadata (MJ-REQ-105).
 
-A generated factual answer or a saved-bank answer is used automatically only
-after the user has approved that exact text for that question on that profile.
-Approval is recorded by a deliberate user action and is never inferred from
-``user_approved`` flags, wording, confidence, or an earlier export.
+Decision: always ask for review; no automatic reuse. A recorded approval is
+retained as profile data and may label a suggestion, but it never authorizes
+automatic use, export, resume, preflight mapping, mock binding or generation.
+Every saved-bank or generated answer must be reviewed for the specific
+application regardless of any recorded approval.
 
-An approval stops applying when the text differs, or when a fact it cites is
-edited, unapproved, or removed.
+An approval still stops applying when the text differs, or when a fact it
+cites is edited, unapproved, or removed.
 """
 from __future__ import annotations
 

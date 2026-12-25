@@ -54,7 +54,7 @@ def _saved(answer_id, question, text):
         ),
     ],
 )
-def test_review_exposes_bounded_match_evidence_without_saved_answer_text(
+def test_review_exposes_bounded_match_evidence_and_always_requires_review(
     question, saved_question, method, score
 ):
     private_answer = f"SAVED_ANSWER_SECRET_{method}"
@@ -63,8 +63,8 @@ def test_review_exposes_bounded_match_evidence_without_saved_answer_text(
         question, [_saved("answer-17", saved_question, private_answer)]
     )
 
-    assert result["review_required"] is False
-    assert result["reason"] is None
+    assert result["review_required"] is True
+    assert result["reason"] == "REVIEW_REQUIRED"
     assert result["matches"] == [
         {"answer_id": "answer-17", "method": method, "score": score}
     ]
@@ -120,7 +120,8 @@ def test_equal_matches_are_stable_across_saved_answer_order_and_value_free():
     )
 
     assert first == reversed_readback
-    assert first["review_required"] is False
+    assert first["review_required"] is True
+    assert first["reason"] == "REVIEW_REQUIRED"
     assert first["matches"] == [
         {"answer_id": "answer-a", "method": "EXACT_NORMALIZATION", "score": 1.0},
         {"answer_id": "answer-z", "method": "EXACT_NORMALIZATION", "score": 1.0},

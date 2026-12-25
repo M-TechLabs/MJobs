@@ -149,9 +149,12 @@ class AnswerMatchingApiSustain220Tests(unittest.TestCase):
                 response = self.client.post(self.url, json={"question": question})
                 self.assertEqual(response.status_code, 200, response.text)
                 body = response.json()
-                self.assertFalse(body["review_gate"]["review_required"])
+                self.assertTrue(body["review_gate"]["review_required"])
+                self.assertEqual(body["review_gate"]["reason"], "REVIEW_REQUIRED")
                 self.assertTrue(body["candidates"])
                 self.assertTrue(all(item["method"] == expected_method
+                                    for item in body["candidates"]))
+                self.assertTrue(all(item["review_required"] is True
                                     for item in body["candidates"]))
                 self.assertTrue(all(item["verified"] and item["user_approved"]
                                     for item in body["candidates"]))
@@ -209,7 +212,8 @@ class AnswerMatchingApiSustain220Tests(unittest.TestCase):
             "expected_fingerprint": fingerprint,
         })
         self.assertEqual(fresh.status_code, 200, fresh.text)
-        self.assertFalse(fresh.json()["review_gate"]["review_required"])
+        self.assertTrue(fresh.json()["review_gate"]["review_required"])
+        self.assertEqual(fresh.json()["review_gate"]["reason"], "REVIEW_REQUIRED")
         self.assertEqual([item["answer_id"] for item in fresh.json()["candidates"]], ["stable"])
 
     def test_sensitive_prompt_is_rejected_without_echoing_saved_sensitive_answer(self):

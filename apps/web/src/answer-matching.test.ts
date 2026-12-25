@@ -1,18 +1,18 @@
 import {describe,expect,it} from 'vitest';
 import {
   answerConfidenceAllowed,answerQuestionKey,classifyAutoReuseQuestion,isAutoReuseQuestion,
-  isSafeAutoReuseAnswer,isSensitiveAnswerQuestion,matchAnswerQuestion,savedAnswerConfidence,
+  isAutomaticFactAllowed,isAutomaticQuestionAllowed,isSafeAutoReuseAnswer,
+  isSensitiveAnswerQuestion,matchAnswerQuestion,matchingSavedAnswers,savedAnswerConfidence,
   suggestAnswers,
   type AnswerApproval,type AnswerSuggestionPolicy,type ReusableAnswerCandidate,
 } from './answer-matching';
 import sensitivityCases from './answer-sensitivity-cases.json';
-import autoReuseCases from './answer-auto-reuse-cases.json';
 
 const approval=(question:string,text:string):AnswerApproval=>
   ({question,question_key:answerQuestionKey(question),text:text.trim(),fact_ids:[]});
-// Suggestions as they behave once the user has approved each listed answer for the asked question.
+// Advisory question matches remain suggestions, never automatically reusable answers.
 const approvedSuggestions=(question:string,answers:ReusableAnswerCandidate[],policy?:AnswerSuggestionPolicy)=>
-  suggestAnswers(question,answers,policy,answers.map(answer=>approval(question,answer.text)));
+  matchingSavedAnswers(question,answers,policy);
 
 describe('application answer question matching',()=>{
   it('normalizes punctuation and case without upgrading the match method',()=>{
@@ -31,14 +31,14 @@ describe('application answer question matching',()=>{
 
   it.each([
     ['Which tools do you use?','Terraform'],
-  ])('never suggests an unapproved answer: %s / %s',(question,text)=>{
+  ])('never automatically reuses even an approved saved answer: %s / %s',(question,text)=>{
     const bank=[{id:'saved',question,text,source:'synthetic',confidence:95,verified:true,user_approved:true}];
     expect(suggestAnswers(question,bank)).toEqual([]);
     expect(suggestAnswers(question,bank,undefined,[])).toEqual([]);
     expect(suggestAnswers(question,bank,undefined,[approval(question,text+' changed')])).toEqual([]);
     expect(suggestAnswers(question,bank,undefined,[approval('Another question?',text)])).toEqual([]);
-    expect(suggestAnswers(question.toUpperCase(),bank,undefined,[approval(question,text)])
-      .map(item=>item.answer.id)).toEqual(['saved']);
+    expect(suggestAnswers(question.toUpperCase(),bank,undefined,[approval(question,text)])).toEqual([]);
+    expect(matchingSavedAnswers(question,bank).map(item=>item.answer.id)).toEqual(['saved']);
   });
 
   it.each([
@@ -65,32 +65,36 @@ describe('application answer question matching',()=>{
     }
   });
 
-  it('follows the strict auto-reuse allowlist fixture shared with the backend',()=>{
-    for(const question of autoReuseCases.allow_questions){
-      expect(isAutoReuseQuestion(question),question).toBe(true);
-      expect(classifyAutoReuseQuestion(question),question).not.toBeNull();
-      const bank=[{id:'saved',question,text:'Synthetic safe answer',source:'synthetic',confidence:95,verified:true,user_approved:true}];
-      expect(suggestAnswers(question,bank,undefined,[approval(question,'Synthetic safe answer')]),question)
-        .toHaveLength(1);
-    }
-    for(const question of [...autoReuseCases.must_ask_questions,...sensitivityCases.sensitive]){
+  it('retires the safe-question allowlist and never auto-reuses any question',()=>{
+    const previouslyAllowed=[
+      'How did you hear about this job?','Preferred name','Which tools do you use?',
+      'Can you work weekends?','How many years of experience do you have with Python?',
+    ];
+    for(const question of [...previouslyAllowed,...sensitivityCases.sensitive]){
       expect(isAutoReuseQuestion(question),question).toBe(false);
+      expect(isAutomaticQuestionAllowed(question),question).toBe(false);
+      expect(classifyAutoReuseQuestion(question),question).toBeNull();
       const bank=[{id:'saved',question,text:'Synthetic safe answer',source:'synthetic',confidence:95,verified:true,user_approved:true}];
       expect(suggestAnswers(question,bank,undefined,[approval(question,'Synthetic safe answer')]),question)
         .toEqual([]);
     }
-    for(const question of autoReuseCases.must_ask_questions_not_sensitive){
+    for(const question of previouslyAllowed){
       expect(isSensitiveAnswerQuestion(question),question).toBe(false);
-      expect(isAutoReuseQuestion(question),question).toBe(false);
+      const bank=[{id:'saved',question,text:'Synthetic safe answer',source:'synthetic',confidence:95,verified:true,user_approved:true}];
+      expect(matchingSavedAnswers(question,bank),question).toHaveLength(1);
     }
-    for(const pair of autoReuseCases.allow_answers)
-      expect(isSafeAutoReuseAnswer(pair.question,pair.text),pair.text).toBe(true);
-    for(const pair of autoReuseCases.must_ask_answers)
-      expect(isSafeAutoReuseAnswer(pair.question,pair.text),pair.text).toBe(false);
-    for(const pair of autoReuseCases.structured_fields)
-      expect(classifyAutoReuseQuestion(pair.question,pair.field_type),pair.field_type).not.toBeNull();
-    for(const pair of autoReuseCases.must_ask_structured_fields)
-      expect(classifyAutoReuseQuestion(pair.question,pair.field_type),`${pair.field_type}/${pair.question}`).toBeNull();
+    const retiredPairs:{question:string;text?:string;field_type?:string}[]=[
+      {question:'How did you hear about this job?',text:'LinkedIn'},
+      {question:'Which tools do you use?',text:'Synthetic safe answer'},
+      {question:'Country',field_type:'country'},
+      {question:'Approved fixture answer',field_type:'fixture_question'},
+    ];
+    for(const pair of retiredPairs){
+      const text=pair.text??'';
+      expect(isSafeAutoReuseAnswer(pair.question,text),pair.question).toBe(false);
+      expect(isAutomaticFactAllowed(text),pair.question).toBe(false);
+      expect(classifyAutoReuseQuestion(pair.question,pair.field_type)).toBeNull();
+    }
   });
 
   it('keeps symbol-bearing and non-ASCII subjects apart in every matching tier',()=>{
@@ -148,7 +152,7 @@ describe('application answer question matching',()=>{
       .toEqual({method:'FUZZY',score:0.813});
     expect(approvedSuggestions(question,bank,{
       minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.813,
-    })).toEqual([]);
+    })).toHaveLength(1);
     expect(approvedSuggestions(question,bank,{
       minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.814,
     })).toEqual([]);
@@ -434,7 +438,7 @@ describe('application answer question matching',()=>{
       id:'relocation',question:'Are you willing to relocate?',
       text:'Synthetic preference answer',source:'Synthetic profile',
       confidence:93,verified:true,user_approved:true,
-    }])).toEqual([]);
+    }])).toMatchObject([{answer:{id:'relocation'},match:{method:'CURATED_SEMANTIC',score:0.95}}]);
   });
 
   it('labels equivalent weekend availability wording and rejects weekday and legal near misses',()=>{

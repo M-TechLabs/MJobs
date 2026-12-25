@@ -140,12 +140,12 @@ class AnswerApprovalTests(unittest.TestCase):
             approve_answer(self.store, "fixture", TOOLS, "I use Kubernetes", ["deploy"])
         self.assertEqual(self.approvals(), [])
 
-    def test_mock_slot_binds_only_after_approval(self):
+    def test_mock_slot_never_binds_even_after_approval(self):
         slot, label = next(iter(MOCK_ANSWER_SLOTS.items()))
         rows = [answer(slot, label, "Synthetic slot answer")]
         self.assertEqual(bind_mock_answer_slots(rows), {})
         approve_answer(self.store, "fixture", label, "Synthetic slot answer")
-        self.assertIn(slot, bind_mock_answer_slots(rows, self.approvals()))
+        self.assertEqual(bind_mock_answer_slots(rows, self.approvals()), {})
 
     def test_api_records_lists_and_revokes_approvals(self):
         url = "/profiles/fixture/answer-approvals"

@@ -175,14 +175,11 @@ class AnswerExportSensitiveBoundaryTests(unittest.TestCase):
                 with self.subTest(requested=requested, answer_id=answer_id):
                     result = self._export(requested, "SYNTHETIC_SAVED_ANSWER", answer_id)
                     self.assertEqual(result.status_code, 422, result.text)
-                    self.assertTrue(any(message in result.json()["detail"] for message in (
-                        "Sensitive or legal questions require",
-                        "Only allowlisted low-risk questions can reuse",
-                        "This saved answer needs review",
-                    )))
+                    self.assertIn("Saved and generated answers require review",
+                                  result.json()["detail"])
                     self.assertEqual(self._snapshot(), before)
 
-    def test_ordinary_experience_and_medical_software_allow_reviewed_reuse(self):
+    def test_ordinary_saved_answers_are_suggested_but_never_auto_reused(self):
         questions = (
             "Do you have 5+ years of Python experience?",
             "How did you hear about this job?",
@@ -196,21 +193,18 @@ class AnswerExportSensitiveBoundaryTests(unittest.TestCase):
                 matched = self.client.post(self.base + "/answers/match", json={"question": question})
                 self.assertEqual(matched.status_code, 200, matched.text)
                 self.assertEqual(matched.json()["candidates"][0]["answer_id"], answer_id)
+                self.assertTrue(matched.json()["review_gate"]["review_required"])
             with self.subTest(question=question, route="export"):
                 exported = self._export(question, "SYNTHETIC_SAVED_ANSWER", answer_id)
-                self.assertEqual(exported.status_code, 201, exported.text)
-                self.assertEqual(exported.json()["external_submission"], "OFF")
-                record = self._download(exported.json()["document_id"], "SYNTHETIC_SAVED_ANSWER")
-                item = record["generation_context"]["items"][0]
-                self.assertEqual(item["answer_mode"], "REVIEWED_REUSE")
-                self.assertEqual(item["answer_id"], answer_id)
-        # A health-related medical-software question is no longer allowlisted.
+                self.assertEqual(exported.status_code, 422, exported.text)
+                self.assertIn("Saved and generated answers require review",
+                              exported.json()["detail"])
+        # Every saved-answer reuse is rejected, including medical-software wording.
         medical = "Which medical software have you used?"
         self._save_answers([approved_answer("medical-ordinary", medical)])
         matched = self.client.post(self.base + "/answers/match", json={"question": medical})
         self.assertEqual(matched.status_code, 200, matched.text)
         self.assertTrue(matched.json()["review_gate"]["review_required"])
-        self.assertEqual(matched.json()["candidates"], [])
         refused = self._export(medical, "SYNTHETIC_SAVED_ANSWER", "medical-ordinary")
         self.assertEqual(refused.status_code, 422, refused.text)
 
@@ -269,7 +263,8 @@ class AnswerExportSensitiveBoundaryTests(unittest.TestCase):
                 matched = self.client.post(self.base + "/answers/match", json={"question": ordinary})
                 self.assertEqual(matched.status_code, 200, matched.text)
                 self.assertTrue(matched.json()["review_gate"]["review_required"])
-                self.assertEqual(matched.json()["candidates"], [])
+                self.assertFalse(any(row["answer_id"] == personal_id
+                                     for row in matched.json()["candidates"]))
             with self.subTest(route="match", question=personal):
                 blocked = self.client.post(self.base + "/answers/match", json={"question": personal})
                 self.assertEqual(blocked.status_code, 422, blocked.text)
@@ -281,11 +276,8 @@ class AnswerExportSensitiveBoundaryTests(unittest.TestCase):
                 with self.subTest(route="export", question=question, answer_id=answer_id):
                     exported = self._export(question, "SYNTHETIC_SAVED_ANSWER", answer_id)
                     self.assertEqual(exported.status_code, 422, exported.text)
-                    self.assertTrue(any(message in exported.json()["detail"] for message in (
-                        "Sensitive or legal questions require",
-                        "Only allowlisted low-risk questions can reuse",
-                        "This saved answer needs review",
-                    )))
+                    self.assertIn("Saved and generated answers require review",
+                                  exported.json()["detail"])
                     self.assertNotIn("SYNTHETIC_SAVED_ANSWER", exported.text)
                     self.assertEqual(self._snapshot(), before)
             with self.subTest(route="approved export", question=ordinary):
@@ -319,7 +311,7 @@ class AnswerExportSensitiveBoundaryTests(unittest.TestCase):
                     self.assertEqual(result.status_code, 422, result.text)
                     self.assertEqual(self._snapshot(), before)
 
-    def test_ordinary_reuse_and_explicit_manual_sensitive_answers_remain_private_and_durable(self):
+    def test_manual_reviewed_answers_remain_private_and_durable_without_reuse(self):
         ordinary = "How many years of experience do you have with Python?"
         self._save_answers([approved_answer("ordinary", ordinary)], {
             "VETERAN_STATUS": {"mode": "USE_CONFIGURED_RESPONSE", "response": "SYNTHETIC_CONFIGURED_CHOICE"},
@@ -328,20 +320,25 @@ class AnswerExportSensitiveBoundaryTests(unittest.TestCase):
         match = self.client.post(self.base + "/answers/match", json={"question": ordinary})
         self.assertEqual(match.status_code, 200, match.text)
         self.assertEqual(match.json()["candidates"][0]["answer_id"], "ordinary")
+        self.assertTrue(match.json()["review_gate"]["review_required"])
         reused = self._export(ordinary, "SYNTHETIC_SAVED_ANSWER", "ordinary")
-        self.assertEqual(reused.status_code, 201, reused.text)
+        self.assertEqual(reused.status_code, 422, reused.text)
+        self.assertIn("Saved and generated answers require review",
+                      reused.json()["detail"])
+        manual_same_text = self._export(ordinary, "SYNTHETIC_SAVED_ANSWER")
+        self.assertEqual(manual_same_text.status_code, 201, manual_same_text.text)
         # The user deliberately selects a configured response for this application.
         manual = self._export(PARAPHRASES[0], "SYNTHETIC_CONFIGURED_CHOICE")
         self.assertEqual(manual.status_code, 201, manual.text)
-        for result in (reused, manual):
+        for result in (manual_same_text, manual):
             self.assertEqual(result.json()["external_submission"], "OFF")
-        reused_id, manual_id = reused.json()["document_id"], manual.json()["document_id"]
+        reused_id, manual_id = manual_same_text.json()["document_id"], manual.json()["document_id"]
         reused_record = self._download(reused_id, "SYNTHETIC_SAVED_ANSWER")
         manual_record = self._download(manual_id, "SYNTHETIC_CONFIGURED_CHOICE")
         reused_item = reused_record["generation_context"]["items"][0]
-        self.assertEqual(reused_item["answer_mode"], "REVIEWED_REUSE")
-        self.assertEqual(reused_item["answer_id"], "ordinary")
-        self.assertEqual(reused_item["match_score"], 1.0)
+        self.assertEqual(reused_item["answer_mode"], "USER_ENTERED")
+        self.assertIsNone(reused_item["answer_id"])
+        self.assertIsNone(reused_item["match_score"])
         manual_item = manual_record["generation_context"]["items"][0]
         self.assertEqual(manual_item["answer_mode"], "USER_ENTERED")
         self.assertIsNone(manual_item["answer_id"])

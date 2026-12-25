@@ -20,14 +20,12 @@ from services.documents.answer_confidence import (
     EXACT_APPROVED_SCORE,
     NORMALIZED_APPROVED_SCORE,
     STRONG_SEMANTIC_SCORE,
-    confidence_allowed,
-    generated_factual_confidence,
     only_presentation_differs,
-    saved_match_confidence,
     unknown_confidence,
     validate_tier_thresholds,
 )
-from services.documents.answer_approvals import active_answer_approvals, is_answer_approved
+# Approval records remain profile metadata only; never an automatic-reuse gate.
+from services.documents.answer_approvals import active_answer_approvals  # noqa: F401
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.private_storage import (
     PrivateStorageError, create_private_directory, require_private_directory,
@@ -487,8 +485,6 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
                 # Evaluated under the profile-row lock so a concurrent switch edit cannot race it.
                 require_profile_gate(profile)
             policy = get_answer_confidence_policy(store, profile_id, connection=connection)
-            bank = {row["id"]: row for row in profile.get("answers", [])}
-            approvals = active_answer_approvals(store, profile, connection=connection)
             used_questions = set()
             exported = []
             manifest = []
@@ -503,77 +499,14 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
                 generated_fact_ids = getattr(item, "generated_fact_ids", None)
                 saved_question = None
                 match = None
-                if answer_id:
-                    if generated_fact_ids is not None:
-                        raise ValueError(
-                            "An exported answer cannot be both reused and generated")
-                    reusable = bank.get(answer_id)
-                    if reusable is None or not reusable.get("question"):
-                        raise ValueError("Reusable answer is unavailable in this application profile snapshot")
-                    if (_requires_individual_answer_review(question)
-                            or _requires_individual_answer_review(reusable["question"])):
-                        raise ValueError("Sensitive or legal questions require an answer entered for this application")
-                    match = match_answer_question(
-                        question, reusable["question"],
-                        minimum_confidence=policy["minimum_question_match_confidence"])
-                    if match is None:
-                        raise ValueError("Reusable answer question did not meet a supported match threshold")
-                    tier = saved_match_confidence(match)
-                    if not confidence_allowed(tier, policy):
-                        raise ValueError(
-                            "Reusable answer question did not meet the configured confidence tier threshold")
-                    if (not reusable["verified"] or not reusable["user_approved"]
-                            or reusable["confidence"] < policy["minimum_saved_answer_confidence"]):
-                        raise ValueError("Reusable answer needs deliberate verification and approval first")
-                    if reusable["text"].strip() != answer:
-                        raise ValueError("Review the saved answer text before exporting it")
-                    from services.documents.answer_auto_reuse import (
-                        classify_auto_reuse_question,
-                        is_safe_auto_reuse_answer,
-                    )
-                    if (classify_auto_reuse_question(question) is None
-                            or classify_auto_reuse_question(reusable["question"]) is None):
-                        raise ValueError(
-                            "Only allowlisted low-risk questions can reuse a saved answer; "
-                            "review this question for this application")
-                    if not is_safe_auto_reuse_answer(question, answer):
-                        raise ValueError(
-                            "This saved answer needs review for this application")
-                    if not is_answer_approved(approvals, question, answer):
-                        raise ValueError(
-                            "Approve this exact answer for this question before exporting it")
-                    source = reusable["source"]
-                    confidence = reusable["confidence"]
-                    saved_question = reusable["question"]
-                elif generated_fact_ids is not None:
-                    if (_requires_individual_answer_review(question)):
-                        raise ValueError(
-                            "Sensitive or legal questions require an answer entered for this application")
-                    from services.documents.answer_auto_reuse import is_auto_reuse_question
-                    if not is_auto_reuse_question(question):
-                        raise ValueError(
-                            "Only allowlisted low-risk questions can reuse a saved answer; "
-                            "review this question for this application")
-                    if (isinstance(generated_fact_ids, (list, tuple))
-                            and len(set(generated_fact_ids)) != len(generated_fact_ids)):
-                        raise ValueError("Generated factual evidence must be unique")
-                    tier = generated_factual_confidence(
-                        question, answer, generated_fact_ids, profile.get("facts", []),
-                        minimum_fact_confidence=policy["minimum_saved_answer_confidence"])
-                    if (tier["tier"] != "GENERATED_FACTUAL"
-                            or not confidence_allowed(tier, policy)):
-                        raise ValueError(
-                            "Generated factual answer did not meet the approved-fact confidence threshold")
-                    if not is_answer_approved(
-                            approvals, question, answer, generated_fact_ids):
-                        raise ValueError(
-                            "Approve this exact answer for this question before exporting it")
-                    source = "Generated from approved profile facts"
-                    confidence = None
-                else:
-                    tier = unknown_confidence("NO_SAVED_ANSWER_EVIDENCE")
-                    source = "Entered and reviewed for this application"
-                    confidence = None
+                if answer_id or generated_fact_ids is not None:
+                    # No automatic reuse: saved or generated answers must be
+                    # entered and reviewed as text for this application.
+                    raise ValueError(
+                        "Saved and generated answers require review for this application")
+                tier = unknown_confidence("NO_SAVED_ANSWER_EVIDENCE")
+                source = "Entered and reviewed for this application"
+                confidence = None
                 validate_avoid_list(answer, profile.get('preferences'),
                                     f'application answer {len(manifest) + 1}')
                 exported.extend((f"Question: {question}", f"Answer: {answer}", ""))
@@ -581,17 +514,13 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
                                  "source": source, "confidence": confidence,
                                  "minimum_saved_answer_confidence": policy["minimum_saved_answer_confidence"],
                                  "minimum_question_match_confidence": policy["minimum_question_match_confidence"],
-                                 "answer_mode": ("REVIEWED_REUSE" if answer_id else
-                                                 "GENERATED_FACTUAL" if generated_fact_ids is not None
-                                                 else "USER_ENTERED"),
+                                 "answer_mode": "USER_ENTERED",
                                  "saved_question": saved_question,
                                  "match_method": match["method"] if match else None,
                                  "match_score": match["score"] if match else None,
                                  "confidence_tier": tier["tier"],
                                  "confidence_tier_score": tier["score"],
-                                 "confidence_reason": tier["reason"],
-                                 **({"generated_fact_ids": list(generated_fact_ids)}
-                                    if generated_fact_ids is not None else {})})
+                                 "confidence_reason": tier["reason"]})
 
             provenance = capture_document('screening_answers', 'reviewed-application-answers-v1',
                                           'manual-reviewed-answers-v1')
