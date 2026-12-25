@@ -129,43 +129,6 @@ def project_profile_telemetry_summary(store, profile_id: str, limit: int = 100) 
                        m.ai_evaluation_batches.c.id.in_(run_ids))
             ).mappings()}
 
-    # Read only non-secret server configuration limits, never process-wide attempts or spend.
-    try:
-        engine = ai_telemetry.get_default_telemetry_engine()
-        gates = engine.get_budget_gates(
-            allowed_tasks=AI_TASKS,
-            allowed_providers=_KNOWN_AI_PROVIDERS,
-        )
-        global_concurrency_limit = engine.global_concurrency_limit
-        provider_concurrency_limits = dict(engine.provider_concurrency_limits)
-        config_status = "AVAILABLE"
-    except ValueError:
-        return {
-            "status": "UNAVAILABLE",
-            "profile_id": profile_id,
-            "enforcement_scope": "UNAVAILABLE",
-            "shared_admission_enabled": False,
-            "total_calls": 0,
-            "successful_calls": 0,
-            "failed_calls": 0,
-            "active_concurrency": 0,
-            "global_concurrency_limit": 0,
-            "total_prompt_tokens": 0,
-            "total_completion_tokens": 0,
-            "total_tokens": 0,
-            "total_cost_usd": 0.0,
-            "actual_billed_cost_usd": None,
-            "actual_billed_cost_provenance": "UNAVAILABLE",
-            "unknown_usage_calls": 0,
-            "unknown_cost_calls": 0,
-            "budget_ceiling_usd": None,
-            "budget_remaining_usd": None,
-            "budget_warning_triggered": False,
-            "by_provider": {},
-            "by_task": {},
-            "recent_attempts": [],
-        }
-
     projected = [project_usage_receipts(batches.get(run_id)) for run_id in run_ids]
     billed = combine_billed_costs(projected)
 
@@ -221,10 +184,6 @@ def project_profile_telemetry_summary(store, profile_id: str, limit: int = 100) 
 
                 rep = by_provider.setdefault(provider, {
                     "provider": provider,
-                    "active_concurrency": 0,
-                    "concurrency_limit": provider_concurrency_limits.get(
-                        provider.casefold(), global_concurrency_limit
-                    ),
                     "total_calls": 0,
                     "total_tokens": 0,
                     "total_cost_usd": 0.0,
@@ -296,15 +255,11 @@ def project_profile_telemetry_summary(store, profile_id: str, limit: int = 100) 
         ts["avg_latency_ms"] = round(sum(lats) / len(lats), 1) if lats else 0.0
 
     return {
-        "status": config_status,
+        "status": "AVAILABLE",
         "profile_id": profile_id,
-        "enforcement_scope": gates["enforcement_scope"],
-        "shared_admission_enabled": gates["shared_admission_enabled"],
         "total_calls": total_calls,
         "successful_calls": successful_calls,
         "failed_calls": failed_calls,
-        "active_concurrency": 0,
-        "global_concurrency_limit": global_concurrency_limit,
         "total_prompt_tokens": total_prompt,
         "total_completion_tokens": total_completion,
         "total_tokens": total_prompt + total_completion,
@@ -313,9 +268,6 @@ def project_profile_telemetry_summary(store, profile_id: str, limit: int = 100) 
         "actual_billed_cost_provenance": billed["actual_billed_cost_provenance"],
         "unknown_usage_calls": unknown_usage,
         "unknown_cost_calls": unknown_cost,
-        "budget_ceiling_usd": None,
-        "budget_remaining_usd": None,
-        "budget_warning_triggered": False,
         "by_provider": by_provider,
         "by_task": by_task,
         "recent_attempts": recent_attempts,

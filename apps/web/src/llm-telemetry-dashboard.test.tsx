@@ -168,6 +168,6 @@ describe('LLMTelemetryDashboard', () => {
 
     expect(html).toContain('LLM Token, Cost &amp; Concurrency Telemetry');
     expect(html).toContain('$0.0000');
-    expect(html).toContain('0 / 8');
+    expect(html).not.toContain('ACTIVE CONCURRENCY');
   });
 });

@@ -3,8 +3,8 @@ import { api } from './api';
 
 export type ProviderTelemetry = {
   provider: string;
-  active_concurrency: number;
-  concurrency_limit: number;
+  active_concurrency?: number;
+  concurrency_limit?: number;
   total_calls: number;
   total_tokens: number;
   total_cost_usd: number;
@@ -72,8 +72,8 @@ export function LLMTelemetryDashboard({
   totalCalls = 0,
   successfulCalls = 0,
   failedCalls = 0,
-  activeConcurrency = 0,
-  globalConcurrencyLimit = 8,
+  activeConcurrency,
+  globalConcurrencyLimit,
   totalPromptTokens = 0,
   totalCompletionTokens = 0,
   totalTokens = 0,
@@ -83,8 +83,8 @@ export function LLMTelemetryDashboard({
   enforcementScope = null,
   unknownUsageCalls = 0,
   unknownCostCalls = 0,
-  budgetCeilingUsd = 10.0,
-  budgetRemainingUsd = 10.0,
+  budgetCeilingUsd = null,
+  budgetRemainingUsd = null,
   budgetWarningTriggered = false,
   byProvider = {},
   byTask = {},
@@ -92,6 +92,10 @@ export function LLMTelemetryDashboard({
 }: LLMTelemetryDashboardProps) {
   const [selectedTab, setSelectedTab] = useState<'OVERVIEW' | 'PROVIDERS' | 'TASKS' | 'ATTEMPTS'>('OVERVIEW');
 
+  const showConcurrency = typeof activeConcurrency === 'number' && typeof globalConcurrencyLimit === 'number';
+  const showProviderConcurrency = Object.values(byProvider).some(
+    (p) => typeof p.active_concurrency === 'number' && typeof p.concurrency_limit === 'number'
+  );
   const successRate = totalCalls > 0 ? (successfulCalls / totalCalls) * 100 : 100;
   const budgetUsagePercent =
     budgetCeilingUsd != null && budgetCeilingUsd > 0
@@ -177,7 +181,7 @@ export function LLMTelemetryDashboard({
           <div style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
             {budgetCeilingUsd != null
               ? `Budget: $${budgetCeilingUsd.toFixed(2)} ($${(budgetRemainingUsd ?? 0).toFixed(2)} ${unknownCostCalls > 0 ? "known-cost headroom; unknown costs excluded" : "left"})`
-              : 'Unlimited'}
+              : null}
           </div>
           {budgetCeilingUsd != null && (
             <div
@@ -223,25 +227,27 @@ export function LLMTelemetryDashboard({
         </div>
 
         {/* Concurrency */}
-        <div
-          className="kpi-card"
-          style={{
-            padding: '0.75rem',
-            backgroundColor: 'var(--surface-subtle)',
-            border: '1px solid var(--border)',
-            borderRadius: '6px',
-          }}
-        >
-          <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--muted)' }}>
-            ACTIVE CONCURRENCY
-          </span>
-          <div style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0.25rem 0' }} data-testid="kpi-concurrency">
-            {activeConcurrency} / {globalConcurrencyLimit}
+        {showConcurrency && (
+          <div
+            className="kpi-card"
+            style={{
+              padding: '0.75rem',
+              backgroundColor: 'var(--surface-subtle)',
+              border: '1px solid var(--border)',
+              borderRadius: '6px',
+            }}
+          >
+            <span style={{ fontSize: '0.75rem', fontWeight: 600, color: 'var(--muted)' }}>
+              ACTIVE CONCURRENCY
+            </span>
+            <div style={{ fontSize: '1.25rem', fontWeight: 700, margin: '0.25rem 0' }} data-testid="kpi-concurrency">
+              {activeConcurrency} / {globalConcurrencyLimit}
+            </div>
+            <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
+              Global slot saturation: {((activeConcurrency / Math.max(1, globalConcurrencyLimit)) * 100).toFixed(0)}%
+            </span>
           </div>
-          <span style={{ fontSize: '0.75rem', color: 'var(--muted)' }}>
-            Global slot saturation: {((activeConcurrency / Math.max(1, globalConcurrencyLimit)) * 100).toFixed(0)}%
-          </span>
-        </div>
+        )}
 
         {/* Reliability */}
         <div
@@ -303,7 +309,7 @@ export function LLMTelemetryDashboard({
               <thead>
                 <tr style={{ borderBottom: '2px solid var(--surface-subtle)', textAlign: 'left' }}>
                   <th style={{ padding: '0.5rem' }}>Provider</th>
-                  <th style={{ padding: '0.5rem' }}>Active / Limit</th>
+                  {showProviderConcurrency && <th style={{ padding: '0.5rem' }}>Active / Limit</th>}
                   <th style={{ padding: '0.5rem' }}>Total Calls</th>
                   <th style={{ padding: '0.5rem' }}>Total Tokens</th>
                   <th style={{ padding: '0.5rem' }}>Total Cost</th>
@@ -313,7 +319,7 @@ export function LLMTelemetryDashboard({
               <tbody>
                 {Object.keys(byProvider).length === 0 ? (
                   <tr>
-                    <td colSpan={6} style={{ padding: '1rem', textAlign: 'center', color: 'var(--muted)' }}>
+                    <td colSpan={showProviderConcurrency ? 6 : 5} style={{ padding: '1rem', textAlign: 'center', color: 'var(--muted)' }}>
                       No provider activity recorded yet.
                     </td>
                   </tr>
@@ -321,9 +327,13 @@ export function LLMTelemetryDashboard({
                   Object.values(byProvider).map((p) => (
                     <tr key={p.provider} style={{ borderBottom: '1px solid var(--surface-subtle)' }}>
                       <td style={{ padding: '0.5rem', fontWeight: 600 }}>{p.provider}</td>
-                      <td style={{ padding: '0.5rem' }}>
-                        {p.active_concurrency} / {p.concurrency_limit}
-                      </td>
+                      {showProviderConcurrency && (
+                        <td style={{ padding: '0.5rem' }}>
+                          {typeof p.active_concurrency === 'number' && typeof p.concurrency_limit === 'number'
+                            ? `${p.active_concurrency} / ${p.concurrency_limit}`
+                            : '—'}
+                        </td>
+                      )}
                       <td style={{ padding: '0.5rem' }}>{p.total_calls}</td>
                       <td style={{ padding: '0.5rem' }}>{p.total_tokens.toLocaleString()}{p.unknown_usage_calls ? ` + ${p.unknown_usage_calls} unknown` : ""}</td>
                       <td style={{ padding: '0.5rem' }}>${p.total_cost_usd.toFixed(4)}{p.unknown_cost_calls ? ` + ${p.unknown_cost_calls} unknown` : ""}</td>
@@ -453,13 +463,9 @@ export function LLMTelemetryDashboard({
 export type TelemetrySummaryResponse = {
   status: string;
   profile_id: string;
-  enforcement_scope: string;
-  shared_admission_enabled: boolean;
   total_calls: number;
   successful_calls: number;
   failed_calls: number;
-  active_concurrency: number;
-  global_concurrency_limit: number;
   total_prompt_tokens: number;
   total_completion_tokens: number;
   total_tokens: number;
@@ -468,9 +474,6 @@ export type TelemetrySummaryResponse = {
   actual_billed_cost_provenance?: string | null;
   unknown_usage_calls: number;
   unknown_cost_calls: number;
-  budget_ceiling_usd: number | null;
-  budget_remaining_usd: number | null;
-  budget_warning_triggered: boolean;
   by_provider: Record<string, ProviderTelemetry>;
   by_task: Record<string, TaskUsage>;
   recent_attempts: AttemptRecord[];
@@ -544,20 +547,14 @@ export function ConnectedLLMTelemetryDashboard({
       totalCalls={summary.total_calls}
       successfulCalls={summary.successful_calls}
       failedCalls={summary.failed_calls}
-      activeConcurrency={summary.active_concurrency}
-      globalConcurrencyLimit={summary.global_concurrency_limit}
       totalPromptTokens={summary.total_prompt_tokens}
       totalCompletionTokens={summary.total_completion_tokens}
       totalTokens={summary.total_tokens}
       totalCostUsd={summary.total_cost_usd}
       actualBilledCostUsd={summary.actual_billed_cost_usd ?? null}
       actualBilledCostProvenance={summary.actual_billed_cost_provenance ?? null}
-      enforcementScope={summary.enforcement_scope}
       unknownUsageCalls={summary.unknown_usage_calls}
       unknownCostCalls={summary.unknown_cost_calls}
-      budgetCeilingUsd={summary.budget_ceiling_usd}
-      budgetRemainingUsd={summary.budget_remaining_usd}
-      budgetWarningTriggered={summary.budget_warning_triggered}
       byProvider={summary.by_provider}
       byTask={summary.by_task}
       recentAttempts={summary.recent_attempts}

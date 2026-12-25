@@ -104,16 +104,27 @@ class AITelemetrySummaryEndpointTests(unittest.TestCase):
         fixture = fixture_resp.json()
         self.assertEqual(fixture["status"], "AVAILABLE")
         self.assertEqual(fixture["profile_id"], "fixture")
-        self.assertEqual(fixture["enforcement_scope"], "PROCESS_LOCAL_ONLY")
-        self.assertEqual(fixture["global_concurrency_limit"], 6)
         self.assertGreaterEqual(fixture["total_calls"], 1)
-        self.assertEqual(fixture["active_concurrency"], 0)
         self.assertIn("openai-compatible", fixture["by_provider"])
         self.assertIn("job_scoring", fixture["by_task"])
         self.assertEqual(
             fixture["actual_billed_cost_provenance"],
             "PROVIDER_REPORTED_USAGE_COST",
         )
+        for forbidden_key in (
+            "global_concurrency_limit",
+            "active_concurrency",
+            "enforcement_scope",
+            "shared_admission_enabled",
+            "budget_ceiling_usd",
+            "budget_remaining_usd",
+            "budget_warning_triggered",
+            "budget_gates",
+        ):
+            self.assertNotIn(forbidden_key, fixture)
+        for rep in fixture["by_provider"].values():
+            self.assertNotIn("concurrency_limit", rep)
+            self.assertNotIn("active_concurrency", rep)
         self.assertNotIn("other-secret-provider", json.dumps(fixture))
         self.assertNotIn("other-secret-model", json.dumps(fixture))
         self.assertNotIn("cover_letters", json.dumps(fixture))
@@ -130,11 +141,13 @@ class AITelemetrySummaryEndpointTests(unittest.TestCase):
         self.assertEqual(other["by_provider"], {})
         self.assertEqual(other["by_task"], {})
         self.assertEqual(other["recent_attempts"], [])
+        self.assertNotIn("global_concurrency_limit", other)
+        self.assertNotIn("enforcement_scope", other)
         self.assertNotIn("openai-compatible", json.dumps(other))
         self.assertNotIn("other-secret-provider", json.dumps(other))
         self.assertNotIn(operation_id, json.dumps(other))
 
-    def test_invalid_env_config_degrades_summary_safely_without_leaking_value(self):
+    def test_invalid_process_wide_env_config_does_not_affect_profile_summary(self):
         with patch.dict(os.environ, {
             "MJOBS_AI_PROVIDER_CONCURRENCY_LIMITS": "secret-invalid-json-sentinel",
         }, clear=False), patch.object(ai_telemetry, "_DEFAULT_ENGINE", None):
@@ -142,12 +155,11 @@ class AITelemetrySummaryEndpointTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()
-        self.assertEqual(payload["status"], "UNAVAILABLE")
+        self.assertEqual(payload["status"], "AVAILABLE")
         self.assertEqual(payload["profile_id"], "fixture")
-        self.assertEqual(payload["enforcement_scope"], "UNAVAILABLE")
-        self.assertEqual(payload["total_calls"], 0)
-        self.assertIsNone(payload["actual_billed_cost_usd"])
-        self.assertEqual(payload["actual_billed_cost_provenance"], "UNAVAILABLE")
+        self.assertNotIn("global_concurrency_limit", payload)
+        self.assertNotIn("enforcement_scope", payload)
+        self.assertNotIn("shared_admission_enabled", payload)
         self.assertNotIn("secret-invalid-json-sentinel", json.dumps(payload))
 
 
