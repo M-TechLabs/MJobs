@@ -19,6 +19,7 @@ from services.applications.attempt_history import AttemptConflict
 from services.applications.run_requests import queue_mock_run, read_mock_run, validate_run_operation
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
@@ -326,6 +327,7 @@ class ApplicationRunRequestTests(unittest.TestCase):
                 connection.execute(update(m.routes).where(
                     m.routes.c.id == application["route_id"],
                 ).values(url=f"{origin}/ats/apply/{self.store.job(application['job_id'])['requisition']}"))
+            record_mock_slot_reviews(self.store, self.app_id, origin)
 
             app = create_app(self.store, origin, self.root, operation_mode="FIXTURE")
             endpoint = f"/profiles/fixture/applications/{self.app_id}/mock-run"

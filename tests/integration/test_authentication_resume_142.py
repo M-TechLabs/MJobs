@@ -21,6 +21,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.applications.browser_profile_metadata import read_browser_profile_metadata
 from services.applications.browser_profiles import browser_profile_path
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
@@ -61,6 +62,7 @@ class AuthenticationMidFlowResumeTests(unittest.TestCase):
             self.requisition = route["requisition"]
             connection.execute(update(m.routes).where(m.routes.c.id == route_id).values(
                 url=f"{self.origin}/ats/apply/{self.requisition}?auth_expire_at=review"))
+        record_mock_slot_reviews(self.store, self.application_id, self.origin)
 
     def tearDown(self):
         self.store.engine.dispose()

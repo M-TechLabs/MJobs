@@ -38,6 +38,10 @@ from services.applications.form_classification_receipts import (
     analyze_visible_questionnaire,
     record_form_classification_receipt,
 )
+from services.applications.answer_review_gate import (
+    active_application_answer_reviews,
+    unreviewed_answer_slots,
+)
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
     bind_mock_answer_slots,
@@ -641,6 +645,21 @@ def _preflight(store, application, route, profile, document_kinds, client,
             get_answer_confidence_policy(store, application["profile_id"]))
     except Exception:
         policy = None
+    metadata_fingerprint = None
+    if isinstance(questionnaire, dict):
+        try:
+            metadata_fingerprint = questionnaire_fingerprint(questionnaire)
+        except (TypeError, ValueError):
+            metadata_fingerprint = None
+    reviewed_answers = active_application_answer_reviews(
+        store,
+        application["profile_id"],
+        application["id"],
+        profile=profile,
+        application=application,
+        route=route,
+        form_fingerprint=metadata_fingerprint,
+    )
     if policy is None:
         result = build_preflight_result(preflight_profile, route, None, document_kinds,
                                         application_id=application["id"])
@@ -650,12 +669,11 @@ def _preflight(store, application, route, profile, document_kinds, client,
             preflight_profile, route, preflight_questionnaire, document_kinds,
             application_id=application["id"], answer_confidence_policy=policy,
             review_profile_answers=profile.get("answers", []),
+            reviewed_answers=reviewed_answers,
+            review_form_fingerprint=metadata_fingerprint,
         )
-    if isinstance(questionnaire, dict):
-        try:
-            result["metadata_fingerprint"] = questionnaire_fingerprint(questionnaire)
-        except (TypeError, ValueError):
-            pass
+    if metadata_fingerprint is not None:
+        result["metadata_fingerprint"] = metadata_fingerprint
     _include_question_shape(result, questionnaire, form_analysis)
     if result["result"] == "PASS" and (
             form_analysis["status"] != "PASS"
@@ -1299,6 +1317,12 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             )
             if policy_problem is not None:
                 _stop_for_answer_policy(store, application, preflight, policy_problem)
+                return store.application(application_id)
+            if unreviewed_answer_slots(
+                    store, application, route, profile, preflight, answer_bindings):
+                _stop_for_answer_policy(
+                    store, application, preflight, "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED",
+                )
                 return store.application(application_id)
             native_operation_id = request_id or attempt_id
             browser_profile_binding = (

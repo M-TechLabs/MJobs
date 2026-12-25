@@ -14,6 +14,7 @@ from packages.persistence.store import Store
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
@@ -43,6 +44,7 @@ class ManualAuthRouterMountTests(unittest.TestCase):
                 m.routes.c.id == route_id)).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == route_id).values(
                 url=f"{self.origin}/ats/apply/{route['requisition']}?auth_expired=true"))
+        record_mock_slot_reviews(self.store, self.application_id, self.origin)
         paused = apply_mock(self.store, self.application_id, self.origin, self.root,
                             submit=True)
         self.assertEqual(paused["state"], "AUTH_REQUIRED")

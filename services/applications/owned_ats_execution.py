@@ -32,6 +32,7 @@ from services.applications.application_adapter import (
     ApplicationContext,
     bind_application_adapter,
 )
+from services.applications.answer_review_gate import unreviewed_answer_slots
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
     bind_mock_answer_slots,
@@ -403,6 +404,9 @@ def execute_native(*, store, application, route, client, root, profile, document
     adapter = bind_application_adapter(_adapter(native), context, native["provider"])
     adapter_confidence = derive_adapter_confidence(adapter)
     reviewed_profile, reviewed_fields = _review_profile(profile, context.answer_bank)
+    if unreviewed_answer_slots(
+            store, application, route, profile, preflight, context.answer_bank):
+        raise OwnedATSFixtureError("OWNED_ATS_FIELD_REVIEW_REQUIRED")
 
     def current_check():
         check()

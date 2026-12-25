@@ -18,6 +18,8 @@ from packages.persistence.store import Store
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 
@@ -36,6 +38,7 @@ class ManualAuthSessionBrowserTests(unittest.TestCase):
             store.save_profile(dict(PROFILE))
             with fixture_server() as fixture:
                 discover(store, fixture, "fixture")
+                verify_discovered_jobs(store)
                 job = store.jobs("fixture")[0]
                 application_id = prepare(store, job["id"], "fixture", root)
                 with store.engine.begin() as connection:
@@ -45,6 +48,7 @@ class ManualAuthSessionBrowserTests(unittest.TestCase):
                     connection.execute(m.routes.update().where(
                         m.routes.c.id == route_id).values(
                             url=f"{fixture}/ats/apply/{route['requisition']}?auth_expired=true"))
+                record_mock_slot_reviews(store, application_id, fixture)
                 paused = apply_mock(store, application_id, fixture, root, submit=True)
                 self.assertEqual(paused["state"], "AUTH_REQUIRED")
 

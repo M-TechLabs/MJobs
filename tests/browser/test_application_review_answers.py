@@ -26,6 +26,8 @@ from services.applications.mock_adapter import apply_mock
 from services.applications.attempt_history import read_attempt_history
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
@@ -113,6 +115,7 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
             self.addCleanup(fixture_context.__exit__, None, None, None)
             discover(store, fixture, "fixture")
             discover(store, fixture, "other-profile")
+            verify_discovered_jobs(store)
             job = next(row for row in store.jobs("fixture") if row["requisition"] == "B")
             other_job = next(row for row in store.jobs("other-profile")
                              if row["requisition"] == "B")
@@ -170,6 +173,7 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
             # Begin from a real completed local dry run on the old pins. Keep its
             # attempt history, then restore the unresolved-answer review fixture
             # for the UX action below.
+            record_mock_slot_reviews(store, application_ids["fixture"], fixture)
             with ThreadPoolExecutor(max_workers=1) as executor:
                 old_run = executor.submit(
                     apply_mock, store, application_ids["fixture"], fixture, root,
@@ -565,6 +569,7 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     expect(resume_validation).to_contain_text("fresh ATS question preflight")
                     self.assertFalse(latest_preflight(store, application_ids["fixture"])["is_current"])
                     self.assertFalse(any(path.endswith("/answer-review-resumes") for _, path in writes))
+                    record_mock_slot_reviews(store, application_ids["fixture"], fixture)
                     with ThreadPoolExecutor(max_workers=1) as executor:
                         fresh_run = executor.submit(
                             apply_mock, store, application_ids["fixture"], fixture, root,

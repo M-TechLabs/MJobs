@@ -357,6 +357,14 @@ class AnswerConfidencePolicyInput(BaseModel):
     minimum_question_match_confidence: float = Field(ge=0.75, le=1)
 
 
+class ApplicationAnswerReviewInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    question_id: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]{1,80}$")
+    question: str = Field(min_length=1, max_length=2000)
+    answer_id: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]{1,80}$")
+    form_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
 class ProviderCredentialInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     secret: SecretStr = Field(min_length=1, max_length=16_384)
@@ -3365,6 +3373,41 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             raise NoResultFound("Application is not owned by this profile")
         # Expose only the active profile bank inside its profile-scoped route.
         return {"answers": store.profile(profile_id).get("answers", [])}
+
+    @app.post("/profiles/{profile_id}/applications/{application_id}/answers/review", status_code=201)
+    def review_application_answer(profile_id: str, application_id: str,
+                                  value: ApplicationAnswerReviewInput):
+        from services.applications.answer_review_gate import record_application_answer_review
+
+        application = store.application(application_id)
+        if application["profile_id"] != profile_id:
+            raise NoResultFound("Application is not owned by this profile")
+        try:
+            review = record_application_answer_review(
+                store,
+                profile_id,
+                application_id,
+                question_id=value.question_id,
+                question=value.question,
+                answer_id=value.answer_id,
+                form_fingerprint=value.form_fingerprint,
+            )
+        except ValueError as error:
+            raise HTTPException(422, {"code": str(error)}) from None
+        return review
+
+    @app.get("/profiles/{profile_id}/applications/{application_id}/answers/reviews")
+    def list_application_answer_reviews_api(profile_id: str, application_id: str):
+        from services.applications.answer_review_gate import list_application_answer_reviews
+
+        application = store.application(application_id)
+        if application["profile_id"] != profile_id:
+            raise NoResultFound("Application is not owned by this profile")
+        try:
+            reviews = list_application_answer_reviews(store, profile_id, application_id)
+        except ValueError as error:
+            raise HTTPException(404, {"code": str(error)}) from None
+        return {"reviews": reviews}
 
     @app.post("/profiles/{profile_id}/applications/{application_id}/sensitive-answer-suggestion")
     def sensitive_answer_suggestion(profile_id: str, application_id: str,

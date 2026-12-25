@@ -19,6 +19,8 @@ from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.applications.mock_adapter import apply_mock
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 
@@ -38,8 +40,10 @@ class ApplicationPipelineBrowserTests(unittest.TestCase):
             store.save_profile(dict(PROFILE))
             with fixture_server() as fixture:
                 discover(store, fixture, "fixture")
+                verify_discovered_jobs(store)
                 job = store.jobs("fixture")[0]
                 application_id = prepare(store, job["id"], "fixture", root)
+                record_mock_slot_reviews(store, application_id, fixture)
                 confirmed = apply_mock(store, application_id, fixture, root, submit=True)
                 self.assertEqual(confirmed["state"], "CONFIRMED")
                 confirmation = confirmed["confirmation"]

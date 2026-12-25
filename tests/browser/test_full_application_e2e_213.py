@@ -9,6 +9,7 @@ from packages.persistence.store import Store
 from services.applications.attempt_history import read_attempt_history
 from services.discovery.pipeline import discover
 from cli.ui_navigation import navigate_to_tab
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.browser.test_mock_run_controls import MockRunBrowserHarness
 from tests.integration.test_spine import PROFILE
 
@@ -176,6 +177,8 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
             "button", name="Run dry-run", exact=True)).to_be_enabled()
         expect(self.panel.get_by_role(
             "button", name="Submit to local mock", exact=True)).to_be_disabled()
+        # Every saved answer on this form is reviewed for this application first.
+        record_mock_slot_reviews(self.store, self.app_id, self.fixture)
         with self.page.expect_response(
                 lambda response: response.request.method == "POST"
                 and response.url.endswith("/mock-run")) as dry_run:

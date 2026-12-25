@@ -9,6 +9,7 @@ from packages.persistence import models as m
 from services.applications.form_classification_receipts import ACTION
 from services.applications.preflight import build_preflight_result, persist_preflight
 from services.applications.submission_admission import authorize_submission
+from tests.answer_review_fixtures import build_preflight_reviews
 from tests.integration.mock_admission_review_fixture import _QUESTIONS
 
 
@@ -119,6 +120,8 @@ class FormClassificationAdmission141Tests(unittest.TestCase):
         current_preflight = build_preflight_result(
             profile, route, questionnaire, document_kinds,
             application_id=application_id,
+            reviewed_answers=build_preflight_reviews(
+                profile, application_id, route, questionnaire),
         )
         self.assertEqual(current_preflight["result"], "PASS")
         current_preflight["document_version"] = application["document_version"]

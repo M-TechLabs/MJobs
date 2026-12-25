@@ -10,6 +10,7 @@ from sqlalchemy.orm.exc import NoResultFound
 
 from packages.persistence import models as m
 from packages.persistence.store import identity
+from services.applications.answer_review_gate import record_application_answer_review
 from services.applications.attempt_history import AttemptConflict
 from services.applications.preflight import latest_preflight
 from services.applications.run_requests import queue_mock_run, read_mock_run
@@ -131,6 +132,18 @@ def _binding(store, profile_id, application_id, value):
 
 def admit_resume(store, profile_id, application_id, value):
     binding = _binding(store, profile_id, application_id, value)
+    # Continuing with this exact answer is the user's review of it for this
+    # application, route, form and question. Record that before the run is queued.
+    try:
+        record_application_answer_review(
+            store, profile_id, application_id,
+            question_id=binding["question_id"], question=binding["question"],
+            answer_id=binding["answer_id"], form_fingerprint=binding["form_fingerprint"],
+        )
+    except ValueError:
+        # Sensitive or unverified answers cannot be reviewed for filling. The run
+        # keeps its existing admission rules and stops at the fill gate instead.
+        pass
     return queue_mock_run(
         store, profile_id, application_id, submit=False,
         request_id=value["request_id"], resume_binding=binding,
