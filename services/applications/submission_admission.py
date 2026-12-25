@@ -30,7 +30,9 @@ from services.company_discovery.public_client import _parse_url
 from services.dedupe.route_redirects import (
     ROUTE_CHECK_TIMEOUT_SECONDS, _domain, qualified_ats_tenant, resolve_aggregator_redirect,
 )
-from services.dedupe.routes import qualify_route_authority, route_underlying_key
+from services.dedupe.routes import (
+    canonical_destination_key, qualify_route_authority, route_underlying_key,
+)
 from services.tracking.applications import has_applied_tracking_evidence
 
 
@@ -646,8 +648,9 @@ def _duplicate_submission_exists(connection, application: dict, job: dict) -> bo
     )).mappings().one_or_none()
     if current is None:
         return False
+    current_row = dict(current)
     try:
-        current_key = route_underlying_key(dict(current))
+        current_key = route_underlying_key(current_row)
     except (TypeError, ValueError):
         return False
     rows = connection.execute(select(
@@ -655,9 +658,9 @@ def _duplicate_submission_exists(connection, application: dict, job: dict) -> bo
         m.applications.c.state.label("application_state"),
         m.applications.c.target.label("application_target"),
         m.applications.c.submitted_at.label("application_submitted_at"),
-        m.routes.c.id.label("route_id"), m.routes.c.company_id,
-        m.routes.c.provider, m.routes.c.tenant, m.routes.c.requisition,
-        m.routes.c.url,
+        m.routes.c.id.label("route_id"), m.routes.c.job_id,
+        m.routes.c.company_id, m.routes.c.provider, m.routes.c.tenant,
+        m.routes.c.requisition, m.routes.c.url,
     ).select_from(m.applications.join(
         m.routes, m.applications.c.route_id == m.routes.c.id,
     )).where(
@@ -665,14 +668,27 @@ def _duplicate_submission_exists(connection, application: dict, job: dict) -> bo
     ).order_by(m.routes.c.id).limit(_ROUTE_LIMIT_HISTORY_BOUND + 1)).mappings().all()
     if len(rows) > _ROUTE_LIMIT_HISTORY_BOUND:
         return True
-    for row in rows:
-        route = {
-            "id": row["route_id"], "company_id": row["company_id"],
-            "provider": row["provider"], "tenant": row["tenant"],
-            "requisition": row["requisition"], "url": row["url"],
+    candidate_routes = [
+        {
+            "id": row["route_id"], "job_id": row["job_id"],
+            "company_id": row["company_id"], "provider": row["provider"],
+            "tenant": row["tenant"], "requisition": row["requisition"],
+            "url": row["url"],
         }
+        for row in rows
+    ]
+    qualified_routes = qualify_route_authority(connection, [current_row, *candidate_routes])
+    qualified_current = qualified_routes[0]
+    qualified_candidates = qualified_routes[1:]
+    try:
+        current_canonical = canonical_destination_key(qualified_current)
+    except (TypeError, ValueError):
+        current_canonical = None
+    for row, route, qualified_route in zip(rows, candidate_routes, qualified_candidates):
         try:
             matches_route = route_underlying_key(route) == current_key
+            if not matches_route and current_canonical is not None:
+                matches_route = canonical_destination_key(qualified_route) == current_canonical
         except (TypeError, ValueError):
             return True
         if not matches_route:
