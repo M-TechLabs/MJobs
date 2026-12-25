@@ -828,14 +828,28 @@ def test_synthetic_validation_stage_proves_contract_for_implemented_adapters(pro
             }, (provider, validity_entries)
 
         # Malformed per-control validity entries fail closed as REVIEW_REQUIRED.
-        malformed = _SyntheticFormPage(
-            _contact_controls(), [None],
-            url=f"http://127.0.0.1:8090/ats/native/{provider}/A",
+        bad_entries = (
+            (
+                None,
+                {"valid": True},
+                {"validates": "yes", "valid": True},
+                {"validates": True},
+                {"validates": False, "valid": "yes"},
+                {"validates": 1, "valid": 1},
+                {"validates": True, "valid": True, "extra": True},
+            )
+            if provider in {"workable", "breezy", "smartrecruiters"}
+            else (None,)
         )
-        malformed_analysis = adapter.analyze_page(malformed)
-        assert adapter.validate_page(malformed, malformed_analysis) == {
-            "status": "REVIEW_REQUIRED", "reason": "FORM_FIELDS_INVALID",
-        }, provider
+        for bad_entry in bad_entries:
+            malformed = _SyntheticFormPage(
+                _contact_controls(), [bad_entry],
+                url=f"http://127.0.0.1:8090/ats/native/{provider}/A",
+            )
+            malformed_analysis = adapter.analyze_page(malformed)
+            assert adapter.validate_page(malformed, malformed_analysis) == {
+                "status": "REVIEW_REQUIRED", "reason": "FORM_FIELDS_INVALID",
+            }, (provider, bad_entry)
 
         # Unknown custom questions and file controls retain each provider's
         # established review policy; Greenhouse's metadata-only acceptance is
