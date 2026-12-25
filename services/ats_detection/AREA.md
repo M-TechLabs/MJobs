@@ -21,9 +21,11 @@ provider adapters; no external search service is configured in this slice.
 MJ-REQ-064 adds structural HTML signature tokens for every declared provider
 family and an advisory endpoint projection from already-captured page markup:
 resource hints and embedded frames only. No endpoint is fetched and no
-arbitrary observation input is accepted. True network-observed public
-endpoints have no trusted already-captured producer or same-company consented
-scope yet, so that literal dimension remains held and issue #65 stays open.
+arbitrary observation input is accepted. Network-visible public endpoint
+evidence is produced only as a minimal typed advisory from completed
+authorized same-origin public feed responses in Verify, ordinary refresh and
+flywheel discovery; markup-only custom-domain detections and unobserved
+endpoints remain held, so issue #65 stays open.
 
 Results separate advisory evidence from authoritative enrollment. `tenant` is
 populated only when captured markup proves exactly one native board tenant, and
@@ -32,3 +34,17 @@ endpoint/signature evidence stays advisory and cannot authorize enrollment.
 Evidence keeps deterministic precedence, vendor-host scope binding, explicit
 ambiguity/refusal, and detection-only `support_status="UNSUPPORTED"`; it never
 enables application support or bypasses exact tenant/consent gates.
+
+## Endpoint observation tamper model
+Dynamic endpoint observation readback (MJ-REQ-064) is an application-level
+consistency check for accidental corruption or for edits made without direct
+database write access. It recomputes the canonical SHA-256 receipt digest and
+requires the operation-owned append-only `COMPANY_SOURCE_ENDPOINT_BOUND` audit
+link with exact operation, source, company and profile bindings.
+
+An attacker with direct database write access who can forge or delete the
+receipt, the binding audit row and other operation/source rows is explicitly
+out of scope by the accepted project threat model. The deterministic digest is
+an integrity/consistency binding, not a secret-key MAC; no secret key is used,
+and no cryptographic non-repudiation or database-write tamper resistance is
+claimed.

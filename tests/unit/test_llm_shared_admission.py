@@ -147,12 +147,19 @@ class _MultiprocessFakeLease:
                     self.active.pop(key, None)
 
 
+# Spawned children must import the application stack before the holder can acquire
+# its slot. These are failure bounds for process startup and IPC on loaded runners,
+# not assertions about scheduling latency.
+_PROCESS_STARTUP_TIMEOUT_SECONDS = 30.0
+_PROCESS_CLEANUP_TIMEOUT_SECONDS = 10.0
+
+
 def _hold_shared_slot(authority, entered, release, results):
     engine = LLMTelemetryEngine(shared_admission=authority, budget_ceiling_usd=None)
     try:
         with engine.acquire_slot("openai-compatible", timeout_seconds=3):
             entered.set()
-            if not release.wait(3):
+            if not release.wait(_PROCESS_STARTUP_TIMEOUT_SECONDS):
                 results.put("holder-timeout")
     except Exception as error:
         results.put(type(error).__name__)
@@ -160,7 +167,7 @@ def _hold_shared_slot(authority, entered, release, results):
 
 def _contend_shared_slot(authority, entered, results):
     engine = LLMTelemetryEngine(shared_admission=authority, budget_ceiling_usd=None)
-    if not entered.wait(3):
+    if not entered.wait(_PROCESS_STARTUP_TIMEOUT_SECONDS):
         results.put("holder-not-entered")
         return
     try:
@@ -356,19 +363,21 @@ class SharedAdmissionTests(unittest.TestCase):
             holder.start()
             contender.start()
             try:
-                self.assertTrue(entered.wait(3), "first process did not acquire the shared slot")
-                contender.join(4)
+                self.assertTrue(entered.wait(_PROCESS_STARTUP_TIMEOUT_SECONDS),
+                                "first process did not acquire the shared slot")
+                contender.join(_PROCESS_STARTUP_TIMEOUT_SECONDS)
                 self.assertFalse(contender.is_alive(), "contending process did not finish")
-                self.assertEqual(results.get(timeout=1), "shared-limit-enforced")
+                self.assertEqual(results.get(timeout=_PROCESS_CLEANUP_TIMEOUT_SECONDS),
+                                 "shared-limit-enforced")
             finally:
                 release.set()
-                holder.join(4)
+                holder.join(_PROCESS_CLEANUP_TIMEOUT_SECONDS)
                 if holder.is_alive():
                     holder.terminate()
-                    holder.join(2)
+                    holder.join(_PROCESS_CLEANUP_TIMEOUT_SECONDS)
                 if contender.is_alive():
                     contender.terminate()
-                    contender.join(2)
+                    contender.join(_PROCESS_CLEANUP_TIMEOUT_SECONDS)
             self.assertEqual(holder.exitcode, 0)
             self.assertEqual(contender.exitcode, 0)
 

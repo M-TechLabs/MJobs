@@ -1,0 +1,55 @@
+{
+  "schema_version": 1,
+  "requirement": "MJ-REQ-056",
+  "issue": 57,
+  "title": "Company Discovery Triggers — trigger matrix and collector-less queue semantics",
+  "recorded_at": "2026-12-24T11:53:45Z",
+  "status": "PARTIAL",
+  "base_revision": "b6aea8efde52a54f34f82a5ba0fea311b33bf5b1",
+  "merge_revision": "992591a5d5735f98ac25e3b8115932f5e0ef4e34",
+  "migration_reparent_revision": "0a26cf6faf4395ea66a89d42224ea29a920572e1",
+  "tested_revision": "51f3db9febaa303e797b46be42fec35f4c3f74f8",
+  "previous_pr_head": "507c716662240acde70ef759106590c0336cfdcb",
+  "branch": "MulattoTech/finish-57-triggers-remaining",
+  "pull_request": "https://github.com/M-TechLabs/MJobs/pull/1913",
+  "evidence_snapshot_note": "Source/test commit 51f3db9fe was tested on the merged tree; this evidence file is a docs-only delta on top of it. The PR remains draft and issue 57 remains OPEN/PARTIAL.",
+  "changes": {
+    "merge_main": "Merged origin/main b6aea8efde52a54f34f82a5ba0fea311b33bf5b1 into the PR head. Resolved collect.py by keeping both main's DiscoveryPaused handling and the branch's SourceBrokenAuthorizationError handling; regenerated docs/OWNERSHIP_INDEX.json against the merged AREA contracts.",
+    "migration_single_head": "Main's 20261222au01 and the branch's 20261222sf01 both revised 20261221cp01. Reparented 20261222sf01 to revise 20261222au01; alembic script heads now returns only ['20261222sf01'].",
+    "trigger_matrix": "tests/integration/test_company_discovery_trigger_matrix_054.py no longer classifies NEW_ATS_TENANT as owned by an unpushed candidate without exercise. NEW_ATS_TENANT is in WIRED_REASONS, AUTOMATIC_PRODUCER_REASONS includes it, and a focused test asserts its verified-route-intents automatic producer, the PROVIDER_UNSUPPORTED refusal code, and the five collector-less providers.",
+    "collectorless_queue_semantics": "tests/integration/test_route_save_discovery_providers_57.py explicitly asserts that for Ashby, Workable, SmartRecruiters, Jobvite and Workday a verified route-save NEW_ATS_TENANT intent remains NEEDS_ORIGIN_REVIEW with can_approve false, operation_id null, outcome null, approval refused with VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED, and no operation, company source or job source created. A companion test asserts Greenhouse approval queues exactly one NEW_ATS_TENANT operation with the intent link and queued outcome. services/company_discovery/AREA.md records the decision and the remaining partial gap."
+  },
+  "issue_text_decision": {
+    "question": "Do collector-less ATS tenants count as queued for the NEW_ATS_TENANT trigger?",
+    "chosen_reading": "No. The issue text says to queue company discovery when an application redirect exposes a new ATS tenant without qualifying provider support, so a durable NEEDS_ORIGIN_REVIEW intent with no operation and refused approval is not a queue. Collector-less tenants therefore do not meet the acceptance text, and issue 57 remains PARTIAL/OPEN.",
+    "consequence": "Ashby, Workable, SmartRecruiters, Jobvite and Workday still need bounded collectors/enrollment before NEW_ATS_TENANT approval and queueing can be delivered. No collector was added or resumed in this change."
+  },
+  "executed_validation": [
+    {
+      "command": "python -m pytest -q tests/integration/test_company_discovery_trigger_matrix_054.py tests/integration/test_route_save_discovery_providers_57.py tests/integration/test_company_redirect_discovery_57.py tests/integration/test_reviewed_employer_route_save.py tests/integration/test_migration_graph.py tests/integration/test_first_party_source_failure_57.py tests/integration/test_repeated_aggregator_trigger_57.py tests/integration/test_preferred_company_discovery.py",
+      "result": "138 passed, 1 skipped (PostgreSQL-only), 95 subtests passed in 72.35s",
+      "tested_revision": "51f3db9febaa303e797b46be42fec35f4c3f74f8"
+    },
+    {
+      "command": "python tools/ownership_index.py --check; python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; git diff --check",
+      "result": "ownership index current; catalogue PASS; progress journal PASS; progress dashboard CURRENT; public repository policy PASS (0 errors); diff-check clean"
+    },
+    {
+      "command": "python -c \"from alembic.config import Config; from alembic.script import ScriptDirectory; print(ScriptDirectory.from_config(Config('alembic.ini')).get_heads())\"",
+      "result": "['20261222sf01'] (single Alembic head)"
+    }
+  ],
+  "not_run": [
+    "Full tests/unit, web tests/build, browser suites",
+    "PostgreSQL and Redis integration, including execution of migration 20261222sf01 upgrade/downgrade on PostgreSQL",
+    "Gitleaks local scan (only Docker on a fresh temporary clone or CI is allowed; not run locally)",
+    "Hosted checks on the new head and fresh independent exact-head audit"
+  ],
+  "remaining_criteria_and_blockers": [
+    "NEW_ATS_TENANT approval/collection/queueing for collector-less tenants (Ashby, Workable, SmartRecruiters, Jobvite, Workday) requires bounded collectors/enrollment and remains refused with VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED; the issue text cannot be met for those tenants without a collector.",
+    "Legacy or unbound configured first-party collectors without exactly one enabled, automatically discovered, verified bound company source still only update health/backoff.",
+    "Unverified name-only cross-aggregator identity remains intentionally excluded under the identity contract.",
+    "Manual/source-less job capture retains the explicit nonqueued outcome.",
+    "Process gates: push, hosted CI / required, PostgreSQL/Redis integration, fresh independent non-author exact-head GO, and coordinator integration/issue closure."
+  ]
+}

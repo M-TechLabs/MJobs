@@ -1,0 +1,70 @@
+{
+  "schema_version": 1,
+  "requirement": "MJ-REQ-056",
+  "issue": 57,
+  "title": "Company Discovery Triggers — merge origin/main and reparent migration onto kit manifest head",
+  "recorded_at": "2026-12-24T20:53:25Z",
+  "status": "PARTIAL",
+  "branch": "MulattoTech/finish-57-triggers-remaining",
+  "pull_request": "https://github.com/M-TechLabs/MJobs/pull/1913",
+  "merged_base_revision": "1115d2d649c93a83d74003087395b7cb8b2f5d2d",
+  "previous_pr_head": "91b1ce093fd30cf9d21be57bb521fe0cfcc10f73",
+  "merge_revision": "4b11a9392b2438844e5fd2819891f26a0b41842f",
+  "tested_revision": "ac5c9810f4807209ae6054237c902e2ee8cf9016",
+  "evidence_snapshot_note": "Source/test commit ac5c9810f was tested on the merged tree; this evidence file is a docs-only delta on top. The PR remains draft and issue 57 remains OPEN/PARTIAL.",
+  "changes": {
+    "merge_main": "Merged origin/main 1115d2d64 into PR head 91b1ce093. Resolved docs/OWNERSHIP_INDEX.json by regenerating the ownership index and services/discovery/sources/AREA.md by keeping both the branch's first-party broken-source trigger contract and main's blocked-provider evaluations. Auto-merged discovery/sources/collect.py and workers/tasks.py preserved main's DiscoveryPaused handling plus the branch's SourceBrokenAuthorizationError and rediscovery authority.",
+    "migration_reparent": "Main's single head advanced to 20261223ak01 (application kit manifests). Reparented 20261222sf01 to revise 20261223ak01; alembic script heads returns only ['20261222sf01'].",
+    "merged_test_compatibility": "tests/integration/test_application_kit_manifest_migration_465.py assumed 20261223ak01 was the only head. Updated it to assert a single head whose ancestry contains 20261223ak01, and to compare the preserved alembic_version after a refused populated downgrade against the current head instead of the 20261223ak01 constant."
+  },
+  "review_findings_status": {
+    "closes_keyword_in_pr_body": "PR body uses Refs #57 only; GraphQL closingIssuesReferences totalCount is 0.",
+    "marker_stripping_authorization_bypass": "Fixed on branch; regression coverage in tests/integration/test_first_party_source_failure_57.py::test_stripped_or_partial_markers_are_refused_before_client_creation; validate_source_broken_dispatch derives authority from durable audit/operation identity and trigger reason.",
+    "overbroad_public_fetch_classification": "Fixed on branch; collect.py classifies only SourceBrokenAuthorizationError as a local authorization failure while other public-fetch failures keep the provider-failure path; covered by test_only_local_authorization_failure_preserves_health_during_rediscovery.",
+    "cluster_query_materialization_bound": "services/company_discovery/repeated_aggregator.py employer_cluster orders and limits alias/domain neighbor queries with a deterministic capped parent-union frontier; covered by test_verified_cluster_expansion_is_bounded_by_hops_and_company_cap.",
+    "backoff_bypass_source_binding": "services/discovery/sources/collect.py bypasses backoff/cooldown only when source_broken_collector_id equals the collected source_id; covered by test_backoff_bypass_applies_only_to_the_named_collector."
+  },
+  "executed_validation": [
+    {
+      "command": "python -m pytest -q tests/integration/test_first_party_source_failure_57.py tests/integration/test_company_discovery_trigger_matrix_054.py tests/integration/test_preferred_company_discovery.py tests/integration/test_repeated_aggregator_trigger_57.py tests/integration/test_route_save_discovery_providers_57.py",
+      "result": "80 passed, 60 subtests passed in 41.18s",
+      "tested_revision": "ac5c9810f4807209ae6054237c902e2ee8cf9016"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_source_collection_error_categories.py tests/integration/test_company_redirect_discovery_57.py tests/integration/test_reviewed_employer_route_save.py",
+      "result": "64 passed, 1 skipped, 46 subtests passed in 52.01s",
+      "tested_revision": "ac5c9810f4807209ae6054237c902e2ee8cf9016"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_migration_graph.py tests/integration/test_audit_events_scan_index_migration.py tests/integration/test_application_kit_manifest_migration_465.py",
+      "result": "6 passed in 6.75s",
+      "tested_revision": "ac5c9810f4807209ae6054237c902e2ee8cf9016"
+    },
+    {
+      "command": "python -m alembic heads; python -m alembic history -r 20261222au01:",
+      "result": "20261222sf01 (head); 20261223ak01 -> 20261222sf01; 20261222au01 -> 20261223ak01",
+      "tested_revision": "ac5c9810f4807209ae6054237c902e2ee8cf9016"
+    },
+    {
+      "command": "python -m tools.ownership_index --check; python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; git diff --check",
+      "result": "ownership index current; catalogue PASS; progress journal PASS; progress dashboard CURRENT; public repository policy PASS (0 errors); diff-check clean",
+      "tested_revision": "ac5c9810f4807209ae6054237c902e2ee8cf9016"
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit 4b11a9392; python -m tools.verification.commit_provenance --commit ac5c9810f",
+      "result": "provenance PASS for both commits",
+      "tested_revision": "ac5c9810f4807209ae6054237c902e2ee8cf9016"
+    }
+  ],
+  "not_run": [
+    "Full tests/unit, web tests/build and browser suites",
+    "PostgreSQL and Redis integration, including PostgreSQL upgrade/downgrade of 20261222sf01",
+    "Gitleaks local scan (pinned Docker image on a fresh temporary clone or CI only; not run locally)",
+    "Hosted checks on the new head and a fresh independent non-author exact-head audit"
+  ],
+  "remaining_criteria_and_blockers": [
+    "NEW_ATS_TENANT approval/queueing/collection for collector-less tenants (Ashby, Workable, SmartRecruiters, Jobvite, Workday) still needs bounded collectors/enrollment and remains refused with VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED; issue 57 stays OPEN/PARTIAL.",
+    "Legacy or unbound configured first-party collectors without exactly one enabled, automatically discovered, verified bound company source remain health/backoff-only; unverified name-only cross-aggregator identity remains excluded; manual/source-less jobs remain explicitly nonqueued.",
+    "Process gates: push, hosted CI / required on the new head, PostgreSQL/Redis integration, fresh independent non-author exact-head review GO, and coordinator integration/issue closure."
+  ]
+}

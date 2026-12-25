@@ -415,7 +415,7 @@
       "priority": "P4",
       "area": "web_api_analytics",
       "category": "subfeature",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REF-048",
@@ -2015,7 +2015,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature",
-      "status": "NOT_RUN"
+      "status": "PARTIAL"
     },
     {
       "id": "MJ-REQ-128",
@@ -3444,8 +3444,8 @@
   ],
   "summary": {
     "PASS": 323,
-    "NOT_RUN": 42,
-    "PARTIAL": 60
+    "NOT_RUN": 40,
+    "PARTIAL": 62
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }
