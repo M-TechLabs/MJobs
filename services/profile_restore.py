@@ -190,6 +190,19 @@ def _utc_timestamp(value):
     return parsed.isoformat(timespec="microseconds")
 
 
+def _applied_on_day(value):
+    value = _string(value, max_length=10)
+    if not re.fullmatch(r"\d{4}-\d{2}-\d{2}", value):
+        _fail("RESTORE_LINKAGE_INVALID")
+    try:
+        parsed = datetime.strptime(value, "%Y-%m-%d").date()
+    except ValueError:
+        _fail("RESTORE_LINKAGE_INVALID")
+    if parsed > (datetime.now(timezone.utc) + timedelta(days=1)).date():
+        _fail("RESTORE_LINKAGE_INVALID")
+    return parsed.isoformat()
+
+
 def _list(value, *, name):
     if not isinstance(value, list) or len(value) > MAX_IMPORT_ROWS:
         _fail("RESTORE_LIMIT_EXCEEDED")
@@ -614,7 +627,8 @@ _HISTORY_FIELDS = {
                                    "template_id", "sections", "preview_fingerprint", "rendered_text",
                                    "source_refs", "created_at"},
     "resume_outcome_bindings": {"id", "application_id", "document_id", "document_version",
-                                "document_sha256", "variant_id", "reported_at", "created_at"},
+                                "document_sha256", "variant_id", "reported_at", "applied_on",
+                                "created_at"},
     "resume_outcome_events": {"id", "binding_id", "kind", "observed_at", "created_at"},
     "interview_prep_packs": {"id", "job_id", "pack_version", "profile_version", "job_fingerprint",
                              "selected_story_revision_ids", "questions", "talking_points", "star_prompts",
@@ -942,9 +956,20 @@ def _restore_history(payload, source_id, versions, generated_documents):
         if source_document is None or document_sha256 != source_document.get("sha256"):
             _fail("RESTORE_LINKAGE_INVALID")
         _string(row.get("variant_id"), max_length=128)
+        reported_at = _utc_timestamp(row.get("reported_at"))
+        if "applied_on" in row:
+            applied_on = _applied_on_day(row.get("applied_on"))
+        elif payload.get("schema_version") == SUPPORTED_BACKUP_SCHEMA_VERSION:
+            # Schema-2 backups exported before applied_on existed stay
+            # restorable; derive the applied day the same way the migration
+            # backfills existing rows from the UTC reported timestamp.
+            applied_on = _applied_on_day(reported_at[:10])
+        else:
+            _fail("RESTORE_LINKAGE_INVALID")
         outcome_bindings.append({
             **row,
-            "reported_at": _utc_timestamp(row.get("reported_at")),
+            "reported_at": reported_at,
+            "applied_on": applied_on,
             "created_at": _string(row.get("created_at"), max_length=64),
         })
     outcome_binding_ids = {row["id"] for row in outcome_bindings}
