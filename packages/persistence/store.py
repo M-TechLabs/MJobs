@@ -111,7 +111,8 @@ class Store:
             raise ValueError("Use alembic upgrade head for PostgreSQL")
         # Register tables declared outside models.py before creating the shared metadata.
         from packages.persistence import (ats_compatibility, profile_section_recommendations,
-                                         resume_impact, resume_outcomes, resume_workspace)  # noqa: F401
+                                         resume_impact, resume_outcomes, resume_workspace,
+                                         job_decision_briefs)  # noqa: F401
 
         # Python's legacy SQLite transaction control does not implicitly begin
         # a transaction for DDL. Explicitly batch the fixture schema so each
