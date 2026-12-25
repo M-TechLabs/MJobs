@@ -29,6 +29,11 @@ from services.discovery.sources.collect import collect_source, configure_source
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.greenhouse import Greenhouse
 from services.discovery.sources.lever import Lever, endpoint as lever_endpoint
+from services.discovery.sources.recruitee import Recruitee, endpoint as recruitee_endpoint
+from services.discovery.sources.smartrecruiters import (
+    SmartRecruiters,
+    endpoint as smartrecruiters_endpoint,
+)
 from services.discovery.sources.workable import Workable, endpoint as workable_endpoint
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
@@ -372,6 +377,88 @@ class FirstPartySourceFailure57Tests(unittest.TestCase):
         authorize_source_broken_rediscovery(self.store, structural[0])
         with self.store.engine.connect() as connection:
             validate_source_broken_dispatch(connection, self.store, structural[0])
+
+    def test_recruitee_and_smartrecruiters_failures_queue_rediscovery(self):
+        cases = (
+            ("recruitee", Recruitee, recruitee_endpoint("example")),
+            ("smartrecruiters", SmartRecruiters, smartrecruiters_endpoint("example")),
+        )
+        career_url = "https://employer.example/careers"
+        seen_op_ids = set()
+        for provider, adapter, endpoint in cases:
+            with self.subTest(provider=provider):
+                collector_id = configure_source(
+                    self.store, "example", provider=provider)
+                company_source_id = f"canonical-employer-{provider}-example"
+                with self.store.engine.begin() as connection:
+                    upsert(connection, m.company_sources, {
+                        "id": company_source_id,
+                        "company_id": "canonical-employer",
+                        "provider": provider,
+                        "tenant": "example",
+                        "endpoint": endpoint,
+                        "public_api_url": endpoint,
+                        "career_url": career_url,
+                        "collection_strategy": "API",
+                        "confidence": 0.99,
+                        "enabled": True,
+                        "discovered_automatically": True,
+                        "collector_source_id": collector_id,
+                    })
+                self._fail_httpx(collector_id=collector_id, adapter=adapter, times=2)
+                self.assertEqual(
+                    [op for op in self._operations() if op["id"] not in seen_op_ids],
+                    [],
+                )
+                self._fail_httpx(collector_id=collector_id, adapter=adapter)
+                created = [op for op in self._operations() if op["id"] not in seen_op_ids]
+                self.assertEqual(len(created), 1)
+                operation = created[0]
+                seen_op_ids.add(operation["id"])
+                self.assertEqual(operation["params"]["source_broken_collector_id"], collector_id)
+                self.assertEqual(
+                    operation["params"]["source_broken_failure_kind"], "RETRYABLE")
+                self.assertEqual(operation["params"]["candidate"]["ats_provider"], provider)
+                self.assertEqual(operation["params"]["candidate"]["ats_tenant"], "example")
+                with self.store.engine.connect() as connection:
+                    collector = dict(connection.execute(select(m.job_sources).where(
+                        m.job_sources.c.id == collector_id)).mappings().one())
+                self.assertEqual(collector["consecutive_failures"], 3)
+                self.assertEqual(collector["health_status"], "FAILED")
+                self.assertEqual(collector["last_error"], "NETWORK_ERROR")
+                self.assertEqual(collector["last_failure_kind"], "RETRYABLE")
+                authorize_source_broken_rediscovery(self.store, operation)
+                with self.store.engine.connect() as connection:
+                    validate_source_broken_dispatch(connection, self.store, operation)
+
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.operations).where(
+                        m.operations.c.id == operation["id"],
+                    ).values(state="CANCELLED", cancel_requested=True))
+                    connection.execute(update(m.company_sources).where(
+                        m.company_sources.c.id == company_source_id,
+                    ).values(last_success="2026-12-20T00:00:00+00:00"))
+                    connection.execute(update(m.job_sources).where(
+                        m.job_sources.c.id == collector_id,
+                    ).values(last_attempt="2000-01-01T00:00:00+00:00", backoff_until=None))
+                with patch.object(adapter, "_get", side_effect=SourceError("SOURCE_HTTP_404")):
+                    with self.assertRaises(Exception):
+                        collect_source(self.store, collector_id, "fixture")
+                structural = [op for op in self._operations() if op["id"] not in seen_op_ids]
+                self.assertEqual(len(structural), 1)
+                seen_op_ids.add(structural[0]["id"])
+                self.assertEqual(
+                    structural[0]["params"]["source_broken_failure_kind"], "STRUCTURAL")
+                self.assertEqual(structural[0]["params"]["candidate"]["ats_provider"], provider)
+                authorize_source_broken_rediscovery(self.store, structural[0])
+                with self.store.engine.connect() as connection:
+                    validate_source_broken_dispatch(connection, self.store, structural[0])
+                # Cancel before next subtest so the shared canonical employer has
+                # no active operation blocking the second provider's trigger.
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.operations).where(
+                        m.operations.c.id == structural[0]["id"],
+                    ).values(state="CANCELLED", cancel_requested=True))
 
     def test_unbound_aggregator_and_profileless_failures_do_not_queue(self):
         self._fail("SOURCE_HTTP_404", profile_id=None)
