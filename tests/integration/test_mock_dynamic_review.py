@@ -16,11 +16,13 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import mock_adapter, mock_dynamic_review
+from services.applications.answer_review_gate import record_application_answer_review
 from services.applications.form_analysis import analyze_questionnaire
 from services.applications.mock_adapter import apply_mock
 from services.applications.preflight import build_preflight_result, persist_preflight, questionnaire_fingerprint
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 
@@ -59,6 +61,23 @@ class MockDynamicReviewTests(unittest.TestCase):
         return apply_mock(self.store, self.application_id, self.origin, self.root, submit=submit)
 
     def observe(self):
+        application = self.store.application(self.application_id)
+        with self.store.engine.connect() as connection:
+            route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == application["route_id"])).mappings().one())
+        questionnaire = httpx.get(
+            f"{self.origin}/ats/questions/{route['requisition']}?dynamic=known",
+            trust_env=False).json()
+        form_fp = questionnaire_fingerprint(questionnaire)
+        record_mock_slot_reviews(
+            self.store, self.application_id, self.origin,
+            route=route, form_fingerprint=form_fp,
+        )
+        record_application_answer_review(
+            self.store, "fixture", self.application_id,
+            question_id="region", question="State or province",
+            answer_id="state", form_fingerprint=form_fp, route=route,
+        )
         self.assertEqual(self.run_application()["state"], "REVIEW_REQUIRED")
         response = self.client.get(self.path)
         self.assertEqual(response.status_code, 200, response.text)
