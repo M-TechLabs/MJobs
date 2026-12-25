@@ -42,7 +42,6 @@ def verify_job_company(store, job, *, tenant="verified-letter-fixture", domain=S
     record_company_domain(
         store, job["company_id"], domain,
         "VERIFIED_EXISTING_DOMAIN", ["synthetic local letter fixture"],
-        confirmed_company_name=job["company"],
     )
     with store.engine.connect() as connection:
         profile_ids = set(connection.execute(select(m.matches.c.profile_id).where(

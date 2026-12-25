@@ -18,6 +18,7 @@ from services.company_discovery.company_context_refresh import (
     refresh_company_context,
     review_generated_company_context,
 )
+from services.company_discovery.company_context import company_identity_verified
 from services.company_discovery.domains import confirm_company_name, record_company_domain
 from services.company_discovery.aliases import record_company_alias
 from services.company_discovery.sources import upsert_company_job_source
@@ -94,6 +95,11 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         self.job = next(row for row in self.store.jobs("fixture")
                         if row["id"] == self.job["id"])
 
+    def _identity_verified(self, company_id):
+        with self.store.engine.connect() as connection:
+            return company_identity_verified(
+                connection, self.job["id"], company_id, "fixture")
+
     def _confirm_profile_name(self, company_name):
         return confirm_company_name(
             self.store, self.job["company_id"], company_name,
@@ -112,7 +118,6 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         record_company_domain(
             self.store, self.job["company_id"], domain,
             "VERIFIED_EXISTING_DOMAIN", ["synthetic local preview fixture"],
-            confirmed_company_name=self.job["company"],
         )
         with self.store.engine.begin() as connection:
             posting = connection.execute(select(m.postings).where(
@@ -149,7 +154,6 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         record_company_domain(
             self.store, self.job["company_id"], domain,
             "VERIFIED_EXISTING_DOMAIN", ["synthetic local generated preview fixture"],
-            confirmed_company_name=self.job["company"],
         )
         with self.store.engine.begin() as connection:
             posting = connection.execute(select(m.postings).where(
@@ -300,9 +304,7 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
                                .values(name="Example Systems LLC"))
         self.job = next(row for row in self.store.jobs("fixture")
                         if row["id"] == self.job["id"])
-        from services.company_discovery.company_context import company_name_verified
-        with self.store.engine.connect() as connection:
-            self.assertFalse(company_name_verified(connection, company_id))
+        self.assertFalse(self._identity_verified(company_id))
         preview = self._request()
         self.assertEqual(preview.status_code, 422, preview.text)
         self.assertEqual(preview.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
@@ -320,9 +322,7 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
                                .values(name=renamed))
         self.job = next(row for row in self.store.jobs("fixture")
                         if row["id"] == self.job["id"])
-        from services.company_discovery.company_context import company_name_verified
-        with self.store.engine.connect() as connection:
-            self.assertFalse(company_name_verified(connection, company_id))
+        self.assertFalse(self._identity_verified(company_id))
         preview = self._request()
         self.assertEqual(preview.status_code, 422, preview.text)
         self.assertEqual(preview.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
@@ -338,107 +338,64 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         with self.store.engine.begin() as connection:
             connection.execute(update(m.companies).where(m.companies.c.id == company_id)
                                .values(name=company_name))
-        record_company_domain(
-            self.store, company_id, "fixture-company.example",
-            "VERIFIED_EXISTING_DOMAIN", ["synthetic unicode identity confirmation"],
-            confirmed_company_name=company_name,
-        )
         self._confirm_profile_name(company_name)
         self.job = next(row for row in self.store.jobs("fixture")
                         if row["id"] == self.job["id"])
-        from services.company_discovery.company_context import company_name_verified
-        with self.store.engine.connect() as connection:
-            self.assertTrue(company_name_verified(connection, company_id))
-            normalized_alias = connection.execute(select(m.company_aliases.c.normalized_alias).where(
-                m.company_aliases.c.company_id == company_id,
-                m.company_aliases.c.alias_type == "VERIFIED_NAME",
-                m.company_aliases.c.alias == company_name,
-            )).scalar_one()
-        self.assertTrue(normalized_alias)
+        self.assertTrue(self._identity_verified(company_id))
         preview = self._request()
         self.assertEqual(preview.status_code, 200, preview.text)
         self.assertIn(company_name, preview.json()["preview_text"])
 
     def test_wholly_non_latin_old_confirmation_is_not_reused_for_a_renamed_variant(self):
-        from services.company_discovery.company_context import company_name_verified
         company_id = self.job["company_id"]
         confirmed_name = "株式会社テスト"
         self._rename_company(confirmed_name)
-        record_company_domain(
-            self.store, company_id, "fixture-company.example",
-            "VERIFIED_EXISTING_DOMAIN", ["synthetic unicode identity confirmation"],
-            confirmed_company_name=confirmed_name,
-        )
         self._confirm_profile_name(confirmed_name)
-        with self.store.engine.connect() as connection:
-            self.assertTrue(company_name_verified(connection, company_id))
+        self.assertTrue(self._identity_verified(company_id))
 
         # Half-width katakana is NFKC-equivalent to the old confirmed name but
         # is a different spelling; the old confirmation must not unlock it.
         renamed = "ｶﾌﾞｼｷｶﾞｲｼｬﾃｽﾄ"
         self._rename_company(renamed)
-        with self.store.engine.connect() as connection:
-            self.assertFalse(company_name_verified(connection, company_id))
+        self.assertFalse(self._identity_verified(company_id))
         blocked = self._request()
         self.assertEqual(blocked.status_code, 422, blocked.text)
         self.assertEqual(blocked.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
 
-        record_company_domain(
-            self.store, company_id, "fixture-company.example",
-            "VERIFIED_EXISTING_DOMAIN", ["synthetic exact re-confirmation"],
-            confirmed_company_name=renamed,
-        )
         self._confirm_profile_name(renamed)
-        with self.store.engine.connect() as connection:
-            self.assertTrue(company_name_verified(connection, company_id))
+        self.assertTrue(self._identity_verified(company_id))
         preview = self._request()
         self.assertEqual(preview.status_code, 200, preview.text)
         self.assertIn(renamed, preview.json()["preview_text"])
 
     def test_mixed_name_old_confirmation_is_not_reused_for_a_renamed_variant(self):
-        from services.company_discovery.company_context import company_name_verified
         company_id = self.job["company_id"]
         confirmed_name = "Example Systems Inc. 株式会社"
         self._rename_company(confirmed_name)
-        record_company_domain(
-            self.store, company_id, "fixture-company.example",
-            "VERIFIED_EXISTING_DOMAIN", ["synthetic mixed-script identity confirmation"],
-            confirmed_company_name=confirmed_name,
-        )
         self._confirm_profile_name(confirmed_name)
-        with self.store.engine.connect() as connection:
-            self.assertTrue(company_name_verified(connection, company_id))
+        self.assertTrue(self._identity_verified(company_id))
 
         # Full-width Latin characters are NFKC-equivalent to the old confirmed
         # name but are a different spelling and must require fresh confirmation.
         renamed = "Ｅｘａｍｐｌｅ Ｓｙｓｔｅｍｓ Ｉｎｃ． 株式会社"
         self._rename_company(renamed)
-        with self.store.engine.connect() as connection:
-            self.assertFalse(company_name_verified(connection, company_id))
+        self.assertFalse(self._identity_verified(company_id))
         blocked = self._request()
         self.assertEqual(blocked.status_code, 422, blocked.text)
         self.assertEqual(blocked.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
 
-        record_company_domain(
-            self.store, company_id, "fixture-company.example",
-            "VERIFIED_EXISTING_DOMAIN", ["synthetic exact re-confirmation"],
-            confirmed_company_name=renamed,
-        )
         self._confirm_profile_name(renamed)
-        with self.store.engine.connect() as connection:
-            self.assertTrue(company_name_verified(connection, company_id))
+        self.assertTrue(self._identity_verified(company_id))
         preview = self._request()
         self.assertEqual(preview.status_code, 200, preview.text)
         self.assertIn(renamed, preview.json()["preview_text"])
 
     def test_previously_confirmed_old_name_requires_fresh_confirmation(self):
-        from services.company_discovery.company_context import company_name_verified
         company_id = self.job["company_id"]
         self.assertEqual(self.job["company"], "Example Systems Inc.")
         renamed = "Example Systems Inc"
         self._rename_company(renamed)
-        with self.store.engine.connect() as connection:
-            self.assertFalse(company_name_verified(connection, company_id))
+        self.assertFalse(self._identity_verified(company_id))
         blocked = self._request()
         self.assertEqual(blocked.status_code, 422, blocked.text)
         self.assertEqual(blocked.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
@@ -448,58 +405,28 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
                 m.documents.c.application_id == application_id)).scalars())
         self.assertEqual(kinds, {"resume"})
 
-        record_company_domain(
-            self.store, company_id, "fixture-company.example",
-            "VERIFIED_EXISTING_DOMAIN", ["synthetic exact re-confirmation"],
-            confirmed_company_name=renamed,
-        )
         self._confirm_profile_name(renamed)
-        with self.store.engine.connect() as connection:
-            self.assertTrue(company_name_verified(connection, company_id))
+        self.assertTrue(self._identity_verified(company_id))
         preview = self._request()
         self.assertEqual(preview.status_code, 200, preview.text)
         self.assertIn(renamed, preview.json()["preview_text"])
 
     def test_new_confirmation_retires_an_old_confirmed_name(self):
-        from services.company_discovery.company_context import company_name_verified
         company_id = self.job["company_id"]
         old_name = self.job["company"]
         new_name = "Northwind Systems GmbH"
         self._rename_company(new_name)
-        record_company_domain(
-            self.store, company_id, "fixture-company.example",
-            "VERIFIED_EXISTING_DOMAIN", ["synthetic fresh identity confirmation"],
-            confirmed_company_name=new_name,
-        )
         self._confirm_profile_name(new_name)
-        with self.store.engine.connect() as connection:
-            self.assertTrue(company_name_verified(connection, company_id))
-            retired = connection.execute(select(
-                m.company_aliases.c.alias,
-                m.company_aliases.c.alias_type,
-                m.company_aliases.c.verified,
-            ).where(
-                m.company_aliases.c.company_id == company_id,
-                m.company_aliases.c.alias == old_name,
-            )).one()
-        self.assertEqual(tuple(retired), (old_name, "FORMER", False))
-
+        self.assertTrue(self._identity_verified(company_id))
         # Reverting to the old spelling must not silently reuse the retired
         # confirmation; the user has to confirm the current name again.
         self._rename_company(old_name)
-        with self.store.engine.connect() as connection:
-            self.assertFalse(company_name_verified(connection, company_id))
+        self.assertFalse(self._identity_verified(company_id))
         blocked = self._request()
         self.assertEqual(blocked.status_code, 422, blocked.text)
         self.assertEqual(blocked.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
-        record_company_domain(
-            self.store, company_id, "fixture-company.example",
-            "VERIFIED_EXISTING_DOMAIN", ["synthetic re-confirmation after revert"],
-            confirmed_company_name=old_name,
-        )
         self._confirm_profile_name(old_name)
-        with self.store.engine.connect() as connection:
-            self.assertTrue(company_name_verified(connection, company_id))
+        self.assertTrue(self._identity_verified(company_id))
         preview = self._request()
         self.assertEqual(preview.status_code, 200, preview.text)
         self.assertIn(old_name, preview.json()["preview_text"])

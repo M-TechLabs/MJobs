@@ -74,7 +74,8 @@ def _company_identity_verified(store, job: dict, profile_id: str) -> bool:
     from services.company_discovery.company_context import company_identity_verified
     with store.engine.connect() as connection:
         return company_identity_verified(
-            connection, job.get("id"), job.get("company_id"), profile_id)
+            connection, job.get("id"), job.get("company_id"), profile_id,
+            job.get("company"))
 
 
 def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRouter:

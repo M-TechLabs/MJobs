@@ -1364,11 +1364,6 @@ def approve_discovery_request(store, request_id, website, revision, confirm_comp
                     or confirmed_company_name != current_name):
                 raise ValueError('DISCOVERY_IDENTITY_NAME_CONFIRMATION_REQUIRED')
             evidence = [_confirmation_record(row, website, confirmed_company_name)]
-            if any(domain_row['company_id'] == row['company_id'] and domain_row['verified']
-                   and domain_row['verification_method'] in VERIFIED_METHODS and domain_row['evidence']
-                   for domain_row in confirmation_rows):
-                from services.company_discovery.domains import _record_verified_company_name
-                _record_verified_company_name(connection, row['company_id'], now(), confirmed_company_name)
             if row.get('profile_id') and row.get('trigger_job_id'):
                 from services.company_discovery.domains import record_company_name_confirmation
                 record_company_name_confirmation(

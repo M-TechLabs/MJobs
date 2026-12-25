@@ -252,13 +252,16 @@ def _connection(store_or_connection):
     return nullcontext(store_or_connection)
 
 
-def company_identity_verified(connection, job_id, company_id, profile_id=None):
+def company_identity_verified(connection, job_id, company_id, profile_id=None,
+                              company_name=None):
     """True only when this profile confirmed the exact current name of the job's company.
 
     The confirmation is bound to the active profile, the company identity currently
     attached to the job, and its exact displayed name. A changed company name or a
     job reassigned to another employer invalidates it. Other profiles' confirmations
-    and older global verified-name aliases are never reused here.
+    and global company aliases are never used. Letter writers pass the
+    ``company_name`` they are about to print so a name read before a concurrent
+    rename cannot be written under the new confirmation.
     """
     if (not job_id or not company_id or not isinstance(profile_id, str)
             or not profile_id):
@@ -270,7 +273,7 @@ def company_identity_verified(connection, job_id, company_id, profile_id=None):
     current_name = connection.execute(select(m.companies.c.name).where(
         m.companies.c.id == company_id)).scalar_one_or_none()
     current_key = exact_company_name_key(current_name)
-    if not current_key:
+    if not current_key or (company_name is not None and company_name != current_key):
         return False
     confirmed_name = connection.execute(select(
         m.company_name_confirmations.c.company_name).where(
@@ -278,28 +281,6 @@ def company_identity_verified(connection, job_id, company_id, profile_id=None):
         m.company_name_confirmations.c.company_id == company_id,
     )).scalar_one_or_none()
     return isinstance(confirmed_name, str) and confirmed_name == current_key
-
-
-def company_name_verified(connection, company_id):
-    """Legacy exact-name alias diagnostic retained for domain-evidence callers.
-
-    The comparison is exact over the displayed spelling: Unicode compatibility
-    forms, whitespace, case differences and punctuation changes are not folded,
-    so an old confirmation cannot silently verify a renamed company. The
-    cover-letter gate itself uses profile-scoped company_name_confirmations.
-    """
-    current = connection.execute(select(m.companies.c.name).where(
-        m.companies.c.id == company_id)).scalar_one_or_none()
-    current_key = exact_company_name_key(current)
-    if not current_key:
-        return False
-    aliases = set(connection.execute(select(m.company_aliases.c.alias).where(
-        m.company_aliases.c.company_id == company_id,
-        m.company_aliases.c.alias_type == "VERIFIED_NAME",
-        m.company_aliases.c.source == "USER_CONFIRMED_VERIFIED_DOMAIN",
-        m.company_aliases.c.verified.is_(True))).scalars())
-    verified = {key for alias in aliases if (key := exact_company_name_key(alias))}
-    return current_key in verified
 
 
 def approved_company_context_for_job(store_or_connection, job_id, company_id,

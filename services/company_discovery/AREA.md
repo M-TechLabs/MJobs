@@ -84,8 +84,16 @@ no Unicode compatibility folding, case folding, whitespace collapsing or punctua
 removal; punctuation/emoji-only names are rejected. Confirmation is bound to the
 profile, company identity and current job employer: another profile or company is
 never authorized, and a renamed company or reassigned job invalidates it until the
-user confirms the new exact current name. Earlier global `VERIFIED_NAME` aliases are
-not silently reused as profile confirmation.
+user confirms the new exact current name. A confirmation writes only that profile's
+row: it never records a company alias or domain, so company resolution and other
+profiles are unaffected, and global aliases never count as a confirmation. Profile
+backups carry current confirmations in `confirmed_company_names` (the export
+sanitizer drops keys containing "confirmation"); restore recreates them for the new
+profile only, for recovered companies whose name matches exactly.
+
+The gate applies to new generation, preview and approval. Letters saved before it
+existed are not re-gated, and job evidence quoted from a posting is not scanned for
+other organization names.
 
 `POST /profiles/{profile_id}/jobs/{job_id}/company-name-confirmation` is the
 production path for every job source, including Greenhouse/Lever collector postings

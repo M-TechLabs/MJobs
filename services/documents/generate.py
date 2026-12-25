@@ -26,6 +26,7 @@ from services.documents.avoid_list import validate_content as validate_avoid_lis
 from services.documents.artifacts import atomic_generate, publish_directory
 from services.documents.cover_letter import (
     COMPANY_UNVERIFIED_MESSAGE, COVER_LETTER_TEMPLATE, build_cover_letter,
+    with_verified_company_identity,
 )
 COVER_LETTER_COMPANY_UNVERIFIED_CODE = "COVER_LETTER_COMPANY_UNVERIFIED"
 from services.documents.errors import PreparationError
@@ -692,15 +693,15 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
         # Cover letters are blocked for unverified companies; the resume and
         # other non-letter artifacts are still prepared, without a letter.
         letter_blocked = not company_identity_verified(
-            connection, job_id, job["company_id"], profile_id)
+            connection, job_id, job["company_id"], profile_id, job["company"])
         if letter_blocked and reviewed_cover_letter_document_id is not None:
             raise PreparationError(COVER_LETTER_COMPANY_UNVERIFIED_CODE, COMPANY_UNVERIFIED_MESSAGE)
         if letter_blocked:
             cover_letter_paragraphs, cover_letter_context = None, None
         else:
             cover_letter_paragraphs, cover_letter_context = build_cover_letter(
-                profile, job, profile["facts"], cover_letter_style, cover_letter_length,
-                selected_stories=selected_stories)
+                profile, with_verified_company_identity(job), profile["facts"],
+                cover_letter_style, cover_letter_length, selected_stories=selected_stories)
             cover_letter_context["job_id"] = job["id"]
         if role_lens and cover_letter_context is not None:
             cover_letter_context["role_lens"] = role_lens

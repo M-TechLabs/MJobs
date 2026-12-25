@@ -81,7 +81,6 @@ class CoverLetterPreviewBrowserTests(unittest.TestCase):
         record_company_domain(
             self.store, self.job["company_id"], domain,
             "VERIFIED_EXISTING_DOMAIN", ["synthetic local browser fixture"],
-            confirmed_company_name=self.job["company"],
         )
         confirm_company_name(
             self.store, self.job["company_id"], self.job["company"],

@@ -96,8 +96,7 @@ class RepeatedAggregatorTrigger57Tests(unittest.TestCase):
         """Verified alias evidence that the per-aggregator company ids are one employer."""
         for provider in ("remotive", "remoteok"):
             record_company_alias(self.store, self._company_id(provider), COMPANY,
-                                 "BRAND", "synthetic reviewed evidence", ["synthetic"], verified=True,
-                                 confirmed_company_name=COMPANY)
+                                 "BRAND", "synthetic reviewed evidence", ["synthetic"], verified=True)
 
     def _reintake(self, provider="remoteok", profile_id="fixture"):
         profile = self.store.profile(profile_id)
@@ -205,8 +204,7 @@ class RepeatedAggregatorTrigger57Tests(unittest.TestCase):
         self._collect("remotive", _remotive(1))
         self._collect("remoteok", _remoteok(company="Unrelated Harbor"))
         record_company_alias(self.store, self._company_id("remotive"), COMPANY,
-                             "BRAND", "synthetic", ["synthetic"], verified=True,
-                                 confirmed_company_name=COMPANY)
+                             "BRAND", "synthetic", ["synthetic"], verified=True)
         self.assertIsNone(self._evidence())
         self.assertFalse(rule.is_aggregator_provider("greenhouse"))
         self.assertFalse(rule.is_aggregator_provider("lever"))

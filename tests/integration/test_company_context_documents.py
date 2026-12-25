@@ -107,18 +107,12 @@ class CompanyContextDocumentTests(unittest.TestCase):
                 })
             record_company_domain(
                 store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
-                ["synthetic verified record"], confirmed_company_name="Acme",
+                ["synthetic verified record"],
             )
             confirm_company_name(
                 store, "acme", "Acme", profile_id="fixture",
                 job_id="job-generated-context",
             )
-            # Model a company verified before VERIFIED_NAME records existed.
-            # Re-recording its domain after a rename must not bless the new name.
-            with store.engine.begin() as connection:
-                connection.execute(m.company_aliases.delete().where(
-                    m.company_aliases.c.company_id == "acme"))
-
             class SyntheticClient:
                 def get(self, url):
                     request = httpx.Request("GET", url)
@@ -156,14 +150,8 @@ class CompanyContextDocumentTests(unittest.TestCase):
                                    .values(name="Globex Holdings"))
             record_company_domain(
                 store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
-                ["repeated domain observation without name-bound evidence"],
-                confirmed_company_name="Acme",
+                ["repeated domain observation"],
             )
-            with store.engine.connect() as connection:
-                self.assertEqual(connection.execute(select(m.company_aliases.c.id).where(
-                    m.company_aliases.c.company_id == "acme",
-                    m.company_aliases.c.alias_type == "VERIFIED_NAME",
-                )).all(), [])
             self.assertIsNone(approved_generated_company_context(store, source["id"], "fixture"))
 
             # The renamed company is no longer a verified name: preparation still
@@ -193,15 +181,6 @@ class CompanyContextDocumentTests(unittest.TestCase):
             with self.assertRaises(PreparationError) as blocked:
                 require_verified_company(False)
             self.assertEqual(blocked.exception.code, "COVER_LETTER_COMPANY_UNVERIFIED")
-            record_company_domain(
-                store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
-                ["explicit exact-name confirmation"], confirmed_company_name="Globex Holdings",
-            )
-            with store.engine.connect() as connection:
-                self.assertEqual(connection.execute(select(m.company_aliases.c.alias).where(
-                    m.company_aliases.c.company_id == "acme",
-                    m.company_aliases.c.alias_type == "VERIFIED_NAME",
-                )).scalar_one(), "Globex Holdings")
             # A new refresh that still names the old company is refused before any write.
             with self.assertRaisesRegex(ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
                 refresh_company_context(
@@ -271,7 +250,7 @@ class CompanyContextDocumentTests(unittest.TestCase):
                 })
             record_company_domain(
                 store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
-                ["synthetic verified record"], confirmed_company_name="Acme",
+                ["synthetic verified record"],
             )
             confirm_company_name(
                 store, "acme", "Acme", profile_id="fixture",
@@ -400,7 +379,7 @@ class CompanyContextDocumentTests(unittest.TestCase):
                 })
             record_company_domain(store, "acme", "acme.example",
                                   "VERIFIED_EXISTING_DOMAIN", ["synthetic verified record"],
-                                  confirmed_company_name="Acme")
+                                  )
             confirm_company_name(
                 store, "acme", "Acme", profile_id="fixture", job_id="job-context",
             )
@@ -489,7 +468,7 @@ class CompanyContextDocumentTests(unittest.TestCase):
                     })
                 record_company_domain(
                     store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
-                    ["synthetic verified record"], confirmed_company_name="Acme",
+                    ["synthetic verified record"],
                 )
 
                 class SyntheticClient:

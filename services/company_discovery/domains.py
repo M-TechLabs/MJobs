@@ -70,8 +70,6 @@ METHOD_PRIORITY = {
         "CANDIDATE_DOMAIN_UNVERIFIED",
     ))
 }
-VERIFIED_NAME_CONFIRMATION_SOURCE = "USER_CONFIRMED_VERIFIED_DOMAIN"
-VERIFIED_NAME_CONFIRMATION_EVIDENCE = ["EXACT_CURRENT_COMPANY_NAME_CONFIRMED"]
 
 
 def exact_company_name_key(value):
@@ -82,12 +80,11 @@ def exact_company_name_key(value):
     user restated, so a renamed company must be confirmed again instead of
     silently reusing an earlier confirmation.
     """
-    if not isinstance(value, str):
+    if not isinstance(value, str) or len(value) > 200:
         return ""
-    exact = value[:200]
-    if not any(unicodedata.category(char)[0] in {"L", "N"} for char in exact):
+    if not any(unicodedata.category(char)[0] in {"L", "N"} for char in value):
         return ""
-    return exact
+    return value
 
 
 def normalize_domain(value):
@@ -263,6 +260,8 @@ def record_company_name_confirmation(connection, profile_id, company_id,
                                      company_name, job_id, timestamp=None):
     """Persist one exact profile/company confirmation derived from the current name.
 
+    This writes only the profile's own confirmation row: no alias, domain or
+    other record that would change behavior for another profile or company.
     The row is overwritten when the same profile confirms the same company again,
     so a changed company name invalidates the previous confirmation.
     """
@@ -296,7 +295,6 @@ def record_company_name_confirmation(connection, profile_id, company_id,
         "job_id": job_id,
         "created_at": timestamp,
     }, replace=True)
-    _record_verified_company_name(connection, company_id, timestamp, company_name)
     return {
         "company_id": company_id,
         "company_name": current_name,
@@ -379,9 +377,8 @@ def resolve_persisted_company_domain(store, company_id, *, connection=None):
     return result
 
 
-def record_company_domain(store, company_id, value, method="CANDIDATE_DOMAIN_UNVERIFIED", evidence=None,
-                          confirmed_company_name=None):
-    """Persist domain evidence and record a name only with exact caller confirmation."""
+def record_company_domain(store, company_id, value, method="CANDIDATE_DOMAIN_UNVERIFIED", evidence=None):
+    """Persist domain evidence; weaker observations never downgrade a verified record."""
     host = normalize_domain(value)
     method = str(method or "").upper()
     if not host or is_aggregator_domain(host) or is_shared_ats_domain(host):
@@ -401,8 +398,6 @@ def record_company_domain(store, company_id, value, method="CANDIDATE_DOMAIN_UNV
         if len(owner_rows) > 1:
             raise ValueError("COMPANY_DOMAIN_AMBIGUOUS")
         current = owner_rows[0] if owner_rows else None
-        company_name = connection.execute(select(m.companies.c.name).where(
-            m.companies.c.id == company_id)).scalar_one_or_none()
         if current:
             if current["verified"] and not verified:
                 return dict(current)
@@ -430,50 +425,4 @@ def record_company_domain(store, company_id, value, method="CANDIDATE_DOMAIN_UNV
                 "evidence": evidence,
             }
         upsert(connection, m.company_domains, data, replace=True)
-        if (verified and isinstance(company_name, str) and company_name
-                and confirmed_company_name == company_name):
-            _record_verified_company_name(connection, company_id, now, confirmed_company_name)
     return data
-
-
-def _record_verified_company_name(connection, company_id, timestamp, confirmed_company_name):
-    """Remember the exact current company name explicitly confirmed by the caller.
-
-    Cover letters only name a company whose current name is still one of its
-    verified names, so a later rename blocks new letters until re-verified.
-    """
-    from services.normalization.jobs import normalize_company_name
-    name = connection.execute(select(m.companies.c.name).where(
-        m.companies.c.id == company_id)).scalar_one_or_none()
-    if not isinstance(name, str) or not name or confirmed_company_name != name:
-        return
-    key = exact_company_name_key(name)
-    if not key:
-        return
-    display_name = key
-    normalized = (normalize_company_name(name) or key)[:200]
-    if not normalized:
-        return
-    # A fresh confirmation supersedes every earlier confirmed name for this
-    # company. Keeping old VERIFIED_NAME rows active would silently accept an
-    # old confirmation again if the company later reverted to that spelling.
-    connection.execute(m.company_aliases.update().where(
-        m.company_aliases.c.company_id == company_id,
-        m.company_aliases.c.alias_type == "VERIFIED_NAME",
-        m.company_aliases.c.normalized_alias != normalized,
-    ).values(alias_type="FORMER", verified=False))
-    existing = connection.execute(select(m.company_aliases.c.id).where(
-        m.company_aliases.c.company_id == company_id,
-        m.company_aliases.c.normalized_alias == normalized)).scalar_one_or_none()
-    if existing is not None:
-        connection.execute(m.company_aliases.update().where(
-            m.company_aliases.c.id == existing).values(
-                alias=display_name, alias_type="VERIFIED_NAME", verified=True,
-                source=VERIFIED_NAME_CONFIRMATION_SOURCE,
-                evidence=VERIFIED_NAME_CONFIRMATION_EVIDENCE))
-        return
-    connection.execute(m.company_aliases.insert().values(
-        id=identity("company-verified-name", company_id, normalized), company_id=company_id, alias=display_name,
-        normalized_alias=normalized, alias_type="VERIFIED_NAME", confidence=1.0,
-        verified=True, source=VERIFIED_NAME_CONFIRMATION_SOURCE,
-        evidence=VERIFIED_NAME_CONFIRMATION_EVIDENCE, created_at=timestamp))

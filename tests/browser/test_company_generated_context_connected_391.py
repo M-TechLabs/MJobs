@@ -101,7 +101,6 @@ class CompanyGeneratedContextConnectedTests(unittest.TestCase):
             record_company_domain(
                 store, "synthetic-context", COMPANY_DOMAIN,
                 "VERIFIED_EXISTING_DOMAIN", ["synthetic verified record"],
-                confirmed_company_name=COMPANY_NAME,
             )
             source = upsert_company_job_source(
                 store, company_id="synthetic-context", provider="rss",

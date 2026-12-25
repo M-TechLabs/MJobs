@@ -1,5 +1,6 @@
 """Production exact-name confirmation route across job sources and identities."""
 import copy
+import json
 import os
 import tempfile
 import unittest
@@ -14,14 +15,18 @@ from sqlalchemy import create_engine, inspect, select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
+from packages.persistence.profile_restore import apply_profile_restore
 from packages.persistence.store import Store, upsert
-from services.company_discovery.company_context import company_name_verified
+from services.company_discovery.company_context import company_identity_verified
 from services.company_discovery.domains import record_company_domain
+from services.company_discovery.resolution import resolve_company
 from services.company_discovery.sources import upsert_company_job_source
+from services.data_export import export_profile_backup, export_profile_json
 from services.discovery.manual_capture import capture_manual_job
 from services.discovery.sources.collect import collect_source, configure_source
 from services.documents.generate import prepare
 from services.documents.history import application_documents
+from services.profile_restore import build_restore_plan, preview_profile_restore
 from tests.integration.test_spine import PROFILE
 
 
@@ -187,8 +192,9 @@ class CompanyNameConfirmationApiTests(unittest.TestCase):
         self.assertEqual(payload["company_name"], self.company_name)
         self.assertTrue(payload["verified"])
         with self.store.engine.connect() as connection:
-            self.assertTrue(company_name_verified(connection, "company"))
-        self.assertEqual(self._verified_names(), [self.company_name])
+            self.assertTrue(company_identity_verified(
+                connection, "job", "company", "fixture"))
+        self.assertEqual(self._verified_names(), [])
         rows = self._confirmations()
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]["profile_id"], rows[0]["company_id"],
@@ -203,7 +209,7 @@ class CompanyNameConfirmationApiTests(unittest.TestCase):
 
         replayed = self._confirm({"confirmed_company_name": self.company_name})
         self.assertEqual(replayed.status_code, 200, replayed.text)
-        self.assertEqual(self._verified_names(), [self.company_name])
+        self.assertEqual(self._verified_names(), [])
         self.assertEqual(len(self._confirmations()), 1)
 
     def test_confirmation_route_authorizes_active_profile_and_job_ownership(self):
@@ -232,7 +238,8 @@ class CompanyNameConfirmationApiTests(unittest.TestCase):
         self.assertEqual(self._verified_names(), before)
         self.assertEqual(self._confirmations(), [])
         with self.store.engine.connect() as connection:
-            self.assertFalse(company_name_verified(connection, "company"))
+            self.assertFalse(company_identity_verified(
+                connection, "job", "company", "fixture"))
 
     def test_owned_application_authorizes_confirmation_without_a_current_match(self):
         with self.store.engine.begin() as connection:
@@ -289,7 +296,8 @@ class CompanyNameConfirmationApiTests(unittest.TestCase):
                 self.assertEqual(self._confirmations(), [])
                 self.assertEqual(self._verified_names(), [])
                 with self.store.engine.connect() as connection:
-                    self.assertFalse(company_name_verified(connection, "company"))
+                    self.assertFalse(company_identity_verified(
+                connection, "job", "company", "fixture"))
                 blocked = self._preview()
                 self.assertEqual(blocked.status_code, 422, blocked.text)
                 self.assertEqual(blocked.json()["detail"]["code"],
@@ -374,14 +382,13 @@ class CompanyNameConfirmationApiTests(unittest.TestCase):
         self.assertEqual(reassigned_kinds, {"resume"})
 
     def test_old_global_verified_name_alias_is_not_reused_without_profile_confirmation(self):
-        record_company_domain(
-            self.store, "company", self.domain, "VERIFIED_EXISTING_DOMAIN",
-            ["old loose global confirmation evidence"],
-            confirmed_company_name=self.company_name,
-        )
-        with self.store.engine.connect() as connection:
-            self.assertTrue(company_name_verified(connection, "company"))
-        self.assertEqual(self._verified_names(), [self.company_name])
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_aliases.insert().values(
+                id="legacy-alias", company_id="company", alias=self.company_name,
+                normalized_alias="example systems", alias_type="VERIFIED_NAME",
+                confidence=1.0, verified=True, source="USER_CONFIRMED_VERIFIED_DOMAIN",
+                evidence=[], created_at="2026-12-01T00:00:00+00:00",
+            ))
         self.assertEqual(self._confirmations(), [])
         blocked = self._preview()
         self.assertEqual(blocked.status_code, 422, blocked.text)
@@ -390,6 +397,123 @@ class CompanyNameConfirmationApiTests(unittest.TestCase):
         confirmed = self._confirm({"confirmed_company_name": self.company_name})
         self.assertEqual(confirmed.status_code, 200, confirmed.text)
         self.assertEqual(self._preview().status_code, 200)
+
+    def test_confirmation_does_not_change_company_resolution_for_anyone_else(self):
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "company-b", "name": "Harbor Works", "domain": "harbor.example",
+            })
+        record_company_domain(
+            self.store, "company-b", "harbor.example", "VERIFIED_EXISTING_DOMAIN",
+            ["synthetic verified domain"],
+        )
+        candidate = {"company_name": self.company_name,
+                     "company_website": "https://harbor.example"}
+        before = resolve_company(self.store, dict(candidate))
+
+        def global_rows():
+            with self.store.engine.connect() as connection:
+                return [
+                    sorted(map(repr, connection.execute(select(table)).all()))
+                    for table in (m.companies, m.company_aliases, m.company_domains,
+                                  m.company_sources, m.postings, m.jobs)
+                ]
+
+        rows = global_rows()
+        confirmed = self._confirm({"confirmed_company_name": self.company_name})
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        self.assertEqual(global_rows(), rows)
+        self.assertEqual(resolve_company(self.store, dict(candidate)), before)
+        self.assertEqual(before["company_id"], "company-b")
+
+    def test_backup_restore_keeps_confirmations_only_for_the_restored_profile(self):
+        self.assertEqual(
+            self._confirm({"confirmed_company_name": self.company_name}).status_code, 200)
+        backup = json.loads(export_profile_json(self.store, "fixture"))
+        self.assertEqual(
+            [(row["company_id"], row["company_name"])
+             for row in backup["confirmed_company_names"]],
+            [("company", self.company_name)])
+        self.assertEqual(
+            json.loads(export_profile_json(self.store, "other"))["confirmed_company_names"], [])
+
+        self.docs.mkdir(exist_ok=True)
+        plan = build_restore_plan(backup, "restored")
+        self.assertIn("COMPANY_NAME_CONFIRMATIONS_RESTORED",
+                      preview_profile_restore(backup)["warnings"])
+        apply_profile_restore(self.store, plan, self.docs, "restore-confirmations")
+        with self.store.engine.connect() as connection:
+            row = connection.execute(select(m.company_name_confirmations).where(
+                m.company_name_confirmations.c.profile_id == "restored")).mappings().one()
+            self.assertNotEqual(row["company_id"], "company")
+            self.assertTrue(company_identity_verified(
+                connection, row["job_id"], row["company_id"], "restored"))
+            self.assertFalse(company_identity_verified(
+                connection, row["job_id"], row["company_id"], "fixture"))
+        again = json.loads(export_profile_json(self.store, "restored"))
+        self.assertEqual(
+            [item["company_name"] for item in again["confirmed_company_names"]],
+            [self.company_name])
+
+        # A confirmation that does not name the recovered company is dropped.
+        forged = copy.deepcopy(backup)
+        forged["confirmed_company_names"][0]["company_name"] = "Another Employer"
+        self.assertEqual(
+            build_restore_plan(forged, "forged")["history"]["confirmed_company_names"], [])
+        # Backups written before this section existed stay restorable.
+        legacy = copy.deepcopy(backup)
+        del legacy["confirmed_company_names"]
+        self.assertEqual(
+            build_restore_plan(legacy, "legacy")["history"]["confirmed_company_names"], [])
+
+    def test_renamed_company_confirmation_is_not_exported(self):
+        self.assertEqual(
+            self._confirm({"confirmed_company_name": self.company_name}).status_code, 200)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(m.companies.c.id == "company")
+                               .values(name="Renamed Employer"))
+        self.assertEqual(
+            export_profile_backup(self.store, "fixture")["confirmed_company_names"], [])
+
+    def test_real_lever_collector_posting_shape_unlocks_letter(self):
+        identifier = "00000000-0000-0000-0000-000000000001"
+        raw = {
+            "id": identifier, "text": "Python Engineer",
+            "description": "<h3>Responsibilities</h3><ul><li>Maintain Python services.</li></ul>",
+            "lists": [{"text": "Requirements",
+                       "content": "<li>Python and SQL experience.</li>"}],
+            "categories": {"location": "Remote, United States",
+                           "commitment": "Full-time"},
+            "workplaceType": "remote",
+            "hostedUrl": f"https://jobs.lever.co/example/{identifier}",
+            "applyUrl": f"https://jobs.lever.co/example/{identifier}/apply",
+        }
+        source_id = configure_source(
+            self.store, "global:example", provider="lever", jitter_seconds=0,
+        )
+        collect_source(
+            self.store, source_id, "fixture",
+            transport=httpx.MockTransport(lambda request: httpx.Response(200, json=[raw])),
+        )
+        job = next(row for row in self.store.jobs("fixture")
+                   if row["requisition"] == identifier)
+        with self.store.engine.connect() as connection:
+            posting = connection.execute(select(m.postings).where(
+                m.postings.c.job_id == job["id"])).mappings().one()
+        self.assertEqual(posting["source"], "https://api.lever.co/v0/postings/example")
+        self.assertEqual(self._preview(job["id"]).status_code, 422)
+
+        confirmed = self._confirm(
+            {"confirmed_company_name": job["company"]}, job_id=job["id"])
+        self.assertEqual(confirmed.status_code, 200, confirmed.text)
+        preview = self._preview(job["id"])
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertIn(job["company"], preview.json()["preview_text"])
+        _, kinds, documents = self._prepared_kinds(job_id=job["id"])
+        self.assertEqual(kinds, {"resume", "cover-letter"})
+        letter = next(row for row in documents if row["kind"] == "cover-letter")
+        self.assertIsNone(letter["preview_error"])
+        self.assertIn(job["company"], letter["preview_text"])
 
     def test_route_never_reports_success_when_identity_gate_would_still_fail(self):
         with patch(
@@ -526,10 +650,10 @@ class CompanyNameConfirmationMigrationTests(unittest.TestCase):
                     ))
                 with patch.dict(os.environ, {"MJOBS_DATABASE_URL": url}):
                     with self.assertRaises(RuntimeError):
-                        command.downgrade(config, "20261224ro01")
+                        command.downgrade(config, "20261224jd01")
                     with engine.begin() as connection:
                         connection.execute(m.company_name_confirmations.delete())
-                    command.downgrade(config, "20261224ro01")
+                    command.downgrade(config, "20261224jd01")
                 self.assertFalse(
                     inspect(engine).has_table("company_name_confirmations"),
                 )
