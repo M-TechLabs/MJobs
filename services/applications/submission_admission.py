@@ -41,6 +41,10 @@ CONSUMED = "LIVE_SUBMISSION_INTENT_CONSUMED"
 _ROUTE_LIMIT_RECEIPT_SCHEMA = 2
 _ROUTE_LIMIT_HISTORY_BOUND = 1000
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+_MOCK_ATS_SUBMISSION_PATH = re.compile(
+    r"^/ats/(apply|native/(?:greenhouse|lever|ashby))/([A-Za-z0-9][A-Za-z0-9_-]{0,127})/?$"
+)
+_MOCK_ATS_HOSTS = frozenset({"127.0.0.1", "localhost", "mock"})
 _DUPLICATE_SUBMISSION_STATES = (
     "SUBMITTING", "CONFIRMED", "SUBMISSION_UNCONFIRMED", "EXTERNALLY_APPLIED",
 )
@@ -630,6 +634,69 @@ def _validated_materials(connection, application: dict) -> tuple[bool, bool, boo
     return quality_approved, facts_verified, sensitive_answers_approved
 
 
+def _submission_destination_key(route: dict) -> str | None:
+    """Derive canonical destination identity for duplicate-submission checks only.
+
+    Extends canonical_destination_key without loosening public route projection
+    or adapter normalization contracts:
+    - Verified Ashby routes whose stored opaque requisition differs from the
+      URL requisition still identify the same Ashby posting by (company, ashby,
+      tenant, URL requisition).
+    - Verified mock-ATS routes pointing to the same loopback origin, surface
+      (apply or native/<provider>), and URL requisition identify the same local
+      submission destination even when stored requisitions are opaque.
+    """
+    if route.get("authority") == "VERIFIED_ATS":
+        company_id = route.get("company_id")
+        provider = route.get("provider")
+        tenant = route.get("tenant")
+        url = route.get("url")
+        if (isinstance(company_id, str) and company_id.strip() and len(company_id) <= 128
+                and isinstance(provider, str) and provider
+                and isinstance(tenant, str) and tenant.strip() and len(tenant) <= 128
+                and isinstance(url, str) and url and len(url) <= 2048):
+            provider_key = provider.casefold()
+            company_key = company_id.strip().casefold()
+            tenant_key = tenant.strip().casefold()
+            if provider_key == "ashby":
+                from services.applications.adapters.ashby import (
+                    AshbyApplicationAdapter,
+                )
+                normalized = AshbyApplicationAdapter().normalize_route(
+                    {"provider": "ashby", "url": url, "tenant": tenant},
+                )
+                if isinstance(normalized, dict):
+                    norm_provider = normalized.get("provider")
+                    norm_tenant = normalized.get("tenant")
+                    norm_req = normalized.get("requisition")
+                    if (isinstance(norm_provider, str) and norm_provider.casefold() == "ashby"
+                            and isinstance(norm_tenant, str) and norm_tenant.casefold() == tenant_key
+                            and isinstance(norm_req, str) and norm_req.strip() and len(norm_req) <= 128):
+                        return f"ats:{company_key}:ashby:{norm_tenant.casefold()}:{norm_req.casefold()}"
+            elif (provider_key == "mock-ats"
+                  and url == url.strip() and "\\" not in url
+                  and not any(ord(ch) < 32 for ch in url)):
+                try:
+                    parsed = urlsplit(url)
+                    port = parsed.port
+                except ValueError:
+                    parsed = None
+                    port = None
+                if (parsed is not None
+                        and parsed.scheme.isascii() and parsed.scheme.casefold() == "http"
+                        and parsed.netloc.isascii() and parsed.path.isascii()
+                        and parsed.username is None and parsed.password is None
+                        and not parsed.fragment and parsed.hostname):
+                    host = parsed.hostname.casefold()
+                    match = _MOCK_ATS_SUBMISSION_PATH.fullmatch(parsed.path)
+                    if host in _MOCK_ATS_HOSTS and match is not None:
+                        netloc = host if port in (None, 80) else f"{host}:{port}"
+                        surface = match.group(1).casefold()
+                        url_req = match.group(2).casefold()
+                        return f"mock-ats:{company_key}:{tenant_key}:{netloc}:{surface}:{url_req}"
+    return canonical_destination_key(route)
+
+
 def _duplicate_submission_exists(connection, application: dict, job: dict) -> bool:
     """Refuse a second submission when durable evidence proves a prior one.
 
@@ -681,14 +748,14 @@ def _duplicate_submission_exists(connection, application: dict, job: dict) -> bo
     qualified_current = qualified_routes[0]
     qualified_candidates = qualified_routes[1:]
     try:
-        current_canonical = canonical_destination_key(qualified_current)
+        current_canonical = _submission_destination_key(qualified_current)
     except (TypeError, ValueError):
         current_canonical = None
     for row, route, qualified_route in zip(rows, candidate_routes, qualified_candidates):
         try:
             matches_route = route_underlying_key(route) == current_key
             if not matches_route and current_canonical is not None:
-                matches_route = canonical_destination_key(qualified_route) == current_canonical
+                matches_route = _submission_destination_key(qualified_route) == current_canonical
         except (TypeError, ValueError):
             return True
         if not matches_route:

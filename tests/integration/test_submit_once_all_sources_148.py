@@ -25,6 +25,7 @@ from packages.persistence.store import Store, identity, upsert
 from services.applications.submission_admission import _duplicate_submission_exists
 from services.dedupe.ingestion_identity import canonical_ingestion_decision
 from services.dedupe.policy import duplicate_confidence
+from services.dedupe.routes import canonical_ats_identity
 from services.dedupe.signals import canonical_application_url
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
@@ -228,6 +229,284 @@ class SubmitOnceAllSources148IntegrationTests(unittest.TestCase):
                     job_other_row = dict(connection.execute(select(m.jobs).where(
                         m.jobs.c.id == job_other_company)).mappings().one())
                     self.assertFalse(_duplicate_submission_exists(connection, app_other, job_other_row))
+
+    def test_duplicate_submission_blocked_for_verified_ashby_opaque_requisition_aliases(self):
+        job_a = identity("submit-once-148", "ashby-job-a")
+        job_b = identity("submit-once-148", "ashby-job-b")
+        job_other_req = identity("submit-once-148", "ashby-job-124")
+        other_company = "company-ashby-unverified-148"
+        job_unverified = identity("submit-once-148", "ashby-job-unverified")
+        profile_version = self.store.profile("fixture")["version"]
+
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.company_ats_tenants, {
+                "id": "tenant-ashby-148",
+                "company_id": self.company_id,
+                "provider": "ashby",
+                "tenant_identifier": "acmetwo",
+                "organization_identifier": "acmetwo",
+                "board_identifier": "acmetwo",
+                "confidence": 0.96,
+                "evidence": ["PUBLIC_API_BOARD"],
+                "first_seen_at": "2026-12-01T00:00:00Z",
+                "last_seen_at": "2026-12-01T00:00:00Z",
+            })
+            upsert(connection, m.companies, {
+                "id": other_company,
+                "name": "Unverified Ashby Company",
+                "domain": "unverified-ashby.example.invalid",
+            })
+            for job_id, company_id, req, title in (
+                (job_a, self.company_id, "dice-opaque-ashby-123", "Platform Engineer"),
+                (job_b, self.company_id, "hiring-opaque-ashby-123", "Platform Engineer"),
+                (job_other_req, self.company_id, "opaque-ashby-124", "Platform Engineer II"),
+                (job_unverified, other_company, "unverified-opaque-ashby-123", "Platform Engineer"),
+            ):
+                upsert(connection, m.jobs, {
+                    "id": job_id,
+                    "company_id": company_id,
+                    "requisition": req,
+                    "title": title,
+                    "description": f"Synthetic Ashby posting {req}.",
+                    "skills": ["Python"],
+                    "location": "Remote",
+                    "remote_type": "REMOTE",
+                    "attributes": {},
+                })
+            for route_id, job_id, company_id, req, url in (
+                ("route-ashby-a", job_a, self.company_id, "dice-opaque-ashby-123",
+                 "https://jobs.ashbyhq.com/acmetwo/job-123?utm_source=dice&trk=d1"),
+                ("route-ashby-b", job_b, self.company_id, "hiring-opaque-ashby-123",
+                 "https://jobs.ashbyhq.com/acmetwo/job-123?gh_src=hiringcafe&fbclid=fb1"),
+                ("route-ashby-other-req", job_other_req, self.company_id, "opaque-ashby-124",
+                 "https://jobs.ashbyhq.com/acmetwo/job-124?utm_source=dice"),
+                ("route-ashby-unverified", job_unverified, other_company, "unverified-opaque-ashby-123",
+                 "https://jobs.ashbyhq.com/acmetwo/job-123?utm_source=dice"),
+            ):
+                upsert(connection, m.routes, {
+                    "id": route_id,
+                    "job_id": job_id,
+                    "company_id": company_id,
+                    "provider": "ashby",
+                    "tenant": "acmetwo",
+                    "requisition": req,
+                    "url": url,
+                })
+
+            # Preserve the stricter public route-projection contract for opaque Ashby requisitions.
+            self.assertIsNone(canonical_ats_identity({
+                "authority": "VERIFIED_ATS",
+                "company_id": self.company_id,
+                "provider": "ashby",
+                "tenant": "acmetwo",
+                "requisition": "dice-opaque-ashby-123",
+                "url": "https://jobs.ashbyhq.com/acmetwo/job-123?utm_source=dice",
+            }))
+
+            app_b_id = identity(job_b, "fixture")
+            app_other_req_id = identity(job_other_req, "fixture")
+            app_unverified_id = identity(job_unverified, "fixture")
+            for app_id, job_id, route_id in (
+                (app_b_id, job_b, "route-ashby-b"),
+                (app_other_req_id, job_other_req, "route-ashby-other-req"),
+                (app_unverified_id, job_unverified, "route-ashby-unverified"),
+            ):
+                upsert(connection, m.applications, {
+                    "id": app_id,
+                    "job_id": job_id,
+                    "route_id": route_id,
+                    "profile_id": "fixture",
+                    "profile_version": profile_version,
+                    "state": "READY_TO_SUBMIT",
+                    "target": "MOCK",
+                    "fact_ids": [],
+                    "trace": [],
+                    "document_version": 1,
+                    "confirmation": None,
+                    "created_at": "2026-12-25T12:00:00+00:00",
+                    "submitted_at": None,
+                })
+
+            for prior_state in ("SUBMITTING", "SUBMISSION_UNCONFIRMED", "CONFIRMED"):
+                with self.subTest(prior_state=prior_state):
+                    upsert(connection, m.applications, {
+                        "id": identity(job_a, "fixture"),
+                        "job_id": job_a,
+                        "route_id": "route-ashby-a",
+                        "profile_id": "fixture",
+                        "profile_version": profile_version,
+                        "state": prior_state,
+                        "target": "MOCK",
+                        "fact_ids": [],
+                        "trace": [],
+                        "document_version": 1,
+                        "confirmation": None,
+                        "created_at": "2026-12-25T11:00:00+00:00",
+                        "submitted_at": "2026-12-25T11:01:00+00:00",
+                    }, replace=True)
+                    app_b = dict(connection.execute(select(m.applications).where(
+                        m.applications.c.id == app_b_id)).mappings().one())
+                    job_b_row = dict(connection.execute(select(m.jobs).where(
+                        m.jobs.c.id == job_b)).mappings().one())
+                    self.assertTrue(_duplicate_submission_exists(connection, app_b, job_b_row))
+
+                    app_other_req = dict(connection.execute(select(m.applications).where(
+                        m.applications.c.id == app_other_req_id)).mappings().one())
+                    job_other_req_row = dict(connection.execute(select(m.jobs).where(
+                        m.jobs.c.id == job_other_req)).mappings().one())
+                    self.assertFalse(_duplicate_submission_exists(connection, app_other_req, job_other_req_row))
+
+                    app_unverified = dict(connection.execute(select(m.applications).where(
+                        m.applications.c.id == app_unverified_id)).mappings().one())
+                    job_unverified_row = dict(connection.execute(select(m.jobs).where(
+                        m.jobs.c.id == job_unverified)).mappings().one())
+                    self.assertFalse(_duplicate_submission_exists(connection, app_unverified, job_unverified_row))
+
+    def test_duplicate_submission_blocked_for_verified_mock_ats_opaque_requisition_aliases(self):
+        job_a = identity("submit-once-148", "mock-job-a")
+        job_b = identity("submit-once-148", "mock-job-b")
+        job_other_req = identity("submit-once-148", "mock-job-other-req")
+        job_other_port = identity("submit-once-148", "mock-job-other-port")
+        job_native_gh = identity("submit-once-148", "mock-job-native-gh")
+        job_native_gh_alias = identity("submit-once-148", "mock-job-native-gh-alias")
+        job_native_lever = identity("submit-once-148", "mock-job-native-lever")
+        unverified_company = "company-mock-unverified-148"
+        job_unverified = identity("submit-once-148", "mock-job-unverified")
+        profile_version = self.store.profile("fixture")["version"]
+
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.company_ats_tenants, {
+                "id": "tenant-mock-ats-148",
+                "company_id": self.company_id,
+                "provider": "mock-ats",
+                "tenant_identifier": "example",
+                "organization_identifier": "example",
+                "board_identifier": "example",
+                "confidence": 0.96,
+                "evidence": ["PUBLIC_API_BOARD"],
+                "first_seen_at": "2026-12-01T00:00:00Z",
+                "last_seen_at": "2026-12-01T00:00:00Z",
+            })
+            upsert(connection, m.companies, {
+                "id": unverified_company,
+                "name": "Unverified Mock Employer",
+                "domain": "unverified-mock.example.invalid",
+            })
+            specs = (
+                (job_a, self.company_id, "route-mock-a", "dice-opaque-b",
+                 "http://127.0.0.1:18090/ats/apply/B?utm_source=dice&trk=d1"),
+                (job_b, self.company_id, "route-mock-b", "hiring-opaque-b",
+                 "http://127.0.0.1:18090/ats/apply/B?gh_src=hiringcafe&fbclid=fb1"),
+                (job_other_req, self.company_id, "route-mock-a-req", "opaque-a",
+                 "http://127.0.0.1:18090/ats/apply/A?utm_source=dice"),
+                (job_other_port, self.company_id, "route-mock-other-port", "opaque-b-port2",
+                 "http://127.0.0.1:18091/ats/apply/B?utm_source=dice"),
+                (job_native_gh, self.company_id, "route-mock-native-gh", "opaque-gh-1",
+                 "http://127.0.0.1:18090/ats/native/greenhouse/B?utm_source=dice"),
+                (job_native_gh_alias, self.company_id, "route-mock-native-gh-alias", "opaque-gh-2",
+                 "http://127.0.0.1:18090/ats/native/greenhouse/B?gh_src=hiringcafe"),
+                (job_native_lever, self.company_id, "route-mock-native-lever", "opaque-lever-1",
+                 "http://127.0.0.1:18090/ats/native/lever/B?utm_source=dice"),
+                (job_unverified, unverified_company, "route-mock-unverified", "unverified-opaque-b",
+                 "http://127.0.0.1:18090/ats/apply/B?utm_source=dice"),
+            )
+            for job_id, company_id, route_id, req, url in specs:
+                upsert(connection, m.jobs, {
+                    "id": job_id,
+                    "company_id": company_id,
+                    "requisition": req,
+                    "title": "Data Engineer",
+                    "description": f"Synthetic mock-ats posting {req}.",
+                    "skills": ["Python"],
+                    "location": "Remote",
+                    "remote_type": "REMOTE",
+                    "attributes": {},
+                })
+                upsert(connection, m.routes, {
+                    "id": route_id,
+                    "job_id": job_id,
+                    "company_id": company_id,
+                    "provider": "mock-ats",
+                    "tenant": "example",
+                    "requisition": req,
+                    "url": url,
+                })
+                if job_id not in (job_a, job_native_gh):
+                    upsert(connection, m.applications, {
+                        "id": identity(job_id, "fixture"),
+                        "job_id": job_id,
+                        "route_id": route_id,
+                        "profile_id": "fixture",
+                        "profile_version": profile_version,
+                        "state": "READY_TO_SUBMIT",
+                        "target": "MOCK",
+                        "fact_ids": [],
+                        "trace": [],
+                        "document_version": 1,
+                        "confirmation": None,
+                        "created_at": "2026-12-25T12:00:00+00:00",
+                        "submitted_at": None,
+                    })
+
+            for prior_state in ("SUBMITTING", "SUBMISSION_UNCONFIRMED", "CONFIRMED"):
+                with self.subTest(prior_state=prior_state):
+                    upsert(connection, m.applications, {
+                        "id": identity(job_a, "fixture"),
+                        "job_id": job_a,
+                        "route_id": "route-mock-a",
+                        "profile_id": "fixture",
+                        "profile_version": profile_version,
+                        "state": prior_state,
+                        "target": "MOCK",
+                        "fact_ids": [],
+                        "trace": [],
+                        "document_version": 1,
+                        "confirmation": None,
+                        "created_at": "2026-12-25T11:00:00+00:00",
+                        "submitted_at": "2026-12-25T11:01:00+00:00",
+                    }, replace=True)
+
+                    def is_dup(target_job_id):
+                        target_app = dict(connection.execute(select(m.applications).where(
+                            m.applications.c.id == identity(target_job_id, "fixture"))).mappings().one())
+                        target_job = dict(connection.execute(select(m.jobs).where(
+                            m.jobs.c.id == target_job_id)).mappings().one())
+                        return _duplicate_submission_exists(connection, target_app, target_job)
+
+                    self.assertTrue(is_dup(job_b))
+                    self.assertFalse(is_dup(job_other_req))
+                    self.assertFalse(is_dup(job_other_port))
+                    self.assertFalse(is_dup(job_native_gh_alias))
+                    self.assertFalse(is_dup(job_native_lever))
+                    self.assertFalse(is_dup(job_unverified))
+
+            # Native mock-ATS matches same native provider, stays separate from other providers.
+            upsert(connection, m.applications, {
+                "id": identity(job_native_gh, "fixture"),
+                "job_id": job_native_gh,
+                "route_id": "route-mock-native-gh",
+                "profile_id": "fixture",
+                "profile_version": profile_version,
+                "state": "CONFIRMED",
+                "target": "MOCK",
+                "fact_ids": [],
+                "trace": [],
+                "document_version": 1,
+                "confirmation": None,
+                "created_at": "2026-12-25T11:00:00+00:00",
+                "submitted_at": "2026-12-25T11:01:00+00:00",
+            }, replace=True)
+            app_gh_alias = dict(connection.execute(select(m.applications).where(
+                m.applications.c.id == identity(job_native_gh_alias, "fixture"))).mappings().one())
+            job_gh_alias_row = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == job_native_gh_alias)).mappings().one())
+            self.assertTrue(_duplicate_submission_exists(connection, app_gh_alias, job_gh_alias_row))
+
+            app_lever = dict(connection.execute(select(m.applications).where(
+                m.applications.c.id == identity(job_native_lever, "fixture"))).mappings().one())
+            job_lever_row = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == job_native_lever)).mappings().one())
+            self.assertFalse(_duplicate_submission_exists(connection, app_lever, job_lever_row))
 
     def test_tracking_url_aliases_attach_same_job_while_similar_titles_stay_separate(self):
         job_target = identity("submit-once-148", "platform-123")
