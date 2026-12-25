@@ -282,6 +282,35 @@ class RQWorkerLogSanitizationTests(unittest.TestCase):
             self.assertIsNone(record.exc_info)
             self.assertIsNone(record.exc_text)
 
+    def test_rq_registry_cleanup_keeps_job_and_error_class_but_redacts_payloads(self):
+        sanitizer = worker_main._RQLogSanitizer()
+        job_id = "synthetic-job-7f1a"
+        record = logging.LogRecord(
+            name="rq.registry", level=logging.WARNING, pathname=__file__, lineno=1,
+            msg="%s cleanup: %s %s",
+            args=(
+                "FailedJobRegistry", job_id,
+                "Moved to FailedJobRegistry, due to AbandonedJobError, "
+                "at 2026-12-25T00:00:00Z",
+            ),
+            exc_info=None,
+        )
+        self.assertTrue(sanitizer.filter(record))
+        rendered = logging.Formatter("%(asctime)s %(message)s").format(record)
+        self.assertIn(job_id, rendered)
+        self.assertIn("AbandonedJobError", rendered)
+        self.assertNotIn("2026-12-25T00:00:00Z", rendered)
+
+        leaked = logging.LogRecord(
+            name="rq.registry", level=logging.WARNING, pathname=__file__, lineno=1,
+            msg="%s cleanup: %s %s",
+            args=("FailedJobRegistry", job_id, "RuntimeError(" + CANARY + ")"),
+            exc_info=None,
+        )
+        self.assertTrue(sanitizer.filter(leaked))
+        self.assertNotIn(CANARY, leaked.getMessage())
+        self.assertIn(job_id, leaked.getMessage())
+
     def test_worker_startup_disables_job_description_logging(self):
         store = Mock()
         store.engine = Mock()

@@ -2,6 +2,7 @@
 import importlib
 import os
 import logging
+import re
 import threading
 
 from redis import Redis
@@ -66,6 +67,15 @@ class _RQLogSanitizer(logging.Filter):
     _LOGGERS = (
         "rq.worker", "rq.job", "rq.registry", "rq.queue", "rq.webhook", "rq.scripts",
     )
+    _REGISTRY_CLEANUP = re.compile(
+        r"Moved to FailedJobRegistry, due to "
+        r"(?P<error>[A-Za-z_][A-Za-z0-9_.]{0,127}), at .+",
+    )
+    _SECRET_SHAPED_ERROR = re.compile(
+        r"(?:^|[._:-])(?:api[_-]?key|access[_-]?(?:key|token)|secret|token|"
+        r"password|credential)(?:$|[._:-])",
+        re.IGNORECASE,
+    )
     _REDACTED_PATTERNS = (
         ("result: %r", "Worker %s: result: <redacted>", (0,)),
         ("received message: %s", "Worker %s: received message: <redacted>", (0,)),
@@ -89,6 +99,23 @@ class _RQLogSanitizer(logging.Filter):
             args = record.args if isinstance(record.args, tuple) else ()
             for marker, template, keep in self._REDACTED_PATTERNS:
                 if marker in message:
+                    if marker == "%s cleanup: %s %s" and len(args) >= 3:
+                        cleanup = args[2]
+                        match = (self._REGISTRY_CLEANUP.fullmatch(cleanup)
+                                 if isinstance(cleanup, str) else None)
+                        if (match is not None
+                                and not self._SECRET_SHAPED_ERROR.search(
+                                    match.group("error"))):
+                            # Keep bounded registry/job/error-class evidence
+                            # without the arbitrary exception string or timestamp.
+                            record.msg = (
+                                "%s cleanup: %s Moved to FailedJobRegistry, "
+                                "due to %s"
+                            )
+                            record.args = (
+                                args[0], args[1], match.group("error"),
+                            )
+                            break
                     if all(index < len(args) for index in keep):
                         record.msg = template
                         record.args = tuple(args[index] for index in keep)
