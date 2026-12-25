@@ -148,19 +148,22 @@ def _with_job_labels(connection, profile_id: str, reminders: list[dict]) -> list
     applications = {}
     if application_ids:
         application_rows = connection.execute(select(
-            m.applications.c.id, m.applications.c.state, m.applications.c.target,
+            m.applications.c.id, m.applications.c.job_id,
+            m.applications.c.state, m.applications.c.target,
         ).where(
             m.applications.c.profile_id == profile_id,
             m.applications.c.id.in_(application_ids),
+            m.applications.c.job_id.in_({item["job_id"] for item in reminders}),
         ))
-        applications = {app_id: (state, target)
-                        for app_id, state, target in application_rows}
+        applications = {(app_id, job_id): (state, target)
+                        for app_id, job_id, state, target in application_rows}
     enriched = []
     for item in reminders:
         result = {**item, "job_title": labels.get(item["job_id"], (None, None))[0],
                   "company": labels.get(item["job_id"], (None, None))[1]}
         if item.get("application_id") is not None:
-            state, target = applications.get(item["application_id"], (None, None))
+            state, target = applications.get(
+                (item["application_id"], item["job_id"]), (None, None))
             result["application_state"] = state
             result["application_target"] = target
         enriched.append(result)

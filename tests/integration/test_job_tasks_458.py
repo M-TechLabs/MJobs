@@ -337,9 +337,14 @@ class JobTasks458Tests(unittest.TestCase):
 
     def test_application_linked_tasks_are_explicit_editable_and_survive_restart(self):
         due = self.future_local()
+
+        def allow(_connection, _profile_id, _job_id, _application_id):
+            return True
+
         linked = create_job_task(self.store, "fixture", "task-job", "Prepare application",
                                  due, "America/Chicago", "linked-create",
-                                 application_id="application-linked")
+                                 application_id="application-linked",
+                                 authorize_application=allow)
         self.assertEqual(linked["application_id"], "application-linked")
         plain = create_job_task(self.store, "fixture", "task-job", "Job-only task",
                                 due, "America/Chicago", "plain-create")
@@ -348,25 +353,30 @@ class JobTasks458Tests(unittest.TestCase):
         # Replaying the same request with the same link is idempotent; changing the link conflicts.
         replay = create_job_task(self.store, "fixture", "task-job", "Prepare application",
                                  due, "America/Chicago", "linked-create",
-                                 application_id="application-linked")
+                                 application_id="application-linked",
+                                 authorize_application=allow)
         self.assertEqual(replay["id"], linked["id"])
         with self.assertRaisesRegex(ValueError, "different content"):
             create_job_task(self.store, "fixture", "task-job", "Prepare application",
                             due, "America/Chicago", "linked-create",
-                            application_id="application-other")
+                            application_id="application-other",
+                            authorize_application=allow)
 
         renamed = edit_job_task(self.store, "fixture", "task-job", linked["id"], "linked-rename",
-                                title="Submit application follow-up")
+                                title="Submit application follow-up",
+                                authorize_application=allow)
         self.assertEqual(renamed["application_id"], "application-linked")
         self.assertEqual(renamed["title"], "Submit application follow-up")
         relinked = edit_job_task(self.store, "fixture", "task-job", linked["id"], "linked-relink",
-                                 application_id="application-second")
+                                 application_id="application-second",
+                                 authorize_application=allow)
         self.assertEqual(relinked["application_id"], "application-second")
         cleared = edit_job_task(self.store, "fixture", "task-job", linked["id"], "linked-clear",
-                                application_id=None)
+                                application_id=None, authorize_application=allow)
         self.assertIsNone(cleared["application_id"])
         relinked = edit_job_task(self.store, "fixture", "task-job", linked["id"], "linked-again",
-                                 application_id="application-second")
+                                 application_id="application-second",
+                                 authorize_application=allow)
         self.assertEqual(relinked["application_id"], "application-second")
 
         for request_id, bad in (("bad-empty", ""), ("bad-space", "  "),
@@ -394,6 +404,12 @@ class JobTasks458Tests(unittest.TestCase):
         def deny(_connection, _profile_id, _job_id, _application_id):
             return False
 
+        # A non-null link never bypasses authority just because no callback was supplied.
+        with self.assertRaises(PermissionError):
+            create_job_task(self.store, "fixture", "task-job", "No authority link",
+                            self.future_local(), "America/Chicago", "no-authority-link",
+                            application_id="application-missing")
+        self.assertEqual(list_job_tasks(self.store, "fixture", "task-job"), [])
         with self.assertRaises(PermissionError):
             create_job_task(self.store, "fixture", "task-job", "Denied link",
                             self.future_local(), "America/Chicago", "denied-link",
@@ -411,10 +427,42 @@ class JobTasks458Tests(unittest.TestCase):
                                   authorize_application=allow)
         self.assertEqual(calls, [("fixture", "task-job", "application-linked")])
         calls.clear()
-        create_job_task(self.store, "fixture", "task-job", "Unlinked task",
-                        self.future_local(), "America/Chicago", "unlinked-task",
-                        authorize_application=allow)
+        unlinked = create_job_task(self.store, "fixture", "task-job", "Unlinked task",
+                                   self.future_local(), "America/Chicago", "unlinked-task",
+                                   authorize_application=allow)
         self.assertEqual(calls, [])
+        with self.assertRaises(PermissionError):
+            edit_job_task(self.store, "fixture", "task-job", unlinked["id"], "no-authority-edit",
+                          application_id="application-missing", authorize_application=None)
+        with self.assertRaises(PermissionError):
+            edit_job_task(self.store, "fixture", "task-job", unlinked["id"], "denied-edit-link",
+                          application_id="application-missing", authorize_application=deny)
+        self.assertIsNone(next(item for item in list_job_tasks(
+            self.store, "fixture", "task-job") if item["id"] == unlinked["id"])["application_id"])
+
+        # Clearing or relinking must authorize the existing link, not only the requested value.
+        with self.assertRaises(PermissionError):
+            edit_job_task(self.store, "fixture", "task-job", created["id"], "denied-clear",
+                          application_id=None, authorize_application=deny)
+        with self.assertRaises(PermissionError):
+            edit_job_task(self.store, "fixture", "task-job", created["id"], "denied-clear-none",
+                          application_id=None, authorize_application=None)
+
+        def only_second(_connection, _profile_id, _job_id, application_id):
+            return application_id == "application-second"
+
+        with self.assertRaises(PermissionError):
+            edit_job_task(self.store, "fixture", "task-job", created["id"], "denied-relink",
+                          application_id="application-second",
+                          authorize_application=only_second)
+        with self.assertRaises(PermissionError):
+            complete_job_task(self.store, "fixture", "task-job", created["id"],
+                              "denied-complete-none", authorize_application=None)
+        persisted = next(item for item in list_job_tasks(self.store, "fixture", "task-job")
+                         if item["id"] == created["id"])
+        self.assertEqual(persisted["application_id"], "application-linked")
+        self.assertEqual(persisted["status"], "OPEN")
+        self.assertEqual(persisted["title"], "Allowed link")
 
         for operation in (
                 lambda: edit_job_task(self.store, "fixture", "task-job", created["id"],
@@ -436,9 +484,14 @@ class JobTasks458Tests(unittest.TestCase):
         now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
         due_local = (now - timedelta(minutes=2)).astimezone(
             ZoneInfo("America/Chicago")).replace(tzinfo=None).isoformat(timespec="minutes")
+
+        def allow(_connection, _profile_id, _job_id, _application_id):
+            return True
+
         linked = create_job_task(self.store, "fixture", "task-job", "Linked reminder",
                                  due_local, "America/Chicago", "linked-reminder",
-                                 application_id="application-linked")
+                                 application_id="application-linked",
+                                 authorize_application=allow)
         due = due_job_task_reminders(self.store, "fixture", at=now)
         self.assertEqual([(row["task_id"], row["application_id"]) for row in due],
                          [(linked["id"], "application-linked")])
@@ -447,7 +500,7 @@ class JobTasks458Tests(unittest.TestCase):
         pending = pending_job_task_reminders(self.store, "fixture")
         self.assertEqual(pending[0]["application_id"], "application-linked")
         edit_job_task(self.store, "fixture", "task-job", linked["id"], "unlink-reminder",
-                      application_id=None)
+                      application_id=None, authorize_application=allow)
         self.assertIsNone(pending_job_task_reminders(self.store, "fixture")[0]["application_id"])
 
 

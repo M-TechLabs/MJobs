@@ -97,12 +97,22 @@ def _authorize_job(connection, profile_id: str, job_id: str, authorize) -> None:
 
 def _authorize_application(connection, profile_id: str, job_id: str,
                            application_id: str | None, authorize) -> None:
-    """An explicit application link must still be authorized by an owned application."""
-    if application_id is None or authorize is None:
+    """An explicit application link must be authorized by an owned application; fail closed."""
+    if application_id is None:
         return
     if not callable(authorize) or authorize(
             connection, profile_id, job_id, application_id) is not True:
         raise PermissionError("Application task authority is unavailable")
+
+
+def _authorize_application_links(connection, profile_id: str, job_id: str,
+                                  links, authorize) -> None:
+    seen = set()
+    for link in links:
+        if link is None or link in seen:
+            continue
+        seen.add(link)
+        _authorize_application(connection, profile_id, job_id, link, authorize)
 
 
 def _payload_matches(payload: dict, expected: dict) -> bool:
@@ -181,6 +191,7 @@ def list_job_tasks(store, profile_id: str, job_id: str, *, connection=None,
 def _append(store, profile_id: str, job_id: str, task_id: str,
             request_id: str, action: str, values: dict, authorize=None,
             validate=None, *, application_id: str | None = None,
+            existing_application_id: str | None = None,
             authorize_application=None) -> None:
     if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 200:
         raise ValueError("Request identifier is required")
@@ -196,8 +207,9 @@ def _append(store, profile_id: str, job_id: str, task_id: str,
         connection.execute(select(m.profiles.c.id).where(
             m.profiles.c.id == profile_id).with_for_update()).one()
         _authorize_job(connection, profile_id, job_id, authorize)
-        _authorize_application(connection, profile_id, job_id,
-                               application_id, authorize_application)
+        _authorize_application_links(
+            connection, profile_id, job_id,
+            (existing_application_id, application_id), authorize_application)
         existing = connection.execute(select(m.audit).where(
             m.audit.c.id == event_id)).mappings().one_or_none()
         if existing is not None:
@@ -253,6 +265,22 @@ def _require_open_task(store, profile_id: str, job_id: str, task_id: str, *,
     return task
 
 
+def _open_task_validator(store, profile_id: str, job_id: str, task_id: str,
+                         authorized_application_id: str | None,
+                         authorize_application):
+    """Re-check open state and any persisted link that differs from the authorized link."""
+    def validate(connection):
+        current = _require_open_task(store, profile_id, job_id, task_id,
+                                     connection=connection)
+        persisted_application = current.get("application_id")
+        if (persisted_application is not None
+                and persisted_application != authorized_application_id):
+            _authorize_application(connection, profile_id, job_id,
+                                   persisted_application, authorize_application)
+        return current
+    return validate
+
+
 def edit_job_task(store, profile_id: str, job_id: str, task_id: str,
                   request_id: str, *, title: str | None = None,
                   due_local: str | None = None, timezone_name: str | None = None,
@@ -275,8 +303,10 @@ def edit_job_task(store, profile_id: str, job_id: str, task_id: str,
     )
     _append(store, profile_id, job_id, task_id, request_id, "JOB_TASK_EDITED",
             {"task": updated}, authorize,
-            validate=lambda connection: _require_open_task(
-                store, profile_id, job_id, task_id, connection=connection),
+            validate=_open_task_validator(
+                store, profile_id, job_id, task_id, next_application,
+                authorize_application),
+            existing_application_id=current.get("application_id"),
             application_id=next_application,
             authorize_application=authorize_application)
     return next(item for item in list_job_tasks(store, profile_id, job_id)
@@ -296,8 +326,10 @@ def snooze_job_task(store, profile_id: str, job_id: str, task_id: str,
     _append(store, profile_id, job_id, task_id, request_id, "JOB_TASK_SNOOZED",
             {"snoozed_until": until, "snoozed_local": until_local,
              "snoozed_timezone": timezone_name, "snooze_fold": resolved_fold}, authorize,
-            validate=lambda connection: _require_open_task(
-                store, profile_id, job_id, task_id, connection=connection),
+            validate=_open_task_validator(
+                store, profile_id, job_id, task_id, task.get("application_id"),
+                authorize_application),
+            existing_application_id=task.get("application_id"),
             application_id=task.get("application_id"),
             authorize_application=authorize_application)
     return next(item for item in list_job_tasks(store, profile_id, job_id)
@@ -309,8 +341,10 @@ def complete_job_task(store, profile_id: str, job_id: str, task_id: str,
     task = _task_or_raise(store, profile_id, job_id, task_id)
     _append(store, profile_id, job_id, task_id, request_id,
             "JOB_TASK_COMPLETED", {}, authorize,
-            validate=lambda connection: _require_open_task(
-                store, profile_id, job_id, task_id, connection=connection),
+            validate=_open_task_validator(
+                store, profile_id, job_id, task_id, task.get("application_id"),
+                authorize_application),
+            existing_application_id=task.get("application_id"),
             application_id=task.get("application_id"),
             authorize_application=authorize_application)
     return next(item for item in list_job_tasks(store, profile_id, job_id)
@@ -323,8 +357,10 @@ def cancel_job_task(store, profile_id: str, job_id: str, task_id: str,
     task = _task_or_raise(store, profile_id, job_id, task_id)
     _append(store, profile_id, job_id, task_id, request_id,
             "JOB_TASK_CANCELLED", {}, authorize,
-            validate=lambda connection: _require_open_task(
-                store, profile_id, job_id, task_id, connection=connection),
+            validate=_open_task_validator(
+                store, profile_id, job_id, task_id, task.get("application_id"),
+                authorize_application),
+            existing_application_id=task.get("application_id"),
             application_id=task.get("application_id"),
             authorize_application=authorize_application)
     return next(item for item in list_job_tasks(store, profile_id, job_id)

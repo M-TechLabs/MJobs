@@ -550,6 +550,39 @@ class JobTasksRoutes458Tests(unittest.TestCase):
                     m.applications.c.id == "application-fixture")).scalar_one()
             self.assertEqual(state, "DRAFT")
 
+    def test_application_clear_and_relink_authorize_deny_all_without_clearing(self):
+        base = "/profiles/fixture/jobs/job-application/tasks"
+        body = {"title": "Linked task", "due_local": "2999-03-10T09:00",
+                "timezone": "UTC", "request_id": "clear-create",
+                "application_id": "application-fixture"}
+        with self.client(lambda _p: QuietHoursPolicy()) as client:
+            created = client.post(base, json=body)
+            self.assertEqual(created.status_code, 200, created.text)
+            task_id = created.json()["id"]
+        edit = {"title": "Linked task", "due_local": "2999-03-10T09:00",
+                "timezone": "UTC"}
+        before = self.row_count(m.audit)
+        deny_all = lambda _connection, _profile_id, _job_id, _application_id: False
+        for authority in (deny_all, None):
+            with self.client(lambda _p: QuietHoursPolicy(),
+                             application_authority=authority) as client:
+                for request_id, payload in (
+                        ("deny-clear", {**edit, "request_id": "deny-clear",
+                                        "application_id": None}),
+                        ("deny-omit", {**edit, "request_id": "deny-omit"}),
+                        ("deny-relink", {**edit, "request_id": "deny-relink",
+                                         "application_id": "application-fixture"})):
+                    response = client.post(f"{base}/{task_id}/edit", json=payload)
+                    expected = 503 if (authority is None and request_id == "deny-relink") else 404
+                    self.assertEqual(response.status_code, expected,
+                                     (authority, request_id, response.text))
+                self.assertEqual(self.row_count(m.audit), before)
+        with self.client(lambda _p: QuietHoursPolicy()) as client:
+            tasks = client.get(base).json()
+            self.assertEqual([(row["id"], row["application_id"]) for row in tasks],
+                             [(task_id, "application-fixture")])
+            self.assertEqual([event["type"] for event in tasks[0]["history"]], ["created"])
+
     def test_application_linked_task_production_authority_routes(self):
         body = {"title": "Linked via production authority", "due_local": "2999-03-10T09:00",
                 "timezone": "UTC", "request_id": "prod-app-link",
@@ -571,13 +604,19 @@ class JobTasksRoutes458Tests(unittest.TestCase):
         now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
         due_local = (now - timedelta(minutes=2)).astimezone(
             ZoneInfo("America/Chicago")).replace(tzinfo=None).isoformat(timespec="minutes")
+        allow = lambda _connection, _profile_id, _job_id, _application_id: True
         linked = create_job_task(
             self.store, "fixture", "job-application", "Prepare application follow-up",
             due_local, "America/Chicago", "linked-reminder-route",
-            application_id="application-fixture")
+            application_id="application-fixture", authorize_application=allow)
         unlinked = create_job_task(
             self.store, "fixture", "job-current", "Job-only reminder",
             due_local, "America/Chicago", "unlinked-reminder-route")
+        # A damaged cross-job link must not enrich the reminder with another job's application.
+        cross_job = create_job_task(
+            self.store, "fixture", "job-current", "Cross-job stale link",
+            due_local, "America/Chicago", "cross-job-reminder-route",
+            application_id="application-fixture", authorize_application=allow)
         with self.client(lambda _p: QuietHoursPolicy()) as client:
             scan = client.post("/profiles/fixture/task-reminders/scan")
             pending = client.get("/profiles/fixture/task-reminders")
@@ -592,13 +631,18 @@ class JobTasksRoutes458Tests(unittest.TestCase):
         self.assertTrue(rows[linked["id"]]["company"])
         self.assertIsNone(rows[unlinked["id"]]["application_id"])
         self.assertNotIn("application_state", rows[unlinked["id"]])
+        self.assertEqual(rows[cross_job["id"]]["application_id"], "application-fixture")
+        self.assertIsNone(rows[cross_job["id"]]["application_state"])
+        self.assertIsNone(rows[cross_job["id"]]["application_target"])
+        self.assertEqual(rows[cross_job["id"]]["job_title"], "Synthetic job-current")
         with self.client(lambda _p: QuietHoursPolicy()) as client:
             ack = client.post(
                 f"/profiles/fixture/task-reminders/{rows[linked['id']]['reminder_id']}/ack",
                 json={"request_id": "linked-reminder-ack"})
             self.assertEqual(ack.status_code, 200, ack.text)
             remaining = client.get("/profiles/fixture/task-reminders").json()
-            self.assertEqual([row["task_id"] for row in remaining], [unlinked["id"]])
+            self.assertEqual({row["task_id"] for row in remaining},
+                             {unlinked["id"], cross_job["id"]})
 
     def test_application_link_authority_fails_closed_when_unavailable(self):
         base = "/profiles/fixture/jobs/job-application/tasks"
@@ -611,10 +655,11 @@ class JobTasksRoutes458Tests(unittest.TestCase):
             self.assertEqual(response.status_code, 503, response.text)
             self.assertEqual(self.row_count(m.audit, action="JOB_TASK_CREATED"), 0)
         task = self.create_task("fixture", "job-application", "closed-existing")
+        allow = lambda _connection, _profile_id, _job_id, _application_id: True
         linked = create_job_task(
             self.store, "fixture", "job-application", "Existing linked task",
             "2999-03-10T09:00", "UTC", "closed-existing-link",
-            application_id="application-fixture")
+            application_id="application-fixture", authorize_application=allow)
         self.assertEqual(linked["application_id"], "application-fixture")
         before = self.row_count(m.audit)
         with self.client(lambda _p: QuietHoursPolicy(),
