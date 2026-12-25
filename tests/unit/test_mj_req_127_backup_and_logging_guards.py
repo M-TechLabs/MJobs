@@ -311,6 +311,46 @@ class RQWorkerLogSanitizationTests(unittest.TestCase):
         self.assertNotIn(CANARY, leaked.getMessage())
         self.assertIn(job_id, leaked.getMessage())
 
+        for error in ("CustomerEmail", "AbandonedJobErrorish",
+                      "SecretTokenError", "RuntimeError"):
+            with self.subTest(error=error):
+                adversarial = logging.LogRecord(
+                    name="rq.registry", level=logging.WARNING,
+                    pathname=__file__, lineno=1,
+                    msg="%s cleanup: %s %s",
+                    args=(
+                        "FailedJobRegistry", job_id,
+                        f"Moved to FailedJobRegistry, due to {error}, "
+                        f"at 2026-12-25T00:00:00Z {CANARY}",
+                    ),
+                    exc_info=None,
+                )
+                self.assertTrue(sanitizer.filter(adversarial))
+                rendered = logging.Formatter("%(asctime)s %(message)s").format(
+                    adversarial)
+                self.assertIn(job_id, rendered)
+                self.assertIn("<redacted>", rendered)
+                self.assertNotIn(error, rendered)
+                self.assertNotIn(CANARY, rendered)
+
+        trailing_payload = logging.LogRecord(
+            name="rq.registry", level=logging.WARNING, pathname=__file__, lineno=1,
+            msg="%s cleanup: %s %s",
+            args=(
+                "FailedJobRegistry", job_id,
+                "Moved to FailedJobRegistry, due to AbandonedJobError, at "
+                "2026-12-25T00:00:00Z " + CANARY,
+            ),
+            exc_info=None,
+        )
+        self.assertTrue(sanitizer.filter(trailing_payload))
+        rendered = logging.Formatter("%(asctime)s %(message)s").format(
+            trailing_payload)
+        self.assertIn(job_id, rendered)
+        self.assertIn("AbandonedJobError", rendered)
+        self.assertNotIn(CANARY, rendered)
+        self.assertNotIn("2026-12-25T00:00:00Z", rendered)
+
     def test_worker_startup_disables_job_description_logging(self):
         store = Mock()
         store.engine = Mock()
