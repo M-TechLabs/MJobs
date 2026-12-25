@@ -1,24 +1,24 @@
 {
   "schema_version": 1,
   "evidence_id": "MJ-REQ-135-PRE-SUBMIT-VALIDATION-E2E-20261224",
-  "review_round": 6,
-  "recorded_at_utc": "2026-12-25T03:21:22Z",
+  "review_round": 7,
+  "recorded_at_utc": "2026-12-25T05:29:10Z",
   "requirement_id": "MJ-REQ-135",
   "github_issue": 136,
   "issue_title": "[MJ-REQ-135] Application Validation",
   "status": "PARTIAL",
-  "scope": "One headless end-to-end mock ATS test covering all ten MJ-REQ-135 pre-submit checks, plus fail-closed guards for review and confirmation-submit payloads, exact canonical ATS POST paths, confirmation-stage CAPTCHA/AUTH barriers, browser-auth-required metadata, and the frozen-browser RQ timeout recovery fix. Current origin/main was merged without rebase at a2e41b9b813ae9bafeb94f1e295f8827fe014fc9, resolving mock_adapter conflict to keep main form-matching behavior together with the PR's barrier, payload and path guards.",
+  "scope": "One headless end-to-end mock ATS test covering all ten MJ-REQ-135 pre-submit checks, plus fail-closed guards for review and confirmation-submit payloads, exact canonical ATS POST paths, confirmation-stage CAPTCHA/AUTH barriers, browser-auth-required metadata, and the frozen-browser RQ timeout recovery fix. Latest origin/main was merged without rebase at f139dd8f93a1d372dc6f9abbca30991998b20d65, resolving mock_adapter conflict to keep main receipt validation and form matching together with the PR's barrier, payload and path guards.",
   "repository": "M-TechLabs/MJobs",
   "source": {
     "branch": "MulattoTech/finish-136-pre-submit-validation-e2e",
-    "base_commit": "a2e41b9b813ae9bafeb94f1e295f8827fe014fc9",
-    "parent_commit": "a2e41b9b813ae9bafeb94f1e295f8827fe014fc9",
-    "merge_commit": "a2e41b9b813ae9bafeb94f1e295f8827fe014fc9",
-    "upstream_main_merged": "ec20a9aefc64e884c6e582eb3b385b44de26a7bc",
-    "main_merge_base": "ec20a9aefc64e884c6e582eb3b385b44de26a7bc",
-    "prior_reviewed_head": "7359c75e2c71e01143da8012fe7fec11b8e9d89d",
-    "tested_commit": "968278855e54cfb889cbda953b15b1010d026987",
-    "tested_tree": "ccd5fc531e33c62d8ee7ff0998540e33d906701b",
+    "base_commit": "f139dd8f93a1d372dc6f9abbca30991998b20d65",
+    "parent_commit": "f139dd8f93a1d372dc6f9abbca30991998b20d65",
+    "merge_commit": "f139dd8f93a1d372dc6f9abbca30991998b20d65",
+    "upstream_main_merged": "b3d2fcd0b02bf6d341b0994787bff902e32ff111",
+    "main_merge_base": "b3d2fcd0b02bf6d341b0994787bff902e32ff111",
+    "prior_reviewed_head": "f919bf1f6ff9ea18773036ab90cb1edc643f4627",
+    "tested_commit": "f139dd8f93a1d372dc6f9abbca30991998b20d65",
+    "tested_tree": "8697294efa27bd1cda312086ca6e60ac571c5016",
     "evidence_only_on_top": true,
     "changed_paths": [
       "services/applications/mock_adapter.py",
@@ -26,11 +26,10 @@
       "tests/integration/test_ambiguous_submission_145.py"
     ],
     "review_fix_changed_paths": [
-      "services/applications/mock_adapter.py",
-      "tests/integration/test_ambiguous_submission_145.py"
+      "services/applications/mock_adapter.py"
     ],
     "source_sha256": {
-      "services/applications/mock_adapter.py": "EE537E4A2144AF773F7A0DE4D832A4E9EADE301EEB13DAFDC7A94FEAC39D2718",
+      "services/applications/mock_adapter.py": "B0C73148778DFDE7A963F5DCC7F41B942E6C6D342717B378E8AD1BFD5AB05F6E",
       "services/applications/preflight.py": "E22936336AD2AC14CA489628D4ACB51BFFE06D3B08B67F13848B93943F504AF9",
       "tests/browser/test_mock_application_validation_135.py": "5B330FEB2F5F45B5753B0C25A843CE227C022B3E6D7E75C106FB2FC493B200CF",
       "tests/integration/test_ambiguous_submission_145.py": "95B6A136B524CE6C47528996D6AE7D7C35331B4A33028CCDEADC0519365F9BF4"
@@ -46,10 +45,10 @@
   },
   "gaps_exposed_and_fixed": [
     {
-      "check": "merge compatibility with main form matching",
-      "observation": "Merging origin/main conflicted in services/applications/mock_adapter.py. Main's form-matching behavior replaced label locators with matched control locators and its test rejects label locators; an initial conflict resolution left label-based identity readback, failing main's test_mock_form_matching_131 and the ambiguous-submission browser double.",
-      "fix": "Resolved the conflict without rebase at a2e41b9b8, keeping main's form-matching flow and the PR's barrier, submit payload and canonical POST path guards; identity/contact readback now uses main's matched control locators, and the ambiguous-submission fake locator exposes input_value through matched control names.",
-      "verified": "The merged targeted test set (new E2E validation, main form matching, mock application, ambiguous submission, profile metadata order, preflight, validation) passed 49 tests and 13 subtests on the exact tested tree; the disposable Linux frozen-browser RQ test also passed after merge."
+      "check": "merge compatibility with latest main",
+      "observation": "Merging latest origin/main conflicted in services/applications/mock_adapter.py where main added stricter receipt timestamp/reference validation constants alongside form-matching behavior; the PR's barrier, payload and path guard helpers also live in that module.",
+      "fix": "Resolved the conflict without rebase at f139dd8f9, keeping main's receipt validation and form-matching flow together with the PR's barrier, submit/review payload and canonical POST path guards.",
+      "verified": "The merged targeted test set (new E2E validation, main form matching, mock application, mock answer bindings, ambiguous submission, profile metadata order, browser profile refusal, preflight, validation, supporting documents, mock dynamic review, named browser profile) passed 75 tests and 31 subtests on the exact tested tree."
     },
     {
       "check": "frozen-browser RQ timeout recovery",
@@ -109,17 +108,11 @@
   "requirement_mapping_note": "Issue #136 maps to MJ-REQ-135 (Application Validation); MJ-REQ-136 maps to issue #137. Merge commit e43701332 incorrectly carried the trailer Requirement: MJ-REQ-136; source commit bedab39e923e4108a50f77b1537fadb74710adf4 records the correction, and this refresh keeps Requirement #136 / MJ-REQ-135.",
   "executed_checks": [
     {
-      "command": "python -m pytest -q tests/browser/test_mock_application_validation_135.py tests/browser/test_mock_form_matching_131.py tests/browser/test_mock_application.py tests/integration/test_ambiguous_submission_145.py tests/integration/test_mock_adapter_profile_metadata_order.py tests/integration/test_application_preflight.py tests/integration/test_application_validation_135.py -p no:cacheprovider",
+      "command": "python -m pytest -q tests/browser/test_mock_application_validation_135.py tests/browser/test_mock_form_matching_131.py tests/browser/test_mock_application.py tests/browser/test_mock_answer_bindings.py tests/integration/test_ambiguous_submission_145.py tests/integration/test_mock_adapter_profile_metadata_order.py tests/integration/test_mock_browser_profile_refusal_172.py tests/integration/test_application_preflight.py tests/integration/test_application_validation_135.py tests/integration/test_application_supporting_documents.py tests/integration/test_mock_dynamic_review.py tests/integration/test_named_browser_profile.py -p no:cacheprovider",
       "result": "PASS",
-      "tests": 49,
-      "subtests": 13,
-      "details": "Runs on exact tested source commit 968278855e54cfb889cbda953b15b1010d026987 / tree ccd5fc531e33c62d8ee7ff0998540e33d906701b; keeps both main form-matching behavior and the PR's pre-submit safety guards."
-    },
-    {
-      "command": "docker run --rm --name mjobs-rq-freeze-<random> --cpus 2 --memory 4g -e PYTHONUNBUFFERED=1 -e PYTHONDONTWRITEBYTECODE=1 -e PLAYWRIGHT_BROWSERS_PATH=/opt/playwright -e MJOBS_REDIS_URL=redis://127.0.0.1:6379/0 -v <worktree>:/workspace:ro -w /workspace --entrypoint bash mjobs-main-integration:bf2ed4f -lc \"redis-server --daemonize yes --save '' --appendonly no --databases 16 --logfile /tmp/redis.log && python -u -m pytest -q tests/integration/test_rq_workhorse_recovery.py::RqWorkhorseRecoveryTests::test_frozen_mock_browser_timeout_reaps_captured_descendants -p no:cacheprovider -s\"",
-      "result": "PASS",
-      "tests": 1,
-      "details": "Disposable Linux container test passed after merge in 42.56s: mechanism rq-timeout-exception, observation_error null, terminal_after_seconds 30.11, operation state DEAD_LETTERED with error JobTimeoutException, RQ status finished, browser process EXITED; container removed and verified absent via docker ps -a filter."
+      "tests": 75,
+      "subtests": 31,
+      "details": "Runs on exact tested source commit f139dd8f93a1d372dc6f9abbca30991998b20d65 / tree 8697294efa27bd1cda312086ca6e60ac571c5016; keeps both main receipt validation/form-matching behavior and the PR's pre-submit safety guards."
     },
     {
       "command": "python -m tools.verification.catalogue && python -m tools.verification.progress validate && python -m tools.verification.progress_dashboard --check && python -m tools.ci.check_repository && python -m py_compile services/applications/mock_adapter.py tests/browser/test_mock_application_validation_135.py && git diff --check origin/main...HEAD",
@@ -128,8 +121,8 @@
     },
     {
       "command": "python -m tools.verification.commit_provenance --commit HEAD",
-      "result": "PASS",
-      "details": "Provenance complete for 2 source files on source commit 968278855e54cfb889cbda953b15b1010d026987."
+      "result": "SKIP",
+      "details": "Source commit f139dd8f93a1d372dc6f9abbca30991998b20d65 is a human-authored merge commit; commit_provenance returns SKIP (AI trailers not required for the merge commit)."
     }
   ],
   "not_run_or_limited": {
@@ -138,12 +131,13 @@
     "postgresql": "NOT_RUN",
     "live_native_ats_or_external_network": "NOT_RUN",
     "full_repository_suites": "NOT_RUN",
-    "docker_fixture": "Only the bounded disposable Linux test container above ran; it was removed and no Compose fixture or long-lived host process was started",
+    "docker_fixture": "No container was run for this merge-only head; prior frozen-browser container verification was on the previous head and was not rerun here",
     "gitleaks": "NOT_RUN locally; only the CI secret-scan job or approved Docker temp-clone path is authorized and no local binary was used",
     "external_application_submission": "OFF"
   },
   "limitations": [
-    "MJ-REQ-135 and issue #136 remain PARTIAL; this record verifies the bounded local headless mock ATS pre-submit validation slice, merge compatibility with current main, and the frozen-browser RQ timeout regression.",
+    "MJ-REQ-135 and issue #136 remain PARTIAL; this record verifies the bounded local headless mock ATS pre-submit validation slice and merge compatibility with current main on the exact tested tree.",
+    "Frozen-browser Linux container verification was previously run on commit 0be8f98df and is not claimed as rerun on this merge-only head.",
     "Live provider/native ATS behavior, hosted CI / required, independent non-author review, PostgreSQL concurrency and full repository suites are not claimed.",
     "Canonical acceptance matrices and single-writer planning files were not changed; coordinator/integration owner retains acceptance, PR arming/merge, and issue closure."
   ],
