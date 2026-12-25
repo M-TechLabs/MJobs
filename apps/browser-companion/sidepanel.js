@@ -1966,7 +1966,7 @@ function previewEditedCoverLetter() {
   byId('cover-facts').textContent = reviewed.factEvidence.map(fact =>
     `${fact.factId} — ${fact.source} (${fact.kind})`).join('\n')
     + `\n${reviewed.factEvidence.length} approved fact${reviewed.factEvidence.length === 1 ? '' : 's'} verified for the current profile revision. Company claim source sentences remain visible above.`;
-  coverEditStatus.textContent = 'Edited draft verified. Review the before/after diff and provenance, then load an existing application to save.';
+  coverEditStatus.textContent = 'Edited draft preview ready. MJobs will check every added or changed sentence against approved facts and company source sentences before saving.';
 }
 
 async function loadCoverLetterApplications() {

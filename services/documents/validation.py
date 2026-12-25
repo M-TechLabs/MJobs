@@ -210,12 +210,15 @@ def validate_assertions(kind, paragraphs, profile, fact_ids, job_title=None, tem
     return _claim_evidence(fact_ids, eligible, profile_facts)
 
 
-def validate_reviewed_cover_letter_edit(paragraphs, profile, fact_ids, company_claims):
+def validate_reviewed_cover_letter_edit(
+    paragraphs, profile, fact_ids, company_claims, *, baseline_text,
+):
     """Validate an explicitly user-edited letter against retained provenance.
 
     Freeform wording is user-authored, while its source fact set and every
-    company claim remain bound to the checked generated preview. New dates or
-    numeric claims without a career fact or cited company source are rejected.
+    company claim remain bound to the checked generated preview. Every sentence
+    added or changed from that preview must quote whole words from a current
+    approved fact or a source sentence attached to a verified company claim.
     """
     if (not isinstance(paragraphs, list) or not paragraphs or len(paragraphs) > 100
             or any(not isinstance(text, str) or len(text) > 4000
@@ -223,6 +226,8 @@ def validate_reviewed_cover_letter_edit(paragraphs, profile, fact_ids, company_c
         raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter paragraphs are invalid')
     if not any(text.strip() for text in paragraphs):
         raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter is empty')
+    if not isinstance(baseline_text, str) or not baseline_text.strip():
+        raise PreparationError('UNSUPPORTED_CLAIM', 'Generated cover letter baseline is unavailable')
     profile_facts = profile.get('facts') if isinstance(profile, dict) else None
     if not isinstance(profile_facts, list):
         raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter facts are unavailable')
@@ -248,7 +253,6 @@ def validate_reviewed_cover_letter_edit(paragraphs, profile, fact_ids, company_c
                 or not claim['text'].strip() or not isinstance(claim.get('sources'), list)
                 or not claim['sources'] or claim['text'] not in full_text):
             raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter removed or ungrounded a company claim')
-        trusted_source_texts.append(claim['text'])
         for source in claim['sources']:
             if (not isinstance(source, dict) or not isinstance(source.get('sentence'), str)
                     or not source['sentence'].strip()):
@@ -259,6 +263,32 @@ def validate_reviewed_cover_letter_edit(paragraphs, profile, fact_ids, company_c
                 raise PreparationError('UNSUPPORTED_CLAIM', 'Edited cover letter company source evidence is invalid')
             trusted_source_texts.append(source['sentence'])
             trusted_source_texts.extend(value for value in preceding if value.strip())
+    from services.company_discovery.company_context_refresh import (
+        _normalize_support_text,
+        _quotes_whole_words,
+    )
+    from services.documents.company_claim_sources import _sentences
+
+    def sentence_texts(value):
+        return [sentence for block in value.splitlines()
+                for sentence in _sentences(block) if _normalize_support_text(sentence)]
+
+    baseline_sentences = {
+        _normalize_support_text(sentence) for sentence in sentence_texts(baseline_text)
+    }
+    normalized_sources = [
+        _normalize_support_text(source) for source in trusted_source_texts
+        if isinstance(source, str) and _normalize_support_text(source)
+    ]
+    for sentence in sentence_texts('\n'.join(paragraphs)):
+        normalized = _normalize_support_text(sentence)
+        if normalized in baseline_sentences:
+            continue
+        if not any(_quotes_whole_words(normalized, source) for source in normalized_sources):
+            raise PreparationError(
+                'UNSUPPORTED_CLAIM',
+                'Edited cover letter adds wording without approved fact or company source support',
+            )
     _reject_novel_tokens(paragraphs, trusted_source_texts)
     return {
         **_claim_evidence(fact_ids, eligible, profile_facts),

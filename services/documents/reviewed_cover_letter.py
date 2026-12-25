@@ -513,6 +513,7 @@ def materialize_reviewed_preview(
         from services.documents.validation import validate_reviewed_cover_letter_edit
         claim_validation = validate_reviewed_cover_letter_edit(
             paragraphs, profile, generated_context["fact_ids"], preview.get("company_claims"),
+            baseline_text=preview.get("preview_text"),
         )
         context["user_edited"] = True
         context["edited_text_sha256"] = preview_sha256

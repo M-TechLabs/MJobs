@@ -1601,7 +1601,7 @@ test('cover letter preview waits for an exact match, verifies facts, and shows b
   assert.equal(harness.elements.get('cover-before').textContent, firstText);
   assert.match(harness.elements.get('cover-after').textContent, /welcome a conversation/);
   assert.match(harness.elements.get('cover-diff').textContent, /\+ I would welcome a conversation/);
-  assert.match(harness.elements.get('cover-edit-status').textContent, /verified/);
+  assert.match(harness.elements.get('cover-edit-status').textContent, /MJobs will check/);
   harness.elements.get('cover-style').value = 'warm';
   harness.elements.get('cover-length').value = 'concise';
   await activate(harness, 'cover-preview-button');
@@ -1636,12 +1636,12 @@ test('edited cover letter requires preview and explicit review, then saves exact
   await activate(harness, 'cover-preview-button');
   await waitForPanel(() => harness.elements.get('cover-result').hidden === false);
   const generated = harness.elements.get('cover-editor').value;
-  const edited = `${generated}\n\nI would welcome the opportunity to contribute.`;
+  const edited = `${generated}\n\nTypeScript and Python`;
   harness.elements.get('cover-editor').value = edited;
   harness.elements.get('cover-editor').listeners.input();
   assert.equal(harness.elements.get('cover-edit-preview-button').disabled, false);
   await activate(harness, 'cover-edit-preview-button');
-  assert.match(harness.elements.get('cover-diff').textContent, /\+ I would welcome the opportunity/);
+  assert.match(harness.elements.get('cover-diff').textContent, /\+ TypeScript and Python/);
   await activate(harness, 'cover-load-apps-button');
   await waitForPanel(() => harness.elements.get('cover-approval-fields').hidden === false);
   assert.equal(fixture.coverReviewBodies.length, 0);

@@ -142,7 +142,7 @@ const data = JSON.parse(require('node:fs').readFileSync(process.argv[3], 'utf8')
         )
         self.assertEqual(preview_response.status_code, 200, preview_response.text)
         preview = preview_response.json()
-        edited_text = preview["preview_text"] + "\n\nI would welcome the opportunity to contribute."
+        edited_text = preview["preview_text"] + "\n\n" + profile["facts"][0]["text"]
         application_id = prepare(self.store, self.job["id"], "fixture", self.root / "documents")
         saved = self.client.post(
             f"/profiles/fixture/applications/{application_id}/cover-letter-reviews",
@@ -181,6 +181,7 @@ const data = JSON.parse(require('node:fs').readFileSync(process.argv[3], 'utf8')
         ).splitlines()
         receipt = validate_reviewed_cover_letter_edit(
             supported, self.profile, fact_ids, [claim],
+            baseline_text="I would welcome the opportunity.",
         )
         self.assertEqual(receipt["company_claims_preserved"], 1)
         self.assertEqual(receipt["strategy"],
@@ -188,10 +189,19 @@ const data = JSON.parse(require('node:fs').readFileSync(process.argv[3], 'utf8')
         with self.assertRaises(PreparationError):
             validate_reviewed_cover_letter_edit(
                 ["I would welcome the opportunity."], self.profile, fact_ids, [claim],
+                baseline_text="I would welcome the opportunity.",
             )
         with self.assertRaises(PreparationError):
             validate_reviewed_cover_letter_edit(
                 ["I would lead 250 teams."], self.profile, fact_ids, [],
+                baseline_text="I would welcome the opportunity.",
+            )
+        with self.assertRaises(PreparationError):
+            validate_reviewed_cover_letter_edit(
+                ["I would welcome the opportunity.",
+                 "This company has an unmatched culture of kindness."],
+                self.profile, fact_ids, [],
+                baseline_text="I would welcome the opportunity.",
             )
 
     def test_real_resume_draft_edit_preview_and_save_serialize_into_companion_adapters(self):

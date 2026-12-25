@@ -120,10 +120,23 @@ def validated_letter_preview(store, document, output_dir):
                 "DOCUMENT_CONTENT_MISMATCH",
                 "Edited cover-letter text differs from its reviewed revision",
             )
+        baseline_paragraphs, _ = build_cover_letter(
+            profile, context.get("job_snapshot", {}), profile["facts"],
+            context.get("style"), context.get("length"),
+            selected_stories=selected_stories,
+        )
+        baseline_text = "\n\n".join(baseline_paragraphs)
+        if hashlib.sha256(baseline_text.encode("utf-8")).hexdigest() != context.get(
+                "generated_preview_sha256"):
+            raise PreparationError(
+                "DOCUMENT_CONTENT_MISMATCH",
+                "Edited cover-letter baseline differs from its reviewed source snapshot",
+            )
         paragraphs = text[:-1].splitlines()
         from services.documents.validation import validate_reviewed_cover_letter_edit
         validate_reviewed_cover_letter_edit(
             paragraphs, profile, document["fact_ids"], context.get("company_claims"),
+            baseline_text=baseline_text,
         )
     elif document["template"] == COVER_LETTER_TEMPLATE:
         paragraphs, _ = build_cover_letter(
