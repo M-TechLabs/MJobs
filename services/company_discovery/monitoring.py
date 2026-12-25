@@ -18,6 +18,7 @@ from services.company_discovery.monitoring_policy import MonitoringPolicy, next_
 from services.company_discovery.source_learning import source_schedule_learning
 from services.company_discovery.domains import VERIFIED_METHODS
 from services.company_discovery.endpoints import (
+    _external_documentation_url_reason,
     documented_feed_admission, machine_readable_job_endpoints, parse_public_job_feed,
     parse_structured_html_jobs,
 )
@@ -1390,7 +1391,8 @@ _FEED_DECLARATION_BASES = frozenset({
     'RSS_ATOM',
     'GENERIC_JSON',
 })
-_FEED_VERIFICATION_BASIS = 'SAME_ORIGIN_DECLARATION_AND_OBSERVED_FORMAT'
+_FEED_VERIFICATION_BASIS = 'SAME_ORIGIN_EXTERNAL_DOCUMENTATION_AND_OBSERVED_FORMAT'
+_LEGACY_FEED_VERIFICATION_BASIS = 'SAME_ORIGIN_DECLARATION_AND_OBSERVED_FORMAT'
 _FEED_VERIFIED_TIER = 'DOCUMENTED_PUBLIC_FEED'
 _FEED_UNVERIFIED_TIERS = frozenset({'RSS_ATOM', 'PUBLIC_STRUCTURED_JSON'})
 _FEED_OBSERVED_MEDIA_TYPES = frozenset({
@@ -1409,6 +1411,11 @@ _FEED_VERIFICATION_REASONS = frozenset({
     'RESPONSE_MEDIA_TYPE_MISMATCH',
     'RESPONSE_FINAL_URL_MISMATCH',
     'FEED_FORMAT_MISMATCH',
+    'EXTERNAL_DOCUMENTATION_UNVERIFIED',
+    'EXTERNAL_DOCUMENTATION_HTTPS_REQUIRED',
+    'EXTERNAL_DOCUMENTATION_PORT_INVALID',
+    'EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED',
+    'EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED',
 })
 _MAX_FEED_REASONS = len(_FEED_VERIFICATION_REASONS)
 
@@ -1417,14 +1424,30 @@ def _valid_feed_declaration_receipt(declaration):
     """Validate bounded documented-feed verification provenance in a receipt."""
     if type(declaration) is not dict:
         return False
-    expected_keys = {
+    legacy_keys = {
         'page_url', 'media_type', 'basis',
         'endpoint_documentation_verified', 'verification',
     }
-    if set(declaration) != expected_keys:
+    external_keys = legacy_keys | {
+        'external_documentation_url', 'external_documentation_verified',
+        'same_origin_declaration_verified',
+    }
+    if set(declaration) not in (legacy_keys, external_keys):
         return False
+    legacy_receipt = set(declaration) == legacy_keys
     verified = declaration.get('endpoint_documentation_verified')
-    if type(verified) is not bool:
+    external_verified = declaration.get('external_documentation_verified', False)
+    same_origin_verified = declaration.get('same_origin_declaration_verified', verified)
+    if (type(verified) is not bool or type(external_verified) is not bool
+            or type(same_origin_verified) is not bool):
+        return False
+    external_url = declaration.get('external_documentation_url')
+    if external_url is not None and (
+            type(external_url) is not str or not external_url.startswith('https://')
+            or len(external_url) > 2000
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in external_url)):
+        return False
+    if external_verified and external_url is None:
         return False
     page_url = declaration.get('page_url')
     if page_url is not None and (
@@ -1449,15 +1472,48 @@ def _valid_feed_declaration_receipt(declaration):
         'status', 'basis', 'precedence_tier', 'precedence_order',
         'observed_media_type', 'reasons',
     }
-    if not required_vkeys.issubset(vkeys) or not vkeys - required_vkeys <= {'observed_format'}:
+    if not required_vkeys.issubset(vkeys) or not vkeys - required_vkeys <= {
+            'observed_format', 'external_documentation_url', 'external_documentation_basis',
+            'external_documentation_redirect_chain'}:
+        return False
+    redirect_chain = verification.get('external_documentation_redirect_chain')
+    if redirect_chain is not None and (
+            type(redirect_chain) is not list or not 1 <= len(redirect_chain) <= 12
+            or any(type(value) is not str or not value.startswith('https://')
+                   or len(value) > 2000 for value in redirect_chain)):
+        return False
+    if external_verified and any(
+            _external_documentation_url_reason(value) is not None for value in redirect_chain):
+        return False
+    if external_verified:
+        final_documentation_url = verification.get('external_documentation_url')
+        if (type(final_documentation_url) is not str
+                or verification.get('external_documentation_basis') != 'EXACT_ENDPOINT_REFERENCE'
+                or redirect_chain is None or not redirect_chain
+                or redirect_chain[0] != external_url
+                or redirect_chain[-1] != final_documentation_url):
+            return False
+    elif ('external_documentation_url' in verification
+          or 'external_documentation_basis' in verification
+          or 'external_documentation_redirect_chain' in verification):
         return False
     status = verification.get('status')
-    if type(status) is not str or status not in {'VERIFIED', 'UNVERIFIED'}:
+    if type(status) is not str or status not in {
+            'VERIFIED', 'COMPANY_DECLARED', 'SAME_ORIGIN_VERIFIED', 'UNVERIFIED'}:
         return False
     if (status == 'VERIFIED') != verified:
         return False
+    if status in {'COMPANY_DECLARED', 'SAME_ORIGIN_VERIFIED'} and (
+            not same_origin_verified or external_verified or verified):
+        return False
+    if status == 'VERIFIED' and (
+            not same_origin_verified or (not external_verified and not legacy_receipt)):
+        return False
+    if status == 'UNVERIFIED' and verified:
+        return False
     verification_basis = verification.get('basis')
-    if type(verification_basis) is not str or verification_basis != _FEED_VERIFICATION_BASIS:
+    if type(verification_basis) is not str or verification_basis not in {
+            _FEED_VERIFICATION_BASIS, _LEGACY_FEED_VERIFICATION_BASIS}:
         return False
     tier = verification.get('precedence_tier')
     order = verification.get('precedence_order')
@@ -1465,6 +1521,8 @@ def _valid_feed_declaration_receipt(declaration):
             or type(order) is not int
             or not 1 <= order <= len(REQUIREMENT_COLLECTION_PRECEDENCE)
             or collection_precedence_order(tier) != order):
+        return False
+    if (tier == _FEED_VERIFIED_TIER) != (status == 'VERIFIED'):
         return False
     observed_media_type = verification.get('observed_media_type')
     if (type(observed_media_type) is not str or len(observed_media_type) > 16
@@ -1782,7 +1840,8 @@ def _verify_company_source(store, operation, check):
                             raise PublicFetchError('REDIRECT_BLOCKED')
                         ats_endpoint_redirected = final_endpoint != source['endpoint']
                         parse_public_job_feed(response.text, source['collection_strategy'])
-                        verify_feed_declaration = _feed_declaration_admission(matched_feed, response)
+                        verify_feed_declaration = _feed_declaration_admission(
+                            matched_feed, response, authorized)
                         available, outcome = True, 'ENDPOINT_AVAILABLE'
                         ats_endpoint_observation = _verify_endpoint_ats_observation(
                             detected, response, source, operation, spec)
@@ -1864,7 +1923,7 @@ def _verify_company_source(store, operation, check):
         raise PublicFetchError(str(failure) if str(failure).isidentifier() else 'MONITOR_VERIFY_INVALID') from None
 
 
-def _feed_declaration_admission(feed, response):
+def _feed_declaration_admission(feed, response, check=None):
     """Verify one declared employer feed against its bounded HTTP response."""
     if not isinstance(feed, dict) or "declaration" not in feed:
         return None
@@ -1880,16 +1939,46 @@ def _feed_declaration_admission(feed, response):
                         break
     except (AttributeError, TypeError):
         response_media_type = None
+    external_documentation_body = None
+    external_documentation_url = None
+    external_documentation_redirect_chain = None
+    declaration = feed.get("declaration")
+    declared_documentation_url = (
+        declaration.get("external_documentation_url")
+        if isinstance(declaration, dict) else None)
+    if (isinstance(declared_documentation_url, str)
+            and _external_documentation_url_reason(declared_documentation_url) is None):
+        try:
+            documentation_response = _fetch_external_feed_documentation(
+                declared_documentation_url, check or (lambda: None))
+            external_documentation_body = documentation_response.text
+            external_documentation_url = str(
+                getattr(documentation_response, "url", "") or "") or None
+            external_documentation_redirect_chain = [
+                str(getattr(hop, "url", "") or "")
+                for hop in getattr(documentation_response, "history", ())
+            ]
+        except (PublicFetchError, ValueError):
+            pass
     admission = documented_feed_admission(
         feed,
         body=response.text,
         response_media_type=response_media_type,
         final_url=str(getattr(response, "url", "") or "") or None,
+        external_documentation_body=external_documentation_body,
+        external_documentation_url=external_documentation_url,
+        external_documentation_redirect_chain=external_documentation_redirect_chain,
     )
     declaration = admission["feed"].get("declaration")
     if not _valid_feed_declaration_receipt(declaration):
         return None
     return declaration
+
+
+def _fetch_external_feed_documentation(documentation_url, check):
+    """Fetch explicitly linked documentation through the public GET client."""
+    with closing(PublicCompanyClient(documentation_url, check=check, total_timeout=10)) as client:
+        return client.get(documentation_url)
 
 
 def refresh_company_source(store, operation, check=None):
@@ -2001,7 +2090,8 @@ def refresh_company_source(store, operation, check=None):
                 if _url(str(response.url), 'ENDPOINT') != source['endpoint']:
                     raise PublicFetchError('MONITOR_FEED_CHANGED')
                 items = parse_public_job_feed(response.text, source['collection_strategy'])
-                refresh_feed_declaration = _feed_declaration_admission(matched_feed, response)
+                refresh_feed_declaration = _feed_declaration_admission(
+                    matched_feed, response, authorized)
                 endpoint_response = response
                 from services.company_discovery.application_links import sample_feed_links
                 reports = sample_feed_links(items, source['collection_strategy'], source['endpoint'], client, check=authorized)

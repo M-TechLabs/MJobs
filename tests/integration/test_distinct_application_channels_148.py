@@ -435,7 +435,6 @@ class DistinctApplicationChannelApiTests(DistinctApplicationsFixture):
         return admitted, legacy_id
 
     def test_all_distinct_queues_and_prepares_each_proven_channel_in_one_operation(self):
-        proofs = self.proofs()
         rejected = self.client.post("/applications", json={
             "profile_id": "fixture", "job_id": self.job_id,
             "request_id": "all-distinct-channel-unproven-1",
@@ -449,6 +448,18 @@ class DistinctApplicationChannelApiTests(DistinctApplicationsFixture):
             connection.execute(delete(m.routes).where(
                 m.routes.c.id.in_((self.route_gh_alias, self.route_unproven)),
             ))
+            # Exercise genuinely bulk fan-out with more than two distinct
+            # proven routes. This remains synthetic and reuses the verified
+            # Greenhouse tenant already established by the fixture.
+            upsert(connection, m.routes, {
+                "id": "route-gh-148-second-requisition",
+                "job_id": self.job_id,
+                "company_id": self.company_id,
+                "provider": "greenhouse",
+                "tenant": "acme",
+                "requisition": "424243",
+                "url": "https://job-boards.greenhouse.io/acme/jobs/424243",
+            })
 
         response = self.client.post("/applications", json={
             "profile_id": "fixture", "job_id": self.job_id,
@@ -457,7 +468,11 @@ class DistinctApplicationChannelApiTests(DistinctApplicationsFixture):
         })
         self.assertEqual(response.status_code, 202, response.text)
         admitted = response.json()
-        self.assertEqual(set(admitted["route_ids"]), {self.route_gh, self.route_lever})
+        third_route = "route-gh-148-second-requisition"
+        self.assertEqual(
+            set(admitted["route_ids"]), {self.route_gh, self.route_lever, third_route},
+        )
+        proofs = self.proofs()
         expected_ids = [identity(self.job_id, "fixture")]
         expected_ids.extend(
             identity("application-channel", self.job_id, "fixture", proofs[route_id])
@@ -467,11 +482,11 @@ class DistinctApplicationChannelApiTests(DistinctApplicationsFixture):
 
         completed = execute_operation(admitted["operation_id"])
         self.assertEqual(completed["status"], "COMPLETED", completed)
-        self.assertEqual(self.store.count("applications"), 2)
+        self.assertEqual(self.store.count("applications"), 3)
         self.assertEqual(
             {self.store.application(application_id)["route_id"]
              for application_id in expected_ids},
-            {self.route_gh, self.route_lever},
+            {self.route_gh, self.route_lever, third_route},
         )
 
         replay = self.client.post("/applications", json={
