@@ -15,6 +15,7 @@ TASK_ACTIONS = ("JOB_TASK_CREATED", "JOB_TASK_EDITED", "JOB_TASK_SNOOZED",
                 "JOB_TASK_COMPLETED", "JOB_TASK_CANCELLED", "JOB_TASK_REMINDER_QUEUED",
                 "JOB_TASK_REMINDER_ACKNOWLEDGED")
 TASK_ENTITY_PREFIX = "job-task-list"
+_UNSET = object()
 
 
 def _task_entity(profile_id: str, job_id: str) -> str:
@@ -55,13 +56,17 @@ def _resolve_local(value: str, timezone_name: str, fold: int | None = None) -> t
 
 
 def _normalize_task(title: str, due_local: str, timezone_name: str,
-                    fold: int | None = None) -> dict:
+                    fold: int | None = None, application_id: str | None = None) -> dict:
     title = title.strip() if isinstance(title, str) else ""
     if not title or len(title) > 200:
         raise ValueError("Task title must contain 1 to 200 characters")
+    if application_id is not None and (
+            not isinstance(application_id, str) or not application_id.strip()
+            or application_id != application_id.strip() or len(application_id) > 200):
+        raise ValueError("Application identifier is invalid")
     due_at, resolved_fold = _resolve_local(due_local, timezone_name, fold)
     return {"title": title, "due_local": due_local, "timezone": timezone_name,
-            "fold": resolved_fold, "due_at": due_at}
+            "fold": resolved_fold, "due_at": due_at, "application_id": application_id}
 
 
 def _event_rows(store, profile_id: str, job_id: str, *, connection=None,
@@ -90,6 +95,27 @@ def _authorize_job(connection, profile_id: str, job_id: str, authorize) -> None:
         raise PermissionError("Job task authority is unavailable")
 
 
+def _authorize_application(connection, profile_id: str, job_id: str,
+                           application_id: str | None, authorize) -> None:
+    """An explicit application link must still be authorized by an owned application."""
+    if application_id is None or authorize is None:
+        return
+    if not callable(authorize) or authorize(
+            connection, profile_id, job_id, application_id) is not True:
+        raise PermissionError("Application task authority is unavailable")
+
+
+def _payload_matches(payload: dict, expected: dict) -> bool:
+    """Compare a stored event, treating legacy tasks as job-only (no application link)."""
+    for key, value in expected.items():
+        stored = payload.get(key)
+        if key == "task" and isinstance(stored, dict) and isinstance(value, dict):
+            stored = {**stored, "application_id": stored.get("application_id")}
+        if stored != value:
+            return False
+    return True
+
+
 def _project(rows) -> list[dict]:
     tasks: dict[str, dict] = {}
     for row in rows:
@@ -97,7 +123,9 @@ def _project(rows) -> list[dict]:
         task_id = payload["task_id"]
         task = tasks.get(task_id)
         if row["action"] == "JOB_TASK_CREATED":
-            task = {"id": task_id, **payload["task"], "status": "OPEN",
+            task = {"id": task_id, **payload["task"],
+                    "application_id": payload["task"].get("application_id"),
+                    "status": "OPEN",
                     "snoozed_until": None, "reminder_generation": 1,
                     "completion_history": [], "history": []}
             tasks[task_id] = task
@@ -152,7 +180,8 @@ def list_job_tasks(store, profile_id: str, job_id: str, *, connection=None,
 
 def _append(store, profile_id: str, job_id: str, task_id: str,
             request_id: str, action: str, values: dict, authorize=None,
-            validate=None) -> None:
+            validate=None, *, application_id: str | None = None,
+            authorize_application=None) -> None:
     if not isinstance(request_id, str) or not request_id.strip() or len(request_id) > 200:
         raise ValueError("Request identifier is required")
     store.profile(profile_id)
@@ -167,12 +196,14 @@ def _append(store, profile_id: str, job_id: str, task_id: str,
         connection.execute(select(m.profiles.c.id).where(
             m.profiles.c.id == profile_id).with_for_update()).one()
         _authorize_job(connection, profile_id, job_id, authorize)
+        _authorize_application(connection, profile_id, job_id,
+                               application_id, authorize_application)
         existing = connection.execute(select(m.audit).where(
             m.audit.c.id == event_id)).mappings().one_or_none()
         if existing is not None:
             payload = existing["payload"]
             if (existing["entity_id"] != entity or existing["action"] != action
-                    or any(payload.get(key) != value for key, value in expected.items())):
+                    or not _payload_matches(payload, expected)):
                 raise ValueError("Task request identifier was already used for different content")
             return
         if validate is not None:
@@ -191,22 +222,31 @@ def _append(store, profile_id: str, job_id: str, task_id: str,
 
 def create_job_task(store, profile_id: str, job_id: str, title: str,
                     due_local: str, timezone_name: str, request_id: str,
-                    fold: int | None = None, authorize=None) -> dict:
-    task = _normalize_task(title, due_local, timezone_name, fold)
+                    fold: int | None = None, authorize=None, *,
+                    application_id: str | None = None,
+                    authorize_application=None) -> dict:
+    task = _normalize_task(title, due_local, timezone_name, fold, application_id)
     task_id = identity("job-task", profile_id, job_id, request_id)
     _append(store, profile_id, job_id, task_id, request_id, "JOB_TASK_CREATED",
-            {"task": task}, authorize)
+            {"task": task}, authorize, application_id=application_id,
+            authorize_application=authorize_application)
     return next(item for item in list_job_tasks(store, profile_id, job_id)
                 if item["id"] == task_id)
 
 
-def _require_open_task(store, profile_id: str, job_id: str, task_id: str, *,
-                       connection=None) -> dict:
+def _task_or_raise(store, profile_id: str, job_id: str, task_id: str, *,
+                   connection=None) -> dict:
     task = next((item for item in list_job_tasks(store, profile_id, job_id,
                                                  connection=connection)
                  if item["id"] == task_id), None)
     if task is None:
         raise LookupError("Task not found")
+    return task
+
+
+def _require_open_task(store, profile_id: str, job_id: str, task_id: str, *,
+                       connection=None) -> dict:
+    task = _task_or_raise(store, profile_id, job_id, task_id, connection=connection)
     if task["status"] != "OPEN":
         raise ValueError("Completed tasks cannot be changed" if task["status"] == "COMPLETED"
                          else "Cancelled tasks cannot be changed")
@@ -216,10 +256,14 @@ def _require_open_task(store, profile_id: str, job_id: str, task_id: str, *,
 def edit_job_task(store, profile_id: str, job_id: str, task_id: str,
                   request_id: str, *, title: str | None = None,
                   due_local: str | None = None, timezone_name: str | None = None,
-                  fold: int | None = None, authorize=None) -> dict:
+                  fold: int | None = None, authorize=None,
+                  application_id: str | None | object = _UNSET,
+                  authorize_application=None) -> dict:
     current = _require_open_task(store, profile_id, job_id, task_id)
     next_due_local = current["due_local"] if due_local is None else due_local
     next_timezone = current["timezone"] if timezone_name is None else timezone_name
+    next_application = (current.get("application_id") if application_id is _UNSET
+                        else application_id)
     schedule_changed = (next_due_local != current["due_local"]
                         or next_timezone != current["timezone"])
     updated = _normalize_task(
@@ -227,18 +271,22 @@ def edit_job_task(store, profile_id: str, job_id: str, task_id: str,
         next_due_local,
         next_timezone,
         fold if fold is not None else (None if schedule_changed else current["fold"]),
+        next_application,
     )
     _append(store, profile_id, job_id, task_id, request_id, "JOB_TASK_EDITED",
             {"task": updated}, authorize,
             validate=lambda connection: _require_open_task(
-                store, profile_id, job_id, task_id, connection=connection))
+                store, profile_id, job_id, task_id, connection=connection),
+            application_id=next_application,
+            authorize_application=authorize_application)
     return next(item for item in list_job_tasks(store, profile_id, job_id)
                 if item["id"] == task_id)
 
 
 def snooze_job_task(store, profile_id: str, job_id: str, task_id: str,
                     until_local: str, timezone_name: str, request_id: str,
-                    fold: int | None = None, authorize=None) -> dict:
+                    fold: int | None = None, authorize=None, *,
+                    authorize_application=None) -> dict:
     task = _require_open_task(store, profile_id, job_id, task_id)
     until, resolved_fold = _resolve_local(until_local, timezone_name, fold)
     if until <= datetime.now(timezone.utc).isoformat():
@@ -249,28 +297,36 @@ def snooze_job_task(store, profile_id: str, job_id: str, task_id: str,
             {"snoozed_until": until, "snoozed_local": until_local,
              "snoozed_timezone": timezone_name, "snooze_fold": resolved_fold}, authorize,
             validate=lambda connection: _require_open_task(
-                store, profile_id, job_id, task_id, connection=connection))
+                store, profile_id, job_id, task_id, connection=connection),
+            application_id=task.get("application_id"),
+            authorize_application=authorize_application)
     return next(item for item in list_job_tasks(store, profile_id, job_id)
                 if item["id"] == task_id)
 
 
 def complete_job_task(store, profile_id: str, job_id: str, task_id: str,
-                      request_id: str, authorize=None) -> dict:
+                      request_id: str, authorize=None, *, authorize_application=None) -> dict:
+    task = _task_or_raise(store, profile_id, job_id, task_id)
     _append(store, profile_id, job_id, task_id, request_id,
             "JOB_TASK_COMPLETED", {}, authorize,
             validate=lambda connection: _require_open_task(
-                store, profile_id, job_id, task_id, connection=connection))
+                store, profile_id, job_id, task_id, connection=connection),
+            application_id=task.get("application_id"),
+            authorize_application=authorize_application)
     return next(item for item in list_job_tasks(store, profile_id, job_id)
                 if item["id"] == task_id)
 
 
 def cancel_job_task(store, profile_id: str, job_id: str, task_id: str,
-                    request_id: str, authorize=None) -> dict:
+                    request_id: str, authorize=None, *, authorize_application=None) -> dict:
     """Close a task without completing it; its history stays readable."""
+    task = _task_or_raise(store, profile_id, job_id, task_id)
     _append(store, profile_id, job_id, task_id, request_id,
             "JOB_TASK_CANCELLED", {}, authorize,
             validate=lambda connection: _require_open_task(
-                store, profile_id, job_id, task_id, connection=connection))
+                store, profile_id, job_id, task_id, connection=connection),
+            application_id=task.get("application_id"),
+            authorize_application=authorize_application)
     return next(item for item in list_job_tasks(store, profile_id, job_id)
                 if item["id"] == task_id)
 
@@ -323,6 +379,7 @@ def due_job_task_reminders(store, profile_id: str, *, at: datetime | None = None
                                         generation),
                                     "task_id": task["id"], "profile_id": profile_id,
                                     "job_id": job_id, "title": task["title"],
+                                    "application_id": task.get("application_id"),
                                     "due_at": task["due_at"], "reminder_at": reminder_at,
                                     "sequence": generation})
         except _JOB_READ_ERRORS:
@@ -416,7 +473,8 @@ def pending_job_task_reminders(store, profile_id: str, *, connection=None,
                 continue
             reminders.append({**{key: payload[key] for key in (
                 "reminder_id", "task_id", "profile_id", "job_id",
-                "due_at", "reminder_at", "sequence")}, "title": task["title"]})
+                "due_at", "reminder_at", "sequence")}, "title": task["title"],
+                "application_id": task.get("application_id")})
         except KeyError:
             if unreadable is None:
                 raise
@@ -497,6 +555,7 @@ def _append_reminder_event_connection(connection, profile_id: str, reminder: dic
     upsert(connection, m.audit, {
         "id": event_id, "entity_id": entity, "action": action,
         "payload": {**expected, "title": reminder["title"],
+                    "application_id": reminder.get("application_id"),
                     "sequence": reminder["sequence"]},
         "timestamp": now(),
     })
