@@ -396,6 +396,70 @@ class AutoSubmitRuleApiTests(unittest.TestCase):
             self.assertEqual(response.status_code, 404)
             self.assertEqual(response.json()["detail"]["code"], "APPLICATION_NOT_FOUND")
 
+    def _sibling_route_alias_application(
+            self, *, state="PREPARED", target="MOCK", submitted_at=None,
+            provider="company", tenant="duplicate-alias"):
+        application = self._application()
+        job = self._row(m.jobs, m.jobs.c.id, application["job_id"])
+        route = self._row(m.routes, m.routes.c.id, application["route_id"])
+        match = self._row(m.matches, m.matches.c.job_id, application["job_id"])
+        duplicate_job_id = f"alias-job-{uuid4().hex[:8]}"
+        duplicate_route_id = f"alias-route-{uuid4().hex[:8]}"
+        with self.store.engine.begin() as c:
+            c.execute(m.jobs.insert().values({**job, "id": duplicate_job_id}))
+            c.execute(m.routes.insert().values({
+                **route, "id": duplicate_route_id, "job_id": duplicate_job_id,
+                "provider": provider, "tenant": tenant,
+            }))
+            c.execute(m.matches.insert().values({
+                **match, "id": identity("alias-match", duplicate_job_id),
+                "job_id": duplicate_job_id,
+            }))
+        sibling_id = prepare(self.store, duplicate_job_id, "fixture", self.root)
+        with self.store.engine.begin() as c:
+            c.execute(update(m.applications).where(
+                m.applications.c.id == sibling_id).values(
+                    state=state, target=target, submitted_at=submitted_at))
+        return sibling_id
+
+    def test_sibling_route_alias_submission_is_a_duplicate(self):
+        self._sibling_route_alias_application(
+            state="CONFIRMED", submitted_at=now())
+        self._assert_duplicate()
+
+    def test_sibling_route_alias_tracking_and_resume_binding_are_duplicates(self):
+        sibling_id = self._sibling_route_alias_application(state="PREPARED")
+        _, criteria = self._get()
+        self.assertIs(criteria["duplicate_application"]["value"], False)
+        response = self.client.put(
+            f"/profiles/fixture/applications/{sibling_id}/tracking/status",
+            json={"status": "APPLIED", "request_id": "sibling-applied"})
+        self.assertEqual(response.status_code, 200, response.text)
+        self._assert_duplicate()
+
+        with self.store.engine.begin() as c:
+            c.execute(m.audit.delete().where(
+                m.audit.c.action == "APPLICATION_PIPELINE_STATUS"))
+            c.execute(resume_outcome_bindings.insert().values(
+                id=uuid4().hex, profile_id="fixture",
+                application_id=sibling_id, document_id="resume",
+                document_version=1, document_sha256="0" * 64,
+                variant_id="variant", reported_at=now(),
+                request_id="sibling-resume-1", created_at=now()))
+        self._assert_duplicate()
+
+    def test_missing_route_marks_duplicate_application_unknown(self):
+        from services.applications.auto_submit_facts import _already_applied
+        application = self._application()
+        with self.store.engine.connect() as c:
+            value, basis = _already_applied(c, application, None)
+        self.assertIsNone(value)
+        self.assertEqual(basis, "ROUTE_NOT_FOUND")
+        with self.store.engine.connect() as c:
+            value, basis = _already_applied(c, application, {})
+        self.assertIsNone(value)
+        self.assertEqual(basis, "ROUTE_IDENTITY_UNAVAILABLE")
+
     def test_read_leaves_no_database_lock(self):
         # Two events: the first already proves a duplicate, one is left unread.
         self._track("APPLIED", "lock-applied")
