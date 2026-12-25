@@ -817,6 +817,13 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         self.assertEqual(workbench_item["stage"], "READY_TO_PREPARE")
         self.assertTrue(workbench_item["can_prepare"])
 
+        # A cover letter names the company only after the user confirms it.
+        confirmed = self.context.request.post(
+            f"{self.origin}/profiles/fixture/jobs/{self.job['id']}/fixture-company-identity",
+            data={"confirmed_company_name": self.job["company"]},
+        )
+        self.assertEqual(confirmed.status, 200, confirmed.text())
+
         # 3. Reviewed document preparation, blocked preflight gate, and re-prepare.
         row = self.workbench.locator("li.fact").filter(
             has=self.page.get_by_role("heading", name=self.job["title"], exact=True)
