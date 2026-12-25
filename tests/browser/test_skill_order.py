@@ -15,6 +15,7 @@ from fixtures.browser_ports import bound_browser_socket, run_owned_browser_serve
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.company_discovery.domains import confirm_company_name
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.documents.history import application_documents
@@ -76,6 +77,10 @@ class SkillOrderBrowserTests(unittest.TestCase):
             job = store.jobs()[0]
             with store.engine.begin() as connection:
                 connection.execute(update(m.jobs).where(m.jobs.c.id == job['id']).values(skills=['Python']))
+            confirm_company_name(
+                store, job['company_id'], job['company'],
+                profile_id='fixture', job_id=job['id'],
+            )
             application_id = prepare(store, job['id'], 'fixture', root)
             base_letter = next(row for row in application_documents(store, application_id)
                                if row['kind'] == 'cover-letter')
@@ -578,6 +583,10 @@ class SkillOrderBrowserTests(unittest.TestCase):
             with store.engine.begin() as connection:
                 connection.execute(update(m.jobs).where(m.jobs.c.id==job['id']).values(
                     skills=['Python'],description=description))
+            confirm_company_name(
+                store, job['company_id'], job['company'],
+                profile_id='fixture', job_id=job['id'],
+            )
             application_id=prepare(store,job['id'],'fixture',root)
             base_letter=next(row for row in application_documents(store,application_id)
                              if row['kind']=='cover-letter')
