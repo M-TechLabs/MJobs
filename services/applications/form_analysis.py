@@ -23,27 +23,30 @@ DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE = 80.0
 
 def is_valid_confidence_score(value: object) -> bool:
     """Return True iff value is a finite real score in [0, 100] (not a bool)."""
-    return (
-        not isinstance(value, bool)
-        and isinstance(value, (int, float))
-        and math.isfinite(value)
-        and 0.0 <= float(value) <= 100.0
-    )
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        numeric = float(value)
+    except (OverflowError, ValueError):
+        return False
+    return math.isfinite(numeric) and 0.0 <= numeric <= 100.0
 
 
-def _field_classification_confidence(field: dict, semantic: dict | None) -> float:
+def field_classification_confidence(field: object) -> float:
     """Compute deterministic 0-100 classification confidence from safe metadata."""
-    if field.get("ambiguous") is True or semantic is None:
+    if not isinstance(field, dict) or field.get("ambiguous") is True:
+        return 0.0
+    if not field.get("semantic_field_id"):
         return 0.0
     score = 60.0
     if field.get("labels"):
-        score += 20.0
+        score += 25.0
     if field.get("aria_label"):
-        score += 15.0
+        score += 25.0
     if field.get("name"):
-        score += 15.0
+        score += 25.0
     if field.get("id"):
-        score += 10.0
+        score += 20.0
     if field.get("placeholder"):
         score += 5.0
     if field.get("input_type"):
@@ -62,6 +65,24 @@ def _field_classification_confidence(field: dict, semantic: dict | None) -> floa
         # Context-only matches stay below the default 80.0 admission gate.
         score = min(score, 70.0)
     return round(min(100.0, max(0.0, score)), 2)
+
+
+def analyze_field_confidences(analysis: object) -> dict[str, float] | None:
+    """Project an analyze_controls result into {identity: confidence_score}."""
+    if (not isinstance(analysis, dict)
+            or analysis.get("status") != "PASS"
+            or not isinstance(analysis.get("fields"), list)
+            or not analysis["fields"]):
+        return None
+    scores: dict[str, float] = {}
+    for field in analysis["fields"]:
+        if not isinstance(field, dict) or field.get("ambiguous") is True:
+            return None
+        identity_key = field.get("id") or field.get("name")
+        if not isinstance(identity_key, str) or not identity_key or identity_key in scores:
+            return None
+        scores[identity_key] = field_classification_confidence(field)
+    return scores
 
 
 def evaluate_field_classification_confidence(
@@ -101,15 +122,19 @@ def evaluate_field_classification_confidence(
                 "failing_fields": [],
                 "reason": "INVALID_FORM_ANALYSIS",
             }
-        raw_score = field.get("classification_confidence")
         if field.get("ambiguous") is True:
-            score = 0.0
+            score: float | None = 0.0
             reason = "AMBIGUOUS_CONTROL_IDENTITY"
-        elif not is_valid_confidence_score(raw_score):
-            score = None
-            reason = "MISSING_OR_INVALID_CONFIDENCE"
+        elif "classification_confidence" in field:
+            raw_score = field["classification_confidence"]
+            if not is_valid_confidence_score(raw_score):
+                score = None
+                reason = "MISSING_OR_INVALID_CONFIDENCE"
+            else:
+                score = float(raw_score)
+                reason = "BELOW_THRESHOLD"
         else:
-            score = float(raw_score)
+            score = field_classification_confidence(field)
             reason = "BELOW_THRESHOLD"
         if score is not None:
             min_observed = score if min_observed is None else min(min_observed, score)
@@ -390,9 +415,6 @@ def analyze_controls(controls) -> dict:
             field["semantic_contract_version"] = semantic_contract_version()
             field["semantic_field_id"] = semantic["id"] if semantic else None
             field["semantic_classification"] = semantic["classification"] if semantic else None
-            field["classification_confidence"] = _field_classification_confidence(
-                field, semantic,
-            )
             field["offline_eligible"] = bool(
                 semantic and semantic["offline_allowed"]
                 and semantic["classification"] == "standard"
@@ -427,7 +449,6 @@ def analyze_controls(controls) -> dict:
     for field in fields:
         if field["ambiguous"]:
             field["offline_eligible"] = False
-            field["classification_confidence"] = 0.0
     return {
         "status": "UNKNOWN" if ambiguous else "PASS",
         "reason": "AMBIGUOUS_CONTROL_IDENTITY" if ambiguous else None,

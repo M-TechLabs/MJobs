@@ -13,7 +13,9 @@ from services.applications.attempt_history import start_attempt
 from services.applications.form_analysis import (
     DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE,
     analyze_controls,
+    analyze_field_confidences,
     evaluate_field_classification_confidence,
+    field_classification_confidence,
     is_valid_confidence_score,
 )
 from services.applications.form_classification_receipts import (
@@ -23,6 +25,7 @@ from services.applications.form_classification_receipts import (
     classification_result,
     has_acceptable_field_classification_confidence,
     has_current_mock_pass,
+    has_current_native_review,
     record_form_classification_receipt,
 )
 from services.applications.preflight import questionnaire_fingerprint
@@ -84,13 +87,16 @@ def _rendered_stages() -> dict:
 
 
 class FormAnalysisFieldConfidenceTests(unittest.TestCase):
-    def test_score_validator_rejects_non_numeric_bool_nan_inf_and_out_of_range(self):
+    def test_score_validator_rejects_non_numeric_bool_nan_inf_huge_int_and_out_of_range(self):
         for valid in (0, 0.0, 79.9, 80, 96.5, 100.0):
             self.assertTrue(is_valid_confidence_score(valid), valid)
-        for invalid in (True, False, None, "80", -0.1, 100.1, math.nan, math.inf, -math.inf):
+        for invalid in (
+            True, False, None, "80", -0.1, 100.1,
+            math.nan, math.inf, -math.inf, 10**400, -(10**400),
+        ):
             self.assertFalse(is_valid_confidence_score(invalid), invalid)
 
-    def test_analyze_controls_assigns_deterministic_confidence_scores(self):
+    def test_analyze_controls_preserves_schema_and_scores_deterministically(self):
         analysis = analyze_controls([
             {
                 "tag": "input",
@@ -98,6 +104,16 @@ class FormAnalysisFieldConfidenceTests(unittest.TestCase):
                 "id": "email",
                 "label": "Email address",
                 "input_type": "email",
+            },
+            {
+                "tag": "input",
+                "name": "phone",
+                "input_type": "tel",
+            },
+            {
+                "tag": "input",
+                "id": "full_name",
+                "input_type": "text",
             },
             {
                 "tag": "input",
@@ -111,19 +127,26 @@ class FormAnalysisFieldConfidenceTests(unittest.TestCase):
             },
         ])
         self.assertEqual(analysis["status"], "PASS")
-        direct, context_only, unmapped = analysis["fields"]
-        self.assertGreaterEqual(direct["classification_confidence"], DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE)
-        self.assertLessEqual(direct["classification_confidence"], 100.0)
-        self.assertGreater(context_only["classification_confidence"], 0.0)
-        self.assertLess(context_only["classification_confidence"], DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE)
-        self.assertEqual(unmapped["classification_confidence"], 0.0)
+        for field in analysis["fields"]:
+            self.assertNotIn("classification_confidence", field)
+
+        direct, name_only, id_only, context_only, unmapped = (
+            field_classification_confidence(field) for field in analysis["fields"]
+        )
+        self.assertGreaterEqual(direct, DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE)
+        self.assertLessEqual(direct, 100.0)
+        self.assertGreaterEqual(name_only, DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE)
+        self.assertGreaterEqual(id_only, DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE)
+        self.assertGreater(context_only, 0.0)
+        self.assertLess(context_only, DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE)
+        self.assertEqual(unmapped, 0.0)
 
         gate = evaluate_field_classification_confidence(analysis)
         self.assertFalse(gate["passed"])
         self.assertEqual(gate["reason"], "FIELD_CLASSIFICATION_CONFIDENCE_BELOW_THRESHOLD")
         self.assertEqual(gate["min_observed_confidence"], 0.0)
         failing_indices = [row["index"] for row in gate["failing_fields"]]
-        self.assertEqual(failing_indices, [1, 2])
+        self.assertEqual(failing_indices, [3, 4])
 
     def test_ambiguous_controls_receive_zero_confidence(self):
         analysis = analyze_controls([
@@ -131,9 +154,11 @@ class FormAnalysisFieldConfidenceTests(unittest.TestCase):
             {"tag": "input", "id": "email", "name": "email_2", "label": "Confirm Email", "input_type": "email"},
         ])
         self.assertEqual(analysis["status"], "UNKNOWN")
+        self.assertIsNone(analyze_field_confidences(analysis))
         for field in analysis["fields"]:
             self.assertTrue(field["ambiguous"])
-            self.assertEqual(field["classification_confidence"], 0.0)
+            self.assertNotIn("classification_confidence", field)
+            self.assertEqual(field_classification_confidence(field), 0.0)
         gate = evaluate_field_classification_confidence(analysis)
         self.assertFalse(gate["passed"])
         self.assertEqual(gate["reason"], "INVALID_FORM_ANALYSIS")
@@ -143,10 +168,17 @@ class FormAnalysisFieldConfidenceTests(unittest.TestCase):
             {"tag": "input", "id": "email", "name": "email", "label": "Email", "input_type": "email"},
             {"tag": "input", "id": "name", "name": "name", "label": "Full Name", "input_type": "text"},
         ])
+        projected = analyze_field_confidences(analysis)
+        self.assertEqual(set(projected), {"email", "name"})
+        self.assertTrue(all(score >= DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE for score in projected.values()))
         self.assertTrue(evaluate_field_classification_confidence(analysis)["passed"])
         self.assertFalse(evaluate_field_classification_confidence(analysis, minimum_confidence=True)["passed"])
         self.assertEqual(
             evaluate_field_classification_confidence(analysis, minimum_confidence=math.nan)["reason"],
+            "INVALID_MINIMUM_CONFIDENCE",
+        )
+        self.assertEqual(
+            evaluate_field_classification_confidence(analysis, minimum_confidence=10**400)["reason"],
             "INVALID_MINIMUM_CONFIDENCE",
         )
         tampered = {
@@ -372,6 +404,26 @@ class FieldConfidenceReceiptAndAdmissionTests(unittest.TestCase):
             field_confidences={key: 88.0 for key in identities},
         )
         self.assertTrue(decision_ok.allowed)
+
+    def test_native_review_accepts_minimum_field_confidence_and_missing_preflight_fails_closed(self):
+        with self.store.engine.connect() as connection:
+            self.assertFalse(has_current_native_review(
+                connection, self.application, self.route, {}, "missing-attempt",
+                {"provider": "greenhouse"}, minimum_field_confidence=90.0,
+            ))
+
+        attempt_id = self._reserve_attempt("s-141b-missing-preflight")
+        # No APPLICATION_QUESTION_PREFLIGHT row persisted -> fails closed.
+        decision = authorize_submission(
+            self.store, self.application["id"], 95.0,
+            policy=Policy(minimum_confidence=80.0),
+            active_attempt_id=attempt_id,
+        )
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.reasons, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
+
+        # Huge int in field_confidences fails closed without OverflowError.
+        self.assertFalse(has_acceptable_field_classification_confidence({"email": 10**400}))
 
 
 if __name__ == "__main__":

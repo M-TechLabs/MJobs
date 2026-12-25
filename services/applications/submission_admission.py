@@ -1082,7 +1082,8 @@ def _authorize_transaction(
                     connection=connection)
                 if not has_current_native_review(
                         connection, application, route, current_profile,
-                        active_attempt_id, native):
+                        active_attempt_id, native,
+                        minimum_field_confidence=policy.minimum_confidence):
                     return Decision(False, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
             else:
                 if route.get("provider") != "mock-ats":
@@ -1090,13 +1091,15 @@ def _authorize_transaction(
                 preflight = _latest_audit(
                     connection, application["id"], "APPLICATION_QUESTION_PREFLIGHT")
                 preflight_payload = preflight["payload"] if preflight is not None else None
+                if not isinstance(preflight_payload, dict):
+                    return Decision(False, ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",))
                 from services.applications.form_classification_receipts import (
                     _preflight_field_confidence_acceptable,
                 )
-                if (isinstance(preflight_payload, dict)
-                        and not _preflight_field_confidence_acceptable(
-                            preflight_payload,
-                            minimum_confidence=policy.minimum_confidence)):
+                if not _preflight_field_confidence_acceptable(
+                    preflight_payload,
+                    minimum_confidence=policy.minimum_confidence,
+                ):
                     return Decision(False, ("FIELD_CLASSIFICATION_CONFIDENCE_BELOW_THRESHOLD",))
                 if not has_current_mock_pass(
                         connection, application, route, active_attempt_id,

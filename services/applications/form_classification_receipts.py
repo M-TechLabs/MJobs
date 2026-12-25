@@ -23,12 +23,13 @@ DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE = 80.0
 
 
 def _valid_confidence_score(value: object) -> bool:
-    return (
-        not isinstance(value, bool)
-        and isinstance(value, (int, float))
-        and math.isfinite(value)
-        and 0.0 <= float(value) <= 100.0
-    )
+    if isinstance(value, bool) or not isinstance(value, (int, float)):
+        return False
+    try:
+        numeric = float(value)
+    except (OverflowError, ValueError):
+        return False
+    return math.isfinite(numeric) and 0.0 <= numeric <= 100.0
 
 
 def has_acceptable_field_classification_confidence(
@@ -263,7 +264,9 @@ def has_current_mock_pass(connection, application: dict, route: dict,
 
 def has_current_native_review(connection, application: Mapping, route: Mapping,
                               profile: Mapping, attempt_id: object,
-                              native: Mapping) -> bool:
+                              native: Mapping, *,
+                              minimum_field_confidence: float = DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE,
+                              ) -> bool:
     """Recognize the native adapter's separate, current reviewed action."""
     if (not isinstance(attempt_id, str) or not isinstance(native, Mapping)
             or route.get("provider") != "mock-ats"
