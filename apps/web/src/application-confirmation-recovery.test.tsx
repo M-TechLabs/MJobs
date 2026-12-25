@@ -257,7 +257,7 @@ describe('user-reported confirmation', () => {
     const mainSource = readFileSync(new URL('./main.tsx', import.meta.url), 'utf8');
     expect(mainSource).toContain('shouldLoadUserReportedConfirmation');
     expect(mainSource).toContain("selectedApp.target==='REAL'||selectedApp.state==='EXTERNALLY_APPLIED'");
-    expect(mainSource).toContain('<UserReportedConfirmation key={`user-confirm:');
+    expect(mainSource).toMatch(/<UserReportedConfirmation key=\{`user-confirm:\$\{profileId\}:\$\{selectedApp\.id\}`\}/);
     const html = renderToStaticMarkup(<UserReportedConfirmation profileId="fixture" applicationId="real-ext-app"/>);
     expect(html).toContain('Record user-reported confirmation');
     expect(html).toContain('marked as user-reported, not detected');

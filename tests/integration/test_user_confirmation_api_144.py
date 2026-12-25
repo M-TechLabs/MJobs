@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -17,6 +18,7 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications.user_confirmation import _application_row
+from services.applications.user_confirmation import ACTION as USER_CONFIRMATION_ACTION
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
@@ -214,6 +216,50 @@ class UserConfirmationApiTests(unittest.TestCase):
         c1_url = self.client.post(self.path, json=self._payload(confirmation_url="https://example.com/a\x85b"))
         self.assertEqual(c1_url.status_code, 422)
         self.assertEqual(c1_url.json()["detail"]["code"], "USER_CONFIRMATION_URL_INVALID")
+
+    def test_rejects_malformed_urls_and_lone_surrogates_without_writing_audit_rows(self):
+        invalid_values = [
+            ("confirmation_text", "text\ud800value", "USER_CONFIRMATION_TEXT_INVALID"),
+            ("reference_number", "REF\ud8001", "USER_CONFIRMATION_REFERENCE_INVALID"),
+            ("confirmation_url", "https://example.com/\ud800", "USER_CONFIRMATION_URL_INVALID"),
+            ("confirmation_url", "https://[abc", "USER_CONFIRMATION_URL_INVALID"),
+            ("confirmation_url", "https://[zzz]/x", "USER_CONFIRMATION_URL_INVALID"),
+            ("confirmation_url", "https://example.com\uff03host/x", "USER_CONFIRMATION_URL_INVALID"),
+        ]
+        for index, (field, value, code) in enumerate(invalid_values):
+            with self.subTest(field=field, value=repr(value)):
+                response = self.client.post(
+                    self.path,
+                    content=json.dumps(
+                        self._payload(request_id=f"invalid-unicode-{index}", **{field: value}),
+                        ensure_ascii=True,
+                    ),
+                    headers={"Content-Type": "application/json"},
+                )
+                self.assertEqual(response.status_code, 422)
+                self.assertEqual(response.json()["detail"]["code"], code)
+                with self.store.engine.connect() as connection:
+                    rows = connection.execute(
+                        select(m.audit.c.id).where(m.audit.c.action == USER_CONFIRMATION_ACTION)
+                    ).all()
+                self.assertEqual(rows, [])
+
+    def test_latest_rejects_a_stored_surrogate_record_without_server_error(self):
+        created = self.client.post(self.path, json=self._payload())
+        self.assertEqual(created.status_code, 200)
+        confirmation_id = created.json()["confirmation_id"]
+        with self.store.engine.begin() as connection:
+            row = connection.execute(
+                select(m.audit.c.payload).where(m.audit.c.id == confirmation_id)
+            ).scalar_one()
+            row["confirmation_text"] = "stored\ud800value"
+            connection.execute(
+                m.audit.update().where(m.audit.c.id == confirmation_id).values(payload=row)
+            )
+
+        latest = self.client.get(f"{self.path}/latest")
+        self.assertEqual(latest.status_code, 409)
+        self.assertEqual(latest.json()["detail"]["code"], "USER_CONFIRMATION_RECORD_INVALID")
 
     def test_real_externally_applied_application_records_user_confirmation(self):
         with self.store.engine.begin() as connection:

@@ -35,6 +35,10 @@ _MAX_REFERENCE_LENGTH = 128
 _MAX_TIMESTAMP_LENGTH = 64
 
 
+def _contains_surrogate(value: str) -> bool:
+    return any("\ud800" <= character <= "\udfff" for character in value)
+
+
 class UserConfirmationValidationError(ValueError):
     """Raised when user-reported confirmation input fails validation."""
 
@@ -70,24 +74,24 @@ def _validate_confirmed_at(value: object) -> str:
 def _validate_confirmation_url(value: object) -> str:
     if not isinstance(value, str) or len(value) > _MAX_URL_LENGTH:
         raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
-    if _CONTROL.search(value):
+    if _CONTROL.search(value) or _contains_surrogate(value):
         raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
     trimmed = value.strip()
     if not trimmed:
         raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
     if _CONTROL_OR_WS.search(trimmed):
         raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
-    parts = urlsplit(trimmed)
-    if parts.scheme not in {"http", "https"} or not parts.netloc:
-        raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
-    if parts.username is not None or parts.password is not None:
-        raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
-    hostname = parts.hostname
-    if not hostname or hostname.strip(".") == "":
-        raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
-    if parts.netloc.endswith(":"):
-        raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
     try:
+        parts = urlsplit(trimmed)
+        if parts.scheme not in {"http", "https"} or not parts.netloc:
+            raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
+        if parts.username is not None or parts.password is not None:
+            raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
+        hostname = parts.hostname
+        if not hostname or hostname.strip(".") == "":
+            raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
+        if parts.netloc.endswith(":"):
+            raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
         port = parts.port
     except ValueError:
         raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID") from None
@@ -99,7 +103,7 @@ def _validate_confirmation_url(value: object) -> str:
 def _validate_confirmation_text(value: object) -> str:
     if not isinstance(value, str) or len(value) > _MAX_TEXT_LENGTH:
         raise UserConfirmationValidationError("USER_CONFIRMATION_TEXT_INVALID")
-    if _CONTROL.search(value):
+    if _CONTROL.search(value) or _contains_surrogate(value):
         raise UserConfirmationValidationError("USER_CONFIRMATION_TEXT_INVALID")
     trimmed = value.strip()
     if not trimmed:
@@ -110,7 +114,7 @@ def _validate_confirmation_text(value: object) -> str:
 def _validate_reference_number(value: object) -> str:
     if not isinstance(value, str) or len(value) > _MAX_REFERENCE_LENGTH:
         raise UserConfirmationValidationError("USER_CONFIRMATION_REFERENCE_INVALID")
-    if _CONTROL.search(value):
+    if _CONTROL.search(value) or _contains_surrogate(value):
         raise UserConfirmationValidationError("USER_CONFIRMATION_REFERENCE_INVALID")
     trimmed = value.strip()
     if not trimmed:
@@ -186,6 +190,15 @@ def _validate_stored_payload(
         or payload.get("provider_receipt_verified") is not False
     ):
         raise UserConfirmationConflict("USER_CONFIRMATION_RECORD_INVALID")
+    try:
+        _validate_request_id(payload.get("request_id"))
+        _validate_confirmed_at(payload.get("confirmed_at"))
+        _validate_confirmation_url(payload.get("confirmation_url"))
+        _validate_confirmation_text(payload.get("confirmation_text"))
+        _validate_reference_number(payload.get("reference_number"))
+        _validate_confirmed_at(payload.get("recorded_at"))
+    except UserConfirmationValidationError:
+        raise UserConfirmationConflict("USER_CONFIRMATION_RECORD_INVALID") from None
     return _format_record(event_id, payload, replayed=replayed)
 
 
