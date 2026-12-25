@@ -587,6 +587,7 @@ def _read_questionnaire(client, route):
     requisition = route.get("requisition")
     if not isinstance(requisition, str) or not requisition.isalnum() or len(requisition) > 80:
         return None
+    from services.applications.owned_ats_fixture import OwnedATSFixtureError
     try:
         from services.applications.owned_ats_execution import (
             native_route,
@@ -598,6 +599,13 @@ def _read_questionnaire(client, route):
         if response.status_code != 200:
             return None
         return response.json()
+    except OwnedATSFixtureError as error:
+        if str(error) in {
+            "OWNED_ATS_AUTH_REQUIRED",
+            "OWNED_ATS_INTERVENTION_REQUIRED",
+        }:
+            raise
+        return None
     except (httpx.HTTPError, ValueError):
         return None
 
@@ -1179,11 +1187,42 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             store._audit(connection, application_id, 'COVER_LETTER_VALIDATED_BEFORE_USE',
                          {'validator': VALIDATOR, 'document_id': letter['id'], 'sha256': letter['sha256']})
         answer_bindings = bind_mock_answer_slots(profile.get("answers", []))
-        preflight = _preflight(store, application, route, profile,
-                               {document["kind"] for document in documents}, client,
-                               answer_bindings,
-                               reviewed_fingerprint=resume_fingerprint(store, request_id) if native else None,
-                               request_id=request_id)
+        from services.applications.owned_ats_fixture import OwnedATSFixtureError
+        try:
+            preflight = _preflight(
+                store, application, route, profile,
+                {document["kind"] for document in documents}, client,
+                answer_bindings,
+                reviewed_fingerprint=resume_fingerprint(store, request_id) if native else None,
+                request_id=request_id,
+            )
+        except OwnedATSFixtureError as error:
+            if native is None or str(error) not in {
+                "OWNED_ATS_AUTH_REQUIRED",
+                "OWNED_ATS_INTERVENTION_REQUIRED",
+            }:
+                raise
+            from services.applications.attempt_history import finish_attempt, start_attempt
+            reservation = start_attempt(
+                store, application, route, documents,
+                submit=submit, request_id=request_id,
+                supporting_documents=supporting_documents,
+                expected_fingerprint=expected_fingerprint,
+            )
+            if reservation["replayed"]:
+                return store.application(application_id)
+            attempt_id = reservation["id"]
+            with store.engine.begin() as connection:
+                connection.execute(update(m.attempts).where(
+                    m.attempts.c.id == attempt_id
+                ).values(steps=["NAVIGATE:COMPLETED", "DETECT_FORM:FAILED"]))
+            barrier = "AUTH" if str(error) == "OWNED_ATS_AUTH_REQUIRED" else "INTERVENTION"
+            current_state = store.application(application_id)["state"]
+            completed = _stop_for_detected_barrier(
+                store, application_id, barrier, current_state=current_state,
+            )
+            finish_attempt(store, attempt_id, completed, error=None)
+            return completed
         if preflight["result"] != "PASS":
             return store.application(application_id)
         # Question-aware reusable-answer metadata is outside the legacy mock

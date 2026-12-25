@@ -1188,3 +1188,13 @@ The live PR queue is above its soft cap (83 development PRs, 16 drafts); #1154 i
 - Focused exact-code suite: 24 passed, 6 subtests passed in 8.00s. Repository policy, scoped secret scan (0 findings), catalogue, progress validation, dashboard and commit provenance pass. Full unit, PG/Redis, browser, Compose, hosted CI and independent review were NOT_RUN in this light-local continuation. The earlier broad prepush timed out in `tests/unit` at 289.2s on the previous branch state. Full results: `docs/evidence/2026-12-22-mj-req-074-profile-priority-restart.json`.
 - Live issue #75 remains OPEN/PARTIAL. Seven signal dimensions have explicit focused coverage (relevant jobs, match score, new-job frequency, application success, interview outcomes, user preference and recency), and all five classes have tests (USER_PINNED, HIGH, NORMAL, LOW, DORMANT). Prepared body at `docs/evidence/2026-12-22-mj-req-074-pr-body.md` uses `Refs #75` and states local test limits; no PR was opened or pushed.
 - Do not touch #1913 migration `20261222sf01`; #75 migration `20261221cp01` stays first in sequence. Next: coordinator decides whether the prepared partial PR body and current local evidence are sufficient to publish; exact-head hosted checks/review remain pending.
+
+## 2026-12-23 — #108 / MJ-REQ-107 legal declaration controls and paraphrase guards (local, PARTIAL)
+
+Branch `MulattoTech/dsh-108` from `origin/main` `2254469b0`, with `origin/main` `7bae7457a` and
+latest `origin/main` `c5c5fc3db` merged (no rebase/force); carries unpublished #108 commits
+`d426d0d63` and `29ab65218` from
+`MulattoTech/finish-108-luna` without touching that branch or its worktree. Local only: unpushed, no
+PR; review NO-GO paraphrase bypasses fixed locally. Details, executed checks, open checklist and
+NOT_RUN gaps are in `docs/evidence/2026-12-22-mj-req-107-legal-declarations.md`. Next: connected
+browser save/reload/withdraw run, independent re-review, hosted CI and integration.

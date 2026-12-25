@@ -12,6 +12,7 @@ from sqlalchemy.exc import NoResultFound
 from packages.persistence import models as m
 from packages.persistence.store import ProfileVersionConflict, identity
 from apps.api.daily_review_inbox import (
+    MAX_BATCH_SIZE,
     build_daily_review_batch,
     read_review_decisions,
     record_review_decision,
@@ -402,7 +403,7 @@ def create_daily_review_inbox_router(store, *, clock=None) -> APIRouter:
         profile_id: str,
         day: date,
         timezone: str = Query(min_length=1, max_length=128),
-        limit: int = Query(default=25, ge=1, le=100),
+        limit: int = Query(default=25, ge=1, le=MAX_BATCH_SIZE),
     ):
         try:
             batch, _ = _build_batch(store, profile_id, day=day, timezone_name=timezone,
@@ -424,7 +425,8 @@ def create_daily_review_inbox_router(store, *, clock=None) -> APIRouter:
             if profile["version"] != value.expected_profile_version:
                 raise HTTPException(409, detail={"code": "DAILY_REVIEW_PROFILE_STALE"})
             batch, eligible_ids = _build_batch(store, profile_id, day=day,
-                                               timezone_name=value.timezone, limit=25,
+                                               timezone_name=value.timezone,
+                                               limit=MAX_BATCH_SIZE,
                                                as_of=request_clock())
             if job_id not in eligible_ids:
                 raise HTTPException(404, detail={"code": "DAILY_REVIEW_JOB_NOT_ELIGIBLE"})

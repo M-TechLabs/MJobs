@@ -223,7 +223,12 @@ def evaluate_for_operation(store, operation, check):
     except CredentialBindingError as error:
         raise DurableEvaluationError(error.code) from None
     configuration = AITaskConfiguration.from_mapping(snapshot['configuration'])
-    router = AITaskRouter(configuration, provider_factory=factory) if factory else AITaskRouter(configuration)
+    # Saved-profile credential bindings stay pinned to the admitted provider/key.
+    router = (
+        AITaskRouter(configuration, provider_factory=factory, fallback_chains={})
+        if factory
+        else AITaskRouter(configuration)
+    )
     deadline = time.monotonic() + 120
     def remaining():
         seconds = min(check.remaining_seconds(), deadline - time.monotonic())

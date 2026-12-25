@@ -33,9 +33,9 @@ from services.tracking.applications import has_applied_tracking_evidence
 
 _SUBMISSION_STATES = frozenset({
     "SUBMITTING", "SUBMISSION_UNCONFIRMED", "CONFIRMED", "EXTERNALLY_APPLIED"})
-_DUPLICATE_HISTORY_BOUND = 1000
 _UNRESOLVED_REASONS = frozenset({
     "UNMAPPED_REQUIRED_QUESTION", "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"})
+_DUPLICATE_HISTORY_BOUND = 1000
 
 
 def _current_preflight(connection, application) -> dict | None:
@@ -75,37 +75,44 @@ def _sensitive_review_required(preflight: dict) -> bool | None:
     return False if _questions_resolved(preflight) is True else None
 
 
-def _has_application_evidence(connection, profile_id: str,
-                              application_id: str) -> bool:
+def _row_has_application_evidence(
+        connection, profile_id: str, application_id: str,
+        state, submitted_at, target) -> bool:
+    """Return True when durable evidence proves an application was sent."""
+    # Restore rewrites state, submission time and tracking, but keeps target.
+    if (state in _SUBMISSION_STATES
+            or submitted_at is not None
+            or target == "EXTERNAL_REPORTED"):
+        return True
     if has_applied_tracking_evidence(connection, profile_id, application_id):
         return True
     # A reported resume version or outcome means an application was sent.
     return connection.execute(select(resume_outcome_bindings.c.id).where(
         resume_outcome_bindings.c.profile_id == profile_id,
         resume_outcome_bindings.c.application_id == application_id,
-    ).limit(1)).scalar_one_or_none() is not None
+    ).limit(1)).first() is not None
 
 
-def _already_applied(connection, application,
-                     route: Mapping | None = None) -> tuple[bool | None, str]:
-    """Any recorded sign of an earlier application counts, including route aliases.
+def _already_applied(connection, application, route=None) -> tuple[bool | None, str]:
+    """Any recorded sign of an earlier application counts, including aliases.
 
     A later tracking reset does not erase the earlier report: denying is safe,
-    applying twice is not. Duplicate canonical jobs can still carry distinct
+    applying twice is not. Duplicate canonical jobs can still hold separate
     route rows for the same employer requisition or canonical URL, so sibling
-    applications for this profile are checked by ``route_underlying_key``.
+    applications for the same profile sharing ``route_underlying_key`` are
+    checked as well.
     """
-    # Restore rewrites state, submission time and tracking, but keeps target.
-    if (application["state"] in _SUBMISSION_STATES
-            or application.get("submitted_at") is not None
-            or application["target"] == "EXTERNAL_REPORTED"
-            or _has_application_evidence(
-                connection, application["profile_id"], application["id"])):
+    profile_id = application["profile_id"]
+    application_id = application["id"]
+    if _row_has_application_evidence(
+            connection, profile_id, application_id,
+            application["state"], application.get("submitted_at"),
+            application["target"]):
         return True, "APPLICATION_SUBMISSION_HISTORY"
     if route is None:
         return None, "ROUTE_NOT_FOUND"
     try:
-        current_key = route_underlying_key(route)
+        current_key = route_underlying_key(dict(route))
     except (TypeError, ValueError):
         return None, "ROUTE_IDENTITY_UNAVAILABLE"
     rows = connection.execute(select(
@@ -119,30 +126,28 @@ def _already_applied(connection, application,
     ).select_from(m.applications.join(
         m.routes, m.applications.c.route_id == m.routes.c.id,
     )).where(
-        m.applications.c.profile_id == application["profile_id"],
+        m.applications.c.profile_id == profile_id,
+        m.applications.c.id != application_id,
     ).order_by(m.routes.c.id).limit(_DUPLICATE_HISTORY_BOUND + 1)).mappings().all()
     if len(rows) > _DUPLICATE_HISTORY_BOUND:
-        return True, "APPLICATION_SUBMISSION_HISTORY"
+        return None, "DUPLICATE_HISTORY_BOUND_EXCEEDED"
     for row in rows:
-        if row["application_id"] == application["id"]:
-            continue
-        sibling_route = {
+        alias_route = {
             "id": row["route_id"], "company_id": row["company_id"],
             "provider": row["provider"], "tenant": row["tenant"],
             "requisition": row["requisition"], "url": row["url"],
         }
         try:
-            matches_route = route_underlying_key(sibling_route) == current_key
+            matches_route = route_underlying_key(alias_route) == current_key
         except (TypeError, ValueError):
-            return True, "APPLICATION_SUBMISSION_HISTORY"
+            return None, "ROUTE_ALIAS_IDENTITY_UNAVAILABLE"
         if not matches_route:
             continue
-        if (row["application_state"] in _SUBMISSION_STATES
-                or row["application_target"] == "EXTERNAL_REPORTED"
-                or row["application_submitted_at"] is not None
-                or _has_application_evidence(
-                    connection, application["profile_id"], row["application_id"])):
-            return True, "APPLICATION_SUBMISSION_HISTORY"
+        if _row_has_application_evidence(
+                connection, profile_id, row["application_id"],
+                row["application_state"], row["application_submitted_at"],
+                row["application_target"]):
+            return True, "ROUTE_ALIAS_SUBMISSION_HISTORY"
     return False, "APPLICATION_SUBMISSION_HISTORY"
 
 
@@ -282,7 +287,7 @@ def build_auto_submit_facts(connection, application: dict) -> tuple[dict, dict]:
     fact("captcha", True if stopped else None,
          "RECORDED_CAPTCHA_STOP" if stopped else "NO_CAPTCHA_OBSERVATION")
 
-    # Check both this application row and sibling canonical-job route aliases.
+    # Check this application and any route-alias applications for the profile.
     duplicate, duplicate_basis = _already_applied(connection, application, route)
     fact("duplicate_application", duplicate, duplicate_basis)
 

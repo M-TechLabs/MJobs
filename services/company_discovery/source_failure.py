@@ -1,6 +1,6 @@
 """Bounded KNOWN_SOURCE_BROKEN trigger for configured first-party collectors.
 
-When a configured Greenhouse/Lever collector bound to one verified employer
+When a configured Greenhouse/Lever/Workable collector bound to one verified employer
 source fails structurally (gone endpoint, changed/invalid board contract) or
 reaches the bounded retryable-failure threshold, queue one reviewable
 rediscovery operation for the owning profile. The trigger is read/write scoped
@@ -27,7 +27,7 @@ from services.company_discovery.sources import _url
 from workers.dispatch import enqueue_operation
 
 
-FIRST_PARTY_PROVIDERS = frozenset({"greenhouse", "lever"})
+FIRST_PARTY_PROVIDERS = frozenset({"greenhouse", "lever", "workable"})
 STRUCTURAL_FAILURES = frozenset({
     "SOURCE_HTTP_404",
     "SOURCE_HTTP_410",

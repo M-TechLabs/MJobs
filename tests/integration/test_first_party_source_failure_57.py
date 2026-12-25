@@ -29,6 +29,7 @@ from services.discovery.sources.collect import collect_source, configure_source
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.greenhouse import Greenhouse
 from services.discovery.sources.lever import Lever, endpoint as lever_endpoint
+from services.discovery.sources.workable import Workable, endpoint as workable_endpoint
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.tasks import execute_operation
@@ -305,6 +306,72 @@ class FirstPartySourceFailure57Tests(unittest.TestCase):
         authorize_source_broken_rediscovery(self.store, operation)
         with self.store.engine.connect() as connection:
             validate_source_broken_dispatch(connection, self.store, operation)
+
+    def test_workable_retryable_and_structural_failures_queue_rediscovery(self):
+        collector_id = configure_source(
+            self.store, "example", provider="workable")
+        endpoint = workable_endpoint("example")
+        career_url = "https://employer.example/careers"
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.company_sources, {
+                "id": "canonical-employer-workable-example",
+                "company_id": "canonical-employer",
+                "provider": "workable",
+                "tenant": "example",
+                "endpoint": endpoint,
+                "public_api_url": endpoint,
+                "career_url": career_url,
+                "collection_strategy": "API",
+                "confidence": 0.99,
+                "enabled": True,
+                "discovered_automatically": True,
+                "collector_source_id": collector_id,
+            })
+        self._fail_httpx(collector_id=collector_id, adapter=Workable, times=2)
+        self.assertEqual(self._operations(), [])
+        self._fail_httpx(collector_id=collector_id, adapter=Workable)
+        operations = self._operations()
+        self.assertEqual(len(operations), 1)
+        operation = operations[0]
+        self.assertEqual(operation["params"]["source_broken_collector_id"], collector_id)
+        self.assertEqual(
+            operation["params"]["source_broken_failure_kind"], "RETRYABLE")
+        self.assertEqual(operation["params"]["candidate"]["ats_provider"], "workable")
+        self.assertEqual(operation["params"]["candidate"]["ats_tenant"], "example")
+        with self.store.engine.connect() as connection:
+            collector = dict(connection.execute(select(m.job_sources).where(
+                m.job_sources.c.id == collector_id)).mappings().one())
+        self.assertEqual(collector["consecutive_failures"], 3)
+        self.assertEqual(collector["health_status"], "FAILED")
+        self.assertEqual(collector["last_error"], "NETWORK_ERROR")
+        self.assertEqual(collector["last_failure_kind"], "RETRYABLE")
+        authorize_source_broken_rediscovery(self.store, operation)
+        with self.store.engine.connect() as connection:
+            validate_source_broken_dispatch(connection, self.store, operation)
+
+        # Cancel the retryable operation and confirm a structural failure also
+        # queues one bounded rediscovery for Workable.
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == operation["id"],
+            ).values(state="CANCELLED", cancel_requested=True))
+            connection.execute(update(m.company_sources).where(
+                m.company_sources.c.id == "canonical-employer-workable-example",
+            ).values(last_success="2026-12-20T00:00:00+00:00"))
+            connection.execute(update(m.job_sources).where(
+                m.job_sources.c.id == collector_id,
+            ).values(last_attempt="2000-01-01T00:00:00+00:00", backoff_until=None))
+        with patch.object(Workable, "_get", side_effect=SourceError("SOURCE_HTTP_404")):
+            with self.assertRaises(Exception):
+                collect_source(self.store, collector_id, "fixture")
+        structural = [op for op in self._operations() if op["id"] != operation["id"]]
+        self.assertEqual(len(structural), 1)
+        self.assertEqual(
+            structural[0]["params"]["source_broken_failure_kind"], "STRUCTURAL")
+        self.assertEqual(structural[0]["params"]["candidate"]["ats_provider"], "workable")
+        authorize_source_broken_rediscovery(self.store, structural[0])
+        with self.store.engine.connect() as connection:
+            validate_source_broken_dispatch(connection, self.store, structural[0])
 
     def test_unbound_aggregator_and_profileless_failures_do_not_queue(self):
         self._fail("SOURCE_HTTP_404", profile_id=None)

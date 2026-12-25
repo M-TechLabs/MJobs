@@ -15,6 +15,8 @@ from sqlalchemy import func, select, text
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
 from services.ai.prompt_provenance import capture_document
+from services.answers.legal_question_patterns import SENSITIVE_TERMS
+from services.answers.question_sensitivity import is_sensitive_question
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.private_storage import (
     PrivateStorageError, create_private_directory, require_private_directory,
@@ -22,13 +24,7 @@ from services.documents.private_storage import (
 )
 
 
-_SENSITIVE_TERMS = re.compile(
-    r"\b(race|ethnic\w*|gender|sex|sexual orientation|disabilit\w*|veteran\w*|relig\w*|"
-    r"date of birth|birth date|age|marital|citizenship|citizen|authoriz\w*|work authorization|"
-    r"eligible to work|work eligibility|right to work|"
-    r"visa|sponsorship|criminal|convict\w*|felon\w*|background check|legally authorized|"
-    r"salary expectation\w*|salary range|desired compensation|compensation expectation\w*|"
-    r"non[ -]?compete|conflict\w* of interest|minimum age|attest\w*|certif\w* under penalty)\b", re.IGNORECASE)
+_SENSITIVE_TERMS = SENSITIVE_TERMS
 # Keep the existing guard independent so "not unable" still differs from "unable".
 _ABILITY_NEGATION = re.compile(r"\b(?:unable|incapable|lack(?:s|ed|ing)?)\b", re.IGNORECASE)
 _QUESTION_NEGATION = re.compile(
@@ -318,11 +314,7 @@ def _token_edit_distance(left, right):
 
 
 def _requires_individual_answer_review(question):
-    # Review imports this module for matching and confidence policy. Defer the
-    # import so both reuse boundaries share its classifier without an import cycle.
-    from services.answers.review import is_review_sensitive_question
-
-    return is_review_sensitive_question(question)
+    return is_sensitive_question(question)
 
 
 def match_answer_question(question, saved_question, minimum_confidence=0.75):

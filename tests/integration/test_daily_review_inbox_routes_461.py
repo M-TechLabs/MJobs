@@ -745,6 +745,64 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(self._decision_event_state(), audit_before)
         self._assert_no_application_or_operation_side_effect()
 
+    def test_decision_accepts_item_returned_beyond_default_limit_of_25(self):
+        profile = self.store.profile("profile-a")
+        job_rows = []
+        route_rows = []
+        match_rows = []
+        audit_rows = []
+        for index in range(26):
+            job_id = f"batch-job-{index:02d}"
+            job_rows.append({
+                "id": job_id, "company_id": "company-1", "requisition": job_id,
+                "title": f"Batch role {index:02d}",
+                "description": "Synthetic role description", "skills": [],
+                "location": "Remote", "remote_type": "REMOTE", "attributes": {},
+            })
+            route_rows.append({
+                "id": f"route-{job_id}", "job_id": job_id, "company_id": "company-1",
+                "provider": "fixture", "tenant": "fixture", "requisition": job_id,
+                "url": f"https://jobs.example.invalid/{job_id}",
+            })
+            match_rows.append({
+                "id": f"match-profile-a-{job_id}", "job_id": job_id,
+                "profile_id": "profile-a", "profile_version": profile["version"],
+                "score": 80, "missing": [], "components": {"matched": ["Python"]},
+            })
+            audit_rows.append({
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                                job_id, profile["version"]),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {"job_id": job_id, "profile_version": profile["version"]},
+                "timestamp": f"2026-12-14T16:{index:02d}:00+00:00",
+            })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), job_rows)
+            connection.execute(m.routes.insert(), route_rows)
+            connection.execute(m.matches.insert(), match_rows)
+            connection.execute(m.audit.insert(), audit_rows)
+
+        default_batch = self._get("profile-a")
+        self.assertEqual(default_batch.status_code, 200, default_batch.text)
+        self.assertEqual(len(default_batch.json()["items"]), 25)
+        self.assertTrue(default_batch.json()["has_more"])
+        self.assertNotIn("job-1", [item["job_id"] for item in default_batch.json()["items"]])
+
+        expanded_batch = self.client.get("/profiles/profile-a/daily-review-inbox", params={
+            "day": DAY, "timezone": ZONE, "limit": 27,
+        })
+        self.assertEqual(expanded_batch.status_code, 200, expanded_batch.text)
+        items = expanded_batch.json()["items"]
+        self.assertEqual(len(items), 27)
+        self.assertFalse(expanded_batch.json()["has_more"])
+        self.assertEqual(items[-1]["job_id"], "job-1")
+
+        decision = self._decision("profile-a", status="REVIEWED", request_id="review-tail",
+                                  profile_version=profile["version"], job_id="job-1")
+        self.assertEqual(decision.status_code, 200, decision.text)
+        self.assertEqual(decision.json()["status"], "REVIEWED")
+        self._assert_no_application_or_operation_side_effect()
+
 
 if __name__ == "__main__":
     unittest.main()
