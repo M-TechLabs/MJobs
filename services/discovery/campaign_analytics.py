@@ -333,10 +333,9 @@ def _application_lineage(connection, profile_id, application_ids):
                 timestamp_invalid = True
                 continue
             raw_document_version = payload.get("document_version")
-            if raw_document_version is None:
-                document_version = 0
-                version_invalid = False
-            elif type(raw_document_version) is not int or raw_document_version < 0:
+            if ("document_version" not in payload
+                    or type(raw_document_version) is not int
+                    or raw_document_version < 0):
                 document_version = 0
                 version_invalid = True
             else:

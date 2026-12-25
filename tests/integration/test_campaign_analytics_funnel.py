@@ -897,6 +897,32 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
                       timestamp="2026-10-08T12:00:00Z", document_version=2)
         self._receipt("app-bad-dv-new", "campaign-b", CONFIG_V2,
                       timestamp="2026-10-08T12:00:00Z", document_version="v2")
+        self._job("job-missing-dv", "feed-a")
+        self._application("app-missing-dv", "job-missing-dv",
+                          created_at="2026-10-08T12:00:00Z")
+        self._receipt("app-missing-dv", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T12:00:00Z", document_version=2)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.audit.insert().values(
+                id="prepared-receipt-missing-dv",
+                entity_id="app-missing-dv",
+                action="DOCUMENTS_PREPARED",
+                payload={
+                    "profile_version": self.store.profile("fixture")["version"],
+                    "preparation_config": {
+                        "campaign_id": "campaign-b",
+                        "campaign_configuration_version": CONFIG_V2,
+                    },
+                },
+                timestamp="2026-10-08T12:00:00Z",
+            ))
+        self._job("job-null-dv", "feed-a")
+        self._application("app-null-dv", "job-null-dv",
+                          created_at="2026-10-08T12:00:00Z")
+        self._receipt("app-null-dv", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T12:00:00Z", document_version=2)
+        self._receipt("app-null-dv", "campaign-b", CONFIG_V2,
+                      timestamp="2026-10-08T12:00:00Z", document_version=None)
         self._job("job-bad-dv-stale", "feed-a")
         self._application("app-bad-dv-stale", "job-bad-dv-stale",
                           created_at="2026-10-08T12:00:00Z")
@@ -910,9 +936,17 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
         good, = groups[("campaign-a", "feed-a")]["drilldown"]["applications"]
         self.assertEqual(good["application_id"], "app-bad-dv-stale")
         self.assertEqual(good["lineage_status"], "ATTRIBUTED")
-        bad, = groups[(None, "feed-a")]["drilldown"]["applications"]
-        self.assertEqual(bad["application_id"], "app-bad-dv-new")
-        self.assertEqual(bad["lineage_status"], "INVALID")
+        invalid_apps = {
+            item["application_id"]: item
+            for item in groups[(None, "feed-a")]["drilldown"]["applications"]
+        }
+        self.assertEqual(set(invalid_apps), {
+            "app-bad-dv-new", "app-missing-dv", "app-null-dv",
+        })
+        for app_id, item in invalid_apps.items():
+            with self.subTest(application_id=app_id):
+                self.assertEqual(item["lineage_status"], "INVALID")
+                self.assertIsNone(item["campaign_configuration_version"])
 
     def test_pipeline_status_missing_explicit_attribution_is_excluded(self):
         self._job("job-no-attr", "feed-a")
