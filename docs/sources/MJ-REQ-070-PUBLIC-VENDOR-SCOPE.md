@@ -76,10 +76,22 @@ Official provider documentation:
   `tests/unit/test_company_source_contract_sustain_224.py`.
 - Workable and Recruitee detailed collection, fixture and precedence contracts:
   `tests/unit/test_workable_recruitee_ats_collectors.py`.
+- Route-intent and redirect-probe boundary coverage for Workable, Recruitee,
+  and SmartRecruiters (including the `COLLECTOR_PROVIDERS` boundary,
+  sanitized redirect resolution, unverified blocked-redirect hints, cross-tenant
+  and reserved-tenant refusals, unproven-origin approval refusal, and
+  collectorless review persistence for Recruitee and SmartRecruiters):
+  `tests/unit/test_route_intent_workable_recruitee_71.py` and
+  `tests/integration/test_route_intent_workable_recruitee_71.py`.
 
 Completion for this code slice means SmartRecruiters has tenant parsing,
 registered read-only collection, enrollment and monitoring contracts, synthetic
 collection tests, and documented precedence through the existing API collector
 strategy, alongside the existing Greenhouse, Lever, Recruitee, and Workable
-contracts. It does not mean live-provider, hosted, UI-filter, route-intent, or
-deployment acceptance.
+contracts. Route-intent review persistence and redirect-probe refusal behavior
+are covered offline for Workable, Recruitee, and SmartRecruiters; Recruitee and
+SmartRecruiters intentionally remain outside
+`verified_route_intents.COLLECTOR_PROVIDERS` (commit `709c6446c`) until their
+route-save collector policy is independently supported. It does not mean
+live-provider, hosted, UI-filter, route-intent collector admission for
+Recruitee/SmartRecruiters, or deployment acceptance.
