@@ -34,9 +34,13 @@ def normalize_source_provider(provider: object) -> str | None:
 
 def source_submission_policy_for_profile(profile: Mapping) -> SourceSubmissionPolicy:
     """Read a validated policy from profile preferences with spec defaults."""
-    preferences = profile.get("preferences") if isinstance(profile, Mapping) else None
-    if not isinstance(preferences, Mapping):
+    if not isinstance(profile, Mapping):
+        raise ValueError("SOURCE_SUBMISSION_POLICY_INVALID")
+    preferences = profile.get("preferences")
+    if preferences is None:
         return SourceSubmissionPolicy()
+    if not isinstance(preferences, Mapping):
+        raise ValueError("SOURCE_SUBMISSION_POLICY_INVALID")
     if "source_submission_policy" not in preferences:
         return SourceSubmissionPolicy()
     stored = preferences["source_submission_policy"]
