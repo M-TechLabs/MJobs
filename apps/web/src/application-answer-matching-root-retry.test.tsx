@@ -87,7 +87,7 @@ const storyPanel = () => getByRole(container, 'region', {name: 'Application stor
 const card = (index: number) => getByRole(getByRole(container, 'region', {name: 'Application pipeline'}),
   'button', {name: `${applications[index].company} ${applications[index].title}`});
 
-const question='How many years of experience do you have with Linux?';
+const question='Describe your Linux administration experience.';
 const answer={answer_id:'saved-a',question,text:'Reviewed synthetic Linux experience.',source:'Synthetic approved profile',
   confidence:96,verified:true,user_approved:true,approved:true,method:'EXACT_NORMALIZATION',score:1,explanation:'Exact saved question.'};
 const story={story_id:'story-a',revision:2,current_revision:2,is_current:true,title:'Synthetic service recovery',

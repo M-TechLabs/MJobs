@@ -1,6 +1,10 @@
 # PR #2019 answer-review gate repair (#106 / MJ-REQ-105) - 2026-12-25
 
-Current branch `MulattoTech/fix-2019` is a draft PR #2019 repair on top of prior head `7f5ff4cc96a2031192c7e34a0674b64ddc50f76e`, merged with `origin/main` `fd2be6d0fb14e8985da0fb18c2b2e4ae2eb62c03` during this repair. The owner rule is **always ask the user to review per application; no automatic reuse**. Verified or profile-approved saved answers no longer auto-fill mock or owned applications or rehearsals. An explicit per-application review (`APPLICATION_ANSWER_REVIEWED`, recorded via `POST /profiles/{profile}/applications/{app}/answer-review-resumes`) binds the application, route, form fingerprint, question text, and exact answer digest; once valid, the reviewed answer fills through the normal mock/native pipeline. A merge migration `20261225am01` reconciles the answer-review and resume-outcome Alembic heads. Evidence: docs/evidence/2026-12-24-mj-req-105-answer-approval.json; historical confidence-tier evidence is marked superseded where it described automatic reuse. Exact final head and targeted results are reported on PR #2019; full suites were not run locally.
+Draft PR #2019, branch `MulattoTech/r-106`, merged with `origin/main` `2e58956b5`. Owner rule: **always ask the user to review per application; no automatic reuse**. A saved answer fills only from a review matching this application, route, form fingerprint, question and answer, including in the practice-run preview. Weakened tests are back to main's assertions with an explicit review in setup.
+
+- Migrations: single head `20261225am01` (parents `20261224aa01`, `20261224jd01`), checked on PostgreSQL 17. If #1966 (`20261223ac01`) or #1924 (`20261225cn01`) merges first, add its revision to the merge parents and rerun the check.
+- Still open: `cli/ui_e2e.py` needs a per-application review step before its dry run, or the scheduled Connected acceptance workflow will stop there; the practice-run form has no screen or API for recording a review.
+- Next: hosted CI on the exact head, then independent review. Checks, host-only failures and limits: `docs/evidence/2026-12-24-mj-req-105-answer-approval.json`.
 
 ---
 

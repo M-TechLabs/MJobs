@@ -8,11 +8,7 @@ from services.applications.preflight import (
     latest_preflight,
     persist_preflight,
 )
-import pytest
-from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
 from tests.answer_approval_fixtures import approved_preflight
-
-pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 ROUTE = {"provider": "mock-ats", "tenant": "example", "requisition": "T13"}
@@ -55,15 +51,14 @@ def evaluate(answers, metadata=None, expected=None):
     )
 
 
-def test_question_bearing_and_legacy_answers_are_always_review_gated():
+def test_question_bearing_approved_answer_is_gated_and_legacy_id_only_still_works():
     result = evaluate([saved()])
-    assert result["result"] == "UNKNOWN"
-    assert result["reason"] == "ANSWER_REVIEW_REVIEW_REQUIRED"
+    assert result["result"] == "PASS"
     assert result["answer_review"] == [{
         "question_id": "weekends",
         "fingerprint": result["answer_review"][0]["fingerprint"],
-        "reason": "REVIEW_REQUIRED",
-        "review_required": True,
+        "reason": None,
+        "review_required": False,
     }]
     assert ANSWER not in str(result)
 
@@ -72,15 +67,8 @@ def test_question_bearing_and_legacy_answers_are_always_review_gated():
         "confidence": 100, "verified": True, "user_approved": True,
     }]}
     legacy = approved_preflight(legacy_profile, ROUTE, questionnaire(), {"resume"})
-    assert legacy["result"] == "UNKNOWN"
-    assert legacy["reason"] == "ANSWER_REVIEW_UNKNOWN_ANSWER"
-    assert legacy["answer_review"] == [{
-        "question_id": "weekends",
-        "fingerprint": legacy["answer_review"][0]["fingerprint"],
-        "reason": "UNKNOWN_ANSWER",
-        "review_required": True,
-    }]
-    assert ANSWER not in str(legacy)
+    assert legacy["result"] == "PASS"
+    assert "answer_review" not in legacy
     legacy_with_expected_gate = approved_preflight(
         legacy_profile, ROUTE, questionnaire(), {"resume"},
         expected_answer_review_fingerprints={},
@@ -98,9 +86,7 @@ def test_raw_review_source_survives_normalization_and_binds_conflicts_changes_an
         profile, ROUTE, questionnaire(), {"resume"},
         review_profile_answers=raw_answers,
     )
-    assert baseline["result"] == "UNKNOWN"
-    assert baseline["reason"] == "ANSWER_REVIEW_REVIEW_REQUIRED"
-    assert baseline["answer_review"][0]["review_required"] is True
+    assert baseline["result"] == "PASS"
 
     conflict = approved_preflight(
         profile, ROUTE, questionnaire(), {"resume"},
@@ -156,9 +142,8 @@ def test_raw_review_source_survives_normalization_and_binds_conflicts_changes_an
         answer_confidence_policy=saved_threshold_policy,
         review_profile_answers=low_confidence_normalized,
     )
-    assert low_legacy_answer["result"] == "UNKNOWN"
-    assert low_legacy_answer["reason"] == "ANSWER_REVIEW_UNKNOWN_ANSWER"
-    assert low_legacy_answer["answer_review"][0]["review_required"] is True
+    assert low_legacy_answer["result"] == "FAIL"
+    assert low_legacy_answer["missing"][0]["answer_ids"] == ["weekends"]
 
     malformed = approved_preflight(
         profile, ROUTE, questionnaire(), {"resume"},
@@ -171,9 +156,8 @@ def test_raw_review_source_survives_normalization_and_binds_conflicts_changes_an
     legacy = approved_preflight(
         profile, ROUTE, questionnaire(), {"resume"}, review_profile_answers=raw_legacy,
     )
-    assert legacy["result"] == "UNKNOWN"
-    assert legacy["reason"] == "ANSWER_REVIEW_UNKNOWN_ANSWER"
-    assert legacy["answer_review"][0]["review_required"] is True
+    assert legacy["result"] == "PASS"
+    assert "answer_review" not in legacy
 
 
 def test_conflict_sensitive_and_changed_answers_require_review():
@@ -236,23 +220,9 @@ def test_optional_review_gate_is_recorded_without_changing_missing_answer_semant
 
     legacy_unapproved = {key: value for key, value in unapproved.items() if key != "question"}
     missing = evaluate([legacy_unapproved])
-    assert missing["result"] == "UNKNOWN"
-    assert missing["reason"] == "ANSWER_REVIEW_UNKNOWN_ANSWER"
-    assert missing["missing"][0]["question_id"] == "weekends"
-    assert missing["answer_review"][0]["review_required"] is True
-
-
-def test_optional_mapped_field_uses_the_same_gate_and_never_carries_the_answer():
-    metadata = questionnaire(label="What is your greatest weakness?")
-    metadata["questions"][0].update(id="country", required=False)
-    result = build_preflight_result(
-        {"version": 1, "answers": [saved(question="What is your greatest weakness?")]},
-        ROUTE, metadata, {"resume"},
-    )
-    assert result["result"] == "PASS"
-    assert result["answer_review"][0]["review_required"] is True
-    assert result["answer_review"][0]["reason"] == "REVIEW_REQUIRED"
-    assert result["mappings"][0]["answer_ids"] == []
+    assert missing["result"] == "FAIL"
+    assert missing["missing"][0]["answer_ids"] == ["weekends"]
+    assert "answer_review" not in missing
 
 
 def test_shared_sensitive_classifier_blocks_required_question_without_saved_answer():
@@ -292,6 +262,35 @@ def test_unknown_gate_metadata_survives_sqlite_readback_without_answer_values():
         }]
         assert sensitive_value not in str(stored)
         reopened.engine.dispose()
+
+
+def test_unreviewed_question_bearing_and_legacy_answers_are_review_gated():
+    unreviewed = build_preflight_result(
+        {"version": 1, "answers": [saved()]}, ROUTE, questionnaire(), {"resume"})
+    assert unreviewed["result"] == "UNKNOWN"
+    assert unreviewed["reason"] == "ANSWER_REVIEW_REVIEW_REQUIRED"
+    assert unreviewed["answer_review"][0]["review_required"] is True
+    assert ANSWER not in str(unreviewed)
+
+    legacy_answer = {key: value for key, value in saved().items() if key != "question"}
+    legacy = build_preflight_result(
+        {"version": 1, "answers": [legacy_answer]}, ROUTE, questionnaire(), {"resume"})
+    assert legacy["result"] == "UNKNOWN"
+    assert legacy["answer_review"][0]["review_required"] is True
+    assert ANSWER not in str(legacy)
+
+
+def test_optional_mapped_field_uses_the_same_gate_and_never_carries_the_answer():
+    metadata = questionnaire(label="What is your greatest weakness?")
+    metadata["questions"][0].update(id="country", required=False)
+    result = build_preflight_result(
+        {"version": 1, "answers": [saved(question="What is your greatest weakness?")]},
+        ROUTE, metadata, {"resume"},
+    )
+    assert result["result"] == "PASS"
+    assert result["answer_review"][0]["review_required"] is True
+    assert result["answer_review"][0]["reason"] == "REVIEW_REQUIRED"
+    assert result["mappings"][0]["answer_ids"] == []
 
 
 def test_review_required_gate_survives_sqlite_readback_without_answer_values():

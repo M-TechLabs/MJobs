@@ -3,11 +3,8 @@ from fastapi.testclient import TestClient
 
 from apps.api.main import create_app
 from packages.persistence.store import Store
+from tests.answer_approval_fixtures import review_saved_answer
 from tests.integration import test_application_answer_matching_api as answer_fixture
-import pytest
-from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
-
-pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 def test_matching_profile_edit_and_reopen_rejects_previous_review():
@@ -16,14 +13,12 @@ def test_matching_profile_edit_and_reopen_rejects_previous_review():
     try:
         url = fixture._url()
         question = "Which IT service management tools have you used?"
-        approved = fixture.client.post("/profiles/fixture/answer-approvals", json={
-            "question": question, "text": "I have used synthetic service management tools."})
-        assert approved.status_code == 200, approved.text
+        review_saved_answer(fixture.store, "fixture", fixture.application_id,
+                            question, "semantic-itsm")
         before = fixture.client.post(url, json={"question": question})
         assert before.status_code == 200, before.text
         pending = before.json()["review_gate"]
-        assert pending["review_required"] is True
-        assert pending["reason"] == "REVIEW_REQUIRED"
+        assert pending["review_required"] is False
         assert [row["answer_id"] for row in before.json()["candidates"]] == ["semantic-itsm"]
 
         # Reopen the actual persisted workspace before resuming the same review.

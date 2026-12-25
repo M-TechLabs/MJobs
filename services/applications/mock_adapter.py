@@ -43,6 +43,7 @@ from services.applications.mock_answer_bindings import (
     bind_mock_answer_slots,
     preflight_profile_answers,
     same_mock_question,
+    slot_candidate_ids,
 )
 from services.applications.answer_review_gate import (
     active_application_answer_reviews,
@@ -770,9 +771,8 @@ def _questionnaire_with_mock_answer_bindings(questionnaire, bindings, answers=()
                 if fact is not None:
                     requirements["answer_ids"] = [fact.id]
                 else:
-                    from services.applications.mock_answer_bindings import slot_candidate_ids
-                    candidates = slot_candidate_ids(answers, slot_id, expected_label)
-                    requirements["answer_ids"] = candidates or [slot_id]
+                    requirements["answer_ids"] = slot_candidate_ids(
+                        answers, slot_id, expected_label) or [slot_id]
             else:
                 # A familiar identifier with a different question is unsupported.
                 requirements["answer_ids"] = []

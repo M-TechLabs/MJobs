@@ -3,14 +3,14 @@ import json
 
 import pytest
 
-from services.answers.review import assess_answer_review as assess_with_approvals
-from tests.answer_approval_fixtures import approvals_for
+from services.answers.review import assess_answer_review as assess_with_reviews
+from tests.answer_approval_fixtures import reviews_for
 
 
 def assess_answer_review(question, rows, *args, **kwargs):
-    """Assess as if the user had approved each listed answer for this question."""
-    return assess_with_approvals(question, rows, *args,
-                                 approvals=approvals_for(rows, question), **kwargs)
+    """Assess after the user reviewed each listed answer for this application."""
+    return assess_with_reviews(question, rows, *args,
+                               application_reviews=reviews_for(rows, question), **kwargs)
 
 
 def _saved(answer_id, question, text):
@@ -29,16 +29,22 @@ def _saved(answer_id, question, text):
     ("question", "saved_question", "method", "score"),
     [
         (
-            "How many years of experience do you have with Python?",
-            "HOW MANY YEARS OF EXPERIENCE DO YOU HAVE WITH PYTHON!",
+            "How many years of experience?",
+            "HOW MANY YEARS OF EXPERIENCE!",
             "EXACT_NORMALIZATION",
             0.99,
         ),
         (
-            "How many years of professional experience have you had with Python?",
-            "How many years of professional experience have you had with Python, please?",
+            "How many years of experience?",
+            "How many years of experience?",
+            "EXACT_NORMALIZATION",
+            1.0,
+        ),
+        (
+            "How many years of professional experience have you had?",
+            "How many years of professional experience have you had, please?",
             "FUZZY",
-            0.917,
+            0.9,
         ),
         (
             "What coding languages have you worked with?",
@@ -54,7 +60,7 @@ def _saved(answer_id, question, text):
         ),
     ],
 )
-def test_review_exposes_bounded_match_evidence_and_always_requires_review(
+def test_review_exposes_bounded_match_evidence_without_saved_answer_text(
     question, saved_question, method, score
 ):
     private_answer = f"SAVED_ANSWER_SECRET_{method}"
@@ -63,8 +69,8 @@ def test_review_exposes_bounded_match_evidence_and_always_requires_review(
         question, [_saved("answer-17", saved_question, private_answer)]
     )
 
-    assert result["review_required"] is True
-    assert result["reason"] == "REVIEW_REQUIRED"
+    assert result["review_required"] is False
+    assert result["reason"] is None
     assert result["matches"] == [
         {"answer_id": "answer-17", "method": method, "score": score}
     ]
@@ -120,8 +126,7 @@ def test_equal_matches_are_stable_across_saved_answer_order_and_value_free():
     )
 
     assert first == reversed_readback
-    assert first["review_required"] is True
-    assert first["reason"] == "REVIEW_REQUIRED"
+    assert first["review_required"] is False
     assert first["matches"] == [
         {"answer_id": "answer-a", "method": "EXACT_NORMALIZATION", "score": 1.0},
         {"answer_id": "answer-z", "method": "EXACT_NORMALIZATION", "score": 1.0},

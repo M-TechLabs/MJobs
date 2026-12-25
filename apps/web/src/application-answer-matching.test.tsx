@@ -246,7 +246,9 @@ describe('application answer matching picker', () => {
   });
 
   it.each([
+    'Which clinical software have you used at work?',
     'Which programming languages have you used?',
+    'Which color palettes have you used for interface design?',
     'Which tools do you use?',
     'What is your preferred name?',
   ])('keeps an ordinary professional saved prompt visible and selectable: %s', question => {

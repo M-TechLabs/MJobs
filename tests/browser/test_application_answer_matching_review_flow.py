@@ -15,14 +15,11 @@ from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_approval_fixtures import review_saved_answer
 from tests.integration.test_spine import PROFILE
+
+
 ROOT = Path(__file__).resolve().parents[2]
-
-
-import pytest
-from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
-
-pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
@@ -93,6 +90,9 @@ class ApplicationAnswerMatchingReviewFlowBrowserTests(unittest.TestCase):
             first_application = prepare(store, first_job["id"], "fixture", root)
             second_application = prepare(store, second_job["id"], "fixture", root)
             other_application = prepare(store, first_job["id"], "other", root)
+            review_saved_answer(
+                store, "fixture", first_application,
+                "How many years of professional experience have you had?", "exact-experience")
             initial_fixture = store.profile("fixture")
             initial_other = store.profile("other")
             initial_documents = store.count("documents")
@@ -241,11 +241,8 @@ class ApplicationAnswerMatchingReviewFlowBrowserTests(unittest.TestCase):
                                 f"/profiles/fixture/applications/{first_application}/answers/match")) as aligned:
                         lookup.click()
                     self.assertEqual(aligned.value.status, 200, aligned.value.text())
-                    self.assertTrue(aligned.value.json()["review_gate"]["review_required"])
-                    self.assertEqual(aligned.value.json()["review_gate"]["reason"], "REVIEW_REQUIRED")
+                    self.assertFalse(aligned.value.json()["review_gate"]["review_required"])
                     self.assertEqual(len(aligned.value.json()["candidates"]), 2)
-                    self.assertTrue(all(candidate["review_required"] is True
-                                        for candidate in aligned.value.json()["candidates"]))
                     exact.get_by_role(
                         "button", name=("Select answer as draft: "
                                         "I have five years of synthetic professional experience.")).click()
@@ -264,13 +261,7 @@ class ApplicationAnswerMatchingReviewFlowBrowserTests(unittest.TestCase):
                     expect(candidates.get_by_role("listitem", name="Answer match 1")).to_have_count(0)
                     expect(question_group.get_by_role(
                         "button", name="Select answer as draft:", exact=False)).to_have_count(0)
-                    # The selected draft text is user-editable local draft
-                    # content; it is no longer tied to a saved answer id and
-                    # remains unreviewed and unexportable after the edit.
-                    expect(answer).to_have_value(
-                        "I have five years of synthetic professional experience.")
-                    expect(review).not_to_be_checked()
-                    expect(export).to_be_disabled()
+                    expect(answer).to_have_value("")
                     self.assertFalse(any(
                         item["body"] == {"question": changed_question}
                         for item in matching_requests))
@@ -447,11 +438,7 @@ class ApplicationAnswerMatchingReviewFlowBrowserTests(unittest.TestCase):
                     expect(sensitive_group.get_by_role(
                         "region", name="Saved answer matches")).to_have_count(0)
                     expect(sensitive_group.get_by_role(
-                        "textbox", name="Answer", exact=True)).to_have_value(
-                            "I have five years of synthetic professional experience.")
-                    expect(sensitive_group.get_by_label(
-                        "I reviewed this exact answer for this job", exact=True)).not_to_be_checked()
-                    expect(export_button).to_be_disabled()
+                        "textbox", name="Answer", exact=True)).to_have_value("")
                     self.assertEqual(len(matching_requests), previous_match_count)
 
                     self.assertEqual(outside, [])

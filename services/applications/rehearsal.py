@@ -252,7 +252,16 @@ def _contact_value(profile, key, field_type):
     return value
 
 
-def _approved_answer(profile, key, reviews=(), *, application_id=None, profile_id=None):
+def rehearsal_form_fingerprint(analysis, template_sha256=None):
+    """Identify the exact analyzed form a preview answer review applies to."""
+    encoded = json.dumps({"context": "APPLICATION_REHEARSAL_FORM", "analysis": analysis,
+                          "template_sha256": template_sha256},
+                         sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _approved_answer(profile, key, reviews):
+    """``reviews`` are already validated for this application, route and form."""
     question = _ANSWER_QUESTIONS.get(key)
     if question is None:
         return None, "UNKNOWN_FIELD"
@@ -269,13 +278,9 @@ def _approved_answer(profile, key, reviews=(), *, application_id=None, profile_i
     if match_answer_question(question, answer.get("question"), minimum_confidence=1.0) is None:
         return None, "ANSWER_NOT_VERIFIED"
     approved = any(
-        review_approves_question(
-            review, profile, review.get("question_id"), question, {answer["id"]},
-        )
+        review["question_id"] == key
+        and review_approves_question(review, profile, key, question, {answer["id"]})
         for review in reviews
-        if isinstance(review, dict)
-        and (profile_id is None or review.get("profile_id") in {None, profile_id})
-        and (application_id is None or review.get("application_id") in {None, application_id})
     )
     if not approved:
         return None, "ANSWER_REVIEW_REQUIRED"
@@ -385,7 +390,9 @@ def build_rehearsal(store, profile_id, application_id, *, _controlled=None) -> d
     docs, selected = _documents(store, application, profile["version"], _controlled_fixture=_controlled is not None)
     reviews = active_application_answer_reviews(
         store, profile_id, application_id, profile=profile,
-        application=application, metadata_fingerprint=None, route=None,
+        application=application,
+        metadata_fingerprint=rehearsal_form_fingerprint(
+            analysis, _controlled["template_sha256"] if _controlled is not None else None),
     )
     preview_fields = []
     for field in analysis["fields"]:
@@ -415,10 +422,7 @@ def build_rehearsal(store, profile_id, application_id, *, _controlled=None) -> d
             if value is not None:
                 source = "CONTACT"
             else:
-                value, reason_code = _approved_answer(
-                    profile, key, reviews,
-                    application_id=application_id, profile_id=profile_id,
-                )
+                value, reason_code = _approved_answer(profile, key, reviews)
                 if value is not None:
                     source = "VERIFIED_ANSWER"
 

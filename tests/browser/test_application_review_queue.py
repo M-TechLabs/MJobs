@@ -393,8 +393,14 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     persisted_queue = page.get_by_role("region", name="Application review queue")
                     expect(persisted_queue).not_to_contain_text(QUESTION)
                     page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
-                    page.get_by_role("region", name="Not tracked", exact=True).get_by_role(
-                        "button", name=job["title"], exact=False).click()
+                    # Lookups are ignored until the reselected application's readback lands.
+                    with page.expect_response(lambda response:
+                            urlsplit(response.url).path
+                            == f"/profiles/fixture/applications/{application_id}/tracking"):
+                        page.get_by_role("region", name="Not tracked", exact=True).get_by_role(
+                            "button", name=job["title"], exact=False).click()
+                    page.wait_for_load_state("networkidle")
+                    expect(page.get_by_role("status", name="Application loading")).to_have_count(0)
                     # Historical preflight cannot authorize new reviews. Manual
                     # application-only drafts remain available for local export.
                     answers_panel = page.get_by_role("region", name="Application answers", exact=True)
@@ -594,6 +600,12 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                 "requisition": "B",
                 "revision": 1,
                 "questions": [
+                    {
+                        "id": "country",
+                        "label": "Country",
+                        "required": True,
+                        "requirements": {"answer_ids": ["country"]},
+                    },
                     {
                         "id": "gender",
                         "label": "What is your gender?",

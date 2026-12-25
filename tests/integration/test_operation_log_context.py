@@ -18,6 +18,7 @@ from services.documents.errors import PreparationError
 from workers.operation_log_context import resolve_operation_log_context
 from workers.operations import OperationCancelled
 from workers.structured_logging import log_operation_finished
+from tests.answer_approval_fixtures import record_approvals
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.tasks import execute_operation
@@ -159,6 +160,7 @@ class OperationLogContextTests(unittest.TestCase):
 
     def test_application_worker_logs_persisted_posting_after_real_browser_outcome(self):
         application_id = prepare(self.store, self.job_id, 'fixture', self.root)
+        record_approvals(self.store, 'fixture', application_id)
         operation_id = enqueue_operation(self.store, 'APPLY_MOCK', application_id, {
             'submit': False, 'api_key': 'CANARY', 'company_id': 'FORGED_COMPANY',
             'posting_id': 'FORGED_POSTING', 'source': 'https://private.test/?token=CANARY',

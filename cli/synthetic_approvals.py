@@ -1,18 +1,41 @@
-"""Explicit approvals for the synthetic fixture applicant used by local checks.
+"""Explicit answer reviews by the synthetic fixture applicant used by local checks.
 
-The fictional applicant approves each exact fixture answer through the same
-public endpoint a user would. Never call this with real profile data.
+Saved answers never fill an application until the user reviews them for it, so
+the fictional applicant reviews each one too. Never use this with real data.
 """
-from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
 
 
-def approve_synthetic_answers(send, profile):
-    """``send(path, payload)`` performs one API POST for the fixture profile."""
-    for answer in profile["answers"]:
-        question = answer.get("question") or MOCK_ANSWER_SLOTS.get(answer["id"])
-        if question:
-            send(f"/profiles/{profile['id']}/answer-approvals",
-                 {"question": question, "text": answer["text"]})
+def review_synthetic_application(call, settle, profile_id, application_id):
+    """Review each question that stops a non-submitting run, as a user would.
+
+    ``call(method, path, **kwargs)`` performs one public API request and
+    ``settle(operation_id)`` returns the operation once it reaches a final state.
+    Ends when the dry run completes with every saved answer reviewed.
+    """
+    path = f"/profiles/{profile_id}/applications/{application_id}"
+    run = call("POST", path + "/mock-run", json={"submit": False})
+    reviewed = set()
+    while True:
+        operation = settle(run["operation_id"])
+        if operation["state"] == "COMPLETED":
+            return sorted(reviewed)
+        preflight = call("GET", path).get("question_preflight") or {}
+        waiting = [row["question_id"] for row in preflight.get("missing", [])]
+        if len(waiting) != 1 or waiting[0] in reviewed:
+            raise RuntimeError("Synthetic application stopped for another reason: "
+                               + str(operation.get("error")))
+        question_id = waiting[0]
+        review = call("GET", f"{path}/answer-review-resumes/questions/{question_id}")
+        run = call("POST", path + "/answer-review-resumes", json={
+            "request_id": "synthetic-review-" + question_id,
+            "question_id": question_id,
+            "question_fingerprint": review["question"]["fingerprint"],
+            "form_fingerprint": review["form_fingerprint"],
+            # The fixture applicant saves each answer under its question's ID.
+            "answer_id": question_id,
+            "expected_profile_version": review["profile_version"],
+        })
+        reviewed.add(question_id)
 
 
 def record_synthetic_application_reviews(store, profile_id, application_id, questionnaire):

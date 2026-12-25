@@ -14,29 +14,34 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import mock_dynamic_review
+from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
 from services.applications.preflight import build_preflight_result, persist_preflight
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from services.applications.mock_dynamic_review import (
-    _fields as fields_with_approvals, _normalize_shape_choice, _shape_authority, _shape_choice_details as details_with_approvals,
-    _shape_observations,
+    _fields as fields_with_reviews, _normalize_shape_choice, _shape_authority,
+    _shape_choice_details as details_with_reviews, _shape_observations,
 )
-from tests.answer_approval_fixtures import approvals_for
-def _approvals(profile, preflight):
-    """Approve each seeded answer for the questions the preflight maps."""
+from tests.answer_approval_fixtures import approvals_for, reviews_for
+
+
+def _reviews(profile, preflight):
+    """The user reviewed each seeded answer for every question on this form."""
     mappings = preflight.get("mappings", []) if isinstance(preflight, dict) else []
-    return approvals_for(profile.get("answers", []), *[
-        row.get("question") for row in mappings if isinstance(row, dict)])
+    questions = [*MOCK_ANSWER_SLOTS.items(), *(
+        (row.get("question_id"), row.get("question"))
+        for row in mappings if isinstance(row, dict))]
+    return [review for question_id, question in questions
+            for review in reviews_for(profile["answers"], question, question_id=question_id)]
 
 
 def _fields(profile, preflight, controls):
-    return fields_with_approvals(profile, preflight, controls, _approvals(profile, preflight))
+    return fields_with_reviews(profile, preflight, controls, _reviews(profile, preflight))
 
 
 def _shape_choice_details(profile, preflight, controls):
-    return details_with_approvals(profile, preflight, controls, _approvals(profile, preflight))
-
+    return details_with_reviews(profile, preflight, controls, _reviews(profile, preflight))
 
 
 class MockDynamicFieldContractTests(unittest.TestCase):
@@ -49,9 +54,10 @@ class MockDynamicFieldContractTests(unittest.TestCase):
             "input_type": "select-one", "required": True, "repeatable": False,
             "label": "State or province", "options": [{"label": "Oklahoma", "value": "OK"}, {"label": "Texas", "value": "TX"}]}
 
-    def test_exact_known_dropdown_is_never_auto_selected_for_fill(self):
+    def test_exact_known_dropdown_keeps_value_mapping_not_guessed_answer(self):
         fields = _fields(PROFILE, {"mappings": [self.row]}, [self.control])
-        self.assertIsNone(fields)
+        self.assertEqual(fields[0]["options"][0], {"label": "Oklahoma", "value": "OK"})
+        self.assertNotIn("value", fields[0])
 
     def test_changed_or_ambiguous_metadata_requires_review(self):
         changes = [{"question_id": "unknown"}, {"tag": "input"}, {"input_type": "select-multiple"},
@@ -85,8 +91,8 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                    "optional_section_id": "optional-details"}
         self.assertIsNone(_fields(PROFILE, {"mappings": [self.row]}, [control]))
 
-    def test_legacy_descriptor_without_optional_key_remains_review_required(self):
-        self.assertIsNone(_fields(PROFILE, {"mappings": [self.row]}, [self.control]))
+    def test_legacy_descriptor_without_optional_key_remains_supported(self):
+        self.assertEqual(len(_fields(PROFILE, {"mappings": [self.row]}, [self.control])), 1)
 
     def test_shape_observations_are_typed_bounded_and_value_free(self):
         controls = [
@@ -107,18 +113,18 @@ class MockDynamicFieldContractTests(unittest.TestCase):
             with self.subTest(bad=bad):
                 self.assertIsNone(_shape_observations(bad))
 
-    def test_manual_shape_choice_is_not_auto_generated_from_saved_answers(self):
+    def test_manual_shape_choice_is_versioned_ordered_unique_and_value_free(self):
         profile = copy.deepcopy(PROFILE)
         profile["answers"].extend([
             {"id": "state", "question": "State or province", "text": "Oklahoma",
              "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
-            {"id": "role-one", "question": "Which tools do you use?", "text": "yes",
+            {"id": "role-one", "question": "Remote role", "text": "yes",
              "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
-            {"id": "role-two", "question": "How did you hear about this job?", "text": "Controlled fictional test application.",
+            {"id": "role-two", "question": "Approved fixture answer", "text": "Controlled fictional test application.",
              "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
         ])
         answers = {item["id"]: item for item in profile["answers"]}
-        optional = {**self.row, "question_id": "region", "optional": True,
+        optional = {**self.row, "question_id": "optional-region", "optional": True,
                     "optional_sections": ["details"]}
         repeat_one = {**self.row, "question_id": "experience-one", "question": answers["role-one"]["question"],
                       "answer_ids": ["role-one"], "options": [answers["role-one"]["text"]],
@@ -137,7 +143,7 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                     "input_type": "select-one", "required": True, "repeatable": False,
                     "optional": False, "visible": True, "conditional": True, **shape}
         controls = [
-            control("region", required=False, optional=True,
+            control("optional-region", required=False, optional=True,
                     optional_section_id="details"),
             control("experience-one", repeatable=True, repeatable_group="experience",
                     repeatable_row_id="row-one", repeatable_row_order=0),
@@ -145,7 +151,30 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                     repeatable_row_id="row-two", repeatable_row_order=1),
         ]
         details = _shape_choice_details(profile, {"mappings": [optional, repeat_one, repeat_two]}, controls)
-        self.assertIsNone(details)
+        self.assertEqual(details["version"], 1)
+        self.assertEqual([row["id"] for row in details["repeatable_groups"][0]["rows"]],
+                         ["row-one", "row-two"])
+        self.assertNotIn(answers["role-one"]["text"], repr(details))
+        selection = {"version": 1, "optional_sections": ["details"],
+                     "repeatable_groups": [{"id": "experience", "row_ids": ["row-one", "row-two"]}]}
+        self.assertEqual(_normalize_shape_choice(selection, details), selection)
+        self.assertIsNone(_normalize_shape_choice({**selection, "repeatable_groups": []}, details))
+        self.assertIsNone(_normalize_shape_choice({**selection,
+            "repeatable_groups": [{"id": "experience", "row_ids": ["row-two", "row-one"]}]}, details))
+        self.assertIsNone(_normalize_shape_choice({**selection,
+            "repeatable_groups": [{"id": "experience", "row_ids": ["row-one", "row-two", "row-three"]}]}, details))
+        reordered = _shape_choice_details(profile, {"mappings": [optional, repeat_one, repeat_two]}, [
+            controls[0], {**controls[1], "repeatable_row_order": 1},
+            {**controls[2], "repeatable_row_order": 0}])
+        self.assertEqual([row["id"] for row in reordered["repeatable_groups"][0]["rows"]],
+                         ["row-two", "row-one"])
+        self.assertIsNone(_shape_choice_details(profile,
+            {"mappings": [optional, repeat_one, repeat_two]},
+            [{**controls[0], "visible": False}, *controls[1:]]))
+        reused = {**repeat_two, "answer_ids": ["role-one"], "question": answers["role-one"]["question"],
+                  "options": [answers["role-one"]["text"]]}
+        self.assertIsNone(_shape_choice_details(profile,
+            {"mappings": [optional, repeat_one, reused]}, controls))
 
     def test_optional_mapped_field_with_greatest_weakness_is_not_selectable(self):
         profile = copy.deepcopy(PROFILE)
@@ -161,7 +190,16 @@ class MockDynamicFieldContractTests(unittest.TestCase):
                    "required": False, "optional": True, "optional_section_id": "details",
                    "visible": True, "conditional": True,
                    "options": [{"label": "Oklahoma", "value": "OK"}]}
-        self.assertIsNone(_shape_choice_details(profile, {"mappings": [row]}, [control]))
+        # Neither the profile flags nor a profile-level approval is a review.
+        self.assertIsNone(details_with_reviews(profile, {"mappings": [row]}, [control]))
+        self.assertIsNone(details_with_reviews(
+            profile, {"mappings": [row]}, [control],
+            approvals_for(profile["answers"], row["question"])))
+        self.assertIsNotNone(_shape_choice_details(profile, {"mappings": [row]}, [control]))
+
+    def test_unreviewed_answers_never_fill_or_offer_a_choice(self):
+        self.assertIsNone(fields_with_reviews(PROFILE, {"mappings": [self.row]}, [self.control]))
+        self.assertIsNone(fields_with_reviews(PROFILE, {"mappings": [self.row]}, [self.control], []))
 
     def test_thread_error_stage_and_subclass_classifiers_are_bounded_without_messages(self):
         from tests.browser.test_mock_dynamic_review import (
@@ -383,9 +421,9 @@ class MockDynamicFieldContractTests(unittest.TestCase):
     def test_shape_authority_restores_repeatable_group_projection_fail_closed(self):
         profile = copy.deepcopy(PROFILE)
         profile["answers"].extend([
-            {"id": "role-one", "question": "Which tools do you use?", "text": "yes",
+            {"id": "role-one", "question": "Remote role", "text": "yes",
              "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
-            {"id": "role-two", "question": "How did you hear about this job?", "text": "Controlled fictional test application.",
+            {"id": "role-two", "question": "Approved fixture answer", "text": "Controlled fictional test application.",
              "source": "fictional-test-profile", "verified": True, "user_approved": True, "confidence": 100},
         ])
         answers = {item["id"]: item for item in profile["answers"]}
@@ -440,7 +478,10 @@ class MockDynamicFieldContractTests(unittest.TestCase):
         authority = signed_authority(preflight)
         self.assertIsNotNone(authority)
         details = _shape_choice_details(profile, authority, controls)
-        self.assertIsNone(details)
+        self.assertIsNotNone(details)
+        group = details["repeatable_groups"][0]
+        self.assertEqual((group["minimum_rows"], group["maximum_rows"], group["required"]), (1, 2, True))
+        self.assertEqual([row["id"] for row in group["rows"]], ["row-one", "row-two"])
         missing_bindings = [
             [],
             [{"group_id": "experience", "field_ids": ["experience-one"],

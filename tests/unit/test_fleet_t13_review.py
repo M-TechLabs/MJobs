@@ -3,14 +3,14 @@ from copy import deepcopy
 
 import pytest
 
-from services.answers.review import assess_answer_review as assess_with_approvals
-from tests.answer_approval_fixtures import approvals_for
+from services.answers.review import assess_answer_review as assess_with_reviews
+from tests.answer_approval_fixtures import reviews_for
 
 
 def assess_answer_review(question, rows, *args, **kwargs):
-    """Assess as if the user had approved each listed answer for this question."""
-    return assess_with_approvals(question, rows, *args,
-                                 approvals=approvals_for(rows, question), **kwargs)
+    """Assess after the user reviewed each listed answer for this application."""
+    return assess_with_reviews(question, rows, *args,
+                               application_reviews=reviews_for(rows, question), **kwargs)
 
 
 QUESTION = "Can you work weekends?"
@@ -22,10 +22,9 @@ def saved(answer_id="weekends", text="Yes"):
             "verified": True, "user_approved": True}
 
 
-def test_paraphrase_is_suggested_only_with_review_required_and_unknown_is_unknown():
+def test_approved_paraphrase_is_available_but_unknown_is_review_required():
     result = assess_answer_review("Are you available to work weekends?", [saved()])
-    assert result["review_required"] is True
-    assert result["reason"] == "REVIEW_REQUIRED"
+    assert result["review_required"] is False
     assert result["matches"] == [{"answer_id": "weekends", "method": "CURATED_SEMANTIC", "score": 0.95}]
     assert assess_answer_review("What is your favorite editor?", [saved()])["reason"] == "UNKNOWN_ANSWER"
 
@@ -110,10 +109,9 @@ def test_invalid_or_unrelated_resume_binding_requires_review(fingerprint):
 
 
 @pytest.mark.parametrize("confidence", [100.0, 99.5, 80.0])
-def test_finite_public_api_confidence_remains_review_required(confidence):
+def test_finite_public_api_confidence_is_reusable(confidence):
     result = assess_answer_review(QUESTION, [{**saved(), "confidence": confidence}])
-    assert result["review_required"] is True
-    assert result["reason"] == "REVIEW_REQUIRED"
+    assert result["review_required"] is False
     assert [match["answer_id"] for match in result["matches"]] == ["weekends"]
 
 

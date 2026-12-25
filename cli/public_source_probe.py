@@ -8,7 +8,6 @@ from uuid import uuid4
 
 import httpx
 
-from cli.synthetic_approvals import approve_synthetic_answers
 from tests.integration.test_spine import PROFILE
 
 
@@ -26,7 +25,6 @@ def run(base_url, tenant, evidence_path, required_mode=None):
                 raise RuntimeError("Required " + required_mode.lower() + " operation and disabled external submission were not observed")
         profile = dict(PROFILE, id="public-probe-fictional-" + uuid4().hex[:12])
         request("PUT", "/profiles", json=profile)
-        approve_synthetic_answers(lambda path, body: request("POST", path, json=body), profile)
         source_id = request("PUT", "/sources", json={"tenant": tenant})["id"]
         queued = request("POST", "/sources/" + source_id + "/collect", json={"profile_id": profile["id"], "request_id": uuid4().hex})
         deadline = time.monotonic() + 120

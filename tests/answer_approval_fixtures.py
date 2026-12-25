@@ -5,19 +5,23 @@ mechanics opt in here to state that the user already reviewed each seeded
 saved answer for the application under test. Tests of the review gate must not
 use this fixture.
 """
+import hashlib
+from urllib.parse import urlsplit
+
 import pytest
 from sqlalchemy import select
 
 from packages.persistence import models as m
 from services.applications.answer_review_gate import (
-    ACTION as REVIEW_ACTION,
     REVIEW_VERSION,
     answer_digest,
     question_fingerprint,
+    route_fingerprint,
 )
 from services.applications import answer_review_gate
 from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
-from services.applications.preflight import build_preflight_result
+from services.applications.preflight import build_preflight_result, persist_preflight
+from services.applications.rehearsal import _ANSWER_QUESTIONS
 from services.answers.review import is_review_sensitive_question
 from services.documents import answer_approvals
 
@@ -108,10 +112,7 @@ def _synthetic_reviews(profile_id, application_id, profile, application,
         key = answer_approvals.question_key(label)
         grouped.setdefault((question_id, label, key), []).append(row)
     reviews = []
-    # Test setup reviews are bound to the application/profile/document and
-    # exact answer; route-query fixture tweaks in unrelated browser tests must
-    # not require re-approving the same seeded answers.
-    route_sha = None
+    route_sha = route_fingerprint(route)
     for (question_id, label, _key), rows in sorted(grouped.items()):
         texts = {" ".join(row["text"].split()) for row in rows}
         if len(texts) != 1:
@@ -158,7 +159,13 @@ def _seeded_reviews(connection, profile_id, application_id, *, profile, applicat
         profile_id, application_id, profile, application,
         metadata_fingerprint, route,
     ) if row["question_id"] not in existing_questions]
-    return [*synthetic, *stored]
+    # The rehearsal preview asks the same questions under its own field keys.
+    preview = [{**row, "question_id": key, "question_fingerprint": question_fingerprint(
+                    profile_id, application_id, key, row["question"])}
+               for row in synthetic for key, question in _ANSWER_QUESTIONS.items()
+               if key not in existing_questions
+               and answer_approvals.question_key(question) == row["question_key"]]
+    return [*synthetic, *preview, *stored]
 
 
 @pytest.fixture
@@ -167,100 +174,125 @@ def seeded_answers_approved(monkeypatch):
     monkeypatch.setattr(answer_review_gate, "_stored_answer_reviews", _seeded_reviews)
 
 
-def record_approvals(store, profile_id, application_id=None):
-    """Persist test setup reviews through the real audit shape for subprocesses."""
+def _observed_forms(store, application, route):
+    """Fingerprints of the forms this application can meet in the local fixtures."""
+    from services.applications import controlled_dry_run
+    from services.applications.mock_adapter import _read_questionnaire
+    from services.applications.preflight import questionnaire_fingerprint
+    from services.applications.rehearsal import rehearsal_form_fingerprint
+    from services.discovery.pipeline import MockClient
+
+    if route["provider"] == "mock-ats":
+        parts = urlsplit(route["url"])
+        origin = f"{parts.scheme}://{parts.netloc}"
+        client = MockClient(origin)
+        try:
+            questionnaire = _read_questionnaire(client, route)
+        finally:
+            client.close()
+        assert questionnaire is not None, "fixture form is unavailable to review"
+        return [questionnaire_fingerprint(questionnaire)]
+    form = controlled_dry_run.template(route["provider"])
+    return [rehearsal_form_fingerprint(form["analysis"], form["template_sha256"])]
+
+
+def record_approvals(store, profile_id, application_id=None, *, fingerprint=None):
+    """Record the user's review of each seeded answer on each application's form.
+
+    Unlike the fixture above these are ordinary durable reviews, so subprocess
+    workers read them through the unmodified production gate. ``fingerprint``
+    names the reviewed form when a test alters the one the fixture serves.
+    """
     profile = store.profile(profile_id)
-    if application_id is not None:
-        applications = [store.application(application_id)]
-    else:
-        applications = list(store.applications(profile_id))
-    route_by_id = {}
+    applications = ([store.application(application_id)] if application_id is not None
+                    else list(store.applications(profile_id)))
     for application in applications:
-        application_id = application["id"]
-        if application_id not in route_by_id:
-            with store.engine.connect() as connection:
-                row = connection.execute(select(m.routes).where(
-                    m.routes.c.id == application["route_id"])).mappings().one_or_none()
-            route_by_id[application_id] = dict(row) if row is not None else None
-        application_for_review = {
-            **application,
-            "profile_id": profile_id,
-            "route_id": application["route_id"],
+        application = store.application(application["id"])
+        with store.engine.connect() as connection:
+            route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == application["route_id"])).mappings().one())
+        for form in ([fingerprint] if fingerprint is not None
+                     else _observed_forms(store, application, route)):
+            for row in _synthetic_reviews(profile_id, application["id"], profile,
+                                          application, form, route):
+                for question_id in _form_question_ids(route, row):
+                    answer_review_gate.record_application_answer_review(
+                        store, profile_id, application["id"], question_id=question_id,
+                        question=row["question"], answer_id=row["answer_id"],
+                        metadata_fingerprint=form)
+
+
+def _form_question_ids(route, review):
+    """The form's own question IDs for one reviewed answer."""
+    if route["provider"] == "mock-ats":
+        return [review["question_id"]]
+    return [key for key, question in _ANSWER_QUESTIONS.items()
+            if answer_approvals.question_key(question) == review["question_key"]]
+
+
+def review_saved_answer(store, profile_id, application_id, question, answer_id,
+                        *, question_id=None):
+    """The user reviews one saved answer for one question on this application.
+
+    Exports and matching compare the review with the form last observed for the
+    application, so record a synthetic observation when none exists yet.
+    """
+    application = store.application(application_id)
+    with store.engine.connect() as connection:
+        fingerprint = answer_review_gate.observed_form_fingerprint(connection, application)
+    if fingerprint is None:
+        fingerprint = hashlib.sha256(b"synthetic observed form").hexdigest()
+        persist_preflight(store, application_id, {
+            "result": "UNKNOWN", "reason": "SYNTHETIC_FORM_OBSERVED",
+            "observed_at": "2026-01-01T00:00:00+00:00",
+            "profile_version": application["profile_version"],
             "document_version": application["document_version"],
-        }
-        for row in _synthetic_reviews(
-            profile_id, application_id, profile, application_for_review,
-            None, route_by_id[application_id],
-        ):
-            payload = {key: value for key, value in row.items()
-                       if key not in {"text", "answer_sha256", "reviewed_at"}}
-            payload["answer_sha256"] = row["answer_sha256"]
-            payload["reviewed_at"] = "2026-01-01T00:00:00+00:00"
-            with store.engine.begin() as connection:
-                existing = _STORED_REVIEWS(
-                    connection, profile_id, application_id,
-                    profile=profile, application=application_for_review,
-                    metadata_fingerprint=None, route=route_by_id[application_id],
-                )
-                if any(isinstance(item, dict)
-                       and item.get("question_id") == payload["question_id"]
-                       and item.get("answer_id") == payload["answer_id"]
-                       and item.get("profile_version") == payload["profile_version"]
-                       and item.get("document_version") == payload["document_version"]
-                       for item in existing):
-                    continue
-                store._audit(connection, application_id, REVIEW_ACTION, payload)
+            "route_id": application["route_id"], "metadata_fingerprint": fingerprint,
+        })
+    return answer_review_gate.record_application_answer_review(
+        store, profile_id, application_id, question_id=question_id or answer_id,
+        question=question, answer_id=answer_id, metadata_fingerprint=fingerprint)
+
+
+def reviews_for(answers, question, *, question_id=None, profile_id="fixture",
+                application_id="synthetic-approved-application"):
+    """Validated review records of every reviewable listed answer for a question.
+
+    For tests of pure functions that receive already validated reviews. Rows the
+    production gate would refuse to record get no review here either.
+    """
+    label = " ".join(question.split()) if isinstance(question, str) else ""
+    reviews = []
+    for row in answers if isinstance(answers, (list, tuple)) else ():
+        if not isinstance(row, dict) or not isinstance(row.get("id"), str):
+            continue
+        key = question_id or row["id"]
+        if answer_review_gate._eligible_answer(
+                {"answers": [row]}, key, label, row["id"]) is None:
+            continue
+        reviews.append({
+            "version": REVIEW_VERSION, "profile_id": profile_id,
+            "application_id": application_id, "question_id": key, "question": label,
+            "question_key": answer_approvals.question_key(label),
+            "question_fingerprint": question_fingerprint(
+                profile_id, application_id, key, label),
+            "answer_id": row["id"], "answer_sha256": answer_digest(row),
+            "text": row["text"].strip(),
+        })
+    return reviews
 
 
 def approved_preflight(profile, route, questionnaire, document_kinds, **kwargs):
-    """Preflight as if the user approved each listed answer for this application."""
-    answers = list(profile.get("answers", []))
+    """Preflight after the user reviewed each saved answer for this application."""
+    raw = kwargs.get("review_profile_answers")
+    answers = profile.get("answers", []) if raw is None else raw
     questions = questionnaire.get("questions", []) if isinstance(questionnaire, dict) else []
-    application_id = kwargs.get("application_id") or "synthetic-approved-application"
-    profile_id = profile.get("id", "fixture")
-    reviews = []
-    for question in questions:
-        if not isinstance(question, dict):
-            continue
-        question_id = question.get("id")
-        label = question.get("label")
-        if not isinstance(question_id, str) or not isinstance(label, str):
-            continue
-        requirements = question.get("requirements")
-        mapping_ids = (requirements.get("answer_ids", [])
-                       if isinstance(requirements, dict)
-                       and isinstance(requirements.get("answer_ids"), list) else [])
-        candidates = []
-        for row in answers:
-            if not isinstance(row, dict):
-                continue
-            saved = row.get("question")
-            if isinstance(saved, str) and saved.strip():
-                matches = " ".join(saved.split()).casefold() == " ".join(label.split()).casefold()
-            else:
-                matches = row.get("id") in mapping_ids or row.get("id") == question_id
-            if matches:
-                candidates.append(row)
-        if len({(row.get("text") or "").strip() for row in candidates}) != 1:
-            continue
-        row = candidates[0]
-        if (row.get("verified") is not True or row.get("user_approved") is not True
-                or is_review_sensitive_question(label)):
-            continue
-        reviews.append({
-            "version": REVIEW_VERSION,
-            "profile_id": profile_id,
-            "application_id": application_id,
-            "profile_version": profile.get("version"),
-            "question_id": question_id,
-            "question": " ".join(label.split()),
-            "question_key": answer_approvals.question_key(label),
-            "question_fingerprint": question_fingerprint(
-                profile_id, application_id, question_id, label,
-            ),
-            "answer_id": row["id"],
-            "answer_sha256": answer_digest(row),
-            "text": row["text"].strip(),
-        })
-    kwargs.setdefault("application_answer_reviews", reviews)
+    kwargs.setdefault("application_answer_reviews", [
+        review for question in questions
+        if isinstance(question, dict) and isinstance(question.get("id"), str)
+        for review in reviews_for(
+            answers, question.get("label"), question_id=question["id"],
+            profile_id=profile.get("id", "fixture"),
+            application_id=kwargs.get("application_id") or "synthetic-approved-application")
+    ])
     return build_preflight_result(profile, route, questionnaire, document_kinds, **kwargs)

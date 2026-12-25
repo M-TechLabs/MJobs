@@ -28,6 +28,7 @@ from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
 )
 from services.documents.answer_approvals import question_key
+from services.documents.answers import match_answer_question
 
 ACTION = "APPLICATION_ANSWER_REVIEWED"
 REVIEW_VERSION = 1
@@ -84,10 +85,13 @@ def answer_digest(answer):
 def _answer_matches_question(answer, question_id, question):
     saved_question = answer.get("question")
     if isinstance(saved_question, str) and saved_question.strip():
-        return normalized(saved_question) == normalized(question)
-    # Legacy fixed-slot answers have no saved question; only known fixed mock
-    # slot IDs may be reviewed through that compatibility path.
-    return (answer.get("id") in MOCK_ANSWER_SLOTS
+        # The user may review a saved answer for a supported paraphrase. The
+        # review still binds the exact application question and answer bytes.
+        return (normalized(saved_question) == normalized(question)
+                or match_answer_question(question, saved_question) is not None)
+    # Legacy answers have no saved question; only known fixed mock slot IDs or
+    # an ID equal to the form's own question ID use that compatibility path.
+    return ((answer.get("id") in MOCK_ANSWER_SLOTS or answer.get("id") == question_id)
             and normalized(question) != "")
 
 
@@ -143,19 +147,15 @@ def _validated_review(payload, profile_id, application_id, *, profile,
             or payload.get("application_id") != application_id
             or payload.get("route_id") != application.get("route_id")):
         return None
-    if metadata_fingerprint is not None:
-        stored_fp = payload.get("metadata_fingerprint")
-        # Production reviews always carry the exact form fingerprint. Test-only
-        # subprocess setup reviews may omit it and are still bound to the
-        # application, profile, document, route, question and answer bytes.
-        if stored_fp is not None and (
-                not isinstance(stored_fp, str) or stored_fp != metadata_fingerprint):
-            return None
+    # Missing evidence on either side never matches: a review always names the
+    # exact form and route the user saw.
+    if (not isinstance(metadata_fingerprint, str) or not _HASH.fullmatch(metadata_fingerprint)
+            or payload.get("metadata_fingerprint") != metadata_fingerprint):
+        return None
+    expected_route_sha = route_fingerprint(route)
     stored_route_sha = payload.get("route_sha256")
-    if route is not None and isinstance(stored_route_sha, str):
-        expected_route_sha = route_fingerprint(route)
-        if expected_route_sha is not None and stored_route_sha != expected_route_sha:
-            return None
+    if expected_route_sha is None or stored_route_sha != expected_route_sha:
+        return None
     question_id = payload.get("question_id")
     question = payload.get("question")
     answer_id = payload.get("answer_id")
@@ -190,22 +190,53 @@ def _validated_review(payload, profile_id, application_id, *, profile,
     }
 
 
+def _current_route(connection, application):
+    row = connection.execute(select(m.routes).where(
+        m.routes.c.id == application["route_id"])).mappings().one_or_none()
+    return dict(row) if row is not None else None
+
+
+def observed_form_fingerprint(connection, application):
+    """Fingerprint of the last form observed for this application's route."""
+    payload = connection.execute(select(m.audit.c.payload).where(
+        m.audit.c.entity_id == application["id"],
+        m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
+    ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
+    if not isinstance(payload, dict) or payload.get("route_id") != application["route_id"]:
+        return None
+    return payload.get("metadata_fingerprint")
+
+
 def active_application_answer_reviews(store, profile_id, application_id, *,
-                                      profile=None, application=None,
-                                      metadata_fingerprint=None, route=None):
-    """Return validated per-application answer reviews for the current snapshot."""
+                                      metadata_fingerprint, profile=None,
+                                      application=None, route=None, connection=None):
+    """Return validated per-application answer reviews for one exact form.
+
+    ``metadata_fingerprint`` names the form about to use the answers; without
+    one, no review applies. The application's stored route is used when the
+    caller does not supply the route it is about to open.
+    """
+    if connection is None:
+        with store.engine.connect() as owned:
+            return active_application_answer_reviews(
+                store, profile_id, application_id,
+                metadata_fingerprint=metadata_fingerprint, profile=profile,
+                application=application, route=route, connection=owned)
+    if not isinstance(metadata_fingerprint, str) or not _HASH.fullmatch(metadata_fingerprint):
+        return []
     if profile is None:
         profile = store.profile(profile_id)
     if application is None:
         application = store.application(application_id)
     if application.get("profile_id") != profile_id:
         return []
-    with store.engine.connect() as connection:
-        raw = _stored_answer_reviews(
-            connection, profile_id, application_id, profile=profile,
-            application=application, metadata_fingerprint=metadata_fingerprint,
-            route=route,
-        )
+    if route is None:
+        route = _current_route(connection, application)
+    raw = _stored_answer_reviews(
+        connection, profile_id, application_id, profile=profile,
+        application=application, metadata_fingerprint=metadata_fingerprint,
+        route=route,
+    )
     selected = {}
     for payload in raw:
         review = _validated_review(
@@ -216,6 +247,18 @@ def active_application_answer_reviews(store, profile_id, application_id, *,
         if review is not None and review["question_id"] not in selected:
             selected[review["question_id"]] = review
     return [selected[key] for key in sorted(selected)]
+
+
+def observed_form_answer_reviews(store, profile, application, *, connection=None):
+    """Validated reviews for the form last observed for this application."""
+    if connection is None:
+        with store.engine.connect() as owned:
+            return observed_form_answer_reviews(
+                store, profile, application, connection=owned)
+    return active_application_answer_reviews(
+        store, profile["id"], application["id"], profile=profile,
+        application=application, connection=connection,
+        metadata_fingerprint=observed_form_fingerprint(connection, application))
 
 
 def record_application_answer_review(store, profile_id, application_id, *,
@@ -231,9 +274,9 @@ def record_application_answer_review(store, profile_id, application_id, *,
         raise ValueError("APPLICATION_ANSWER_REVIEW_SCOPE_INVALID")
     if route is None:
         with store.engine.connect() as lookup:
-            row = lookup.execute(select(m.routes).where(
-                m.routes.c.id == application["route_id"])).mappings().one_or_none()
-            route = dict(row) if row is not None else None
+            route = _current_route(lookup, application)
+    if route_fingerprint(route) is None:
+        raise ValueError("APPLICATION_ANSWER_REVIEW_SCOPE_INVALID")
     answer = _eligible_answer(profile, question_id, question, answer_id)
     if answer is None:
         raise ValueError("APPLICATION_ANSWER_NOT_APPROVED")
@@ -304,8 +347,9 @@ def review_approves_question(review, profile, question_id, question_label, mappi
     return True
 
 
-def preflight_review_approvals(reviews, profile, question_id, question_label, mapping_ids):
-    for review in reviews or []:
-        if review_approves_question(review, profile, question_id, question_label, mapping_ids):
-            return review
-    return None
+def preflight_reviewed_answer_ids(reviews, profile, question_id, question_label, mapping_ids):
+    """Mapped answer IDs that these validated reviews approve for one question."""
+    return {
+        review["answer_id"] for review in reviews or ()
+        if review_approves_question(review, profile, question_id, question_label, mapping_ids)
+    }

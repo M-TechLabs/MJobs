@@ -85,10 +85,6 @@ class AnswerExportPathSecurityTests(unittest.TestCase):
         self.directory = PrivateTemporaryDirectory(prefix="mjobs-answer-path-")
         self.addCleanup(self.directory.cleanup)
         self.workspace = Path(self.directory.name)
-        # These cases are about paths; the fake store holds no answer approvals.
-        approvals = patch.object(answers, "active_answer_approvals", return_value=[])
-        approvals.start()
-        self.addCleanup(approvals.stop)
 
     def test_application_id_validator_accepts_safe_persisted_identifiers(self):
         for application_id in (

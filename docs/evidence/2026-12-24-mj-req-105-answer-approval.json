@@ -1,76 +1,68 @@
 {
   "schema_version": 1,
   "evidence_id": "MJ-REQ-105-ANSWER-APPROVAL-LOCAL-20261224",
-  "recorded_at_utc": "2026-12-25T05:23:13Z",
+  "recorded_at_utc": "2026-12-25T07:43:47Z",
   "result": "PARTIAL",
   "issue": 106,
   "requirement_id": "MJ-REQ-105",
-  "tested_revision": "working tree on merged PR #2019 branch containing origin/main fd2be6d0fb14e8985da0fb18c2b2e4ae2eb62c03 and prior head 7f5ff4cc96a2031192c7e34a0674b64ddc50f76e; exact committed head is reported on PR #2019",
+  "tested_revision": "Working tree of PR #2019 on merge commit 9a77a98d1 (origin/main 2e58956b5 merged into prior head 270387954); the exact committed head is reported on PR #2019.",
   "supersedes": "Earlier revisions of this file cited older commits and described per-question profile approval as sufficient to pass preflight. That behavior is superseded by the owner's always-ask-per-application decision.",
   "behavior": {
     "owner_rule": "Always ask the user to review per application; no automatic reuse.",
-    "per_application_review": "Preflight passes an answer only when every mapped required answer has a valid APPLICATION_ANSWER_REVIEWED audit record for the current application, route, form fingerprint, question text, and exact answer digest. Profile flags, verified/user_approved saved answers, and profile-level approval metadata never authorize a mock fill, owned reviewed_fields fill, or rehearsal prefill.",
+    "per_application_review": "A saved answer fills only when it has a valid APPLICATION_ANSWER_REVIEWED record for this application, route, form fingerprint, question and exact answer digest. A missing form or route on either side never matches. Profile flags and profile-level approvals never authorize a mock fill, owned reviewed_fields fill, practice-run prefill or export.",
     "review_path": "The existing answer-review-resumes UI/API is the per-application review path. GET returns the scoped question/form/profile version; POST records the explicit review and queues the non-submitting mock run; the worker resumes through the same preflight/fill pipeline and returns a completed scoped readback.",
     "durable_records": "APPLICATION_ANSWER_REVIEWED payloads contain question text and exact answer digests, never answer text, source, or fact values. Changing the reviewed answer, question wording, route, or form invalidates the review; unrelated profile/document revisions keep an unchanged reviewed answer valid; sensitive/legal prompts are rejected.",
     "owned_path": "Owned native reviewed_fields come from context.answer_bank, which is populated only from valid per-application reviews; restored owned/Ashby tests prove reviewed_fields fill and receipt reopen.",
-    "rehearsal": "Rehearsal populates a saved VERIFIED_ANSWER field only after a matching per-application review; without one it reports ANSWER_REVIEW_REQUIRED and no value.",
-    "legacy_restoration": "Weakened legacy integration/browser coverage from main was restored for debug-capture redaction, adapter evidence refusal, ambiguous-submit recovery, resume stale checks/readback, attempt history/receipts, manual auth/captcha/intervention, mock application/bindings, dynamic review, auth resume, and answer score/review paths. Tests that opt into fill mechanics use an explicit answer-approval fixture; policy tests do not.",
-    "migration": "Added merge revision 20261225am01 with down_revision (20261224aa01, 20261224ro01); alembic heads reports one head 20261225am01."
+    "rehearsal": "The practice-run preview prefills a saved answer only from a review matching this application, route, form fingerprint, preview question and answer. Tests prove refusal for another form, a form changed after review, another application, another route, another question and a changed answer.",
+    "legacy_restoration": "Every weakened test was restored to main's assertions. Tests that expect a fill now record an explicit per-application review in setup, on the exact form and route the test serves. Seven main test files the earlier repair had missed also received that setup.",
+    "migration": "Merge revision 20261225am01 has down_revision (20261224aa01, 20261224jd01) after #2087 merged; alembic heads reports one head. #1966 (20261223ac01) and #1924 (20261225cn01) both also descend from 20261224jd01, so if either merges first this merge revision must include it.",
+    "local_scripts": "cli.mock_e2e reviews each synthetic answer through the public answer-review-resumes API before its mock submission. Profile-level approval calls that no longer authorized anything were removed from the local scripts."
   },
   "checks": [
     {
-      "command": "python -m pytest -q -p no:cacheprovider <56 changed tracked integration modules>",
-      "result": "PASS",
-      "observed": "486 passed, 83 skipped, 386 subtests passed in 887.48s (PostgreSQL-guarded cases skipped)"
-    },
-    {
-      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_application_answer_review_policy.py",
-      "result": "PASS",
-      "observed": "3 passed in 7.37s (no-auto-fill gate, explicit per-application review enables mock fill while another application stays blocked, changed answer invalidates and sensitive prompt rejected)"
-    },
-    {
-      "command": "python -m pytest -q -p no:cacheprovider <14 changed unit modules>",
-      "result": "PASS",
-      "observed": "215 passed, 600 subtests passed in 69.23s"
-    },
-    {
-      "command": "python -m pytest -q -p no:cacheprovider <7 key browser modules: mock_application, mock_answer_bindings, application_review_answers, mock_run_controls, full_application_e2e_213, mock_dynamic_review, dynamic_form_134_review>",
-      "result": "PASS",
-      "observed": "54 passed, 3 skipped, 9 subtests passed in 241.75s"
-    },
-    {
-      "command": "python -m pytest -q -p no:cacheprovider <25 other changed non-debug browser modules>",
-      "result": "PARTIAL (one transient timeout; isolated and final built-asset reruns passed)",
-      "observed": "57 passed, 2 skipped, 4 subtests passed; one review-queue near-wording test hit a transient 8s response timeout in the batch and passed on isolated rerun: test_application_review_queue.py 4 passed, 2 subtests passed in 29.78s"
-    },
-    {
-      "command": "python -m pytest -q -p no:cacheprovider tests/browser/test_application_review_answers.py tests/browser/test_application_review_queue.py tests/browser/test_mock_application.py tests/browser/test_full_application_e2e_213.py",
-      "result": "PASS",
-      "observed": "34 passed, 4 subtests passed in 115.69s on final built web assets"
-    },
-    {
-      "command": "python -m pytest -q -p no:cacheprovider <post-merge affected integration/unit checks: answer policy/rehearsal/preflight/legal/fleet/adapter context/supporting documents/controlled dry-run/document validation>",
-      "result": "PASS (one transient adapter-context batch case; isolated rerun passed)",
-      "observed": "99 passed, 14 skipped, 70 subtests passed; one lever adapter-context case failed in the mixed batch and passed immediately in isolation (test_application_adapter_context_122.py: 2 passed). Post-merge mock/resume flows: 39 passed, 4 skipped, 6 subtests passed; post-merge browser review/mock controls: 35 passed, 2 subtests passed."
-    },
-    {
-      "command": "python -m pytest -q -p no:cacheprovider tests/browser/test_debug_capture_privacy.py tests/browser/test_fleet_t12_debug_capture_budget.py tests/browser/test_debug_capture_consumers.py",
+      "command": "python -m pytest -q -p no:cacheprovider <each of 275 test files that changed, import changed code, or open application forms>",
       "result": "PARTIAL",
-      "observed": "10 passed, 12 failed, 8 subtests passed; failures are host Playwright 1.66.1 internal API/DOM capture baseline (OMITTED_CAPTURE_FAILED, missing playwright._impl._cdp_session, Connection._transport). Legacy tests were restored from main, not weakened."
+      "observed": "All pass on their final version except 15 tests that also fail on clean origin/main 2e58956b5 on this host (listed in limitations). PostgreSQL-only cases are recorded separately."
     },
     {
-      "command": "npm --prefix apps/web run build; python -m tools.ci.check_repository; python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m alembic heads; git diff --check",
+      "command": "python -m pytest -q tests/integration/test_application_rehearsal.py",
       "result": "PASS",
-      "observed": "tsc/vite build passed; repository policy PASS; catalogue PASS; progress PASS; dashboard CURRENT; single head 20261225am01; diff check clean"
+      "observed": "14 passed, including refusal of an answer reviewed for another form."
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_mock_e2e_application_review.py",
+      "result": "PASS",
+      "observed": "2 passed: cli.mock_e2e completes with three reviews and one mock submission, and stays blocked without them."
+    },
+    {
+      "command": "npx vitest run <7 changed answer files>; npx tsc --noEmit; npm --prefix apps/web run build",
+      "result": "PASS",
+      "observed": "196 passed; type check and production build passed."
+    },
+    {
+      "command": "python -m tools.dev_fixture_guard run --profile postgres -- <alembic heads, upgrade 20261224jd01, upgrade head, current>",
+      "result": "PASS",
+      "observed": "PostgreSQL 17: single head; an existing main database upgrades to 20261225am01 (head) (mergepoint)."
+    },
+    {
+      "command": "python -m tools.dev_fixture_guard run --profile postgres -- <PostgreSQL-only cases of 14 files>",
+      "result": "PASS",
+      "observed": "158 passed. A first run with three suites at once in the 512 MB container was killed for memory (OOMKilled=true); the affected files then passed one at a time."
+    },
+    {
+      "command": "python -m tools.ci.check_repository; python -m tools.ownership_index --check; python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m alembic heads; git diff --check",
+      "result": "PASS",
+      "observed": "All passed; single head 20261225am01."
     }
   ],
   "limitations": [
-    "Only targeted changed/affected suites were run; the full unit, integration, and browser suites were NOT_RUN locally and remain for hosted CI.",
-    "PostgreSQL-guarded cases skipped on this host; no live database migration was executed.",
-    "The 12 debug-capture browser failures are an existing local Playwright 1.66.1 internal-API/DOM-capture baseline environment limitation; the restored main tests were not weakened.",
-    "The review-queue browser test showed one transient timeout inside the 25-module batch; isolated rerun and final built-asset run passed.",
+    "Only targeted files were run; the full unit, integration and browser suites are NOT_RUN locally and remain for hosted CI.",
+    "15 tests fail identically on clean origin/main on this host: 12 debug-capture tests (host Playwright 1.66.1, repository pins 1.63.0), 2 in test_manual_auth_worker_resume.py (BROWSER_PROFILE_UNSAFE) and 1 in test_profile_restore_history_readback.py (navigation timeout).",
+    "cli/ui_e2e.py still expects saved answers to fill without a per-application review, so the scheduled Connected acceptance workflow is expected to stop at its dry run until that journey reviews them. NOT_RUN here; pull requests skip that workflow.",
+    "No production screen or API records a review against the practice-run preview form yet, so saved answers there stay ANSWER_REVIEW_REQUIRED.",
+    "Some tests use the seeded_answers_approved fixture, which simulates the reviews in memory instead of recording them.",
     "External application submission remains OFF. Hosted CI / required and independent non-author review on the exact final head are NOT_RUN.",
-    "No canonical acceptance matrix entry is promoted; issue #106 remains open pending exact-head CI and review."
+    "No canonical acceptance matrix entry is promoted; issue #106 remains open."
   ],
   "external_application_submission": "OFF"
 }

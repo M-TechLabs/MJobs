@@ -31,13 +31,13 @@ function findButtons(node: ReactNode): ReactElement<{
 const ordinaryScope: ApplicationAnswerMatchScope = {
   profileId: 'saved-prompt-profile',
   applicationId: 'saved-prompt-application',
-  question: 'Which tools do you use?',
+  question: 'Which clinical software have you used?',
 };
 
 const savedCandidate = (question: string): ApplicationAnswerMatchCandidate => ({
   answer_id: 'reviewed-saved-answer',
   question,
-  text: 'Synthetic tools experience with build systems.',
+  text: 'Synthetic experience with clinical systems.',
   source: 'Synthetic approved professional answer',
   confidence: 98,
   verified: true,
@@ -149,7 +149,9 @@ describe('saved answer prompt boundaries', () => {
     const result = await matchApplicationAnswers(scope, () => scope, fetcher);
     expect(result.candidates).toEqual([candidate]);
     expect(selectApplicationAnswerSuggestion(candidate, response.scope, scope))
-      .toMatchObject({ ok: true, draft: { reviewed: false, review_required: true } });
+      .toMatchObject({ ok: true, draft: {
+        saved_question: question, text: candidate.text, reviewed: false, review_required: true,
+      } });
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls[0][1]).toMatchObject({ method: 'POST', body: JSON.stringify({ question: scope.question }) });
 
@@ -167,6 +169,10 @@ describe('saved answer prompt boundaries', () => {
     expect(buttons).toHaveLength(1);
     expect(buttons[0].props.disabled).toBe(false);
     expect(onSelectDraft).not.toHaveBeenCalled();
+    buttons[0].props.onClick?.();
+    expect(onSelectDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
+      saved_question: question, text: candidate.text, reviewed: false,
+    }));
   });
 
   it.each(privateQuestions)('withholds a private or ambiguous saved prompt across all three gates: %s', async question => {

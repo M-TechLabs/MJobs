@@ -13,13 +13,8 @@ from services.applications.mock_adapter import apply_mock
 from services.applications.preflight import latest_preflight
 from services.discovery.pipeline import discover, MockClient
 from services.documents.generate import prepare
+from tests.answer_approval_fixtures import record_approvals
 from tests.integration.test_spine import PROFILE
-
-
-import pytest
-from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
-
-pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class MockAnswerBindingFlowTests(unittest.TestCase):
@@ -40,7 +35,10 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
             self.store.save_profile(profile)
         discover(self.store, origin, "fixture")
         job = next(row for row in self.store.jobs() if row["requisition"] == "B")
-        return prepare(self.store, job["id"], "fixture", self.root)
+        app_id = prepare(self.store, job["id"], "fixture", self.root)
+        # The user reviews every reviewable saved answer on this exact form.
+        record_approvals(self.store, "fixture", app_id)
+        return app_id
 
     @staticmethod
     def reviewed_answers():
@@ -97,9 +95,7 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
                     "id": "ui-country-answer-duplicate", "text": "Canada"}]
         with fixture_server() as origin:
             _, report = self.assert_review_before_browser(origin, dict(PROFILE, answers=answers))
-        self.assertEqual(report["result"], "UNKNOWN")
-        self.assertEqual(report["reason"], "ANSWER_REVIEW_REVIEW_REQUIRED")
-        self.assertTrue(report["answer_review"][0]["review_required"])
+        self.assertEqual(report["result"], "FAIL")
         self.assertEqual(report["missing"][0]["question_id"], "country")
         self.assertNotIn("Canada", json.dumps(report))
 
@@ -108,9 +104,7 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
         answers.append({**self.reviewed_answers()[1], "user_approved": False})
         with fixture_server() as origin:
             _, report = self.assert_review_before_browser(origin, dict(PROFILE, answers=answers))
-        self.assertEqual(report["result"], "UNKNOWN")
-        self.assertEqual(report["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
-        self.assertTrue(any(row["review_required"] for row in report["answer_review"]))
+        self.assertEqual(report["result"], "FAIL")
         self.assertIn("remote", {row["question_id"] for row in report["missing"]})
         self.assertNotIn("yes", json.dumps(report))
 
@@ -187,6 +181,8 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
 
             with patch.object(MockClient, "get", add_optional_sensitive_question), \
                     patch("services.applications.mock_adapter.sync_playwright") as browser:
+                # The user reviews the form that is served, including this question.
+                record_approvals(self.store, "fixture", app_id)
                 result = apply_mock(self.store, app_id, origin, self.root)
             receipt = httpx.get(origin + "/ats/receipts/" + app_id).json()
             counts = httpx.get(origin + "/_test/request-counts").json()

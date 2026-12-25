@@ -1,12 +1,12 @@
 {
   "schema_version": 1,
   "evidence_id": "MJ-REQ-105-ANSWER-CONFIDENCE-TIERS-LOCAL-20261224",
-  "recorded_at_utc": "2026-12-25T05:23:13Z",
+  "recorded_at_utc": "2026-12-25T07:43:47Z",
   "status": "HISTORICAL_SUPERSEDED_FOR_REUSE_BEHAVIOR",
   "result": "PARTIAL",
   "issue": 106,
   "requirement_id": "MJ-REQ-105",
-  "tested_revision": "working tree on merged PR #2019 branch containing origin/main fd2be6d0fb14e8985da0fb18c2b2e4ae2eb62c03 and prior head 7f5ff4cc96a2031192c7e34a0674b64ddc50f76e; exact committed head is reported on PR #2019",
+  "tested_revision": "Working tree of PR #2019 on merge commit 9a77a98d1 (origin/main 2e58956b5 merged into prior head 270387954); the exact committed head is reported on PR #2019.",
   "supersedes": "Earlier revisions of this file described a default-deny safe-topic allowlist and automatic reuse of answered questions. That automatic-reuse behavior is retired by the owner decision for MJ-REQ-105.",
   "current_policy": {
     "owner_rule": "Always ask the user to review per application; no automatic reuse.",
@@ -26,7 +26,7 @@
     {
       "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_answer_confidence_tiers.py tests/unit/test_answer_matching.py tests/unit/test_answer_matching_acceptance.py tests/unit/test_answer_matching_sustain_220.py tests/unit/test_answer_reuse_sensitive_boundary.py tests/unit/test_fleet_t13_answer_review.py tests/unit/test_fleet_t13_review.py tests/unit/test_mock_answer_bindings.py tests/unit/test_mock_dynamic_review.py",
       "result": "PASS",
-      "observed": "Included in the targeted changed-unit run on the working tree; exact totals are recorded in the current answer-approval evidence and PR #2019."
+      "observed": "Each file passed in its own run on the working tree."
     },
     {
       "command": "npm --prefix apps/web run build",
@@ -36,13 +36,13 @@
     {
       "command": "python -m alembic heads",
       "result": "PASS",
-      "observed": "Single merged head after adding 20261225am01 combining 20261224aa01 and 20261224ro01."
+      "observed": "Single head 20261225am01 combining 20261224aa01 and 20261224jd01."
     }
   ],
   "limitations": [
     "Full unit, integration, and browser suites were not run locally; only targeted changed and affected modules were executed.",
-    "PostgreSQL-only cases were skipped or not executed.",
-    "Installed Playwright 1.66.1 lacks internal _impl._cdp_session/Connection._transport APIs expected by legacy debug-capture tests; those low-level capture failures are a host-environment baseline limitation and were not weakened or rewritten.",
+    "PostgreSQL migration and PostgreSQL-only results are recorded in the answer-approval evidence.",
+    "The 12 debug-capture failures on this host also occur on clean origin/main (Playwright 1.66.1 installed, 1.63.0 pinned).",
     "Hosted CI / required and independent non-author review are NOT_RUN for the final head.",
     "No canonical acceptance status is promoted by this historical evidence file."
   ],

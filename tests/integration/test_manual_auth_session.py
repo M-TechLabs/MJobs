@@ -15,13 +15,8 @@ from packages.persistence.store import Store
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_approval_fixtures import record_approvals
 from tests.integration.test_spine import PROFILE
-
-
-import pytest
-from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
-
-pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class ManualAuthSessionApiTests(unittest.TestCase):
@@ -46,6 +41,7 @@ class ManualAuthSessionApiTests(unittest.TestCase):
                 m.routes.c.id == route_id)).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == route_id).values(
                 url=f"{self.origin}/ats/apply/{route['requisition']}?auth_expired=true"))
+        record_approvals(self.store, "fixture", self.application_id)
         paused = apply_mock(self.store, self.application_id, self.origin, self.root,
                             submit=True)
         self.assertEqual(paused["state"], "AUTH_REQUIRED")

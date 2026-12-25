@@ -567,15 +567,17 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     expect(resume_validation).to_contain_text("fresh ATS question preflight")
                     self.assertFalse(latest_preflight(store, application_ids["fixture"])["is_current"])
                     self.assertFalse(any(path.endswith("/answer-review-resumes") for _, path in writes))
+                    # The user reviews the saved answers on the re-prepared application.
+                    record_approvals(store, "fixture", application_ids["fixture"])
                     with ThreadPoolExecutor(max_workers=1) as executor:
                         fresh_run = executor.submit(
                             apply_mock, store, application_ids["fixture"], fixture, root,
                             request_id="fresh-current-revision-before-answer-resume",
                         ).result(timeout=45)
-                    self.assertEqual(fresh_run["state"], "REVIEW_REQUIRED")
+                    self.assertEqual(fresh_run["state"], "DRY_RUN_COMPLETE")
                     fresh_preflight = latest_preflight(store, application_ids["fixture"])
                     self.assertTrue(fresh_preflight["is_current"])
-                    self.assertEqual(fresh_preflight["result"], "UNKNOWN")
+                    self.assertEqual(fresh_preflight["result"], "PASS")
                     self.assertEqual(fresh_preflight["document_version"], prepared["document_version"])
                     self.assertEqual(fresh_preflight["metadata_fingerprint"], resumed_preflight["metadata_fingerprint"])
                     # Refresh the selected application without discarding its reviewed
@@ -624,7 +626,7 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     self.assertEqual(history_response.status, 200)
                     history = history_response.json()
                     self.assertFalse(history["external_submission_enabled"])
-                    self.assertEqual(len(history["attempts"]), 3)
+                    self.assertEqual(len(history["attempts"]), 4)
                     self.assertTrue(any(
                         row["document_version"] == applications_before[0]["document_version"]
                         and row["state"] == "DRY_RUN_COMPLETE"
@@ -749,7 +751,7 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     self.assertEqual(request_bodies[5]["expected_profile_version"],
                                      saved_profile["version"])
                     self.assertGreater(store.count("documents"), documents_before)
-                    self.assertEqual(store.count("application_attempts"), attempts_before + 2)
+                    self.assertEqual(store.count("application_attempts"), attempts_before + 3)
                     self.assertEqual(store.application(applications_before[0]["id"])["state"],
                                      "DRY_RUN_COMPLETE")
                     self.assertEqual(store.application(applications_before[0]["id"])["document_version"],

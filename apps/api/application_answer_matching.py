@@ -9,6 +9,7 @@ from sqlalchemy.exc import NoResultFound
 
 from services.answers.review import assess_answer_review, is_review_sensitive_question
 from services.answers.explicit_value_policy import recognize_explicit_question
+from services.applications.answer_review_gate import observed_form_answer_reviews
 from services.career_profile.story_bank import StoryBankError, list_stories
 from services.documents import answers as answer_service
 from services.documents.answer_confidence import (
@@ -35,7 +36,8 @@ _EXPLANATIONS = {
 _MAX_CANDIDATES = 3
 
 
-def _candidate_matches(question, profile_answers, policy, approvals=(), field_type=None):
+def _candidate_matches(question, profile_answers, policy, approvals=(), field_type=None,
+                       reviewed_ids=frozenset()):
     candidates = []
     if not isinstance(profile_answers, (list, tuple)):
         return candidates
@@ -87,7 +89,7 @@ def _candidate_matches(question, profile_answers, policy, approvals=(), field_ty
             "explanation": _EXPLANATIONS[tier["tier"]],
             "confidence_tier": tier["tier"],
             "confidence_reason": tier["reason"],
-            "review_required": True,
+            "review_required": answer_id not in reviewed_ids,
         })
     candidates.sort(key=lambda candidate: (
         not candidate["approved"], -candidate["score"], candidate["answer_id"]))
@@ -262,6 +264,10 @@ def create_application_answer_matching_router(store) -> APIRouter:
 
         policy = answer_service.get_answer_confidence_policy(store, profile_id)
         approvals = active_answer_approvals(store, profile)
+        application_reviews = [
+            review for review in observed_form_answer_reviews(store, profile, application)
+            if review["question"] == " ".join(question.split())
+        ]
         answer_review = assess_answer_review(
             question,
             profile.get("answers", []),
@@ -269,13 +275,15 @@ def create_application_answer_matching_router(store) -> APIRouter:
             expected_fingerprint=payload.get("expected_fingerprint"),
             approvals=approvals,
             field_type=field_type,
+            application_reviews=application_reviews,
         )
         matching_answer_ids = {
             match["answer_id"] for match in answer_review["matches"]
         }
         candidates = [
             candidate for candidate in _candidate_matches(
-                question, profile.get("answers", []), policy, approvals, field_type)
+                question, profile.get("answers", []), policy, approvals, field_type,
+                {review["answer_id"] for review in application_reviews})
             if candidate["answer_id"] in matching_answer_ids
         ] if matching_answer_ids else []
         story_references = _story_reference_rows(store, profile_id)
@@ -322,8 +330,8 @@ def create_application_answer_matching_router(store) -> APIRouter:
                 409, {"code": "ANSWER_MATCH_CONTEXT_STALE"},
             )
 
-        # Suggestions still carry their confidence tier, but every candidate is
-        # advisory only and review is always required for this application.
+        # Suggestions carry their confidence tier but stay advisory: only the
+        # user's own review for this application clears the review gate.
         if candidates:
             answer_confidence = saved_match_confidence(candidates[0])
         else:
@@ -337,7 +345,7 @@ def create_application_answer_matching_router(store) -> APIRouter:
             "candidates": candidates,
             "answer_confidence": answer_confidence,
             "review_gate": {
-                "review_required": True,
+                "review_required": answer_review["review_required"],
                 "reason": answer_review["reason"],
                 "fingerprint": answer_review["fingerprint"],
             },

@@ -1,19 +1,15 @@
 """Connected answer-review gate coverage for Team 13's public API surface."""
 import unittest
 
-import pytest
-
 from packages.persistence.store import Store
 from services.answers.review import assess_answer_review
 from services.documents.answers import (
     get_answer_confidence_policy,
     save_answer_confidence_policy,
 )
-from services.documents.answer_approvals import active_answer_approvals
-from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from services.applications.answer_review_gate import observed_form_answer_reviews
+from tests.answer_approval_fixtures import review_saved_answer
 from tests.integration import test_application_answer_matching_api as answer_fixture
-
-pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class FleetT13AnswerReviewApiTests(unittest.TestCase):
@@ -43,19 +39,21 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
             "minimum_saved_answer_confidence": 80,
             "minimum_question_match_confidence": 1.0,
         })
+        review_saved_answer(
+            self.store, "fixture", self.fixture.application_id,
+            "How many years of professional experience have you had?", "exact-experience")
         before = self._state_digest()
 
         response = self.client.post(self._url(), json={
-            "question": "How many years of professional experience have you had with Python?",
+            "question": "How many years of professional experience have you had?",
         })
 
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
         review = body["review_gate"]
-        self.assertTrue(review["review_required"])
-        self.assertEqual(review["reason"], "REVIEW_REQUIRED")
+        self.assertFalse(review["review_required"])
+        self.assertIsNone(review["reason"])
         self.assertEqual(len(review["fingerprint"]), 64)
-        self.assertEqual(body["answer_confidence"]["tier"], "EXACT_APPROVED")
         self.assertEqual([item["answer_id"] for item in body["candidates"]],
                          ["exact-experience"])
 
@@ -65,11 +63,12 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
             policy = get_answer_confidence_policy(reopened, "fixture")
             readback = assess_answer_review(
                 body["question"], persisted_profile["answers"], policy,
-                approvals=active_answer_approvals(reopened, persisted_profile),
+                application_reviews=observed_form_answer_reviews(
+                    reopened, persisted_profile,
+                    reopened.application(self.fixture.application_id)),
             )
             self.assertEqual(readback["fingerprint"], review["fingerprint"])
-            self.assertTrue(readback["review_required"])
-            self.assertEqual(readback["reason"], "REVIEW_REQUIRED")
+            self.assertFalse(readback["review_required"])
         finally:
             reopened.engine.dispose()
 
@@ -87,7 +86,7 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
         profile = self.store.profile("fixture")
         profile["answers"].append({
             "id": "conflicting-experience",
-            "question": "How many years of professional experience have you had with Python?",
+            "question": "How many years of professional experience have you had?",
             "text": "A contradictory synthetic answer.",
             "source": "Synthetic user-authored example",
             "verified": True,
@@ -96,7 +95,7 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
         })
         self.store.save_profile(profile)
         conflict = self.client.post(self._url(), json={
-            "question": "How many years of professional experience have you had with Python?",
+            "question": "How many years of professional experience have you had?",
         })
         self.assertEqual(conflict.status_code, 200, conflict.text)
         self.assertEqual(conflict.json()["review_gate"]["reason"],
@@ -160,7 +159,7 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
         for fingerprint in (None, "A" * 64, "short", 123):
             with self.subTest(fingerprint=fingerprint):
                 response = self.client.post(self._url(), json={
-                    "question": "How many years of professional experience have you had with Python?",
+                    "question": "How many years of professional experience have you had?",
                     "expected_fingerprint": fingerprint,
                 })
                 self.assertEqual(response.status_code, 422, response.text)

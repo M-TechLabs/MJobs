@@ -1,8 +1,8 @@
 """Value-free reuse decisions shared by answer suggestions and preflight.
 
 A match is advisory evidence only. No saved or generated answer is ever
-automatically reusable: every path returns ``review_required=True`` and a
-deliberate review for the specific application remains required.
+automatically reusable: review stays required until the user has reviewed that
+exact answer for this question on the specific application.
 """
 from __future__ import annotations
 
@@ -162,15 +162,18 @@ _FIRST_PERSON_CREDENTIAL_STATEMENT = re.compile(
     r"degree|diploma|bachelors?|masters?|ph\.?d)\b", re.IGNORECASE)
 # Additional deny vocabulary for stored answer text. Sensitive wording in a
 # saved answer must never be suggested as a reusable value.
-_RESTRICTED_ANSWER_TEXT = re.compile(
+_RESTRICTED_HEALTH_TEXT = re.compile(
     r"\b(?:hiv|aids|ptsd|post[-\s]?traumatic\s+stress(?:\s+disorder)?|asthma|"
     r"epilepsy|seizures?|diabetes|cancer\w*|depression|anxiety|adhd|"
     r"mental\s+(?:health|illness|condition|disorder)|pregnan\w*|hospitaliz\w*|"
     r"medical|health|healthcare|patient|clinical|diagnos\w*|illness\w*|"
     r"disease\w*|medication\w*|treatment\w*|blood\s+pressure|migraines?|"
     r"disabilit\w*|chronic\s+(?:pain|illness|condition)|fatigue|recovery|"
-    r"symptoms?|tumou?r\w*|chemotherapy|being\s+treated|treated\s+(?:for|with)|"
-    r"salary|pay|payroll|compensation|wage|income|bonus|equity|earn\w*|"
+    r"symptoms?|tumou?r\w*|chemotherapy|being\s+treated|treated\s+(?:for|with))\b",
+    re.IGNORECASE,
+)
+_RESTRICTED_PRIVATE_TEXT = re.compile(
+    r"\b(?:salary|pay|payroll|compensation|wage|income|bonus|equity|earn\w*|"
     r"day\s+rate|hourly\s+rate|annual\s+rate|usd|dollars?|"
     r"age|aged|birth\w*|born|race|racial|ethnic\w*|gender|sex|sexual|"
     r"relig\w*|veteran\w*|marital|citizen\w*|visa|sponsor\w*|criminal|"
@@ -266,16 +269,36 @@ def _snapshot_value(value):
     return {"invalid_type": type(value).__name__}
 
 
+def _reviewed_for_application(question, rows, matches, application_reviews):
+    """True when a validated application review selects one matched answer.
+
+    Rows come from ``active_application_answer_reviews``, which already bound
+    them to the application, route and form. Profile-level approvals lack the
+    application and answer digest, so they never qualify.
+    """
+    texts = {row["id"]: row["text"].strip() for row in rows
+             if row["id"] in {match["answer_id"] for match in matches}}
+    return any(
+        isinstance(review, dict)
+        and all(review.get(key) for key in ("application_id", "answer_sha256", "text"))
+        and isinstance(review.get("question"), str)
+        and " ".join(review["question"].split()) == " ".join(question.split())
+        and texts.get(review.get("answer_id")) == review["text"]
+        for review in application_reviews or ()
+    )
+
+
 def assess_answer_review(question, profile_answers, policy=None, *, expected_fingerprint=None,
-                         approvals=(), field_type=None):
+                         approvals=(), field_type=None, application_reviews=()):
     """Assess one question against a bounded immutable saved-answer snapshot.
 
-    Every answer requires deliberate review for the specific application, so
-    the result is always ``review_required=True``. ``matches`` contains only
-    value-free IDs and matching evidence for suggestions; it never authorizes
-    automatic reuse. ``approvals`` and ``field_type`` are accepted for backwards
-    compatibility but are never consulted. A conflicting, unknown, sensitive,
-    or changed snapshot returns no matches.
+    Every answer requires deliberate review for the specific application.
+    ``review_required`` is False only when ``application_reviews`` holds the
+    user's validated review of a matched answer for this question. ``matches``
+    contains only value-free IDs and matching evidence for suggestions; it never
+    authorizes automatic reuse. ``approvals`` and ``field_type`` are accepted for
+    backwards compatibility but are never consulted. A conflicting, unknown,
+    sensitive, or changed snapshot returns no matches.
     """
     policy = validate_answer_confidence_policy(
         dict(DEFAULT_ANSWER_CONFIDENCE_POLICY) if policy is None else policy,
@@ -293,7 +316,7 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
     fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
     def decision(reason, matches=None):
-        return {"review_required": True, "reason": reason,
+        return {"review_required": reason is not None, "reason": reason,
                 "fingerprint": fingerprint, "matches": matches or []}
 
     if expected_fingerprint is not None and (
@@ -317,12 +340,15 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
                 or not math.isfinite(row["confidence"])
                 or not policy["minimum_saved_answer_confidence"] <= row["confidence"] <= 100):
             continue
+        # Health words in a question are judged in context by the classifier, so
+        # professional questions about patients or clinical tools stay available.
         if (is_review_sensitive_question(row["question"])
-                or _RESTRICTED_ANSWER_TEXT.search(row["question"])):
+                or _RESTRICTED_PRIVATE_TEXT.search(row["question"])):
             continue
         if (is_review_sensitive_question(row["text"])
                 or is_restricted_personal_content(row["text"])
-                or _RESTRICTED_ANSWER_TEXT.search(row["text"])):
+                or _RESTRICTED_HEALTH_TEXT.search(row["text"])
+                or _RESTRICTED_PRIVATE_TEXT.search(row["text"])):
             continue
         match = match_answer_question(question, row["question"], policy["minimum_question_match_confidence"])
         if match is None:
@@ -341,5 +367,7 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
     if not matches:
         return decision("UNKNOWN_ANSWER")
     matches.sort(key=lambda item: (-item["score"], item["answer_id"]))
-    # Never auto-use: every matching answer still requires explicit review.
+    # Never auto-use: only the user's review for this application clears the gate.
+    if _reviewed_for_application(question, rows, matches, application_reviews):
+        return decision(None, matches)
     return decision("REVIEW_REQUIRED", matches)

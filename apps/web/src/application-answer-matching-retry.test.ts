@@ -5,7 +5,7 @@ import {
   matchApplicationAnswers,
 } from './application-answer-matching-client';
 
-const scope={profileId:'profile-a',applicationId:'application-a',question:'How many years of experience do you have with Linux?'};
+const scope={profileId:'profile-a',applicationId:'application-a',question:'Describe your Linux administration experience.'};
 const reference={story_id:'story-a',revision:2,current_revision:2,is_current:true,
   title:'Synthetic deployment',text:'User authored source, separate from the answer.',allowed_use:'APPLICATION_ANSWER',
   fact_provenance:[{fact_id:'fact-a',fingerprint:'a'.repeat(64)}],review_status:'APPROVED'};

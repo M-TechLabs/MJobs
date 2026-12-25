@@ -26,7 +26,6 @@ from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from workers.operations import OperationControlUnavailable, recover_expired
 from workers.tasks import execute_operation
-import pytest
 from tests.answer_approval_fixtures import record_approvals
 
 

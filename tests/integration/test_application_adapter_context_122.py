@@ -8,6 +8,7 @@ from packages.persistence.store import Store
 from services.applications.mock_answer_bindings import bind_mock_answer_slots
 from services.applications.answer_review_gate import active_application_answer_reviews
 from services.applications.owned_ats_execution import _hash
+from services.applications.preflight import latest_preflight
 from tests.integration.test_owned_ats_execution import native_application, run_native
 
 
@@ -67,6 +68,8 @@ def test_mounted_native_dry_run_reopens_normalized_application_context(native_ap
         reviews = active_application_answer_reviews(
             reopened, persisted_application["profile_id"], case["app_id"],
             profile=profile, application=persisted_application,
+            metadata_fingerprint=latest_preflight(
+                reopened, case["app_id"])["metadata_fingerprint"],
         )
         bindings = bind_mock_answer_slots(profile["answers"], reviews)
         assert context["answer_bank"]["slots"] == [

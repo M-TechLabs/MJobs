@@ -51,25 +51,30 @@ def _eligible_fact(answer: dict) -> Fact | None:
         return None
 
 
+def _slot_fact(answers, slot_id: str, label: str) -> Fact | None:
+    """The one eligible saved answer for a slot; ambiguity yields nothing."""
+    candidates = [answer for answer in answers
+                  if isinstance(answer, dict) and _matches_slot(answer, slot_id, label)]
+    return _eligible_fact(candidates[0]) if len(candidates) == 1 else None
+
+
 def bind_mock_answer_slots(answers, approvals=()) -> dict[str, Fact]:
-    """Bind unique slot answers that the user explicitly approved for this application."""
+    """Return only unique exact-question answers the user reviewed for this application.
+
+    Legacy fixed IDs remain usable only when they have no saved question. A saved
+    different question always defeats that ID fallback. Ambiguous, ineligible or
+    unreviewed candidates produce no binding, so callers must leave that question
+    unresolved. ``approvals`` holds validated application-scoped reviews; profile
+    flags and profile-level approvals never authorize a binding.
+    """
     if not isinstance(answers, (list, tuple)):
         return {}
-    # Only explicit application-scoped reviews are passed here; profile flags
-    # or profile-level approvals alone never authorize a binding.
     bindings = {}
     for slot_id, label in MOCK_ANSWER_SLOTS.items():
-        candidates = [answer for answer in answers
-                      if isinstance(answer, dict) and _matches_slot(answer, slot_id, label)]
-        if len(candidates) != 1:
-            continue
-        fact = _eligible_fact(candidates[0])
-        if fact is None:
-            continue
-        if not review_approves_answer(
+        fact = _slot_fact(answers, slot_id, label)
+        if fact is not None and review_approves_answer(
                 approvals, label, fact.text, answer_id=fact.id):
-            continue
-        bindings[slot_id] = fact
+            bindings[slot_id] = fact
     counts = {}
     for fact in bindings.values():
         counts[fact.id] = counts.get(fact.id, 0) + 1
@@ -78,16 +83,9 @@ def bind_mock_answer_slots(answers, approvals=()) -> dict[str, Fact]:
 
 
 def slot_candidate_ids(answers, slot_id, label):
-    """Return bounded answer ids that belong to one fixed mock slot."""
-    if not isinstance(answers, list):
-        return []
-    ids = []
-    for answer in answers:
-        if (isinstance(answer, dict) and _matches_slot(answer, slot_id, label)
-                and isinstance(answer.get("id"), str) and _ANSWER_ID.fullmatch(answer["id"])
-                and answer["id"] not in ids):
-            ids.append(answer["id"])
-    return ids[:20]
+    """ID of the one saved answer a review could approve for a slot, if any."""
+    fact = _slot_fact(answers, slot_id, label) if isinstance(answers, (list, tuple)) else None
+    return [fact.id] if fact is not None else []
 
 
 def preflight_profile_answers(profile: dict, bindings: dict[str, Fact]) -> dict:
@@ -107,23 +105,13 @@ def preflight_profile_answers(profile: dict, bindings: dict[str, Fact]) -> dict:
         if not belongs_to_slot:
             kept.append(answer)
             continue
-        owning_slot = next((
-            slot_id for slot_id, label in MOCK_ANSWER_SLOTS.items()
-            if answer.get("id") == slot_id
-            or (isinstance(question, str)
-                and normalize_mock_question(question) == normalize_mock_question(label))
-        ), None)
-        if owning_slot in bindings:
-            # The single explicitly reviewed answer replaces other slot candidates.
-            continue
-        if (owning_slot is not None
-                and not _matches_slot(answer, owning_slot,
-                                      MOCK_ANSWER_SLOTS[owning_slot])):
-            # A familiar slot id carrying an unrelated question is never kept
-            # as a candidate for the real slot.
-            continue
-        # Unreviewed slot candidates remain visible to the preflight review gate.
-        kept.append(answer)
+        # A lone eligible answer awaiting review stays visible to the preflight
+        # review gate. Reviewed answers are re-added below in slot form.
+        if any(slot_id not in bindings
+               and answer.get("id") in slot_candidate_ids(answers, slot_id, label)
+               and _matches_slot(answer, slot_id, label)
+               for slot_id, label in MOCK_ANSWER_SLOTS.items()):
+            kept.append(answer)
     kept.extend({
         "id": fact.id, "question": MOCK_ANSWER_SLOTS[fact_slots[fact.id]],
         "text": fact.text, "source": fact.source,

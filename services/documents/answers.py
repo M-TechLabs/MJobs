@@ -20,12 +20,12 @@ from services.documents.answer_confidence import (
     EXACT_APPROVED_SCORE,
     NORMALIZED_APPROVED_SCORE,
     STRONG_SEMANTIC_SCORE,
+    confidence_allowed,
     only_presentation_differs,
+    saved_match_confidence,
     unknown_confidence,
     validate_tier_thresholds,
 )
-# Approval records remain profile metadata only; never an automatic-reuse gate.
-from services.documents.answer_approvals import active_answer_approvals  # noqa: F401
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.private_storage import (
     PrivateStorageError, create_private_directory, require_private_directory,
@@ -452,6 +452,13 @@ def _create_private_export_directory(path, *, parents=False):
         raise ValueError("ANSWER_EXPORT_STORAGE_UNAVAILABLE") from None
 
 
+def _application_reviews(store, connection, profile, application):
+    from services.applications.answer_review_gate import observed_form_answer_reviews
+
+    return observed_form_answer_reviews(
+        store, profile, application, connection=connection)
+
+
 def export_answers(store, application_id, output_dir, items, *, require_profile_gate=None):
     _root, application_root = _answer_export_application_root(output_dir, application_id)
     _create_private_export_directory(application_root, parents=True)
@@ -485,6 +492,8 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
                 # Evaluated under the profile-row lock so a concurrent switch edit cannot race it.
                 require_profile_gate(profile)
             policy = get_answer_confidence_policy(store, profile_id, connection=connection)
+            bank = {row["id"]: row for row in profile.get("answers", [])}
+            application_reviews = None
             used_questions = set()
             exported = []
             manifest = []
@@ -499,14 +508,47 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
                 generated_fact_ids = getattr(item, "generated_fact_ids", None)
                 saved_question = None
                 match = None
-                if answer_id or generated_fact_ids is not None:
-                    # No automatic reuse: saved or generated answers must be
-                    # entered and reviewed as text for this application.
+                if generated_fact_ids is not None:
+                    # Generated text must be entered and reviewed as text.
                     raise ValueError(
                         "Saved and generated answers require review for this application")
-                tier = unknown_confidence("NO_SAVED_ANSWER_EVIDENCE")
-                source = "Entered and reviewed for this application"
-                confidence = None
+                if answer_id:
+                    reusable = bank.get(answer_id)
+                    if reusable is None or not reusable.get("question"):
+                        raise ValueError("Reusable answer is unavailable in this application profile snapshot")
+                    if (_requires_individual_answer_review(question)
+                            or _requires_individual_answer_review(reusable["question"])):
+                        raise ValueError("Sensitive or legal questions require an answer entered for this application")
+                    match = match_answer_question(
+                        question, reusable["question"],
+                        minimum_confidence=policy["minimum_question_match_confidence"])
+                    if match is None:
+                        raise ValueError("Reusable answer question did not meet a supported match threshold")
+                    tier = saved_match_confidence(match)
+                    if not confidence_allowed(tier, policy):
+                        raise ValueError("Reusable answer question did not meet a supported match threshold")
+                    if (not reusable["verified"] or not reusable["user_approved"]
+                            or reusable["confidence"] < policy["minimum_saved_answer_confidence"]):
+                        raise ValueError("Reusable answer needs deliberate verification and approval first")
+                    if reusable["text"].strip() != answer:
+                        raise ValueError("Review the saved answer text before exporting it")
+                    if application_reviews is None:
+                        application_reviews = _application_reviews(
+                            store, connection, profile, dict(application))
+                    if not any(review["answer_id"] == answer_id
+                               and review["question"] == " ".join(question.split())
+                               for review in application_reviews):
+                        # No automatic reuse: the user must have reviewed this
+                        # saved answer for this question on this application.
+                        raise ValueError(
+                            "Saved and generated answers require review for this application")
+                    source = reusable["source"]
+                    confidence = reusable["confidence"]
+                    saved_question = reusable["question"]
+                else:
+                    tier = unknown_confidence("NO_SAVED_ANSWER_EVIDENCE")
+                    source = "Entered and reviewed for this application"
+                    confidence = None
                 validate_avoid_list(answer, profile.get('preferences'),
                                     f'application answer {len(manifest) + 1}')
                 exported.extend((f"Question: {question}", f"Answer: {answer}", ""))
@@ -514,7 +556,7 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
                                  "source": source, "confidence": confidence,
                                  "minimum_saved_answer_confidence": policy["minimum_saved_answer_confidence"],
                                  "minimum_question_match_confidence": policy["minimum_question_match_confidence"],
-                                 "answer_mode": "USER_ENTERED",
+                                 "answer_mode": "REVIEWED_REUSE" if answer_id else "USER_ENTERED",
                                  "saved_question": saved_question,
                                  "match_method": match["method"] if match else None,
                                  "match_score": match["score"] if match else None,

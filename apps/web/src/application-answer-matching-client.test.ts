@@ -8,8 +8,8 @@ import {
 } from './application-answer-matching-client';
 
 const candidates:ApplicationAnswerMatchCandidate[]=[
-  {answer_id:'exact-1',question:'How many years of experience do you have with Python?',text:'Seven years.',source:'Reviewed career profile answer',confidence:97,verified:true,user_approved:true,approved:true,method:'EXACT_NORMALIZATION',score:1,explanation:'Question text is exactly normalized.'},
-  {answer_id:'fuzzy-1',question:'How many years of experience have you had with Python?',text:'Seven years.',source:'Reviewed career profile answer',confidence:94,verified:true,user_approved:true,approved:true,method:'FUZZY',score:0.82,explanation:'Question wording is a bounded fuzzy match.'},
+  {answer_id:'exact-1',question:'How many years of experience?',text:'Seven years.',source:'Reviewed career profile answer',confidence:97,verified:true,user_approved:true,approved:true,method:'EXACT_NORMALIZATION',score:1,explanation:'Question text is exactly normalized.'},
+  {answer_id:'fuzzy-1',question:'How many years of experience do you have?',text:'Seven years.',source:'Reviewed career profile answer',confidence:94,verified:true,user_approved:true,approved:true,method:'FUZZY',score:0.82,explanation:'Question wording is a bounded fuzzy match.'},
   {answer_id:'semantic-1',question:'Can you work weekends?',text:'Yes, with notice.',source:'Reviewed application answer',confidence:93,verified:true,user_approved:true,approved:true,method:'CURATED_SEMANTIC',score:0.95,explanation:'Question wording matches the curated weekend availability paraphrase.'},
 ];
 
@@ -34,8 +34,8 @@ describe('application answer matching API client',()=>{
 
     expect(result).toEqual({scope,...apiResponse});
     expect(result.candidates.map(({method,score,question,source,explanation})=>[method,score,question,source,explanation])).toEqual([
-      ['EXACT_NORMALIZATION',1,'How many years of experience do you have with Python?','Reviewed career profile answer','Question text is exactly normalized.'],
-      ['FUZZY',0.82,'How many years of experience have you had with Python?','Reviewed career profile answer','Question wording is a bounded fuzzy match.'],
+      ['EXACT_NORMALIZATION',1,'How many years of experience?','Reviewed career profile answer','Question text is exactly normalized.'],
+      ['FUZZY',0.82,'How many years of experience do you have?','Reviewed career profile answer','Question wording is a bounded fuzzy match.'],
       ['CURATED_SEMANTIC',0.95,'Can you work weekends?','Reviewed application answer','Question wording matches the curated weekend availability paraphrase.'],
     ]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -261,7 +261,9 @@ describe('application answer matching API client',()=>{
   });
 
   it.each([
+    'Which clinical software have you used at work?',
     'Which programming languages have you used?',
+    'Which color palettes have you used for interface design?',
     'Which tools do you use?',
     'What is your preferred name?',
   ])('retains an ordinary professional saved prompt and explicit draft selection: %s',async question=>{

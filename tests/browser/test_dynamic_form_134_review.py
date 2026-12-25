@@ -92,7 +92,7 @@ _THREAD_ERROR_CLASS_ENUMS = {
 
 import pytest
 from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
-from tests.answer_approval_fixtures import approved_preflight
+from tests.answer_approval_fixtures import approved_preflight, record_approvals
 
 pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
@@ -636,6 +636,8 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
                 m.routes.c.id == application["route_id"])).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == route["id"]).values(
                 url=f"{dynamic}/ats/apply/{route['requisition']}"))
+        # The user reviews the saved answers again on the form this route now opens.
+        record_approvals(self.store, "fixture", self.app_id)
 
         fixture_html = httpx.get(
             f"{dynamic}/ats/apply/{self.job['requisition']}", trust_env=False)
@@ -763,6 +765,8 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
                 m.routes.c.id == app["route_id"])).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == app["route_id"]).values(
                 url=f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known"))
+        # The user reviews the saved answers again on the form this route now opens.
+        record_approvals(self.store, "fixture", self.app_id)
         fixture_url = f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known"
 
         @contextmanager

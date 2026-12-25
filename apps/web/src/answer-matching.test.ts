@@ -152,7 +152,7 @@ describe('application answer question matching',()=>{
       .toEqual({method:'FUZZY',score:0.813});
     expect(approvedSuggestions(question,bank,{
       minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.813,
-    })).toHaveLength(1);
+    }).map(item=>[item.answer.id,item.match.score])).toEqual([['rounded',0.813]]);
     expect(approvedSuggestions(question,bank,{
       minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.814,
     })).toEqual([]);
@@ -493,15 +493,15 @@ describe('application answer question matching',()=>{
 
   it('suggests only eligible answers and ranks exact matches before weaker matches',()=>{
     const bank=[
-      {id:'fuzzy',question:'How many years of professional experience have you had with Python, please?',text:'seven years',source:'synthetic profile',confidence:91,verified:true,user_approved:true},
-      {id:'exact',question:'How many years of professional experience have you had with Python?',text:'seven years',source:'synthetic profile',confidence:88,verified:true,user_approved:true},
-      {id:'unverified',question:'How many years of professional experience have you had with Python?',text:'unreviewed',source:'synthetic profile',confidence:99,verified:false,user_approved:true},
-      {id:'low-confidence',question:'How many years of professional experience have you had with Python?',text:'uncertain',source:'synthetic profile',confidence:79,verified:true,user_approved:true},
+      {id:'fuzzy',question:'How many years of professional experience have you had, please?',text:'seven years',source:'synthetic profile',confidence:91,verified:true,user_approved:true},
+      {id:'exact',question:'How many years of professional experience have you had?',text:'seven years',source:'synthetic profile',confidence:88,verified:true,user_approved:true},
+      {id:'unverified',question:'How many years of professional experience have you had?',text:'unreviewed',source:'synthetic profile',confidence:99,verified:false,user_approved:true},
+      {id:'low-confidence',question:'How many years of professional experience have you had?',text:'uncertain',source:'synthetic profile',confidence:79,verified:true,user_approved:true},
     ];
-    const suggestions=approvedSuggestions('How many years of professional experience have you had with Python?',bank);
+    const suggestions=approvedSuggestions('How many years of professional experience have you had?',bank);
     expect(suggestions.map(item=>[item.answer.id,item.match.method,item.match.score])).toEqual([
       ['exact','EXACT_NORMALIZATION',1],
-      ['fuzzy','FUZZY',0.917],
+      ['fuzzy','FUZZY',0.9],
     ]);
     expect(approvedSuggestions('Are you authorized to work in the US?',bank)).toEqual([]);
     expect(approvedSuggestions('Have you ever been convicted of a crime?',bank)).toEqual([]);

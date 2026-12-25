@@ -9,14 +9,18 @@ from playwright.sync_api import expect, sync_playwright
 from sqlalchemy import select, update
 from fixtures.browser_ports import bound_browser_socket, run_owned_browser_server
 from packages.persistence import models as m
+from tests.answer_approval_fixtures import record_approvals
 from tests.integration import test_controlled_dry_run_recovery as contract
 
 
 class ControlledDryRunRecoveryBrowserTests(unittest.TestCase):
     _new_store=contract.ControlledDryRunRecoveryTests._new_store
-    setUp=contract.ControlledDryRunRecoveryTests.setUp
     tearDown=contract.ControlledDryRunRecoveryTests.tearDown
     execute=contract.ControlledDryRunRecoveryTests.execute
+
+    def setUp(self):
+        contract.ControlledDryRunRecoveryTests.setUp(self)
+        record_approvals(self.store,'fixture',self.application_id)
 
     def test_cancel_reload_lost_retry_response_and_actual_worker(self):
         sock=bound_browser_socket(); origin=f'http://127.0.0.1:{sock.getsockname()[1]}'

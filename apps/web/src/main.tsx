@@ -2141,7 +2141,7 @@ function App() {
       suggestion.confidence<answerConfidencePolicy.minimum_saved_answer_confidence||
       suggestion.score<answerConfidencePolicy.minimum_question_match_confidence)return;
     setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index&&row.question===suggestion.question?{
-      ...row,text:suggestion.text,answer_id:undefined,savedReadback:undefined,reviewed:false,bankConsent:false,bankConfidence:undefined,
+      ...row,text:suggestion.text,answer_id:suggestion.answer_id,savedReadback:undefined,reviewed:false,bankConsent:false,bankConfidence:undefined,
     }:row));
   }
   async function exportAnswers() {
@@ -3534,7 +3534,7 @@ function App() {
                   <p>Saved question: {answer.question} · Provenance: {answer.source}</p>
                   <p>Answer: {answer.text}</p>
                   <p>Review required for this application before use.</p>
-                  <button type="button" onClick={()=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,text:answer.text,answer_id:undefined,savedReadback:undefined,reviewed:false,bankConsent:false,bankConfidence:undefined}:row))}>Use saved answer (review required)</button>
+                  <button type="button" onClick={()=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,text:answer.text,answer_id:answer.id,savedReadback:undefined,reviewed:false,bankConsent:false,bankConfidence:undefined}:row))}>Use saved answer (review required)</button>
                 </div>)}
               </div>}
               <label>Answer<textarea maxLength={10000} value={draft.text} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,text:e.target.value,answer_id:undefined,savedReadback:undefined,reviewed:false,bankConsent:false}:row))}/></label>
@@ -3544,7 +3544,7 @@ function App() {
               <button type="button" className="quiet" onClick={()=>setAnswerDrafts(rows=>rows.filter((_,i)=>i!==index))}>Remove question</button>
             </fieldset>;
           })}
-          {answerDrafts.length>0&&<button className="primary" disabled={!!busy||answerConfidencePolicyProfileId!==profileId||!answerDrafts.every(row=>row.question.trim()&&row.text.trim()&&row.reviewed)} onClick={()=>void action('Saving reviewed answer export',exportAnswers)}>Save reviewed answers and export TXT</button>}
+          {answerDrafts.length>0&&<button className="primary" disabled={!!busy||answerConfidencePolicyProfileId!==profileId||!answerDrafts.every(row=>row.question.trim()&&row.text.trim()&&row.reviewed&&(!row.answer_id||matchingSavedAnswers(row.question,selectedApp.answer_bank||[],answerConfidencePolicy).some(({answer,match})=>answer.id===row.answer_id&&answer.confidence>=answerConfidencePolicy.minimum_saved_answer_confidence&&match.score>=answerConfidencePolicy.minimum_question_match_confidence)))} onClick={()=>void action('Saving reviewed answer export',exportAnswers)}>Save reviewed answers and export TXT</button>}
           <p className="muted">Unreviewed answers, missing text, and saved answers below the supported match threshold are blocked. Earlier exports remain available in document history.</p>
         </section>
         {profileId&&selectedApp.profile_id===profileId&&<GmailVerificationPanel profileId={profileId} applicationId={selectedApp.id} disabled={!!busy||applicationReadbackBlocked}/>}

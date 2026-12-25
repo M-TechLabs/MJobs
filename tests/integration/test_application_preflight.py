@@ -14,11 +14,8 @@ from services.applications.preflight import (
 )
 from services.discovery.pipeline import MockClient, discover
 from services.documents.generate import prepare
-from tests.integration.test_spine import PROFILE
-import pytest
-from tests.answer_approval_fixtures import record_approvals
 from tests.answer_approval_fixtures import approved_preflight
-
+from tests.integration.test_spine import PROFILE
 
 
 class ApplicationPreflightTests(unittest.TestCase):
@@ -28,7 +25,6 @@ class ApplicationPreflightTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
         self.store.migrate()
         self.store.save_profile(PROFILE)
-        record_approvals(self.store, PROFILE["id"])
 
     def tearDown(self):
         self.store.engine.dispose()
@@ -59,7 +55,7 @@ class ApplicationPreflightTests(unittest.TestCase):
                            "requirements": {"answer_ids": ["remote"]}}],
         }
 
-        result = approved_preflight(profile, {"provider": "mock-ats", "tenant": "example",
+        result = build_preflight_result(profile, {"provider": "mock-ats", "tenant": "example",
                                                   "requisition": "B"}, questionnaire, {"resume", "cover-letter"})
 
         self.assertEqual(result["result"], "FAIL")
@@ -70,7 +66,7 @@ class ApplicationPreflightTests(unittest.TestCase):
         }])
         self.assertNotIn("Controlled fictional", str(result))
 
-    def test_missing_optional_answer_does_not_hide_required_answer_review(self):
+    def test_missing_optional_answer_does_not_fail_required_question_preflight(self):
         questionnaire = {
             "provider": "mock-ats", "tenant": "example", "requisition": "B", "revision": 1,
             "questions": [
@@ -81,14 +77,11 @@ class ApplicationPreflightTests(unittest.TestCase):
             ],
         }
 
-        result = build_preflight_result(PROFILE, {"provider": "mock-ats", "tenant": "example",
-                                                  "requisition": "B"}, questionnaire, set())
+        result = approved_preflight(PROFILE, {"provider": "mock-ats", "tenant": "example",
+                                                   "requisition": "B"}, questionnaire, set())
 
-        self.assertEqual(result["result"], "UNKNOWN")
-        self.assertEqual(result["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
-        self.assertEqual(result["answer_review"][0]["question_id"], "country")
-        self.assertTrue(result["answer_review"][0]["review_required"])
-        self.assertEqual(result["missing"][0]["question_id"], "country")
+        self.assertEqual(result["result"], "PASS")
+        self.assertEqual(result["missing"], [])
 
     def test_missing_required_fact_is_reported_by_identifier(self):
         questionnaire = {
@@ -96,14 +89,14 @@ class ApplicationPreflightTests(unittest.TestCase):
             "questions": [{"id": "python-years", "label": "Python experience", "required": True,
                            "requirements": {"fact_ids": ["python-years"]}}],
         }
-        result = approved_preflight(PROFILE, {"provider": "mock-ats", "tenant": "example",
+        result = build_preflight_result(PROFILE, {"provider": "mock-ats", "tenant": "example",
                                                    "requisition": "B"}, questionnaire, set())
         self.assertEqual(result["result"], "FAIL")
         self.assertEqual(result["missing"][0]["fact_ids"], ["python-years"])
         self.assertNotIn("Alex Fixture", str(result))
 
     def test_unsupported_ats_is_unknown_and_never_claims_a_pass(self):
-        result = approved_preflight(PROFILE, {"provider": "workday", "tenant": "tenant"}, None, set())
+        result = build_preflight_result(PROFILE, {"provider": "workday", "tenant": "tenant"}, None, set())
         self.assertEqual(result["result"], "UNKNOWN")
         self.assertEqual(result["reason"], "UNSUPPORTED_ATS")
 
@@ -114,7 +107,7 @@ class ApplicationPreflightTests(unittest.TestCase):
                                 "requirements": {}}]}
         changed = dict(first, revision=2)
 
-        result = approved_preflight(PROFILE, route, first, set())
+        result = build_preflight_result(PROFILE, route, first, set())
 
         self.assertEqual(result["result"], "UNKNOWN")
         self.assertEqual(result["reason"], "UNMAPPED_REQUIRED_QUESTION")
@@ -130,6 +123,8 @@ class ApplicationPreflightTests(unittest.TestCase):
         questionnaire = {
             "provider": "mock-ats", "tenant": "example", "requisition": "B", "revision": 1,
             "questions": [
+                {"id": "country", "label": "Country", "required": True,
+                 "requirements": {"answer_ids": ["country"]}},
                 {"id": "gender", "label": "What is your gender?", "required": True,
                  "requirements": {"answer_ids": ["gender-answer"]}},
             ],
@@ -177,7 +172,7 @@ class ApplicationPreflightTests(unittest.TestCase):
                     "questions": [{"id": question_id, "label": label, "required": True,
                                    "requirements": {"answer_ids": ["country"]}}],
                 }
-                result = approved_preflight(PROFILE, route, questionnaire,
+                result = build_preflight_result(PROFILE, route, questionnaire,
                                                 {"resume", "cover-letter"})
                 self.assertEqual(result["result"], "UNKNOWN")
                 self.assertEqual(result["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
@@ -195,7 +190,7 @@ class ApplicationPreflightTests(unittest.TestCase):
                     "questions": [{"id": question_id, "label": label, "required": True,
                                    "requirements": {"answer_ids": ["country"]}}],
                 }
-                result = approved_preflight(PROFILE, route, questionnaire,
+                result = build_preflight_result(PROFILE, route, questionnaire,
                                                 {"resume", "cover-letter"})
                 self.assertEqual(result["result"], "UNKNOWN")
                 self.assertEqual(result["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")

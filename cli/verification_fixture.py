@@ -81,9 +81,7 @@ def exercise(report, root, timeout):
         from services.ats_detection.detector import detect_ats
         from services.discovery.sources.registry import source_adapter
         from services.applications.mock_adapter import apply_mock
-        from cli.synthetic_approvals import (
-            approve_synthetic_answers, record_synthetic_application_reviews,
-        )
+        from cli.synthetic_approvals import record_synthetic_application_reviews
         from tests.integration.test_spine import PROFILE
         from workers.tasks import execute_operation
 
@@ -151,8 +149,6 @@ def exercise(report, root, timeout):
                             "owned API fixture admission failed")
                     report["observations"]["fixture_origin"] = origin
                     call("PUT", "/profiles", json=profile)
-                    approve_synthetic_answers(
-                        lambda path, body: call("POST", path, json=body), profile)
                     report["observations"]["profile_id"] = profile["id"]
                     # Run the explicit durable company operation before global
                     # discovery can enroll that company as a side effect.
