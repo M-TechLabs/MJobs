@@ -3,7 +3,10 @@
 Nothing is fetched, inferred from silence or written. A fact with no durable
 evidence bound to the application's current profile, document and route stays
 ``None`` and the evaluator denies it. The result is an explanation, never a
-grant: no submission or admission path reads this module.
+grant: :func:`read_auto_submit_rule` explains the rule, and submission
+admission evaluates it only as an additional fail-closed gate for an
+application whose saved automation mode is ``AUTO_SUBMIT``. An allowed rule
+never bypasses any existing admission, consent or policy gate.
 """
 from __future__ import annotations
 
@@ -247,7 +250,8 @@ def _adapter_confidence(route) -> tuple[int | None, str]:
 
 
 def _source_autosubmit_enabled(
-        connection, application, route, current: bool) -> tuple[bool | None, str]:
+        connection, application, route, current: bool,
+        external_submissions_enabled: bool | None = None) -> tuple[bool | None, str]:
     """Resolve the effective per-source autosubmit gate for the current profile."""
     if not current:
         return None, "STALE_PROFILE_VERSION"
@@ -269,7 +273,10 @@ def _source_autosubmit_enabled(
         "preferences": preferences,
     }
     try:
-        resolved = resolve_source_submission_policy(profile, route.get("provider"))
+        resolved = resolve_source_submission_policy(
+            profile, route.get("provider"),
+            external_submissions_enabled=external_submissions_enabled,
+        )
     except Exception:  # noqa: BLE001 - unreadable policy evidence fails closed.
         return None, "SOURCE_SUBMISSION_POLICY_UNAVAILABLE"
     if not isinstance(resolved, Mapping):
@@ -294,7 +301,9 @@ def _source_autosubmit_enabled(
     return False, "SOURCE_AUTOSUBMIT_NOT_AUTHORIZED"
 
 
-def build_auto_submit_facts(connection, application: dict) -> tuple[dict, dict]:
+def build_auto_submit_facts(
+        connection, application: dict, *,
+        external_submissions_enabled: bool | None = None) -> tuple[dict, dict]:
     """Return ``(facts, basis)``; ``basis`` holds a stable code for every fact."""
     facts, basis = {}, {}
 
@@ -355,9 +364,25 @@ def build_auto_submit_facts(connection, application: dict) -> tuple[dict, dict]:
     fact("duplicate_application", duplicate, duplicate_basis)
 
     source_enabled, source_basis = _source_autosubmit_enabled(
-        connection, application, route, current)
+        connection, application, route, current,
+        external_submissions_enabled=external_submissions_enabled)
     fact("source_autosubmit_enabled", source_enabled, source_basis)
     return facts, basis
+
+
+def evaluate_auto_submit_rule_for_application(
+        connection, application: dict, *,
+        external_submissions_enabled: bool | None = None):
+    """Evaluate the rule for one application on an existing transaction.
+
+    ``external_submissions_enabled`` lets final admission evaluate the source
+    criterion with the same effective deployment policy it enforces. It never
+    changes durable settings and the rule remains a refusal-only gate.
+    """
+    facts, _basis = build_auto_submit_facts(
+        connection, application,
+        external_submissions_enabled=external_submissions_enabled)
+    return evaluate_auto_submit_rule(facts)
 
 
 def read_auto_submit_rule(store, profile_id: str, application_id: str) -> dict:

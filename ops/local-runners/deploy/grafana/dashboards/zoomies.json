@@ -1,0 +1,183 @@
+{
+  "uid": "mjobs-zoomies",
+  "title": "MJobs Zoomies runners",
+  "schemaVersion": 39,
+  "version": 2,
+  "refresh": "10s",
+  "editable": false,
+  "time": {
+    "from": "now-1h",
+    "to": "now"
+  },
+  "panels": [
+    {
+      "id": 1,
+      "title": "Runner availability",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zoomies-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (state) (zoomies_runners) or on() vector(0)",
+          "legendFormat": "{{state}}"
+        }
+      ]
+    },
+    {
+      "id": 2,
+      "title": "Healthy runner slots",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zoomies-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 0,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(zoomies_host_effective_capacity) or vector(0)",
+          "legendFormat": "Available capacity"
+        }
+      ]
+    },
+    {
+      "id": 3,
+      "title": "Local runner job results",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zoomies-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum by (conclusion) (increase(zoomies_jobs_total{pool!=\"unmatched\",pool!=\"\"}[30m]))",
+          "legendFormat": "{{conclusion}}"
+        }
+      ]
+    },
+    {
+      "id": 4,
+      "title": "Queued jobs",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zoomies-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 8,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "short"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(zoomies_jobs_queued) or vector(0)",
+          "legendFormat": "Queued"
+        }
+      ]
+    },
+    {
+      "id": 5,
+      "title": "Average local runner queue time",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zoomies-prom"
+      },
+      "gridPos": {
+        "x": 0,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "sum(rate(zoomies_runner_queued_to_job_started_seconds_sum{backend=\"docker\",pool!=\"unmatched\"}[15m])) / sum(rate(zoomies_runner_queued_to_job_started_seconds_count{backend=\"docker\",pool!=\"unmatched\"}[15m]))",
+          "legendFormat": "Queue"
+        }
+      ]
+    },
+    {
+      "id": 6,
+      "title": "Average observed workflow execution time",
+      "description": "Includes all workflow jobs observed by Zoomies. The Zoomies Jobs view shows the execution time for each local runner job.",
+      "type": "timeseries",
+      "datasource": {
+        "type": "prometheus",
+        "uid": "zoomies-prom"
+      },
+      "gridPos": {
+        "x": 12,
+        "y": 16,
+        "w": 12,
+        "h": 8
+      },
+      "fieldConfig": {
+        "defaults": {
+          "unit": "s"
+        },
+        "overrides": []
+      },
+      "targets": [
+        {
+          "refId": "A",
+          "expr": "rate(zoomies_job_duration_seconds_sum[15m]) / rate(zoomies_job_duration_seconds_count[15m])",
+          "legendFormat": "Execution"
+        }
+      ]
+    }
+  ]
+}

@@ -1026,6 +1026,29 @@ def _authorize_transaction(
             )
             if not source_decision.allowed:
                 return source_decision
+        # MJ-REQ-150: an application whose saved automation mode is AUTO_SUBMIT
+        # may proceed only when every auto-submit rule criterion passes. This
+        # gate can only refuse; other modes keep the existing gates alone and
+        # external submission remains OFF by default.
+        saved_mode = connection.execute(
+            select(m.application_automation_mode_changes.c.mode).where(
+                m.application_automation_mode_changes.c.profile_id
+                == application["profile_id"],
+                m.application_automation_mode_changes.c.application_id
+                == application["id"],
+            ).order_by(m.application_automation_mode_changes.c.revision.desc())
+            .limit(1)
+        ).scalar_one_or_none()
+        if saved_mode == "AUTO_SUBMIT":
+            from services.applications import auto_submit_facts
+            auto_submit_decision = (
+                auto_submit_facts.evaluate_auto_submit_rule_for_application(
+                    connection, application,
+                    external_submissions_enabled=policy.external_submissions_enabled,
+                )
+            )
+            if not auto_submit_decision.allowed:
+                return Decision(False, auto_submit_decision.reasons)
         # Optional MJ-REQ-149 rules: disabled by default (returns None); when enabled
         # they can only refuse and never replace the gates above or below.
         rule_decision = evaluate_application_rules(connection, application, job, match)

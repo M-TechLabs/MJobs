@@ -296,6 +296,10 @@ class CompanySourceContractSustain224Tests(unittest.TestCase):
                 '<a href="https://apply.workable.com/acme">A</a>'
                 '<a href="https://apply.workable.com/other">B</a>'
             ),
+            "smartrecruiters": (
+                '<a href="https://jobs.smartrecruiters.com/acme/12345-role">A</a>'
+                '<a href="https://jobs.smartrecruiters.com/other/67890-role">B</a>'
+            ),
         }
         for provider, html in cases.items():
             with self.subTest(provider=provider), self.assertRaisesRegex(
