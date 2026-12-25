@@ -87,15 +87,28 @@ class PublicContactProposal457Tests(unittest.TestCase):
         self.assertNotIn("email", serialized)
         self.assertNotIn("profile_url", serialized)
 
-    def test_indirect_role_title_records_medium_uncertainty_without_blocking_review(self):
+    def test_role_evidence_without_recruiter_label_is_low_uncertainty(self):
         url = "https://careers.example.test/engineering"
         factory = FixturePublicSourceFactory({url: "team_page_ambiguous_role.html"})
         proposal = self.propose(factory, self.source(url=url))["proposals"][0]
         self.assertEqual(proposal["attributed_name"], "Jordan Example")
         self.assertEqual(proposal["role_excerpt"], "Engineering Manager")
         self.assertEqual(proposal["disposition"], "AWAITING_USER_REVIEW")
+        self.assertEqual(proposal["review_reasons"], [])
+        self.assertEqual(proposal["uncertainty"], {"level": "LOW", "reasons": []})
+        self.assertEqual(proposal["crm_handoff"]["status"], "NOT_REVIEWED")
+
+    def test_conflicting_identities_without_recruiter_label_still_require_review(self):
+        url = "https://careers.example.test/engineering"
+        factory = FixturePublicSourceFactory({url: "team_page_ambiguous_role.html"})
+        proposal = self.propose(
+            factory, self.source(url=url), other_request_names=["Casey Example"])["proposals"][0]
+        self.assertEqual(proposal["role_excerpt"], "Engineering Manager")
+        self.assertEqual(proposal["disposition"], "REVIEW_REQUIRED")
+        self.assertEqual(proposal["review_reasons"], ["CONFLICTING_IDENTITIES"])
+        self.assertIsNone(proposal["crm_handoff"])
         self.assertEqual(proposal["uncertainty"], {
-            "level": "MEDIUM", "reasons": ["ROLE_EVIDENCE_INDIRECT"],
+            "level": "HIGH", "reasons": ["IDENTITY_CONFLICT"],
         })
 
     def test_missing_identity_evidence_is_review_required_and_never_invented(self):
