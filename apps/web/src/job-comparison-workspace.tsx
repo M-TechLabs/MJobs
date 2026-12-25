@@ -1,4 +1,5 @@
 import React, { useEffect, useRef, useState } from 'react';
+import { formatMatchScore } from './match-category';
 
 export type JobComparisonChoice = {
   job_id:string;
@@ -307,6 +308,20 @@ function scoreLabel(value:number|null):string {
   return value===null?'UNKNOWN':`${value}/100`;
 }
 
+function savedMatchScoreLabel(
+  job:ComparedJob,
+  unknowns:readonly JobComparisonUnknown[],
+):string {
+  const formatted=formatMatchScore(job.match_score);
+  if(formatted!==null) return formatted;
+  const reasons=[...new Set(unknowns
+    .filter(row=>row.category==='match_score'&&row.job_ids.includes(job.job_id))
+    .map(row=>row.reason))];
+  return reasons.length>0
+    ?`UNKNOWN (${reasons.join(', ')})`
+    :'UNKNOWN (no saved match score)';
+}
+
 function categoryLabel(category:JobComparisonUnknown['category']):string {
   if(category==='required_terms') return 'required terms';
   if(category==='match_score') return 'match score';
@@ -317,7 +332,10 @@ function jobLabel(job:ComparedJob):string {
   return `${job.title??job.job_id} — ${job.company??'Employer unavailable'}`;
 }
 
-function ContributionRows({job}: {job:ComparedJob}) {
+function ContributionRows({job,unknowns}: {
+  job:ComparedJob;
+  unknowns:readonly JobComparisonUnknown[];
+}) {
   if(job.scoring_contributions.length===0) {
     return <p>Contribution evidence: UNKNOWN for this job.</p>;
   }
@@ -341,7 +359,7 @@ function ContributionRows({job}: {job:ComparedJob}) {
   </table>
   <p aria-label={`Contribution reconciliation for ${job.title??job.job_id}`}>
     <strong>Contribution total:</strong> {scoreLabel(total)}
-    {' · '}<strong>Saved match score:</strong> {scoreLabel(job.match_score)}
+    {' · '}<strong>Saved match score:</strong> {savedMatchScoreLabel(job,unknowns)}
     {difference===null?'':difference===0?' · reconciled':` · difference ${difference}`}
   </p>
   </>;
@@ -452,8 +470,8 @@ export function JobComparisonWorkspaceView({
       <div className="job-comparison-results">
         {safeResponse.jobs.map(job=><section key={job.job_id} aria-labelledby={`comparison-job-${job.job_id}`}>
           <h3 id={`comparison-job-${job.job_id}`}>{jobLabel(job)}</h3>
-          <p aria-label={`Saved match score for ${job.title??job.job_id}`}><strong>Saved match score:</strong> {scoreLabel(job.match_score)}</p>
-          <ContributionRows job={job}/>
+          <p aria-label={`Saved match score for ${job.title??job.job_id}`}><strong>Saved match score:</strong> {savedMatchScoreLabel(job,safeResponse.unknowns)}</p>
+          <ContributionRows job={job} unknowns={safeResponse.unknowns}/>
         </section>)}
       </div>
       <p>Observed in job descriptions; not verified candidate qualifications.</p>
