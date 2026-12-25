@@ -25,7 +25,7 @@ from services.documents import tailor
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.artifacts import atomic_generate, publish_directory
 from services.documents.cover_letter import (
-    COMPANY_UNVERIFIED_MESSAGE, COVER_LETTER_TEMPLATE, build_cover_letter, with_verified_company_identity,
+    COMPANY_UNVERIFIED_MESSAGE, COVER_LETTER_TEMPLATE, build_cover_letter,
 )
 COVER_LETTER_COMPANY_UNVERIFIED_CODE = "COVER_LETTER_COMPANY_UNVERIFIED"
 from services.documents.errors import PreparationError
@@ -699,7 +699,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             cover_letter_paragraphs, cover_letter_context = None, None
         else:
             cover_letter_paragraphs, cover_letter_context = build_cover_letter(
-                profile, with_verified_company_identity(job), profile["facts"], cover_letter_style, cover_letter_length,
+                profile, job, profile["facts"], cover_letter_style, cover_letter_length,
                 selected_stories=selected_stories)
             cover_letter_context["job_id"] = job["id"]
         if role_lens and cover_letter_context is not None:
