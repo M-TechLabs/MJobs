@@ -346,8 +346,10 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
                 and (is_review_sensitive_question(question["label"])
                      or any(path in _LEGAL_PROFILE_PATHS
                             for path in mapping["profile_paths"]))):
+            reason = ("UNMAPPED_REQUIRED_QUESTION" if question["required"]
+                      else "FORM_ANALYSIS_REQUIRES_REVIEW")
             return _unknown(profile, route, questionnaire, document_kinds,
-                            "UNMAPPED_REQUIRED_QUESTION")
+                            reason)
         if mapping is None:
             if question["required"]:
                 return _unknown(profile, route, questionnaire, document_kinds,
