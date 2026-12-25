@@ -917,6 +917,10 @@ def record_discovery_requests(connection, job_ids, profile=None, *, new_company_
         if selected is None:
             queue_source_less_discovery(connection, job_id, profile, 'HIGH_MATCH_JOB')
             continue
+        if not has_verified_company_source_binding(connection, job_id):
+            result = queue_source_less_discovery(connection, job_id, profile, 'HIGH_MATCH_JOB')
+            if result['status'] in {'QUEUED', 'ALREADY_MONITORED'}:
+                continue
         request_id = record_discovery_request(connection, job_id, profile, is_new_company=company_id in new_company_ids,
             expected_candidate_id=selected,
             aggregator_bootstrap_candidate=(aggregator_bootstrap_candidates or {}).get(selected)
@@ -955,6 +959,23 @@ def _verified_company_source_binding(connection, job, candidate, source):
         and attributes.get('tenant') == source['tenant']
         and attributes.get('source_endpoint') == source['endpoint']
         and attributes.get('source_id') in {source['id'], collector_id})
+
+
+def has_verified_company_source_binding(connection, job_id):
+    """Return whether a job's selected posting has one exact collector binding."""
+    job = connection.execute(select(m.jobs).where(m.jobs.c.id == job_id)).mappings().one_or_none()
+    if job is None:
+        return False
+    selected = (job['attributes'].get('source_resolution') or {}).get('selected_candidate_id')
+    if not selected:
+        return False
+    candidate = connection.execute(select(m.posting_value_candidates).where(
+        m.posting_value_candidates.c.id == selected)).mappings().one_or_none()
+    if candidate is None:
+        return False
+    source = connection.execute(select(m.company_sources).where(
+        m.company_sources.c.id == candidate['company_source_id'])).mappings().one_or_none()
+    return bool(source and _verified_company_source_binding(connection, job, candidate, source))
 
 
 def queue_source_less_discovery(connection, job_id, profile, reason, *, company_id=None,
@@ -1184,8 +1205,6 @@ def record_discovery_request(connection, job_id, profile=None, *, is_new_company
         m.posting_value_candidates.c.id == selected)).mappings().one()
     source = connection.execute(select(m.company_sources).where(
         m.company_sources.c.id == candidate['company_source_id'])).mappings().one()
-    if not _verified_company_source_binding(connection, job, candidate, source):
-        return None
     request_id = identity('company-discovery-request', job['company_id'], source['id'])
     website, _ = _origin(connection, job['company_id'])
     if website and source['enabled'] and source['last_success']:

@@ -264,25 +264,36 @@ def set_company_preference(store, profile_id: str, company_id: str,
             if job_company != company_id:
                 raise ValueError('Company preference job context is invalid')
         if inserted and status == 'PREFERRED':
-            from services.company_discovery.requests import record_discovery_request
+            from services.company_discovery.requests import (
+                has_verified_company_source_binding, queue_source_less_discovery,
+                record_discovery_request,
+            )
             discovery_job_id = job_id
             if discovery_job_id is None:
                 discovery_job_id = _representative_discovery_job(
                     connection, company_id, profile)
             discovery_id = None
-            if discovery_job_id is not None:
-                discovery_id = record_discovery_request(
-                    connection, discovery_job_id, profile,
-                    explicit_reason='USER_PREFERRED_COMPANY')
-            if discovery_id is None:
-                from services.company_discovery.requests import queue_source_less_discovery
+            source_less = None
+            if (discovery_job_id is None
+                    or not has_verified_company_source_binding(connection, discovery_job_id)):
                 source_less = queue_source_less_discovery(
                     connection, discovery_job_id, profile, 'USER_PREFERRED_COMPANY',
                     company_id=company_id, request_token=request_id)
+            if source_less is None or source_less['status'] not in {'QUEUED', 'ALREADY_MONITORED'}:
+                if discovery_job_id is not None:
+                    discovery_id = record_discovery_request(
+                        connection, discovery_job_id, profile,
+                        explicit_reason='USER_PREFERRED_COMPANY')
+            if source_less is not None and source_less['status'] in {'QUEUED', 'ALREADY_MONITORED'}:
                 stored['discovery'] = {'request_id': None, **source_less}
-            else:
+            elif discovery_id is not None:
                 stored['discovery'] = {'request_id': discovery_id, 'status': 'NOT_QUEUED',
                     'reason': None}
+            elif source_less is not None:
+                stored['discovery'] = {'request_id': None, **source_less}
+            else:
+                stored['discovery'] = {'request_id': None, 'status': 'NOT_QUEUED',
+                    'reason': 'POLICY_OR_SOURCE_NOT_ELIGIBLE'}
             connection.execute(m.audit.update().where(m.audit.c.id == event_id).values(payload=stored))
         discovery = _discovery_readback(connection, stored)
     # Ranking is advisory: a committed preference must remain successful even
