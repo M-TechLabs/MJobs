@@ -1,10 +1,10 @@
 import { isRequestTimeout, withRequestDeadline } from './api';
-import {isSensitiveAnswerQuestion} from './answer-matching';
+import {classifyAnswerQuestion} from './answer-matching';
 import {isSensitiveSavedAnswerQuestion} from './saved-answer-question-policy';
 
 export type ApplicationAnswerMatchMethod='EXACT_NORMALIZATION'|'FUZZY'|'CURATED_SEMANTIC';
 
-export type ApplicationAnswerMatchScope={profileId:string;applicationId:string;question:string};
+export type ApplicationAnswerMatchScope={profileId:string;applicationId:string;question:string;reviewedOrdinaryQuestions?:readonly string[]};
 
 export type ApplicationAnswerMatchCandidate={
   answer_id:string;
@@ -67,12 +67,12 @@ export type ApplicationAnswerSuggestionDraft={
 
 export type ApplicationAnswerSelectionResult=
   | {ok:true;draft:ApplicationAnswerSuggestionDraft}
-  | {ok:false;reason:'STALE_SCOPE'|'SENSITIVE_QUESTION'|'BELOW_THRESHOLD'|'INVALID_CANDIDATE'};
+  | {ok:false;reason:'STALE_SCOPE'|'SENSITIVE_QUESTION'|'QUESTION_REVIEW_REQUIRED'|'BELOW_THRESHOLD'|'INVALID_CANDIDATE'};
 
 export type ApplicationAnswerSelectionThresholds={minimumConfidence?:number;minimumMatchScore?:number};
 
 export type AnswerMatchClientErrorCode=
-  'INVALID_REQUEST'|'NETWORK_ERROR'|'REQUEST_FAILED'|'INVALID_RESPONSE'|'STALE_SCOPE'|'SENSITIVE_QUESTION';
+  'INVALID_REQUEST'|'NETWORK_ERROR'|'REQUEST_FAILED'|'INVALID_RESPONSE'|'STALE_SCOPE'|'SENSITIVE_QUESTION'|'QUESTION_REVIEW_REQUIRED';
 
 export class AnswerMatchClientError extends Error {
   constructor(readonly code:AnswerMatchClientErrorCode,message:string,readonly status:number|null=null,readonly retryable=false) {
@@ -90,7 +90,9 @@ const methods=new Set<ApplicationAnswerMatchMethod>(['EXACT_NORMALIZATION','FUZZ
 const invalidResponse=()=>new AnswerMatchClientError('INVALID_RESPONSE','The answer suggestion service returned an invalid response.');
 const staleScope=()=>new AnswerMatchClientError('STALE_SCOPE','This suggestion request belongs to an earlier application question.');
 const sameScope=(left:ApplicationAnswerMatchScope,right:ApplicationAnswerMatchScope)=>
-  left.profileId===right.profileId&&left.applicationId===right.applicationId&&left.question===right.question;
+  left.profileId===right.profileId&&left.applicationId===right.applicationId&&left.question===right.question&&
+  (left.reviewedOrdinaryQuestions||[]).length===(right.reviewedOrdinaryQuestions||[]).length&&
+  (left.reviewedOrdinaryQuestions||[]).every((item,index)=>item===(right.reviewedOrdinaryQuestions||[])[index]);
 
 const isRecord=(value:unknown):value is Record<string,unknown>=>typeof value==='object'&&value!==null&&!Array.isArray(value);
 const isText=(value:unknown):value is string=>typeof value==='string'&&value.trim().length>0;
@@ -148,8 +150,11 @@ export async function matchApplicationAnswers(
   return withRequestDeadline(async fetcher => {
     if(!isText(scope?.profileId)||!isText(scope?.applicationId)||!isText(scope?.question))
       throw new AnswerMatchClientError('INVALID_REQUEST','Choose an application and enter a question before requesting suggestions.');
-    if(isSensitiveAnswerQuestion(scope.question))
+    const classification=classifyAnswerQuestion(scope.question,scope.reviewedOrdinaryQuestions);
+    if(classification==='SENSITIVE')
       throw new AnswerMatchClientError('SENSITIVE_QUESTION','Sensitive or legally significant questions do not receive reusable answer suggestions.');
+    if(classification==='UNKNOWN')
+      throw new AnswerMatchClientError('QUESTION_REVIEW_REQUIRED','Review this exact question before using saved answers.');
 
     const assertCurrentScope=()=>{
       let activeScope:ApplicationAnswerMatchScope;
@@ -209,9 +214,15 @@ export function selectApplicationAnswerSuggestion(
   thresholds:ApplicationAnswerSelectionThresholds={},
 ):ApplicationAnswerSelectionResult {
   if(!responseScope||!activeScope||!sameScope(responseScope,activeScope))return {ok:false,reason:'STALE_SCOPE'};
-  if(isSensitiveAnswerQuestion(activeScope.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
+  const classification=classifyAnswerQuestion(activeScope.question,activeScope.reviewedOrdinaryQuestions);
+  if(classification==='SENSITIVE')return {ok:false,reason:'SENSITIVE_QUESTION'};
+  if(classification==='UNKNOWN')return {ok:false,reason:'QUESTION_REVIEW_REQUIRED'};
   if(!isCandidate(candidate))return {ok:false,reason:'INVALID_CANDIDATE'};
   if(isSensitiveSavedAnswerQuestion(candidate.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
+  const candidateClassification=classifyAnswerQuestion(candidate.question,activeScope.reviewedOrdinaryQuestions);
+  if(!['ORDINARY','REVIEWED_ORDINARY'].includes(candidateClassification)||
+     ((classification==='REVIEWED_ORDINARY'||candidateClassification==='REVIEWED_ORDINARY')&&activeScope.question!==candidate.question))
+    return {ok:false,reason:'INVALID_CANDIDATE'};
   const minimumConfidence=Math.max(80,thresholds.minimumConfidence??80);
   const minimumMatchScore=Math.max(0.75,thresholds.minimumMatchScore??0.75);
   if(!Number.isFinite(minimumConfidence)||minimumConfidence>100||

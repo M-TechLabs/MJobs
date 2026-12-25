@@ -4,7 +4,7 @@ from pathlib import Path
 import unittest
 
 from services.answers.legal_question_patterns import legal_question_classes
-from services.answers.question_sensitivity import is_sensitive_question
+from services.answers.question_sensitivity import classify_question, is_sensitive_question
 from services.answers.review import is_review_sensitive_question
 from services.applications.preflight import build_preflight_result
 from services.documents.answers import match_answer_question
@@ -46,14 +46,20 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                 self.assertTrue(is_review_sensitive_question(label))
                 self.assertIsNone(match_answer_question(label, label))
                 self.assertIsNone(match_answer_question(label.upper(), label))
-        for label in [*FIXTURE["ordinary_questions"],
-                      *FIXTURE["paraphrase_corpus"]["ordinary_questions"]]:
+        ordinary_reuse_fixture = [*FIXTURE["ordinary_questions"],
+                                  *FIXTURE["paraphrase_corpus"]["ordinary_questions"]]
+        held = [label for label in ordinary_reuse_fixture
+                if classify_question(label) != "ORDINARY"]
+        self.assertEqual((len(held), len(ordinary_reuse_fixture)), (1, 55))
+        for label in ordinary_reuse_fixture:
             with self.subTest(label=label):
                 self.assertFalse(is_sensitive_question(label))
                 self.assertFalse(is_review_sensitive_question(label))
-                self.assertEqual(match_answer_question(label, label), {
-                    "method": "EXACT_NORMALIZATION", "score": 1.0,
-                })
+                match = match_answer_question(label, label)
+                if classify_question(label) == "ORDINARY":
+                    self.assertEqual(match, {"method": "EXACT_NORMALIZATION", "score": 1.0})
+                else:
+                    self.assertIsNone(match)
 
     def test_synthetic_paraphrase_corpus_measures_fail_closed_recall_and_false_holds(self):
         corpus = FIXTURE["paraphrase_corpus"]
@@ -169,6 +175,20 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                 )
                 self.assertEqual(result["result"], "UNKNOWN", result)
                 self.assertEqual(result["mappings"], [])
+
+    def test_exact_review_override_never_fuzzes_and_never_releases_sensitive_question(self):
+        phrase = "Tell us more about your approach"
+        self.assertIsNone(match_answer_question(phrase, phrase))
+        self.assertEqual(match_answer_question(
+            phrase, phrase, reviewed_ordinary_questions=[phrase],
+        ), {"method": "EXACT_NORMALIZATION", "score": 1.0})
+        self.assertIsNone(match_answer_question(
+            phrase + "?", phrase, reviewed_ordinary_questions=[phrase],
+        ))
+        sensitive = "Are you eligible to work in the United States?"
+        self.assertIsNone(match_answer_question(
+            sensitive, sensitive, reviewed_ordinary_questions=[sensitive],
+        ))
 
     def test_preflight_legal_and_salary_classes_are_always_sensitive(self):
         for path, labels in FIXTURE["preflight_classes"].items():

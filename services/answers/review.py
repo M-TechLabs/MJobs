@@ -16,7 +16,7 @@ from services.documents.answers import (
     match_answer_question,
     validate_answer_confidence_policy,
 )
-from services.answers.question_sensitivity import is_sensitive_question
+from services.answers.question_sensitivity import classify_question, is_sensitive_question
 
 
 _BINDING_FIELDS = ("id", "question", "text", "source", "confidence", "verified",
@@ -38,7 +38,8 @@ def _snapshot_value(value):
     return {"invalid_type": type(value).__name__}
 
 
-def assess_answer_review(question, profile_answers, policy=None, *, expected_fingerprint=None):
+def assess_answer_review(question, profile_answers, policy=None, *, expected_fingerprint=None,
+                         reviewed_ordinary_questions=()):
     """Assess one question against a bounded immutable saved-answer snapshot.
 
     ``matches`` contains IDs and matching evidence, never answer values. A
@@ -55,8 +56,13 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
     bindings = [{field: _snapshot_value(row.get(field)) for field in _BINDING_FIELDS} for row in rows]
     # Canonical row order makes database readback ordering immaterial.
     encoded_rows = sorted(json.dumps(row, sort_keys=True, ensure_ascii=True) for row in bindings)
-    encoded = json.dumps({"schema": 1, "question": question if valid_question else None,
+    reviewed_phrases = sorted(
+        item for item in reviewed_ordinary_questions
+        if type(item) is str and item and len(item) <= 2000
+    ) if isinstance(reviewed_ordinary_questions, (list, tuple, set, frozenset)) else []
+    encoded = json.dumps({"schema": 2, "question": question if valid_question else None,
                           "answers": encoded_rows, "policy": policy,
+                          "reviewed_ordinary_questions": reviewed_phrases,
                           "valid_rows": valid_rows}, sort_keys=True, ensure_ascii=True)
     fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -71,8 +77,11 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
         return decision("CHANGED_ANSWER")
     if not valid_question or not valid_rows:
         return decision("UNKNOWN_ANSWER")
-    if is_review_sensitive_question(question):
+    question_class = classify_question(question, reviewed_phrases)
+    if question_class == "SENSITIVE":
         return decision("SENSITIVE_QUESTION")
+    if question_class == "UNKNOWN":
+        return decision("UNKNOWN_QUESTION")
 
     matches = []
     values = set()
@@ -85,9 +94,17 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
                 or not math.isfinite(row["confidence"])
                 or not policy["minimum_saved_answer_confidence"] <= row["confidence"] <= 100):
             continue
-        if is_review_sensitive_question(row["question"]):
+        saved_class = classify_question(row["question"], reviewed_phrases)
+        if saved_class not in {"ORDINARY", "REVIEWED_ORDINARY"}:
             continue
-        match = match_answer_question(question, row["question"], policy["minimum_question_match_confidence"])
+        if ((question_class == "REVIEWED_ORDINARY"
+             or saved_class == "REVIEWED_ORDINARY")
+                and question != row["question"]):
+            continue
+        match = match_answer_question(
+            question, row["question"], policy["minimum_question_match_confidence"],
+            reviewed_ordinary_questions=reviewed_phrases,
+        )
         if match is None:
             continue
         if row.get("requires_review") is True or row.get("allowed_for_auto_use") is False:

@@ -11,6 +11,7 @@ from sqlalchemy.exc import NoResultFound
 from packages.persistence import models as m
 from packages.persistence.store import now
 from services.answers.review import assess_answer_review, is_review_sensitive_question
+from services.answers.question_sensitivity import classify_question
 from services.answers.legal_question_patterns import (
     LEGAL_QUESTION_CLASSES,
     legal_question_classes,
@@ -238,10 +239,16 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             and (review_input_invalid
                  or mapped_profile_ids - set(review_answers_by_id))
         )
-        sensitive_question = (
+        preferences = profile.get("preferences") if isinstance(profile, dict) else None
+        reviewed_ordinary_questions = (
+            preferences.get("reviewed_ordinary_questions", [])
+            if isinstance(preferences, dict) else []
+        )
+        question_class = classify_question(question["label"], reviewed_ordinary_questions)
+        held_question = (
             question["required"]
             and legal_path is None
-            and is_review_sensitive_question(question["label"])
+            and question_class in {"SENSITIVE", "UNKNOWN"}
         )
         expected_review_requested = (
             expected_answer_review_fingerprints is not None
@@ -266,7 +273,7 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             if mapping is not None and mapping["answer_ids"] else set()
         )
         unreviewed_mapped_ids = mapped_eligible_ids - reviewed_ids
-        if (mapped_question_answer_ids or sensitive_question or incomplete_mapped_review
+        if (mapped_question_answer_ids or held_question or incomplete_mapped_review
                 or expected_review_requested
                 or (question["required"] and unreviewed_mapped_ids)):
             if expected_answer_review_fingerprints is None:
@@ -283,10 +290,11 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             assessment = assess_answer_review(
                 question["label"], review_answers, effective_answer_policy,
                 expected_fingerprint=expected,
+                reviewed_ordinary_questions=reviewed_ordinary_questions,
             )
             legacy_unreviewed = bool(
                 not mapped_question_answer_ids
-                and not sensitive_question
+                and not held_question
                 and not incomplete_mapped_review
                 and not expected_review_requested
                 and unreviewed_mapped_ids
@@ -714,7 +722,7 @@ def _safe_answer_review_metadata(rows):
     """Keep only value-free answer-review gate evidence in the audit record."""
     allowed_reasons = {
         None, "CHANGED_ANSWER", "UNKNOWN_ANSWER", "SENSITIVE_QUESTION",
-        "CONFLICTING_ANSWERS", "APPLICATION_REVIEW_REQUIRED",
+        "UNKNOWN_QUESTION", "CONFLICTING_ANSWERS", "APPLICATION_REVIEW_REQUIRED",
     }
     if not isinstance(rows, list) or len(rows) > MAX_QUESTIONS:
         return []

@@ -1,8 +1,16 @@
 import {describe,expect,it} from 'vitest';
-import {isSensitiveAnswerQuestion,matchAnswerQuestion,suggestAnswers} from './answer-matching';
+import {classifyAnswerQuestion,isSensitiveAnswerQuestion,matchAnswerQuestion,suggestAnswers} from './answer-matching';
 import legalQuestionSensitivity from '../../../tests/fixtures/legal_question_sensitivity.json';
 
 describe('application answer question matching',()=>{
+  it('requires positive ordinary wording and permits only exact user-reviewed wording',()=>{
+    expect(classifyAnswerQuestion('Which programming tools did you use?')).toBe('ORDINARY');
+    expect(classifyAnswerQuestion('Tell us more about yourself')).toBe('UNKNOWN');
+    expect(matchAnswerQuestion('Tell us more about yourself','Tell us more about yourself')).toBeNull();
+    expect(matchAnswerQuestion('Tell us more about yourself','Tell us more about yourself',['Tell us more about yourself'])?.method).toBe('EXACT_NORMALIZATION');
+    expect(matchAnswerQuestion('Tell us more about yourself?','Tell us more about yourself',['Tell us more about yourself'])).toBeNull();
+    expect(classifyAnswerQuestion('Are you authorized to work?',['Are you authorized to work?'])).toBe('SENSITIVE');
+  });
   it('normalizes punctuation and case without upgrading the match method',()=>{
     expect(matchAnswerQuestion('How many years of experience?','HOW MANY YEARS OF EXPERIENCE!'))
       .toEqual({method:'EXACT_NORMALIZATION',score:1});
@@ -233,7 +241,7 @@ describe('application answer question matching',()=>{
       ],
     ];
     for (const [question,saved] of cases) {
-      expect(matchAnswerQuestion(question,saved))
+      expect(matchAnswerQuestion(question,saved),`${question} vs ${saved}`)
         .toEqual({method:'CURATED_SEMANTIC',score:0.95});
     }
   });
@@ -445,7 +453,12 @@ describe('application answer question matching',()=>{
       'How many years of professional work experience do you have?',
     ]){
       expect(isSensitiveAnswerQuestion(question)).toBe(false);
-      expect(matchAnswerQuestion(question,question)).toEqual({method:'EXACT_NORMALIZATION',score:1});
+      if(question==='Please confirm the information in your profile is current'){
+        expect(classifyAnswerQuestion(question)).toBe('UNKNOWN');
+        expect(matchAnswerQuestion(question,question)).toBeNull();
+      } else {
+        expect(matchAnswerQuestion(question,question)).toEqual({method:'EXACT_NORMALIZATION',score:1});
+      }
     }
   });
 
@@ -466,8 +479,9 @@ describe('application answer question matching',()=>{
     for(const question of [...legalQuestionSensitivity.ordinary_questions,
       ...legalQuestionSensitivity.paraphrase_corpus.ordinary_questions]){
       expect(isSensitiveAnswerQuestion(question),question).toBe(false);
-      expect(matchAnswerQuestion(question,question),question)
-        .toEqual({method:'EXACT_NORMALIZATION',score:1});
+      const match=matchAnswerQuestion(question,question);
+      if(question==='Please confirm the information in your profile is current')expect(match,question).toBeNull();
+      else expect(match,question).toEqual({method:'EXACT_NORMALIZATION',score:1});
     }
   });
 

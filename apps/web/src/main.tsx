@@ -54,7 +54,7 @@ import { JobDetailFacts } from './job-detail-facts';
 import { JobDecisionBrief } from './job-decision-brief';
 import { JobDetailActivity, type JobDetailActivityClient } from './job-detail-activity';
 import { JobSourceFilter } from './job-source-filter';
-import { isSensitiveAnswerQuestion, suggestAnswers } from './answer-matching';
+import { classifyAnswerQuestion, isSensitiveAnswerQuestion, suggestAnswers } from './answer-matching';
 import { ApplicationAnswerMatching } from './application-answer-matching';
 import {
   createApplicationAnswerResumeClient,
@@ -217,7 +217,7 @@ const multipageApplicationPages:ApplicationMultipagePage[]=[
 type Fact = { id: string; fact_id?: string; kind: string; text: string; source: string; confidence: number; verified: boolean; user_approved: boolean };
 type Answer = Omit<Fact, 'kind' | 'fact_id'> & {question?:string};
 type Contact = {first_name:string;middle_name:string;last_name:string;preferred_name:string;phones:string[];address_line1:string;address_line2:string;city:string;state:string;postal_code:string;country:string;linkedin:string;github:string;portfolio:string};
-type Preferences = {desired_roles:string[];employment_types:string[];work_arrangements:string[];shifts:string[];max_commute_miles:number|null;max_commute_minutes:number|null;travel_preference:string;salary_expectations:string;career_goals:string;work_authorization:string;sponsorship_needs:string;criminal_history_attestation:string;minimum_age_attestation:string;conflict_of_interest_disclosure:string;legal_certifications:string;non_compete_obligations:string;avoid_terms:string[];sensitive_answer_policies:SensitiveAnswerPolicyValue;company_discovery:CompanyDiscoveryPolicyValue;application_route_preference:ApplicationRoutePreferenceValue;form_preparation_enabled:boolean};
+type Preferences = {desired_roles:string[];employment_types:string[];work_arrangements:string[];shifts:string[];max_commute_miles:number|null;max_commute_minutes:number|null;travel_preference:string;salary_expectations:string;career_goals:string;work_authorization:string;sponsorship_needs:string;criminal_history_attestation:string;minimum_age_attestation:string;conflict_of_interest_disclosure:string;legal_certifications:string;non_compete_obligations:string;avoid_terms:string[];reviewed_ordinary_questions?:string[];sensitive_answer_policies:SensitiveAnswerPolicyValue;company_discovery:CompanyDiscoveryPolicyValue;application_route_preference:ApplicationRoutePreferenceValue;form_preparation_enabled:boolean};
 type Profile = {id:string; name:string; email:string; version?:string; facts:Fact[]; answers:Answer[]; contact?:Partial<Contact>; preferences?:Partial<Preferences>};
 type MatchExplanationProjection = {
   positive_factors:MatchFactorItemView[];
@@ -2086,13 +2086,14 @@ function App() {
     const draft=answerDraftsRef.current[index];
     const application=selectedAppRef.current;
     const selectedProfile=profileRef.current;
-    if(!draft||!application||!selectedProfile||!draft.question.trim()||isSensitiveAnswerQuestion(draft.question)||
+    const reviewedOrdinaryQuestions=profiles.find(profile=>profile.id===selectedProfile)?.preferences?.reviewed_ordinary_questions||[];
+    if(!draft||!application||!selectedProfile||!draft.question.trim()||!['ORDINARY','REVIEWED_ORDINARY'].includes(classifyAnswerQuestion(draft.question,reviewedOrdinaryQuestions))||
       !hasCurrentApplicationReadback(selectedProfile,application.id))return;
     if(answerConfidencePolicyProfileId!==selectedProfile){
       setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index?{...row,matchError:'Load the active profile answer thresholds before looking up reusable answers.',matchRetryable:false}:row));
       return;
     }
-    const requestScope={profileId:selectedProfile,applicationId:application.id,question:draft.question};
+    const requestScope={profileId:selectedProfile,applicationId:application.id,question:draft.question,reviewedOrdinaryQuestions};
     const requestId=crypto.randomUUID();
     // Readback identity changes on application refresh; ordinary tab navigation
     // keeps the same context and must still let a pending lookup settle.
@@ -2596,7 +2597,7 @@ function App() {
         onOpenProfile={()=>setTab('Profile')}
       />{profileId&&<TaskReminderList key={`task-reminders:${profileId}`} profileId={profileId} client={jobTasksClient} onOpenJob={jobId=>{setTab('Jobs');void showJob(jobId).catch(e=>setError(String(e)));}}/>}</div>}
       {contentTab==='Review Queue'&&<>
-        <ApplicationReviewQueue applications={reviewQueueApplications} profileId={profileId} operationMode={operationMode} loading={reviewQueueLoading} loadError={reviewQueueLoadError} onReview={applicationId=>void showApp(applicationId).catch(e=>setError(String(e)))}/>
+        <ApplicationReviewQueue applications={reviewQueueApplications} profileId={profileId} operationMode={operationMode} loading={reviewQueueLoading} loadError={reviewQueueLoadError} onReview={applicationId=>void showApp(applicationId).catch(e=>setError(String(e)))} onMarkOrdinary={question=>{const selected=profiles.find(profile=>profile.id===profileId);if(!selected?.version){setError('Reload the active profile before reviewing question wording.');return;}void api<{profile_version:string}>(`/profiles/${encodeURIComponent(profileId)}/answer-question-reviews/ordinary`,{method:'POST',body:JSON.stringify({question,expected_profile_version:selected.version})}).then(result=>{setProfiles(current=>current.map(profile=>profile.id===profileId?{...profile,version:result.profile_version,preferences:{...profile.preferences,reviewed_ordinary_questions:[...new Set([...(profile.preferences?.reviewed_ordinary_questions||[]),question])]}}:profile));setNotice('This exact question wording is saved as ordinary. Similar wording still requires review.');}).catch(error=>setError(String(error)));}}/>
         {profileId&&<DailyReviewInboxConnected profileId={profileId}/>}
       </>}
       {contentTab==='Pipeline'&&<div id="pipeline" className="pipeline-screen"><PipelineWorkbench profileId={profileId} onOpenApplication={id=>void showApp(id).catch(e=>setError(String(e)))}/><ApplicationHistory profileId={profileId} onOpenApplication={(id,row:ApplicationHistoryRow)=>void showApp(id,row).catch(e=>setError(String(e)))}/></div>}
@@ -3444,7 +3445,8 @@ function App() {
           </section>
           {answerDrafts.map((draft,index)=>{
             const sensitive=isSensitiveAnswerQuestion(draft.question);
-            const suggestions=sensitive||answerConfidencePolicyProfileId!==profileId?[]:suggestAnswers(draft.question,selectedApp.answer_bank||[],answerConfidencePolicy).filter(({answer,match})=>answer.confidence>=answerConfidencePolicy.minimum_saved_answer_confidence&&match.score>=answerConfidencePolicy.minimum_question_match_confidence);
+            const reviewedOrdinaryQuestions=profiles.find(profile=>profile.id===profileId)?.preferences?.reviewed_ordinary_questions||[];
+            const suggestions=sensitive||answerConfidencePolicyProfileId!==profileId?[]:suggestAnswers(draft.question,selectedApp.answer_bank||[],answerConfidencePolicy,reviewedOrdinaryQuestions).filter(({answer,match})=>answer.confidence>=answerConfidencePolicy.minimum_saved_answer_confidence&&match.score>=answerConfidencePolicy.minimum_question_match_confidence);
             const selected=suggestions.find(item=>item.answer.id===draft.answer_id);
             const sensitiveSuggestion=draft.sensitivePolicySuggestion;
             return <fieldset className="fact" key={index}>
@@ -3455,6 +3457,7 @@ function App() {
                 profileId={profileId}
                 applicationId={selectedApp.id}
                 question={draft.question}
+                reviewedOrdinaryQuestions={reviewedOrdinaryQuestions}
                 response={draft.matchResponse||null}
                 loading={!!draft.matchLoading}
                 error={draft.matchError||null}

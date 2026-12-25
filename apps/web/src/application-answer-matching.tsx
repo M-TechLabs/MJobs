@@ -13,6 +13,7 @@ export type ApplicationAnswerMatchingProps = {
   profileId: string;
   applicationId: string;
   question: string;
+  reviewedOrdinaryQuestions?:readonly string[];
   response: ApplicationAnswerMatchResponse | null;
   minimumConfidence?: number;
   minimumMatchScore?: number;
@@ -44,6 +45,7 @@ export function ApplicationAnswerMatching({
   profileId,
   applicationId,
   question,
+  reviewedOrdinaryQuestions,
   response,
   minimumConfidence,
   minimumMatchScore,
@@ -53,7 +55,7 @@ export function ApplicationAnswerMatching({
   error = null,
   onRetry,
 }: ApplicationAnswerMatchingProps) {
-  const activeScope = { profileId, applicationId, question };
+  const activeScope = { profileId, applicationId, question, reviewedOrdinaryQuestions };
   const selectionThresholds: ApplicationAnswerSelectionThresholds = { minimumConfidence, minimumMatchScore };
   const scopeMatches = response !== null && responseScopeMatches(response, activeScope);
   const candidates = scopeMatches

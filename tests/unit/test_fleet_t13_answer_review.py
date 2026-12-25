@@ -71,7 +71,7 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
             "question": "What is your favorite fictional dessert?",
         })
         self.assertEqual(unknown.status_code, 200, unknown.text)
-        self.assertEqual(unknown.json()["review_gate"]["reason"], "UNKNOWN_ANSWER")
+        self.assertEqual(unknown.json()["review_gate"]["reason"], "UNKNOWN_QUESTION")
         self.assertTrue(unknown.json()["review_gate"]["review_required"])
         self.assertEqual(unknown.json()["candidates"], [])
 

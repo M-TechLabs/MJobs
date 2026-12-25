@@ -22,7 +22,7 @@ _EXPLANATIONS = {
 _MAX_CANDIDATES = 3
 
 
-def _candidate_matches(question, profile_answers, policy):
+def _candidate_matches(question, profile_answers, policy, reviewed_ordinary_questions=()):
     candidates = []
     if not isinstance(profile_answers, (list, tuple)):
         return candidates
@@ -51,6 +51,7 @@ def _candidate_matches(question, profile_answers, policy):
             question,
             saved_question,
             minimum_confidence=policy["minimum_question_match_confidence"],
+            reviewed_ordinary_questions=reviewed_ordinary_questions,
         )
         if match is None:
             continue
@@ -200,16 +201,23 @@ def create_application_answer_matching_router(store) -> APIRouter:
         job_fingerprint = target_fingerprint(job)
 
         policy = answer_service.get_answer_confidence_policy(store, profile_id)
+        preferences = profile.get("preferences") if isinstance(profile, dict) else None
+        reviewed_ordinary_questions = (
+            preferences.get("reviewed_ordinary_questions", [])
+            if isinstance(preferences, dict) else []
+        )
         answer_review = assess_answer_review(
             question,
             profile.get("answers", []),
             policy,
             expected_fingerprint=payload.get("expected_fingerprint"),
+            reviewed_ordinary_questions=reviewed_ordinary_questions,
         )
         matching_answer_ids = {
             match["answer_id"] for match in answer_review["matches"]
         }
-        candidates = _candidate_matches(question, profile.get("answers", []), policy)
+        candidates = _candidate_matches(
+            question, profile.get("answers", []), policy, reviewed_ordinary_questions)
         if answer_review["review_required"]:
             candidates = []
         else:
@@ -239,6 +247,10 @@ def create_application_answer_matching_router(store) -> APIRouter:
             current_profile.get("answers", []),
             current_policy,
             expected_fingerprint=answer_review["fingerprint"],
+                reviewed_ordinary_questions=(
+                    (current_profile.get("preferences") or {}).get(
+                        "reviewed_ordinary_questions", [])
+                ),
         )
         if current_answer_review["reason"] == "CHANGED_ANSWER":
             raise HTTPException(

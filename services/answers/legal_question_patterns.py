@@ -33,6 +33,9 @@ _PATTERNS = {
 _FALLBACK_SENSITIVE_SIGNALS = tuple(
     _compile_rule(pattern) for pattern in _RULES.get("fallback_sensitive_signals", {}).values()
 )
+ORDINARY_QUESTION_PATTERNS = tuple(
+    _compile_rule(pattern) for pattern in _RULES.get("ordinary_signals", {}).values()
+)
 
 SENSITIVE_TERMS = _PATTERNS["sensitive_terms"]
 AGE_QUESTION = _PATTERNS["age"]

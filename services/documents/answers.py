@@ -16,7 +16,7 @@ from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
 from services.ai.prompt_provenance import capture_document
 from services.answers.legal_question_patterns import SENSITIVE_TERMS
-from services.answers.question_sensitivity import is_sensitive_question
+from services.answers.question_sensitivity import classify_question
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.private_storage import (
     PrivateStorageError, create_private_directory, require_private_directory,
@@ -313,11 +313,14 @@ def _token_edit_distance(left, right):
     return previous[-1]
 
 
-def _requires_individual_answer_review(question):
-    return is_sensitive_question(question)
+def _requires_individual_answer_review(question, reviewed_ordinary_questions=()):
+    return classify_question(question, reviewed_ordinary_questions) not in {
+        "ORDINARY", "REVIEWED_ORDINARY",
+    }
 
 
-def match_answer_question(question, saved_question, minimum_confidence=0.75):
+def match_answer_question(question, saved_question, minimum_confidence=0.75, *,
+                          reviewed_ordinary_questions=()):
     """Return a transparent local question match, or None when no safe match exists.
 
     The semantic tier covers only the explicit synonym rewrites above. It is not
@@ -329,8 +332,16 @@ def match_answer_question(question, saved_question, minimum_confidence=0.75):
         raise ValueError("ANSWER_CONFIDENCE_POLICY_INVALID")
     if not isinstance(question, str) or not isinstance(saved_question, str):
         return None
-    if (_requires_individual_answer_review(question)
-            or _requires_individual_answer_review(saved_question)):
+    question_class = classify_question(question, reviewed_ordinary_questions)
+    saved_question_class = classify_question(saved_question, reviewed_ordinary_questions)
+    if question_class not in {"ORDINARY", "REVIEWED_ORDINARY"} or saved_question_class not in {
+            "ORDINARY", "REVIEWED_ORDINARY"}:
+        return None
+    # A user-reviewed wording is a one-string exception. It does not authorize
+    # any normalized, fuzzy, or curated semantic neighbor.
+    if ((question_class == "REVIEWED_ORDINARY"
+         or saved_question_class == "REVIEWED_ORDINARY")
+            and question != saved_question):
         return None
     normalized = normalize_question(question)
     saved_normalized = normalize_question(saved_question)
@@ -437,6 +448,9 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
             # the same transaction as the profile-row lock. A substantive profile
             # edit must wait until this export commits.
             profile = store.profile(profile_id, connection=connection)
+            reviewed_ordinary_questions = (
+                (profile.get("preferences") or {}).get("reviewed_ordinary_questions", [])
+            )
             if require_profile_gate is not None:
                 # Evaluated under the profile-row lock so a concurrent switch edit cannot race it.
                 require_profile_gate(profile)
@@ -459,12 +473,14 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
                     reusable = bank.get(answer_id)
                     if reusable is None or not reusable.get("question"):
                         raise ValueError("Reusable answer is unavailable in this application profile snapshot")
-                    if (_requires_individual_answer_review(question)
-                            or _requires_individual_answer_review(reusable["question"])):
+                    if (_requires_individual_answer_review(question, reviewed_ordinary_questions)
+                            or _requires_individual_answer_review(
+                                reusable["question"], reviewed_ordinary_questions)):
                         raise ValueError("Sensitive or legal questions require an answer entered for this application")
                     match = match_answer_question(
                         question, reusable["question"],
-                        minimum_confidence=policy["minimum_question_match_confidence"])
+                        minimum_confidence=policy["minimum_question_match_confidence"],
+                        reviewed_ordinary_questions=reviewed_ordinary_questions)
                     if match is None:
                         raise ValueError("Reusable answer question did not meet a supported match threshold")
                     if (not reusable["verified"] or not reusable["user_approved"]

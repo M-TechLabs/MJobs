@@ -155,9 +155,12 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
             "Which medical software have you used?",
         ):
             with self.subTest(question=question):
-                self.assertEqual(match_answer_question(question, question), {
-                    "method": "EXACT_NORMALIZATION", "score": 1.0,
-                })
+                if question == "Please confirm the information in your profile is current":
+                    self.assertIsNone(match_answer_question(question, question))
+                else:
+                    self.assertEqual(match_answer_question(question, question), {
+                        "method": "EXACT_NORMALIZATION", "score": 1.0,
+                    })
 
     def test_ordinary_nearby_wording_still_respects_polarity(self):
         positive = "Have you implemented military-grade encryption for stored data?"

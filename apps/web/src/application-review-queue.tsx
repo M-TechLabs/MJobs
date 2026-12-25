@@ -7,6 +7,7 @@ import {
   StatusChip,
 } from './ui/components';
 import './review-queue.css';
+import {classifyAnswerQuestion} from './answer-matching';
 
 type MissingQuestion = {
   question_id:string;
@@ -190,8 +191,15 @@ function itemSummaryChips(item:ReviewQueueItem):React.ReactNode {
   return null;
 }
 
-export function ApplicationReviewQueue({applications,profileId,onReview,operationMode=null,loading=false,loadError=false}:{applications:ReviewQueueApplication[];profileId:string;onReview:(applicationId:string)=>void;operationMode?:OperationMode;loading?:boolean;loadError?:boolean}) {
+export function ApplicationReviewQueue({applications,profileId,onReview,onMarkOrdinary,operationMode=null,loading=false,loadError=false}:{applications:ReviewQueueApplication[];profileId:string;onReview:(applicationId:string)=>void;onMarkOrdinary?:(question:string)=>void;operationMode?:OperationMode;loading?:boolean;loadError?:boolean}) {
   const pending=selectApplicationReviewItems(applications,profileId,operationMode);
+  const heldQuestions=new Map<string,{count:number;applicationId:string;classification:'UNKNOWN'|'SENSITIVE'}>();
+  for(const item of pending)for(const question of item.preflight?.missing||[]){
+    const classification=classifyAnswerQuestion(question.question);
+    if(classification!=='UNKNOWN'&&classification!=='SENSITIVE')continue;
+    const prior=heldQuestions.get(question.question);
+    heldQuestions.set(question.question,{count:(prior?.count||0)+1,applicationId:prior?.applicationId||item.application.id,classification});
+  }
   const countLabel=`${pending.length} known blocker${pending.length===1?'':'s'}`;
   const emptyState=loading?null:loadError
     ?<EmptyState
@@ -214,6 +222,17 @@ export function ApplicationReviewQueue({applications,profileId,onReview,operatio
       reason="Select a profile to view its applications needing review."
     />:<>
       {loading&&<QueueLoadingRows label="Loading saved application review details…"/>}
+      {heldQuestions.size>0&&<section aria-label="Held questions for user review" className="review-queue-held-questions">
+        <h3>Questions held for your review</h3>
+        <p>Identical wording is grouped once; each application remains independently queued.</p>
+        <ul>{[...heldQuestions.entries()].map(([question,group])=><li key={question}>
+          <p><strong>{question}</strong> <span>{group.count} application{group.count===1?'':'s'}</span></p>
+          <Button type="button" variant="secondary" onClick={()=>onReview(group.applicationId)}>
+            {group.classification==='SENSITIVE'?'Review legal or attestation question':'Review exact wording'}
+          </Button>
+          {group.classification==='UNKNOWN'&&onMarkOrdinary&&<Button type="button" variant="secondary" onClick={()=>onMarkOrdinary(question)}>Remember this exact wording as ordinary</Button>}
+        </li>)}</ul>
+      </section>}
       {loadError&&<ErrorState
         title="Some application details could not be read"
         problem="Some saved application details could not be read. Only successfully read blockers are shown and counted below."

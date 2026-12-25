@@ -27,6 +27,8 @@ export type AnswerSuggestionPolicy = {
 const tokenClass = legalQuestionClassifier.token_class;
 const compileQuestionPattern = (pattern:string) => new RegExp(pattern.replaceAll('{TOKEN}',tokenClass),'i');
 const sharedSensitiveQuestion = compileQuestionPattern(legalQuestionClassifier.patterns.sensitive_terms);
+const sharedOrdinaryQuestionPatterns = Object.values(legalQuestionClassifier.ordinary_signals ?? {})
+  .map(compileQuestionPattern);
 const sharedLegalQuestionPatterns = [
   ...Object.values(legalQuestionClassifier.legal_classes),
   ...Object.values(legalQuestionClassifier.fallback_sensitive_signals ?? {}),
@@ -36,12 +38,20 @@ const sharedLegalQuestionPatterns = [
 ].map(compileQuestionPattern);
 // Browser active-question gates keep medical wording conservative; the saved
 // prompt policy applies the professional-software exception separately.
-const medicalQuestion = /\b(?:medical\w*|health(?:care)?\s+(?:condition|status|history)|(?:your|my)\s+(?:own\s+)?blood\s+pressure|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
+const medicalQuestion = /\b(?:medical(?!\s+software\b)\w*|health(?:care)?\s+(?:condition|status|history)|(?:your|my)\s+(?:own\s+)?blood\s+pressure|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
 // Check ability wording independently so "not unable" still differs from "unable".
 const abilityNegation = /\b(?:unable|incapable|lack(?:s|ed|ing)?)\b/i;
 const questionNegation = /\b(?:no|not|never|without|neither|nor|unavailable|cannot|can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|couldn['’]t|didn['’]t|doesn['’]t|don['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|hadn['’]t|mustn['’]t)\b/i;
 const fuzzyFillerWords=new Set(['a','an','the','please']);
 export const isSensitiveAnswerQuestion = (value:string) => sharedSensitiveQuestion.test(value)||medicalQuestion.test(value)||sharedLegalQuestionPatterns.some(pattern=>pattern.test(value));
+export type AnswerQuestionClassification='SENSITIVE'|'ORDINARY'|'REVIEWED_ORDINARY'|'UNKNOWN';
+export function classifyAnswerQuestion(value:string,reviewedOrdinaryQuestions:readonly string[]=[]):AnswerQuestionClassification {
+  if(typeof value!=='string'||!value.trim()||value.length>2000||/[\u0000-\u001f\u007f-\u009f]/u.test(value))return 'UNKNOWN';
+  if(isSensitiveAnswerQuestion(value))return 'SENSITIVE';
+  if(reviewedOrdinaryQuestions.some(question=>question===value))return 'REVIEWED_ORDINARY';
+  if(sharedOrdinaryQuestionPatterns.some(pattern=>pattern.test(value)))return 'ORDINARY';
+  return 'UNKNOWN';
+}
 const isNegatedQuestion = (value:string) => questionNegation.test(value);
 
 // Fold case, spacing and label punctuation; keep everything else. Quotes and
@@ -143,8 +153,13 @@ const tokenEditDistance = (left:string[],right:string[]) => {
   return previous[previous.length-1];
 };
 
-export function matchAnswerQuestion(question:string,savedQuestion:string):AnswerQuestionMatch|null {
-  if(isSensitiveAnswerQuestion(question)||isSensitiveAnswerQuestion(savedQuestion))return null;
+export function matchAnswerQuestion(question:string,savedQuestion:string,
+  reviewedOrdinaryQuestions:readonly string[]=[]):AnswerQuestionMatch|null {
+  const questionClass=classifyAnswerQuestion(question,reviewedOrdinaryQuestions);
+  const savedQuestionClass=classifyAnswerQuestion(savedQuestion,reviewedOrdinaryQuestions);
+  if(!['ORDINARY','REVIEWED_ORDINARY'].includes(questionClass)||
+     !['ORDINARY','REVIEWED_ORDINARY'].includes(savedQuestionClass))return null;
+  if((questionClass==='REVIEWED_ORDINARY'||savedQuestionClass==='REVIEWED_ORDINARY')&&question!==savedQuestion)return null;
   const normalized=normalizeAnswerQuestion(question);
   const saved=normalizeAnswerQuestion(savedQuestion);
   if(!normalized||!saved)return null;
@@ -175,8 +190,8 @@ export function matchAnswerQuestion(question:string,savedQuestion:string):Answer
 
 export function suggestAnswers(question:string,answers:ReusableAnswerCandidate[],policy:AnswerSuggestionPolicy={
   minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.75,
-}):SuggestedAnswer[] {
-  if(isSensitiveAnswerQuestion(question))return [];
+},reviewedOrdinaryQuestions:readonly string[]=[]):SuggestedAnswer[] {
+  if(!['ORDINARY','REVIEWED_ORDINARY'].includes(classifyAnswerQuestion(question,reviewedOrdinaryQuestions)))return [];
   const minimumConfidence=policy.minimum_saved_answer_confidence;
   const minimumMatch=policy.minimum_question_match_confidence;
   if(!Number.isInteger(minimumConfidence)||minimumConfidence<80||minimumConfidence>100||
@@ -185,7 +200,7 @@ export function suggestAnswers(question:string,answers:ReusableAnswerCandidate[]
     if(!answer.question?.trim()||!answer.text.trim()||!answer.source.trim()||
        answer.verified!==true||answer.user_approved!==true||
        !Number.isFinite(answer.confidence)||answer.confidence<minimumConfidence||answer.confidence>100)return [];
-    const match=matchAnswerQuestion(question,answer.question);
+    const match=matchAnswerQuestion(question,answer.question,reviewedOrdinaryQuestions);
     return match&&match.score>=minimumMatch?[{answer,match}]:[];
   });
   // Different approved values require review even when the conflicting match

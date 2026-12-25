@@ -289,7 +289,8 @@ def _draft_answers_artifact(document, *, profile_id: str, job_id: str) -> dict:
         if not isinstance(answer_id, str) or not answer_id:
             answer_id = f"{document['id']}#{index + 1}"
         question = item.get("question")
-        sensitive = isinstance(question, str) and _requires_individual_answer_review(question)
+        reviewed = profile.get("preferences", {}).get("reviewed_ordinary_questions", [])
+        sensitive = isinstance(question, str) and _requires_individual_answer_review(question, reviewed)
         answers.append({"answer_id": answer_id, "version": document["version"],
                         "sensitive": sensitive})
     recorded_job = context.get("job_fingerprint") if isinstance(context, dict) else None

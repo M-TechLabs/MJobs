@@ -4,6 +4,7 @@ from __future__ import annotations
 import re
 
 from services.answers.legal_question_patterns import (
+    ORDINARY_QUESTION_PATTERNS,
     SENSITIVE_TERMS,
     matches_legal_question_wording,
 )
@@ -91,3 +92,23 @@ def is_sensitive_question(question: object) -> bool:
         or (_MEDICAL_SOFTWARE.search(question)
             and not _is_professional_medical_software_question(question))
     )
+
+
+def classify_question(question: object, reviewed_ordinary_questions=()) -> str:
+    """Classify question reuse fail-closed; reviewed phrases are exact only.
+
+    Sensitive wording always wins over a saved user classification. Unrecognized
+    wording remains UNKNOWN until the user marks that exact question ordinary.
+    """
+    if (not isinstance(question, str) or not question.strip()
+            or len(question) > 2000 or not question.isprintable()):
+        return "UNKNOWN"
+    if is_sensitive_question(question):
+        return "SENSITIVE"
+    if (isinstance(reviewed_ordinary_questions, (list, tuple, set, frozenset))
+            and any(type(item) is str and item == question
+                    for item in reviewed_ordinary_questions)):
+        return "REVIEWED_ORDINARY"
+    if any(pattern.search(question) for pattern in ORDINARY_QUESTION_PATTERNS):
+        return "ORDINARY"
+    return "UNKNOWN"

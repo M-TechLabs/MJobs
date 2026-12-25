@@ -10,6 +10,15 @@ const application = (overrides:Partial<ReviewQueueApplication> = {}):ReviewQueue
 });
 
 describe('application review queue',()=>{
+  it('groups identical held wording once and offers exact-only ordinary review for uncertain prompts',()=>{
+    const html=renderToStaticMarkup(<ApplicationReviewQueue profileId="profile-a" applications={[
+      application({id:'held-a',question_preflight:{result:'UNKNOWN',reason:'UNKNOWN_QUESTION',is_current:true,missing:[{question_id:'q1',question:'Tell us more about your approach'}]}}),
+      application({id:'held-b',question_preflight:{result:'UNKNOWN',reason:'UNKNOWN_QUESTION',is_current:true,missing:[{question_id:'q2',question:'Tell us more about your approach'},{question_id:'q3',question:'Are you eligible to work?'}]}}),
+    ]} onReview={()=>undefined} onMarkOrdinary={()=>undefined}/>);
+    expect(html).toContain('2 applications');
+    expect(html).toContain('Remember this exact wording as ordinary');
+    expect(html).toContain('Are you eligible to work?');
+  });
   it('shows only this profile’s persisted UNKNOWN or FAIL preflight blockers and exact question reasons',()=>{
     const html=renderToStaticMarkup(<ApplicationReviewQueue profileId="profile-a" applications={[
       application(),
