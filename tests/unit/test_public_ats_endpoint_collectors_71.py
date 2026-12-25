@@ -68,9 +68,20 @@ def test_ashby_collects_only_listed_jobs_from_public_get():
     assert str(calls[0].url) == "https://api.ashbyhq.com/posting-api/job-board/acme"
 
 
+def test_ashby_accepts_published_root_level_job_and_apply_url_shape():
+    raw = {"title": "Product Manager", "location": "Houston, TX", "isListed": True,
+           "descriptionHtml": "<p>Join our team</p>",
+           "jobUrl": "https://jobs.ashbyhq.com/example_job",
+           "applyUrl": "https://jobs.ashbyhq.com/example/apply"}
+    normalized = Ashby("acme").normalize(raw)
+    assert normalized["requisition"] == "example_job"
+    assert normalized["application_url"] == "https://jobs.ashbyhq.com/example/apply"
+
+
 @pytest.mark.parametrize("change", [
     {"jobUrl": "https://jobs.ashbyhq.com/other/platform-engineer"},
     {"applyUrl": "https://jobs.ashbyhq.com.evil.test/acme/platform-engineer"},
+    {"applyUrl": "https://jobs.ashbyhq.com/other/platform-engineer/apply"},
     {"applyUrl": "https://jobs.ashbyhq.com/acme/another-job/application"},
     {"isListed": "true"},
 ])

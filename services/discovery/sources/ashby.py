@@ -24,7 +24,7 @@ def endpoint(tenant):
     return f"https://{HOST}/posting-api/job-board/{tenant_identifier(tenant)}"
 
 
-def _board_url(value, tenant):
+def _board_url(value, tenant, *, role):
     if not isinstance(value, str) or len(value) > 2048:
         return None
     try:
@@ -32,14 +32,21 @@ def _board_url(value, tenant):
         if (parsed.scheme != "https" or parsed.hostname != BOARD_HOST
                 or parsed.username is not None or parsed.password is not None
                 or parsed.port not in (None, 443) or parsed.query or parsed.fragment
-                or "\\" in value):
+                or "\\" in value or "%" in parsed.path):
             return None
         parts = parsed.path.split("/")
-        if len(parts) < 3 or parts[0] != "" or parts[1].casefold() != tenant:
+        if parts[0] != "" or any(part in {"", ".", ".."} for part in parts[1:]):
             return None
-        if any(part in {"", ".", ".."} for part in parts[1:]):
-            return None
-        return f"https://{BOARD_HOST}/{tenant}/" + "/".join(parts[2:])
+        if len(parts) >= 3 and parts[1].casefold() == tenant:
+            return (f"https://{BOARD_HOST}/{tenant}/" + "/".join(parts[2:]), True)
+        # Ashby's published API example uses host-root job URLs, with a
+        # separate host-root /{slug}/apply URL. Those responses carry no board
+        # tenant in either field; retain only these documented URL shapes.
+        if role == "job" and len(parts) == 2:
+            return (f"https://{BOARD_HOST}/{parts[1]}", False)
+        if role == "apply" and len(parts) == 3 and parts[2].casefold() == "apply":
+            return (f"https://{BOARD_HOST}/{parts[1]}/apply", False)
+        return None
     except (TypeError, ValueError):
         return None
 
@@ -59,19 +66,26 @@ class Ashby(Greenhouse):
         return endpoint(self.tenant) + suffix
 
     def _application_url(self, raw):
-        return _board_url(raw.get("applyUrl") or raw.get("absolute_url"), self.tenant) or ""
+        candidate = _board_url(raw.get("applyUrl") or raw.get("absolute_url"),
+                               self.tenant, role="apply")
+        return candidate[0] if candidate else ""
 
     def normalize(self, raw):
         if not isinstance(raw, dict):
             raise SourceError("SOURCE_INVALID_JOB")
-        job_url = _board_url(raw.get("jobUrl"), self.tenant)
-        apply_url = _board_url(raw.get("applyUrl"), self.tenant)
+        job_result = _board_url(raw.get("jobUrl"), self.tenant, role="job")
+        apply_result = _board_url(raw.get("applyUrl"), self.tenant, role="apply")
+        job_url = job_result[0] if job_result else None
+        apply_url = apply_result[0] if apply_result else None
         if not job_url or not apply_url:
             raise SourceError("SOURCE_INVALID_JOB")
-        job_path = urlsplit(job_url).path.rstrip("/")
-        apply_path = urlsplit(apply_url).path.rstrip("/")
-        if apply_path not in {job_path, job_path + "/application"}:
+        if job_result[1] != apply_result[1]:
             raise SourceError("SOURCE_INVALID_JOB")
+        if job_result[1]:
+            job_path = urlsplit(job_url).path.rstrip("/")
+            apply_path = urlsplit(apply_url).path.rstrip("/")
+            if apply_path not in {job_path, job_path + "/application", job_path + "/apply"}:
+                raise SourceError("SOURCE_INVALID_JOB")
         if type(raw.get("isListed")) is not bool:
             raise SourceError("SOURCE_INVALID_JOB")
         mapped = {
