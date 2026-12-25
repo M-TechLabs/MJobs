@@ -10,7 +10,7 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
@@ -18,6 +18,10 @@ from services.audit_history import record_company_source_enrolled
 from services.company_discovery.domains import record_company_domain
 from services.company_discovery.monitoring import (
     _feed_declaration_admission,
+    _read_verify_receipt,
+    _refresh_receipt_observation,
+    _valid_feed_declaration_receipt,
+    _validated_verify_authority,
     configure_monitoring,
     queue_refresh,
     queue_verify,
@@ -27,6 +31,7 @@ from services.company_discovery.public_client import PublicCompanyClient
 from services.company_discovery.sources import upsert_company_job_source
 from services.discovery.search_profiles import save_search_profile
 from tests.integration.test_spine import PROFILE
+from workers.operations import company_refresh_saved
 from workers.tasks import execute_operation
 
 
@@ -273,3 +278,116 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
         self.assertIsNotNone(declaration)
         self.assertTrue(declaration["endpoint_documentation_verified"])
         self.assertEqual(declaration["verification"]["observed_media_type"], "JSON_FEED")
+
+    def _valid_declaration(self):
+        return {
+            "page_url": "https://employer.example/careers",
+            "media_type": "application/feed+json",
+            "basis": "EXPLICIT_JSON_FEED",
+            "endpoint_documentation_verified": True,
+            "verification": {
+                "status": "VERIFIED",
+                "basis": "SAME_ORIGIN_DECLARATION_AND_OBSERVED_FORMAT",
+                "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
+                "precedence_order": 2,
+                "observed_media_type": "JSON_FEED",
+                "observed_format": "JSON_FEED",
+                "reasons": [],
+            },
+        }
+
+    def test_validator_rejects_invalid_tiers_orders_and_nested_strings(self):
+        self.assertTrue(_valid_feed_declaration_receipt(self._valid_declaration()))
+
+        def mutated(fn):
+            sample = copy.deepcopy(self._valid_declaration())
+            fn(sample)
+            return sample
+
+        invalid_cases = [
+            ("arbitrary tier", mutated(lambda d: d["verification"].update(precedence_tier="ARBITRARY_TIER"))),
+            ("oversized tier", mutated(lambda d: d["verification"].update(precedence_tier="X" * 500))),
+            ("negative order", mutated(lambda d: d["verification"].update(precedence_order=-1))),
+            ("zero order", mutated(lambda d: d["verification"].update(precedence_order=0))),
+            ("out of range order", mutated(lambda d: d["verification"].update(precedence_order=99))),
+            ("tier order mismatch", mutated(lambda d: d["verification"].update(
+                precedence_tier="DOCUMENTED_PUBLIC_FEED", precedence_order=3))),
+            ("bool order", mutated(lambda d: d["verification"].update(precedence_order=True))),
+            ("unbounded verification basis", mutated(lambda d: d["verification"].update(basis="B" * 500))),
+            ("unknown verification basis", mutated(lambda d: d["verification"].update(basis="UNKNOWN"))),
+            ("unbounded observed media type", mutated(lambda d: d["verification"].update(observed_media_type="M" * 500))),
+            ("unknown observed media type", mutated(lambda d: d["verification"].update(observed_media_type="TEXT_HTML"))),
+            ("unbounded observed format", mutated(lambda d: d["verification"].update(observed_format="F" * 500))),
+            ("unknown observed format", mutated(lambda d: d["verification"].update(observed_format="CSV"))),
+            ("unknown reason", mutated(lambda d: d.update(
+                endpoint_documentation_verified=False,
+                verification={**d["verification"], "status": "UNVERIFIED",
+                              "precedence_tier": "PUBLIC_STRUCTURED_JSON", "precedence_order": 4,
+                              "reasons": ["ARBITRARY_REASON"]}))),
+            ("too many reasons", mutated(lambda d: d.update(
+                endpoint_documentation_verified=False,
+                verification={**d["verification"], "status": "UNVERIFIED",
+                              "precedence_tier": "PUBLIC_STRUCTURED_JSON", "precedence_order": 4,
+                              "reasons": ["RESPONSE_MEDIA_TYPE_MISMATCH"] * 12}))),
+            ("extra verification key", mutated(lambda d: d["verification"].update(extra={"nested": "value"}))),
+            ("extra declaration key", mutated(lambda d: d.update(extra="unexpected"))),
+            ("verified with lower tier", mutated(lambda d: d["verification"].update(
+                precedence_tier="RSS_ATOM", precedence_order=3))),
+            ("verified with reasons", mutated(lambda d: d["verification"].update(
+                reasons=["RESPONSE_MEDIA_TYPE_MISMATCH"]))),
+            ("verified without format", mutated(lambda d: d["verification"].pop("observed_format"))),
+            ("unverified with documented tier", mutated(lambda d: (
+                d.update(endpoint_documentation_verified=False),
+                d["verification"].update(status="UNVERIFIED", reasons=["RESPONSE_MEDIA_TYPE_MISMATCH"])))),
+            ("unverified without reasons", mutated(lambda d: (
+                d.update(endpoint_documentation_verified=False),
+                d["verification"].update(status="UNVERIFIED", precedence_tier="RSS_ATOM",
+                                         precedence_order=3, reasons=[])))),
+            ("invalid declaration media type", mutated(lambda d: d.update(media_type="text/html"))),
+            ("invalid declaration basis", mutated(lambda d: d.update(basis="UNKNOWN_BASIS"))),
+            ("oversized page url", mutated(lambda d: d.update(page_url="https://employer.example/" + "a" * 2000))),
+        ]
+        for label, candidate in invalid_cases:
+            with self.subTest(label=label):
+                self.assertFalse(_valid_feed_declaration_receipt(candidate))
+
+    def test_verify_and_refresh_receipt_readers_reject_tampered_feed_declaration(self):
+        # Verify receipt path
+        verify_q = queue_verify(
+            self.store, self.source["id"], "fixture",
+            source_version(self.source), 1, "verify-tamper-check",
+        )
+        self.assertEqual(self._run_operation(verify_q["operation_id"])["status"], "COMPLETED")
+        with self.store.engine.begin() as c:
+            row = c.execute(select(m.audit).where(
+                m.audit.c.entity_id == self.source["id"],
+                m.audit.c.action == "COMPANY_SOURCE_VERIFIED",
+                m.audit.c.payload["request_id"].as_string() == "verify-tamper-check",
+            )).mappings().one()
+            tampered = copy.deepcopy(row["payload"])
+            tampered["feed_declaration"]["verification"]["precedence_order"] = -5
+            c.execute(update(m.audit).where(m.audit.c.id == row["id"]).values(payload=tampered))
+            op = dict(c.execute(select(m.operations).where(
+                m.operations.c.id == verify_q["operation_id"])).mappings().one())
+            _, spec = _validated_verify_authority(c, op)
+            self.assertIsNone(_read_verify_receipt(c, op, spec))
+
+        # Refresh receipt path
+        refresh_q = queue_refresh(self.store, self.source["id"], "fixture")
+        self.assertEqual(self._run_operation(refresh_q["operation_id"])["status"], "COMPLETED")
+        with self.store.engine.begin() as c:
+            row = c.execute(select(m.audit).where(
+                m.audit.c.entity_id == self.source["id"],
+                m.audit.c.action == "COMPANY_SOURCE_REFRESHED",
+                m.audit.c.payload["operation_id"].as_string() == refresh_q["operation_id"],
+            )).mappings().one()
+            tampered = copy.deepcopy(row["payload"])
+            tampered["feed_declaration"]["verification"]["precedence_tier"] = "EVIL_TIER"
+            tampered["feed_declaration"]["verification"]["basis"] = "X" * 500
+            c.execute(update(m.audit).where(m.audit.c.id == row["id"]).values(payload=tampered))
+            op = dict(c.execute(select(m.operations).where(
+                m.operations.c.id == refresh_q["operation_id"])).mappings().one())
+            valid, observation = _refresh_receipt_observation(tampered, op, dict(self.source))
+            self.assertFalse(valid)
+            self.assertIsNone(observation)
+            self.assertFalse(company_refresh_saved(c, op))

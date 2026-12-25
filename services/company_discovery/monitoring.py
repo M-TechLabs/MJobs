@@ -27,6 +27,9 @@ from services.company_discovery.requests import _website
 from services.company_discovery.sources import _url
 from services.discovery.pause import COMPANY_PAUSED_CODE, is_company_paused
 from services.discovery.source_timing import monotonic_elapsed_ms as _monotonic_elapsed_ms
+from services.discovery.sources.contract import (
+    REQUIREMENT_COLLECTION_PRECEDENCE, collection_precedence_order,
+)
 from services.discovery.sources.errors import SourceError
 from workers.dispatch import enqueue_operation
 from workers.operations import OperationCancelled, timeout
@@ -1366,9 +1369,43 @@ def _previous_verify_failure_count(connection, source_id, spec):
     return 1 if row['result'] == 'ENDPOINT_UNAVAILABLE' else 0
 
 
+_FEED_DECLARATION_MEDIA_TYPES = frozenset({
+    'application/feed+json',
+    'application/rss+xml',
+    'application/atom+xml',
+    'application/json',
+})
+_FEED_DECLARATION_BASES = frozenset({
+    'EXPLICIT_JSON_FEED',
+    'RSS_ATOM',
+    'GENERIC_JSON',
+})
+_FEED_VERIFICATION_BASIS = 'SAME_ORIGIN_DECLARATION_AND_OBSERVED_FORMAT'
+_FEED_VERIFIED_TIER = 'DOCUMENTED_PUBLIC_FEED'
+_FEED_UNVERIFIED_TIERS = frozenset({'RSS_ATOM', 'PUBLIC_STRUCTURED_JSON'})
+_FEED_OBSERVED_MEDIA_TYPES = frozenset({
+    'JSON_FEED', 'JSON', 'RSS', 'ATOM', 'XML', 'MISSING', 'OTHER',
+})
+_FEED_OBSERVED_FORMATS = frozenset({'JSON_FEED', 'RSS', 'ATOM'})
+_FEED_VERIFICATION_REASONS = frozenset({
+    'DECLARATION_MISSING',
+    'DECLARATION_PAGE_INVALID',
+    'DECLARATION_MEDIA_TYPE_INVALID',
+    'DECLARATION_STRATEGY_MISMATCH',
+    'DECLARATION_BASIS_MISMATCH',
+    'DECLARATION_ORIGIN_MISMATCH',
+    'DECLARATION_INVALID',
+    'RESPONSE_MEDIA_TYPE_MISSING',
+    'RESPONSE_MEDIA_TYPE_MISMATCH',
+    'RESPONSE_FINAL_URL_MISMATCH',
+    'FEED_FORMAT_MISMATCH',
+})
+_MAX_FEED_REASONS = len(_FEED_VERIFICATION_REASONS)
+
+
 def _valid_feed_declaration_receipt(declaration):
     """Validate bounded documented-feed verification provenance in a receipt."""
-    if not isinstance(declaration, dict):
+    if type(declaration) is not dict:
         return False
     expected_keys = {
         'page_url', 'media_type', 'basis',
@@ -1376,14 +1413,26 @@ def _valid_feed_declaration_receipt(declaration):
     }
     if set(declaration) != expected_keys:
         return False
-    if type(declaration.get('endpoint_documentation_verified')) is not bool:
+    verified = declaration.get('endpoint_documentation_verified')
+    if type(verified) is not bool:
         return False
-    for key, limit in (('page_url', 2000), ('media_type', 128), ('basis', 64)):
-        value = declaration.get(key)
-        if value is not None and (not isinstance(value, str) or len(value) > limit):
-            return False
+    page_url = declaration.get('page_url')
+    if page_url is not None and (
+            type(page_url) is not str or not page_url or len(page_url) > 2000
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in page_url)):
+        return False
+    media_type = declaration.get('media_type')
+    if media_type is not None and (
+            type(media_type) is not str or len(media_type) > 128
+            or media_type not in _FEED_DECLARATION_MEDIA_TYPES):
+        return False
+    basis = declaration.get('basis')
+    if basis is not None and (
+            type(basis) is not str or len(basis) > 64
+            or basis not in _FEED_DECLARATION_BASES):
+        return False
     verification = declaration.get('verification')
-    if not isinstance(verification, dict):
+    if type(verification) is not dict:
         return False
     vkeys = set(verification)
     required_vkeys = {
@@ -1392,21 +1441,43 @@ def _valid_feed_declaration_receipt(declaration):
     }
     if not required_vkeys.issubset(vkeys) or not vkeys - required_vkeys <= {'observed_format'}:
         return False
-    if verification.get('status') not in {'VERIFIED', 'UNVERIFIED'}:
+    status = verification.get('status')
+    if type(status) is not str or status not in {'VERIFIED', 'UNVERIFIED'}:
         return False
-    if (verification.get('status') == 'VERIFIED') != declaration['endpoint_documentation_verified']:
+    if (status == 'VERIFIED') != verified:
         return False
-    if type(verification.get('precedence_order')) is not int:
+    verification_basis = verification.get('basis')
+    if type(verification_basis) is not str or verification_basis != _FEED_VERIFICATION_BASIS:
         return False
-    if not isinstance(verification.get('reasons'), list) or any(
-            not isinstance(reason, str) or len(reason) > 64 for reason in verification['reasons']):
+    tier = verification.get('precedence_tier')
+    order = verification.get('precedence_order')
+    if (type(tier) is not str or tier not in REQUIREMENT_COLLECTION_PRECEDENCE
+            or type(order) is not int
+            or not 1 <= order <= len(REQUIREMENT_COLLECTION_PRECEDENCE)
+            or collection_precedence_order(tier) != order):
         return False
-    if (not isinstance(verification.get('basis'), str)
-            or not isinstance(verification.get('precedence_tier'), str)
-            or not isinstance(verification.get('observed_media_type'), str)):
+    observed_media_type = verification.get('observed_media_type')
+    if (type(observed_media_type) is not str or len(observed_media_type) > 16
+            or observed_media_type not in _FEED_OBSERVED_MEDIA_TYPES):
         return False
-    if 'observed_format' in verification and not isinstance(verification['observed_format'], str):
+    if 'observed_format' in verification:
+        observed_format = verification.get('observed_format')
+        if (type(observed_format) is not str or len(observed_format) > 16
+                or observed_format not in _FEED_OBSERVED_FORMATS):
+            return False
+    reasons = verification.get('reasons')
+    if (type(reasons) is not list or len(reasons) > _MAX_FEED_REASONS
+            or any(type(reason) is not str or len(reason) > 64
+                   or reason not in _FEED_VERIFICATION_REASONS for reason in reasons)):
         return False
+    if verified:
+        if (tier != _FEED_VERIFIED_TIER or reasons
+                or page_url is None or media_type is None or basis is None
+                or 'observed_format' not in verification):
+            return False
+    else:
+        if tier not in _FEED_UNVERIFIED_TIERS or not reasons:
+            return False
     return True
 
 
@@ -1542,6 +1613,9 @@ def read_verify_status(store, profile_id, source_id, request_id):
 def _refresh_receipt_observation(payload, operation, source):
     """Validate an optional refresh endpoint observation, returning (valid, value)."""
     if not isinstance(payload, Mapping):
+        return False, None
+    if 'feed_declaration' in payload and not _valid_feed_declaration_receipt(
+            payload.get('feed_declaration')):
         return False, None
     if 'ats_endpoint_observation' not in payload:
         return True, None
@@ -1803,7 +1877,9 @@ def _feed_declaration_admission(feed, response):
         final_url=str(getattr(response, "url", "") or "") or None,
     )
     declaration = admission["feed"].get("declaration")
-    return declaration if isinstance(declaration, dict) else None
+    if not _valid_feed_declaration_receipt(declaration):
+        return None
+    return declaration
 
 
 def refresh_company_source(store, operation, check=None):
