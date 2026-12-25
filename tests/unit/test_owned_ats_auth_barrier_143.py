@@ -230,6 +230,7 @@ def _run_execute_native_with_page(fake_page: _FakePage):
               return_value=SimpleNamespace()),
         patch("services.applications.owned_ats_execution.snapshot_prepared",
               return_value={"sha256": "1" * 64}),
+        patch("services.applications.mock_adapter.record_captcha_observation") as record_captcha,
     ):
         result = execute_native(
             store=store,
@@ -251,11 +252,11 @@ def _run_execute_native_with_page(fake_page: _FakePage):
             finish_step=finish_step,
             context=context,
         )
-    return result, store, steps
+    return result, store, steps, record_captcha
 
 
 def test_execute_native_auth_barrier_in_detect_form_preserves_progress():
-    result, store, steps = _run_execute_native_with_page(
+    result, store, steps, record_captcha = _run_execute_native_with_page(
         _FakePage({"[data-auth-required]"})
     )
     assert result["state"] == "AUTH_REQUIRED"
@@ -264,10 +265,11 @@ def test_execute_native_auth_barrier_in_detect_form_preserves_progress():
         (["FILLING"], "AUTH_REQUIRED", "AUTH_REQUIRED"),
     ]
     assert steps == ["NAVIGATE:COMPLETED", "DETECT_FORM:FAILED"]
+    record_captcha.assert_not_called()
 
 
 def test_execute_native_intervention_barrier_in_detect_form_transitions_cleanly():
-    result, store, steps = _run_execute_native_with_page(
+    result, store, steps, record_captcha = _run_execute_native_with_page(
         _FakePage({"[data-intervention]"})
     )
     assert result["state"] == "USER_INTERVENTION_REQUIRED"
@@ -276,10 +278,11 @@ def test_execute_native_intervention_barrier_in_detect_form_transitions_cleanly(
         (["FILLING"], "USER_INTERVENTION_REQUIRED", "CHALLENGE_DETECTED"),
     ]
     assert steps == ["NAVIGATE:COMPLETED", "DETECT_FORM:FAILED"]
+    record_captcha.assert_not_called()
 
 
 def test_execute_native_captcha_barrier_in_detect_form_records_captcha_reason():
-    result, store, steps = _run_execute_native_with_page(
+    result, store, steps, record_captcha = _run_execute_native_with_page(
         _FakePage({"[data-intervention]", "[data-sitekey]"})
     )
     assert result["state"] == "USER_INTERVENTION_REQUIRED"
@@ -289,6 +292,8 @@ def test_execute_native_captcha_barrier_in_detect_form_records_captcha_reason():
         (["USER_INTERVENTION_REQUIRED"], "USER_INTERVENTION_REQUIRED", "CAPTCHA_REQUIRED"),
     ]
     assert steps == ["NAVIGATE:COMPLETED", "DETECT_FORM:FAILED"]
+    record_captcha.assert_called_once_with(
+        store, "fixture", "a" * 64, detected=True)
 
 
 def test_execute_native_auth_barrier_during_fill_contact_preserves_completed_steps():
