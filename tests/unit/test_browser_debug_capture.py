@@ -2,6 +2,7 @@ import asyncio
 import inspect
 import json
 import os
+import stat
 import tempfile
 import time
 import unittest
@@ -21,6 +22,24 @@ from services.applications.debug_capture import (
 
 
 class BrowserDebugCaptureTests(unittest.TestCase):
+    @unittest.skipIf(os.name == "nt", "POSIX mode assertions")
+    def test_capture_directories_and_files_are_restricted(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "captures"
+            root.mkdir(mode=0o755)
+            root.chmod(0o755)
+            target = capture_browser_failure(
+                None, root, attempt_id="b" * 32, step="DETECT_FORM",
+                configured_url="https://example.test/apply",
+                error=RuntimeError("SYNTHETIC_PRIVATE_FAILURE"),
+            )
+
+            self.assertIsNotNone(target)
+            self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(target.stat().st_mode), 0o700)
+            for artifact in target.iterdir():
+                self.assertEqual(stat.S_IMODE(artifact.stat().st_mode), 0o600)
+
     def test_supported_upload_and_manual_auth_failure_phases_are_preserved(self):
         for step in ('UPLOAD_SUPPORTING_DOCUMENTS', 'MANUAL_AUTH_NAVIGATE', 'MANUAL_AUTH_WAIT'):
             with self.subTest(step=step), tempfile.TemporaryDirectory() as directory:
@@ -501,10 +520,11 @@ class NativeDomCaptureTests(unittest.TestCase):
         check = Check()
         page = _CdpPage(_document([]), phase_hook=lambda phase: setattr(check, "pending", phase == "send"))
         with tempfile.TemporaryDirectory() as directory:
-            result = capture_browser_failure(page, directory, attempt_id="1" * 32,
+            root = Path(directory) / "captures"
+            result = capture_browser_failure(page, root, attempt_id="1" * 32,
                 step="DETECT_FORM", configured_url=page.url, error=ValueError("primary"), check=check)
             self.assertIsNone(result)
-            self.assertFalse((Path(directory) / ("1" * 32)).exists())
+            self.assertFalse((root / ("1" * 32)).exists())
         self.assertEqual(page.calls, ["create", "target", "world", "send"])
         self.assertEqual(check.calls, check.cancelled_at)
         self.assertEqual(page.pending_tasks, 0)
@@ -583,7 +603,7 @@ class NativeDomPackageRecoveryTests(unittest.TestCase):
                 mock.patch.object(debug_capture_module, "time",
                                   SimpleNamespace(monotonic=clock.monotonic)):
             capture = capture_browser_failure(
-                page, directory, attempt_id="c" * 32, step="VALIDATE",
+                page, Path(directory) / "captures", attempt_id="c" * 32, step="VALIDATE",
                 configured_url=page.url, error=primary,
             )
             self.assertIsNotNone(capture)

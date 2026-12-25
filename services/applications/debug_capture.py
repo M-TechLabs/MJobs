@@ -11,10 +11,15 @@ from pathlib import Path
 import re
 import secrets
 import shutil
+import stat
 import time
 from urllib.parse import urlsplit, urlunsplit
 
 from services.applications.browser_capture import capture_redacted_screenshot
+from services.documents.private_storage import (
+    create_private_directory,
+    restrict_file_descriptor_to_current_user,
+)
 
 
 CAPTURE_RETENTION_DAYS = 30
@@ -185,11 +190,77 @@ def subscribe_debug_events(page, events):
 def _atomic_json(path, value):
     """Write a complete JSON artifact or leave no partial destination behind."""
     temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
+    descriptor = None
+    temporary_created = False
     try:
-        temporary.write_text(json.dumps(value, indent=2) + "\n", encoding="utf-8", newline="\n")
+        flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+        descriptor = os.open(temporary, flags, 0o600)
+        temporary_created = True
+        _restrict_capture_descriptor(descriptor)
+        stream = os.fdopen(descriptor, "w", encoding="utf-8", newline="\n")
+        descriptor = None
+        with stream:
+            stream.write(json.dumps(value, indent=2) + "\n")
         os.replace(temporary, path)
     finally:
-        temporary.unlink(missing_ok=True)
+        if descriptor is not None:
+            os.close(descriptor)
+        if temporary_created:
+            temporary.unlink(missing_ok=True)
+
+
+def _restrict_capture_descriptor(descriptor):
+    """Set the open artifact to owner-only access before publishing bytes."""
+    if os.name == "nt":
+        restrict_file_descriptor_to_current_user(descriptor)
+    else:
+        os.fchmod(descriptor, 0o600)
+
+
+def _restrict_capture_file(path):
+    """Restrict a browser-created artifact through its open file descriptor."""
+    path = Path(path)
+    before = path.lstat()
+    if not stat.S_ISREG(before.st_mode):
+        raise OSError("Diagnostic artifact is not a regular file")
+    flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
+    descriptor = os.open(path, flags)
+    try:
+        opened = os.fstat(descriptor)
+        if (not stat.S_ISREG(opened.st_mode)
+                or (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino)):
+            raise OSError("Diagnostic artifact changed during permission check")
+        _restrict_capture_descriptor(descriptor)
+        if os.name != "nt" and stat.S_IMODE(os.fstat(descriptor).st_mode) != 0o600:
+            raise OSError("Diagnostic artifact permissions are not private")
+    finally:
+        os.close(descriptor)
+
+
+def _ensure_capture_root(path):
+    """Create or restrict the capture root without following a symlink."""
+    path = Path(path)
+    if path.is_symlink():
+        raise OSError("Diagnostic root is not a directory")
+    if os.name == "nt":
+        create_private_directory(path, create_parents=True)
+    else:
+        path.mkdir(mode=0o700, parents=True, exist_ok=True)
+        if path.is_symlink() or not path.is_dir():
+            raise OSError("Diagnostic root is not a directory")
+        path.chmod(0o700)
+        if stat.S_IMODE(path.stat().st_mode) != 0o700:
+            raise OSError("Diagnostic root permissions are not private")
+
+
+def _create_capture_attempt(path):
+    """Create an attempt directory with private permissions at creation."""
+    if os.name == "nt":
+        create_private_directory(path, create_only=True)
+    else:
+        Path(path).mkdir(mode=0o700, exist_ok=False)
+        if stat.S_IMODE(Path(path).stat().st_mode) != 0o700:
+            raise OSError("Diagnostic attempt permissions are not private")
 
 
 def _omitted_dom(status):
@@ -525,13 +596,14 @@ def capture_browser_failure(page, capture_root, *, attempt_id, step, configured_
             return remaining_ms
 
         checkpoint()
+        _ensure_capture_root(root)
         prune_debug_captures(root, now=now, checkpoint=checkpoint)
         checkpoint()
         if root.is_symlink() or not root.is_dir():
             return None
         resolved_root = root.resolve(strict=True)
         target = root / attempt_id
-        target.mkdir(exist_ok=False)
+        _create_capture_attempt(target)
         target_created = True
         checkpoint()
         if target.resolve(strict=True).parent != resolved_root:
@@ -575,6 +647,7 @@ def capture_browser_failure(page, capture_root, *, attempt_id, step, configured_
                     page, screenshot, timeout_ms=screenshot_timeout_ms, full_page=False,
                     deadline=deadline,
                 )
+                _restrict_capture_file(screenshot)
                 if screenshot.stat().st_size > MAX_SCREENSHOT_BYTES:
                     screenshot.unlink()
                     screenshot_status = "OMITTED_SIZE_LIMIT"
