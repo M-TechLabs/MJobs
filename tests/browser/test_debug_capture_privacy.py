@@ -18,6 +18,8 @@ from services.applications import debug_capture as debug_capture_module
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 
@@ -42,8 +44,10 @@ class DebugCapturePackagePrivacyTests(unittest.TestCase):
             store.save_profile(profile)
             try:
                 discover(store, origin, "fixture")
+                verify_discovered_jobs(store)
                 job = next(row for row in store.jobs() if row["requisition"] == "B")
                 app_id = prepare(store, job["id"], "fixture", root)
+                record_mock_slot_reviews(store, app_id, origin)
                 from playwright.sync_api import Locator
 
                 original_fill = Locator.fill

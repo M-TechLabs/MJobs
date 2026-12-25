@@ -9,6 +9,7 @@ from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from services.applications.attempt_history import read_attempt_history
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.browser.test_mock_run_controls import MockRunBrowserHarness, ROOT
 
 
@@ -19,6 +20,7 @@ class ManualAuthWorkerResumeTests(MockRunBrowserHarness):
             route=dict(connection.execute(select(m.routes).where(m.routes.c.id==application["route_id"])).mappings().one())
             connection.execute(update(m.routes).where(m.routes.c.id==route["id"]).values(
                 url=f"{self.fixture}/ats/apply/{route['requisition']}?auth_expired=true"))
+        record_mock_slot_reviews(self.store,self.app_id,self.fixture)
         response=self.context.request.post(f"{self.origin}/profiles/fixture/applications/{self.app_id}/mock-run",data={"submit":False})
         self.assertEqual(response.status,202)
         legacy=response.json()["operation_id"]

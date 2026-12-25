@@ -18,6 +18,7 @@ import httpx
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from services.applications.attempt_history import read_attempt_history
+from tests.answer_review_fixtures import build_preflight_reviews, record_mock_slot_reviews
 from tests.browser import test_mock_run_controls as flow
 
 
@@ -373,6 +374,7 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
             route = connection.execute(select(m.routes).where(m.routes.c.id == app["route_id"])).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == route["id"]).values(
                 url=f"{self.fixture}/ats/apply/{route['requisition']}?dynamic=known"))
+        record_mock_slot_reviews(self.store, self.app_id, self.fixture)
         self.open_application()
 
     def client_receipt(self, request_id):
@@ -454,6 +456,7 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
                 m.routes.c.id == app["route_id"])).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == route["id"]).values(
                 url=f"{dynamic}/ats/apply/{route['requisition']}"))
+        record_mock_slot_reviews(self.store, self.app_id, dynamic)
 
         from services.applications.mock_adapter import apply_mock
         results, errors = [], []
@@ -506,7 +509,9 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
                                  "input_type": "select-one",
                                  "options": ["United States", "Canada"]})
         preflight = build_preflight_result(self.store.profile("fixture"), route, questionnaire,
-            {"resume", "cover-letter"}, application_id=self.app_id)
+            {"resume", "cover-letter"}, application_id=self.app_id,
+            reviewed_answers=build_preflight_reviews(
+                self.store.profile("fixture"), self.app_id, route, questionnaire))
         preflight["metadata_fingerprint"] = questionnaire_fingerprint(questionnaire)
         mock_adapter._include_question_shape(
             preflight, questionnaire, analyze_questionnaire(questionnaire))
@@ -562,6 +567,7 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
                 m.routes.c.id == app["route_id"])).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == app["route_id"]).values(
                 url=f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known"))
+        record_mock_slot_reviews(self.store, self.app_id, dynamic)
         fixture_url = f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known"
 
         @contextmanager

@@ -23,6 +23,8 @@ from services.applications.debug_capture import (
 from services.applications.attempt_history import read_attempt_history
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 
@@ -317,9 +319,11 @@ class ConsumedDebugCaptureCallTests(unittest.TestCase):
             store.save_profile(profile)
             try:
                 discover(store, origin, "fixture")
+                verify_discovered_jobs(store)
                 job = next(row for row in store.jobs()
                            if row["requisition"] == "B")
                 application_id = prepare(store, job["id"], "fixture", root)
+                record_mock_slot_reviews(store, application_id, origin)
                 budget = _BudgetCheck(30.0)
                 observed_checks = []
                 original_capture = mock_adapter.capture_browser_failure

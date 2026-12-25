@@ -17,6 +17,7 @@ from packages.persistence.store import Store
 from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -126,6 +127,7 @@ def native_application(tmp_path, request):
             verify_discovered_jobs(store)
             job = next(row for row in store.jobs("fixture") if row["requisition"] == "B")
             app_id = prepare(store, job["id"], "fixture", tmp_path)
+            record_mock_slot_reviews(store, app_id, origin)
             with TestClient(create_app(store, origin, tmp_path, operation_mode="FIXTURE")) as client:
                 yield {"store": store, "origin": origin, "root": tmp_path, "app_id": app_id,
                        "client": client, "provider": request.param, "job_id": job["id"], "faults": faults}

@@ -23,6 +23,7 @@ from services.applications import attempt_history as history
 from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from workers.operations import OperationControlUnavailable, recover_expired
 from workers.tasks import execute_operation
@@ -76,6 +77,7 @@ class RouteAttemptConcurrencyTests(unittest.TestCase):
         for profile_id in ('fixture', 'fixture-other'):
             self.app_ids.append(prepare(self.store, self.store.jobs(profile_id)[0]['id'],
                                         profile_id, self.root))
+            record_mock_slot_reviews(self.store, self.app_ids[-1], self.origin)
         self.assertEqual(*(self.store.application(i)['route_id'] for i in self.app_ids))
 
     def reserve(self, index, request, store=None):

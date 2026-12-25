@@ -17,6 +17,8 @@ from services.applications.confirmation_recovery import reconcile_confirmation
 from services.applications.mock_adapter import FixtureMockBrowserSession, apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 
@@ -31,8 +33,10 @@ class AmbiguousSubmitTests(unittest.TestCase):
         self.fixture = fixture_server()
         self.origin = self.fixture.__enter__()
         discover(self.store, self.origin, "fixture")
+        verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs("fixture") if row["requisition"] == "B")
         self.application_id = prepare(self.store, job["id"], "fixture", self.root)
+        record_mock_slot_reviews(self.store, self.application_id, self.origin)
         self.route_id = self.store.application(self.application_id)["route_id"]
 
     def tearDown(self):

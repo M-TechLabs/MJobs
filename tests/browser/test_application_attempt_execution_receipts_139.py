@@ -14,6 +14,8 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from packages.persistence.store import Store, identity
 from fixtures.mock_server import fixture_server
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -32,8 +34,10 @@ class ApplicationAttemptReceiptBrowserTests(unittest.TestCase):
             store.bind_workspace_mode("FIXTURE")
             store.save_profile(dict(PROFILE))
             discover(store, fixture, "fixture")
+            verify_discovered_jobs(store)
             job = store.jobs("fixture")[0]
             app_id = prepare(store, job["id"], "fixture", root)
+            record_mock_slot_reviews(store, app_id, fixture)
 
             dry_request = "receipt-dry-run"
             dry_session = FixtureMockBrowserSession(

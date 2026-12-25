@@ -8,6 +8,7 @@ from services.applications.preflight import (
     latest_preflight,
     persist_preflight,
 )
+from tests.answer_review_fixtures import build_preflight_reviews
 
 
 ROUTE = {"provider": "mock-ats", "tenant": "example", "requisition": "T13"}
@@ -43,10 +44,14 @@ def questionnaire(*, label=QUESTION, answer_ids=("weekends",)):
 
 
 def evaluate(answers, metadata=None, expected=None):
-    profile = {"version": 1, "answers": answers}
+    profile = {"id": "test-profile", "version": 1, "answers": answers}
+    current_metadata = metadata or questionnaire()
+    reviews = build_preflight_reviews(profile, "app-t13", ROUTE, current_metadata)
     return build_preflight_result(
-        profile, ROUTE, metadata or questionnaire(), {"resume"},
+        profile, ROUTE, current_metadata, {"resume"},
+        application_id="app-t13",
         expected_answer_review_fingerprints=expected,
+        reviewed_answers=reviews,
     )
 
 
@@ -61,16 +66,25 @@ def test_question_bearing_approved_answer_is_gated_and_legacy_id_only_still_work
     }]
     assert ANSWER not in str(result)
 
-    legacy_profile = {"version": 1, "answers": [{
+    legacy_profile = {"id": "test-profile", "version": 1, "answers": [{
         "id": "weekends", "text": ANSWER, "source": "Synthetic provider slot",
         "confidence": 100, "verified": True, "user_approved": True,
     }]}
-    legacy = build_preflight_result(legacy_profile, ROUTE, questionnaire(), {"resume"})
+    legacy_metadata = questionnaire()
+    legacy_reviews = build_preflight_reviews(
+        legacy_profile, "app-t13", ROUTE, legacy_metadata,
+    )
+    legacy = build_preflight_result(
+        legacy_profile, ROUTE, legacy_metadata, {"resume"},
+        application_id="app-t13", reviewed_answers=legacy_reviews,
+    )
     assert legacy["result"] == "PASS"
     assert "answer_review" not in legacy
     legacy_with_expected_gate = build_preflight_result(
-        legacy_profile, ROUTE, questionnaire(), {"resume"},
+        legacy_profile, ROUTE, legacy_metadata, {"resume"},
+        application_id="app-t13",
         expected_answer_review_fingerprints={},
+        reviewed_answers=legacy_reviews,
     )
     assert legacy_with_expected_gate["result"] == "UNKNOWN"
     assert legacy_with_expected_gate["answer_review"][0]["reason"] == "CHANGED_ANSWER"
@@ -80,10 +94,17 @@ def test_raw_review_source_survives_normalization_and_binds_conflicts_changes_an
     raw_answers = [saved()]
     normalized = saved()
     normalized.pop("question")
-    profile = {"version": 1, "answers": [normalized]}
+    profile = {"id": "test-profile", "version": 1, "answers": [normalized]}
+    raw_metadata = questionnaire()
+    raw_reviews = build_preflight_reviews(
+        {"id": "test-profile", "version": 1, "answers": raw_answers},
+        "app-t13", ROUTE, raw_metadata,
+    )
     baseline = build_preflight_result(
-        profile, ROUTE, questionnaire(), {"resume"},
+        profile, ROUTE, raw_metadata, {"resume"},
+        application_id="app-t13",
         review_profile_answers=raw_answers,
+        reviewed_answers=raw_reviews,
     )
     assert baseline["result"] == "PASS"
 
@@ -152,8 +173,16 @@ def test_raw_review_source_survives_normalization_and_binds_conflicts_changes_an
     assert malformed["answer_review"][0]["reason"] == "UNKNOWN_ANSWER"
 
     raw_legacy = [{key: value for key, value in raw_answers[0].items() if key != "question"}]
+    legacy_metadata = questionnaire()
+    raw_legacy_reviews = build_preflight_reviews(
+        {"id": "test-profile", "version": 1, "answers": raw_legacy},
+        "app-t13", ROUTE, legacy_metadata,
+    )
     legacy = build_preflight_result(
-        profile, ROUTE, questionnaire(), {"resume"}, review_profile_answers=raw_legacy,
+        profile, ROUTE, legacy_metadata, {"resume"},
+        application_id="app-t13",
+        review_profile_answers=raw_legacy,
+        reviewed_answers=raw_legacy_reviews,
     )
     assert legacy["result"] == "PASS"
     assert "answer_review" not in legacy

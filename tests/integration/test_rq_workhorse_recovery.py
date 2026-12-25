@@ -45,6 +45,7 @@ from packages.persistence.store import Store
 from services.applications.attempt_history import read_attempt_history
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 from workers.dispatch import dispatch_pending
@@ -1132,6 +1133,7 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
             verify_discovered_jobs(self.store)
             application = prepare(self.store, self.store.jobs(PROFILE["id"])[0]["id"],
                                   PROFILE["id"], self.root)
+            record_mock_slot_reviews(self.store, application, origin)
             endpoint = f"/profiles/{PROFILE['id']}/applications/{application}/mock-run"
             # Dispatch reads this process's environment; the worker's own 30s
             # environment alone does not set the enqueued RQ Job.timeout.
@@ -1458,6 +1460,7 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
             verify_discovered_jobs(self.store)
             application = prepare(self.store, self.store.jobs(PROFILE["id"])[0]["id"],
                                   PROFILE["id"], self.root)
+            record_mock_slot_reviews(self.store, application, origin)
             endpoint = f"/profiles/{PROFILE['id']}/applications/{application}"
             request_id = uuid4().hex
             with self.client(self.store, origin) as client:

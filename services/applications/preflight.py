@@ -11,6 +11,7 @@ from sqlalchemy.exc import NoResultFound
 from packages.persistence import models as m
 from packages.persistence.store import now
 from services.answers.review import assess_answer_review, is_review_sensitive_question
+from services.applications.answer_review_gate import preflight_reviewed_answer_ids
 from services.documents.answers import (
     DEFAULT_ANSWER_CONFIDENCE_POLICY,
     validate_answer_confidence_policy,
@@ -183,7 +184,9 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
                            document_kinds: set[str], application_id: str | None = None,
                            expected_answer_review_fingerprints: dict | None = None,
                            answer_confidence_policy: dict | None = None,
-                           review_profile_answers=None) -> dict:
+                           review_profile_answers=None,
+                           reviewed_answers=None,
+                           review_form_fingerprint: str | None = None) -> dict:
     """Evaluate supported structured questions against one immutable profile snapshot."""
     if route.get("provider") != "mock-ats" or route.get("tenant") != "example":
         return _unknown(profile, route, questionnaire, document_kinds, "UNSUPPORTED_ATS")
@@ -239,6 +242,7 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
         and isinstance(row.get("fact_id", row.get("id")), str)
     } if isinstance(review_answers, (list, tuple)) else {}
     missing = []
+    unreviewed_missing = []
     seen = set()
     for question in questionnaire["questions"]:
         if (not isinstance(question, dict)
@@ -295,8 +299,28 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             expected_answer_review_fingerprints is not None
             and mapping is not None and bool(mapping["answer_ids"])
         )
+        mapped_eligible_ids = (set() if mapping is None else
+                               set(mapping["answer_ids"]) & set(answer_ids))
+        form_fp_for_review = (review_form_fingerprint
+                              if isinstance(review_form_fingerprint, str)
+                              else result["metadata_fingerprint"])
+        reviewed_ids = (
+            preflight_reviewed_answer_ids(
+                reviewed_answers,
+                {"answers": review_answers if isinstance(review_answers, (list, tuple)) else []},
+                application_id=application_id,
+                route=route,
+                form_fingerprint=form_fp_for_review,
+                question_id=question["id"],
+                question_label=question["label"],
+                mapping_ids=mapping["answer_ids"],
+            )
+            if mapping is not None and mapping["answer_ids"] else set()
+        )
+        unreviewed_mapped_ids = mapped_eligible_ids - reviewed_ids
         if (mapped_question_answer_ids or sensitive_question or incomplete_mapped_review
-                or expected_review_requested):
+                or expected_review_requested
+                or (question["required"] and unreviewed_mapped_ids)):
             if expected_answer_review_fingerprints is None:
                 expected = None
             elif (isinstance(expected_answer_review_fingerprints, dict)
@@ -312,18 +336,26 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
                 question["label"], review_answers, effective_answer_policy,
                 expected_fingerprint=expected,
             )
+            legacy_unreviewed = bool(
+                not mapped_question_answer_ids
+                and not sensitive_question
+                and not incomplete_mapped_review
+                and not expected_review_requested
+                and unreviewed_mapped_ids
+            )
             matched_ids = {match["answer_id"] for match in assessment["matches"]}
             missing_mapped_match = bool(mapped_question_answer_ids - matched_ids)
-            review_required = (assessment["review_required"] or missing_mapped_match
-                               or incomplete_mapped_review)
             if incomplete_mapped_review:
                 review_reason = "UNKNOWN_ANSWER"
-            elif assessment["reason"] is not None:
+            elif assessment["reason"] is not None and not legacy_unreviewed:
                 review_reason = assessment["reason"]
             elif missing_mapped_match:
                 review_reason = "UNKNOWN_ANSWER"
+            elif unreviewed_mapped_ids:
+                review_reason = "APPLICATION_REVIEW_REQUIRED"
             else:
                 review_reason = None
+            review_required = review_reason is not None
             gate = {
                 "question_id": question["id"],
                 "fingerprint": assessment["fingerprint"],
@@ -332,18 +364,26 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             }
             result.setdefault("answer_review", []).append(gate)
             if review_required and question["required"]:
-                reason = ("UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"
-                          if review_reason == "SENSITIVE_QUESTION"
-                          and _is_unexpected_sensitive_question(question)
-                          else "ANSWER_REVIEW_" + review_reason)
-                blocked = _unknown(
-                    profile, route, questionnaire, document_kinds, reason,
-                )
-                blocked["answer_review"] = result["answer_review"]
-                blocked["missing"] = [{
-                    "question_id": question["id"], "question": question["label"],
-                }]
-                return blocked
+                if review_reason == "APPLICATION_REVIEW_REQUIRED":
+                    missing_entry = {
+                        "question_id": question["id"], "question": question["label"],
+                    }
+                    if mapping is not None:
+                        missing_entry.update(mapping)
+                    unreviewed_missing.append(missing_entry)
+                else:
+                    reason = ("UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"
+                              if review_reason == "SENSITIVE_QUESTION"
+                              and _is_unexpected_sensitive_question(question)
+                              else "ANSWER_REVIEW_" + review_reason)
+                    blocked = _unknown(
+                        profile, route, questionnaire, document_kinds, reason,
+                    )
+                    blocked["answer_review"] = result["answer_review"]
+                    blocked["missing"] = [{
+                        "question_id": question["id"], "question": question["label"],
+                    }]
+                    return blocked
         if (question["required"] and _is_unexpected_sensitive_question(question)
                 and legal_path is None):
             sensitive = _unknown(profile, route, questionnaire, document_kinds,
@@ -394,8 +434,21 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
         if any(absent.values()):
             missing.append({"question_id": question["id"], "question": question["label"],
                             **absent})
-    result["missing"] = missing
-    result["result"] = "FAIL" if missing else "PASS"
+    if missing:
+        result["missing"] = missing
+        result["result"] = "FAIL"
+        return result
+    if unreviewed_missing:
+        blocked = _unknown(
+            profile, route, questionnaire, document_kinds,
+            "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED",
+        )
+        blocked["answer_review"] = result["answer_review"]
+        blocked["mappings"] = result["mappings"]
+        blocked["missing"] = unreviewed_missing
+        return blocked
+    result["missing"] = []
+    result["result"] = "PASS"
     return result
 
 
@@ -710,7 +763,7 @@ def _safe_answer_review_metadata(rows):
     """Keep only value-free answer-review gate evidence in the audit record."""
     allowed_reasons = {
         None, "CHANGED_ANSWER", "UNKNOWN_ANSWER", "SENSITIVE_QUESTION",
-        "CONFLICTING_ANSWERS",
+        "CONFLICTING_ANSWERS", "APPLICATION_REVIEW_REQUIRED",
     }
     if not isinstance(rows, list) or len(rows) > MAX_QUESTIONS:
         return []
