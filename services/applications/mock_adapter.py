@@ -24,6 +24,13 @@ from services.applications.preflight import (
 )
 from services.applications.submission_admission import authorize_submission
 from services.applications.form_analysis import analyze_questionnaire
+from services.applications.form_matching_wiring import (
+    FormMatchEvidenceError,
+    extract_form_match_controls,
+    form_matching_audit_payload,
+    match_form_fields,
+    matched_control_locator,
+)
 from services.applications.form_classification_receipts import (
     analyze_rendered_stages,
     analyze_visible_questionnaire,
@@ -59,6 +66,36 @@ from services.documents.answers import get_answer_confidence_policy, validate_an
 _DYNAMIC_QUESTION_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MAX_DYNAMIC_REQUIRED_FIELDS = 20
 FIXTURE_MOCK_SESSION_MAX_AGE = timedelta(minutes=2)
+MOCK_FORM_MATCH_SELECTORS = {
+    "name": 'input[name="name"]',
+    "email": 'input[name="email"]',
+    "resume": 'input[name="resume"]',
+    "cover-letter": 'input[name="cover"]',
+    "supporting_documents": 'input[name="supporting"]',
+    "country": 'select[name="country"]',
+    "remote": 'input[name="remote"]',
+    "reviewed": 'input[name="reviewed"]',
+    "application-id": 'input[name="application_id"]',
+    "fixture_question": 'textarea[name="answer"]',
+    "confirmed": 'input[name="confirmed"]',
+}
+MOCK_FORM_MATCH_FIELDS = {
+    "main": (
+        {"field_id": "name", "question_id": "name"},
+        {"field_id": "email", "question_id": "email"},
+        {"field_id": "resume", "question_id": "resume"},
+        {"field_id": "cover-letter", "question_id": "cover-letter"},
+        {"field_id": "supporting_documents", "label": "Supporting documents"},
+        {"field_id": "country", "question_id": "country"},
+        {"field_id": "remote", "question_id": "remote"},
+        {"field_id": "reviewed", "label": "Documents reviewed"},
+    ),
+    "review": (
+        {"field_id": "application-id", "question_id": "application-id"},
+        {"field_id": "fixture_question", "question_id": "fixture_question"},
+        {"field_id": "confirmed", "label": "Confirm fictional test submission"},
+    ),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -643,6 +680,81 @@ def _record_dynamic_review(store, application_id, preflight, problem):
     return store.application(application_id)
 
 
+def _form_match_field_specs(preflight, page_name):
+    plan = MOCK_FORM_MATCH_FIELDS.get(page_name)
+    if not isinstance(plan, tuple):
+        raise FormMatchEvidenceError("FORM_MATCH_PLAN_UNAVAILABLE")
+    labels = {}
+    mappings = preflight.get("mappings") if isinstance(preflight, dict) else None
+    if isinstance(mappings, list):
+        for row in mappings:
+            if (isinstance(row, dict) and isinstance(row.get("question_id"), str)
+                    and row.get("question_id") not in labels):
+                labels[row["question_id"]] = row.get("question")
+    specs = []
+    for entry in plan:
+        if "question_id" in entry:
+            label = labels.get(entry["question_id"])
+        else:
+            label = entry.get("label")
+        specs.append({"field_id": entry.get("field_id"), "label": label})
+    return specs
+
+
+def _match_form_page(store, application_id, preflight, page, page_name, check):
+    try:
+        specs = _form_match_field_specs(preflight, page_name)
+        controls = extract_form_match_controls(
+            page, selector_contract=MOCK_FORM_MATCH_SELECTORS, check=check,
+        )
+        result = match_form_fields(specs, controls)
+    except FormMatchEvidenceError:
+        result = {
+            "status": "REVIEW_REQUIRED",
+            "reason": "INVALID_MATCH_EVIDENCE",
+            "fields": [],
+            "controls": {},
+        }
+    payload = form_matching_audit_payload(page_name, result)
+    with store.engine.begin() as connection:
+        store._audit(connection, application_id, "APPLICATION_FORM_MATCHING", payload)
+    return result
+
+
+def _matched_controls(result):
+    controls = result.get("controls") if isinstance(result, dict) else None
+    if not isinstance(controls, dict):
+        return {}
+    matched = {}
+    for row in result.get("fields", []):
+        if (isinstance(row, dict) and row.get("status") == "MATCHED"
+                and isinstance(row.get("control_id"), str)
+                and isinstance(controls.get(row["control_id"]), dict)
+                and isinstance(row.get("field_id"), str)):
+            matched.setdefault(row["field_id"], controls[row["control_id"]])
+    return matched
+
+
+def _matched_locator(page, matched_controls, field_id):
+    control = matched_controls.get(field_id)
+    if not isinstance(control, dict):
+        raise FormMatchEvidenceError("MATCHED_CONTROL_UNAVAILABLE")
+    return matched_control_locator(page, control)
+
+
+def _record_form_matching_review(store, application_id, preflight, result):
+    reason = result.get("reason") if isinstance(result, dict) else None
+    if not isinstance(reason, str) or not reason:
+        reason = "MANUAL_REVIEW_REQUIRED"
+    code = reason if reason.startswith("FORM_MATCHING_") else "FORM_MATCHING_" + reason
+    report = dict(preflight)
+    report.update({"result": "UNKNOWN", "reason": code})
+    persist_preflight(store, application_id, report)
+    current = store.application(application_id)["state"]
+    store.transition(application_id, [current], "REVIEW_REQUIRED", code)
+    return store.application(application_id)
+
+
 def open_mock_authentication(store, application_id, attempt_id, mock_origin,
                              output_dir, check=None, on_process=None,
                              challenge_intervention=False):
@@ -693,7 +805,6 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             store.assert_workspace_mode("FIXTURE")
             if native["provider"] == "ashby" and submit is True:
                 raise AttemptConflict("OWNED_ATS_ASHBY_SUBMISSION_UNSUPPORTED")
-
         def read_receipt():
             receipt = _receipt(client, application, route["requisition"])
             return (validate_native_receipt(store, application, route, client.origin, receipt)
@@ -723,6 +834,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         check()
         profile = store.profile(application["profile_id"], application["profile_version"])
         current_profile = store.profile(application["profile_id"])
+        if not _source_autofill_allowed(store, application, route, current_profile, native): return store.application(application_id)
         from services.applications.supporting_documents import (
             SupportingDocumentError, read_selected_files,
         )
@@ -1035,18 +1147,25 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                         return store.application(application_id)
                     store.transition(application_id, ["FILLING"], "FILLING", "DETECT_FORM")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
+                    main_match_result = _match_form_page(
+                        store, application_id, preflight, page, "main", check)
+                    if main_match_result["status"] != "PASS":
+                        return _record_form_matching_review(
+                            store, application_id, preflight, main_match_result)
+                    main_controls = _matched_controls(main_match_result)
                     start_step("UPLOAD_RESUME")
-                    attach_verified_files(page.get_by_label("Resume", exact=True),
+                    attach_verified_files(_matched_locator(page, main_controls, "resume"),
                                           [upload_snapshots["resume"]], check=check)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    attach_verified_files(page.get_by_label("Cover letter", exact=True),
+                    attach_verified_files(_matched_locator(page, main_controls, "cover-letter"),
                                           [upload_snapshots["cover-letter"]], check=check)
                     finish_step("COMPLETED")
                     store.transition(application_id, ["FILLING"], "FILLING", "UPLOAD_RESUME")
                     if supporting_documents:
                         start_step("UPLOAD_SUPPORTING_DOCUMENTS")
                         page.set_default_timeout(_playwright_action_timeout_ms(check))
-                        attach_verified_files(page.get_by_label("Supporting documents", exact=True),
+                        attach_verified_files(_matched_locator(
+                            page, main_controls, "supporting_documents"),
                                               supporting_snapshots, check=check)
                         finish_step("COMPLETED")
                         store.transition(application_id, ["FILLING"], "FILLING",
@@ -1054,9 +1173,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     check()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     start_step("FILL_CONTACT")
-                    page.get_by_label("Name", exact=True).fill(profile["name"])
+                    _matched_locator(page, main_controls, "name").fill(profile["name"])
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    page.get_by_label("Email", exact=True).fill(profile["email"])
+                    _matched_locator(page, main_controls, "email").fill(profile["email"])
                     finish_step("COMPLETED")
                     store.transition(application_id, ["FILLING"], "FILLING", "FILL_CONTACT")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
@@ -1067,7 +1186,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                             "reason": "DYNAMIC_FORM_STATE_UNAVAILABLE",
                             "question_id": "dynamic-form",
                         })
-                    page.get_by_role("combobox", name="Country", exact=True).select_option(label=answer["country"])
+                    _matched_locator(page, main_controls, "country").select_option(label=answer["country"])
                     dynamic_result = _inspect_dynamic_controls(page, initial_controls, preflight)
                     if dynamic_result is None:
                         return _record_dynamic_review(store, application_id, preflight, {
@@ -1144,9 +1263,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     if answer["remote"] != "yes":
                         raise ValueError("Unresolved mandatory remote answer")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    page.get_by_label("Remote role").check()
+                    _matched_locator(page, main_controls, "remote").check()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    page.get_by_label("Documents reviewed").check()
+                    _matched_locator(page, main_controls, "reviewed").check()
                     finish_step("COMPLETED")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     pre_review_form_valid = page.locator("form").evaluate(
@@ -1157,13 +1276,13 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     # Recheck after every autofill event, immediately before the
                     # review POST. Page scripts may have replaced selected Files.
                     upload_manifest = []
-                    for label, snapshots in [("Resume", [upload_snapshots["resume"]]),
-                                             ("Cover letter", [upload_snapshots["cover-letter"]]),
-                                             *([("Supporting documents", supporting_snapshots)]
+                    for field_id, snapshots in [("resume", [upload_snapshots["resume"]]),
+                                             ("cover-letter", [upload_snapshots["cover-letter"]]),
+                                             *([("supporting_documents", supporting_snapshots)]
                                                if supporting_snapshots else [])]:
                         page.set_default_timeout(_playwright_action_timeout_ms(check))
                         upload_manifest.extend(verify_file_selection(
-                            page.get_by_label(label, exact=True), snapshots, check=check))
+                            _matched_locator(page, main_controls, field_id), snapshots, check=check))
                     record_verified_uploads(store, application_id, attempt_id, upload_manifest)
                     check()
                     # Capture only the bounded, visible, enabled structural
@@ -1186,12 +1305,18 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                             profile_use.auth_required = True
                         return store.application(application_id)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
+                    review_match_result = _match_form_page(
+                        store, application_id, preflight, page, "review", check)
+                    if review_match_result["status"] != "PASS":
+                        return _record_form_matching_review(
+                            store, application_id, preflight, review_match_result)
+                    review_controls = _matched_controls(review_match_result)
                     start_step("ANSWER_CUSTOM")
-                    page.get_by_label("Application ID", exact=True).fill(application_id)
+                    _matched_locator(page, review_controls, "application-id").fill(application_id)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    page.get_by_label("Approved fixture answer", exact=True).fill(answer["fixture_question"])
+                    _matched_locator(page, review_controls, "fixture_question").fill(answer["fixture_question"])
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    page.get_by_label("Confirm fictional test submission").check()
+                    _matched_locator(page, review_controls, "confirmed").check()
                     finish_step("COMPLETED")
                     start_step("VALIDATE")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
@@ -1282,3 +1407,14 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             finish_attempt(store, attempt_id, completed, error=attempt_error)
     finally:
         client.close()
+
+
+def _source_autofill_allowed(store, application, route, profile, native=None):
+    from services.applications.source_policy_gate import evaluate_source_autofill
+    provider = native.get("provider") if isinstance(native, dict) else route.get("provider")
+    decision = evaluate_source_autofill(profile, provider)
+    if decision.allowed:
+        return True
+    store.transition(application["id"], [application["state"]], "REVIEW_REQUIRED",
+                     decision.reasons[0])
+    return False

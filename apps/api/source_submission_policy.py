@@ -7,7 +7,10 @@ from apps.api.automation_global_switches import _profile_save_payload
 from packages.domain.profile import SourceSubmissionPolicy
 from packages.persistence.store import ProfileVersionConflict
 from services.applications.configuration import configured_submission_policy
-from services.automation.source_submission_policy import resolve_source_submission_policy
+from services.automation.source_submission_policy import (
+    resolve_source_submission_policy,
+    source_submission_policy_for_profile,
+)
 
 
 class SourceSubmissionPolicyUpdate(BaseModel):
@@ -44,10 +47,12 @@ def create_source_submission_policy_router(store) -> APIRouter:
             profile = store.profile(profile_id)
         except NoResultFound:
             raise HTTPException(404, {"code": "PROFILE_NOT_FOUND"}) from None
-        preferences = profile.get("preferences") or {}
-        policy = SourceSubmissionPolicy.model_validate(
-            preferences.get("source_submission_policy") or {},
-        )
+        try:
+            policy = source_submission_policy_for_profile(profile)
+        except Exception:
+            raise HTTPException(409, {
+                "code": "SOURCE_SUBMISSION_POLICY_INVALID",
+            }) from None
         response = {
             "profile_id": profile_id,
             "version": profile["version"],
