@@ -63,9 +63,9 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
         held_ordinary = sum(is_review_sensitive_question(label) for label in ordinary)
         recall = held_sensitive / len(sensitive)
         false_hold_rate = held_ordinary / len(ordinary)
-        self.assertEqual((len(sensitive), held_sensitive), (25, 25),
+        self.assertEqual((len(sensitive), held_sensitive), (37, 37),
                          f"sensitive recall {held_sensitive}/{len(sensitive)} ({recall:.1%})")
-        self.assertEqual((len(ordinary), held_ordinary), (20, 0),
+        self.assertEqual((len(ordinary), held_ordinary), (30, 0),
                          f"ordinary false holds {held_ordinary}/{len(ordinary)} ({false_hold_rate:.1%})")
 
         for index, label in enumerate(sensitive):

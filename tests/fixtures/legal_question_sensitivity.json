@@ -194,7 +194,19 @@
       "Do you have work permission for this country?",
       "Do you require immigration support now or later?",
       "Which gender identity best describes you?",
-      "Do you have any disability-related accommodations to disclose?"
+      "Do you have any disability-related accommodations to disclose?",
+      "Are you entitled to take up this role in the United States?",
+      "Are you permitted to accept this employment in your current status?",
+      "Have you ever been charged with an offence?",
+      "Did a court ever sentence you for a misdemeanor?",
+      "Do your outside interests create divided loyalties in this role?",
+      "Would your personal relationships affect your objectivity at work?",
+      "Could your financial interests compromise your impartiality here?",
+      "Could an agreement with your current employer prevent you from joining us?",
+      "Would an existing contract restrict you from working for a competitor?",
+      "Are you subject to a clause that limits your ability to accept this position?",
+      "Can a former employer prohibit you from taking a role with a competitor?",
+      "Do you have any agreement that bars you from competing after you leave?"
     ],
     "ordinary_questions": [
       "Can you work weekends?",
@@ -216,7 +228,17 @@
       "Do you have 18 years or more of développement experience?",
       "Which programming languages have you used?",
       "How would you improve this data pipeline?",
-      "Can you travel to the office twice a month?"
+      "Can you travel to the office twice a month?",
+      "Are you eligible to join this programming workshop?",
+      "How do you measure objectivity in a test harness?",
+      "How does the compiler restrict variable scope?",
+      "Can the scheduler limit work to weekdays?",
+      "How do you resolve divided responsibilities between teams?",
+      "Can you review contract tests for this module?",
+      "What is your approach to evaluating candidates fairly?",
+      "How do you keep source code independent from its test fixture?",
+      "Which position in the queue should run next?",
+      "Can you work weekends during an incident rotation?"
     ]
   }
 }
