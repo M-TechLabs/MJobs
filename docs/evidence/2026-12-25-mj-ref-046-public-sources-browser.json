@@ -1,19 +1,24 @@
 {
   "schema_version": 1,
   "evidence_id": "MJ-REF-046-PUBLIC-SOURCES-BROWSER-20261225",
-  "recorded_at_utc": "2026-12-25T09:40:53Z",
+  "recorded_at_utc": "2026-12-25T09:49:02Z",
   "requirement_id": "MJ-REF-046",
   "github_issue": 457,
   "issue_title": "[MJ-REF-046] Recruiter and hiring-manager discovery workflow",
   "result": "PARTIAL",
+  "reviewer": {
+    "agent": "Codex dispatched worker",
+    "model": "gpt-6-luna",
+    "effort": "medium"
+  },
   "scope": "Independent acceptance review on the current PR branch, based on origin/main. Built the web app and ran focused Vitest, unit, SQLite integration, and connected headless browser checks. Public-source behavior is fixture-backed; no employer website was fetched.",
   "role_evidence_uncertainty": "On the public-source path, ordinary indirect-but-present role text without other extraction or review issues is LOW uncertainty; missing role evidence is HIGH. Conflicts or extraction issues can also be HIGH.",
   "tested_revision": {
     "branch": "MulattoTech/mj-ref-046-evidence-review-20261225",
-    "origin_main": "047792f80c489e0cbbf1119b766074d16aa23b4f",
-    "tested_commit": "0548c4826d0a46df9c9db0830c17a83983f39edb",
-    "tested_tree": "750fc2bc791aa9e21c0fca7818da05c97c743792",
-    "tested_at_utc": "2026-12-25T09:35:54Z",
+    "origin_main": "7bb85e75f22b588663216669df0097ffe03ac55c",
+    "tested_commit": "4d2ae8dff2e8de34664ce7daf96a1db9d74b3d25",
+    "tested_tree": "9b4600d190a5637f3dbb081a8f17770743294476",
+    "tested_at_utc": "2026-12-25T09:44:43Z",
     "workspace": "C:\\Users\\Dylan\\orca\\workspaces\\MJobs\\review-457-record"
   },
   "files_reviewed": [
@@ -49,76 +54,124 @@
   ],
   "commands_executed": [
     {
-      "command": "npm --prefix apps/web ci --prefer-offline --no-audit --no-fund",
-      "observed_at_utc": "2026-12-25T09:34:35Z",
-      "result": "PASS",
-      "summary": "Installed 232 packages for the web build."
-    },
-    {
       "command": "npm --prefix apps/web run build",
-      "observed_at_utc": "2026-12-25T09:34:35Z",
+      "observed_at_utc": "2026-12-25T09:44:05Z",
       "result": "PASS",
-      "summary": "TypeScript check and Vite 8.4.4 production build succeeded; 245 modules transformed."
+      "summary": "TypeScript check and Vite 8.4.4 production build succeeded; 246 modules transformed. Vite emitted its large-chunk warning."
     },
     {
       "command": "npm --prefix apps/web exec vitest run src/professional-contacts.test.tsx src/contact-proposals-client.test.ts",
-      "observed_at_utc": "2026-12-25T09:35:54Z",
+      "observed_at_utc": "2026-12-25T09:44:05Z",
       "result": "PASS",
       "summary": "2 test files passed; 28 tests passed."
     },
     {
       "command": "python -m pytest -q tests/browser/test_public_contact_proposals_457.py",
-      "observed_at_utc": "2026-12-25T09:34:35Z",
+      "observed_at_utc": "2026-12-25T09:44:43Z",
       "result": "PASS",
       "summary": "1 passed in 6.77s using Playwright Chromium in headless mode and fixture-backed public-source reads."
     },
     {
       "command": "python -m pytest -q tests/unit/test_public_contact_proposals_457.py tests/integration/test_public_contact_proposals_457.py tests/browser/test_public_contact_proposals_457.py",
-      "observed_at_utc": "2026-12-25T09:35:54Z",
+      "observed_at_utc": "2026-12-25T09:44:05Z",
       "result": "PASS",
       "summary": "28 passed, 7 subtests passed in 8.50s; this includes the connected headless browser test."
     },
     {
       "command": "git merge --no-edit origin/main",
-      "observed_at_utc": "2026-12-25T09:35:54Z",
+      "observed_at_utc": "2026-12-25T09:45:41Z",
       "result": "PASS",
-      "summary": "Already up to date with origin/main 047792f80c489e0cbbf1119b766074d16aa23b4f before running the targeted checks."
+      "summary": "Already up to date with current origin/main 7bb85e75f22b588663216669df0097ffe03ac55c; the merge commit 4d2ae8dff2e8de34664ce7daf96a1db9d74b3d25 includes it."
     },
     {
       "command": "gh run view 51763269445 --repo M-TechLabs/MJobs --json databaseId,name,headSha,status,conclusion,jobs,url",
       "observed_at_utc": "2026-12-25T09:38:41Z",
       "result": "PASS",
-      "summary": "Run on tested head 0548c4826 completed successfully; CI / required and Repository / policy and docs succeeded. Python, Web, Integration, Connected acceptance, Dependency review, and Secret scan workers were skipped by scope."
+      "summary": "Run on prior head 0548c4826 completed successfully; CI / required and Repository / policy and docs succeeded. Python, Web, Integration, Connected acceptance, Dependency review, and Secret scan workers were skipped by scope."
+    },
+    {
+      "command": "gh api repos/M-TechLabs/MJobs/pulls/2169 --jq '{number, state, draft, head_sha: .head.sha, base_sha: .base.sha, updated_at}'",
+      "observed_at_utc": "2026-12-25T09:47:02Z",
+      "result": "PASS",
+      "summary": "PR #2169 remained OPEN and draft at head 0548c4826 on base 047792f80c489e0cbbf1119b766074d16aa23b4f before this push."
+    },
+    {
+      "command": "gh api repos/M-TechLabs/MJobs/actions/runs/51763269445 --jq '{id, head_sha, status, conclusion, created_at, updated_at}'",
+      "observed_at_utc": "2026-12-25T09:47:02Z",
+      "result": "PASS",
+      "summary": "GitHub API reports run 51763269445 on 0548c4826 completed successfully, created at 2026-12-25T09:30:13Z and updated at 2026-12-25T09:30:48Z."
+    },
+    {
+      "command": "gh api 'repos/M-TechLabs/MJobs/actions/runs/51763269445/jobs?per_page=100' --jq '.jobs[] | {name, status, conclusion, started_at, completed_at}'",
+      "observed_at_utc": "2026-12-25T09:47:02Z",
+      "result": "PASS",
+      "summary": "GitHub API job list: Scope / heavy jobs needed SUCCESS; Repository / policy and docs SUCCESS; CI / required SUCCESS; Dependency review worker, Secret scan worker, Integration worker, Connected acceptance worker, Python / unit and integrity, and Web / Vitest and production build SKIPPED."
+    },
+    {
+      "command": "gh api repos/M-TechLabs/MJobs/pulls/2169 --jq '{number, state, draft, head_sha: .head.sha, base_sha: .base.sha, body}'",
+      "observed_at_utc": "2026-12-25T09:49:02Z",
+      "result": "PASS",
+      "summary": "PR #2169 is OPEN and draft at old head 0548c4826 on old base 047792f80c489e0cbbf1119b766074d16aa23b4f; the corrected PR body was re-read before pushing."
+    },
+    {
+      "command": "gh api repos/M-TechLabs/MJobs/issues/457 --jq '{number, state, title}'",
+      "observed_at_utc": "2026-12-25T09:49:02Z",
+      "result": "PASS",
+      "summary": "Issue #457 remains OPEN."
+    },
+    {
+      "command": "git rev-parse origin/main",
+      "observed_at_utc": "2026-12-25T09:49:02Z",
+      "result": "PASS",
+      "summary": "Current origin/main is 7bb85e75f22b588663216669df0097ffe03ac55c."
+    },
+    {
+      "command": "git rev-parse HEAD",
+      "observed_at_utc": "2026-12-25T09:49:02Z",
+      "result": "PASS",
+      "summary": "Tested local candidate is 4d2ae8dff2e8de34664ce7daf96a1db9d74b3d25."
     },
     {
       "command": "python -m tools.verification.catalogue",
-      "observed_at_utc": "2026-12-25T09:40:53Z",
+      "observed_at_utc": "2026-12-25T09:45:41Z",
       "result": "PASS",
       "summary": "Catalogue validation passed."
     },
     {
       "command": "python -m tools.verification.progress validate",
-      "observed_at_utc": "2026-12-25T09:40:53Z",
+      "observed_at_utc": "2026-12-25T09:45:41Z",
       "result": "PASS",
       "summary": "Progress journal validation passed."
     },
     {
       "command": "python -m tools.verification.progress_dashboard --check",
-      "observed_at_utc": "2026-12-25T09:40:53Z",
+      "observed_at_utc": "2026-12-25T09:45:41Z",
       "result": "PASS",
       "summary": "Progress dashboard was current."
     },
     {
       "command": "python -m tools.mjobs_reconcile_planning",
-      "observed_at_utc": "2026-12-25T09:40:53Z",
+      "observed_at_utc": "2026-12-25T09:45:41Z",
       "result": "PASS",
       "summary": "Planning reconciliation compiled the 425-row index without applying changes."
     },
     {
       "command": "python -m pytest -q tests/integration/test_public_contact_proposals_457.py",
-      "observed_at_utc": "2026-12-25T09:40:53Z",
+      "observed_at_utc": "2026-12-25T09:45:41Z",
       "result": "PASS",
-      "summary": "8 passed in 2.00s after merging current origin/main."
+      "summary": "8 passed in 2.44s after merging current origin/main."
+    },
+    {
+      "command": "python -m tools.ownership_index --write",
+      "observed_at_utc": "2026-12-25T09:45:41Z",
+      "result": "PASS",
+      "summary": "Ownership index was unchanged after merging main's new services/documents/AREA.md."
+    },
+    {
+      "command": "python -m tools.ownership_index --check",
+      "observed_at_utc": "2026-12-25T09:45:41Z",
+      "result": "PASS",
+      "summary": "Ownership index is current."
     },
     {
       "command": "git diff --check",
@@ -127,7 +180,7 @@
       "summary": "No whitespace errors."
     }
   ],
-  "hosted_runs_on_reviewed_main": [
+  "hosted_runs_on_pre_merge_main": [
     {
       "workflow": "CI - fast",
       "run_id": 51759474500,
@@ -143,7 +196,7 @@
       "conclusion": "success"
     }
   ],
-  "hosted_runs_on_tested_pr_head": [
+  "hosted_runs_on_prior_pr_head": [
     {
       "run_id": 51763269445,
       "head_sha": "0548c4826d0a46df9c9db0830c17a83983f39edb",
