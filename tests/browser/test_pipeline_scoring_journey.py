@@ -8,6 +8,8 @@ from sqlalchemy import select, update
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.browser.test_mock_run_controls import MockRunBrowserHarness
 from tests.integration.test_spine import PROFILE
 from cli.ui_navigation import navigate_to_tab
@@ -16,6 +18,10 @@ from cli.ui_navigation import navigate_to_tab
 class PipelineScoringJourneyTests(MockRunBrowserHarness):
     def seed_workflow(self):
         discover(self.store, self.fixture, "fixture")
+        # Cover-letter generation requires persisted, profile-scoped company
+        # identity proof even for synthetic jobs. Keep this journey's fixture
+        # on the verified side of that production gate.
+        verify_discovered_jobs(self.store)
         self.job = self.store.jobs("fixture")[0]
         previous = self.store.profile("fixture")["version"]
         changed = deepcopy(PROFILE)
@@ -150,6 +156,9 @@ class PipelineScoringJourneyTests(MockRunBrowserHarness):
             self.assertTrue(download.ok)
             saved_document = next(doc for doc in docs if doc["id"] == document["id"])
             self.assertIn(hashlib.sha256(download.body()).hexdigest(), saved_document["sha256"].values())
+        # The dry-run is allowed only after exact mock ATS answers have an
+        # application-scoped review, matching the test's reviewed claim.
+        record_mock_slot_reviews(self.store, self.app_id, self.fixture)
         self.panel = self.page.get_by_role("region", name="Recoverable mock run", exact=True)
         expect(self.panel).to_be_visible()
         self.panel.get_by_role("button", name="Run dry-run", exact=True).click()
