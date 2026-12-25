@@ -251,6 +251,42 @@ class SourceSubmissionPolicyApiTests(unittest.TestCase):
         settings = self.client.get("/settings")
         self.assertIs(settings.json()["external_submission_enabled"], False)
 
+    def test_corrupt_stored_preferences_fail_closed_on_read_and_save(self):
+        from unittest.mock import patch
+
+        before = self._read()
+        current_profile = self.store.profile(self.profile_id)
+        for bad_preferences in (["corrupt"], "corrupt"):
+            with self.subTest(bad_preferences=repr(bad_preferences)):
+                # Note: packages/persistence/store.py:481 raises AttributeError
+                # when loading non-mapping preferences from SQLite, and that file
+                # is held by an open PR; patch the store boundary here to verify
+                # the router's fail-closed 409 response directly.
+                corrupt_profile = deepcopy(current_profile)
+                corrupt_profile["preferences"] = bad_preferences
+                with patch.object(self.store, "profile", return_value=corrupt_profile):
+                    read_resp = self.client.get(
+                        self._url(), params={"provider": "greenhouse"},
+                    )
+                    self.assertEqual(read_resp.status_code, 409, read_resp.text)
+                    self.assertEqual(
+                        read_resp.json()["detail"]["code"],
+                        "SOURCE_SUBMISSION_POLICY_INVALID",
+                    )
+
+                    save_resp = self.client.put(
+                        self._url(),
+                        json={
+                            "expected_version": before["version"],
+                            "policy": CUSTOM_POLICY,
+                        },
+                    )
+                    self.assertEqual(save_resp.status_code, 409, save_resp.text)
+                    self.assertEqual(
+                        save_resp.json()["detail"]["code"],
+                        "SOURCE_SUBMISSION_POLICY_INVALID",
+                    )
+
 
 if __name__ == "__main__":
     unittest.main()

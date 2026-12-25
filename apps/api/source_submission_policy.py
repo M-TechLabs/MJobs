@@ -1,4 +1,6 @@
 """Profile-scoped readback/save for MJ-REQ-125 source submission policy."""
+from collections.abc import Mapping
+
 from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
 from sqlalchemy.orm.exc import NoResultFound
@@ -72,9 +74,14 @@ def create_source_submission_policy_router(store) -> APIRouter:
         if profile["version"] != value.expected_version:
             raise HTTPException(409, {"code": "SOURCE_SUBMISSION_POLICY_PROFILE_STALE"})
 
+        preferences = profile.get("preferences")
+        if preferences is not None and not isinstance(preferences, Mapping):
+            raise HTTPException(409, {
+                "code": "SOURCE_SUBMISSION_POLICY_INVALID",
+            })
         payload = _profile_save_payload(profile)
         payload["preferences"] = {
-            **(profile.get("preferences") or {}),
+            **(preferences or {}),
             "source_submission_policy": value.policy.model_dump(),
         }
         try:
