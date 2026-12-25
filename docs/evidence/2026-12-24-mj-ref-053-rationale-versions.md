@@ -143,3 +143,23 @@ GUI window was started.
   - `git diff --check` -> clean.
 - This evidence update is a documentation-only follow-up commit after the tested
   revision above.
+
+## Sync onto merged #2076 / current main
+
+- PR #2076 merged into main as `5eba5a843575bdbc38d56f26cc6561c0e963a9e1`;
+  the branch merged current `origin/main` without rebase in merge
+  `792cb8d85b168611b22b50df75e3e095f47e8b4d`.
+- The old stacked copy of `20261224ro01_resume_outcome_history.py` (parented on
+  `20261223ak01`) differed from main's merged copy (parented on
+  `20261222sf01` and retaining its applied-date downgrade refusal); the merge
+  dropped that old copy in favor of main's file, and main's `20261222sf01`
+  migration is now present. `git diff origin/main -- migrations/versions`
+  contains only the new `20261224jd01` migration.
+- Alembic graph after the merge has exactly one head:
+  `20261222au01 -> 20261223ak01 -> 20261222sf01 -> 20261224ro01 -> 20261224jd01`
+  (`python -m alembic heads` -> `20261224jd01 (head)`).
+- Targeted integration checks on the merged tree:
+  - `python -m pytest -q tests/integration/test_migration_graph.py tests/integration/test_application_kit_manifest_migration_465.py tests/integration/test_job_decision_brief_rationale_versions_464.py tests/integration/test_job_decision_brief_api_464.py`
+    -> `17 passed`.
+  - `python -m pytest -q tests/integration/test_resume_outcome_backup_restore.py`
+    -> `7 passed, 13 subtests passed`.
