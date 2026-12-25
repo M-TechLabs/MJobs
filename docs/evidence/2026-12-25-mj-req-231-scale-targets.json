@@ -1,0 +1,105 @@
+{
+  "requirement_id": "MJ-REQ-231",
+  "issue": 232,
+  "slice": "S-232c",
+  "status": "PARTIAL",
+  "date_utc": "2026-12-25",
+  "base_origin_main": "2e58956b5d62d6caf81e290410390700b807443f",
+  "merged_prerequisite_pr": 2132,
+  "branch": "MulattoTech/s-232c2",
+  "scope": "Verify PostgreSQL company-source index plans (history and profile-company association), PostgreSQL bounded server-side pagination at stated scale volumes (100,000 postings, 10,000 canonical jobs, 2,000 applications), and headless Chromium pagination and JS heap observations after PR #2132 merged.",
+  "changed_files": [
+    "tests/integration/test_company_source_view_scale_232_postgres.py",
+    "tests/browser/test_company_source_view_pagination_232.py",
+    "docs/evidence/2026-12-25-mj-req-231-scale-targets.json"
+  ],
+  "checks": [
+    {
+      "name": "postgresql_scale_and_index_plans",
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 10 -- python -m pytest -q -s tests/integration/test_audit_events_scan_index_migration_postgres.py tests/integration/test_company_source_view_scale_232_postgres.py",
+      "result": "PASS",
+      "summary": "3 passed in 33.50s; disposable PostgreSQL fixture mjobs-fixture-2c80a9a3112f disposed cleanly.",
+      "observations": {
+        "company_source_view_probe": {
+          "sources": 2000,
+          "companies": 400,
+          "audit_rows_approx": 58400,
+          "page_size": 40,
+          "small_samples_s": [0.4709, 0.3921, 0.3789],
+          "large_samples_s": [1.0573, 9.0173, 3.0125],
+          "small_median_s": 0.3921,
+          "large_median_s": 3.0125,
+          "history_plan_uses_index": "ix_audit_events_action_entity_timestamp",
+          "history_plan_seq_scan_on_audit_events": false,
+          "profile_company_plan_uses_index": "ix_audit_events_action_entity_timestamp",
+          "profile_company_plan_seq_scan_on_audit_events": false,
+          "note": "Elapsed times are single-container local observations (with concurrent pytest on the workstation during part of the run), not a benchmark SLA."
+        },
+        "stated_scale_volumes_probe": {
+          "counts": {
+            "companies": 100,
+            "jobs": 10000,
+            "postings": 100000,
+            "applications": 2000
+          },
+          "page_size": 40,
+          "seed_s": 3.2926,
+          "jobs_page1_s": 0.2125,
+          "jobs_page1_count": 40,
+          "jobs_page2_count": 40,
+          "jobs_pages_disjoint": true,
+          "applications_history_page1_s": 0.037,
+          "applications_history_page1_count": 40,
+          "applications_history_page2_count": 40,
+          "applications_history_pages_disjoint": true,
+          "applications_legacy_count": 200,
+          "applications_pending_count": 2000
+        }
+      }
+    },
+    {
+      "name": "headless_browser_pagination_and_memory",
+      "command": "$env:MJOBS_RUN_COMPANY_SOURCE_PAGINATION_232='1'; python -m pytest -q -s tests/browser/test_company_source_view_pagination_232.py",
+      "result": "PASS",
+      "summary": "1 passed in 7.56s (Playwright Chromium headless).",
+      "observations": {
+        "initial_dom_source_rows": 40,
+        "final_dom_source_rows": 40,
+        "js_heap_before_bytes": 14645852,
+        "js_heap_after_bytes": 23874680,
+        "api_page_requests": 8
+      }
+    },
+    {
+      "name": "headless_browser_pagination_suite",
+      "command": "$env:MJOBS_RUN_COMPANY_SOURCE_PAGINATION_232='1'; $env:MJOBS_RUN_APPLICATION_HISTORY_232='1'; python -m pytest -q tests/browser/test_company_source_view_pagination_232.py tests/browser/test_application_history_pagination_232.py tests/browser/test_jobs_pagination.py",
+      "result": "PASS",
+      "summary": "3 passed in 17.35s (Playwright Chromium headless)."
+    },
+    {
+      "name": "sqlite_pagination_and_workspace_integration",
+      "command": "python -m pytest -q tests/integration/test_company_source_view_scale_232.py tests/integration/test_application_history_pagination_232.py tests/integration/test_jobs_pagination_stability.py tests/integration/test_company_workspace.py",
+      "result": "PASS",
+      "summary": "49 passed, 74 subtests passed in 52.04s."
+    },
+    {
+      "name": "web_build",
+      "command": "npm --prefix apps/web run build",
+      "result": "PASS",
+      "summary": "TypeScript typecheck and Vite production build succeeded in 357ms."
+    }
+  ],
+  "limitations": [
+    "MJ-REQ-231 remains PARTIAL and issue #232 remains OPEN (PR uses Refs #232).",
+    "Synthetic PostgreSQL scale probe covers 100,000 postings, 10,000 canonical jobs, and 2,000 applications in one single-process disposable fixture (512 MiB memory, 1 CPU); sustained multi-user load, larger hundreds-of-thousands postings (e.g., 250k-500k+), and multi-profile latency SLAs remain NOT_RUN.",
+    "Headless Chromium JS heap observation is a single-fixture snapshot across 8 page requests for 42 enrolled sources, not a sustained-load soak test.",
+    "GET /company-sources registry listing pagination (S-232b) and canonical planning matrix updates (S-232d) remain outside this slice due to open-PR collisions.",
+    "Full test suites, hosted CI on this branch head, local Docker gitleaks, and independent non-author review are NOT_RUN in this local run; CI secret-scan is the scanner for this branch."
+  ],
+  "safety": {
+    "no_external_submissions": true,
+    "no_gui_windows": true,
+    "disposable_postgres_disposed": true,
+    "no_old_evidence_or_diagnostics_accessed": true
+  }
+}

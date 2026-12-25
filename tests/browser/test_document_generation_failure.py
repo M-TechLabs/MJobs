@@ -32,7 +32,8 @@ class DocumentGenerationFailureBrowserTests(unittest.TestCase):
             store.save_profile({**PROFILE, "id": "other", "email": "other@example.invalid"})
             with fixture_server() as fixture_origin:
                 discover(store, fixture_origin, "fixture")
-                job_id = store.jobs("fixture")[0]["id"]
+                job = store.jobs("fixture")[0]
+                job_id = job["id"]
                 sock = bound_browser_socket()
                 origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
                 server = uvicorn.Server(uvicorn.Config(create_app(
@@ -59,6 +60,11 @@ class DocumentGenerationFailureBrowserTests(unittest.TestCase):
                                 route.continue_()
 
                         page.route("**/*", local_only)
+                        confirmed = page.request.post(
+                            origin + f"/profiles/fixture/jobs/{job_id}/fixture-company-identity",
+                            data={"confirmed_company_name": job["company"]},
+                        )
+                        self.assertEqual(confirmed.status, 200, confirmed.text())
                         queued = page.request.post(origin + "/applications", data={
                             "profile_id": "fixture", "job_id": job_id, "tailor_resume": True})
                         self.assertEqual(queued.status, 202, queued.text())

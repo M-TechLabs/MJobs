@@ -463,6 +463,23 @@ def _profile_rows(connection, table, profile_id, columns):
     return _bounded_rows(connection, table, profile_id, columns)
 
 
+def _confirmed_company_names(connection, profile_id):
+    """This profile's exact company-name confirmations that are still current.
+
+    The section name avoids "confirmation", which the export sanitizer drops as
+    submission evidence.
+    """
+    table = m.company_name_confirmations
+    return _collect_rows(connection, select(
+        table.c.id, table.c.company_id, table.c.company_name, table.c.job_id,
+        table.c.created_at,
+    ).select_from(table.join(
+        m.companies, (m.companies.c.id == table.c.company_id)
+        & (m.companies.c.name == table.c.company_name),
+    )).where(table.c.profile_id == profile_id)
+        .order_by(table.c.id).limit(MAX_EXPORT_ROWS + 1))
+
+
 def _document_file_records(store, connection, profile_id, output_dir):
     """Read only checksum-verified, profile-owned user-facing document files."""
     from services.documents.uploads import read_resume
@@ -718,6 +735,7 @@ def export_profile_backup(store, profile_id: str, *, output_dir=None) -> dict:
             "company_discovery_requests": discovery_requests,
             "company_discovery_history": discovery_history,
             "jobs": jobs,
+            "confirmed_company_names": _confirmed_company_names(connection, profile_id),
             "job_matches": _profile_rows(
                 connection, m.matches, profile_id,
                 ("id", "job_id", "profile_version", "score", "missing", "components"),

@@ -13,6 +13,7 @@ from services.company_discovery.domains import (
 from services.company_discovery.public_client import PublicFetchError
 from services.company_discovery.resolution import candidate_ats_provider, resolve_company
 from services.company_discovery.public_resolution import resolve_public_company
+from services.discovery.pause import COMPANY_PAUSED_CODE, is_company_paused
 from workers.dispatch import enqueue_operation
 
 
@@ -47,6 +48,9 @@ def queue_company_discovery(store, candidate, reason, profile_id=None, *, public
     if public and reason == "USER_ADDED_COMPANY":
         return _queue_public_add(store, candidate, profile_id, request_id, fingerprint)
     resolved = resolve_public_company(store, candidate) if public else resolve_company(store, candidate)
+    with store.engine.connect() as connection:
+        if is_company_paused(connection, resolved["company_id"]):
+            raise ValueError(COMPANY_PAUSED_CODE)
     if directly_monitored(store, resolved["company_id"], public=public) and reason not in {"KNOWN_SOURCE_BROKEN", "NEW_ATS_TENANT"}:
         return {
             "status": "ALREADY_MONITORED",
@@ -125,6 +129,8 @@ def _queue_public_add(store, candidate, profile_id, request_id, fingerprint):
         # Serialize before reading current profile/domain evidence and the outbox.
         _lock_intent(connection, _intent_key('company-discovery-add-lock-v1', profile_id, candidate))
         resolved = resolve_public_company(store, candidate, connection=connection, lock_verified=True)
+        if is_company_paused(connection, resolved["company_id"]):
+            raise ValueError(COMPANY_PAUSED_CODE)
         version = store.profile(profile_id, connection=connection)['version'] if profile_id else None
         active_key = _intent_key('company-discovery-active-v1', resolved['company_id'],
                                 candidate, profile_id, version)

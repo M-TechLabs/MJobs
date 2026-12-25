@@ -16,6 +16,7 @@ from services.discovery.pipeline import MockClient, discover
 from services.documents.answers import save_answer_confidence_policy
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 def metadata(label="Country"):
@@ -41,6 +42,7 @@ def prepared(workspace, profile):
     store, origin, root, _ = workspace
     store.save_profile(profile)
     discover(store, origin, "fixture")
+    verify_discovered_jobs(store)
     job = next(row for row in store.jobs() if row["requisition"] == "B")
     return prepare(store, job["id"], "fixture", root)
 
@@ -142,6 +144,7 @@ def test_public_profile_api_numeric_confidence_reaches_passed_worker_preflight(w
         assert persisted["answers"][0]["user_approved"] is True
 
         discover(store, origin, "fixture")
+        verify_discovered_jobs(store)
         job = next(row for row in store.jobs() if row["requisition"] == "B")
         application_id = prepare(store, job["id"], "fixture", root)
         application = store.application(application_id)

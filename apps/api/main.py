@@ -812,6 +812,7 @@ class DiscoveryRequestRevisionInput(BaseModel):
 class DiscoveryRequestReviewInput(DiscoveryRequestRevisionInput):
     website: str = Field(min_length=1, max_length=2000)
     confirm_company_identity: bool = False
+    confirmed_company_name: str | None = Field(default=None, min_length=1, max_length=200)
 
 
 class CompanyMonitoringInput(BaseModel):
@@ -1206,6 +1207,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_manual_auth_router(store, mock_origin, output_dir, operation_mode))
     from apps.api.fixture_company_monitoring import create_fixture_company_monitoring_router
     app.include_router(create_fixture_company_monitoring_router(store, mock_origin, operation_mode))
+    from apps.api.fixture_company_identity import create_fixture_company_identity_router
+    app.include_router(create_fixture_company_identity_router(store, operation_mode))
     from apps.api.company_discovery_activity import create_company_discovery_activity_router
     app.include_router(create_company_discovery_activity_router(store))
     from apps.api.company_discovery_queue import create_company_discovery_queue_router
@@ -1234,6 +1237,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_profile_section_recommendations_router(store))
     from apps.api.cover_letter_preview import create_cover_letter_preview_router
     app.include_router(create_cover_letter_preview_router(store, output_dir))
+    from apps.api.company_name_confirmation import create_company_name_confirmation_router
+    app.include_router(create_company_name_confirmation_router(store))
     from apps.api.interview_preparation import create_interview_preparation_router
     app.include_router(create_interview_preparation_router(store))
     from apps.api.job_tasks import create_job_tasks_router, profile_job_authority
@@ -2174,6 +2179,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         from services.company_discovery.requests import approve_discovery_request
         if operation_mode != 'PERSONAL':
             raise HTTPException(409, 'Company website review requires a personal workspace')
+        if value.confirm_company_identity and not value.confirmed_company_name:
+            raise HTTPException(409, 'DISCOVERY_IDENTITY_NAME_CONFIRMATION_REQUIRED')
         with store.engine.connect() as connection:
             request_profile = connection.execute(select(
                 m.company_discovery_requests.c.profile_id,
@@ -3293,7 +3300,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         application = store.application(application_id)
         if application["profile_id"] != profile_id:
             raise NoResultFound("Application is not owned by this profile")
-        return {"documents": application_documents(store, application_id, output_dir)}
+        from services.documents.history import application_omitted_documents
+        return {"documents": application_documents(store, application_id, output_dir),
+                "omitted_documents": application_omitted_documents(store, application_id)}
 
     @app.get("/profiles/{profile_id}/applications/{application_id}/answers")
     def application_answer_bank(profile_id: str, application_id: str):

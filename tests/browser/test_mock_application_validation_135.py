@@ -23,6 +23,7 @@ from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class _FlowRecorder:
@@ -334,6 +335,7 @@ class MockApplicationValidation135Tests(unittest.TestCase):
 
                 with fixture_server() as origin:
                     discover(store, origin, "fixture")
+                    verify_discovered_jobs(store)
                     job = next(row for row in store.jobs() if row["requisition"] == "B")
                     app_id = prepare(store, job["id"], "fixture", root)
                     with patch.object(

@@ -3,7 +3,9 @@ const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const {
   adaptResumeDraftReview, adaptCoverLetterPreview, adaptResumeDraftEdit,
-  validateResumeSaveReceipt, coverIssuedFingerprints, canonicalJson, textDiff,
+  validateResumeSaveReceipt, validateCoverLetterApplication,
+  validateCoverLetterSaveReceipt, validateReviewedCoverLetterReadback,
+  coverIssuedFingerprints, canonicalJson, textDiff,
 } = require('../draft-review.js');
 
 const jobFingerprint = 'a'.repeat(64);
@@ -582,4 +584,162 @@ test('resume save receipt must match job, profile, template, version, preview an
     { ...receipt, workspace_revision: { ...row, id: '' } },
   ];
   for (const altered of variants) assert.equal(validateResumeSaveReceipt({ receipt: altered, expected }), null);
+});
+
+test('cover letter application validation accepts only eligible exact profile/job rows', () => {
+  const appId = '1'.repeat(64);
+  const valid = {
+    id: appId,
+    profile_id: 'profile-2',
+    job_id: 'job-7',
+    profile_version: PROFILE_VERSION,
+    document_version: 2,
+    state: 'PREPARED',
+  };
+  assert.deepEqual(
+    validateCoverLetterApplication(valid, { profileId: 'profile-2', jobId: 'job-7' }),
+    {
+      applicationId: appId,
+      profileId: 'profile-2',
+      jobId: 'job-7',
+      profileVersion: PROFILE_VERSION,
+      baseDocumentVersion: 2,
+      state: 'PREPARED',
+    },
+  );
+  for (const state of ['DRY_RUN_COMPLETE', 'REVIEW_REQUIRED']) {
+    assert.ok(validateCoverLetterApplication({ ...valid, state }, { profileId: 'profile-2', jobId: 'job-7' }));
+  }
+  const invalid = [
+    { ...valid, id: 'not-a-hex-id' },
+    { ...valid, profile_id: 'other-profile' },
+    { ...valid, job_id: 'other-job' },
+    { ...valid, profile_version: 'bad' },
+    { ...valid, document_version: 0 },
+    { ...valid, document_version: 2147483647 },
+    { ...valid, state: 'SUBMITTED' },
+    { ...valid, state: 'DRAFT' },
+    null,
+  ];
+  for (const row of invalid) {
+    assert.equal(validateCoverLetterApplication(row, { profileId: 'profile-2', jobId: 'job-7' }), null);
+  }
+});
+
+test('cover letter save receipt and durable readback fail closed on any mismatch or tampering', async () => {
+  const appId = '1'.repeat(64);
+  const docId = '2'.repeat(64);
+  const text = 'Dear hiring manager,\nI ran platforms.';
+  const previewSha256 = sha256(text);
+  const txtSha = sha256(`${text}\n`);
+  const shaMap = { docx: '3'.repeat(64), pdf: '4'.repeat(64), txt: txtSha };
+  const requestId = `cover-letter-review:${'5'.repeat(64)}`;
+  const receipt = {
+    application_id: appId,
+    document_id: docId,
+    base_document_version: 1,
+    version: 2,
+    preview_sha256: previewSha256,
+    sha256: shaMap,
+    replayed: false,
+  };
+  const receiptExpected = { applicationId: appId, baseDocumentVersion: 1, previewSha256 };
+  assert.deepEqual(validateCoverLetterSaveReceipt({ receipt, expected: receiptExpected }), {
+    applicationId: appId,
+    documentId: docId,
+    baseDocumentVersion: 1,
+    version: 2,
+    previewSha256,
+    sha256: shaMap,
+    replayed: false,
+  });
+  for (const bad of [
+    { ...receipt, replayed: 'no' },
+    { ...receipt, application_id: '9'.repeat(64) },
+    { ...receipt, document_id: 'bad' },
+    { ...receipt, base_document_version: 2 },
+    { ...receipt, version: 3 },
+    { ...receipt, preview_sha256: '9'.repeat(64) },
+    { ...receipt, sha256: { docx: '3'.repeat(64), pdf: '4'.repeat(64) } },
+    { ...receipt, sha256: { ...shaMap, txt: 'bad' } },
+  ]) {
+    assert.equal(validateCoverLetterSaveReceipt({ receipt: bad, expected: receiptExpected }), null);
+  }
+
+  const doc = {
+    id: docId,
+    kind: 'cover-letter',
+    version: 2,
+    application_id: appId,
+    profile_id: 'profile-2',
+    job_id: 'job-7',
+    profile_version: PROFILE_VERSION,
+    preview_text: text,
+    preview_error: null,
+    avoid_list_error: null,
+    missing_fact_ids: [],
+    files: {
+      docx: 'pv/reviewed/cover-letter.docx',
+      pdf: 'pv/reviewed/cover-letter.pdf',
+      txt: 'pv/reviewed/cover-letter.txt',
+    },
+    sha256: shaMap,
+    generation_context: {
+      review_status: 'APPROVED',
+      base_document_version: 1,
+      profile_id: 'profile-2',
+      profile_version: PROFILE_VERSION,
+      job_id: 'job-7',
+      job_fingerprint: COVER_JOB_FP,
+      reviewed_preview_sha256: previewSha256,
+      approval_request_id: requestId,
+      style: 'warm',
+      length: 'concise',
+    },
+  };
+  const readbackExpected = {
+    documentId: docId,
+    applicationId: appId,
+    profileId: 'profile-2',
+    jobId: 'job-7',
+    profileVersion: PROFILE_VERSION,
+    jobFingerprint: COVER_JOB_FP,
+    baseDocumentVersion: 1,
+    previewSha256,
+    requestId,
+    style: 'warm',
+    length: 'concise',
+    sha256: shaMap,
+  };
+  const saved = await validateReviewedCoverLetterReadback({ documents: [doc], expected: readbackExpected });
+  assert.deepEqual(saved, {
+    documentId: docId,
+    applicationId: appId,
+    baseDocumentVersion: 1,
+    version: 2,
+    previewSha256,
+    requestId,
+    style: 'warm',
+    length: 'concise',
+    sha256: shaMap,
+    text,
+  });
+  for (const altered of [
+    [],
+    [doc, { ...doc, id: '6'.repeat(64) }],
+    [{ ...doc, preview_text: 'Tampered text' }],
+    [{ ...doc, preview_error: 'RENDER_ERROR' }],
+    [{ ...doc, missing_fact_ids: ['fact-1'] }],
+    [{ ...doc, sha256: { ...shaMap, pdf: '8'.repeat(64) } }],
+    [{ ...doc, generation_context: { ...doc.generation_context, review_status: 'DRAFT' } }],
+    [{ ...doc, generation_context: { ...doc.generation_context, approval_request_id: 'other' } }],
+    [{ ...doc, generation_context: { ...doc.generation_context, style: 'formal' } }],
+    [{ ...doc, generation_context: { ...doc.generation_context, length: 'normal' } }],
+    [{ ...doc, generation_context: { ...doc.generation_context, job_fingerprint: '8'.repeat(64) } }],
+  ]) {
+    assert.equal(
+      await validateReviewedCoverLetterReadback({ documents: altered, expected: readbackExpected }),
+      null,
+    );
+  }
 });

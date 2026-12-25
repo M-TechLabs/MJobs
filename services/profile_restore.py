@@ -609,6 +609,7 @@ _HISTORY_FIELDS = {
     "jobs": {"id", "company", "requisition", "title", "description", "skills", "location",
              "remote_type", "application_url", "match_score", "application_state"},
     "application_routes": {"id", "job_id", "company_id", "provider", "tenant", "requisition", "url"},
+    "confirmed_company_names": {"id", "company_id", "company_name", "job_id", "created_at"},
     "job_matches": {"id", "job_id", "profile_version", "score", "missing", "components"},
     "applications": {"id", "job_id", "title", "company", "state", "target", "provider",
                       "application_url", "created_at", "submitted_at"},
@@ -1034,7 +1035,24 @@ def _restore_history(payload, source_id, versions, generated_documents):
         if row.get("upload_id") not in upload_ids:
             _fail("RESTORE_LINKAGE_INVALID")
 
+    # A confirmation is restored only for a company recreated by this restore,
+    # under the exact name the user confirmed.
+    confirmed_names = []
+    confirmed_company_ids = set()
+    for row in rows["confirmed_company_names"]:
+        company_id = _identifier(row.get("company_id"))
+        company_name = _string(row.get("company_name"), max_length=200)
+        _identifier(row.get("job_id"))
+        _string(row.get("created_at"), max_length=64)
+        if company_id in confirmed_company_ids:
+            _fail("RESTORE_LINKAGE_INVALID")
+        confirmed_company_ids.add(company_id)
+        if companies.get(company_id) == company_name:
+            confirmed_names.append(row)
+
     omitted_sections = []
+    if len(confirmed_names) != len(rows["confirmed_company_names"]):
+        omitted_sections.append("company_name_confirmations_without_restored_jobs")
     if len(routes_by_id) != len(rows["application_routes"]):
         omitted_sections.append("unsafe_application_routes")
     if len(jobs) != len(rows["jobs"]):
@@ -1065,6 +1083,7 @@ def _restore_history(payload, source_id, versions, generated_documents):
         "jobs": jobs,
         "companies": [{"id": identifier, "name": name} for identifier, name in companies.items()],
         "application_routes": list(routes_by_id.values()),
+        "confirmed_company_names": confirmed_names,
         "job_matches": matches,
         "applications": apps,
         "application_tracking": tracking,
@@ -1466,6 +1485,8 @@ def _validated(payload):
         warnings.append("APPLICATION_HISTORY_PARTIALLY_RESTORED")
     if history["applications"]:
         warnings.append("APPLICATION_STATES_REQUIRE_REVIEW")
+    if history["confirmed_company_names"]:
+        warnings.append("COMPANY_NAME_CONFIRMATIONS_RESTORED")
     counts = {
         "facts": len(current_facts),
         "answers": len(answers),

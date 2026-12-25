@@ -230,4 +230,45 @@ describe('Career Ledger Automation screen (#1855)', () => {
     await act(async () => fireEvent.click(getByRole(container, 'button', {name: 'Refresh automation status'})));
     expect(onRefresh).toHaveBeenCalledTimes(1);
   });
+
+  it('renders company-wide pause state and invokes toggle callback without altering default layout', async () => {
+    const onToggleCompanyPause = vi.fn();
+    await act(async () => root!.render(
+      <AutomationScreen
+        {...baseProps({
+          companySchedules: [
+            {
+              id: 'co-1',
+              companyName: 'Example Systems',
+              enabled: true,
+              intervalSeconds: 7200,
+              status: 'HEALTHY',
+              nextDue: '2026-12-20T18:00:00Z',
+            },
+            {
+              id: 'co-2',
+              companyName: 'Paused Labs',
+              enabled: true,
+              intervalSeconds: 3600,
+              status: 'HEALTHY',
+              nextDue: '2026-12-20T19:00:00Z',
+            },
+          ],
+          pausedCompanyIds: ['co-2'],
+          onToggleCompanyPause,
+        })}
+      />,
+    ));
+
+    const table = getByRole(container, 'table', {name: 'Company discovery schedule'});
+    expect(table.textContent).toContain('Company paused');
+    expect(table.textContent).toContain('PAUSED');
+
+    const pauseBtn = getByRole(table, 'button', {name: 'Pause all automation for Example Systems'});
+    const resumeBtn = getByRole(table, 'button', {name: 'Resume all automation for Paused Labs'});
+    await act(async () => fireEvent.click(pauseBtn));
+    await act(async () => fireEvent.click(resumeBtn));
+    expect(onToggleCompanyPause).toHaveBeenNthCalledWith(1, 'co-1', true);
+    expect(onToggleCompanyPause).toHaveBeenNthCalledWith(2, 'co-2', false);
+  });
 });

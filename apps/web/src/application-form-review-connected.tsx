@@ -211,5 +211,11 @@ export function ApplicationFormReviewConnected({
       <p role="status" aria-live="polite">Loading saved form review…</p>
     </section>;
   }
-  return <ApplicationFormReview status={pendingScope === scopeKey ? 'pending' : current.status} fields={current.fields} onInspect={inspect} />;
+  return <ApplicationFormReview
+    status={pendingScope === scopeKey ? 'pending' : current.status}
+    fields={current.fields}
+    sourcePrecedence={current.sourcePrecedence ?? null}
+    ocr={current.ocr ?? null}
+    onInspect={inspect}
+  />;
 }

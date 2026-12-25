@@ -20,6 +20,7 @@ export type IdentityConfirmationDraft = {
   revision: number;
   sourceWebsite: string;
   website: string;
+  companyName: string;
   confirmed: boolean;
 };
 
@@ -27,7 +28,8 @@ type Props = {
   rows: DiscoveryRequest[];
   busy: boolean;
   loading?: boolean;
-  onReview: (row: DiscoveryRequest, website: string, confirmCompanyIdentity: boolean) => Promise<void>;
+  onReview: (row: DiscoveryRequest, website: string, confirmCompanyIdentity: boolean,
+    confirmedCompanyName: string | undefined) => Promise<void>;
   onDismiss: (row: DiscoveryRequest) => Promise<void>;
 };
 
@@ -35,12 +37,13 @@ export function identityConfirmationMatches(
   row: DiscoveryRequest, website: string, draft: IdentityConfirmationDraft | undefined,
 ): boolean {
   return !!draft && draft.requestId === row.id && draft.revision === row.revision
-    && draft.sourceWebsite === (row.selected_website || '') && draft.website === website && draft.confirmed;
+    && draft.sourceWebsite === (row.selected_website || '') && draft.website === website
+    && draft.companyName === row.company_name && draft.confirmed;
 }
 
 function draftMatchesRequest(row: DiscoveryRequest, draft: IdentityConfirmationDraft | undefined): draft is IdentityConfirmationDraft {
   return !!draft && draft.requestId === row.id && draft.revision === row.revision
-    && draft.sourceWebsite === (row.selected_website || '');
+    && draft.sourceWebsite === (row.selected_website || '') && draft.companyName === row.company_name;
 }
 
 const statusLabels: Record<string, string> = {
@@ -98,16 +101,17 @@ export function CompanyDiscoveryRequests({rows, busy, loading=false, onReview, o
         {!row.selected_website && <p className="alert">A website must be reviewed before discovery can continue.</p>}
         {row.reason && <p className="muted">{reasonLabel(row.reason)}</p>}
         <p className="safety">{row.authorization === 'VERIFIED_DOMAIN' ? 'Automatic discovery uses stored employer-domain evidence. It does not submit applications.' : 'Reviewing a site does not verify employer ownership, merge identities or submit an application.'}</p>
-        {canReview && <form onSubmit={event => { event.preventDefault(); void onReview(row, website, confirmCompanyIdentity); }}><div className="two-col"><label>Website to review (HTTPS)<input type="url" required pattern="https://.*" value={website} disabled={busy} onChange={event => setDrafts(current => ({...current, [row.id]: {
+        {canReview && <form onSubmit={event => { event.preventDefault(); void onReview(row, website, confirmCompanyIdentity,
+          confirmCompanyIdentity ? row.company_name : undefined); }}><div className="two-col"><label>Website to review (HTTPS)<input type="url" required pattern="https://.*" value={website} disabled={busy} onChange={event => setDrafts(current => ({...current, [row.id]: {
           requestId: row.id, revision: row.revision, sourceWebsite: row.selected_website || '',
-          website: event.target.value, confirmed: false,
+          website: event.target.value, companyName: row.company_name, confirmed: false,
         }}))} /></label>
           <div>
             <label className="consent"><input type="checkbox" checked={confirmCompanyIdentity} disabled={busy || !website.trim()} onChange={event => setDrafts(current => ({...current, [row.id]: {
               requestId: row.id, revision: row.revision, sourceWebsite: row.selected_website || '',
-              website, confirmed: event.target.checked,
+              website, companyName: row.company_name, confirmed: event.target.checked,
             }}))} />I confirm this website belongs to {row.company_name}</label>
-            <p className="muted">This confirms the exact website above as a user-confirmed identity. Discovery can enroll a supported public job board for recurring collection; pause it in Sources. It is not independent verification. No application will be submitted.</p>
+            <p className="muted">This confirms the exact website above belongs to the exact company name shown, as a user-confirmed identity; it is not independent verification. Discovery can enroll a supported public job board for recurring collection; pause it in Sources. No application will be submitted.</p>
           </div>
           <div className="company-source-controls"><button type="submit" disabled={busy}>Review website and discover</button>
             {canDismiss && <button type="button" className="quiet" disabled={busy} onClick={() => void onDismiss(row)}>Dismiss request</button>}</div></div></form>}

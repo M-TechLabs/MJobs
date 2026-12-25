@@ -18,6 +18,7 @@ from services.applications.preflight import (
 from services.discovery.pipeline import MockClient, discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 ROUTE = {"provider": "mock-ats", "tenant": "example", "requisition": "B"}
@@ -319,6 +320,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
             store.migrate()
             store.save_profile(self.profile(work_authorization=authorization))
             discover(store, origin, "fixture")
+            verify_discovered_jobs(store)
             job = next(row for row in store.jobs() if row["requisition"] == "B")
             application_id = prepare(store, job["id"], "fixture", root)
 
@@ -376,6 +378,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
             store.save_profile(self.profile(work_authorization=authorization,
                                             sponsorship_needs=sponsorship))
             discover(store, origin, "fixture")
+            verify_discovered_jobs(store)
             job = next(row for row in store.jobs() if row["requisition"] == "B")
             application_id = prepare(store, job["id"], "fixture", root)
 
@@ -429,6 +432,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
             store.migrate()
             store.save_profile(self.profile(work_authorization=sensitive_value))
             discover(store, origin, "fixture")
+            verify_discovered_jobs(store)
             job = next(row for row in store.jobs() if row["requisition"] == "B")
             application_id = prepare(store, job["id"], "fixture", root)
 
@@ -513,6 +517,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
                 self.assertEqual(client.get("/profiles/fixture").json()["answers"][-1], answer)
 
                 discover(store, origin, "fixture")
+                verify_discovered_jobs(store)
                 job = next(row for row in store.jobs() if row["requisition"] == "B")
                 application_id = prepare(store, job["id"], "fixture", root)
                 item = question(

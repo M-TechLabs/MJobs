@@ -79,6 +79,7 @@ def test_source_collection_mapping_rejects_unclassified_provider_codes(provider_
     ('UNKNOWN_DYNAMIC_REQUIRED_FIELD', 'FIELD_UNKNOWN'),
     ('UPLOAD_INTEGRITY_FAILED', 'UPLOAD_FAILED'),
     ('FORM_FIELDS_INVALID', 'VALIDATION_FAILED'),
+    ('COVER_LETTER_COMPANY_UNVERIFIED', 'DOCUMENT_ERROR'),
     ('UNSUPPORTED_ATS', 'ATS_UNSUPPORTED'),
     ('SOURCE_HTTP_429', 'RATE_LIMITED'),
     *[(category, category) for category in sorted(EXPECTED_CATEGORIES)],
