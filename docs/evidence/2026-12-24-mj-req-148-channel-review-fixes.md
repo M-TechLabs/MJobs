@@ -58,3 +58,18 @@ Reviewed head `823d21382273e89b8f438c244846f5f02ef7159e`; fix source commit
   commit provenance PASS on `a57839b534047b3133a9c9b49b3ee4b84400763a`.
   PostgreSQL, Redis, browser/Chromium E2E, live providers, full suites and
   hosted checks remain NOT_RUN; external submission remains OFF.
+
+## Post-merge exact-main verification
+
+- PR #1966 merged as `c37c4925b895086b57c24e81a6a7c9b43b9ff9e6` on
+  2026-12-25. On that exact `origin/main` revision, targeted headless Windows
+  pytest ran `tests/unit/test_application_channels_148.py`,
+  `tests/unit/test_application_channels_migration_148.py`,
+  `tests/integration/test_distinct_application_channels_148.py`, and
+  `tests/integration/test_daily_review_inbox_routes_461.py`: **29 passed** in
+  24.39 seconds.
+- This confirms the selected local SQLite/unit and integration paths on merged
+  main. PostgreSQL migration execution, Redis, browser E2E, live providers,
+  full suites, and hosted CI remain NOT_RUN. Requirement status remains
+  PARTIAL; the implementation's bulk `ALL_DISTINCT` and frontend gaps remain.
+- External application submission remains OFF. Issue #149 remains open.

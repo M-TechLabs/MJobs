@@ -1993,9 +1993,9 @@
       "requirement_id": "MJ-REQ-148",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-09-29-mock-spine.md"
+        "docs/evidence/2026-12-24-mj-req-148-channel-review-fixes.md"
       ],
-      "note": "Initial scoped behavior only; full requirement remains open",
+      "note": "PR #1966 merged at c37c4925b895086b57c24e81a6a7c9b43b9ff9e6; targeted post-merge channel unit, SQLite migration, channel integration, and daily inbox integration tests: 29 passed. Bulk ALL_DISTINCT fan-out and frontend policy/channel UI remain incomplete; PostgreSQL migration, Redis, browser E2E, live providers, full suites, and hosted CI remain NOT_RUN.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
