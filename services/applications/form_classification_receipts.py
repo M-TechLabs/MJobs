@@ -3,6 +3,7 @@
 from __future__ import annotations
 
 import hashlib
+import math
 import re
 from collections.abc import Mapping
 
@@ -18,6 +19,62 @@ from services.applications.attempt_history import STARTED, _event_id, input_fing
 ACTION = "APPLICATION_FORM_CLASSIFICATION_RECEIPT"
 _RESULT = "PASS"
 _FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
+DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE = 80.0
+
+
+def _valid_confidence_score(value: object) -> bool:
+    return (
+        not isinstance(value, bool)
+        and isinstance(value, (int, float))
+        and math.isfinite(value)
+        and 0.0 <= float(value) <= 100.0
+    )
+
+
+def has_acceptable_field_classification_confidence(
+    field_confidences: object,
+    *,
+    expected_identities: set[str] | frozenset[str] | None = None,
+    minimum_confidence: float = DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE,
+) -> bool:
+    """Return True iff every provided (and expected) field score meets the threshold."""
+    if not _valid_confidence_score(minimum_confidence):
+        return False
+    threshold = float(minimum_confidence)
+    if not isinstance(field_confidences, Mapping) or not field_confidences:
+        return False
+    if expected_identities is not None and set(field_confidences) != set(expected_identities):
+        return False
+    return all(
+        isinstance(key, str) and bool(key)
+        and _valid_confidence_score(score)
+        and float(score) >= threshold
+        for key, score in field_confidences.items()
+    )
+
+
+def _preflight_field_confidence_acceptable(
+    preflight: object,
+    *,
+    minimum_confidence: float = DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE,
+) -> bool:
+    """Validate optional numeric field-confidence evidence carried by preflight."""
+    if not isinstance(preflight, dict):
+        return False
+    if not _valid_confidence_score(minimum_confidence):
+        return False
+    threshold = float(minimum_confidence)
+    if "field_confidences" in preflight:
+        if not has_acceptable_field_classification_confidence(
+            preflight["field_confidences"],
+            minimum_confidence=threshold,
+        ):
+            return False
+    if "min_field_classification_confidence" in preflight:
+        raw_min = preflight["min_field_classification_confidence"]
+        if not _valid_confidence_score(raw_min) or float(raw_min) < threshold:
+            return False
+    return True
 
 # This is the mock adapter's explicit two-page contract.  The questionnaire
 # fingerprint still covers all ten questions; these entries only describe
@@ -81,7 +138,9 @@ def _preflight_has_resolved_required_questions(preflight: object) -> bool:
 
 
 def has_current_mock_pass(connection, application: dict, route: dict,
-                          attempt_id: object) -> bool:
+                          attempt_id: object, *,
+                          minimum_field_confidence: float = DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE,
+                          ) -> bool:
     """Validate the exact current ordinary-mock classification before admission.
 
     This intentionally does not interpret native ATS review receipts. Those
@@ -191,6 +250,8 @@ def has_current_mock_pass(connection, application: dict, route: dict,
     return (isinstance(preflight, dict)
             and preflight.get("result") == _RESULT
             and _preflight_has_resolved_required_questions(preflight)
+            and _preflight_field_confidence_acceptable(
+                preflight, minimum_confidence=minimum_field_confidence)
             and preflight.get("route_id") == route.get("id")
             and preflight.get("profile_version") == application.get("profile_version")
             and preflight.get("document_version") == application.get("document_version")
@@ -232,6 +293,8 @@ def has_current_native_review(connection, application: Mapping, route: Mapping,
     return (isinstance(preflight, dict)
             and preflight.get("result") == _RESULT
             and _preflight_has_resolved_required_questions(preflight)
+            and _preflight_field_confidence_acceptable(
+                preflight, minimum_confidence=minimum_field_confidence)
             and preflight.get("route_id") == route.get("id")
             and preflight.get("profile_version") == application.get("profile_version")
             and preflight.get("document_version") == application.get("document_version")
@@ -365,8 +428,17 @@ def analyze_rendered_stages(pre_review_controls: object, confirmation_controls: 
     return {"status": "PASS", "stages": stages}
 
 
-def classification_result(expected: object, observed: object) -> str:
-    """Pass only when both real mock stages exactly match their fixed contract."""
+def classification_result(
+    expected: object,
+    observed: object,
+    *,
+    field_confidences: Mapping[str, float] | None = None,
+    minimum_field_confidence: float = DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE,
+) -> str:
+    """Pass only when both real mock stages match structurally and meet confidence."""
+    if not _valid_confidence_score(minimum_field_confidence):
+        return "REVIEW_REQUIRED"
+    threshold = float(minimum_field_confidence)
     if (not isinstance(expected, dict) or expected.get("status") != "PASS"
             or not isinstance(observed, dict) or observed.get("status") != "PASS"
             or not isinstance(expected.get("stages"), dict)
@@ -374,6 +446,7 @@ def classification_result(expected: object, observed: object) -> str:
             or set(expected["stages"]) != {"pre_review", "confirmation"}
             or set(observed["stages"]) != {"pre_review", "confirmation"}):
         return "REVIEW_REQUIRED"
+    all_identities: set[str] = set()
     for stage in ("pre_review", "confirmation"):
         wanted_rows = expected["stages"][stage]
         current_rows = observed["stages"][stage]
@@ -386,8 +459,26 @@ def classification_result(expected: object, observed: object) -> str:
                 or set(wanted) != set(current)):
             return "REVIEW_REQUIRED"
         for identity_value in wanted:
-            if wanted[identity_value] != current[identity_value]:
+            wanted_row = wanted[identity_value]
+            current_row = current[identity_value]
+            if "classification_confidence" in current_row:
+                raw_score = current_row["classification_confidence"]
+                if not _valid_confidence_score(raw_score) or float(raw_score) < threshold:
+                    return "REVIEW_REQUIRED"
+                current_row = {
+                    key: value for key, value in current_row.items()
+                    if key != "classification_confidence"
+                }
+            if wanted_row != current_row:
                 return "REVIEW_REQUIRED"
+            if isinstance(identity_value, str) and identity_value:
+                all_identities.add(identity_value)
+    if field_confidences is not None and not has_acceptable_field_classification_confidence(
+        field_confidences,
+        expected_identities=all_identities,
+        minimum_confidence=threshold,
+    ):
+        return "REVIEW_REQUIRED"
     return _RESULT
 
 
@@ -396,7 +487,10 @@ def record_form_classification_receipt(
         profile_version: str, document_version: int,
         questionnaire_sha256: str, form_valid: bool,
         confirmation_form_valid: bool,
-        expected_analysis: object, observed_analysis: object) -> bool:
+        expected_analysis: object, observed_analysis: object,
+        field_confidences: Mapping[str, float] | None = None,
+        minimum_field_confidence: float = DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE,
+) -> bool:
     """Append one exact-scope PASS receipt; invalid or stale inputs produce none."""
     if (not all(isinstance(value, str) and value for value in
                 (application_id, attempt_id, route_id))
@@ -406,7 +500,12 @@ def record_form_classification_receipt(
             or not isinstance(questionnaire_sha256, str)
             or not _FINGERPRINT.fullmatch(questionnaire_sha256)
             or form_valid is not True or confirmation_form_valid is not True
-            or classification_result(expected_analysis, observed_analysis) != _RESULT):
+            or classification_result(
+                expected_analysis,
+                observed_analysis,
+                field_confidences=field_confidences,
+                minimum_field_confidence=minimum_field_confidence,
+            ) != _RESULT):
         return False
 
     receipt = {
