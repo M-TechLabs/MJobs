@@ -1,14 +1,10 @@
+// @vitest-environment jsdom
 import React from 'react';
+import { act } from 'react';
+import { createRoot } from 'react-dom/client';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
 import { DocumentArchive, type ArchivableDocument } from './document-archive';
-
-function findButtons(node:unknown):React.ReactElement<React.ButtonHTMLAttributes<HTMLButtonElement>>[] {
-  if(!React.isValidElement(node))return [];
-  const found=node.type==='button'?[node as React.ReactElement<React.ButtonHTMLAttributes<HTMLButtonElement>>]:[];
-  const children=(node.props as {children?:React.ReactNode}).children;
-  return [...found,...React.Children.toArray(children).flatMap(findButtons)];
-}
 
 const active:ArchivableDocument={
   id:'document-1',profileId:'profile-1',applicationId:'application-1',revisionId:'revision-1',
@@ -34,15 +30,23 @@ describe('document archive',()=>{
     expect(html).toContain('aria-label="Restore cover letter Cover letter version 2 for profile profile-1"');
   });
 
-  it('emits only the selected row, preserving profile, application, and revision scope',()=>{
+  it('emits only the selected row, preserving profile, application, and revision scope',async()=>{
     const onArchive=vi.fn();const onRestore=vi.fn();
-    const tree=DocumentArchive({documents:[active,archived],onArchive,onRestore});
-    const buttons=findButtons(tree);
-    expect(buttons).toHaveLength(2);
-    buttons[0]!.props.onClick?.({} as React.MouseEvent<HTMLButtonElement>);
-    buttons[1]!.props.onClick?.({} as React.MouseEvent<HTMLButtonElement>);
-    expect(onArchive).toHaveBeenCalledExactlyOnceWith(active);
-    expect(onRestore).toHaveBeenCalledExactlyOnceWith(archived);
+    (globalThis as typeof globalThis&{IS_REACT_ACT_ENVIRONMENT?:boolean}).IS_REACT_ACT_ENVIRONMENT=true;
+    const host=document.createElement('div');document.body.append(host);
+    const root=createRoot(host);
+    try {
+      await act(async()=>root.render(<DocumentArchive documents={[active,archived]} onArchive={onArchive} onRestore={onRestore}/>));
+      const buttons=Array.from(host.querySelectorAll('button'));
+      expect(buttons).toHaveLength(2);
+      await act(async()=>buttons[0]!.click());
+      await act(async()=>buttons[1]!.click());
+      expect(onArchive).toHaveBeenCalledExactlyOnceWith(active);
+      expect(onRestore).toHaveBeenCalledExactlyOnceWith(archived);
+    } finally {
+      await act(async()=>root.unmount());
+      host.remove();
+    }
   });
 
   it('disables archive and restore while a parent action is pending',()=>{

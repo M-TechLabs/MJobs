@@ -292,7 +292,7 @@ export function DocumentLibrary({
                               type="button"
                               variant="secondary"
                               disabled={busy}
-                              aria-label={`${copy.uploadRevisedVersion} ${row.label} ${row.version}`}
+                              aria-label={`${copy.uploadRevisedVersionOf} ${row.label} ${copy.versionWord} ${row.version}`}
                               onClick={() => uploadEditedVersion(row)}
                             >
                               {copy.uploadRevisedVersion}
@@ -326,7 +326,7 @@ export function DocumentLibrary({
                     <Button
                       type="button"
                       variant="secondary"
-                      aria-label={`${copy.openSavedApplication} · ${application.job_title} · ${application.company}`}
+                      aria-label={`${copy.openSavedApplicationFor} ${application.job_title} ${copy.openSavedApplicationAt} ${application.company}`}
                       onClick={() => onEditApplication(application.application_id)}
                     >
                       {copy.openSavedApplication}
