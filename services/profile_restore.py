@@ -370,6 +370,7 @@ def _version_snapshots(versions, current_version):
         preferences["company_discovery"]["company_discovery_enabled"] = False
         preferences["company_discovery"]["company_search_approval"] = None
         preferences["application_route_preference"] = "USER_CHOICE"
+        preferences["application_channel_policy"] = "SINGLE_APPLICATION"
         preferences["sensitive_answer_policies"] = {
             category: {"mode": "ALWAYS_REQUIRE_REVIEW", "response": None}
             for category in ("RACE_ETHNICITY", "RELIGION", "SEX_GENDER", "DISABILITY",
@@ -1323,7 +1324,7 @@ def _validate_restored_capacity(payload, result):
         job, route = jobs[source["job_id"]], routes[source["route_id"]]
         row.update(title=job["title"], company=job["company"],
                    provider=route["provider"], application_url=route["url"])
-        states[source["job_id"]] = row["state"]
+        states.setdefault(source["job_id"], row["state"])
     for source, row in zip(history["jobs"], projected["jobs"]):
         # The selected route can change when IDs are remapped. Its longest
         # serialized URL is a tight upper bound independent of hash order.
@@ -1442,6 +1443,7 @@ def _validated(payload):
     preferences["company_discovery"]["company_discovery_enabled"] = False
     preferences["company_discovery"]["company_search_approval"] = None
     preferences["application_route_preference"] = "USER_CHOICE"
+    preferences["application_channel_policy"] = "SINGLE_APPLICATION"
     preferences["automation_switches"]["auto_submit_enabled"] = False
     preferences["sensitive_answer_policies"] = {
         category: {"mode": "ALWAYS_REQUIRE_REVIEW", "response": None}

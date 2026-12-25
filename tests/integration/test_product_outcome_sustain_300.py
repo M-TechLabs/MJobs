@@ -284,6 +284,7 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
                     f"/jobs/{primary['id']}", params={"profile_id": "fixture"}))
                 expected_job = dict(durable_before["job"])
                 assert expected_job.pop("application") is None
+                assert expected_job.pop("applications") == []
                 # #189 (MJ-REQ-188) links the job to its application after the snapshot.
                 assert job_detail.pop("application") == {
                     "id": application_id,
@@ -297,6 +298,28 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
                     "pipeline_status": None,
                     "pipeline_attribution": None,
                 }
+                # #149 (MJ-REQ-148) lists separately tracked application channels.
+                selected_route = next(
+                    route for route in primary["routes"]
+                    if route["id"] == durable_before["application"]["route_id"]
+                )
+                assert job_detail.pop("applications") == [{
+                    "id": application_id,
+                    "profile_id": "fixture",
+                    "job_id": primary["id"],
+                    "title": "Python Developer",
+                    "company": "Example Systems Inc.",
+                    "state": "DRY_RUN_COMPLETE",
+                    "target": "MOCK",
+                    "document_version": 1,
+                    "route_id": durable_before["application"]["route_id"],
+                    "route_provider": "mock-ats",
+                    "application_url": selected_route["url"],
+                    "created_at": durable_before["application"]["created_at"],
+                    "submitted_at": None,
+                    "pipeline_status": None,
+                    "pipeline_attribution": None,
+                }]
                 assert job_detail == expected_job
                 assert _json(client.get(
                     f"/profiles/fixture/applications/{application_id}")) == durable_before["application"]
