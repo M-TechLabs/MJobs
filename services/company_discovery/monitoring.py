@@ -1407,14 +1407,26 @@ def _valid_feed_declaration_receipt(declaration):
     """Validate bounded documented-feed verification provenance in a receipt."""
     if type(declaration) is not dict:
         return False
-    expected_keys = {
+    legacy_keys = {
         'page_url', 'media_type', 'basis',
         'endpoint_documentation_verified', 'verification',
     }
-    if set(declaration) != expected_keys:
+    external_keys = legacy_keys | {
+        'external_documentation_url', 'external_documentation_verified',
+    }
+    if set(declaration) not in (legacy_keys, external_keys):
         return False
     verified = declaration.get('endpoint_documentation_verified')
-    if type(verified) is not bool:
+    external_verified = declaration.get('external_documentation_verified', False)
+    if type(verified) is not bool or type(external_verified) is not bool:
+        return False
+    external_url = declaration.get('external_documentation_url')
+    if external_url is not None and (
+            type(external_url) is not str or not external_url.startswith('https://')
+            or len(external_url) > 2000
+            or any(ord(ch) < 32 or ord(ch) == 127 for ch in external_url)):
+        return False
+    if external_verified and external_url is None:
         return False
     page_url = declaration.get('page_url')
     if page_url is not None and (
@@ -1439,7 +1451,15 @@ def _valid_feed_declaration_receipt(declaration):
         'status', 'basis', 'precedence_tier', 'precedence_order',
         'observed_media_type', 'reasons',
     }
-    if not required_vkeys.issubset(vkeys) or not vkeys - required_vkeys <= {'observed_format'}:
+    if not required_vkeys.issubset(vkeys) or not vkeys - required_vkeys <= {
+            'observed_format', 'external_documentation_url', 'external_documentation_basis'}:
+        return False
+    if external_verified:
+        if (verification.get('external_documentation_url') != external_url
+                or verification.get('external_documentation_basis') != 'EXACT_ENDPOINT_REFERENCE'):
+            return False
+    elif ('external_documentation_url' in verification
+          or 'external_documentation_basis' in verification):
         return False
     status = verification.get('status')
     if type(status) is not str or status not in {'VERIFIED', 'UNVERIFIED'}:

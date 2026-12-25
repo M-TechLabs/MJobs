@@ -349,7 +349,8 @@ class BrowserCollection:
         except SourceError:
             raise
 
-    def _page_postings(self, content: str, script_values, page_url: str) -> list[dict]:
+    def _page_postings(self, content: str, script_values, page_url: str,
+                       *, page=None, page_call=None) -> list[dict]:
         """Extract one page's postings from the rendered document.
 
         ``BrowserCollection`` reads explicit JSON-LD first and then the narrow
@@ -556,6 +557,7 @@ class BrowserCollection:
                             refuse_crashed_page()
                             page_postings = self._page_postings(
                                 content, script_values, page_url,
+                                page=page, page_call=call,
                             )
                             if not page_postings:
                                 raise SourceError("SOURCE_PAYLOAD_INVALID")
@@ -596,6 +598,9 @@ class BrowserCollection:
                                     "url": job_url,
                                     "date": posting.get("datePosted"),
                                 }
+                                ocr_provenance = posting.get("_ocr_provenance")
+                                if isinstance(ocr_provenance, dict):
+                                    raw["ocr_provenance"] = dict(ocr_provenance)
                                 items.append(SourceItem(raw, company_record))
                                 if len(items) > _MAX_TOTAL_ITEMS:
                                     raise SourceError("BROWSER_ITEM_LIMIT")

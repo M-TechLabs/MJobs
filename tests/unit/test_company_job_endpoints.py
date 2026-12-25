@@ -4,6 +4,7 @@ import unittest
 from services.company_discovery.endpoints import (
     machine_readable_job_endpoints,
     parse_public_job_feed,
+    verify_documented_feed,
 )
 
 
@@ -18,8 +19,53 @@ class CompanyJobEndpointTests(unittest.TestCase):
                     include_provenance=True)
                 self.assertEqual(result[0]["declaration"], {
                     "page_url": "https://employer.example/careers", "media_type": media_type,
-                    "basis": basis, "endpoint_documentation_verified": False,
+                    "basis": basis, "external_documentation_url": None,
+                    "endpoint_documentation_verified": False,
                 })
+
+    def test_external_documentation_must_be_linked_and_name_exact_feed_endpoint(self):
+        origin = "https://employer.example"
+        documentation_url = "https://docs.example.org/employer/jobs"
+        feed_url = origin + "/jobs.json"
+        feed = machine_readable_job_endpoints(
+            origin + "/careers",
+            '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+            f'<link rel="documentation" href="{documentation_url}">',
+            include_provenance=True,
+        )[0]
+        body = '{"version":"https://jsonfeed.org/version/1.1","items":[]}'
+        response = verify_documented_feed(
+            feed,
+            body=body,
+            response_media_type="application/feed+json",
+            final_url=feed_url,
+            external_documentation_body=(
+                f'<html><a href="{feed_url}">Public JSON Feed endpoint</a></html>'),
+            external_documentation_url=documentation_url,
+        )
+        self.assertTrue(response["verified"])
+        self.assertTrue(response["declaration"]["external_documentation_verified"])
+        self.assertEqual(response["declaration"]["verification"]["external_documentation_basis"],
+                         "EXACT_ENDPOINT_REFERENCE")
+
+        unverified = verify_documented_feed(
+            feed, body=body, response_media_type="application/feed+json",
+            final_url=feed_url,
+            external_documentation_body="<html>Public company information</html>",
+            external_documentation_url=documentation_url,
+        )
+        self.assertTrue(unverified["verified"])
+        self.assertFalse(unverified["declaration"]["external_documentation_verified"])
+
+    def test_same_origin_documentation_link_cannot_establish_external_verification(self):
+        origin = "https://employer.example"
+        feed = machine_readable_job_endpoints(
+            origin + "/careers",
+            '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+            '<link rel="documentation" href="/feed-docs">',
+            include_provenance=True,
+        )[0]
+        self.assertIsNone(feed["declaration"]["external_documentation_url"])
 
     def test_same_endpoint_uses_stronger_json_declaration_regardless_of_dom_order(self):
         declarations = (

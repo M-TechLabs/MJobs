@@ -29,8 +29,8 @@ class CollectionStrategy(StrEnum):
 # MJ-REQ-018 requirement ladder. Implemented automatic collection rungs have
 # concrete strategies here: API (1), RSS/Atom (3), public structured JSON (4),
 # structured HTML (5), browser rendering (6), and accessibility/DOM
-# interpretation (7). OCR fallback (8) remains a separate unimplemented stage
-# tied to issue #132 and is intentionally not mapped by this module.
+# interpretation (7). OCR (8) runs only for one labelled image-backed
+# description after the guarded browser and accessibility text are unusable.
 REQUIREMENT_COLLECTION_PRECEDENCE = (
     "DOCUMENTED_OFFICIAL_API",
     "DOCUMENTED_PUBLIC_FEED",

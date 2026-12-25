@@ -193,6 +193,15 @@ def _career_feed_candidates(page, homepage_url=None, *, require_explicit_job_fee
     return []
 
 
+def _fetch_external_feed_documentation(documentation_url, check):
+    """Fetch one explicitly linked external feed document under public GET policy."""
+    docs_client = PublicCompanyClient(documentation_url, check=check, total_timeout=10)
+    try:
+        return bounded_get(docs_client, documentation_url, documentation_url)
+    finally:
+        docs_client.close()
+
+
 def _career_page_is_corroborated(page, fixture, *, homepage_url=None, native_apply_proof=None,
                                  company_name=None):
     html = page.text
@@ -697,11 +706,29 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                                             break
                         except (AttributeError, TypeError):
                             response_media_type = None
+                        external_documentation_body = None
+                        external_documentation_url = None
+                        declared_documentation_url = feed["declaration"].get(
+                            "external_documentation_url")
+                        if isinstance(declared_documentation_url, str):
+                            try:
+                                documentation_response = _fetch_external_feed_documentation(
+                                    declared_documentation_url, check)
+                                external_documentation_body = documentation_response.text
+                                external_documentation_url = str(
+                                    getattr(documentation_response, "url", "") or "") or None
+                            except (httpx.HTTPError, ValueError, PublicFetchError):
+                                # External documentation is review provenance,
+                                # not a prerequisite for safely parsing the feed.
+                                external_documentation_body = None
+                                external_documentation_url = None
                         admission = documented_feed_admission(
                             feed,
                             body=feed_response.text,
                             response_media_type=response_media_type,
                             final_url=str(getattr(feed_response, "url", "") or "") or None,
+                            external_documentation_body=external_documentation_body,
+                            external_documentation_url=external_documentation_url,
                         )
                         feed = admission["feed"]
             except (httpx.HTTPError, ValueError, PublicFetchError) as failure:

@@ -253,6 +253,7 @@ def _documented_feed_pages(media_type):
         f"{origin}/careers": (
             "<html><head>"
             f"<link rel='alternate' type='{media_type}' title='Jobs feed' href='/jobs.json'>"
+            "<link rel='documentation' href='https://docs.example.org/employer/jobs-feed'>"
             "</head><body><h1>Careers</h1></body></html>"
         ),
         f"{origin}/jobs.json": json.dumps({
@@ -279,6 +280,15 @@ def _documented_feed_pages(media_type):
 def test_verified_documented_feed_is_persisted_after_database_reopen(tmp_path, monkeypatch):
     _forbid_browser(monkeypatch)
     origin = "https://employer.example"
+    documentation_url = "https://docs.example.org/employer/jobs-feed"
+    fetched_docs = []
+    monkeypatch.setattr(
+        "services.company_discovery.flywheel._fetch_external_feed_documentation",
+        lambda url, _check: (fetched_docs.append(url) or SimpleNamespace(
+            url=url,
+            text=f'<html><a href="{origin}/jobs.json">Employer public JSON feed</a></html>',
+        )),
+    )
     store = _fixture_store(tmp_path, "documented-feed-verified.db")
     try:
         client = _OfflineClient(
@@ -297,6 +307,7 @@ def test_verified_documented_feed_is_persisted_after_database_reopen(tmp_path, m
         assert client.requests == [
             f"{origin}/", f"{origin}/careers", f"{origin}/jobs.json",
         ]
+        assert fetched_docs == [documentation_url]
     finally:
         store.engine.dispose()
 
@@ -312,6 +323,8 @@ def test_verified_documented_feed_is_persisted_after_database_reopen(tmp_path, m
         assert declaration["media_type"] == "application/feed+json"
         assert declaration["basis"] == "EXPLICIT_JSON_FEED"
         assert declaration["endpoint_documentation_verified"] is True
+        assert declaration["external_documentation_verified"] is True
+        assert declaration["external_documentation_url"] == documentation_url
         assert declaration["verification"] == {
             "status": "VERIFIED",
             "basis": "SAME_ORIGIN_DECLARATION_AND_OBSERVED_FORMAT",
@@ -319,6 +332,8 @@ def test_verified_documented_feed_is_persisted_after_database_reopen(tmp_path, m
             "precedence_order": 2,
             "observed_media_type": "JSON_FEED",
             "observed_format": "JSON_FEED",
+            "external_documentation_url": documentation_url,
+            "external_documentation_basis": "EXACT_ENDPOINT_REFERENCE",
             "reasons": [],
         }
     finally:
@@ -330,6 +345,14 @@ def test_mislabeled_documented_feed_is_admitted_only_at_lower_structured_json_ti
 ):
     _forbid_browser(monkeypatch)
     origin = "https://employer.example"
+    documentation_url = "https://docs.example.org/employer/jobs-feed"
+    monkeypatch.setattr(
+        "services.company_discovery.flywheel._fetch_external_feed_documentation",
+        lambda url, _check: SimpleNamespace(
+            url=url,
+            text=f'<html><a href="{origin}/jobs.json">Employer public JSON feed</a></html>',
+        ),
+    )
     store = _fixture_store(tmp_path, "documented-feed-unverified.db")
     try:
         client = _OfflineClient(
