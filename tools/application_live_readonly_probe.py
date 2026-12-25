@@ -81,11 +81,14 @@ def _detect(url: str):
     return matches[0]
 
 
-def _public_read_request_allowed(method: str, url: str, origin_host: str) -> bool:
+def _public_read_request_allowed(
+        method: str, url: str, origin_host: str,
+        robots: urllib.robotparser.RobotFileParser) -> bool:
     parsed = urlsplit(url)
     return (method.upper() in {"GET", "HEAD"} and parsed.scheme == "https"
             and (parsed.hostname or "").casefold() == origin_host.casefold()
-            and parsed.username is None and parsed.password is None)
+            and parsed.username is None and parsed.password is None
+            and robots.can_fetch(USER_AGENT, url))
 
 
 def probe_url(url: str, *, browser_factory=None) -> dict:
@@ -116,7 +119,7 @@ def probe_url(url: str, *, browser_factory=None) -> dict:
     result["detection"] = "PASS"
     result["canonical_url"] = normalized.get("url")
     try:
-        _read_robots(url)
+        robots = _read_robots(url)
     except ValueError as exc:
         result["analysis"]["reason"] = str(exc)
         return result
@@ -131,14 +134,19 @@ def probe_url(url: str, *, browser_factory=None) -> dict:
         with playwright_context as playwright:
             browser = playwright.chromium.launch(headless=True)
             try:
-                context = browser.new_context(java_script_enabled=False, accept_downloads=False)
+                context = browser.new_context(
+                    java_script_enabled=False,
+                    accept_downloads=False,
+                    service_workers="block",
+                    user_agent=USER_AGENT,
+                )
                 context.clear_cookies()
                 page = context.new_page()
                 origin_host = parsed.hostname.casefold()
 
                 def restrict_request(route):
                     if not _public_read_request_allowed(
-                            route.request.method, route.request.url, origin_host):
+                            route.request.method, route.request.url, origin_host, robots):
                         route.abort()
                     else:
                         route.continue_()

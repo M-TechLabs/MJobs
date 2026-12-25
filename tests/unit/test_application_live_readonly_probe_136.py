@@ -35,6 +35,29 @@ def test_probe_fails_closed_when_robots_is_unavailable():
     assert result["validation"]["status"] == "NOT_RUN"
 
 
+def test_robots_fetch_uses_validator_user_agent():
+    class Response:
+        status = 200
+
+        def __enter__(self):
+            return self
+
+        def __exit__(self, *_args):
+            return False
+
+        def geturl(self):
+            return "https://boards.greenhouse.io/robots.txt"
+
+        def read(self, _limit):
+            return b"User-agent: *\nAllow: /\n"
+
+    with patch.object(probe.urllib.request, "urlopen", return_value=Response()) as opener:
+        probe._read_robots("https://boards.greenhouse.io/acme/jobs/123")
+
+    request = opener.call_args.args[0]
+    assert request.get_header("User-agent") == probe.USER_AGENT
+
+
 def test_result_marks_detected_provider_mismatch_as_not_run():
     fake_result = {
         "requested_url": "https://boards.greenhouse.io/acme/jobs/123",
@@ -55,13 +78,136 @@ def test_result_marks_detected_provider_mismatch_as_not_run():
 
 
 def test_browser_request_policy_allows_only_same_host_get_or_head():
+    class Robots:
+        def can_fetch(self, user_agent, url):
+            return user_agent == probe.USER_AGENT and "/disallowed/" not in url
+
     assert probe._public_read_request_allowed(
-        "GET", "https://boards.greenhouse.io/assets/form.css", "boards.greenhouse.io")
+        "GET", "https://boards.greenhouse.io/assets/form.css", "boards.greenhouse.io", Robots())
     assert probe._public_read_request_allowed(
-        "HEAD", "https://boards.greenhouse.io/acme/jobs/123", "boards.greenhouse.io")
+        "HEAD", "https://boards.greenhouse.io/acme/jobs/123", "boards.greenhouse.io", Robots())
     assert not probe._public_read_request_allowed(
-        "POST", "https://boards.greenhouse.io/acme/jobs/123", "boards.greenhouse.io")
+        "POST", "https://boards.greenhouse.io/acme/jobs/123", "boards.greenhouse.io", Robots())
     assert not probe._public_read_request_allowed(
-        "GET", "https://cdn.example.org/form.css", "boards.greenhouse.io")
+        "GET", "https://cdn.example.org/form.css", "boards.greenhouse.io", Robots())
     assert not probe._public_read_request_allowed(
-        "GET", "http://boards.greenhouse.io/acme/jobs/123", "boards.greenhouse.io")
+        "GET", "http://boards.greenhouse.io/acme/jobs/123", "boards.greenhouse.io", Robots())
+    assert not probe._public_read_request_allowed(
+        "GET", "https://boards.greenhouse.io/disallowed/form.css", "boards.greenhouse.io", Robots())
+
+
+def test_live_probe_uses_validator_user_agent_and_robots_for_every_browser_request():
+    calls = []
+
+    class Robots:
+        def can_fetch(self, user_agent, url):
+            calls.append((user_agent, url))
+            return "/disallowed/" not in url
+
+    class Route:
+        def __init__(self, url, method="GET"):
+            self.request = type("Request", (), {"url": url, "method": method})()
+            self.action = None
+
+        def abort(self):
+            self.action = "abort"
+
+        def continue_(self):
+            self.action = "continue"
+
+    class Page:
+        url = "https://boards.greenhouse.io/acme/jobs/123"
+
+        def __init__(self, context):
+            self.context = context
+
+        def goto(self, url, **_kwargs):
+            route = Route(url)
+            self.context.route_handler(route)
+            assert route.action == "continue"
+            return type("Response", (), {"status": 200})()
+
+    class Context:
+        def __init__(self):
+            self.route_handler = None
+
+        def clear_cookies(self):
+            pass
+
+        def new_page(self):
+            return Page(self)
+
+        def route(self, _pattern, handler):
+            self.route_handler = handler
+
+        def close(self):
+            pass
+
+    class Browser:
+        def __init__(self):
+            self.context = Context()
+            self.context_options = None
+
+        def new_context(self, **kwargs):
+            self.context_options = kwargs
+            return self.context
+
+        def close(self):
+            pass
+
+    class Chromium:
+        def __init__(self, browser):
+            self.browser = browser
+
+        def launch(self, **kwargs):
+            assert kwargs == {"headless": True}
+            return self.browser
+
+    class Playwright:
+        def __init__(self, browser):
+            self.chromium = Chromium(browser)
+
+    class PlaywrightManager:
+        def __init__(self, browser):
+            self.playwright = Playwright(browser)
+
+        def __enter__(self):
+            return self.playwright
+
+        def __exit__(self, *_args):
+            return False
+
+    class Adapter:
+        def normalize_route(self, route):
+            return {"provider": "greenhouse", "url": route["url"]}
+
+        def analyze_page(self, _page):
+            return {"status": "PASS", "fields": []}
+
+        def validate_page(self, _page, _analysis):
+            return {"status": "PASS", "reason": None}
+
+    browser = Browser()
+    with patch.object(probe, "_detect", return_value=(
+            "greenhouse", Adapter(), {"url": "https://boards.greenhouse.io/acme/jobs/123"})), \
+         patch.object(probe, "_read_robots", return_value=Robots()):
+        result = probe.probe_url(
+            "https://boards.greenhouse.io/acme/jobs/123",
+            browser_factory=lambda: PlaywrightManager(browser),
+        )
+
+    assert result["analysis"]["status"] == "PASS"
+    assert browser.context_options["user_agent"] == probe.USER_AGENT
+    assert browser.context_options["service_workers"] == "block"
+    assert all(user_agent == probe.USER_AGENT for user_agent, _url in calls)
+    assert calls[0][1] == "https://boards.greenhouse.io/acme/jobs/123"
+
+    disallowed = Route("https://boards.greenhouse.io/disallowed/form.css")
+    browser.context.route_handler(disallowed)
+    assert disallowed.action == "abort"
+    assert calls[-1] == (probe.USER_AGENT, disallowed.request.url)
+
+    allowed = Route("https://boards.greenhouse.io/assets/form.css")
+    browser.context.route_handler(allowed)
+    assert allowed.action == "continue"
+    assert calls[-1] == (probe.USER_AGENT, allowed.request.url)
