@@ -12,9 +12,14 @@ from packages.persistence.store import identity, now
 from services.ai.consumer import AIJobInput, AIJobEvaluation, _prompt, validate_job_evidence
 from services.ai.cost_controls import AICostPolicy
 from services.ai.tasks import AITask, AITaskConfiguration, AITaskRouter
+from services.ai.usage_receipt import sanitize_usage_receipt
 
 KIND = 'AI_EVALUATE_QUEUED'
 EVALUATOR_VERSION = 2
+# Non-completed attempt receipts are append-only audit evidence. Candidate
+# checkpoint states stay unchanged so CALL_STARTED never becomes replayable.
+ATTEMPT_AUDIT_ACTION = 'AI_EVALUATION_ATTEMPT_NON_COMPLETED'
+_MACHINE_CODE = re.compile(r'[A-Z][A-Z0-9_]{0,63}\Z')
 
 
 def _digest(snapshot):
@@ -36,6 +41,58 @@ class DurableEvaluationNotSentRetry(DurableEvaluationError):
         self.attempt = attempt
         self.provider_code = provider_code
         super().__init__('AI_PROVIDER_NOT_SENT_RETRYABLE')
+
+
+def _canonical_code(value, fallback='AI_EVALUATION_FAILED'):
+    return value if isinstance(value, str) and _MACHINE_CODE.fullmatch(value) else fallback
+
+
+def _attempt_error_code(error):
+    code = getattr(error, 'code', None)
+    if isinstance(code, str) and _MACHINE_CODE.fullmatch(code):
+        return code
+    from workers.operations import OperationCancelled, OperationControlUnavailable, OperationTimedOut
+    if isinstance(error, OperationTimedOut):
+        return 'OPERATION_TIMEOUT'
+    if isinstance(error, OperationControlUnavailable):
+        return 'OPERATION_CONTROL_UNAVAILABLE'
+    if isinstance(error, OperationCancelled):
+        return 'CANCEL_REQUESTED'
+    # Never persist arbitrary exception text, which can carry prompt/PII content.
+    return 'AI_EVALUATION_FAILED'
+
+
+def _record_attempt(store, connection, operation, candidate_id, outcome, error_code, receipt):
+    """Append fixed-shape attempt metadata to the durable operation audit log."""
+    store._audit(connection, operation['id'], ATTEMPT_AUDIT_ACTION, {
+        'candidate_id': candidate_id,
+        'attempt': operation['attempt_count'],
+        'outcome': outcome,
+        'error_code': _canonical_code(error_code),
+        'usage_receipt': sanitize_usage_receipt(receipt),
+    })
+
+
+def _owns_attempt_for_history(connection, operation):
+    row = connection.execute(select(m.operations).where(m.operations.c.id == operation['id'])
+                             .with_for_update()).mappings().one_or_none()
+    return bool(row is not None and row['state'] == 'RUNNING'
+                and row['attempt_count'] == operation['attempt_count']
+                and row['lease_expires_at'] and row['lease_expires_at'] > now())
+
+
+def _persist_non_completed_attempt(store, operation, candidate_id, outcome, error_code, receipt):
+    """Best-effort fenced durability; never mask the original failure or replay a call."""
+    try:
+        with store.engine.begin() as connection:
+            if connection.dialect.name == 'sqlite':
+                connection.exec_driver_sql('BEGIN IMMEDIATE')
+            if not _owns_attempt_for_history(connection, operation):
+                return
+            _record_attempt(store, connection, operation, candidate_id, outcome,
+                            error_code, receipt)
+    except Exception:
+        pass
 
 
 _RETRYABLE_NOT_SENT_CODES = {
@@ -245,63 +302,77 @@ def evaluate_for_operation(store, operation, check):
             # later attempt never guesses whether the provider charged for it.
             from services.ai.providers import AIProviderError, AIProviderNotSentError
             cancellation = Cancellation()
+            usage_receipt = []
+            attempt_completed = False
+            attempt_recorded = False
             try:
-                from services.ai.usage_receipt import capture_usage_receipt
-                with capture_usage_receipt() as usage_receipt:
-                    evaluation = router.generate_structured(task=AITask.JOB_SCORING,
-                        prompt=_prompt(candidate), timeout_seconds=min(30, remaining()),
-                        result_model=AIJobEvaluation, cancellation_event=cancellation)
-            except AIProviderError as error:
-                if cancellation.failure is not None:
-                    raise cancellation.failure
-                if isinstance(error, AIProviderNotSentError):
-                    with store.engine.begin() as connection:
-                        if connection.dialect.name == 'sqlite':
-                            connection.exec_driver_sql('BEGIN IMMEDIATE')
-                        _fence(connection, operation)
-                        states = dict(connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
-                            m.ai_evaluation_batches.c.id == operation['id'],
-                            m.ai_evaluation_batches.c.profile_id == operation['entity_id'])).scalar_one())
-                        current = states.get(candidate.job_id)
-                        if not isinstance(current, dict) or current.get('state') != 'CALL_STARTED':
-                            raise DurableEvaluationError('AI_EVALUATION_CHECKPOINT_INVALID')
-                        states[candidate.job_id] = {
-                            'state': 'NOT_SENT', 'attempt': operation['attempt_count'],
-                            'error_code': error.code,
-                        }
-                        connection.execute(update(m.ai_evaluation_batches).where(
-                            m.ai_evaluation_batches.c.id == operation['id'],
-                            m.ai_evaluation_batches.c.profile_id == operation['entity_id']).values(
-                                candidate_states=states))
-                    if (error.code in _RETRYABLE_NOT_SENT_CODES
-                            and operation['attempt_count'] == 1
-                            and operation.get('retry_count') == 0):
-                        raise DurableEvaluationNotSentRetry(
-                            candidate.job_id, operation['attempt_count'], error.code,
-                        ) from None
-                    raise DurableEvaluationError('AI_PROVIDER_NOT_SENT') from None
-                if error.code == 'AI_PROVIDER_CANCELLED':
-                    # Distinguish the persisted user cancellation from an
-                    # expired operation/batch budget before classifying it.
-                    remaining()
+                try:
+                    from services.ai.usage_receipt import capture_usage_receipt
+                    with capture_usage_receipt() as usage_receipt:
+                        evaluation = router.generate_structured(task=AITask.JOB_SCORING,
+                            prompt=_prompt(candidate), timeout_seconds=min(30, remaining()),
+                            result_model=AIJobEvaluation, cancellation_event=cancellation)
+                except AIProviderError as error:
+                    if cancellation.failure is not None:
+                        raise cancellation.failure
+                    if isinstance(error, AIProviderNotSentError):
+                        with store.engine.begin() as connection:
+                            if connection.dialect.name == 'sqlite':
+                                connection.exec_driver_sql('BEGIN IMMEDIATE')
+                            _fence(connection, operation)
+                            states = dict(connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                                m.ai_evaluation_batches.c.id == operation['id'],
+                                m.ai_evaluation_batches.c.profile_id == operation['entity_id'])).scalar_one())
+                            current = states.get(candidate.job_id)
+                            if not isinstance(current, dict) or current.get('state') != 'CALL_STARTED':
+                                raise DurableEvaluationError('AI_EVALUATION_CHECKPOINT_INVALID')
+                            states[candidate.job_id] = {
+                                'state': 'NOT_SENT', 'attempt': operation['attempt_count'],
+                                'error_code': error.code,
+                            }
+                            connection.execute(update(m.ai_evaluation_batches).where(
+                                m.ai_evaluation_batches.c.id == operation['id'],
+                                m.ai_evaluation_batches.c.profile_id == operation['entity_id']).values(
+                                    candidate_states=states))
+                            _record_attempt(store, connection, operation, candidate.job_id,
+                                            'NOT_SENT', error.code, usage_receipt)
+                        attempt_recorded = True
+                        if (error.code in _RETRYABLE_NOT_SENT_CODES
+                                and operation['attempt_count'] == 1
+                                and operation.get('retry_count') == 0):
+                            raise DurableEvaluationNotSentRetry(
+                                candidate.job_id, operation['attempt_count'], error.code,
+                            ) from None
+                        raise DurableEvaluationError('AI_PROVIDER_NOT_SENT') from None
+                    if error.code == 'AI_PROVIDER_CANCELLED':
+                        # Distinguish the persisted user cancellation from an
+                        # expired operation/batch budget before classifying it.
+                        remaining()
+                    raise
+                if not isinstance(evaluation, AIJobEvaluation):
+                    raise DurableEvaluationError('AI_STRUCTURED_OUTPUT_INVALID')
+                validate_job_evidence(candidate, evaluation)
+                with store.engine.begin() as connection:
+                    if connection.dialect.name == 'sqlite':
+                        connection.exec_driver_sql('BEGIN IMMEDIATE')
+                    _fence(connection, operation)
+                    require_snapshot_jobs(connection, snapshot, candidate.job_id)
+                    require_snapshot_credentials(connection, operation['entity_id'], snapshot)
+                    states = dict(connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                        m.ai_evaluation_batches.c.id == operation['id'])).scalar_one())
+                    states[candidate.job_id] = {
+                        'state': 'COMPLETED', 'result': evaluation.model_dump(),
+                        'usage_receipt': usage_receipt,
+                    }
+                    connection.execute(update(m.ai_evaluation_batches).where(
+                        m.ai_evaluation_batches.c.id == operation['id']).values(candidate_states=states))
+                attempt_completed = True
+            except Exception as error:
+                if not attempt_completed and not attempt_recorded:
+                    _persist_non_completed_attempt(
+                        store, operation, candidate.job_id, 'CALL_STARTED_FAILED',
+                        _attempt_error_code(error), usage_receipt)
                 raise
-            if not isinstance(evaluation, AIJobEvaluation):
-                raise DurableEvaluationError('AI_STRUCTURED_OUTPUT_INVALID')
-            validate_job_evidence(candidate, evaluation)
-            with store.engine.begin() as connection:
-                if connection.dialect.name == 'sqlite':
-                    connection.exec_driver_sql('BEGIN IMMEDIATE')
-                _fence(connection, operation)
-                require_snapshot_jobs(connection, snapshot, candidate.job_id)
-                require_snapshot_credentials(connection, operation['entity_id'], snapshot)
-                states = dict(connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
-                    m.ai_evaluation_batches.c.id == operation['id'])).scalar_one())
-                states[candidate.job_id] = {
-                    'state': 'COMPLETED', 'result': evaluation.model_dump(),
-                    'usage_receipt': usage_receipt,
-                }
-                connection.execute(update(m.ai_evaluation_batches).where(
-                    m.ai_evaluation_batches.c.id == operation['id']).values(candidate_states=states))
         remaining()
         evaluations.append({'job_id': candidate.job_id, 'title': candidate.title, 'company': candidate.company,
             'deterministic_score': candidate.deterministic_score,
