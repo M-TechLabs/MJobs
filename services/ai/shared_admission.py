@@ -45,6 +45,22 @@ class SharedBudgetRejected(RuntimeError):
         super().__init__("AI_SHARED_BUDGET_LIMIT")
 
 
+class SharedBudgetDispositionError(ValueError):
+    """An operator disposition cannot be applied without leaving the ledger inconsistent."""
+
+    CODES = frozenset({
+        "AI_BUDGET_DISPOSITION_INVALID",
+        "AI_BUDGET_HOLD_NOT_FOUND",
+        "AI_BUDGET_HOLD_NOT_ACTIONABLE",
+    })
+
+    def __init__(self, code: str) -> None:
+        if code not in self.CODES:
+            raise ValueError("Invalid shared budget disposition error code")
+        self.code = code
+        super().__init__(code)
+
+
 _TASK_SCOPE = re.compile(r"[a-z0-9][a-z0-9_.-]{0,63}\Z")
 
 

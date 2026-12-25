@@ -1,5 +1,6 @@
 """Direct fictional employer monitoring; no provider network or Docker required."""
 from datetime import datetime, timedelta, timezone
+import os
 from pathlib import Path
 import tempfile
 import unittest
@@ -22,6 +23,17 @@ from services.discovery.pipeline import discover, MockClient
 from services.discovery.search_profiles import save_search_profile
 from tests.integration.test_spine import PROFILE
 from workers.operations import claim
+from workers.tasks import execute_operation
+
+
+SWITCHES = {
+    "discovery_enabled": True,
+    "company_discovery_enabled": True,
+    "ai_processing_enabled": False,
+    "document_generation_enabled": True,
+    "application_prep_enabled": True,
+    "auto_submit_enabled": False,
+}
 
 
 class FixtureCompanyMonitoringTests(unittest.TestCase):
@@ -149,6 +161,56 @@ class FixtureCompanyMonitoringTests(unittest.TestCase):
         self.assertEqual(self.store.jobs('fixture'), before)
         with self.store.engine.connect() as connection:
             self.assertFalse(monitor.fixture_refresh_saved(connection, operation))
+
+    def test_scheduler_skips_when_company_discovery_switch_is_off(self):
+        self.store.save_profile({
+            **PROFILE,
+            "preferences": {
+                "automation_switches": {
+                    **SWITCHES, "company_discovery_enabled": False,
+                },
+            },
+        })
+        configured = self.configure()
+        due = datetime.fromisoformat(configured['next_due'])
+
+        result = monitor.schedule_fixture_sources(self.store, self.origin, at=due)
+
+        self.assertEqual(result["scheduled"], [])
+        self.assertIn(
+            {"source_id": self.source["id"], "reason": "AUTOMATION_COMPANY_DISCOVERY_DISABLED"},
+            result["skipped"],
+        )
+        self.assertEqual(self.store.count("worker_operations"), 0)
+
+    def test_queued_fixture_refresh_blocks_when_company_discovery_switch_turns_off(self):
+        configured = self.configure()
+        due = datetime.fromisoformat(configured['next_due'])
+        scheduled = monitor.schedule_fixture_sources(self.store, self.origin, at=due)['scheduled']
+        self.assertEqual(len(scheduled), 1)
+        self.store.save_profile({
+            **PROFILE,
+            "preferences": {
+                "automation_switches": {
+                    **SWITCHES, "company_discovery_enabled": False,
+                },
+            },
+        })
+        environment = {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_MOCK_ORIGIN": self.origin,
+            "MJOBS_OUTPUT_DIR": self.directory.name,
+        }
+
+        with patch.dict(os.environ, environment), patch.object(
+            MockClient, "get",
+            side_effect=AssertionError("fixture monitoring must not fetch after switch OFF"),
+        ):
+            result = execute_operation(scheduled[0]["operation_id"])
+
+        self.assertEqual(result["status"], "BLOCKED", result)
+        self.assertEqual(result["error_category"], "AUTOMATION_COMPANY_DISCOVERY_DISABLED")
 
     def test_overflow_or_foreign_payload_commits_no_receipt(self):
         operation = self.queued()

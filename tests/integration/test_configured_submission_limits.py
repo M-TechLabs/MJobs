@@ -26,6 +26,7 @@ from services.applications.attempt_history import (
 from tests.integration.mock_admission_review_fixture import prepare_mock_admission_review
 from services.dedupe.routes import route_underlying_key
 from services.discovery import pipeline
+from services.discovery.search_profiles import get_search_profile, save_search_profile
 from services.documents.generate import prepare
 from services.discovery.matching import recalculate
 from tests.integration.test_spine import PROFILE
@@ -88,6 +89,31 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
                 request_id=f"{request_suffix}-{self._mock_attempt_counter}",
             )
         return self._mock_attempts[identifier]
+
+    def _link_campaign(self, identifiers, limits, *,
+                       campaign_id="campaign-submission-limits"):
+        save_search_profile(self.store, {
+            "id": campaign_id, "profile_id": "fixture",
+            "name": "Campaign submission limits", "enabled": True,
+            "source_ids": [], "include_titles": ["Systems Engineer"],
+            "campaign_configuration": {"limits": limits},
+        })
+        campaign = get_search_profile(self.store, campaign_id)
+        version = campaign["criteria"]["campaign_configuration"]["configuration_version"]
+        with self.store.engine.begin() as connection:
+            for identifier in identifiers:
+                self.store._audit(connection, identifier, "DOCUMENTS_PREPARED", {
+                    "preparation_config": {
+                        "campaign_id": campaign_id,
+                        "campaign_configuration_version": version,
+                    },
+                })
+        return campaign_id, version
+
+    def _admit(self, identifier, attempt_id, *, limits):
+        with patch.dict(os.environ, limits, clear=True):
+            return authorize_submission(
+                self.store, identifier, 100, active_attempt_id=attempt_id)
 
     def _finish_mock_admission(self, identifier):
         attempt_id = self._mock_attempts.pop(identifier, None)
@@ -933,6 +959,177 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
             self.assertEqual(admission_events, [(winner, "SUBMITTING")])
         finally:
             reopened.engine.dispose()
+
+    def test_campaign_hourly_cap_denies_second_submission_admission(self):
+        self._link_campaign(self.applications, {"hourly": 1})
+        attempt_ids = {
+            identifier: self._prepare_mock_admission(identifier)
+            for identifier in self.applications
+        }
+        limits = dict.fromkeys(KEYS, "10000")
+        first = self._admit(
+            self.applications[0], attempt_ids[self.applications[0]], limits=limits)
+        second = self._admit(
+            self.applications[1], attempt_ids[self.applications[1]], limits=limits)
+        self.assertTrue(first.allowed, first.reasons)
+        self.assertEqual(first.reasons, ())
+        self.assertFalse(second.allowed)
+        self.assertEqual(second.reasons, ("HOURLY_LIMIT_REACHED",))
+        self.assertEqual(self.store.application(self.applications[0])["state"], "SUBMITTING")
+        self.assertEqual(self.store.application(self.applications[1])["state"], "READY_TO_SUBMIT")
+
+    def test_campaign_daily_cap_denies_second_submission_admission(self):
+        self._link_campaign(self.applications, {"daily": 1})
+        attempt_ids = {
+            identifier: self._prepare_mock_admission(identifier)
+            for identifier in self.applications
+        }
+        limits = dict.fromkeys(KEYS, "10000")
+        first = self._admit(
+            self.applications[0], attempt_ids[self.applications[0]], limits=limits)
+        second = self._admit(
+            self.applications[1], attempt_ids[self.applications[1]], limits=limits)
+        self.assertTrue(first.allowed, first.reasons)
+        self.assertFalse(second.allowed)
+        self.assertEqual(second.reasons, ("DAILY_LIMIT_REACHED",))
+        self.assertEqual(self.store.application(self.applications[0])["state"], "SUBMITTING")
+        self.assertEqual(self.store.application(self.applications[1])["state"], "READY_TO_SUBMIT")
+
+    def test_campaign_limits_cannot_raise_stricter_global_submission_caps(self):
+        self._link_campaign(
+            self.applications, {"hourly": 50, "daily": 50, "company": 50})
+        attempt_ids = {
+            identifier: self._prepare_mock_admission(identifier)
+            for identifier in self.applications
+        }
+        limits = {**dict.fromkeys(KEYS, "10000"), KEYS[1]: "1"}
+        first = self._admit(
+            self.applications[0], attempt_ids[self.applications[0]], limits=limits)
+        second = self._admit(
+            self.applications[1], attempt_ids[self.applications[1]], limits=limits)
+        self.assertTrue(first.allowed, first.reasons)
+        self.assertFalse(second.allowed)
+        self.assertEqual(second.reasons, ("DAILY_LIMIT_REACHED",))
+        self.assertEqual(self.store.application(self.applications[1])["state"], "READY_TO_SUBMIT")
+
+    def test_campaign_hourly_cap_serializes_distinct_concurrent_admissions(self):
+        self._assert_concurrent_campaign_admissions(
+            {"hourly": 1}, "HOURLY_LIMIT_REACHED")
+
+    def test_campaign_daily_cap_serializes_distinct_concurrent_admissions(self):
+        self._assert_concurrent_campaign_admissions(
+            {"daily": 1}, "DAILY_LIMIT_REACHED")
+
+    def _assert_concurrent_campaign_admissions(self, campaign_limits, expected_reason):
+        self._link_campaign(self.applications, campaign_limits)
+        attempt_ids = {
+            identifier: self._prepare_mock_admission(identifier)
+            for identifier in self.applications
+        }
+        start = Barrier(2, timeout=5)
+
+        def contend(identifier):
+            start.wait()
+            return authorize_submission(
+                self.store, identifier, 100, active_attempt_id=attempt_ids[identifier])
+
+        limits = dict.fromkeys(KEYS, "10000")
+        with (
+            patch.dict(os.environ, limits, clear=True),
+            patch.object(submission_admission, "resolve_aggregator_redirect",
+                         side_effect=AssertionError("Unexpected route check")) as route_check,
+            patch.object(httpx.Client, "send",
+                         side_effect=AssertionError("Unexpected HTTP request")) as http_send,
+            patch("socket.socket", side_effect=AssertionError("Unexpected Python socket")) as socket_open,
+        ):
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                contenders = {
+                    identifier: pool.submit(contend, identifier)
+                    for identifier in self.applications
+                }
+                decisions = {
+                    identifier: future.result(timeout=30)
+                    for identifier, future in contenders.items()
+                }
+            route_check.assert_not_called()
+            http_send.assert_not_called()
+            socket_open.assert_not_called()
+        self.assertEqual(sum(decision.allowed for decision in decisions.values()), 1)
+        winner = next(i for i, decision in decisions.items() if decision.allowed)
+        loser = next(i for i, decision in decisions.items() if not decision.allowed)
+        self.assertEqual(decisions[loser].reasons, (expected_reason,))
+        reopened = Store(self.store.url)
+        try:
+            self.assertEqual(reopened.application(winner)["state"], "SUBMITTING")
+            self.assertEqual(reopened.application(loser)["state"], "READY_TO_SUBMIT")
+            with reopened.engine.connect() as connection:
+                events = connection.execute(select(m.audit.c.entity_id, m.audit.c.action).where(
+                    m.audit.c.action.in_(("SUBMITTING", ROUTE_CHECKED)))).all()
+            self.assertEqual(events, [(winner, "SUBMITTING")])
+        finally:
+            reopened.engine.dispose()
+
+    def test_campaign_policy_failure_denies_admission_without_claiming(self):
+        self._link_campaign(self.applications, {"hourly": 1})
+        attempt_ids = {
+            identifier: self._prepare_mock_admission(identifier)
+            for identifier in self.applications
+        }
+        save_search_profile(self.store, {
+            "id": "campaign-submission-limits", "profile_id": "fixture",
+            "name": "Campaign submission limits", "enabled": True,
+            "campaign_configuration": {"limits": {"hourly": 2}},
+        })
+        changed = self._admit(
+            self.applications[0], attempt_ids[self.applications[0]],
+            limits=dict.fromkeys(KEYS, "10000"),
+        )
+        self.assertFalse(changed.allowed)
+        self.assertEqual(changed.reasons, ("APPLICATION_CAMPAIGN_POLICY_CHANGED",))
+        self.assertEqual(self.store.application(self.applications[0])["state"], "READY_TO_SUBMIT")
+
+        save_search_profile(self.store, {
+            "id": "campaign-submission-limits", "profile_id": "fixture",
+            "name": "Campaign submission limits", "enabled": False,
+        })
+        disabled = self._admit(
+            self.applications[1], attempt_ids[self.applications[1]],
+            limits=dict.fromkeys(KEYS, "10000"),
+        )
+        self.assertFalse(disabled.allowed)
+        self.assertEqual(disabled.reasons, ("APPLICATION_CAMPAIGN_POLICY_UNAVAILABLE",))
+        self.assertEqual(self.store.application(self.applications[1])["state"], "READY_TO_SUBMIT")
+        with self.store.engine.connect() as connection:
+            submitted = connection.execute(select(m.audit.c.id).where(
+                m.audit.c.entity_id.in_(self.applications),
+                m.audit.c.action.in_(("SUBMITTING", ROUTE_CHECKED)),
+            )).all()
+        self.assertEqual(submitted, [])
+
+    def test_malformed_campaign_limits_fail_closed_at_submission_admission(self):
+        self._link_campaign([self.applications[0]], {"hourly": 1})
+        attempt_id = self._prepare_mock_admission(self.applications[0])
+        with self.store.engine.begin() as connection:
+            criteria = dict(connection.execute(select(m.search_profiles.c.criteria).where(
+                m.search_profiles.c.id == "campaign-submission-limits",
+            )).scalar_one())
+            configuration = dict(criteria["campaign_configuration"])
+            configuration["limits"] = {"hourly": 0}
+            criteria["campaign_configuration"] = configuration
+            connection.execute(update(m.search_profiles).where(
+                m.search_profiles.c.id == "campaign-submission-limits",
+            ).values(criteria=criteria))
+        denied = self._admit(
+            self.applications[0], attempt_id, limits=dict.fromkeys(KEYS, "10000"))
+        self.assertFalse(denied.allowed)
+        self.assertEqual(denied.reasons, ("APPLICATION_CAMPAIGN_POLICY_INVALID",))
+        self.assertEqual(self.store.application(self.applications[0])["state"], "READY_TO_SUBMIT")
+        with self.store.engine.connect() as connection:
+            submitted = connection.execute(select(m.audit.c.id).where(
+                m.audit.c.entity_id == self.applications[0],
+                m.audit.c.action.in_(("SUBMITTING", ROUTE_CHECKED)),
+            )).all()
+        self.assertEqual(submitted, [])
 
     def test_configured_caps_use_rolling_and_company_daily_durable_counters(self):
         first, second = (self.store.application(identifier) for identifier in self.applications)

@@ -28,7 +28,13 @@ OBSERVATION_KEYS = frozenset({
 })
 ROLE_CAREER_PAGE = "VERIFY_CAREER_PAGE"
 ROLE_JOB_FEED_ENDPOINT = "VERIFY_JOB_FEED"
-OBSERVATION_ROLES = frozenset({ROLE_CAREER_PAGE, ROLE_JOB_FEED_ENDPOINT})
+ROLE_REFRESH_JOB_FEED = "REFRESH_JOB_FEED"
+ROLE_DISCOVERY_JOB_FEED = "DISCOVERY_JOB_FEED"
+VERIFY_OBSERVATION_ROLES = frozenset({ROLE_CAREER_PAGE, ROLE_JOB_FEED_ENDPOINT})
+OBSERVATION_ROLES = frozenset({
+    ROLE_CAREER_PAGE, ROLE_JOB_FEED_ENDPOINT,
+    ROLE_REFRESH_JOB_FEED, ROLE_DISCOVERY_JOB_FEED,
+})
 OBSERVED_ENDPOINT_SIGNAL = "FETCHED_URL"
 MAX_OBSERVED_REDIRECTS = 3
 _MAX_URL_LENGTH = 4096
@@ -43,6 +49,21 @@ def _identifier(value, limit=512):
     return (isinstance(value, str) and 0 < len(value) <= limit
             and value == value.strip()
             and not any(ord(char) < 32 or ord(char) == 127 for char in value))
+
+
+def _valid_monitoring_revision(role, value):
+    if role == ROLE_DISCOVERY_JOB_FEED:
+        return value is None or (type(value) is int and value >= 1)
+    return type(value) is int and value >= 1
+
+
+def endpoint_url_provider(url):
+    """Return the URL-only detector provider for an authorized endpoint, or None."""
+    try:
+        advisory = fetched_url_advisory(detect_ats(str(url or "")))
+    except (TypeError, ValueError, RecursionError):
+        return None
+    return advisory.provider if advisory is not None else None
 
 
 def _origin(url):
@@ -87,9 +108,9 @@ def _redirect_history(response):
     return urls
 
 
-def produce_verify_observation(*, role, page_detection, response, authorized_url,
-                               source_id, company_id, profile_id, operation_id,
-                               source_version, monitoring_revision):
+def produce_endpoint_observation(*, role, page_detection, response, authorized_url,
+                                 source_id, company_id, profile_id, operation_id,
+                                 source_version, monitoring_revision):
     """Project one minimal observation from an actual completed fetch response.
 
     Returns None unless every binding value is valid, the response is a
@@ -108,7 +129,7 @@ def produce_verify_observation(*, role, page_detection, response, authorized_url
     if (not _identifier(source_id) or not _identifier(company_id)
             or not _identifier(profile_id, 128) or not _identifier(operation_id)
             or not isinstance(source_version, str) or not _SHA256_RE.fullmatch(source_version)
-            or type(monitoring_revision) is not int or monitoring_revision < 1):
+            or not _valid_monitoring_revision(role, monitoring_revision)):
         return None
     authorized_origin = _origin(authorized_url)
     if authorized_origin is None:
@@ -147,9 +168,29 @@ def produce_verify_observation(*, role, page_detection, response, authorized_url
     return observation
 
 
-def validate_verify_observation(value, *, expected_role, source_id, company_id,
-                                profile_id, operation_id, source_version,
-                                monitoring_revision):
+def produce_verify_observation(*, role, page_detection, response, authorized_url,
+                               source_id, company_id, profile_id, operation_id,
+                               source_version, monitoring_revision):
+    """Backward-compatible entry point for the original Verify producer."""
+    if role not in VERIFY_OBSERVATION_ROLES:
+        return None
+    return produce_endpoint_observation(
+        role=role,
+        page_detection=page_detection,
+        response=response,
+        authorized_url=authorized_url,
+        source_id=source_id,
+        company_id=company_id,
+        profile_id=profile_id,
+        operation_id=operation_id,
+        source_version=source_version,
+        monitoring_revision=monitoring_revision,
+    )
+
+
+def validate_endpoint_observation(value, *, expected_role, source_id, company_id,
+                                  profile_id, operation_id, source_version,
+                                  monitoring_revision):
     """Strictly validate one persisted observation against its exact scope."""
     if (not isinstance(value, Mapping) or set(value) != OBSERVATION_KEYS
             or expected_role not in OBSERVATION_ROLES
@@ -158,13 +199,14 @@ def validate_verify_observation(value, *, expected_role, source_id, company_id,
             or not _identifier(source_id) or not _identifier(company_id)
             or not _identifier(profile_id, 128) or not _identifier(operation_id)
             or not isinstance(source_version, str) or not _SHA256_RE.fullmatch(source_version)
-            or type(monitoring_revision) is not int or monitoring_revision < 1
+            or not _valid_monitoring_revision(expected_role, monitoring_revision)
             or value.get("company_source_id") != source_id
             or value.get("company_id") != company_id
             or value.get("profile_id") != profile_id
             or value.get("operation_id") != operation_id
             or value.get("source_version") != source_version
             or value.get("monitoring_revision") != monitoring_revision
+            or not _valid_monitoring_revision(expected_role, value.get("monitoring_revision"))
             or not isinstance(value.get("provider"), str)
             or value["provider"] not in KNOWN_ATS_PROVIDERS
             or value.get("signal") != OBSERVED_ENDPOINT_SIGNAL
@@ -173,19 +215,38 @@ def validate_verify_observation(value, *, expected_role, source_id, company_id,
     return True
 
 
+def validate_verify_observation(value, *, expected_role, source_id, company_id,
+                                profile_id, operation_id, source_version,
+                                monitoring_revision):
+    """Validate one observation using the historical Verify entry point."""
+    if expected_role not in VERIFY_OBSERVATION_ROLES:
+        return False
+    return validate_endpoint_observation(
+        value,
+        expected_role=expected_role,
+        source_id=source_id,
+        company_id=company_id,
+        profile_id=profile_id,
+        operation_id=operation_id,
+        source_version=source_version,
+        monitoring_revision=monitoring_revision,
+    )
+
+
 def _validate_observation_shape(value):
     if not isinstance(value, Mapping) or set(value) != OBSERVATION_KEYS:
         return None
+    role = value.get("role")
+    monitoring_revision = value.get("monitoring_revision")
     if (type(value.get("version")) is not int or value["version"] != 1
-            or value.get("role") not in OBSERVATION_ROLES
+            or role not in OBSERVATION_ROLES
             or not _identifier(value.get("company_source_id"))
             or not _identifier(value.get("company_id"))
             or not _identifier(value.get("profile_id"), 128)
             or not _identifier(value.get("operation_id"))
             or not isinstance(value.get("source_version"), str)
             or not _SHA256_RE.fullmatch(value["source_version"])
-            or type(value.get("monitoring_revision")) is not int
-            or value["monitoring_revision"] < 1
+            or not _valid_monitoring_revision(role, monitoring_revision)
             or not isinstance(value.get("provider"), str)
             or value["provider"] not in KNOWN_ATS_PROVIDERS
             or value.get("signal") != OBSERVED_ENDPOINT_SIGNAL

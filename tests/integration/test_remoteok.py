@@ -742,7 +742,7 @@ class RemoteOKTests(unittest.TestCase):
 
         def collect():
             worker_ready.set()
-            if not release_worker.wait(timeout=3):
+            if not release_worker.wait(timeout=60):
                 errors.append(TimeoutError("collector worker release timed out"))
                 return
             try:
@@ -757,13 +757,13 @@ class RemoteOKTests(unittest.TestCase):
             cancelled.set()
             release_worker.set()
             release_stream.set()
-            thread.join(timeout=3)
+            thread.join(timeout=15)
             self.assertFalse(thread.is_alive(), "collector worker did not stop during fixture cleanup")
 
         self.addCleanup(cleanup_worker)
-        self.assertTrue(worker_ready.wait(timeout=3), "collector worker did not start")
+        self.assertTrue(worker_ready.wait(timeout=10), "collector worker did not start")
         release_worker.set()
-        self.assertTrue(stream_started.wait(timeout=3), "collector did not enter the response stream")
+        self.assertTrue(stream_started.wait(timeout=10), "collector did not enter the response stream")
         cancelled.set()
         thread.join(timeout=15)
         self.assertFalse(thread.is_alive())

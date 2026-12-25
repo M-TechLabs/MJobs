@@ -1,0 +1,256 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-047-PER-JOB-TASKS-REMINDERS-20261224",
+  "recorded_at_utc": "2026-12-24T14:51:52Z",
+  "requirement_id": "MJ-REF-047",
+  "github_issue": 458,
+  "issue_title": "[MJ-REF-047] Per-job tasks reminders and due dates",
+  "result": "PARTIAL",
+  "scope": "Verify every MJ-REF-047 acceptance criterion against merged origin/main b46cc934d137abbe1f9a6c3603146296a8ab1add using merged PRs #1776, #1930 and #2048, targeted headless local checks, and source/test review. All three acceptance criteria are locally demonstrated; the reference matrix remains PARTIAL because prerequisite MJ-REQ-153 is PARTIAL (issue #154 open) and queue foundations MJ-PR-034, MJ-PR-042, MJ-PR-055 and MJ-PR-073 are not complete. No hosted CI, independent review, PostgreSQL/Redis, deployment or live-provider acceptance is claimed.",
+  "tested_revision": {
+    "branch": "MulattoTech/evidence-458",
+    "origin_main": "b46cc934d137abbe1f9a6c3603146296a8ab1add",
+    "base_commit": "b46cc934d137abbe1f9a6c3603146296a8ab1add",
+    "tested_commit": "b46cc934d137abbe1f9a6c3603146296a8ab1add",
+    "tested_tree": "7179e23f4a853ee4a97a00dbc6a3bdaea91c9aed",
+    "tested_at_utc": "2026-12-24T14:51:52Z",
+    "evidence_only_on_top": true,
+    "workspace": "C:\\Users\\Dylan\\orca\\workspaces\\MJobs\\evidence-458"
+  },
+  "merged_work": [
+    {
+      "number": 1776,
+      "title": "feat(tasks): mount local job-task routes and per-job tasks UI (Refs #458)",
+      "state": "MERGED",
+      "merged_at_utc": "2026-12-19T10:30:14Z",
+      "head": "0a8feb856e4f2e431939075c99a7f3ba9705dfbd",
+      "merge_commit": "94bf243a60f67614815c8ef785d2b87fd29a39fc",
+      "merge_is_ancestor_of_tested_commit": true,
+      "scope": "Profile-scoped local job-task read/write routes, current-match or owned-application authority, and mounted per-job task UI."
+    },
+    {
+      "number": 1930,
+      "title": "[MJ-REF-047] Wire scheduled job-task reminders into scheduler tick",
+      "state": "MERGED",
+      "merged_at_utc": "2026-12-24T03:29:34Z",
+      "head": "da1bf7cf3654dadc3b8da42bf2b0309c189c1aa7",
+      "merge_commit": "b25defc9df647e168befbaf5b8b49bf1990691d6",
+      "merge_is_ancestor_of_tested_commit": true,
+      "scope": "Scheduler tick queues due job-task reminders with bounded profile pages and keeps reminder-stage failure from blocking the scheduler heartbeat."
+    },
+    {
+      "number": 2048,
+      "title": "feat(tasks): finish job task cancel, DST fold and reminder list (Refs #458)",
+      "state": "MERGED",
+      "merged_at_utc": "2026-12-24T14:21:06Z",
+      "head": "f31f7c76f1b5fb14e757b8273a6e3888dc654582",
+      "merge_commit": "b46cc934d137abbe1f9a6c3603146296a8ab1add",
+      "merge_is_ancestor_of_tested_commit": true,
+      "scope": "Explicit task cancellation, explicit DST fold for create/edit/snooze, profile-wide task reminder list, stale/damaged job warning isolation, and the headless browser task/history/restart acceptance test."
+    }
+  ],
+  "criteria": [
+    {
+      "id": 1,
+      "criterion": "Create/edit/complete/snooze tasks linked to jobs or applications; preserve completion history.",
+      "result": "PASS",
+      "evidence": "services/tracking/job_tasks.py implements a profile- and job-scoped append-only audit lifecycle with create, edit, snooze, complete, cancel and an explicit completion_history plus ordered task history; completed and cancelled tasks reject further writes. apps/api/job_tasks.py mounts /profiles/{profile_id}/jobs/{job_id}/tasks and edit/snooze/complete/cancel routes, with profile_job_authority allowing a current profile match or an application owned by that profile while refusing foreign/stale/unknown jobs. apps/web/src/job-tasks.tsx renders create/edit/snooze/complete/cancel controls, status, task history and completion history in the job detail panel; apps/web/src/task-reminder-list.tsx renders profile-wide reminders with open-job and dismiss actions. Tasks are job-scoped; application linkage is represented by owned-application authority for the job, not a separate application_id field or application-detail task panel.",
+      "tests": [
+        "tests/integration/test_job_tasks_458.py",
+        "tests/integration/test_job_tasks_routes_458.py",
+        "tests/unit/test_job_tasks_mount_458.py",
+        "apps/web/src/job-tasks.test.tsx",
+        "apps/web/src/task-reminder-list.test.tsx",
+        "tests/browser/test_job_tasks_workflow_458.py"
+      ]
+    },
+    {
+      "id": 2,
+      "criterion": "Store explicit due dates/time zones and schedule reminders durably across restart.",
+      "result": "PASS",
+      "evidence": "Each task persists due_local, IANA timezone, fold and normalized UTC due_at in audit history. _resolve_local rejects spring-forward gaps and requires an explicit earlier/later fold choice for the repeated autumn hour; the fold is accepted by create, edit and snooze API and UI paths and kept on title-only edits. services/discovery/scheduler.py calls schedule_due_job_task_reminders on scheduler_tick, which persists JOB_TASK_REMINDER_QUEUED audit rows. Integration tests reopen a SQLite Store and rerun the scheduler tick across restart; the browser test restarts the live Uvicorn API process over the same SQLite database with a fresh Chromium context and reads back task history, explicit due date/timezone, profile-wide reminder list and per-job reminders after restart.",
+      "tests": [
+        "tests/integration/test_job_tasks_458.py",
+        "tests/integration/test_job_tasks_routes_458.py",
+        "tests/unit/test_discovery_scheduler_health.py",
+        "tests/unit/test_discovery_scheduler_logging.py",
+        "tests/browser/test_job_tasks_workflow_458.py"
+      ]
+    },
+    {
+      "id": 3,
+      "criterion": "Deduplicate reminders, respect quiet hours and cancellation; a task never authorizes submission.",
+      "result": "PASS",
+      "evidence": "Reminder IDs are derived from profile, task and reminder generation; queued reminder audit rows are idempotent by stable event ID so repeated scans and delivery retries return one pending reminder and one stored queued event. Schedule-changing edits and snoozes increment the reminder generation, while acknowledgement or cancellation removes the pending reminder. QuietHoursPolicy suppresses due-reminder queueing during the quiet window while preserving already queued pending reminders for later readback. Cancelling a task sets status CANCELLED, keeps its history and drops its reminder; completion also stops reminders. No task route or scheduler path writes applications or operations: route tests assert unchanged application/operation row counts and allowed audit actions, and the browser workflow asserts zero applications and zero external requests after the full task/history/reminder flow; UI copy states completing a task never submits an application.",
+      "tests": [
+        "tests/integration/test_job_tasks_458.py",
+        "tests/integration/test_job_tasks_routes_458.py",
+        "apps/web/src/job-tasks.test.tsx",
+        "apps/web/src/task-reminder-list.test.tsx",
+        "tests/browser/test_job_tasks_workflow_458.py"
+      ]
+    }
+  ],
+  "prerequisites": [
+    {
+      "requirement_id": "MJ-REQ-121",
+      "issue": 122,
+      "issue_state": "CLOSED",
+      "canonical_result": "PASS",
+      "evidence": "planning/CAPABILITY_MATRIX.json MJ-REQ-121 PASS with docs/evidence/2026-12-14-mj-req-121-application-adapter-context.json and docs/evidence/2026-12-14-mj-req-121-ordinary-submit-recovery.json"
+    },
+    {
+      "requirement_id": "MJ-REQ-153",
+      "issue": 154,
+      "issue_state": "OPEN",
+      "canonical_result": "PARTIAL",
+      "blocks_pass": true,
+      "evidence": "planning/CAPABILITY_MATRIX.json MJ-REQ-153 PARTIAL with docs/evidence/2026-12-13-mj-req-153-company-source-pause.json, which verifies pause/resume for one monitored company source only; workspace-wide automation, specific queue, company and application pause/resume controls remain unverified"
+    },
+    {
+      "requirement_id": "MJ-REQ-154",
+      "issue": 155,
+      "issue_state": "CLOSED",
+      "canonical_result": "PASS",
+      "evidence": "planning/CAPABILITY_MATRIX.json MJ-REQ-154 PASS with docs/evidence/2026-12-14-mj-req-154-quiet-hours-acceptance.json and prior quiet-hours records"
+    },
+    {
+      "requirement_id": "MJ-REQ-204",
+      "issue": 205,
+      "issue_state": "CLOSED",
+      "canonical_result": "PASS",
+      "evidence": "planning/CAPABILITY_MATRIX.json MJ-REQ-204 PASS with docs/evidence/2026-12-13-mj-req-204-in-app-notifications.json"
+    },
+    {
+      "requirement_id": "MJ-REQ-268",
+      "issue": 269,
+      "issue_state": "CLOSED",
+      "canonical_result": "PASS",
+      "evidence": "planning/CAPABILITY_MATRIX.json MJ-REQ-268 PASS with docs/evidence/2026-10-09-application-status-tracking.json"
+    }
+  ],
+  "overlap_evidence": {
+    "MJ-REF-024": {
+      "issue": 394,
+      "issue_state": "CLOSED",
+      "canonical_result": "PASS",
+      "evidence": "planning/REFERENCE_GAP_MATRIX.json result_by_id MJ-REF-024 PASS with docs/evidence/2026-10-08-follow-up-drafts.json"
+    }
+  },
+  "queue_foundations": [
+    {
+      "requirement_id": "MJ-PR-034",
+      "status": "INTEGRATED_PARTIAL",
+      "evidence": "planning/PR_QUEUE.json"
+    },
+    {
+      "requirement_id": "MJ-PR-042",
+      "status": "QUEUED",
+      "evidence": "planning/PR_QUEUE.json"
+    },
+    {
+      "requirement_id": "MJ-PR-055",
+      "status": "IN_PROGRESS",
+      "evidence": "planning/PR_QUEUE.json"
+    },
+    {
+      "requirement_id": "MJ-PR-073",
+      "status": "INTEGRATED_PARTIAL",
+      "evidence": "planning/PR_QUEUE.json"
+    },
+    {
+      "requirement_id": "MJ-PR-148",
+      "status": "MERGED",
+      "merge_commit": "681ee0f825d4a2a19544f4fa80b1994f99092567",
+      "merged_at_utc": "2026-09-30T19:39:12Z",
+      "evidence": "planning/PR_QUEUE.json"
+    }
+  ],
+  "executed_validation": {
+    "runtime": "Windows; H:\\DEV\\MJobs\\.venv Python 3.12; Node v27.0.0-alpha.0.0.0/npm 12.2.3 with shared H:\\DEV\\MJobs\\apps\\web\\node_modules junction; local headless Chromium and temporary SQLite fixtures. No package installs, no GUI windows, no access to C:\\Tools\\Diagnostics.",
+    "commands": [
+      {
+        "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/unit/test_job_tasks_mount_458.py tests/integration/test_job_tasks_458.py tests/integration/test_job_tasks_routes_458.py",
+        "result": "PASS",
+        "details": "24 passed in 5.61s on tested commit b46cc934d137abbe1f9a6c3603146296a8ab1add."
+      },
+      {
+        "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/unit/test_discovery_scheduler_health.py tests/unit/test_discovery_scheduler_logging.py",
+        "result": "PASS",
+        "details": "7 passed in 0.93s on tested commit b46cc934d137abbe1f9a6c3603146296a8ab1add."
+      },
+      {
+        "command": "npm --prefix apps/web test -- src/job-tasks-client.test.ts src/job-tasks.test.tsx src/task-reminder-list.test.tsx",
+        "result": "PASS",
+        "details": "3 test files passed; 13 tests passed (4 client, 6 job-tasks component, 3 reminder list) in 1.05s; existing React act(...) warnings were emitted to stderr by the component tests without failures."
+      },
+      {
+        "command": "npm --prefix apps/web run build",
+        "result": "PASS",
+        "details": "tsc --noEmit and Vite 8.3.3 production build succeeded; 239 modules transformed; existing >500 kB chunk advisory only.",
+        "artifact_sha256": {
+          "apps/web/dist/index.html": "e7e072fb983b652bb7d8dd49283ec05b52c5e524a85c8343843da509a31c6b16",
+          "apps/web/dist/assets/index-B_v_R5_B.css": "d18f46d90f6c2024292b66028fa000b2ea4ec926566af508e073441e2aa56794",
+          "apps/web/dist/assets/index-BVgAk1Z7.js": "6e815183372e0a73e054047e966bebb47bbcace0afd1cb2a36ed5c473d0dabf1"
+        }
+      },
+      {
+        "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider -rs tests/browser/test_job_tasks_workflow_458.py",
+        "result": "PASS",
+        "details": "1 passed in 10.96s on tested commit b46cc934d137abbe1f9a6c3603146296a8ab1add. Headless Chromium exercised DST gap refusal, repeated-hour fold selection, create/edit/snooze/complete/cancel history, quiet-hours deferral, duplicate-scan deduplication, live API restart persistence over SQLite, profile-wide Dashboard reminder readback/open-job/dismiss, stale-reminder clearing and zero external requests/applications."
+      },
+      {
+        "command": "python -m tools.verification.catalogue",
+        "result": "PASS",
+        "details": "Catalogue validation passed after the reference-matrix update."
+      },
+      {
+        "command": "python -m tools.verification.progress validate",
+        "result": "PASS",
+        "details": "Progress journal validation passed."
+      },
+      {
+        "command": "python -m tools.verification.progress_dashboard --write && python -m tools.verification.progress_dashboard --check",
+        "result": "PASS",
+        "details": "Dashboard refreshed for the MJ-REF-047 NOT_RUN -> PARTIAL change; check reported CURRENT."
+      },
+      {
+        "command": "git diff --check",
+        "result": "PASS",
+        "details": "No whitespace errors."
+      },
+      {
+        "command": "docker run --rm -v <fresh-temp-clone>:/repo -w /repo ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f git /repo --log-opts=4bc80a7600faf60d9aab90f812771c865cce4144..b46cc934d137abbe1f9a6c3603146296a8ab1add --redact --no-banner --gitleaks-ignore-path /repo/.gitleaksignore",
+        "result": "PASS",
+        "details": "Fresh temporary clone checked out at b46cc934d137abbe1f9a6c3603146296a8ab1add; pinned Gitleaks 8.30.1 Docker image scanned 606 commits (7.71 MB) in 5.86s, exit 0, no leaks found. No local Gitleaks binary was used."
+      },
+      {
+        "command": "python -m tools.verification.commit_provenance --commit HEAD",
+        "result": "RUN_AFTER_EVIDENCE_COMMIT",
+        "details": "Evidence-only commit; required AI attribution trailers included and validated after commit."
+      }
+    ],
+    "source_sha256": {
+      "services/tracking/job_tasks.py": "a7107aafb8f9b2b175e8e81a6abcea795d5211bf844f6dab1de955b6a5afd48d",
+      "apps/api/job_tasks.py": "713cb5d88c1139ec3141f6b7eb49fa0e54e1003799830743cce113a6353fbe42",
+      "services/discovery/scheduler.py": "0e963c84a6c1052ea7866ead60d21c372bfae8e6e99c09f2237beb1b0657b047",
+      "apps/web/src/job-tasks.tsx": "ef2a4ab000b3d7984eaa5fc18f7d37cef3aad17719b2ee5f1a1e08dddbadedf5",
+      "apps/web/src/job-tasks-client.ts": "13047619ceb56e34cf415f4a31e68e555797e0d4020579742b9faf268ac054b7",
+      "apps/web/src/task-reminder-list.tsx": "186428530dea9c947dabc0bb9208d4ae7ed5d1f9594a2edb8773aafafa1a3d85",
+      "apps/web/src/main.tsx": "a78643f1280da18ccd50b71bcfeabbf71736ee395c1c73034544e40a3012d973",
+      "tests/integration/test_job_tasks_458.py": "c434c9e9169c6fcecd311c1459d56e1e190d19a7bdd80623a6cda7a227c01407",
+      "tests/integration/test_job_tasks_routes_458.py": "f2e064c2fc721812370e25b1e1867328c23787c36ebfe68907447f3de7c51b42",
+      "tests/unit/test_job_tasks_mount_458.py": "dfb7102f24f1e517cbcbbd961436c8f8a4206506960637a6820193a808a94e76",
+      "tests/browser/test_job_tasks_workflow_458.py": "1e02506e992d7bfc939486cd8a309bd6e89e688858d0404252df9a7d738e43f1",
+      "apps/web/src/job-tasks.test.tsx": "340e2696e83b838cd6b4fa4075ee167c48cc4c9ed4763c4b2553a453979cd632",
+      "apps/web/src/job-tasks-client.test.ts": "0dbe147646bae71bc760e8a78bcd34c84686893bad4a9d475d60183d0fe89c96",
+      "apps/web/src/task-reminder-list.test.tsx": "6de7260cb1e5aa25aa8eb323c426fba69fdd41d40ba481de3ed90e4d37a94ab6"
+    }
+  },
+  "remaining": [
+    "Overall result is PARTIAL and issue #458 remains OPEN because prerequisite MJ-REQ-153 (issue #154) is PARTIAL: only one monitored company-source pause/resume path is verified, while workspace-wide automation, specific queue, company and application pause/resume controls remain unbuilt/unverified. Completing MJ-REQ-153 to evidenced PASS is the remaining buildable gap blocking MJ-REF-047 PASS.",
+    "Queue foundations are not all complete: MJ-PR-034 INTEGRATED_PARTIAL, MJ-PR-042 QUEUED, MJ-PR-055 IN_PROGRESS and MJ-PR-073 INTEGRATED_PARTIAL; MJ-PR-148 is MERGED at 681ee0f825d4a2a19544f4fa80b1994f99092567.",
+    "Tasks are job-scoped and linked to applications only through owned-application job authority; there is no separate application_id field or application-detail task panel. The mounted UI is the per-job task panel plus the profile-wide Dashboard reminder list.",
+    "Hosted CI / required, fresh independent non-author review, protected merge, PostgreSQL/Redis, deployment and live-provider checks were NOT_RUN; local automated evidence uses temporary SQLite and loopback-only headless Chromium with zero external requests."
+  ]
+}
