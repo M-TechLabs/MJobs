@@ -8,6 +8,7 @@ import re
 
 _CURRENT = ContextVar("mjobs_ai_usage_receipt", default=None)
 _DIMENSION = re.compile(r"[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,127}\Z")
+_ERROR_CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}\Z")
 _MAX_ATTEMPTS = 16
 _MAX_INVOICES = 100
 _MAX_INVOICE_LINES = 200
@@ -37,21 +38,25 @@ def capture_usage_receipt():
         _CURRENT.reset(token)
 
 
-def capture_attempt(record):
-    attempts = _CURRENT.get()
-    if attempts is None or len(attempts) >= _MAX_ATTEMPTS:
-        return
-    attempts.append({
+def _sanitized_attempt(record):
+    """Keep only fixed provider metadata fields; never prompt text or PII."""
+    if "fallback" in record:
+        fallback = record.get("fallback") is True
+    else:
+        fallback = isinstance(record.get("fallback_reason"), str) and bool(record.get("fallback_reason"))
+    return {
         "provider": _dimension(record.get("provider")),
         "model": _dimension(record.get("model")),
         "status": record.get("status") if record.get("status") in {
             "SUCCESS", "FAILED", "RATE_LIMITED", "FALLBACK", "BUDGET_STOP"
         } else "FAILED",
-        "fallback": isinstance(record.get("fallback_reason"), str) and bool(record.get("fallback_reason")),
+        "fallback": fallback,
         "request_sent": record.get("request_sent") is True,
         "prompt_tokens": _nonnegative_int(record.get("prompt_tokens")),
         "completion_tokens": _nonnegative_int(record.get("completion_tokens")),
-        "estimated_cost_usd": _finite_nonnegative(record.get("estimated_cost")),
+        "estimated_cost_usd": _finite_nonnegative(
+            record.get("estimated_cost_usd", record.get("estimated_cost"))
+        ),
         "cost_provenance": record.get("cost_provenance") if record.get("cost_provenance") in {
             "PRICE_TABLE_ESTIMATE", "LOCAL_ZERO", "UNAVAILABLE", "NOT_SENT"
         } else "UNAVAILABLE",
@@ -61,7 +66,31 @@ def capture_attempt(record):
         } else "UNAVAILABLE",
         "provider_request_id": _optional_id(record.get("provider_request_id")),
         "latency_ms": _finite_nonnegative(record.get("latency_ms")) or 0.0,
-    })
+        "error_code": record.get("error_code") if (
+            isinstance(record.get("error_code"), str)
+            and _ERROR_CODE.fullmatch(record.get("error_code"))
+        ) else None,
+    }
+
+
+def capture_attempt(record):
+    attempts = _CURRENT.get()
+    if attempts is None or len(attempts) >= _MAX_ATTEMPTS:
+        return
+    if not isinstance(record, dict):
+        return
+    attempts.append(_sanitized_attempt(record))
+
+
+def sanitize_usage_receipt(attempts):
+    """Return a bounded, fixed-shape copy safe for durable logging/readback."""
+    if not isinstance(attempts, (list, tuple)):
+        return []
+    return [
+        _sanitized_attempt(record)
+        for record in attempts[:_MAX_ATTEMPTS]
+        if isinstance(record, dict)
+    ]
 
 
 def _nonnegative_int(value):
