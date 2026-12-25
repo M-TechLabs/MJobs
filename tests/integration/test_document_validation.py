@@ -55,6 +55,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_materials_prepared_for_another_job_never_reach_browser(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             jobs = {job["requisition"]: job for job in self.store.jobs("fixture")}
             app_a = generate.prepare(self.store, jobs["A"]["id"], "fixture", self.root)
             app_b = generate.prepare(self.store, jobs["B"]["id"], "fixture", self.root)
@@ -74,6 +75,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_cover_letter_content_tampering_fails_before_browser(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             app = generate.prepare(self.store, self.store.jobs()[0]["id"], "fixture", self.root)
             row = next(document for document in application_documents(self.store, app)
                        if document["kind"] == "cover-letter")
@@ -101,6 +103,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_swapped_legacy_job_specific_cover_letter_is_flagged_and_rejected(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             jobs = {job["requisition"]: job for job in self.store.jobs("fixture")}
             app_a = generate.prepare(self.store, jobs["A"]["id"], "fixture", self.root)
             app_b = generate.prepare(self.store, jobs["B"]["id"], "fixture", self.root)
@@ -137,6 +140,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_swapped_tailored_resume_with_rewritten_job_ids_is_rejected_by_fingerprint(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             jobs = {job["requisition"]: job for job in self.store.jobs("fixture")}
             app_a = generate.prepare(self.store, jobs["A"]["id"], "fixture", self.root)
             app_b = generate.prepare(self.store, jobs["B"]["id"], "fixture", self.root,
@@ -173,6 +177,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_swapped_tailored_resume_with_stripped_job_ids_is_rejected(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             jobs = {job["requisition"]: job for job in self.store.jobs("fixture")}
             app_a = generate.prepare(self.store, jobs["A"]["id"], "fixture", self.root)
             app_b = generate.prepare(self.store, jobs["B"]["id"], "fixture", self.root,
@@ -204,6 +209,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_rewritten_job_id_on_wrong_job_cover_letter_is_rejected_by_snapshot(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             jobs = {job["requisition"]: job for job in self.store.jobs("fixture")}
             app_a = generate.prepare(self.store, jobs["A"]["id"], "fixture", self.root)
             app_b = generate.prepare(self.store, jobs["B"]["id"], "fixture", self.root)
@@ -233,6 +239,7 @@ class DocumentValidationTests(unittest.TestCase):
     def test_legacy_generic_cover_letter_without_job_identity_is_rejected_before_browser(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             app = generate.prepare(self.store, self.store.jobs()[0]["id"], "fixture", self.root)
             with self.store.engine.begin() as connection:
                 connection.execute(update(m.documents).where(

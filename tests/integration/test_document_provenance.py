@@ -105,6 +105,9 @@ class DocumentProvenanceTests(unittest.TestCase):
         files = {str(p):p.read_bytes() for p in (self.root/app_id).rglob('*') if p.is_file()}
         config = Config('alembic.ini')
         config.set_main_option('sqlalchemy.url', str(self.store.engine.url).replace('%','%%'))
+        # Newer company confirmations refuse their own lossy downgrade first.
+        with self.store.engine.begin() as c:
+            c.execute(text('DELETE FROM company_name_confirmations'))
         with patch.dict(os.environ, {'MJOBS_DATABASE_URL':str(self.store.engine.url)}):
             with self.assertRaisesRegex(RuntimeError, 'Refusing to discard document generation provenance'):
                 command.downgrade(config, 'e9024a1b7c30')

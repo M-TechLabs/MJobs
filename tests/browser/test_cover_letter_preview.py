@@ -276,8 +276,9 @@ class CoverLetterPreviewBrowserTests(unittest.TestCase):
                 self.assertEqual(self._error_code(stale_profile_result),
                                  "COVER_LETTER_PREVIEW_PROFILE_STALE")
                 self.assertNotIn("preview_text", stale_profile_result.json())
-                expect(page.get_by_role("alert").first).to_contain_text(
-                    "selected profile or job changed")
+                # The job decision brief can raise its own alert for the same change.
+                expect(page.get_by_role("alert").filter(
+                    has_text="selected profile or job changed")).to_be_visible()
 
                 # Refresh the profile in the actual UI; a fresh bound preview
                 # should work before the next independent stale-job case.
@@ -312,8 +313,9 @@ class CoverLetterPreviewBrowserTests(unittest.TestCase):
                 self.assertEqual(self._error_code(stale_job_result),
                                  "COVER_LETTER_PREVIEW_JOB_STALE")
                 self.assertNotIn("preview_text", stale_job_result.json())
-                expect(page.get_by_role("alert").first).to_contain_text(
-                    "selected profile or job changed")
+                # The job decision brief can raise its own alert for the same change.
+                expect(page.get_by_role("alert").filter(
+                    has_text="selected profile or job changed")).to_be_visible()
 
                 page.reload(wait_until="domcontentloaded")
                 page.get_by_role("navigation", name="Main navigation").get_by_role(

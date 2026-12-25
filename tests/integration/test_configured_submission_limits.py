@@ -24,6 +24,7 @@ from services.applications.attempt_history import (
     FINISHED, STARTED, _event_id, finish_attempt, input_fingerprint, input_snapshot,
 )
 from tests.integration.mock_admission_review_fixture import prepare_mock_admission_review
+from services.company_discovery.domains import confirm_company_name
 from services.dedupe.routes import route_underlying_key
 from services.discovery import pipeline
 from services.discovery.search_profiles import get_search_profile, save_search_profile
@@ -796,6 +797,9 @@ class ConfiguredSubmissionLimitTests(unittest.TestCase):
         second_profile = {**PROFILE, "id": "fixture-route-cap-second",
                           "email": "route-cap-second@example.test"}
         self.store.save_profile(second_profile)
+        job = self.store.job(first["job_id"])
+        confirm_company_name(self.store, job["company_id"], job["company"],
+                             profile_id=second_profile["id"], job_id=job["id"])
         second_id = prepare(self.store, first["job_id"], second_profile["id"], self.root)
         self.store.transition(second_id, ["PREPARED"], "FILLING")
         self.store.transition(second_id, ["FILLING"], "READY_TO_SUBMIT")
