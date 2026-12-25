@@ -14,6 +14,7 @@ from packages.persistence.store import Store
 from services.applications.mock_adapter import _preflight
 from services.discovery.pipeline import MockClient, discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 
@@ -41,7 +42,8 @@ class ApplicationFormAnalysisIntegrationTests(unittest.TestCase):
         profile = self.store.profile(application["profile_id"], application["profile_version"])
         return application, route, profile
 
-    def analyze(self, origin, application, route, profile, edit_questionnaire):
+    def analyze(self, origin, application, route, profile, edit_questionnaire,
+                *, review_answers=False):
         client = MockClient(origin)
         original_get = MockClient.get
 
@@ -56,6 +58,9 @@ class ApplicationFormAnalysisIntegrationTests(unittest.TestCase):
 
         try:
             with patch.object(MockClient, "get", with_metadata):
+                if review_answers:
+                    # Review the saved answers against this exact edited form.
+                    record_mock_slot_reviews(self.store, application["id"], origin)
                 return _preflight(self.store, application, route, profile,
                                   {"resume", "cover-letter"}, client)
         finally:
@@ -89,7 +94,8 @@ class ApplicationFormAnalysisIntegrationTests(unittest.TestCase):
                     "value": "PRIVATE_CURRENT_VALUE",
                 })
 
-            result = self.analyze(origin, application, route, profile, add_metadata)
+            result = self.analyze(origin, application, route, profile, add_metadata,
+                                  review_answers=True)
 
             self.assertEqual(result["result"], "PASS")
             mappings = {row["question_id"]: row for row in result["mappings"]}

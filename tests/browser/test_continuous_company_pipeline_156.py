@@ -29,6 +29,7 @@ from services.discovery.sources.remotive import (
 )
 from services.applications.attempt_history import read_attempt_history
 from services.tracking.applications import read_application_tracking
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.browser.test_mock_run_controls import MockRunBrowserHarness, ROOT
 from tests.browser.encrypted_mock_session_runner import EncryptedMockSessionMixin
 from tests.integration.test_remotive import RAW_REMOTIVE_PAYLOAD
@@ -938,6 +939,8 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         expect(
             self.panel.get_by_role("button", name="Submit to local mock", exact=True)
         ).to_be_disabled()
+        # Every saved answer on this form is reviewed for this application first.
+        record_mock_slot_reviews(self.store, self.app_id, self.fixture)
         with self.page.expect_response(
             lambda response: response.request.method == "POST"
             and response.url.endswith("/mock-run")
