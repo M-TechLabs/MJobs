@@ -2,49 +2,71 @@
   "requirement_id": "MJ-REQ-231",
   "issue": 232,
   "status": "PARTIAL",
-  "recorded_at_utc": "2026-12-25T19:59:18Z",
-  "base_origin_main": "91416fb6bd434e9f61965d99a6305c989b5866d5",
-  "tested_source_commit": "91c91742643a1da54dd9abf2cbe2130b866de22f",
-  "scope": "Headless synthetic browser verification of company-source pagination and browser memory on current origin/main.",
+  "recorded_at_utc": "2026-12-25T20:12:38Z",
+  "base_origin_main": "155796e8c1494af1b781ea677c821a1a2c9dd8c0",
+  "current_main_merge_commit": "48fb76844571b97f5e5c18c30f84bbb51ceaf1d2",
+  "tested_source_commit": "f77295a63c2b87a6de2be6b6866b25b27c03aafe",
+  "scope": "GC-stabilized heap observations across repeated headless browser page cycles on the PR branch merged with current origin/main.",
+  "diagnosis": {
+    "prior_uncollected_one_shot_growth_bytes": 20970316,
+    "interpretation": "The large one-shot delta was measurement noise from uncollected garbage. HeapProfiler.collectGarbage before every reading produced sub-1 MiB spreads across repeated page cycles, without an accumulating trend.",
+    "selected_bound_bytes": 4194304,
+    "bound_reason": "4 MiB is 4.34 times the largest observed spread in the three final runs (966,712 bytes), and is far below the approximately 32 MiB forced allocation.",
+    "no_application_fix_needed": true
+  },
   "checks": [
     {
       "name": "web_build",
       "command": "npm --prefix apps/web run build",
       "result": "PASS",
-      "summary": "TypeScript typecheck and Vite production build passed; Vite emitted the existing large-chunk advisory (1.78 MB minified JS)."
+      "summary": "TypeScript typecheck and Vite production build passed on the earlier branch base; current origin/main added no apps/web source changes and this patch only changes browser-test code."
     },
     {
-      "name": "headless_company_source_browser_memory",
+      "name": "headless_company_source_heap_stability",
       "command": "$env:MJOBS_RUN_COMPANY_SOURCE_PAGINATION_232='1'; python -m pytest -q -s --tb=short tests/browser/test_company_source_view_pagination_232.py",
       "result": "PASS",
-      "summary": "1 passed in 32.38s using headless Chromium and a synthetic SQLite-backed fixture on the rebased current-main branch.",
-      "observations": {
+      "repetitions_on_exact_source_commit": 3,
+      "summary": "Three one-at-a-time headless Chromium runs passed on the exact source commit after merging current origin/main. Each run forced GC before every JSHeapUsedSize sample, recorded five samples across four page cycles, and rejected a retained-allocation negative control with the same 4 MiB spread assertion.",
+      "runs": [
+        {
+          "duration": "35.62s",
+          "retained_heap_samples_bytes": [11518764, 11086532, 11777068, 11617476, 11793280],
+          "retained_heap_spread_bytes": 706748,
+          "forced_growth_bytes": 31925332,
+          "forced_growth_rejected": true
+        },
+        {
+          "duration": "37.53s",
+          "retained_heap_samples_bytes": [11511456, 12478168, 11557544, 11600744, 11648564],
+          "retained_heap_spread_bytes": 966712,
+          "forced_growth_bytes": 31981736,
+          "forced_growth_rejected": true
+        },
+        {
+          "duration": "37.32s",
+          "retained_heap_samples_bytes": [11493140, 11138680, 11727824, 11735680, 11735460],
+          "retained_heap_spread_bytes": 597000,
+          "forced_growth_bytes": 31968276,
+          "forced_growth_rejected": true
+        }
+      ],
+      "fixture": {
         "synthetic_company_sources": 2000,
         "page_size": 40,
-        "initial_dom_rows": 40,
-        "final_dom_rows": 40,
-        "distinct_source_rows_seen_across_two_pages": 80,
-        "api_page_requests": 8,
-        "js_heap_before_bytes": 18368900,
-        "js_heap_after_bytes": 22064132,
-        "page_navigation_growth_bytes": 3695232,
-        "page_navigation_growth_limit_bytes": 16777216,
-        "forced_heap_after_bytes": 54223564,
-        "forced_growth_bytes": 32159432,
-        "forced_growth_rejected": true,
-        "minimum_observed_free_host_memory_gb": 8.82
+        "api_rows_per_page_max": 40,
+        "mounted_dom_rows_max": 40
       },
-      "acceptance_observed": "Every company-source API response was requested with limit=40 and returned no more than 40 rows; two visited pages exposed 80 distinct source IDs out of 2,000, and the mounted source table remained at 40 rows. Ordinary navigation grew JS heap by 3,695,232 bytes under the 16 MiB bound; an intentionally retained 32,159,432-byte allocation was rejected by the same assertion."
+      "minimum_sampled_free_host_memory_gb": 5.97
     },
     {
       "name": "stated_posting_job_application_database_volumes",
       "result": "NOT_RUN",
-      "reason": "The 100,000-posting, 10,000-canonical-job and 2,000-application probe requires disposable PostgreSQL, which this task explicitly excludes."
+      "reason": "The 100,000-posting, 10,000-canonical-job and 2,000-application probe requires PostgreSQL, which this task excludes."
     },
     {
       "name": "local_gitleaks",
       "result": "NOT_RUN",
-      "reason": "No local scanner was run; any gitleaks scan must use the authorized Docker image on a fresh temporary clone or the CI secret-scan job."
+      "reason": "No local scanner was run; gitleaks is allowed only through the pinned Docker image on a fresh temporary clone or the CI secret-scan job."
     },
     {
       "name": "full_suites_and_sustained_load",
@@ -52,10 +74,10 @@
       "reason": "Full suites, sustained multi-user load, 250,000-plus postings, and multi-profile latency targets are outside this bounded headless run."
     }
   ],
-  "development_note": "A prior 4,000,000-entry negative-control allocation grew the measured heap by 16,139,320 bytes, just below the 16 MiB bound. The control was increased to 8,000,000 entries and the final run demonstrated rejection. Two intervening browser attempts were stopped when free host memory fell below 4 GB, followed by the requested 10-minute waits and rechecks.",
+  "development_note": "A diagnostic run with the previous 16 MiB limit recorded five post-GC samples with a 571,812-byte spread. A first 4,000,000-entry negative-control array grew by 16,139,320 bytes, so it did not cross the limit; the control was increased to 8,000,000 entries. Two runs were interrupted when free memory fell below 4 GB; after the requested waits and rechecks, the final three runs completed above the 4 GB floor.",
   "limitations": [
-    "The browser result proves the 2,000-source listing path only; database-backed posting, canonical-job and application scale remains NOT_RUN in this task.",
-    "The JS heap values are single-run observations, not a memory SLA or sustained-load measurement.",
+    "The browser result proves the 2,000-source listing path only; database-backed posting, canonical-job, and application scale remains NOT_RUN.",
+    "The 4 MiB bound is a local browser-test regression threshold, not a production memory SLA.",
     "MJ-REQ-231 remains PARTIAL and issue #232 remains OPEN."
   ],
   "safety": {
