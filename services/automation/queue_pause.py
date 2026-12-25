@@ -23,12 +23,17 @@ QUEUE_PAUSE_CODES = frozenset({
     "AUTOMATION_AI_PROCESSING_DISABLED",
     "AUTOMATION_APPLICATION_PREP_DISABLED",
     "AUTOMATION_DOCUMENT_GENERATION_DISABLED",
+    "AUTOMATION_COMPANY_DISCOVERY_DISABLED",
     COMPANY_PAUSED_CODE,
 })
 
 _QUEUE_SWITCHES = {
     "AI_EVALUATE_QUEUED": ("ai_processing_enabled",),
     "PREPARE": ("application_prep_enabled", "document_generation_enabled"),
+    "RESUME_EXTRACT_QUEUED": ("document_generation_enabled",),
+    "UPLOADED_RESUME_COMPARE_QUEUED": ("document_generation_enabled",),
+    "COMPANY_SOURCE_REFRESH": ("company_discovery_enabled",),
+    "COMPANY_DISCOVER": ("company_discovery_enabled",),
 }
 QUEUE_PAUSE_KINDS = frozenset(_QUEUE_SWITCHES)
 RESUME_COLLECTION_CHECKPOINT = "resume_collection_checkpoint"
@@ -38,14 +43,34 @@ INTERNAL_RESUME_CHECKPOINTS = frozenset({
 })
 
 
-def _profile_id(kind, entity_id, params):
-    if isinstance(entity_id, str) and entity_id:
-        return entity_id
-    if isinstance(params, dict):
+def _profile_ids(kind, entity_id, params):
+    """Resolve profile bindings without mistaking resume/source IDs for profiles."""
+    params = params if isinstance(params, dict) else {}
+    profile_ids = set()
+    if kind in {"AI_EVALUATE_QUEUED", "PREPARE"}:
+        for profile_id in (params.get("profile_id"), entity_id):
+            if isinstance(profile_id, str) and profile_id:
+                profile_ids.add(profile_id)
+    elif kind in {"RESUME_EXTRACT_QUEUED", "UPLOADED_RESUME_COMPARE_QUEUED"}:
         profile_id = params.get("profile_id")
         if isinstance(profile_id, str) and profile_id:
-            return profile_id
-    return None
+            profile_ids.add(profile_id)
+    elif kind in {"COMPANY_SOURCE_REFRESH", "COMPANY_DISCOVER"}:
+        profile_id = params.get("profile_id")
+        if isinstance(profile_id, str) and profile_id:
+            profile_ids.add(profile_id)
+        listed = params.get("profile_ids")
+        if isinstance(listed, list):
+            profile_ids.update(
+                item for item in listed if isinstance(item, str) and item
+            )
+        if kind == "COMPANY_SOURCE_REFRESH":
+            verification = params.get("verification")
+            if isinstance(verification, dict):
+                profile_id = verification.get("profile_id")
+                if isinstance(profile_id, str) and profile_id:
+                    profile_ids.add(profile_id)
+    return sorted(profile_ids)
 
 
 def queue_pause_reason_for_profile(profile, kind):
@@ -196,8 +221,7 @@ def queue_pause_reason(store, connection, kind, entity_id, params, *, operation_
     """Resolve profile switch and company-wide pause state for a queued operation."""
     if kind not in _QUEUE_SWITCHES:
         return None
-    profile_id = _profile_id(kind, entity_id, params)
-    if profile_id is not None:
+    for profile_id in _profile_ids(kind, entity_id, params):
         try:
             profile = store.profile(profile_id, connection=connection)
         except NoResultFound:
@@ -249,18 +273,23 @@ def filter_paused_queue_rows(connection, rows):
         eligible_idx += 1
         if row_company_ids and (row_company_ids & paused_companies):
             continue
-        profile_id = _profile_id(kind, row["entity_id"], row["params"])
-        if profile_id is None:
+        profile_ids = _profile_ids(kind, row["entity_id"], row["params"])
+        if not profile_ids:
             result.append(row)
             continue
-        if profile_id not in cache:
-            preferences = _stored_profile_preferences(connection, profile_id)
-            cache[profile_id] = (
-                {"preferences": preferences} if preferences is not None else None
-            )
-        profile = cache[profile_id]
-        if (profile is not None
-                and queue_pause_reason_for_profile(profile, kind) is not None):
+        paused = False
+        for profile_id in profile_ids:
+            if profile_id not in cache:
+                preferences = _stored_profile_preferences(connection, profile_id)
+                cache[profile_id] = (
+                    {"preferences": preferences} if preferences is not None else None
+                )
+            profile = cache[profile_id]
+            if (profile is not None
+                    and queue_pause_reason_for_profile(profile, kind) is not None):
+                paused = True
+                break
+        if paused:
             continue
         result.append(row)
     return result
