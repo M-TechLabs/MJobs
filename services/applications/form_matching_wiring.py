@@ -8,7 +8,9 @@ ambiguous, malformed, duplicate, or absent evidence yields
 
 The visual/OCR tier belongs to issue #132 (OCR) and is intentionally not wired
 here. Every resolver call attests ``trusted_visual_ocr_capability=False``, so
-an observation with no earlier evidence fails closed to manual review. No
+an observation with no earlier evidence fails closed to manual review. The
+surrounding-text tier uses bounded static DOM text adjacent to a control,
+excluding associated label text and any value-bearing control content. No
 answer, control value, or page text is retained in a result or audit payload.
 """
 from __future__ import annotations
@@ -434,6 +436,83 @@ _MATCH_CONTROL_SCRIPT = r"""(form, request) => {
     const value = String(node.textContent || '').replace(/\s+/g, ' ').trim();
     return value ? value : null;
   };
+  const normalizedText = value => {
+    const collapsed = String(value || '').replace(/\s+/g, ' ').trim();
+    return collapsed || null;
+  };
+  const controlSelector = 'input,select,textarea,button,option,script,style';
+  const barrierSelector = 'input,select,textarea,button,option,script,style,'
+    + 'label,legend,h1,h2,h3,h4,h5,h6';
+  const boundaryTags = new Set(['form', 'section', 'article', 'main', 'fieldset']);
+  const associatedLabelText = (element, node) => {
+    const parent = node.nodeType === 1 ? node : node.parentElement;
+    if (!parent || !parent.closest) return false;
+    const label = parent.closest('label');
+    return Boolean(label && Array.from(element.labels || []).includes(label));
+  };
+  const surroundingTextOf = element => {
+    const hasAnyControlAfter = node => {
+      for (const control of all) {
+        if (control === element) continue;
+        const tagName = control.tagName.toLowerCase();
+        if (tagName === 'input'
+            && (control.getAttribute('type') || 'text').toLowerCase() === 'hidden') continue;
+        if (control.disabled) continue;
+        if (control.getClientRects().length === 0
+            || getComputedStyle(control).visibility === 'hidden'
+            || getComputedStyle(control).display === 'none') continue;
+        if (node.compareDocumentPosition(control)
+            & Node.DOCUMENT_POSITION_FOLLOWING) return true;
+      }
+      return false;
+    };
+    const nearest = (start, direction) => {
+      let node = start;
+      for (let step = 0; step < 4; step += 1) {
+        node = direction === 'previous' ? node.previousSibling : node.nextSibling;
+        if (!node) return { text: null, blocked: false };
+        if (node.nodeType === 3) {
+          if (associatedLabelText(element, node)) return { text: null, blocked: true };
+          const text = normalizedText(node.textContent);
+          if (text !== null) {
+            if (direction === 'next' && hasAnyControlAfter(node)) {
+              return { text: null, blocked: true };
+            }
+            return { text, blocked: false };
+          }
+          continue;
+        }
+        if (node.nodeType !== 1) continue;
+        if (associatedLabelText(element, node)) return { text: null, blocked: true };
+        if (node.matches(barrierSelector)) return { text: null, blocked: true };
+        if (node.querySelector(controlSelector)) return { text: null, blocked: true };
+        const text = normalizedText(node.textContent);
+        if (text !== null) {
+          if (direction === 'next' && hasAnyControlAfter(node)) {
+            return { text: null, blocked: true };
+          }
+          return { text, blocked: false };
+        }
+      }
+      return { text: null, blocked: false };
+    };
+    let anchor = element;
+    for (let depth = 0; depth < 4; depth += 1) {
+      const before = nearest(anchor, 'previous');
+      const after = nearest(anchor, 'next');
+      if (before.text !== null || after.text !== null) {
+        return normalizedText((before.text || '') + ' ' + (after.text || ''));
+      }
+      if (before.blocked || after.blocked) break;
+      const parent = anchor.parentElement;
+      if (!parent || parent === form
+          || boundaryTags.has(parent.tagName.toLowerCase())
+          || (parent.tagName.toLowerCase() === 'label'
+              && Array.from(element.labels || []).includes(parent))) break;
+      anchor = parent;
+    }
+    return null;
+  };
   const implicitRole = element => {
     const tag = element.tagName.toLowerCase();
     const type = (element.getAttribute('type') || 'text').toLowerCase();
@@ -480,6 +559,8 @@ _MATCH_CONTROL_SCRIPT = r"""(form, request) => {
     const fieldset = element.closest('fieldset');
     const legendText = fieldset ? textOf(fieldset.querySelector('legend')) : null;
     if (legendText !== null && legendText.length > maxText) return null;
+    const nearbyText = surroundingTextOf(element);
+    if (nearbyText !== null && nearbyText.length > maxText) return null;
     const attr = name => {
       const value = element.getAttribute(name);
       return value === null ? null : String(value);
@@ -515,7 +596,7 @@ _MATCH_CONTROL_SCRIPT = r"""(form, request) => {
       aria_label: values.aria_label,
       role: values.role || implicitRole(element),
       labels,
-      nearby_text: null,
+      nearby_text: nearbyText,
       section_heading: headingText,
       fieldset_legend: legendText,
       adapter_fields: matched,
