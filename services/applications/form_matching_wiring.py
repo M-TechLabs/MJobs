@@ -451,13 +451,18 @@ _MATCH_CONTROL_SCRIPT = r"""(form, request) => {
     return Boolean(label && Array.from(element.labels || []).includes(label));
   };
   const surroundingTextOf = element => {
-    const hasControlAfter = node => {
-      let sibling = node.nextSibling;
-      while (sibling) {
-        if (sibling.nodeType === 1
-            && (sibling.matches(controlSelector)
-                || sibling.querySelector(controlSelector))) return true;
-        sibling = sibling.nextSibling;
+    const hasAnyControlAfter = node => {
+      for (const control of all) {
+        if (control === element) continue;
+        const tagName = control.tagName.toLowerCase();
+        if (tagName === 'input'
+            && (control.getAttribute('type') || 'text').toLowerCase() === 'hidden') continue;
+        if (control.disabled) continue;
+        if (control.getClientRects().length === 0
+            || getComputedStyle(control).visibility === 'hidden'
+            || getComputedStyle(control).display === 'none') continue;
+        if (node.compareDocumentPosition(control)
+            & Node.DOCUMENT_POSITION_FOLLOWING) return true;
       }
       return false;
     };
@@ -465,34 +470,40 @@ _MATCH_CONTROL_SCRIPT = r"""(form, request) => {
       let node = start;
       for (let step = 0; step < 4; step += 1) {
         node = direction === 'previous' ? node.previousSibling : node.nextSibling;
-        if (!node) return null;
+        if (!node) return { text: null, blocked: false };
         if (node.nodeType === 3) {
-          if (associatedLabelText(element, node)) return null;
+          if (associatedLabelText(element, node)) return { text: null, blocked: true };
           const text = normalizedText(node.textContent);
           if (text !== null) {
-            if (direction === 'next' && hasControlAfter(node)) return null;
-            return text;
+            if (direction === 'next' && hasAnyControlAfter(node)) {
+              return { text: null, blocked: true };
+            }
+            return { text, blocked: false };
           }
           continue;
         }
         if (node.nodeType !== 1) continue;
-        if (node.matches(barrierSelector)) return null;
-        if (node.querySelector(controlSelector)) return null;
+        if (associatedLabelText(element, node)) return { text: null, blocked: true };
+        if (node.matches(barrierSelector)) return { text: null, blocked: true };
+        if (node.querySelector(controlSelector)) return { text: null, blocked: true };
         const text = normalizedText(node.textContent);
         if (text !== null) {
-          if (direction === 'next' && hasControlAfter(node)) return null;
-          return text;
+          if (direction === 'next' && hasAnyControlAfter(node)) {
+            return { text: null, blocked: true };
+          }
+          return { text, blocked: false };
         }
       }
-      return null;
+      return { text: null, blocked: false };
     };
     let anchor = element;
     for (let depth = 0; depth < 4; depth += 1) {
       const before = nearest(anchor, 'previous');
       const after = nearest(anchor, 'next');
-      if (before !== null || after !== null) {
-        return normalizedText((before || '') + ' ' + (after || ''));
+      if (before.text !== null || after.text !== null) {
+        return normalizedText((before.text || '') + ' ' + (after.text || ''));
       }
+      if (before.blocked || after.blocked) break;
       const parent = anchor.parentElement;
       if (!parent || parent === form
           || boundaryTags.has(parent.tagName.toLowerCase())
