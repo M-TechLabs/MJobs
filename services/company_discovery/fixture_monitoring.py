@@ -24,6 +24,9 @@ from workers.dispatch import enqueue_operation
 MARKER = 'direct-company-source-v1'
 RECEIPT = 'FIXTURE_COMPANY_SOURCE_REFRESHED'
 ACTIVE = {'QUEUED', 'RUNNING'}
+SWITCH_REFUSAL_CODES = frozenset({
+    'AUTOMATION_COMPANY_DISCOVERY_DISABLED', 'COMPANY_DISCOVERY_DISABLED',
+})
 
 
 def _instant(value):
@@ -181,6 +184,11 @@ def schedule_fixture_sources(store, origin, at=None):
             continue
         with store.engine.begin() as connection:
             _begin(connection)
+            fixture_profile = initial['source_snapshot'].get('fixture', {}).get('profile_id')
+            if (isinstance(fixture_profile, str) and fixture_profile
+                    and not company_discovery_profile_on(store, connection, fixture_profile)):
+                skipped.append(dict(source_id=initial['source_id'], reason='AUTOMATION_COMPANY_DISCOVERY_DISABLED'))
+                continue
             # Profile -> source -> monitor -> operation is the import lock order.
             try:
                 _validate(connection, origin, initial, lock=True)
@@ -191,22 +199,27 @@ def schedule_fixture_sources(store, origin, at=None):
                 continue
             if monitor['status'] == 'BLOCKED':
                 continue
-            fixture_profile = monitor['source_snapshot'].get('fixture', {}).get('profile_id')
-            if not company_discovery_profile_on(store, connection, fixture_profile):
-                skipped.append(dict(source_id=initial['source_id'], reason='AUTOMATION_COMPANY_DISCOVERY_DISABLED'))
-                continue
             previous = _row(connection, m.operations, monitor['operation_id']) if monitor['operation_id'] else None
             if previous and previous['state'] in ACTIVE:
                 continue
             if previous and monitor['status'] == 'SCHEDULED':
-                # The worker owns retries until terminal. Never redraw the same retry delay.
-                failures = monitor['failure_count'] + 1
-                blocked = previous['state'] != 'FAILED' or failures >= 3
-                connection.execute(update(m.company_source_monitoring).where(m.company_source_monitoring.c.id == monitor['id']).values(
-                    status='BLOCKED' if blocked else 'FAILED', failure_count=failures,
-                    last_error='FIXTURE_MONITOR_OPERATION_' + previous['state'],
-                    next_due=(at + timedelta(seconds=monitor['poll_interval'] * 2 ** min(failures, 5))).isoformat(), updated_at=at.isoformat()))
-                continue
+                if (previous['state'] == 'BLOCKED'
+                        and previous['error'] in SWITCH_REFUSAL_CODES):
+                    # A switch refusal happens before the source is touched; it is
+                    # not a monitor failure. Release the stale pointer so a later
+                    # enabled tick can schedule a fresh attempt at the same due time.
+                    connection.execute(update(m.company_source_monitoring).where(m.company_source_monitoring.c.id == monitor['id']).values(
+                        status='IDLE', updated_at=at.isoformat()))
+                    monitor = {**monitor, 'status': 'IDLE'}
+                else:
+                    # The worker owns retries until terminal. Never redraw the same retry delay.
+                    failures = monitor['failure_count'] + 1
+                    blocked = previous['state'] != 'FAILED' or failures >= 3
+                    connection.execute(update(m.company_source_monitoring).where(m.company_source_monitoring.c.id == monitor['id']).values(
+                        status='BLOCKED' if blocked else 'FAILED', failure_count=failures,
+                        last_error='FIXTURE_MONITOR_OPERATION_' + previous['state'],
+                        next_due=(at + timedelta(seconds=monitor['poll_interval'] * 2 ** min(failures, 5))).isoformat(), updated_at=at.isoformat()))
+                    continue
             if not monitor['next_due'] or _instant(monitor['next_due']) > at:
                 continue
             binding = monitor['source_snapshot']['fixture']
@@ -215,8 +228,11 @@ def schedule_fixture_sources(store, origin, at=None):
                 fixture_origin=binding['origin'], monitoring_revision=monitor['revision'],
                 source_version=source_version(monitor['source_snapshot']), scheduled_for=monitor['next_due'],
                 predecessor_operation_id=monitor['operation_id'], fetch_mode='FIXTURE')
+            task_key = f"fixture-monitor:{monitor['id']}:{monitor['revision']}:{monitor['next_due']}"
+            if monitor['operation_id']:
+                task_key += f":{monitor['operation_id']}"
             operation_id = enqueue_operation(store, 'COMPANY_DISCOVER', monitor['source_id'], params,
-                connection=connection, task_key=f"fixture-monitor:{monitor['id']}:{monitor['revision']}:{monitor['next_due']}")
+                connection=connection, task_key=task_key)
             connection.execute(update(m.company_source_monitoring).where(m.company_source_monitoring.c.id == monitor['id']).values(
                 status='SCHEDULED', operation_id=operation_id, updated_at=at.isoformat()))
             scheduled.append(dict(source_id=monitor['source_id'], operation_id=operation_id, scheduled_for=monitor['next_due']))

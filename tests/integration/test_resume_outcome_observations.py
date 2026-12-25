@@ -1032,3 +1032,60 @@ class ResumeOutcomeMigrationTests(unittest.TestCase):
                     self.assertTrue(inspect(store.engine).has_table("resume_outcome_bindings"))
                 finally:
                     store.engine.dispose()
+
+    def test_downgrade_refuses_user_chosen_applied_date_differing_from_reported_day(self):
+        with tempfile.TemporaryDirectory(prefix="mjobs-resume-outcomes-applied-on-") as directory:
+            url = f"sqlite:///{(Path(directory) / 'applied-on.db').as_posix()}"
+            config = Config("alembic.ini")
+            config.set_main_option("sqlalchemy.url", url.replace("%", "%%"))
+            with patch.dict(os.environ, {"MJOBS_DATABASE_URL": url}):
+                command.upgrade(config, "head")
+                store = Store(url)
+                try:
+                    with store.engine.begin() as connection:
+                        connection.execute(m.profiles.insert().values(
+                            id="synthetic", name="Synthetic",
+                            email="synthetic@example.invalid", version="v1"))
+                        connection.execute(text(
+                            "INSERT INTO resume_outcome_bindings "
+                            "(id, profile_id, application_id, document_id, document_version, "
+                            "document_sha256, variant_id, reported_at, applied_on, request_id, "
+                            "created_at, revision) VALUES "
+                            "('binding-applied', 'synthetic', 'application-applied', "
+                            "'document-applied', 1, '{}', 'variant-applied', "
+                            "'2026-11-01T10:00:00+00:00', '2026-11-02', 'report-applied', "
+                            "'2026-11-01T10:00:00+00:00', 1)"
+                        ))
+                    with self.assertRaisesRegex(
+                            RuntimeError, "Refusing to discard user-chosen applied dates"):
+                        command.downgrade(config, "20261223ak01")
+                    self.assertIn("applied_on", {
+                        column["name"] for column in
+                        inspect(store.engine).get_columns("resume_outcome_bindings")})
+                    self.assertTrue(inspect(store.engine).has_table("resume_outcome_revisions"))
+                    with store.engine.connect() as connection:
+                        self.assertEqual(tuple(connection.execute(text(
+                            "SELECT reported_at, applied_on FROM resume_outcome_bindings "
+                            "WHERE id = 'binding-applied'")).one()),
+                            ("2026-11-01T10:00:00+00:00", "2026-11-02"))
+                    # When applied_on is redundant with the reported UTC day, the
+                    # predecessor schema can be restored without losing a choice.
+                    with store.engine.begin() as connection:
+                        connection.execute(text(
+                            "UPDATE resume_outcome_bindings SET applied_on = '2026-11-01' "
+                            "WHERE id = 'binding-applied'"))
+                    command.downgrade(config, "20261223ak01")
+                    self.assertNotIn("applied_on", {
+                        column["name"] for column in
+                        inspect(store.engine).get_columns("resume_outcome_bindings")})
+                    self.assertFalse(inspect(store.engine).has_table("resume_outcome_revisions"))
+                    with store.engine.connect() as connection:
+                        self.assertEqual(
+                            connection.execute(text(
+                                "SELECT version_num FROM alembic_version")).scalar_one(),
+                            "20261223ak01")
+                        self.assertEqual(connection.execute(text(
+                            "SELECT COUNT(*) FROM resume_outcome_bindings "
+                            "WHERE id = 'binding-applied'")).scalar_one(), 1)
+                finally:
+                    store.engine.dispose()

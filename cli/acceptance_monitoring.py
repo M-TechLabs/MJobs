@@ -13,10 +13,11 @@ from pathlib import Path
 import re
 import subprocess
 import time
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 import httpx
 
+from cli.company_source_pages import read_company_source_pages
 from cli import local_persistence_acceptance as persistence
 from cli.compose_recovery import (collect_baseline_job_inventory, validate_public_job_inventory,
     validate_baseline, verify_recovered_application, compare_public_job_inventory,
@@ -201,6 +202,15 @@ def _search(session, search_id):
     return matches[0]
 
 
+def _company_source_rows(session, profile_id):
+    return read_company_source_pages(
+        lambda params: session.get('/company-sources/view?' + urlencode(params)),
+        profile_id,
+        fail=lambda code: _require(False, code),
+        error_code='MONITOR_SOURCE_VIEW_INVALID',
+    )
+
+
 def _select(session, source_id, search_profile_id):
     profile_id = session.baseline['profile_id']
     proofs = [row for row in session.baseline.get('discovery_search_proofs', [])
@@ -209,7 +219,7 @@ def _select(session, source_id, search_profile_id):
     search_id = search_profile_id or proofs[-1]['search_profile_id']
     _require(any(row['search_profile_id'] == search_id for row in proofs), 'MONITOR_SEARCH_NOT_FROM_UI_BASELINE')
     search = _search(session, search_id)
-    rows = session.get('/company-sources/view?profile_id=' + quote(profile_id, safe=''))['company_sources']
+    rows = _company_source_rows(session, profile_id)
     eligible = [row for row in rows if row.get('profile_id') == profile_id and row.get('profile_company_associated') is True
         and row.get('provider') == 'mock-ats' and row.get('collection_strategy') == 'FIXTURE' and row.get('enabled') is True
         and (source_id is None or row.get('id') == source_id)]

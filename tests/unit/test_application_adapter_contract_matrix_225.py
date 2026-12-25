@@ -204,8 +204,8 @@ CONTROLLED_STATIC_FORMS = {
 STATIC_OUTCOMES = {
     "standard_contact": {
         ("ANALYZED", None): (
-            "ashby", "dayforce", "greenhouse", "icims", "lever",
-            "oracle_taleo", "recruitee",
+            "ashby", "dayforce", "greenhouse", "icims", "jobvite", "lever",
+            "oracle_taleo", "recruitee", "successfactors",
         ),
         ("REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"): ("bamboohr",),
         ("REVIEW_REQUIRED", "MANUAL_REVIEW_REQUIRED"): ("breezy",),
@@ -218,8 +218,8 @@ STATIC_OUTCOMES = {
     "custom_question": {
         ("ANALYZED", None): ("greenhouse",),
         ("REVIEW_REQUIRED", "FORM_REQUIRES_HUMAN_REVIEW"): (
-            "ashby", "dayforce", "generic_html", "icims", "lever",
-            "oracle_taleo", "recruitee",
+            "ashby", "dayforce", "generic_html", "icims", "jobvite", "lever",
+            "oracle_taleo", "recruitee", "successfactors",
         ),
         ("REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"): ("bamboohr",),
         ("REVIEW_REQUIRED", "MANUAL_REVIEW_REQUIRED"): ("breezy",),
@@ -231,7 +231,7 @@ STATIC_OUTCOMES = {
     "credential": {
         ("REVIEW_REQUIRED", "FORM_REQUIRES_HUMAN_REVIEW"): (
             "ashby", "dayforce", "generic_html", "greenhouse", "icims",
-            "lever", "oracle_taleo", "recruitee",
+            "jobvite", "lever", "oracle_taleo", "recruitee", "successfactors",
         ),
         ("REVIEW_REQUIRED", "MANUAL_REVIEW_REQUIRED"): ("breezy",),
         ("REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"): ("bamboohr",),
@@ -242,9 +242,8 @@ STATIC_OUTCOMES = {
     },
     "challenge": {
         ("REVIEW_REQUIRED", "CHALLENGE_PROTECTED"): (
-            "ashby", "breezy", "dayforce", "greenhouse", "icims", "lever",
-            "oracle_taleo",
-            "recruitee", "workday",
+            "ashby", "breezy", "dayforce", "greenhouse", "icims", "jobvite",
+            "lever", "oracle_taleo", "recruitee", "successfactors", "workday",
         ),
         ("REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"): ("bamboohr",),
         ("REVIEW_REQUIRED", "FORM_REQUIRES_HUMAN_REVIEW"): ("generic_html",),
@@ -254,8 +253,8 @@ STATIC_OUTCOMES = {
     },
     "malformed": {
         ("REVIEW_REQUIRED", "MARKUP_PARSE_FAILED"): (
-            "ashby", "breezy", "dayforce", "icims", "lever", "oracle_taleo",
-            "recruitee",
+            "ashby", "breezy", "dayforce", "icims", "jobvite", "lever",
+            "oracle_taleo", "recruitee", "successfactors",
         ),
         ("REVIEW_REQUIRED", "FORM_SEMANTICS_UNSUPPORTED"): ("bamboohr",),
         ("UNKNOWN", "FORM_STRUCTURE_UNSUPPORTED"): ("generic_html",),
@@ -580,7 +579,7 @@ def test_fixture_upload_and_owned_provider_allowlist_cover_every_registered_adap
     assert FIXTURE_PROVIDERS <= registered
     assert set(UPLOAD_REJECTIONS) <= registered
     without_upload_surface = registered - FIXTURE_PROVIDERS - set(UPLOAD_REJECTIONS)
-    assert len(without_upload_surface) == 9
+    assert len(without_upload_surface) == 11
     poison = _ForbiddenFixtureInput()
 
     for provider in sorted(registered):

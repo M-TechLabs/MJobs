@@ -1,0 +1,62 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-24T20:41:00Z",
+  "issue": 385,
+  "reference_gap_id": "MJ-REF-015",
+  "result": "PARTIAL",
+  "tested_revision": "07722819cb7c597a838099f550346cbbdb3f5b2e",
+  "tested_tree": "deb5a4a0f2299a55a8fe2124c7c7d9642c667a5b",
+  "environment": "Windows local worktree; synthetic fixtures, mocked HTTP transports and temporary SQLite files only; no paid provider calls, credentials, GUI, browser, PostgreSQL or Redis",
+  "scope": [
+    "SQLAlchemySharedAdmissionAuthority exposes read-only list_blocked_budget_holds and atomic dispose_blocked_budget_hold for dispatched uncertain and over_liability holds.",
+    "settle_verified_cost atomically finalizes every uncertain hold row of one attempt with a verified integer USD-micro cost, moving reserved liability to settled spend; a cost above reserved liability records the full cost and returns the hold to over_liability, keeping the scope blocked. acknowledge_over_liability clears only already-booked over_liability holds without changing settled spend.",
+    "Disposition requires the requested workspace/provider/task scope to cover every hold row of the attempt, fails closed on a wrong owner, wrong scope or unexpected state, and is not repeatable once applied so retries cannot double-charge.",
+    "python -m cli.ai_budget_disposition {list,settle,acknowledge} provides the operator workflow using only MJOBS_DATABASE_URL; outputs contain only ledger identifiers, states, and integer micros, never prompts, responses, models, credentials, or the database URL. CLI errors print stable JSON codes.",
+    "With shared budgets active, process-local unknown-cost markers no longer outlive a durable ledger disposition: the shared ledger remains authoritative and rejects unresolved scopes on acquire, while a completed operator settlement unblocks subsequent calls in the same process without a restart.",
+    "The shared admission database URL validation was centralized in shared_admission_store.validate_shared_admission_database_url and reused by telemetry without behavior change."
+  ],
+  "runs": [
+    {
+      "kind": "targeted new disposition tests on exact tested revision",
+      "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_llm_shared_budget_disposition_385.py tests/unit/test_llm_telemetry_385_shared_budget.py tests/unit/test_sqlite_shared_budget_admission.py tests/unit/test_llm_shared_admission.py",
+      "passed": 51,
+      "subtests_passed": 32,
+      "failures": 0
+    },
+    {
+      "kind": "targeted shared-budget, telemetry and admission regression tests",
+      "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_llm_telemetry_385_shared_budget.py tests/unit/test_sqlite_shared_budget_admission.py tests/unit/test_llm_shared_admission.py tests/unit/test_sqlite_shared_admission.py tests/unit/test_sqlite_shared_admission_legacy_schema.py tests/unit/test_llm_telemetry.py tests/unit/test_llm_telemetry_provider_admission.py tests/unit/test_llm_telemetry_admission_safety.py tests/unit/test_ai_task_fallback_chain_385.py tests/integration/test_ai_usage_aggregate_385.py",
+      "passed": 107,
+      "subtests_passed": 62,
+      "failures": 0
+    },
+    {
+      "kind": "targeted provider and cost-consumer regression tests",
+      "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_ai_providers.py tests/unit/test_llm_provider_usage_failures.py tests/unit/test_ai_cost_consumer.py tests/unit/test_ai_cost_controls.py",
+      "passed": 46,
+      "subtests_passed": 67,
+      "failures": 0
+    },
+    {
+      "kind": "targeted ownership and CLI contract tests",
+      "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_ownership_index.py tests/unit/test_cli_contract.py",
+      "passed": 60,
+      "failures": 0
+    }
+  ],
+  "validators": [
+    "python -m tools.verification.catalogue: PASS",
+    "python -m tools.verification.progress validate: PASS",
+    "python -m tools.verification.progress_dashboard --check: CURRENT",
+    "python -m tools.verification.reference_provenance: PASS",
+    "python -m tools.ci.check_repository: PASS (0 errors)",
+    "python -m tools.verification.commit_provenance --commit HEAD: PASS",
+    "git diff --check: PASS"
+  ],
+  "remaining": [
+    "Actual provider invoice reconciliation beyond provider-reported usage.cost (currency conversion, aggregate-only invoices, tax/credits) is not implemented; usage.cost is treated as USD.",
+    "Persisted fallback-chain configuration and durable_evaluation.py wiring are not added; the router API supports explicit chains and runtime callers must supply them.",
+    "Real os.fork/RQ/PostgreSQL/Redis, Chromium/browser checks, web build/full suites, Compose, live providers, hosted CI and independent review were not run.",
+    "Canonical acceptance matrices and progress artifacts were intentionally left unchanged; MJ-REF-015 remains PARTIAL."
+  ]
+}

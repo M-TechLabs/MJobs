@@ -74,7 +74,7 @@ class ApplicationKitManifestMigrationTests(unittest.TestCase):
             self.assertEqual(script.get_revision(MIGRATION).down_revision, PARENT)
             self.assertIn(MIGRATION, {
                 revision.revision
-                for revision in script.iterate_revisions(head, "base")
+                for revision in script.walk_revisions(base="base", head=head)
             })
             engine = self._engine(url)
             try:
@@ -137,7 +137,7 @@ class ApplicationKitManifestMigrationTests(unittest.TestCase):
             head = heads[0]
             self.assertIn(MIGRATION, {
                 revision.revision
-                for revision in script.iterate_revisions(head, "base")
+                for revision in script.walk_revisions(base="base", head=head)
             })
             engine = self._engine(url)
             try:

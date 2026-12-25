@@ -32,6 +32,7 @@ CANONICAL_ROUTES = {
     "generic_html": "https://careers.example/jobs/42?source=fixture",
     "greenhouse": "https://boards.greenhouse.io/example/jobs/1234",
     "icims": "https://careers-example.icims.com/jobs/6534/hr-it--project-manager/job",
+    "jobvite": "https://jobs.jobvite.com/example/job/oJxQhfwh",
     "lever": (
         "https://jobs.lever.co/example/"
         "123e4567-e89b-12d3-a456-426614174000"
@@ -41,6 +42,10 @@ CANONICAL_ROUTES = {
     "smartrecruiters": (
         "https://jobs.smartrecruiters.com/example/"
         "743999123456789-Software-Engineer"
+    ),
+    "successfactors": (
+        "https://career4.successfactors.com/career"
+        "?company=Acme&career_job_req_id=12345"
     ),
     "teamtailor": "https://acme.teamtailor.com/jobs/senior-engineer",
     "workable": "https://apply.workable.com/exampleco/j/abc123def",

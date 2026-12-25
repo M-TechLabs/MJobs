@@ -43,6 +43,20 @@ def _lever_endpoint(tenant):
     return endpoint(tenant)
 
 
+def _recruitee_endpoint(tenant):
+    from services.discovery.sources.recruitee import endpoint
+    return endpoint(tenant)
+
+
+def _workable_endpoint(tenant):
+    from services.discovery.sources.workable import endpoint
+    return endpoint(tenant)
+
+
+def _supported_ats_provider(provider):
+    return isinstance(provider, str) and public_ats_provider_contract(provider) is not None
+
+
 def _endpoint(tenant, provider='greenhouse'):
     contract = public_ats_provider_contract(provider)
     from services.discovery.sources.registry import DEFAULT_SOURCE_ADAPTER_REGISTRY
@@ -257,9 +271,10 @@ def _validate_aggregator_bootstrap_enrollment(authorization, career_url, profile
 
 def bound_company_source(store, connection, source, *, lock=False):
     """Use ingestion -> domain -> source-host -> source-row -> collector ordering."""
+    supported_provider = _supported_ats_provider(source.get('provider'))
     query = select(m.company_sources).where(or_(m.company_sources.c.collector_source_id == source['id'],
         _owner_clause(source['provider'],source['tenant'])
-        if source['provider'] in {'greenhouse','lever'} else False)).order_by(m.company_sources.c.id)
+        if supported_provider else False)).order_by(m.company_sources.c.id)
     rows = list(connection.execute(query).mappings())
     def bindings(records):
         return [row for row in records if row['collector_source_id'] == source['id']
@@ -269,7 +284,7 @@ def bound_company_source(store, connection, source, *, lock=False):
         raise SourceError('COMPANY_ATS_BINDING_REVIEW_REQUIRED')
     initial = dict(bound[0]) if bound else None
     resolved = None
-    if lock and source['provider'] in {'greenhouse','lever'}:
+    if lock and supported_provider:
         from packages.persistence.store import identity
         from services.dedupe.ingestion_identity import lock_company_ingestion
         lock_company_ingestion(connection, [initial['company_id'] if initial else identity(source['provider'], source['tenant'])])
@@ -301,7 +316,7 @@ def bound_company_source(store, connection, source, *, lock=False):
     row = bound[0]
     if not row['enabled']:
         raise SourceError('COMPANY_SOURCE_DISABLED')
-    if (source['provider'] not in {'greenhouse','lever'} or row['provider'] != source['provider']
+    if (not supported_provider or row['provider'] != source['provider']
             or row['tenant'] != source['tenant'] or row['endpoint'] != _endpoint(source['tenant'],source['provider'])
             or row['collection_strategy'] != 'API'):
         raise SourceError('COMPANY_ATS_BINDING_REVIEW_REQUIRED')
@@ -475,9 +490,15 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
             raise PublicFetchError('COMPANY_ATS_TENANT_REVIEW_REQUIRED')
         tenant=tenants.pop()
     else:
-        # A future contract declaration alone cannot authorize tenant parsing;
-        # provider-specific evidence must be deliberately wired here as well.
-        raise PublicFetchError('COMPANY_ATS_ENUMERATION_UNSUPPORTED')
+        # Additional registered providers use their explicit structural tenant
+        # parser; ambiguous or malformed page evidence remains review-gated.
+        try:
+            tenants = set(contract.tenant_candidates(career_url, html))
+        except ValueError:
+            raise PublicFetchError('COMPANY_ATS_TENANT_REVIEW_REQUIRED') from None
+        if len(tenants) != 1:
+            raise PublicFetchError('COMPANY_ATS_TENANT_REVIEW_REQUIRED')
+        tenant = tenants.pop()
     endpoint = _endpoint(tenant,provider)
     check()
     verified_domain_attempt = None

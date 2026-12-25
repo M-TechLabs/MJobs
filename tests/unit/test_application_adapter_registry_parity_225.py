@@ -31,9 +31,11 @@ STATIC_FORM_PROVIDERS = frozenset({
     "dayforce",
     "greenhouse",
     "icims",
+    "jobvite",
     "lever",
     "oracle_taleo",
     "recruitee",
+    "successfactors",
     "workday",
 })
 DOM_ONLY_FORM_PROVIDERS = frozenset({"smartrecruiters", "teamtailor", "workable"})

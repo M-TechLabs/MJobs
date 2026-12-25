@@ -345,6 +345,34 @@ class PreferredCompanyDiscoveryTests(unittest.TestCase):
         })
         self.assertEqual(list_discovery_requests(self.store), [])
 
+    def test_preference_with_manual_source_less_job_context_is_explicitly_nonqueued(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.companies.insert().values(
+                id='manual-company', name='Manual Employer', domain=''))
+            job = dict(connection.execute(select(m.jobs).where(
+                m.jobs.c.id == self.job_id)).mappings().one())
+            job.update(
+                id='manual-job',
+                company_id='manual-company',
+                requisition='manual-req',
+                attributes={},
+            )
+            connection.execute(m.jobs.insert().values(**job))
+        response = self.client.put(
+            '/profiles/fixture/company-preferences/manual-company',
+            json={'status': 'PREFERRED', 'request_id': 'prefer-manual',
+                  'job_id': 'manual-job'},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()['status'], 'PREFERRED')
+        self.assertEqual(response.json()['discovery'], {
+            'request_id': None,
+            'status': 'NOT_QUEUED',
+            'reason': 'POLICY_OR_SOURCE_NOT_ELIGIBLE',
+        })
+        self.assertEqual(list_discovery_requests(self.store), [])
+        self.assertEqual(self.store.count('worker_operations'), 0)
+
     def test_preference_without_job_context_ignores_high_scoring_non_source_jobs(self):
         with self.store.engine.begin() as connection:
             template = dict(connection.execute(select(m.jobs).where(

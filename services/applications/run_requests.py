@@ -14,6 +14,7 @@ from sqlalchemy.orm.exc import NoResultFound
 from packages.domain.operation_types import validate_operation_type
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
+from services.applications.automation_mode_gate import automation_mode_blocker
 from services.applications.attempt_history import (
     AttemptConflict, attempt_id_for_request, input_snapshot, input_fingerprint,
 )
@@ -158,6 +159,9 @@ def queue_mock_run(store, profile_id, application_id, *, submit=False, request_i
         require_application_unpaused(
             connection, profile_id, application_id, lock=True,
         )
+        blocker = automation_mode_blocker(connection, application_id, submit=submit)
+        if blocker:
+            raise AttemptConflict(blocker)
         if application["state"] in {"SUBMITTING", "SUBMISSION_UNCONFIRMED"}:
             raise AttemptConflict("RECONCILIATION_REQUIRED")
         if application["state"] == "CONFIRMED":
@@ -204,7 +208,8 @@ def read_mock_run(store, profile_id, application_id, request_id):
 
 def _validate_inputs(connection, operation, application):
     params = operation["params"]
-    blocker = intervention_run_blocker(application, params)
+    blocker = intervention_run_blocker(application, params) or automation_mode_blocker(
+        connection, application["id"], submit=params.get("submit", False))
     if blocker:
         raise AttemptConflict(blocker)
     route = connection.execute(select(m.routes).where(

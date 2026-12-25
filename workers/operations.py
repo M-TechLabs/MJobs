@@ -108,6 +108,12 @@ class _LocalCancellation:
             if time.monotonic() >= deadline:
                 return False
 
+    def pending(self):
+        """Return whether the latest staged cancellation attempt is unresolved."""
+        with self._lock:
+            attempt = self._attempt
+        return attempt is not None and not attempt.resolved.is_set()
+
 
 _LOCAL_CANCELLATIONS: dict[str, _LocalCancellation] = {}
 _LOCAL_CANCELLATIONS_LOCK = threading.Lock()
@@ -591,12 +597,18 @@ def check_cancelled(store, operation_id, attempt_count=None, local_cancellation=
                 "mjobs-request-deadline", "mjobs-greenhouse-cancellation",
                 "mjobs-remotive-cancellation", "mjobs-remoteok-cancellation",
                 "mjobs-wwr-cancellation",
-            }
-            and local_cancellation.wait_for_commit()):
+            }):
         # The staged token pauses this watcher's SQLite polling, but only a
         # committed transaction authorizes request-owned I/O interruption.
+        if local_cancellation.wait_for_commit():
+            raise OperationCancelled("Operation no longer authorized to continue")
+        if local_cancellation.pending():
+            # The bounded wait slice expired while the cancellation transaction
+            # is still unresolved. Skip the durable read for this slice instead
+            # of stalling without a bound or contending with the in-flight
+            # SQLite writer; the watcher loop retries on its next poll.
+            return
         # Execution threads always read the durable row below.
-        raise OperationCancelled("Operation no longer authorized to continue")
     row = _read_operation_control(store, operation_id)
     if (row.cancel_requested or row.state != "RUNNING"
             or not row.lease_expires_at or row.lease_expires_at <= now()
@@ -611,8 +623,15 @@ def check_source_transport_cancelled(store, operation_id, attempt_count, local_c
     or absent local attempts still require the same bounded durable row read.
     This is not an authorization shortcut for execution or persistence paths.
     """
-    if local_cancellation is not None and local_cancellation.wait_for_commit(timeout=timeout):
-        raise OperationCancelled("Operation no longer authorized to continue")
+    if local_cancellation is not None:
+        if local_cancellation.wait_for_commit(timeout=timeout):
+            raise OperationCancelled("Operation no longer authorized to continue")
+        if local_cancellation.pending():
+            # The cancellation transaction is still resolving. Keep socket
+            # polling paused without issuing a durable read that would contend
+            # with the in-flight SQLite writer; the next poll observes its
+            # outcome once it resolves.
+            return
     check_cancelled(store, operation_id, attempt_count, local_cancellation)
 
 
@@ -703,11 +722,21 @@ def company_refresh_saved(connection, operation):
         except (TypeError, ValueError, KeyError):
             return False
         return _read_verify_receipt(connection, operation, spec) is not None
-    return connection.execute(select(m.audit.c.id).where(
+    payload = connection.execute(select(m.audit.c.payload).where(
         m.audit.c.action == 'COMPANY_SOURCE_REFRESHED',
         m.audit.c.entity_id == operation['entity_id'],
         m.audit.c.payload['company_source_id'].as_string() == operation['entity_id'],
-        m.audit.c.payload['operation_id'].as_string() == operation['id']).limit(1)).first() is not None
+        m.audit.c.payload['operation_id'].as_string() == operation['id']).limit(1)).scalar_one_or_none()
+    if not isinstance(payload, dict):
+        return False
+    if 'ats_endpoint_observation' not in payload:
+        return True
+    from services.company_discovery.monitoring import _refresh_receipt_observation
+    source = connection.execute(select(m.company_sources).where(
+        m.company_sources.c.id == operation['entity_id'])).mappings().one_or_none()
+    valid, _ = _refresh_receipt_observation(
+        payload, operation, dict(source) if source is not None else None)
+    return valid
 
 
 def dry_run_saved(connection, operation):
@@ -841,6 +870,11 @@ def retry_dead_letter(store, operation_id):
         if row["kind"] == "APPLY_MOCK":
             from services.applications.run_requests import application_retry_blocker
             blocker = application_retry_blocker(connection, row)
+            if blocker:
+                raise OperationActionError(blocker)
+        elif row["kind"] == "APPLICATION_DRY_RUN":
+            from services.applications.automation_mode_gate import dry_run_retry_blocker
+            blocker = dry_run_retry_blocker(connection, row)
             if blocker:
                 raise OperationActionError(blocker)
         values = {"state": "QUEUED", "cancel_requested": False,

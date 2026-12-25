@@ -46,6 +46,63 @@ ROUTED_DOCKER_RUNS_ON = (
     """fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}""")
 ROUTED_JOBS = {**{('ci.yml', job): ROUTED_RUNS_ON for job in ('python', 'web', 'repository')},
                ('integration.yml', 'shard'): ROUTED_DOCKER_RUNS_ON}
+CALLED_WORKFLOW_FILES = frozenset({
+    'integration.yml', 'connected-acceptance.yml', 'dependency-review.yml', 'secret-scan.yml'})
+CALL_JOBS = {
+    'integration': {
+        'workflow': 'integration.yml',
+        'kind': 'heavy',
+        'permissions': {'actions': 'read', 'contents': 'read', 'pull-requests': 'read'},
+    },
+    'connected_acceptance': {
+        'workflow': 'connected-acceptance.yml',
+        'kind': 'heavy',
+        'permissions': {'contents': 'read'},
+    },
+    'dependency_review': {
+        'workflow': 'dependency-review.yml',
+        'kind': 'light',
+        'permissions': {'contents': 'read'},
+    },
+    'secret_scan': {
+        'workflow': 'secret-scan.yml',
+        'kind': 'light',
+        'permissions': {'contents': 'read'},
+    },
+}
+CALLED_WORKFLOW_TRIGGERS = {
+    'integration.yml': {'workflow_call', 'schedule', 'workflow_dispatch'},
+    'connected-acceptance.yml': {'workflow_call', 'schedule', 'workflow_dispatch'},
+    'dependency-review.yml': {'workflow_call'},
+    'secret-scan.yml': {'workflow_call', 'push', 'schedule', 'workflow_dispatch'},
+}
+CALLED_WORKFLOW_CONCURRENCY = {
+    'integration.yml': {
+        'group': "integration-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name != 'pull_request' && github.run_id || 'pr' }}",
+        'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
+    },
+    'connected-acceptance.yml': {
+        'group': "synthetic-acceptance-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name != 'pull_request' && github.run_id || 'pr' }}",
+        'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
+    },
+    'dependency-review.yml': {
+        'group': "dependencies-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name != 'pull_request' && github.run_id || 'pr' }}",
+        'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
+    },
+    'secret-scan.yml': {
+        'group': "secrets-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name != 'pull_request' && github.run_id || 'pr' }}",
+        'cancel-in-progress': "${{ github.event_name == 'pull_request' }}",
+    },
+}
+HEAVY_CALL_CONDITION = (
+    "(github.event_name == 'merge_group') || "
+    "(github.event_name == 'pull_request' && github.event.pull_request.draft == false && "
+    "contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) && "
+    "needs.changes.outputs.heavy == 'true')")
+LIGHT_CALL_CONDITION = (
+    "(github.event_name == 'merge_group') || "
+    "(github.event_name == 'pull_request' && github.event.pull_request.draft == false && "
+    "github.event.action != 'labeled' && github.event.action != 'unlabeled')")
 LOCAL_RUNNER_WORKFLOW_HASHES = {
     'b1-local-shard-qualification.yml': '8afadf69da3ba2edbcbe196a90ab499c75adec58f2ced40aa391825f24215bf4',
     'local-runner-pilot.yml': '2b34acddbf9cf367830de5d99bc1ceab94a146810bd20f5ced1008e9381216dd',
@@ -95,6 +152,39 @@ def _comment_only_review_errors(file_name: str, job_name: str, job: dict, writes
     return errors
 
 
+def _normalize_expression(value: object) -> str:
+    return ' '.join(str(value or '').split())
+
+
+def _trigger_names(doc: object) -> set[str]:
+    if not isinstance(doc, dict):
+        return set()
+    configured = doc.get('on')
+    if isinstance(configured, str):
+        return {configured}
+    if isinstance(configured, dict):
+        return set(configured)
+    if isinstance(configured, list):
+        return {str(item) for item in configured}
+    return set()
+
+
+def _workflow_call_target_errors(root: Path, file_name: str, job_name: str, uses: object) -> list[str]:
+    where = f'{file_name}/{job_name}'
+    if not isinstance(uses, str) or not re.fullmatch(r'\./\.github/workflows/[\w.-]+\.ya?ml', uses):
+        return [f'{where}: reusable workflow call must target a local workflow file']
+    target = root / uses[2:]
+    if not target.is_file():
+        return [f'{where}: reusable workflow call target does not exist: {uses}']
+    try:
+        called = yaml.load(target.read_text('utf-8'), Loader=yaml.BaseLoader)
+    except (OSError, yaml.YAMLError):
+        return [f'{where}: reusable workflow call target is unreadable: {uses}']
+    if 'workflow_call' not in _trigger_names(called):
+        return [f'{where}: reusable workflow call target does not declare workflow_call']
+    return []
+
+
 def check_workflows(root: Path) -> list[str]:
     errors = []
     workflow_dir = root / '.github/workflows'
@@ -133,7 +223,24 @@ def check_workflows(root: Path) -> list[str]:
         if (not local_runner_workflow and doc.get('permissions') != {'contents': 'read'}
                 and not exact_local_runner):
             errors.append(f'{path.name}: default token permissions must be contents: read')
+        pr_reachable = 'pull_request' in names or path.name == 'ci.yml' or path.name in CALLED_WORKFLOW_FILES
+        if path.name == 'ci.yml' or path.name in CALLED_WORKFLOW_FILES:
+            if re.search(r'\$\{\{\s*secrets\.', source):
+                errors.append(f'{path.name}: gating workflows must not reference secrets')
         for name, job in doc.get('jobs', {}).items():
+            if not isinstance(job, dict):
+                errors.append(f'{path.name}/{name}: job must be a mapping')
+                continue
+            if 'uses' in job:
+                errors.extend(_workflow_call_target_errors(root, path.name, name, job.get('uses')))
+                if 'runs-on' in job or 'steps' in job:
+                    errors.append(f'{path.name}/{name}: reusable workflow call job must not define runs-on or steps')
+                if 'secrets' in job:
+                    errors.append(f'{path.name}/{name}: reusable workflow call job must not pass secrets')
+                writes = {k for k, v in job.get('permissions', {}).items() if v == 'write'}
+                if writes:
+                    errors.append(f'{path.name}/{name}: PR job must not have write permissions')
+                continue
             runner = job.get('runs-on')
             routed = (path.name, name) in ROUTED_JOBS and runner == ROUTED_JOBS[(path.name, name)]
             if not exact_local_runner and not routed and (
@@ -142,7 +249,7 @@ def check_workflows(root: Path) -> list[str]:
             if not str(job.get('timeout-minutes', '')).isdigit():
                 errors.append(f'{path.name}/{name}: explicit timeout required')
             writes = {k for k, v in job.get('permissions', {}).items() if v == 'write'}
-            if 'pull_request' in names and writes:
+            if pr_reachable and writes:
                 if (path.name, name) == COMMENT_ONLY_PR_JOB:
                     errors.extend(_comment_only_review_errors(path.name, name, job, writes))
                 else:
@@ -396,9 +503,10 @@ def check_required_ci(root: Path) -> list[str]:
     errors = []
     fast_commands, fast = _workflow_commands(root, 'ci.yml')
     mock_commands, mock = _workflow_commands(root, 'connected-acceptance.yml')
-    for name, doc in (('ci.yml', fast), ('connected-acceptance.yml', mock)):
-        if not _has_workflow_trigger(doc, 'pull_request'):
-            errors.append(f'MJ-REQ-278: {name} must run on pull_request')
+    for name, doc, trigger in (('ci.yml', fast, 'pull_request'),
+                               ('connected-acceptance.yml', mock, 'workflow_call')):
+        if not _has_workflow_trigger(doc, trigger):
+            errors.append(f'MJ-REQ-278: {name} must run on {trigger}')
     required = {
         'backend lint': (fast_commands, 'python -m ruff check'),
         'backend type check': (fast_commands, 'python -m mypy'),
@@ -473,6 +581,8 @@ def check_acceptance_dashboard_gate(root: Path) -> list[str]:
 
 def check_fast_skip_contract(root: Path) -> list[str]:
     """Keep draft/docs-only skips scoped while the required check always reports."""
+    from tools.ci.sibling_gates import REQUIRED_NEEDS
+
     path = root / '.github/workflows/ci.yml'
     try:
         doc = yaml.load(path.read_text('utf-8'), Loader=yaml.BaseLoader)
@@ -488,23 +598,47 @@ def check_fast_skip_contract(root: Path) -> list[str]:
         if 'changes' not in needs:
             errors.append(f'ci.yml: {name} skip must depend on the exact-head changes job')
     required = jobs.get('required', {})
-    expected_needs = {'changes', 'python', 'web', 'repository'}
-    needs = set(required.get('needs', [])) if isinstance(required.get('needs'), list) else {required.get('needs')}
+    expected_needs = set(REQUIRED_NEEDS)
+    needs_raw = required.get('needs') if isinstance(required, dict) else None
+    needs = set(needs_raw) if isinstance(needs_raw, list) else {needs_raw}
     if required.get('if') != 'always()' or needs != expected_needs:
-        errors.append('ci.yml: CI / required must always aggregate the exact fast job inventory')
+        errors.append('ci.yml: CI / required must always aggregate the exact fast and sibling job inventory')
+    if required.get('permissions') != {'checks': 'read', 'contents': 'read'}:
+        errors.append('ci.yml: CI / required must use only contents: read and checks: read for result evaluation')
+    required_env = required.get('env') if isinstance(required, dict) else None
+    if not isinstance(required_env, dict):
+        errors.append('ci.yml: CI / required must declare its evaluation environment')
+        required_env = {}
+    if _normalize_expression(required_env.get('RESULTS')) != '${{ toJSON(needs) }}':
+        errors.append('ci.yml: CI / required must evaluate the exact needs results')
+    for key in ('EVENT_NAME', 'ACTION', 'IS_DRAFT', 'HEAVY', 'DEFER_HEAVY', 'GATE_SHA', 'GH_TOKEN'):
+        if key not in required_env:
+            errors.append(f'ci.yml: CI / required evaluation environment is missing {key}')
     required_steps = required.get('steps', []) if isinstance(required, dict) else []
     required_script = '\n'.join(str(step.get('run', '')) for step in required_steps
                                  if isinstance(step, dict))
-    if 'fast_gate_skip_allowed' not in required_script:
-        errors.append('ci.yml: required skip acceptance must use the tested fast gate contract')
+    if 'python -m tools.ci.sibling_gates' not in required_script:
+        errors.append('ci.yml: required skip acceptance must use the tested sibling result evaluator')
+    if any(token in required_script for token in ('--timeout-seconds', '--sha ', 'tools.deploy.wait_for_checks')):
+        errors.append('ci.yml: required gate must not poll sibling checks from a runner')
     checkout_index = next((index for index, step in enumerate(required_steps)
                            if isinstance(step, dict)
                            and str(step.get('uses', '')).startswith('actions/checkout@')), None)
     import_index = next((index for index, step in enumerate(required_steps)
                          if isinstance(step, dict)
-                         and 'from tools.ci.changed_scope import' in str(step.get('run', ''))), None)
+                         and 'tools.ci.sibling_gates' in str(step.get('run', ''))), None)
     if checkout_index is None or import_index is None or checkout_index >= import_index:
         errors.append('ci.yml: required gate must checkout source before importing repository modules')
+    evaluator = root / 'tools/ci/sibling_gates.py'
+    try:
+        evaluator_source = evaluator.read_text('utf-8')
+    except OSError:
+        errors.append('tools/ci/sibling_gates.py: required gate evaluator source is missing')
+    else:
+        for token in ('fast_gate_skip_allowed', 'sibling_skip_allowed',
+                      'verified_prior_light_successes'):
+            if token not in evaluator_source:
+                errors.append(f'tools/ci/sibling_gates.py: required evaluator must use {token}')
     return errors
 
 
@@ -522,44 +656,86 @@ def check_private_paths(root: Path) -> list[str]:
 
 def check_pr_audit_contract(root: Path) -> list[str]:
     """Pin the reviewed scheduling boundary; no candidate script authorizes heavy PR jobs."""
-    light = {'ci.yml', 'secret-scan.yml', 'dependency-review.yml'}
     extra = {'scoring-acceptance.yml', 'ai-task-settings-acceptance.yml',
              'codespaces.yml', 'fleet-control.yml'}
-    heavy = {'integration.yml': 'shard', 'connected-acceptance.yml': 'full-stack'}
-    expected_pr = light | extra | set(heavy) | {'deepseek-pr-review.yml'}
+    expected_pr = {'ci.yml', 'deepseek-pr-review.yml'} | extra
     errors = []
     docs = {p.name: yaml.load(p.read_text('utf-8'), Loader=yaml.BaseLoader)
             for p in (root / '.github/workflows').glob('*.yml')}
-    actual_pr = {name for name, doc in docs.items() if 'pull_request' in doc.get('on', {})}
+    actual_pr = {name for name, doc in docs.items() if 'pull_request' in _trigger_names(doc)}
     if actual_pr != expected_pr:
         errors.append('PR audit: unexpected pull_request workflow inventory')
     for name in expected_pr:
         doc = docs.get(name, {})
+        triggers = doc.get('on', {}) if isinstance(doc, dict) else {}
         concurrency = doc.get('concurrency', {})
         if (concurrency.get('cancel-in-progress') != "${{ github.event_name == 'pull_request' }}"
                 or 'github.event.pull_request.number' not in concurrency.get('group', '')):
             errors.append(f'{name}: PR audit requires per-PR cancellation')
         if name != 'deepseek-pr-review.yml' and (
-                'merge_group' not in doc.get('on', {}) or 'github.run_id' not in concurrency.get('group', '')):
+                'merge_group' not in _trigger_names(doc) or 'github.run_id' not in concurrency.get('group', '')):
             errors.append(f'{name}: merge groups need full validation and unique non-cancelling groups')
-        if name in light:
+        if name == 'ci.yml':
+            types = triggers.get('pull_request', {}).get('types', []) if isinstance(triggers, dict) else []
+            if not {'opened', 'synchronize', 'reopened', 'ready_for_review',
+                    'labeled', 'unlabeled'} <= set(types):
+                errors.append('ci.yml: pull_request action inventory changed')
             continue
-        types = doc.get('on', {}).get('pull_request', {}).get('types', [])
-        if not {'labeled', 'unlabeled', 'synchronize'} <= set(types):
+        types = triggers.get('pull_request', {}).get('types', []) if isinstance(triggers, dict) else []
+        if name != 'deepseek-pr-review.yml' and not {'labeled', 'unlabeled', 'synchronize'} <= set(types):
             errors.append(f'{name}: audit label changes and new heads must reevaluate')
         jobs = doc.get('jobs', {})
         for job_id, job in jobs.items():
             expected = PR_AUDIT_GATE
-            if name in heavy:
-                expected = (HEAVY_SCOPE_JOB_CONDITION if job_id == heavy[name]
-                            else f'always() && ({PR_AUDIT_GATE})' if job_id == 'required'
-                            else PR_AUDIT_GATE)
-            elif name == 'deepseek-pr-review.yml':
+            if name == 'deepseek-pr-review.yml':
                 expected = FORK_GUARD
-            if ' '.join(str(job.get('if', '')).split()) != expected:
+            if _normalize_expression(job.get('if')) != expected:
                 errors.append(f'{name}/{job_id}: exact-head audit expression changed or missing')
     if set(docs.get('verified-review.yml', {}).get('on', {})) != {'workflow_dispatch'}:
         errors.append('verified-review.yml: documentation comments must be manual, not a fourth pre-GO family')
+    for filename, expected_triggers in CALLED_WORKFLOW_TRIGGERS.items():
+        doc = docs.get(filename, {})
+        actual_triggers = _trigger_names(doc)
+        if actual_triggers != expected_triggers:
+            errors.append(f'{filename}: workflow_call worker trigger inventory changed')
+        if 'pull_request' in actual_triggers or 'merge_group' in actual_triggers:
+            errors.append(f'{filename}: workflow_call worker must not trigger directly on pull_request or merge_group')
+        if isinstance(doc, dict) and doc.get('concurrency') != CALLED_WORKFLOW_CONCURRENCY[filename]:
+            errors.append(f'{filename}: concurrency behavior changed for workflow_call worker')
+    for filename, heavy_job in (('integration.yml', 'shard'), ('connected-acceptance.yml', 'full-stack')):
+        doc = docs.get(filename, {})
+        jobs = doc.get('jobs', {}) if isinstance(doc, dict) else {}
+        for job_id, job in jobs.items():
+            expected = (HEAVY_SCOPE_JOB_CONDITION if job_id == heavy_job
+                        else f'always() && ({PR_AUDIT_GATE})' if job_id == 'required'
+                        else PR_AUDIT_GATE)
+            if _normalize_expression(job.get('if')) != expected:
+                errors.append(f'{filename}/{job_id}: exact-head audit expression changed or missing')
+    for filename, job_id in (('dependency-review.yml', 'review'), ('secret-scan.yml', 'scan')):
+        doc = docs.get(filename, {})
+        job = doc.get('jobs', {}).get(job_id, {}) if isinstance(doc, dict) else {}
+        expected = "github.event_name != 'pull_request' || github.event.pull_request.draft == false"
+        if _normalize_expression(job.get('if')) != expected:
+            errors.append(f'{filename}/{job_id}: draft skip expression changed or missing')
+    ci_jobs = docs.get('ci.yml', {}).get('jobs', {}) if isinstance(docs.get('ci.yml'), dict) else {}
+    for job_id, spec in CALL_JOBS.items():
+        job = ci_jobs.get(job_id)
+        if not isinstance(job, dict):
+            errors.append(f'ci.yml/{job_id}: missing reusable-workflow call job')
+            continue
+        if job.get('uses') != f'./.github/workflows/{spec["workflow"]}':
+            errors.append(f'ci.yml/{job_id}: must call ./.github/workflows/{spec["workflow"]}')
+        expected_if = HEAVY_CALL_CONDITION if spec['kind'] == 'heavy' else LIGHT_CALL_CONDITION
+        if _normalize_expression(job.get('if')) != expected_if:
+            errors.append(f'ci.yml/{job_id}: exact-head call condition changed or missing')
+        if job.get('permissions') != spec['permissions']:
+            errors.append(f'ci.yml/{job_id}: call permissions must be exactly {spec["permissions"]}')
+        if 'secrets' in job:
+            errors.append(f'ci.yml/{job_id}: reusable workflow call must not pass secrets')
+        if spec['kind'] == 'heavy':
+            needs = job.get('needs') if isinstance(job.get('needs'), list) else [job.get('needs')]
+            if 'changes' not in needs:
+                errors.append(f'ci.yml/{job_id}: heavy call must depend on the exact-head changes job')
     return errors
 
 

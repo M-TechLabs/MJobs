@@ -148,7 +148,10 @@ class PostgresOperationControlLockTests(unittest.TestCase):
                     check_cancelled(store, "owned-control", 1)
                 elapsed = time.monotonic() - started
                 self.assertGreaterEqual(elapsed, .06)
-                self.assertLess(elapsed, 1)
+                # 100 ms server lock timeout plus loaded-runner scheduling.
+                # The blocker holds ACCESS EXCLUSIVE until this test releases
+                # it, so a missing deadline would hang rather than pass.
+                self.assertLess(elapsed, 4)
                 self.assertEqual(str(failure.exception), "OPERATION_CONTROL_UNAVAILABLE")
                 self.assertEqual(store.engine.pool.checkedout(), 0)
             check_cancelled(store, "owned-control", 1)

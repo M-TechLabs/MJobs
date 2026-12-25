@@ -48,13 +48,13 @@ class _Check:
 
 
 def _pacing_time(monotonic, sleep=None):
-    """Replace only the browser adapter's clock, never the process-wide one.
+    """Replace only the pacing gate's clock, never the process-wide one.
 
-    Patching ``...sources.browser.time.sleep`` mutates the shared ``time``
+    Patching ``...sources.http_client.time.sleep`` mutates the shared ``time``
     module, so a background thread left by any other test would advance the
     fake clock and exhaust the operation budget under test.
     """
-    return patch("services.discovery.sources.browser.time",
+    return patch("services.discovery.sources.http_client.time",
                  SimpleNamespace(monotonic=monotonic, sleep=sleep or time.sleep))
 
 
@@ -401,7 +401,7 @@ class BrowserDiscoveryPageCrashRetryTests(unittest.TestCase):
         check = _Check()
         source = BrowserCollection("fixture", check=check, trusted_origin=ORIGIN,
                                   rate_limit=1)
-        with _pacing_time(Mock(side_effect=(0.0, 0.0)),
+        with _pacing_time(Mock(return_value=0.0),
                           Mock(side_effect=OperationCancelled())):
             source._wait_for_rate_limit()
             with self.assertRaises(OperationCancelled):

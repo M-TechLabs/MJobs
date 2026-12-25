@@ -12,7 +12,7 @@ import stat
 from urllib.parse import urlsplit
 
 from services.notifications.contract import NotificationError
-from services.notifications.credential_acl import warn_if_broad_windows_acl
+from services.notifications.credential_acl import restrict_windows_credential_file
 from services.notifications.quiet_hours import QuietHoursPolicy
 
 
@@ -327,11 +327,17 @@ def _read_private_token_file(filename, label="credential file"):
         if (opened[:4] != before[:4]
                 or (os.name != "nt" and opened[4] != before[4])):
             raise ValueError()
+        # Restrict Windows access before any secret bytes are read. The ACL
+        # write can update ctime, so re-read stable handle metadata afterwards.
+        if os.name == "nt":
+            restrict_windows_credential_file(descriptor, label=label)
+            opened = _private_file_info(os.fstat(descriptor))
+            if opened[:4] != before[:4]:
+                raise ValueError()
         data = os.read(descriptor, 4097)
         after = _private_file_info(os.fstat(descriptor))
         if opened != after or len(data) != opened[2]:
             raise ValueError()
-        warn_if_broad_windows_acl(descriptor, label=label)
         return data
     finally:
         os.close(descriptor)

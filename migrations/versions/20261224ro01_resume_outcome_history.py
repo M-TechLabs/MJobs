@@ -1,14 +1,14 @@
 """Preserve resume outcome report revisions, tombstones and applied dates.
 
 Revision ID: 20261224ro01
-Revises: 20261223ak01
+Revises: 20261222sf01
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "20261224ro01"
-down_revision = "20261223ak01"
+down_revision = "20261222sf01"
 branch_labels = None
 depends_on = None
 
@@ -67,6 +67,14 @@ def downgrade():
     )).first()):
         raise RuntimeError(
             "Refusing to discard resume outcome retraction history; restore a verified backup for intentional rollback"
+        )
+    if connection.execute(sa.text(
+            "SELECT 1 FROM resume_outcome_bindings "
+            "WHERE applied_on IS NOT NULL "
+            "AND applied_on <> substr(reported_at, 1, 10) LIMIT 1"
+    )).first():
+        raise RuntimeError(
+            "Refusing to discard user-chosen applied dates; restore a verified backup for intentional rollback"
         )
     op.drop_index("ix_resume_outcome_revisions_profile", table_name="resume_outcome_revisions")
     op.drop_table("resume_outcome_revisions")

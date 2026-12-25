@@ -75,8 +75,10 @@ class ResumeOutcomeRetryPostgresTests(unittest.TestCase):
             "document_id": "reported-document-" + application_id,
             "document_version": 3, "document_sha256": {"resume": "synthetic-digest"},
             "variant_id": identity("resume-variant-unavailable-v1", self.profile_id, binding_id),
-            "reported_at": "2026-11-01T00:00:00+00:00", "request_id": "binding",
+            "reported_at": "2026-11-01T00:00:00+00:00", "applied_on": "2026-11-01",
+            "request_id": "binding",
             "created_at": "2026-11-01T00:00:00+00:00",
+            "revision": 1, "retracted_at": None,
         }
 
     def _race(self, retry_kind="INTERVIEW", retry_time="2026-11-03T00:00:00+00:00",
@@ -180,7 +182,8 @@ class ResumeOutcomeRetryPostgresTests(unittest.TestCase):
         with self.store.engine.connect() as connection:
             self.assertEqual(connection.execute(text("SELECT version_num FROM alembic_version"))
                              .scalars().all(), heads)
-            self.assertTrue({"profile_job_views", "resume_outcome_bindings", "resume_outcome_events"}
+            self.assertTrue({"profile_job_views", "resume_outcome_bindings",
+                             "resume_outcome_events", "resume_outcome_revisions"}
                             .issubset(inspect(connection).get_table_names()))
 
     def test_concurrent_changed_kind_returns_documented_conflict(self):

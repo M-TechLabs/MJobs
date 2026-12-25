@@ -8,18 +8,39 @@ import subprocess
 import tempfile
 import unittest
 
+from services.documents import private_storage
+
 
 ROOT = Path(__file__).resolve().parents[2]
 POWERSHELL = shutil.which("pwsh") or shutil.which("powershell")
 
 
+def _windows_owner_only_file(path):
+    if os.name != "nt":
+        return True
+    import msvcrt
+
+    descriptor = os.open(path, os.O_RDONLY | getattr(os, "O_BINARY", 0))
+    try:
+        handle = msvcrt.get_osfhandle(descriptor)
+        advapi, kernel, wintypes = private_storage._win32()
+        owner, trustees = private_storage._dacl_sid_sets(handle)
+        current = private_storage._token_user_sid(advapi, kernel, wintypes)
+        return (private_storage.file_handle_acl_verdict(handle) == "private"
+                and owner == current and trustees == [(0, 0, current)])
+    finally:
+        os.close(descriptor)
+
+
 @unittest.skipUnless(POWERSHELL, "PowerShell is unavailable")
 class StartMJobsTests(unittest.TestCase):
-    def launch(self, existing=None):
+    def launch(self, existing=None, *, directory_environment=False):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             shutil.copyfile(ROOT / "Start-MJobs.ps1", root / "Start-MJobs.ps1")
-            if existing is not None:
+            if directory_environment:
+                (root / ".env").mkdir()
+            elif existing is not None:
                 (root / ".env").write_bytes(existing)
             # Replace only host/network boundaries. The real launcher generates,
             # publishes and preserves configuration, builds arguments and checks readiness.
@@ -54,7 +75,12 @@ try {
             )
             self.assertEqual(result.returncode, 0, result.stderr)
             state = json.loads(result.stdout.splitlines()[-1])
-            return state, (root / ".env").read_bytes(), result.stdout, list(root.glob(".env.init-*.tmp"))
+            env_path = root / ".env"
+            state["env_acl_owner_only"] = (
+                _windows_owner_only_file(env_path) if env_path.is_file() else None
+            )
+            content = env_path.read_bytes() if env_path.is_file() else None
+            return state, content, result.stdout, list(root.glob(".env.init-*.tmp"))
 
     def test_fresh_launch_creates_complete_distinct_secrets_and_reaches_readiness(self):
         state, content, output, temporary = self.launch()
@@ -65,6 +91,8 @@ try {
         for secret in values.values():
             self.assertNotIn(secret, output)
         self.assertEqual(temporary, [])
+        if os.name == "nt":
+            self.assertTrue(state["env_acl_owner_only"])
 
     def test_existing_complete_configuration_remains_byte_identical(self):
         content = (b"# preserved private settings\r\nPOSTGRES_PASSWORD=synthetic-private-password\r\n"
@@ -73,6 +101,8 @@ try {
         self.assertEqual(state["status"], "ready")
         self.assertEqual(after, content)
         self.assertNotIn("synthetic-private-password", output)
+        if os.name == "nt":
+            self.assertTrue(state["env_acl_owner_only"])
 
     def test_legacy_missing_key_stops_before_compose_without_rotating_configuration(self):
         content = b"POSTGRES_PASSWORD=synthetic-private-password\n"
@@ -82,6 +112,18 @@ try {
         self.assertIn("restore", state["status"].lower())
         self.assertEqual(after, content)
         self.assertNotIn("synthetic-private-password", output)
+
+    def test_unusable_windows_environment_path_fails_before_compose_without_path_or_secret(self):
+        if os.name != "nt":
+            self.skipTest("Windows ACL restriction is Windows-only")
+        state, content, output, temporary = self.launch(directory_environment=True)
+        self.assertIsNone(content)
+        self.assertFalse(state["compose_called"])
+        self.assertIn("Unable to restrict .env Windows permissions", state["status"])
+        self.assertIn("current user account", state["status"])
+        self.assertNotIn("synthetic", state["status"].lower())
+        self.assertNotIn(str(Path(tempfile.gettempdir())), output)
+        self.assertEqual(temporary, [])
 
     def test_invalid_key_stops_before_compose_without_disclosing_it(self):
         for key in ("invalid-private-key", base64.urlsafe_b64encode(b"k" * 16).decode(),

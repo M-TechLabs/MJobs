@@ -243,6 +243,48 @@ class AggregateTelemetryReport(TypedDict):
     recent_attempts: list[AttemptRecord]
 
 
+class ProviderInvoiceReconciliationReport(TypedDict):
+    status: Literal[
+        "RECONCILED", "VARIANCE", "NO_RECORDED_USAGE", "USAGE_UNAVAILABLE",
+        "UNMATCHED_REQUEST_IDS", "CURRENCY_CONVERSION_REQUIRED",
+        "INVALID_INVOICE", "DUPLICATE_INVOICE",
+    ]
+    reason_code: str | None
+    invoice_id: str | None
+    provider: str | None
+    currency: str | None
+    currency_provenance: Literal["USD_NATIVE", "EXPLICIT_EXCHANGE_RATE", "UNAVAILABLE"]
+    exchange_rate_to_usd: float | None
+    subtotal_usd: float | None
+    tax_usd: float | None
+    credits_usd: float | None
+    total_usd: float | None
+    actual_cost_usd: float | None
+    actual_cost_provenance: Literal["PROVIDER_INVOICE_TOTAL", "UNAVAILABLE"]
+    reported_usage_cost_usd: float | None
+    reconciliation_variance_usd: float | None
+    matched_attempt_count: int
+    unmatched_request_ids: list[str]
+    line_count: int
+
+
+class ProviderInvoiceReconciliationSummary(TypedDict):
+    status: Literal["NO_INVOICES", "RECONCILED", "VARIANCE", "INCOMPLETE"]
+    reason_code: str | None
+    invoice_count: int
+    actual_cost_usd: float | None
+    actual_cost_provenance: Literal[
+        "PROVIDER_INVOICE_TOTAL", "UNAVAILABLE", "NO_RECORDED_PROVIDER_INVOICE"
+    ]
+    subtotal_usd: float | None
+    tax_usd: float | None
+    credits_usd: float | None
+    total_usd: float | None
+    reported_usage_cost_usd: float | None
+    reconciliation_variance_usd: float | None
+    invoices: list[ProviderInvoiceReconciliationReport]
+
+
 class LLMTelemetryEngine:
     """Thread-safe telemetry engine tracking attempts, tokens, costs, and concurrency."""
 
@@ -455,11 +497,19 @@ class LLMTelemetryEngine:
         return result
 
     def _check_budget(self, task: str, provider: str) -> None:
+        # With shared budgets the durable ledger is authoritative: it rejects
+        # unresolved uncertain/over_liability scopes on acquire, and an explicit
+        # operator disposition can then unblock without restarting this process.
+        shared_budget = self._shared_budget_active()
+        task_key = task.casefold().strip()
+        provider_key = provider.casefold().strip()
         for scope, ceiling, spent, uncertain in (
-            ("task", self.task_budget_ceilings_usd.get(task.casefold().strip()),
-             self._task_costs.get(task.casefold().strip(), 0.0), task.casefold().strip() in self._unknown_cost_tasks),
-            ("provider", self.provider_budget_ceilings_usd.get(provider.casefold().strip()),
-             self._provider_costs.get(provider.casefold().strip(), 0.0), provider.casefold().strip() in self._unknown_cost_providers),
+            ("task", self.task_budget_ceilings_usd.get(task_key),
+             self._task_costs.get(task_key, 0.0),
+             task_key in self._unknown_cost_tasks and not shared_budget),
+            ("provider", self.provider_budget_ceilings_usd.get(provider_key),
+             self._provider_costs.get(provider_key, 0.0),
+             provider_key in self._unknown_cost_providers and not shared_budget),
         ):
             if ceiling is not None and (spent >= ceiling or uncertain):
                 raise AIBudgetExceededError(f"AI {scope} budget exhausted", spent, ceiling)
@@ -908,6 +958,25 @@ class LLMTelemetryEngine:
                 liability_micros / 1_000_000,
             )
 
+    def reconcile_provider_invoices(
+        self,
+        invoices: Iterable[Mapping[str, object]],
+        *,
+        tolerance_usd: float = 0.000001,
+    ) -> ProviderInvoiceReconciliationSummary:
+        """Reconcile synthetic/provider invoices against recorded attempt usage.
+
+        Does not mutate attempt costs or budget spend: invoice totals remain
+        invoice-scope provenance, and unresolved currency or usage comparisons
+        fail closed instead of guessing exchange or allocation rules.
+        """
+        with self._lock:
+            attempts = list(self._attempts)
+        from services.ai.usage_receipt import reconcile_provider_invoices
+        return reconcile_provider_invoices(
+            list(invoices), attempts, tolerance_usd=tolerance_usd
+        )
+
     def _emit_budget_warnings(self, task_key: str, provider_key: str) -> None:
         threshold = self.budget_warning_threshold
         if (
@@ -1322,23 +1391,8 @@ def _budget_settings(name: str) -> dict[str, float]:
 
 def _validate_shared_admission_database_url(url: str) -> None:
     """Accept only durable database bindings supported by shared admission."""
-    from sqlalchemy.engine import make_url
-
-    try:
-        parsed = make_url(url)
-    except Exception:
-        raise ValueError("Invalid database URL for shared AI admission") from None
-    backend = parsed.get_backend_name()
-    if backend == "sqlite":
-        if (not parsed.database or parsed.database == ":memory:"
-                or parsed.query.get("mode") == "memory"
-                or parsed.database.startswith("file::memory:")):
-            raise ValueError("Shared AI admission requires a file-backed database")
-    elif backend == "postgresql":
-        if not parsed.host or not parsed.database:
-            raise ValueError("Shared AI admission requires a bound database")
-    else:
-        raise ValueError("Shared AI admission requires SQLite or PostgreSQL")
+    from services.ai.shared_admission_store import validate_shared_admission_database_url
+    validate_shared_admission_database_url(url)
 
 
 def _shared_admission_enabled() -> bool:

@@ -32,7 +32,10 @@ class PublicCITests(unittest.TestCase):
                          Loader=yaml.BaseLoader)['jobs']
         commands = [step.get('run', '') for step in jobs['repository']['steps']]
         install = [command for command in commands if 'pip install' in command]
-        self.assertEqual(install, [f'python -m pip install {yaml_pin} -r .github/docs-requirements.txt'])
+        self.assertEqual(install, [
+            f'python -m tools.ci.preinstalled python -- python -m pip install {yaml_pin} '
+            '-r .github/docs-requirements.txt',
+        ])
         self.assertIn('python -m tools.ci.check_repository', commands)
         self.assertIn('python -m tools.site.build', commands)
         self.assertIn('git diff --check HEAD^ HEAD', commands)
@@ -561,10 +564,15 @@ class PublicCITests(unittest.TestCase):
         self.assertEqual(check_workflows(self.root), [])
 
     def test_fast_skip_contract_accepts_exact_head_draft_and_docs_scopes(self):
-        ci = (Path(__file__).resolve().parents[2] / '.github/workflows/ci.yml').read_text('utf-8')
+        repo = Path(__file__).resolve().parents[2]
+        ci = (repo / '.github/workflows/ci.yml').read_text('utf-8')
         folder = self.root / '.github/workflows'
         folder.mkdir(parents=True)
         (folder / 'ci.yml').write_text(ci, encoding='utf-8')
+        tools = self.root / 'tools/ci'
+        tools.mkdir(parents=True)
+        (tools / 'sibling_gates.py').write_text(
+            (repo / 'tools/ci/sibling_gates.py').read_text('utf-8'), encoding='utf-8')
         self.assertEqual(check_fast_skip_contract(self.root), [])
         (folder / 'ci.yml').write_text(ci.replace("needs.changes.outputs.heavy == 'true'", 'false', 1), encoding='utf-8')
         self.assertTrue(check_fast_skip_contract(self.root))
@@ -610,7 +618,7 @@ class PublicCITests(unittest.TestCase):
             '      - run: npm run build --prefix apps/web\n',
             encoding='utf-8')
         (workflows / 'connected-acceptance.yml').write_text(
-            'on: pull_request\npermissions: {contents: read}\njobs:\n'
+            'on: workflow_call\npermissions: {contents: read}\njobs:\n'
             '  mock:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n'
             '    env: {MJOBS_OPERATION_MODE: FIXTURE, MJOBS_COMPOSE_MOCK: "1"}\n'
             '    steps:\n      - run: python -m cli.mock_e2e\n', encoding='utf-8')
@@ -638,7 +646,7 @@ class PublicCITests(unittest.TestCase):
         self.write_required_ci_contract()
         path = self.root / '.github/workflows/connected-acceptance.yml'
         path.write_text(
-            'on: pull_request\npermissions: {contents: read}\njobs:\n'
+            'on: workflow_call\npermissions: {contents: read}\njobs:\n'
             '  mock:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n'
             '    steps:\n      - run: python -m cli.mock_e2e\n'
             '  fixture-decoy:\n    runs-on: ubuntu-24.04\n    timeout-minutes: 5\n'
@@ -671,14 +679,17 @@ class PublicCITests(unittest.TestCase):
                 self.assertTrue(any(boundary in error for error in errors), errors)
 
     def test_required_ci_contract_rejects_missing_pull_request_trigger(self):
-        for workflow in ('ci.yml', 'connected-acceptance.yml'):
+        for workflow, original, replacement, expected in (
+                ('ci.yml', 'on: pull_request', 'on: workflow_dispatch', 'pull_request'),
+                ('connected-acceptance.yml', 'on: workflow_call',
+                 'on: workflow_dispatch', 'workflow_call')):
             with self.subTest(workflow=workflow):
                 self.write_required_ci_contract()
                 path = self.root / '.github/workflows' / workflow
                 path.write_text(path.read_text('utf-8').replace(
-                    'on: pull_request', 'on: workflow_dispatch'), encoding='utf-8')
+                    original, replacement), encoding='utf-8')
                 errors = check_required_ci(self.root)
-                self.assertTrue(any(workflow in error and 'pull_request' in error
+                self.assertTrue(any(workflow in error and expected in error
                                     for error in errors), errors)
 
     def test_required_ci_contract_rejects_echo_and_comment_decoys(self):

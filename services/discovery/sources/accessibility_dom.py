@@ -1,0 +1,265 @@
+"""Bounded accessibility/DOM interpretation stage (MJ-REQ-018 rung 7).
+
+This stage reuses the existing guarded, headless browser collection envelope
+(origin allowlist, one-use document permit, page/time/byte bounds, item limits
+and same-origin URL checks). It only interprets explicit accessible semantic
+structure: native ``article``/ARIA ``article`` cards, a single heading, an
+explicitly labelled description list (``dt``/``dd`` or ARIA
+``term``/``definition``) naming employer and description, and one named
+same-origin link. Hidden/``aria-hidden`` content is excluded. Anything
+ambiguous or missing required labelled semantics fails closed; it never
+guesses jobs from raw navigation or prose. OCR is a separate stage and is not
+used here.
+"""
+from __future__ import annotations
+
+import re
+from urllib.parse import urlsplit
+
+from bs4 import BeautifulSoup
+
+from services.discovery.sources.browser import (
+    BrowserCollection, MAX_DOCUMENT_BYTES, _MAX_ITEMS_PER_PAGE, _join_url,
+    _origin_from_url,
+)
+from services.discovery.sources.contract import (
+    CollectionStrategy, SourceCapabilities, SourceCapability,
+)
+from services.discovery.sources.errors import SourceError
+from services.discovery.sources.structured_text import structured_text
+
+
+_HIDDEN_STYLE = re.compile(
+    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)"
+    r"\s*(?:!\s*important\s*)?(?:;|$)",
+    re.I,
+)
+_HEADING_TAGS = frozenset({"h1", "h2", "h3", "h4", "h5", "h6"})
+_EMPLOYER_LABELS = frozenset({
+    "employer", "company", "organization", "organisation",
+    "hiring organization", "hiring organisation",
+})
+_DESCRIPTION_LABELS = frozenset({
+    "description", "job description", "summary", "role description",
+    "role summary",
+})
+_IDENTIFIER_LABELS = frozenset({
+    "identifier", "job id", "job identifier", "requisition",
+    "requisition id", "reference", "reference id",
+})
+_LOCATION_LABELS = frozenset({
+    "location", "job location", "work location",
+})
+
+
+def _roles(node) -> frozenset[str]:
+    return frozenset(str(node.get("role", "")).casefold().split())
+
+
+def _is_card(node) -> bool:
+    return node.name == "article" or "article" in _roles(node)
+
+
+def _strip_hidden(soup) -> None:
+    """Match the accessibility tree by excluding content hidden from users."""
+    for element in list(soup.find_all(True)):
+        if getattr(element, "decomposed", False) or element.parent is None:
+            continue
+        aria_hidden = element.get("aria-hidden")
+        style = element.get("style")
+        if (element.has_attr("hidden")
+                or element.name in {"script", "style", "noscript", "template"}
+                or (isinstance(aria_hidden, str)
+                    and aria_hidden.strip().casefold() == "true")
+                or (isinstance(style, str) and _HIDDEN_STYLE.search(style))):
+            element.decompose()
+
+
+def _clean(value: object, limit: int) -> str:
+    """Return bounded plain accessible text, preserving over-limit detection."""
+    text = BeautifulSoup(str(value)[:2_000_000], "html.parser")
+    text = " ".join(text.get_text(" ", strip=True).split())
+    return text[:limit + 1]
+
+
+def _accessible(value: object, limit: int) -> str:
+    """Read an explicit aria-label or the element's rendered text."""
+    if hasattr(value, "get"):
+        label = value.get("aria-label")
+        if isinstance(label, str) and label.strip():
+            return _clean(label, limit)
+    return _clean(value, limit)
+
+
+def _normalize_label(node) -> str:
+    return _accessible(node, 200).strip().rstrip(":").strip().casefold()
+
+
+def _classify(label: str) -> str | None:
+    if label in _EMPLOYER_LABELS:
+        return "employer"
+    if label in _DESCRIPTION_LABELS:
+        return "description"
+    if label in _IDENTIFIER_LABELS:
+        return "identifier"
+    if label in _LOCATION_LABELS:
+        return "location"
+    return None
+
+
+def _field_pairs(card) -> list[tuple]:
+    """Collect adjacent term/definition pairs inside one card.
+
+    Native description-list terms/definitions and explicit ARIA term/definition
+    roles use the same strict adjacent 1:1 pairing. Orphans, repeats and
+    ambiguous ordering fail closed.
+    """
+    pairs = []
+    seen = set()
+    for container in (card, *card.find_all(True)):
+        if id(container) in seen:
+            continue
+        seen.add(id(container))
+        pending = None
+        for child in container.children:
+            if getattr(child, "name", None) is None:
+                continue
+            roles = _roles(child)
+            is_term = child.name == "dt" or "term" in roles
+            is_definition = child.name == "dd" or "definition" in roles
+            if is_term:
+                if pending is not None:
+                    raise SourceError("SOURCE_PAYLOAD_INVALID")
+                pending = child
+            elif is_definition:
+                if pending is None:
+                    raise SourceError("SOURCE_PAYLOAD_INVALID")
+                pairs.append((pending, child))
+                pending = None
+            elif pending is not None:
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+        if pending is not None:
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+    return pairs
+
+
+def _required_text(value: str, limit: int, *, non_empty: bool = True) -> str:
+    if (non_empty and not value) or len(value) > limit:
+        raise SourceError("SOURCE_PAYLOAD_INVALID")
+    return value
+
+
+def _accessibility_dom_postings(content: str, page_url: str, origin: str) -> list[dict]:
+    """Extract job postings from explicit accessible DOM semantics only.
+
+    Returns an empty list when the page has no semantically explicit job card;
+    callers treat that as an uninterpretable page rather than an empty
+    complete inventory. Any present card that is malformed or ambiguous fails
+    the whole page closed.
+    """
+    if not isinstance(content, str) or len(content.encode("utf-8")) > MAX_DOCUMENT_BYTES:
+        raise SourceError("SOURCE_PAYLOAD_INVALID")
+    soup = BeautifulSoup(content, "html.parser")
+    _strip_hidden(soup)
+    cards = [node for node in soup.find_all(True) if _is_card(node)]
+    if not cards:
+        return []
+    if len(cards) > _MAX_ITEMS_PER_PAGE:
+        raise SourceError("BROWSER_ITEM_LIMIT")
+    card_ids = {id(card) for card in cards}
+    for card in cards:
+        parent = card.parent
+        while parent is not None:
+            if id(parent) in card_ids:
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            parent = parent.parent
+
+    postings = []
+    identities = set()
+    urls = set()
+    for card in cards:
+        headings = [
+            node for node in card.find_all(True)
+            if node.name in _HEADING_TAGS or "heading" in _roles(node)
+        ]
+        if len(headings) != 1:
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+        title = _required_text(_accessible(headings[0], 500), 500)
+
+        fields = {}
+        for term, definition in _field_pairs(card):
+            category = _classify(_normalize_label(term))
+            if category is None:
+                continue
+            if category in fields:
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            fields[category] = definition
+        if "employer" not in fields or "description" not in fields:
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+
+        company = _required_text(
+            _accessible(fields["employer"], 200), 200,
+        )
+        description_value = fields["description"]
+        description_label = description_value.get("aria-label")
+        if isinstance(description_label, str) and description_label.strip():
+            description = structured_text(description_label)
+        else:
+            description = structured_text(str(description_value))
+        if not description or len(description) > 50_000:
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+
+        location = "Unknown"
+        if "location" in fields:
+            location = _required_text(
+                _accessible(fields["location"], 1000), 1000,
+            )
+
+        anchors = card.find_all("a", href=True)
+        if len(anchors) != 1:
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+        anchor = anchors[0]
+        _required_text(_accessible(anchor, 2000), 2000)
+        href = anchor.get("href")
+        if (not isinstance(href, str) or not href or href != href.strip()
+                or any(ch.isspace() or ord(ch) < 32 or ord(ch) == 127 for ch in href)):
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+        job_url = _join_url(page_url, href)
+        try:
+            parsed = urlsplit(job_url)
+        except ValueError:
+            raise SourceError("SOURCE_PAYLOAD_INVALID") from None
+        if (len(job_url) > 2048 or parsed.path in {"", "/"} or parsed.fragment
+                or _origin_from_url(job_url) != origin
+                or parsed.username is not None or parsed.password is not None):
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+
+        identifier = job_url
+        if "identifier" in fields:
+            identifier = _required_text(
+                _accessible(fields["identifier"], 256), 256,
+            )
+        if identifier in identities or job_url in urls:
+            raise SourceError("SOURCE_PAYLOAD_INVALID")
+        identities.add(identifier)
+        urls.add(job_url)
+        postings.append({
+            "@type": "JobPosting", "title": title,
+            "hiringOrganization": {"@type": "Organization", "name": company},
+            "description": description, "identifier": identifier,
+            "url": job_url, "jobLocation": location, "datePosted": "",
+        })
+    return postings
+
+
+class AccessibilityDomCollection(BrowserCollection):
+    """Accessibility/DOM interpretation strategy inside the guarded browser."""
+
+    _provider_name = "accessibility"
+
+    def capabilities(self):
+        return SourceCapabilities(CollectionStrategy.ACCESSIBILITY,
+                                  frozenset({SourceCapability.DISCOVERY}))
+
+    def _page_postings(self, content: str, script_values, page_url: str) -> list[dict]:
+        return _accessibility_dom_postings(content, page_url, self.origin)

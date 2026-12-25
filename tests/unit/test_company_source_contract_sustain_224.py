@@ -12,10 +12,10 @@ from services.discovery.sources import registry
 from services.discovery.sources.errors import SourceError
 
 
-COMPANY_ATS_PROVIDERS = frozenset({"greenhouse", "lever"})
+COMPANY_ATS_PROVIDERS = frozenset({"greenhouse", "lever", "recruitee", "workable"})
 GLOBAL_SOURCE_PROVIDERS = frozenset({"remotive", "wwr", "remoteok", "arbeitnow", "usajobs", "yubhub"})
 PUBLIC_LISTING_PROVIDERS = frozenset({"testedrecruits"})
-BROWSER_SOURCE_PROVIDERS = frozenset({"browser"})
+BROWSER_SOURCE_PROVIDERS = frozenset({"browser", "accessibility"})
 SANDBOX_PREVIEW_SOURCE_PROVIDERS = frozenset({"remoterocketship"})
 
 
@@ -47,6 +47,35 @@ def _lever_job(*, tenant: str = "acme", identifier: int = 101) -> dict:
     }
 
 
+def _workable_job(*, tenant: str = "acme", identifier: str = "ABC123") -> dict:
+    return {
+        "title": "Senior Python Engineer",
+        "shortcode": identifier,
+        "description": "<p>Remote Python role.</p>",
+        "employment_type": "Full-time",
+        "telecommuting": True,
+        "location": "Remote, United States",
+        "country": "United States",
+        "url": f"https://apply.workable.com/j/{identifier}",
+        "application_url": f"https://apply.workable.com/j/{identifier}/apply",
+    }
+
+
+def _recruitee_job(*, tenant: str = "acme", slug: str = "senior-python-engineer") -> dict:
+    return {
+        "id": 101,
+        "guid": "fixture101",
+        "slug": slug,
+        "status": "published",
+        "title": "Senior Python Engineer",
+        "company_name": "Acme Corporation",
+        "description": "<p>Remote Python role.</p>",
+        "location": "Remote, United States",
+        "careers_url": f"https://{tenant}.recruitee.com/o/{slug}",
+        "careers_apply_url": f"https://{tenant}.recruitee.com/o/{slug}/c/new",
+    }
+
+
 def _adapter(provider: str, *, invalid_response: httpx.Response | None = None):
     if provider == "greenhouse":
         policy = {"provider": provider, "tenant": "AcMe"}
@@ -63,6 +92,20 @@ def _adapter(provider: str, *, invalid_response: httpx.Response | None = None):
 
         def respond(request: httpx.Request) -> httpx.Response:
             return invalid_response or httpx.Response(200, json=[_lever_job()])
+
+    elif provider == "workable":
+        policy = {"provider": provider, "tenant": "AcMe"}
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            return invalid_response or httpx.Response(
+                200, json={"name": "Acme Corporation", "jobs": [_workable_job()]})
+
+    elif provider == "recruitee":
+        policy = {"provider": provider, "tenant": "AcMe"}
+
+        def respond(request: httpx.Request) -> httpx.Response:
+            return invalid_response or httpx.Response(
+                200, json={"offers": [_recruitee_job()]})
 
     else:  # pragma: no cover - the exact registry assertion guards this helper
         raise AssertionError(provider)
@@ -119,12 +162,16 @@ class CompanySourceContractSustain224Tests(unittest.TestCase):
             with self.subTest(provider=provider):
                 first = _adapter(provider)
                 second = _adapter(provider)
-                expected_tenant = "acme" if provider == "greenhouse" else "global:acme"
+                expected_tenant = ("global:acme" if provider == "lever"
+                                   else "acme")
                 self.assertEqual(first.tenant, expected_tenant)
                 self.assertEqual(_validated_inventory(first), _validated_inventory(second))
 
     def test_missing_malformed_and_redirected_source_data_fail_closed(self):
-        for provider, missing_tenant in (("greenhouse", ""), ("lever", "global:")):
+        for provider, missing_tenant in (
+                ("greenhouse", ""), ("lever", "global:"),
+                ("recruitee", ""), ("recruitee", "www"),
+                ("workable", ""), ("workable", "www")):
             with self.subTest(provider=provider, case="missing-tenant"):
                 with self.assertRaises(ValueError):
                     registry.source_adapter({"provider": provider, "tenant": missing_tenant})
@@ -138,10 +185,18 @@ class CompanySourceContractSustain224Tests(unittest.TestCase):
         malformed = {
             "greenhouse": {**_greenhouse_job(), "id": "101"},
             "lever": {**_lever_job(), "id": "not-a-provider-id"},
+            "recruitee": {**_recruitee_job(), "slug": "../escape"},
+            "workable": {**_workable_job(), "shortcode": "x"},
         }
         cross_tenant = {
             "greenhouse": _greenhouse_job(tenant="other-company"),
             "lever": _lever_job(tenant="other-company"),
+            "recruitee": _recruitee_job(tenant="other-company"),
+            "workable": {
+                **_workable_job(),
+                "url": "https://apply.workable.com/other-company/j/ABC123",
+                "application_url": "https://apply.workable.com/other-company/j/ABC123/apply",
+            },
         }
         for provider in sorted(COMPANY_ATS_PROVIDERS):
             adapter = _adapter(provider)
@@ -201,6 +256,14 @@ class CompanySourceContractSustain224Tests(unittest.TestCase):
             "lever": (
                 '<a href="https://jobs.lever.co/acme">A</a>'
                 '<a href="https://jobs.eu.lever.co/acme">B</a>'
+            ),
+            "recruitee": (
+                '<a href="https://acme.recruitee.com/">A</a>'
+                '<a href="https://other.recruitee.com/">B</a>'
+            ),
+            "workable": (
+                '<a href="https://apply.workable.com/acme">A</a>'
+                '<a href="https://apply.workable.com/other">B</a>'
             ),
         }
         for provider, html in cases.items():

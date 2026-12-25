@@ -672,9 +672,10 @@ def test_application_helper_records_through_real_evidence_journal(tmp_path):
 
 
 @pytest.mark.parametrize("rendered, expected, matches", [
-    ("100% · Exceptional", 100.0, True),
-    ("83.5% · Excellent", 83.5, True),
-    ("99% · Exceptional", 100.0, False),
+    ("100/100 — Exceptional Match", 100.0, True),
+    ("84.6/100 — Strong Match", 84.62, True),
+    ("99/100 — Exceptional Match", 100.0, False),
+    ("100% · Exceptional", 100.0, False),
     ("Unscored", 0, False),
 ])
 def test_visible_numeric_score_matches_react_format(rendered, expected, matches):

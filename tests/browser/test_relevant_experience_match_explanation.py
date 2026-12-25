@@ -93,7 +93,7 @@ class RelevantExperienceMatchExplanationBrowserTests(unittest.TestCase):
                     expect(factors).to_contain_text(
                         "Approved experience facts positively support locally recognized job skills: Active Directory, Windows Server.")
                     expect(factors).not_to_contain_text("Managed VMware clusters")
-                    expect(detail.locator(".big-score")).to_contain_text("0%")
+                    expect(detail.locator(".big-score")).to_have_text("0/100 — Poor Match")
                     expect(factors).to_contain_text("This does not change the score")
                     self.assertEqual(external, [])
                     browser.close()

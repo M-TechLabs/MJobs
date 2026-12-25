@@ -5,7 +5,62 @@ param(
     [ValidatePattern('^[a-z][a-z0-9-]{0,39}$')][string]$Project = 'mjobs',
     [ValidateRange(1024,65535)][int]$Port = 18700
 )
+
+function Set-MJobsPrivateConfigurationAcl {
+    param([Parameter(Mandatory=$true)][string]$Path)
+    try {
+        $item = Get-Item -LiteralPath $Path -Force -ErrorAction Stop
+        if ($item.PSIsContainer -or (($item.Attributes -band [IO.FileAttributes]::ReparsePoint) -ne 0)) {
+            throw 'invalid private configuration file'
+        }
+        $fullName = $item.FullName
+        $sid = [Security.Principal.WindowsIdentity]::GetCurrent().User
+        if ($PSVersionTable.PSVersion.Major -ge 6) {
+            $acl = [System.IO.FileSystemAclExtensions]::GetAccessControl([IO.FileInfo]::new($fullName))
+        } else {
+            $acl = [IO.File]::GetAccessControl($fullName)
+        }
+        $currentRules = @($acl.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+        if ($acl.AreAccessRulesProtected -and $currentRules.Count -eq 1) {
+            $onlyCurrent = $currentRules[0]
+            if (-not $onlyCurrent.IsInherited -and
+                $onlyCurrent.AccessControlType -eq [Security.AccessControl.AccessControlType]::Allow -and
+                $onlyCurrent.FileSystemRights -eq [Security.AccessControl.FileSystemRights]::FullControl -and
+                $onlyCurrent.IdentityReference.Value -eq $sid.Value) {
+                return
+            }
+        }
+        $acl.SetAccessRuleProtection($true, $false)
+        foreach ($entry in $currentRules) {
+            [void]$acl.RemoveAccessRuleSpecific($entry)
+        }
+        $rule = New-Object Security.AccessControl.FileSystemAccessRule($sid, 'FullControl', 'Allow')
+        $acl.AddAccessRule($rule)
+        if ($PSVersionTable.PSVersion.Major -ge 6) {
+            [System.IO.FileSystemAclExtensions]::SetAccessControl([IO.FileInfo]::new($fullName), $acl)
+            $verified = [System.IO.FileSystemAclExtensions]::GetAccessControl([IO.FileInfo]::new($fullName))
+        } else {
+            [IO.File]::SetAccessControl($fullName, $acl)
+            $verified = [IO.File]::GetAccessControl($fullName)
+        }
+        $rules = @($verified.GetAccessRules($true, $true, [Security.Principal.SecurityIdentifier]))
+        if (-not $verified.AreAccessRulesProtected -or $rules.Count -ne 1) {
+            throw 'acl verification failed'
+        }
+        $only = $rules[0]
+        if ($only.IsInherited -or
+            $only.AccessControlType -ne [Security.AccessControl.AccessControlType]::Allow -or
+            $only.FileSystemRights -ne [Security.AccessControl.FileSystemRights]::FullControl -or
+            $only.IdentityReference.Value -ne $sid.Value) {
+            throw 'acl verification failed'
+        }
+    } catch {
+        throw 'Unable to restrict .env Windows permissions to the current user account; configuration was not used.'
+    }
+}
+
 $ErrorActionPreference = 'Stop'
+$isWindowsPlatform = [Environment]::OSVersion.Platform -eq [PlatformID]::Win32NT
 Push-Location $PSScriptRoot
 $priorPort = $env:MJOBS_PORT
 $priorMode = $env:MJOBS_OPERATION_MODE
@@ -32,6 +87,9 @@ try {
             $secret = [Convert]::ToBase64String($bytes).TrimEnd('=').Replace('+','-').Replace('/','_')
             $key = [Convert]::ToBase64String($keyBytes).Replace('+','-').Replace('/','_')
             $stream = [System.IO.File]::Open($temporaryEnv, [System.IO.FileMode]::CreateNew, [System.IO.FileAccess]::Write)
+            $stream.Dispose()
+            if ($isWindowsPlatform) { Set-MJobsPrivateConfigurationAcl -Path $temporaryEnv }
+            $stream = [System.IO.File]::Open($temporaryEnv, [System.IO.FileMode]::Open, [System.IO.FileAccess]::Write)
             try {
                 $content = [System.Text.Encoding]::UTF8.GetBytes("POSTGRES_PASSWORD=$secret`nMJOBS_CREDENTIAL_ENCRYPTION_KEY=$key`n")
                 $stream.Write($content,0,$content.Length)
@@ -52,6 +110,7 @@ try {
             $secret = $null; $key = $null; $content = $null
         }
     }
+    if ($isWindowsPlatform) { Set-MJobsPrivateConfigurationAcl -Path $envPath }
     $configuration = [System.IO.File]::ReadAllText($envPath)
     if ($configuration.Contains('replace-with-private-generated-value')) {
         throw 'The .env file still contains the example placeholder. Replace it with a private generated password before first startup.'
