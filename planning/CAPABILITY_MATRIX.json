@@ -1687,12 +1687,14 @@
     },
     {
       "requirement_id": "MJ-REQ-122",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-10-greenhouse-application-adapter.json",
-        "docs/evidence/2026-12-14-mj-req-122-generic-html-structural-review.json"
+        "docs/evidence/2026-12-14-mj-req-122-generic-html-structural-review.json",
+        "docs/evidence/2026-12-25-mj-req-224-scope-amendment.md",
+        "docs/evidence/2026-12-25-acceptance-records-123-148-135-468-460-465.md"
       ],
-      "note": "Bounded Greenhouse child #346 route/form validation and hash-verified fixture document selection integrated PARTIAL on local main at afdacb8061388c9bb5e4ac1ae0d5f55fd8dc5537. 31 focused unit/integration/Chromium tests pass. Public ATS upload, connected UI/API/worker wiring and durable confirmation/restart remain NOT_RUN; parent requirement remains PARTIAL.\n\nThe ordinary generic HTML form-review worker reads a bounded static form supplied by an approved synthetic route, persists value-free structural classifications, and requires human review. Browser interaction, automatic filling and submission for generic HTML remain unsupported.",
+      "note": "PASS for the 1.0 adapter scope under the 2026-12-25 owner-approved MJ-REQ-224 amendment. The seven adapters still in full scope (Ashby, Breezy, Greenhouse, Lever, Recruitee, SmartRecruiters and Workable) have controlled-fixture evidence for all seven stages; the nine named review-only adapters meet the 1.0 detection and human-review hand-off criterion. Automated filling, upload, validation and confirmation for those nine are deferred and remain NOT_MET. The 364-test/642-subtest targeted receipt was recorded by Dylan at source a778dd1077e35ab55704ab46c00b0275acd2d5b3; amendment PR #2146 merged at 2614a5537f5ca15800c790118881a77afc5c8269. Live ATS/provider behavior is NOT_RUN and is not claimed.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -1826,9 +1828,10 @@
       "result": "PARTIAL",
       "evidence": [
         "docs/evidence/2026-10-09-supporting-document-mock-application.json",
-        "docs/evidence/2026-10-10-verified-upload-bytes.json"
+        "docs/evidence/2026-10-10-verified-upload-bytes.json",
+        "docs/evidence/2026-12-25-acceptance-records-123-148-135-468-460-465.md"
       ],
-      "note": "Prepared PDF bytes are hash-checked and frozen before browser admission; all selected browser Files are SHA-256 checked after attachment and again before review. Supporting selections are pinned in request identity. The history UI shows bounded digest/size manifests without claiming provider acceptance. Controlled file-change and browser-tamper negatives prevented review/submission. Real provider upload acceptance remains unverified; PARTIAL.",
+      "note": "Prepared document bytes are hash-checked and frozen before browser admission; selected browser Files are SHA-256 checked after attachment and again before review; supporting selections are pinned to request identity. At candidate b11b6ad4b4be6be90ce7f8bfba06cf75d194100b, focused unit (9 passed, 17 subtests), integration (6 passed), and browser (5 passed) tests passed. Real ATS/provider upload acceptance is NOT_RUN; result remains PARTIAL.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
@@ -1984,9 +1987,11 @@
     },
     {
       "requirement_id": "MJ-REQ-147",
-      "result": "NOT_RUN",
-      "evidence": [],
-      "note": "Not implemented or verified in current milestones",
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-25-acceptance-records-123-148-135-468-460-465.md"
+      ],
+      "note": "At candidate b11b6ad4b4be6be90ce7f8bfba06cf75d194100b, route-identity unit tests (3 passed, 3 subtests) and apply-through-all integration tests (6 passed). The route destination explanation browser test skipped both cases because apps/web/dist/index.html is absent, so the required source-to-destination explanation UI remains unverified; PARTIAL.",
       "priority": "P4",
       "area": "application_automation",
       "category": "bookkeeping"

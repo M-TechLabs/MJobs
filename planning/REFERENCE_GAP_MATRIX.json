@@ -393,8 +393,11 @@
       ]
     },
     "MJ-REF-049": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-25-acceptance-records-123-148-135-468-460-465.md"
+      ],
+      "note": "At candidate b11b6ad4b4be6be90ce7f8bfba06cf75d194100b, campaign funnel integration (8 passed) and API integration (5 passed). The connected browser/chart reconciliation check is NOT_RUN because it skipped without apps/web/dist/index.html. Prerequisite MJ-REF-048 (#459) remains PARTIAL; durable campaign/source disambiguation and full API/chart drill-through are outstanding."
     },
     "MJ-REF-050": {
       "result": "PARTIAL",
@@ -417,8 +420,11 @@
       "evidence": []
     },
     "MJ-REF-054": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-25-acceptance-records-123-148-135-468-460-465.md"
+      ],
+      "note": "At candidate b11b6ad4b4be6be90ce7f8bfba06cf75d194100b, application-kit manifest unit tests (8 passed) and route tests (20 passed). The browser prepare/review/download check is NOT_RUN because it skipped without apps/web/dist/index.html. MJ-REQ-137 remains PARTIAL, so the prerequisite contract is not fully accepted."
     },
     "MJ-REF-055": {
       "result": "PARTIAL",
@@ -436,8 +442,10 @@
     "MJ-REF-057": {
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-12-14-mj-ref-057-resume-editor-preview-version.json"
-      ]
+        "docs/evidence/2026-12-14-mj-ref-057-resume-editor-preview-version.json",
+        "docs/evidence/2026-12-25-acceptance-records-123-148-135-468-460-465.md"
+      ],
+      "note": "The current candidate's real-API integration test passed (4 tests), but the companion browser journey failed at the expected cover-letter preview step: the Preview cover letter draft button was not found within 10 seconds. This candidate does not inherit the reported 592c328c4 test pass; refresh after #2175 merges and rerun the browser check before changing status."
     },
     "MJ-REF-058": {
       "result": "PARTIAL",
