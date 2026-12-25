@@ -350,4 +350,71 @@ describe('connected application form review hydration', () => {
     expect(snapshot.ocr?.truncated).toBe(true);
     expect(JSON.stringify(snapshot)).not.toContain('Should stay hidden');
   });
+
+  it('matches Python validate_form_ocr_result whitespace and code-point length rules', async () => {
+    const baseOcr = {
+      status: 'REVIEW_REQUIRED',
+      reason: 'OCR_TEXT_REVIEW_REQUIRED',
+      invoked: true,
+      source_precedence: 'OCR_FALLBACK_ELIGIBLE',
+      engine: 'tesseract',
+      language: 'eng',
+      page_segmentation: 6,
+      input_sha256: 'e'.repeat(64),
+      image_width: 640,
+      image_height: 240,
+      line_count: 1,
+      word_count: 1,
+      confidence_min: 90,
+      confidence_mean: 90,
+      truncated: false,
+      redacted: false,
+    };
+
+    // U+0085 (NEL) is stripped by Python str.strip() and must be rejected at line edges.
+    for (const badText of ['\u0085text', 'text\u0085', '\u0085']) {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+        ...base,
+        ...completedResponse,
+        source_precedence: 'OCR_FALLBACK_ELIGIBLE',
+        ocr: { ...baseOcr, lines: [{ text: badText, confidence: 90 }] },
+      }));
+      await expect(createApplicationFormReviewClient(base.profile_id, base.application_id, fetcher).load())
+        .resolves.toEqual({ status: 'error', fields: [] });
+    }
+
+    // U+FEFF (BOM) is NOT stripped by Python str.strip() and must be accepted when otherwise valid.
+    for (const okText of ['\uFEFFtext', 'text\uFEFF', '\uFEFF']) {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+        ...base,
+        ...completedResponse,
+        source_precedence: 'OCR_FALLBACK_ELIGIBLE',
+        ocr: { ...baseOcr, lines: [{ text: okText, confidence: 90 }] },
+      }));
+      const snapshot = await createApplicationFormReviewClient(base.profile_id, base.application_id, fetcher).load();
+      expect(snapshot.status).toBe('completed');
+      expect(JSON.stringify(snapshot)).not.toContain('\uFEFF');
+    }
+
+    // 240 non-BMP code points (480 UTF-16 units) must pass; 241 code points must fail.
+    const ok240 = '\u{1F600}'.repeat(240);
+    const bad241 = '\u{1F600}'.repeat(241);
+    const okFetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      ...base,
+      ...completedResponse,
+      source_precedence: 'OCR_FALLBACK_ELIGIBLE',
+      ocr: { ...baseOcr, lines: [{ text: ok240, confidence: 90 }] },
+    }));
+    await expect(createApplicationFormReviewClient(base.profile_id, base.application_id, okFetcher).load())
+      .resolves.toMatchObject({ status: 'completed' });
+
+    const badFetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({
+      ...base,
+      ...completedResponse,
+      source_precedence: 'OCR_FALLBACK_ELIGIBLE',
+      ocr: { ...baseOcr, lines: [{ text: bad241, confidence: 90 }] },
+    }));
+    await expect(createApplicationFormReviewClient(base.profile_id, base.application_id, badFetcher).load())
+      .resolves.toEqual({ status: 'error', fields: [] });
+  });
 });

@@ -66,6 +66,8 @@ const OCR_MAX_LINE_CHARS = 240;
 const OCR_MAX_WORDS = 1000;
 const OCR_MIN_CONFIDENCE = 70;
 const OCR_LINE_CONTROL = /[\x00-\x1f\x7f]/;
+// Match Python str.strip() whitespace exactly (includes U+0085 and U+001C-U+001F; excludes U+FEFF).
+const OCR_PY_EDGE_WHITESPACE = /^[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]|[\u0009-\u000D\u001C-\u0020\u0085\u00A0\u1680\u2000-\u200A\u2028\u2029\u202F\u205F\u3000]$/;
 const OCR_RESULT_KEYS = new Set([
   'status',
   'reason',
@@ -149,8 +151,8 @@ function parseOcrSummary(
   for (const line of lines) {
     if (!record(line) || !hasExactKeys(line, OCR_LINE_KEYS)) return 'invalid';
     const text = line.text;
-    if (typeof text !== 'string' || text.length === 0 || text.trim() !== text
-        || text.length > OCR_MAX_LINE_CHARS || OCR_LINE_CONTROL.test(text)) {
+    if (typeof text !== 'string' || text.length === 0 || OCR_PY_EDGE_WHITESPACE.test(text)
+        || Array.from(text).length > OCR_MAX_LINE_CHARS || OCR_LINE_CONTROL.test(text)) {
       return 'invalid';
     }
     if (!isBoundedInt(line.confidence, 0, 100)) return 'invalid';
