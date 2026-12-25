@@ -457,7 +457,7 @@
     {
       "path": "services/documents/AREA.md",
       "title": "Factual documents",
-      "summary": "Cover-letter previews list each company claim with every whole captured source sentence that quotes it and the text just before (`company_claim_sources.py`). Generated claims are checked word for word only; a meaning (entailment) check is deferred to after 1.0 and not met (#2159). Typed company text has no captured sentence. Tests: unit.test_company_claim_sources and browser.test_cover_letter_claim_sources.",
+      "summary": "Cover-letter previews list each company claim with every whole captured source sentence that quotes it and the text just before (`company_claim_sources.py`). Generated claims are checked word for word only; a meaning (entailment) check is deferred to after 1.0 and not met (#2159). Typed company text has no captured sentence. Saved letters keep the context snapshot they were built from, and application document history derives the same claims from it, so direct Prepare and reviewed letters show them too. Tests: unit.test_company_claim_sources and browser.test_cover_letter_claim_sources.",
       "requirements": [
         "MJ-REF-003",
         "MJ-REF-010",
@@ -469,7 +469,7 @@
         "MJ-REQ-156",
         "MJ-REQ-269"
       ],
-      "sha256": "1fca253abd84d92b7e287b50eac8567d4bf0fcf17ffba55ed77c16339fbfec1c"
+      "sha256": "c703564fdc16c9f22d0d4c238256aef295db970d46315522fe3da79b713448a8"
     },
     {
       "path": "services/normalization/AREA.md",

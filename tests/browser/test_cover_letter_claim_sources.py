@@ -3,6 +3,7 @@
 The generated claims are word-for-word quotes whose surrounding words negate
 them, so the reviewer must be able to read the whole sentence. Loopback only.
 """
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 import re
@@ -28,6 +29,7 @@ from services.company_discovery.company_context_refresh import (
 from services.company_discovery.domains import confirm_company_name, record_company_domain
 from services.company_discovery.sources import upsert_company_job_source
 from services.discovery.pipeline import discover
+from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 
 
@@ -80,16 +82,84 @@ class CoverLetterClaimSourcesBrowserTests(unittest.TestCase):
                 "summary": "builds regional infrastructure",
                 "key_signals": ["operate private data centres"]},
             client=SyntheticClient())
+        # Direct Prepare before approval gives an earlier letter without company text.
+        self.application_id = prepare(self.store, self.job["id"], "fixture", self.root)
         review_generated_company_context(
             self.store, revision["id"], profile_id="fixture",
             company_source_id=source["id"], approved=True,
             content_sha256=revision["content_sha256"])
+        prepare(self.store, self.job["id"], "fixture", self.root)
 
     def tearDown(self):
         self.store.engine.dispose()
         self.directory.cleanup()
 
     def test_review_screen_shows_the_whole_source_sentence_for_each_claim(self):
+        with self._page() as page:
+            page.get_by_role("navigation", name="Main navigation").get_by_role(
+                "button", name=re.compile(r"^Jobs\s+\d+$")).click()
+            page.locator(".job-list .job-card").filter(has_text=self.job["title"]).click()
+            page.get_by_role("button", name="Preview cover letter", exact=True).click()
+            self._assert_sources(page.get_by_role(
+                "region", name="Company claim source sentences"))
+
+    def test_directly_prepared_letter_shows_sources_wherever_it_is_read(self):
+        with self._page() as page:
+            page.get_by_role("navigation", name="Main navigation").get_by_role(
+                "button", name=re.compile(r"^Applications\s+\d+$")).click()
+            page.get_by_role("region", name="Application pipeline", exact=True).get_by_role(
+                "button", name=f"{self.job['company']} {self.job['title']}", exact=True).click()
+            ledger = page.get_by_role("region", name="Application review", exact=True)
+            self._assert_sources(ledger.get_by_role(
+                "region", name="Company claim source sentences"))
+
+            history = page.get_by_role("region", name="cover-letter version 2", exact=True)
+            history.get_by_text("Preview validated cover letter", exact=True).click()
+            self._assert_sources(history.get_by_role(
+                "region", name="Company claim source sentences"))
+
+            page.get_by_role("button", name="Compare selected cover letters", exact=True).click()
+            comparison = page.get_by_role(
+                "region", name="Cover-letter comparison result", exact=True)
+            self._assert_sources(comparison.get_by_role(
+                "region", name="Company claim source sentences"))
+
+    def test_approved_saved_revision_keeps_its_source_sentences_after_reload(self):
+        with self._page() as page:
+            def open_panel():
+                page.get_by_role("navigation", name="Main navigation").get_by_role(
+                    "button", name=re.compile(r"^Applications\s+\d+$")).click()
+                page.get_by_role("region", name="Application pipeline", exact=True).get_by_role(
+                    "button", name=f"{self.job['company']} {self.job['title']}", exact=True).click()
+                panel = page.get_by_role(
+                    "region", name="Review cover letter for existing application", exact=True)
+                panel.get_by_role("button", name="Load cover letter review", exact=True).click()
+                return panel
+
+            panel = open_panel()
+            panel.get_by_role("button", name="Preview letter for this application", exact=True).click()
+            panel.get_by_label("I reviewed this exact cover letter and its sources", exact=True).check()
+            panel.get_by_role(
+                "button", name="Approve this letter for a future revision", exact=True).click()
+            expect(panel.get_by_role(
+                "region", name="Approved cover letter revision", exact=True)).to_be_visible()
+            page.reload(wait_until="domcontentloaded")
+            saved = open_panel().get_by_role(
+                "region", name="Approved cover letter revision", exact=True)
+            self._assert_sources(saved.get_by_role(
+                "region", name="Company claim source sentences"))
+
+    def _assert_sources(self, claims):
+        expect(claims).to_be_visible()
+        items = claims.get_by_role("listitem")
+        expect(items).to_have_count(3)
+        for index in (0, 1):
+            expect(items.nth(index).locator("blockquote")).to_have_text(NEGATED)
+        expect(items.nth(2).locator("blockquote")).to_have_text("operate private data centres")
+        expect(items.nth(2)).to_contain_text("Text just before: We do not:")
+
+    @contextmanager
+    def _page(self):
         app = create_app(self.store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE")
         sock = bound_browser_socket()
         origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
@@ -120,20 +190,7 @@ class CoverLetterClaimSourcesBrowserTests(unittest.TestCase):
                 page.set_default_timeout(8000)
                 page.on("pageerror", lambda error: page_errors.append(str(error)))
                 page.goto(origin, wait_until="domcontentloaded")
-                page.get_by_role("navigation", name="Main navigation").get_by_role(
-                    "button", name=re.compile(r"^Jobs\s+\d+$")).click()
-                page.locator(".job-list .job-card").filter(has_text=self.job["title"]).click()
-                page.get_by_role("button", name="Preview cover letter", exact=True).click()
-
-                claims = page.get_by_role("region", name="Company claim source sentences")
-                expect(claims).to_be_visible()
-                items = claims.get_by_role("listitem")
-                expect(items).to_have_count(3)
-                for index in (0, 1):
-                    expect(items.nth(index).locator("blockquote")).to_have_text(NEGATED)
-                expect(items.nth(2).locator("blockquote")).to_have_text(
-                    "operate private data centres")
-                expect(items.nth(2)).to_contain_text("Text just before: We do not:")
+                yield page
                 browser.close()
         finally:
             server.should_exit = True

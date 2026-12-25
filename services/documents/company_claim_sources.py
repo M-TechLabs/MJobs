@@ -14,6 +14,7 @@ from services.company_discovery.company_context_refresh import (
     _quotes_whole_words,
     _visible_excerpt_blocks,
 )
+from services.documents.cover_letter import _approved_company_context
 
 _SENTENCE_END = re.compile(r"[.!?\u2026]+[\"'\u201d\u2019)\]]*(?= [\"'\u201c\u2018(\[]*(\w))")
 # A full stop after one of these does not end a sentence. Single letters and
@@ -136,3 +137,22 @@ def company_claim_sources(context):
     groups = list(_segments(snapshot if isinstance(snapshot, dict) else {}))
     return [{"field": field, "text": value.strip(), "sources": _claim_sources(value, groups)}
             for field, value in claims if isinstance(value, str) and value.strip()]
+
+
+def saved_letter_claim_sources(document):
+    """Claims of a saved letter, from the context snapshot saved with it.
+
+    Returns None when the letter used company context whose source sentences
+    cannot all be shown, so a reviewer is never told there are no claims.
+    """
+    saved = document.get("generation_context") or {}
+    snapshot = saved.get("job_snapshot") or {}
+    context = _approved_company_context(snapshot, document.get("profile_id"))
+    if context is None:
+        attributes = snapshot.get("attributes") or {}
+        used = saved.get("company_context") or attributes.get("approved_company_context")
+        return None if used else []
+    claims = company_claim_sources(context)
+    if context["content_origin"] == "GENERATED" and not all(c["sources"] for c in claims):
+        return None
+    return claims

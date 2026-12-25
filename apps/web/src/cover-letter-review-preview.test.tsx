@@ -1,3 +1,4 @@
+import {SavedLetterClaimSources} from './company-claim-sources';
 import React from 'react';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { describe, expect, it, vi } from 'vitest';
@@ -162,6 +163,15 @@ describe('user-reviewed cover letter preview',()=>{
         .toThrow('A company claim is missing its source sentence.');
     }
     expect(()=>validateCoverLetterPreview(preview({company_claims:undefined}),selection)).toThrow(CoverLetterPreviewError);
+  });
+
+  it('warns instead of staying silent when a saved letter cannot show its sources',()=>{
+    const generation_context={company_context:{content_origin:'GENERATED',source_url:'https://careers.northwind.example/about'}};
+    for(const company_claims of [null,undefined,[]]){
+      expect(renderToStaticMarkup(<SavedLetterClaimSources letter={{generation_context,company_claims}}/>))
+        .toContain('are unavailable');
+    }
+    expect(renderToStaticMarkup(<SavedLetterClaimSources letter={{generation_context:{},company_claims:[]}}/>)).toBe('');
   });
 
   it('rejects company context with a mismatched or unverified origin/status pair',()=>{

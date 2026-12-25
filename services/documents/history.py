@@ -8,6 +8,7 @@ from docx import Document
 from sqlalchemy import select
 from packages.persistence import models as m
 from services.documents.avoid_list import validate_content as validate_avoid_list
+from services.documents.company_claim_sources import saved_letter_claim_sources
 from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_letter
 from services.documents.errors import PreparationError
 from services.documents.quality_audit import audit_saved_resume, project_regeneration_audit
@@ -243,6 +244,7 @@ def application_documents(store, application_id, output_dir=None):
                 try:
                     row['preview_text'] = validated_letter_preview(store, row, output_dir)
                     row['preview_error'] = None
+                    row['company_claims'] = saved_letter_claim_sources(row)
                 except (OSError, ValueError, KeyError, TypeError):
                     row['preview_text'] = None
                     row['preview_error'] = "Cover-letter validation failed. Revise and prepare a new version before using this file."

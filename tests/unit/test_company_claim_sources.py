@@ -2,7 +2,9 @@
 import json
 import unittest
 
-from services.documents.company_claim_sources import company_claim_sources
+from services.documents.company_claim_sources import (
+    company_claim_sources, saved_letter_claim_sources,
+)
 
 
 def context(excerpt, summary, *, industry="Rail", signals=(), statement=None, length=None):
@@ -82,6 +84,11 @@ class CompanyClaimSourcesTests(unittest.TestCase):
         self.assertEqual(
             company_claim_sources({"content_origin": "USER_PROVIDED", "content": " Typed. "}),
             [{"field": "user_provided", "text": "Typed.", "sources": []}])
+
+    def test_saved_letter_without_usable_snapshot_is_unavailable_not_empty(self):
+        self.assertEqual(saved_letter_claim_sources({"generation_context": {}}), [])
+        self.assertIsNone(saved_letter_claim_sources(
+            {"generation_context": {"company_context": {"content_origin": "GENERATED"}}}))
 
 
 if __name__ == "__main__":
