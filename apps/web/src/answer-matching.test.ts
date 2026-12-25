@@ -446,19 +446,14 @@ describe('application answer question matching',()=>{
       'Do you have over 18 years of experience?',
       'Do you have 18+ years of Python experience?',
       'Do you have 18 years or more of experience?',
-      'Please confirm the information in your profile is current',
+      'How many years of professional work experience do you have?',
       'Do you have 5+ years of Python experience?',
       'Can you work weekends?',
       'Are you able to work weekends?',
       'How many years of professional work experience do you have?',
     ]){
       expect(isSensitiveAnswerQuestion(question)).toBe(false);
-      if(question==='Please confirm the information in your profile is current'){
-        expect(classifyAnswerQuestion(question)).toBe('UNKNOWN');
-        expect(matchAnswerQuestion(question,question)).toBeNull();
-      } else {
-        expect(matchAnswerQuestion(question,question)).toEqual({method:'EXACT_NORMALIZATION',score:1});
-      }
+      expect(matchAnswerQuestion(question,question)).toEqual({method:'EXACT_NORMALIZATION',score:1});
     }
   });
 
@@ -479,10 +474,19 @@ describe('application answer question matching',()=>{
     for(const question of [...legalQuestionSensitivity.ordinary_questions,
       ...legalQuestionSensitivity.paraphrase_corpus.ordinary_questions]){
       expect(isSensitiveAnswerQuestion(question),question).toBe(false);
-      const match=matchAnswerQuestion(question,question);
-      if(question==='Please confirm the information in your profile is current')expect(match,question).toBeNull();
-      else expect(match,question).toEqual({method:'EXACT_NORMALIZATION',score:1});
+      expect(matchAnswerQuestion(question,question),question)
+        .toEqual({method:'EXACT_NORMALIZATION',score:1});
     }
+  });
+
+  it('holds current-profile confirmation wording as an attestation',()=>{
+    const question='Please confirm the information in your profile is current';
+    expect(classifyAnswerQuestion(question)).toBe('UNKNOWN');
+    expect(matchAnswerQuestion(question,question)).toBeNull();
+    expect(suggestAnswers(question,[{
+      id:'attestation',question,text:'Synthetic answer',source:'Synthetic fixture',
+      confidence:100,verified:true,user_approved:true,
+    }])).toEqual([]);
   });
 
   it('suggests only eligible answers and ranks exact matches before weaker matches',()=>{

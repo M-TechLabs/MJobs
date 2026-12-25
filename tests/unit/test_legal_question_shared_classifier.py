@@ -48,18 +48,20 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                 self.assertIsNone(match_answer_question(label.upper(), label))
         ordinary_reuse_fixture = [*FIXTURE["ordinary_questions"],
                                   *FIXTURE["paraphrase_corpus"]["ordinary_questions"]]
-        held = [label for label in ordinary_reuse_fixture
+        attestations = FIXTURE["attestation_questions"]
+        held = [label for label in attestations
                 if classify_question(label) != "ORDINARY"]
-        self.assertEqual((len(held), len(ordinary_reuse_fixture)), (1, 55))
+        self.assertEqual((len(held), len(ordinary_reuse_fixture) + len(attestations)), (1, 55))
         for label in ordinary_reuse_fixture:
             with self.subTest(label=label):
                 self.assertFalse(is_sensitive_question(label))
                 self.assertFalse(is_review_sensitive_question(label))
-                match = match_answer_question(label, label)
-                if classify_question(label) == "ORDINARY":
-                    self.assertEqual(match, {"method": "EXACT_NORMALIZATION", "score": 1.0})
-                else:
-                    self.assertIsNone(match)
+                self.assertEqual(match_answer_question(label, label), {
+                    "method": "EXACT_NORMALIZATION", "score": 1.0,
+                })
+        for attestation in attestations:
+            self.assertEqual(classify_question(attestation), "UNKNOWN")
+            self.assertIsNone(match_answer_question(attestation, attestation))
 
     def test_synthetic_paraphrase_corpus_measures_fail_closed_recall_and_false_holds(self):
         corpus = FIXTURE["paraphrase_corpus"]

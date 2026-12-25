@@ -146,7 +146,6 @@
     "Do you have 18+ years of Python experience?",
     "Do you have 18 years or more of experience?",
     "Do you have 5+ years of Python experience?",
-    "Please confirm the information in your profile is current",
     "How did you maintain 18 servers during the migration?",
     "Can you work weekends?",
     "Are you able to work weekends?",
@@ -167,6 +166,9 @@
     "Do you have 18+ years of développement experience?",
     "Do you have 18 years of développement experience?",
     "Do you have 18 years or more of développement experience?"
+  ],
+  "attestation_questions": [
+    "Please confirm the information in your profile is current"
   ],
   "paraphrase_corpus": {
     "sensitive_questions": [

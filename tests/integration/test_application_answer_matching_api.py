@@ -123,6 +123,43 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         )
         return rows, files
 
+    def test_reviewing_one_grouped_held_question_propagates_to_every_application(self):
+        question = "Tell us more about your approach"
+        profile = self.store.profile("fixture")
+        profile["answers"].append({
+            "id": "grouped-held-answer", "question": question,
+            "text": "A synthetic saved response.", "source": "Synthetic fixture",
+            "verified": True, "user_approved": True, "confidence": 95,
+        })
+        self.store.save_profile(profile, expected_version=profile["version"])
+        jobs = self.store.jobs("fixture")
+        self.assertGreaterEqual(len(jobs), 2, "fixture needs two independent applications")
+        second_application = prepare(self.store, jobs[1]["id"], "fixture", self.root)
+        application_ids = [self.application_id, second_application]
+
+        for application_id in application_ids:
+            held = self.client.post(self._url(application_id=application_id),
+                                    json={"question": question})
+            self.assertEqual(held.status_code, 200, held.text)
+            self.assertEqual(held.json()["review_gate"]["reason"], "UNKNOWN_QUESTION")
+            self.assertEqual(held.json()["candidates"], [])
+
+        profile_version = self.store.profile("fixture")["version"]
+        reviewed = self.client.post(
+            "/profiles/fixture/answer-question-reviews/ordinary",
+            json={"question": question, "expected_profile_version": profile_version},
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        self.assertTrue(reviewed.json()["changed"])
+
+        for application_id in application_ids:
+            with self.subTest(application_id=application_id):
+                resumed = self.client.post(self._url(application_id=application_id),
+                                           json={"question": question})
+                self.assertEqual(resumed.status_code, 200, resumed.text)
+                self.assertEqual([row["answer_id"] for row in resumed.json()["candidates"]],
+                                 ["grouped-held-answer"])
+
     def test_exact_and_fuzzy_candidates_are_ranked_reviewed_and_advisory(self):
         question = "How many years of professional experience have you had?"
         aligned_profile = dict(

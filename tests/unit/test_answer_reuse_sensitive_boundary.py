@@ -143,7 +143,7 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
             "Do you have over 18 years of experience?",
             "Do you have 18+ years of Python experience?",
             "Do you have 18 years or more of experience?",
-            "Please confirm the information in your profile is current",
+            "How many years of professional work experience do you have?",
             "Can you work weekends?",
             "Are you able to work weekends?",
             "How many years of professional work experience do you have?",
@@ -155,12 +155,13 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
             "Which medical software have you used?",
         ):
             with self.subTest(question=question):
-                if question == "Please confirm the information in your profile is current":
-                    self.assertIsNone(match_answer_question(question, question))
-                else:
-                    self.assertEqual(match_answer_question(question, question), {
-                        "method": "EXACT_NORMALIZATION", "score": 1.0,
-                    })
+                self.assertEqual(match_answer_question(question, question), {
+                    "method": "EXACT_NORMALIZATION", "score": 1.0,
+                })
+
+    def test_current_profile_confirmation_requires_attestation_review(self):
+        question = "Please confirm the information in your profile is current"
+        self.assertIsNone(match_answer_question(question, question))
 
     def test_ordinary_nearby_wording_still_respects_polarity(self):
         positive = "Have you implemented military-grade encryption for stored data?"

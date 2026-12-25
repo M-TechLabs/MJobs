@@ -208,7 +208,7 @@ class AnswerExportSensitiveBoundaryTests(unittest.TestCase):
             "Do you have over 18 years of experience?",
             "Do you have 18+ years of Python experience?",
             "Do you have 18 years or more of experience?",
-            "Please confirm the information in your profile is current",
+            "How many years of professional work experience do you have?",
         )
         self._save_answers([approved_answer(f"ordinary-{index}", question)
                             for index, question in enumerate(questions)])
@@ -226,6 +226,20 @@ class AnswerExportSensitiveBoundaryTests(unittest.TestCase):
                 item = record["generation_context"]["items"][0]
                 self.assertEqual(item["answer_mode"], "REVIEWED_REUSE")
                 self.assertEqual(item["answer_id"], answer_id)
+
+    def test_profile_confirmation_attestation_cannot_reuse_or_export_saved_answer(self):
+        question = "Please confirm the information in your profile is current"
+        self._save_answers([approved_answer("profile-confirmation", question)])
+        before = self._snapshot()
+        matched = self.client.post(self.base + "/answers/match", json={"question": question})
+        self.assertEqual(matched.status_code, 200, matched.text)
+        self.assertEqual(matched.json()["candidates"], [])
+        self.assertEqual(matched.json()["review_gate"]["reason"], "UNKNOWN_QUESTION")
+        self.assertTrue(matched.json()["review_gate"]["review_required"])
+        exported = self._export(question, "SYNTHETIC_SAVED_ANSWER", "profile-confirmation")
+        self.assertEqual(exported.status_code, 422, exported.text)
+        self.assertNotIn("SYNTHETIC_SAVED_ANSWER", exported.text)
+        self.assertEqual(self._snapshot(), before)
 
     def test_personal_health_questions_cannot_reuse_or_consume_saved_answers(self):
         pairs = (
