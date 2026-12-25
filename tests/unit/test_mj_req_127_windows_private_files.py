@@ -214,6 +214,33 @@ def test_debug_capture_directories_and_artifacts_have_private_acls(tmp_path):
         _assert_owner_only(artifact)
 
 
+def test_debug_capture_migrates_existing_broad_tree_without_removing_data(tmp_path):
+    root = tmp_path / "debug-captures"
+    private_storage.create_private_directory(root)
+    legacy = root / ("d" * 32)
+    private_storage.create_private_directory(legacy)
+    marker = legacy / "metadata.json"
+    marker.write_bytes(b'{"legacy":"preserved"}\n')
+    _broaden_acl(root)
+    _broaden_acl(legacy)
+    _broaden_acl(marker)
+    with pytest.raises(private_storage.PrivateStorageError):
+        private_storage.require_private_directory(root)
+    assert _acl_state(marker)[0] == "broad"
+
+    target = capture_browser_failure(
+        None, root, attempt_id="e" * 32, step="DETECT_FORM",
+        configured_url="https://example.test/apply",
+        error=RuntimeError("SYNTHETIC_PRIVATE_FAILURE"),
+    )
+
+    assert target is not None
+    assert marker.read_bytes() == b'{"legacy":"preserved"}\n'
+    private_storage.require_private_directory(root)
+    private_storage.require_private_directory(legacy)
+    _assert_owner_only(marker)
+
+
 @pytest.mark.parametrize("kind", ["symlink", "hardlink", "directory"])
 def test_init_env_existing_windows_link_or_directory_fails_closed(tmp_path, capsys, kind):
     destination = tmp_path / ".env"

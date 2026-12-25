@@ -23,6 +23,36 @@ from services.applications.debug_capture import (
 
 class BrowserDebugCaptureTests(unittest.TestCase):
     @unittest.skipIf(os.name == "nt", "POSIX mode assertions")
+    def test_capture_migrates_existing_broad_tree_without_removing_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "captures"
+            legacy = root / ("d" * 32)
+            legacy.mkdir(parents=True, mode=0o755)
+            root.chmod(0o755)
+            marker = legacy / "metadata.json"
+            marker.write_bytes(b'{"legacy":"preserved"}\n')
+            marker.chmod(0o644)
+            external = Path(directory) / "external-marker"
+            external.write_bytes(b"outside capture root")
+            external.chmod(0o644)
+            link = root / "external-link"
+            link.symlink_to(external)
+
+            target = capture_browser_failure(
+                None, root, attempt_id="e" * 32, step="DETECT_FORM",
+                configured_url="https://example.test/apply",
+                error=RuntimeError("SYNTHETIC_PRIVATE_FAILURE"),
+            )
+
+            self.assertIsNotNone(target)
+            self.assertEqual(marker.read_bytes(), b'{"legacy":"preserved"}\n')
+            self.assertEqual(stat.S_IMODE(root.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(legacy.stat().st_mode), 0o700)
+            self.assertEqual(stat.S_IMODE(marker.stat().st_mode), 0o600)
+            self.assertTrue(link.is_symlink())
+            self.assertEqual(stat.S_IMODE(external.stat().st_mode), 0o644)
+
+    @unittest.skipIf(os.name == "nt", "POSIX mode assertions")
     def test_capture_directories_and_files_are_restricted(self):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory) / "captures"

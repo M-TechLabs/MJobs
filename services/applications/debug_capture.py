@@ -18,6 +18,8 @@ from urllib.parse import urlsplit, urlunsplit
 from services.applications.browser_capture import capture_redacted_screenshot
 from services.documents.private_storage import (
     create_private_directory,
+    require_private_directory,
+    restrict_directory_path_to_current_user,
     restrict_file_descriptor_to_current_user,
 )
 
@@ -221,13 +223,14 @@ def _restrict_capture_file(path):
     """Restrict a browser-created artifact through its open file descriptor."""
     path = Path(path)
     before = path.lstat()
-    if not stat.S_ISREG(before.st_mode):
+    if not stat.S_ISREG(before.st_mode) or before.st_nlink != 1:
         raise OSError("Diagnostic artifact is not a regular file")
     flags = os.O_RDONLY | getattr(os, "O_BINARY", 0) | getattr(os, "O_NOFOLLOW", 0)
     descriptor = os.open(path, flags)
     try:
         opened = os.fstat(descriptor)
         if (not stat.S_ISREG(opened.st_mode)
+                or opened.st_nlink != 1
                 or (opened.st_dev, opened.st_ino) != (before.st_dev, before.st_ino)):
             raise OSError("Diagnostic artifact changed during permission check")
         _restrict_capture_descriptor(descriptor)
@@ -237,20 +240,63 @@ def _restrict_capture_file(path):
         os.close(descriptor)
 
 
-def _ensure_capture_root(path):
-    """Create or restrict the capture root without following a symlink."""
+def _restrict_capture_directory(path):
+    """Tighten one non-link directory without traversing outside its root."""
+    path = Path(path)
+    if os.name == "nt":
+        restrict_directory_path_to_current_user(path)
+        require_private_directory(path)
+        return
+    flags = (os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+             | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_BINARY", 0))
+    descriptor = os.open(path, flags)
+    try:
+        opened = os.fstat(descriptor)
+        if not stat.S_ISDIR(opened.st_mode):
+            raise OSError("Diagnostic path is not a directory")
+        os.fchmod(descriptor, 0o700)
+        if stat.S_IMODE(os.fstat(descriptor).st_mode) != 0o700:
+            raise OSError("Diagnostic directory permissions are not private")
+    finally:
+        os.close(descriptor)
+
+
+def _restrict_existing_capture_tree(root, checkpoint=None):
+    """Restrict existing artifacts below this capture root, preserving all data."""
+    pending = [Path(root)]
+    while pending:
+        directory = pending.pop()
+        if checkpoint is not None:
+            checkpoint()
+        _restrict_capture_directory(directory)
+        with os.scandir(directory) as entries:
+            children = list(entries)
+        for child in children:
+            if checkpoint is not None:
+                checkpoint()
+            if child.is_symlink():
+                continue
+            if child.is_dir(follow_symlinks=False):
+                pending.append(Path(child.path))
+            elif child.is_file(follow_symlinks=False):
+                _restrict_capture_file(child.path)
+
+
+def _ensure_capture_root(path, checkpoint=None):
+    """Create a private root or migrate existing descendants in place."""
     path = Path(path)
     if path.is_symlink():
         raise OSError("Diagnostic root is not a directory")
     if os.name == "nt":
-        create_private_directory(path, create_parents=True)
+        if path.exists():
+            _restrict_existing_capture_tree(path, checkpoint=checkpoint)
+        else:
+            create_private_directory(path, create_parents=True)
     else:
         path.mkdir(mode=0o700, parents=True, exist_ok=True)
         if path.is_symlink() or not path.is_dir():
             raise OSError("Diagnostic root is not a directory")
-        path.chmod(0o700)
-        if stat.S_IMODE(path.stat().st_mode) != 0o700:
-            raise OSError("Diagnostic root permissions are not private")
+        _restrict_existing_capture_tree(path, checkpoint=checkpoint)
 
 
 def _create_capture_attempt(path):
@@ -596,7 +642,7 @@ def capture_browser_failure(page, capture_root, *, attempt_id, step, configured_
             return remaining_ms
 
         checkpoint()
-        _ensure_capture_root(root)
+        _ensure_capture_root(root, checkpoint=checkpoint)
         prune_debug_captures(root, now=now, checkpoint=checkpoint)
         checkpoint()
         if root.is_symlink() or not root.is_dir():
