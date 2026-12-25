@@ -160,6 +160,11 @@ describe('DocumentsScreen (Career Ledger)', () => {
     expect(localStorage.getItem('mjobs.ui.locale')).toBe('es');
     expect(document.documentElement.lang).toBe('es');
     expect(host.querySelector('select[aria-label="Idioma"]')).not.toBeNull();
+    // Child Documents components follow the shared locale without changing behavior.
+    expect(host.querySelector('[aria-label="Biblioteca de documentos"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Archivo de documentos"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Compatibilidad de currículo con ATS"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Revisión de exportación de perfil de LinkedIn"]')).not.toBeNull();
   });
 
   it('uses the browser language when no locale is stored and exposes it on the document root', async () => {
