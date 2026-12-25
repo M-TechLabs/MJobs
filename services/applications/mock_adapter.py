@@ -24,6 +24,7 @@ from services.applications.preflight import (
     persist_preflight,
     questionnaire_fingerprint,
 )
+from services.applications.auto_submit_facts import record_captcha_observation
 from services.applications.submission_admission import authorize_submission
 from services.applications.form_analysis import analyze_questionnaire
 from services.applications.form_matching_wiring import (
@@ -157,7 +158,15 @@ def _stop_for_detected_barrier(store, application_id, barrier, *, current_state=
         if barrier == "CAPTCHA":
             store.transition(application_id, ["USER_INTERVENTION_REQUIRED"],
                              "USER_INTERVENTION_REQUIRED", "CAPTCHA_REQUIRED")
-    return store.application(application_id)
+    completed = store.application(application_id)
+    if barrier == "CAPTCHA":
+        try:
+            record_captcha_observation(
+                store, completed["profile_id"], application_id, detected=True)
+        except ValueError as error:
+            if str(error) != "CAPTCHA_OBSERVATION_APPLICATION_STALE":
+                raise
+    return completed
 
 
 _MAX_REVIEW_REQUEST_BYTES = 32 * 1024 * 1024
