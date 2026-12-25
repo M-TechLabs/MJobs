@@ -3542,6 +3542,17 @@
           "validation": [
             "docs/evidence/2026-12-14-mj-req-234-remoteok-shared-client.json"
           ]
+        },
+        {
+          "issue_number": 235,
+          "requirement_id": "MJ-REQ-234",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "pr_number": 2035,
+          "source_commit": "a7a68e6ce310d60a527e27c70f7a221c9c6e0140",
+          "scope": "Remaining adapter-owned rate schedulers (Arbeitnow, RemoteOK, We Work Remotely, USAJobs, YubHub, BrowserCollection) use the shared RateGate. Draft PR; hosted checks pending. Company-discovery transport, caching and retry gaps remain; MJ-REQ-234 stays PARTIAL.",
+          "validation": [
+            "Focused shared HTTP and adapter unit/integration suites listed in PR #2035, rerun on a7a68e6c: 800 passed, 2 skipped (live-source opt-outs), 603 subtests passed."
+          ]
         }
       ]
     },

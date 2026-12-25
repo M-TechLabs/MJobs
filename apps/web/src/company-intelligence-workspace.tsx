@@ -121,6 +121,12 @@ type WorkspaceSnapshot = {
   application_ids: string[];
 };
 
+type SourceListing = {
+  limit: number;
+  total_count: number;
+  truncated: boolean;
+};
+
 export type CompanyWorkspacePayload = {
   profile_id: string;
   profile_version: string;
@@ -128,6 +134,7 @@ export type CompanyWorkspacePayload = {
   domains: VerifiedDomain[];
   candidate_domains: CandidateDomain[];
   sources: WorkspaceSource[];
+  source_listing: SourceListing;
   source_health: SourceHealthEntry[];
   jobs: WorkspaceJob[];
   applications: WorkspaceApplication[];
@@ -291,6 +298,23 @@ function parseSourceHealth(value: unknown): SourceHealthEntry {
   };
 }
 
+function parseSourceListing(value: unknown, listedCount: number): SourceListing {
+  if (!isRecord(value)
+      || typeof value.limit !== 'number' || !Number.isInteger(value.limit) || value.limit < 1
+      || typeof value.total_count !== 'number' || !Number.isInteger(value.total_count)
+      || value.total_count < 0
+      || typeof value.truncated !== 'boolean'
+      || value.total_count < listedCount
+      || value.truncated !== (value.total_count > listedCount)) {
+    throw new Error('Company workspace source listing readback was invalid.');
+  }
+  return {
+    limit: value.limit,
+    total_count: value.total_count,
+    truncated: value.truncated,
+  };
+}
+
 function parseJob(value: unknown): WorkspaceJob {
   if (!isRecord(value)
       || typeof value.id !== 'string' || !value.id
@@ -413,13 +437,15 @@ function parseWorkspace(
   const snapshot = value.source_snapshot;
   const companyId = value.company.id as string;
   const companyName = value.company.name as string;
+  const sources = value.sources.map(parseSource);
   return {
     profile_id: value.profile_id,
     profile_version: value.profile_version,
     company: { id: companyId, name: companyName },
     domains: value.domains.map(parseDomain),
     candidate_domains: value.candidate_domains.map(parseCandidateDomain),
-    sources: value.sources.map(parseSource),
+    sources,
+    source_listing: parseSourceListing(value.source_listing, sources.length),
     source_health: value.source_health.map(parseSourceHealth),
     jobs: value.jobs.map(parseJob),
     applications: value.applications.map(parseApplication),
@@ -636,7 +662,9 @@ export function CompanyIntelligenceWorkspace({
               <dt>Evidence counts</dt>
               <dd className="num">
                 {pluralize(visibleWorkspace.domains.length, 'verified domain')}
-                {' · '}{pluralize(visibleWorkspace.sources.length, 'source')}
+                {' · '}{visibleWorkspace.source_listing.truncated
+                  ? `Showing ${visibleWorkspace.sources.length} of ${visibleWorkspace.source_listing.total_count} sources`
+                  : pluralize(visibleWorkspace.sources.length, 'source')}
                 {' · '}{pluralize(visibleWorkspace.jobs.length, 'job')}
                 {' · '}{pluralize(visibleWorkspace.applications.length, 'application')}
               </dd>
@@ -727,6 +755,15 @@ export function CompanyIntelligenceWorkspace({
                   );
                 })}
               </ul>
+            )}
+            {visibleWorkspace.source_listing.truncated && (
+              <p className="muted num" role="status">
+                Showing the first {visibleWorkspace.sources.length} of{' '}
+                {visibleWorkspace.source_listing.total_count} sources
+                {' '}(limit {visibleWorkspace.source_listing.limit});{' '}
+                {visibleWorkspace.source_listing.total_count - visibleWorkspace.sources.length}{' '}
+                more not listed. Job and discovery-evidence attribution still includes all company sources.
+              </p>
             )}
           </section>
 

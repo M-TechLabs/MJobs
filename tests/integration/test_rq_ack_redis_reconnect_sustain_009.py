@@ -586,10 +586,23 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         # natural Started registry maintenance; no scores or SQL timestamps are
         # edited by the test.
         second_worker = self._start_worker("redis-disconnect-reclaim", proxy.url)
-        _wait_observed(lambda: Path(marker_prefix + ".attempt-2-result").exists(), observe,
+
+        def second_attempt_completed():
+            operation, _audit = _operation_and_audit(self.database_url, self.operation_id)
+            return (operation["state"] == "COMPLETED" and operation["attempt_count"] == 2
+                    and operation["error"] is None)
+
+        # The production outbox may re-dispatch a fresh execute_operation job
+        # after SQL lease recovery instead of retrying the original test task,
+        # so observe the durable operation outcome rather than a test marker.
+        _wait_observed(second_attempt_completed, observe,
                        "recovered operation did not complete its second attempt", trace, seconds=90)
-        second_result = json.loads(Path(marker_prefix + ".attempt-2-result").read_text(encoding="utf-8"))
-        self.assertEqual(second_result["status"], "COMPLETED")
+        second_operation, second_audit = _operation_and_audit(self.database_url, self.operation_id)
+        self.assertEqual(
+            (second_operation["state"], second_operation["attempt_count"], second_operation["error"]),
+            ("COMPLETED", 2, None),
+        )
+        self.assertIn("OPERATION_ATTEMPT_FINISHED", [action for action, _ in second_audit])
         Path(release_first).touch()
         _wait_observed(lambda: Path(marker_prefix + ".attempt-1-result").exists(), observe,
                        "stale attempt did not return after ownership was reclaimed", trace, seconds=40)

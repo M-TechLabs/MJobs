@@ -332,6 +332,14 @@
         "nodeids": [
           "tests/unit/test_start_mjobs.py::StartMJobsTests::test_unusable_windows_environment_path_fails_before_compose_without_path_or_secret"
         ]
+      },
+      {
+        "reason": "Local Tesseract is only available in the supported Linux image",
+        "nodeids": [
+          "tests/unit/test_application_form_ocr.py::ApplicationFormOcrTests::test_real_local_tesseract_blank_image_reports_empty_text_for_review",
+          "tests/unit/test_application_form_ocr.py::ApplicationFormOcrTests::test_real_local_tesseract_recognizes_synthetic_form_and_stays_review_only",
+          "tests/unit/test_application_form_review_worker.py::ApplicationFormReviewWorkerTests::test_real_local_tesseract_worker_path_persists_review_only_ocr_record"
+        ]
       }
     ],
     "browser": [

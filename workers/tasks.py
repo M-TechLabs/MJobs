@@ -57,6 +57,10 @@ from services.ai.durable_evaluation import (
 )
 from services.ai.providers import AIProviderError, AIProviderDisabled
 from services.ai.structured_output import StructuredOutputError
+from services.automation.global_switches import (
+    GlobalAutomationSwitchDisabled,
+    require_operation_global_switches,
+)
 from services.discovery.search_history import record_search_history
 from services.discovery.search_history_events import build_search_history_record
 from services.discovery.search_profiles import FixtureSearchUnavailable
@@ -625,6 +629,8 @@ def execute_operation(operation_id, *, registry_module=None,
         prepared_application_id = None
         try:
             deadline = time.monotonic() + timeout()
+            if operation["kind"] != "COMPANY_DISCOVER":
+                require_operation_global_switches(store, operation)
 
             def remaining_seconds():
                 if time.monotonic() >= deadline:
@@ -872,6 +878,7 @@ def execute_operation(operation_id, *, registry_module=None,
                 # Presence selects this restricted path even for malformed
                 # markers. An unverified aggregator hint must never fall through
                 # to a broader company-discovery handler.
+                require_operation_global_switches(store, operation)
                 from services.company_discovery.aggregator_bootstrap import bootstrap_schemas
                 params = operation["params"]
                 try:
@@ -894,6 +901,7 @@ def execute_operation(operation_id, *, registry_module=None,
                 # marker. It may never fall through to broad company discovery.
                 if operation_mode != "FIXTURE":
                     raise FixtureOperationDisabled()
+                require_operation_global_switches(store, operation)
                 from services.company_discovery.fixture_monitoring import refresh_fixture_source
                 result = refresh_fixture_source(store, origin, operation, check=check)
             elif operation["kind"] == "COMPANY_DISCOVER":
@@ -902,8 +910,13 @@ def execute_operation(operation_id, *, registry_module=None,
                     from services.company_discovery.verified_route_intents import (
                         validate_typed_route_dispatch,
                     )
+                    from services.company_discovery.source_failure import (
+                        validate_source_broken_dispatch,
+                    )
                     with store.engine.connect() as authority_connection:
                         validate_typed_route_dispatch(authority_connection, operation)
+                        source_broken_dispatch = validate_source_broken_dispatch(
+                            authority_connection, store, operation)
                 except ValueError as error:
                     raise PublicFetchError(str(error)) from None
                 typed_route_dispatch = any(key in params for key in (
@@ -912,17 +925,25 @@ def execute_operation(operation_id, *, registry_module=None,
                 fixture_native = "fixture_native_acquisition" in params
                 if fixture_native and (operation_mode != "FIXTURE" or not params.get("discovery_request_id")):
                     raise FixtureOperationDisabled()
-                if params.get("monitoring_source_id") or params.get("discovery_request_id"):
+                if (params.get("monitoring_source_id") or params.get("discovery_request_id")
+                        or source_broken_dispatch):
                     if params.get("monitoring_source_id"):
                         from services.company_discovery.monitoring import authorize_rediscovery
+                    if source_broken_dispatch:
+                        from services.company_discovery.source_failure import (
+                            authorize_source_broken_rediscovery,
+                        )
                     cancellation_check = check
                     def check():
                         cancellation_check()
+                        if source_broken_dispatch:
+                            authorize_source_broken_rediscovery(store, operation)
                         if params.get("monitoring_source_id"):
                             authorize_rediscovery(store, operation)
                         if params.get("discovery_request_id"):
                             return authorize_discovery_request(store, operation)
                     check()
+                require_operation_global_switches(store, operation)
                 if operation_mode == "PERSONAL" or fixture_native:
                     # The existing request guard above revalidates native proof
                     # before client creation, on every read and at enrollment.
@@ -935,7 +956,8 @@ def execute_operation(operation_id, *, registry_module=None,
                     from services.company_discovery.search_intent import provider_for_profile
                     discovery_kwargs = dict(check=check, profile_id=params.get("profile_id"),
                                             search_provider=provider_for_profile(store, params.get("profile_id")),
-                                            profile_version=params.get("profile_version"))
+                                            profile_version=params.get("profile_version"),
+                                            operation_id=operation["id"])
                     if params.get("monitoring_source_id"):
                         from services.company_discovery.flywheel import MonitoredOperationContext
                         discovery_kwargs["preserve_source_id"] = params.get("monitoring_source_id")
@@ -951,6 +973,14 @@ def execute_operation(operation_id, *, registry_module=None,
                             )
                         if typed_route_dispatch:
                             enrollment_guard.typed_route_intent = True
+                        discovery_kwargs["enrollment_guard"] = enrollment_guard
+                    if source_broken_dispatch:
+                        def enrollment_guard(connection):
+                            return authorize_source_broken_rediscovery(
+                                store, operation, connection=connection,
+                            )
+                        enrollment_guard.source_broken_collector_id = (
+                            params["source_broken_collector_id"])
                         discovery_kwargs["enrollment_guard"] = enrollment_guard
                     result = discover_company_source(store, params["candidate"], client, **discovery_kwargs)
                 finally:
@@ -1085,6 +1115,8 @@ def execute_operation(operation_id, *, registry_module=None,
                 state, pause_rescheduled = "QUEUED", True
             else:
                 state = "BLOCKED"
+        except GlobalAutomationSwitchDisabled as failure:
+            state, error = "BLOCKED", failure.code
         except OperationTimedOut:
             state, error = "FAILED", "OPERATION_TIMEOUT"
             if collection_budget is not None:
@@ -1250,12 +1282,13 @@ def execute_operation(operation_id, *, registry_module=None,
                 paused_now = queue_pause_reason(
                     store, connection, operation["kind"],
                     operation["entity_id"], operation["params"],
-                ) or error
-                store._audit(connection, operation_id, "OPERATION_PAUSED_BY_SWITCH", {
-                    "original_error": error, "pause_reason": paused_now,
-                    "attempt_count": int(operation["attempt_count"]),
-                })
-                state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
+                )
+                if paused_now is not None:
+                    store._audit(connection, operation_id, "OPERATION_PAUSED_BY_SWITCH", {
+                        "original_error": error, "pause_reason": paused_now,
+                        "attempt_count": int(operation["attempt_count"]),
+                    })
+                    state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
             if retry is not None:
                 state, error = "QUEUED", retry["error"]
             if state == "FAILED":

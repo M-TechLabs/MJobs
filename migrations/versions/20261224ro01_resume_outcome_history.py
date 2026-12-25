@@ -1,14 +1,14 @@
 """Preserve resume outcome report revisions, tombstones and applied dates.
 
 Revision ID: 20261224ro01
-Revises: 20261223ak01
+Revises: 20261222sf01
 """
 
 import sqlalchemy as sa
 from alembic import op
 
 revision = "20261224ro01"
-down_revision = "20261223ak01"
+down_revision = "20261222sf01"
 branch_labels = None
 depends_on = None
 
