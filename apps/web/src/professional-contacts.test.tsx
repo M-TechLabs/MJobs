@@ -614,4 +614,409 @@ describe('ContactProposals', () => {
     expect(ui.getAllByText('Dismissed').length).toBeGreaterThan(0);
     expect(ui.queryByRole('button', {name: 'Dismiss proposal'})).toBeNull();
   });
+
+  const publicProposal = (requestId: string, overrides: Record<string, unknown> = {}) => ({
+    id: 'prop-public-1',
+    profile_id: 'profile-A',
+    request_id: requestId,
+    expires_at: '2026-12-30T00:00:00Z',
+    reviewed_at: null,
+    dismissed_at: null,
+    crm_contact_id: null,
+    disposition: 'AWAITING_USER_REVIEW',
+    review_reasons: [],
+    attributed_name: 'Riley Example',
+    role_excerpt: 'Riley Example, hiring manager for the reliability team.',
+    source_reference: 'https://careers.example.test/team',
+    observed_at: '2026-12-19T18:00:00Z',
+    scope: {
+      profile_id: 'profile-A',
+      company_id: 'cmp-1',
+      company_purpose: 'Hiring team review',
+      job_id: 'job-1',
+      job_role: 'Staff Engineer',
+    },
+    origin: {
+      kind: 'PUBLIC_SOURCE',
+      source_id: 'careers-team',
+      source_type: 'EMPLOYER_TEAM_PAGE',
+      requested_url: 'https://careers.example.test/team',
+      source_url: 'https://careers.example.test/team',
+    },
+    uncertainty: {level: 'MEDIUM', reasons: ['ROLE_EVIDENCE_INDIRECT']},
+    crm_handoff: {status: 'NOT_REVIEWED'},
+    ...overrides,
+  });
+
+  function publicDialogElement() {
+    return document.querySelector('dialog[aria-label="Propose from public sources"]') as HTMLDialogElement;
+  }
+
+  async function fillPublicScope(modal: ReturnType<typeof within>) {
+    fireEvent.change(modal.getByLabelText('Company ID'), {target: {value: ' cmp-1 '}});
+    fireEvent.change(modal.getByLabelText('Company purpose'), {target: {value: 'Hiring team review'}});
+    fireEvent.change(modal.getByLabelText('Job ID'), {target: {value: 'job-1'}});
+    fireEvent.change(modal.getByLabelText('Job role'), {target: {value: 'Staff Engineer'}});
+  }
+
+  it('requires an explicitly enabled public source and shows source outcomes, provenance, and uncertainty', async () => {
+    const postedBodies: Record<string, unknown>[] = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        expect(url).toBe('/profiles/profile-A/contact-proposals/public-sources');
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        postedBodies.push(body);
+        return new Response(JSON.stringify({
+          profile_id: 'profile-A',
+          request_id: body.request_id,
+          sources: [
+            {source_id: 'careers-team', source_type: 'EMPLOYER_TEAM_PAGE',
+              url: 'https://careers.example.test/team', status: 'FETCHED', reason: null, observations: 1},
+            {source_id: 'social', source_type: 'EMPLOYER_PUBLIC_PAGE',
+              url: 'https://www.linkedin.com/in/synthetic-person', status: 'BLOCKED',
+              reason: 'SOURCE_HOST_BLOCKED', observations: 0},
+            {source_id: 'careers-people', source_type: 'EMPLOYER_PUBLIC_PAGE',
+              url: 'https://careers.example.test/people', status: 'DISABLED',
+              reason: 'SOURCE_NOT_ENABLED', observations: 0},
+          ],
+          proposals: [publicProposal(String(body.request_id))],
+          outbound_action: 'NONE',
+        }), {status: 201, headers: {'content-type': 'application/json'}});
+      }
+      return new Response(JSON.stringify({
+        profile_id: 'profile-A',
+        proposals: postedBodies.length ? [publicProposal(String(postedBodies[0].request_id))] : [],
+      }), {status: 200, headers: {'content-type': 'application/json'}});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ui = await mountProposals();
+    act(() => { fireEvent.click(ui.getByRole('button', {name: 'Propose from public sources'})); });
+    const dialog = publicDialogElement();
+    expect(dialog.hasAttribute('open')).toBe(true);
+    const modal = within(dialog);
+    await act(async () => { await fillPublicScope(modal); });
+
+    const first = within(modal.getByRole('group', {name: 'Public source 1'}));
+    fireEvent.change(first.getByLabelText('Source ID'), {target: {value: ' careers-team '}});
+    fireEvent.change(first.getByLabelText('Source URL'), {target: {value: ' https://careers.example.test/team '}});
+    const firstToggle = first.getByLabelText('Enable this source') as HTMLInputElement;
+    expect(firstToggle.checked).toBe(false);
+    expect((modal.getByRole('button', {name: 'Propose from enabled sources'}) as HTMLButtonElement).disabled).toBe(true);
+
+    await act(async () => {
+      fireEvent.submit(dialog.querySelector('form')!);
+    });
+    await flush();
+    expect(within(dialog).getByRole('heading', {name: 'Public sources could not be proposed'})).toBeTruthy();
+    expect(within(dialog).getByText(/Enable at least one public source before fetching/)).toBeTruthy();
+    expect(postedBodies).toHaveLength(0);
+
+    act(() => { fireEvent.click(firstToggle); });
+    act(() => { fireEvent.click(modal.getByRole('button', {name: 'Add another source'})); });
+    const second = within(modal.getByRole('group', {name: 'Public source 2'}));
+    fireEvent.change(second.getByLabelText('Source ID'), {target: {value: 'social'}});
+    fireEvent.change(second.getByLabelText('Source type'), {target: {value: 'EMPLOYER_PUBLIC_PAGE'}});
+    fireEvent.change(second.getByLabelText('Source URL'), {target: {value: 'https://www.linkedin.com/in/synthetic-person'}});
+    act(() => { fireEvent.click(second.getByLabelText('Enable this source')); });
+    act(() => { fireEvent.click(modal.getByRole('button', {name: 'Add another source'})); });
+    const third = within(modal.getByRole('group', {name: 'Public source 3'}));
+    fireEvent.change(third.getByLabelText('Source ID'), {target: {value: 'careers-people'}});
+    fireEvent.change(third.getByLabelText('Source URL'), {target: {value: 'https://careers.example.test/people'}});
+
+    const submit = modal.getByRole('button', {name: 'Propose from enabled sources'}) as HTMLButtonElement;
+    expect(submit.disabled).toBe(false);
+    act(() => { fireEvent.click(submit); });
+    await flush();
+
+    expect(postedBodies).toHaveLength(1);
+    const body = postedBodies[0];
+    expect(body).toMatchObject({
+      company_id: 'cmp-1',
+      company_purpose: 'Hiring team review',
+      job_id: 'job-1',
+      job_role: 'Staff Engineer',
+      sources: [
+        {source_id: 'careers-team', source_type: 'EMPLOYER_TEAM_PAGE',
+          url: 'https://careers.example.test/team', enabled: true},
+        {source_id: 'social', source_type: 'EMPLOYER_PUBLIC_PAGE',
+          url: 'https://www.linkedin.com/in/synthetic-person', enabled: true},
+        {source_id: 'careers-people', source_type: 'EMPLOYER_TEAM_PAGE',
+          url: 'https://careers.example.test/people', enabled: false},
+      ],
+    });
+    expect(typeof body.request_id).toBe('string');
+    expect(dialog.hasAttribute('open')).toBe(false);
+
+    const status = ui.getByRole('status');
+    expect(status.textContent).toContain('Public-source proposals saved for review: 1 proposal(s) from 1 fetched source(s); 2 source(s) were not fetched.');
+    expect(status.textContent).toContain('No contact or outreach action was performed.');
+
+    const results = document.querySelector('section[aria-label="Public source results"]') as HTMLElement;
+    expect(results).toBeTruthy();
+    const resultsUi = within(results);
+    expect(resultsUi.getByText('Fetched')).toBeTruthy();
+    expect(resultsUi.getByText('Blocked')).toBeTruthy();
+    expect(resultsUi.getByText('Disabled')).toBeTruthy();
+    expect(resultsUi.getByText(/SOURCE_HOST_BLOCKED/)).toBeTruthy();
+    expect(resultsUi.getByText(/SOURCE_NOT_ENABLED/)).toBeTruthy();
+    expect(resultsUi.getByText('1 observation(s)')).toBeTruthy();
+
+    expect(ui.getByText('Riley Example')).toBeTruthy();
+    expect(ui.getByText(/Public source: careers-team/)).toBeTruthy();
+    expect(ui.getByText('Uncertainty: MEDIUM')).toBeTruthy();
+    expect(ui.getByText(/role evidence is indirect/)).toBeTruthy();
+    expect(ui.getByRole('button', {name: 'Review and save CRM candidate'})).toBeTruthy();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('saves a user evidence proposal with missing provenance as review-required and confirms readback', async () => {
+    const postedBodies: Record<string, unknown>[] = [];
+    const missingProvenance = {
+      id: 'prop-missing',
+      profile_id: 'profile-A',
+      request_id: 'pending',
+      expires_at: '2026-12-30T00:00:00Z',
+      reviewed_at: null,
+      dismissed_at: null,
+      crm_contact_id: null,
+      disposition: 'REVIEW_REQUIRED',
+      review_reasons: ['MISSING_PROVENANCE'],
+      attributed_name: 'Jordan Example',
+      role_excerpt: 'Hiring manager',
+      source_reference: null,
+      observed_at: null,
+      scope: {
+        profile_id: 'profile-A',
+        company_id: 'cmp-1',
+        company_purpose: 'Hiring team review',
+        job_id: 'job-1',
+        job_role: 'Staff Engineer',
+      },
+      crm_handoff: null,
+    };
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST') {
+        const body = JSON.parse(String(init.body)) as Record<string, unknown>;
+        postedBodies.push(body);
+        return new Response(JSON.stringify({
+          profile_id: 'profile-A',
+          proposals: [{...missingProvenance, request_id: body.request_id}],
+        }), {status: 200, headers: {'content-type': 'application/json'}});
+      }
+      return new Response(JSON.stringify({
+        profile_id: 'profile-A',
+        proposals: postedBodies.length
+          ? [{...missingProvenance, request_id: postedBodies[0].request_id}]
+          : [],
+      }), {status: 200, headers: {'content-type': 'application/json'}});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ui = await mountProposals();
+    act(() => { fireEvent.click(ui.getAllByRole('button', {name: 'Add evidence proposal'})[0]); });
+    const dialog = container!.querySelector('dialog[aria-label="Add evidence proposal"]') as HTMLDialogElement;
+    const modal = within(dialog);
+    fireEvent.change(modal.getByLabelText('Company ID'), {target: {value: 'cmp-1'}});
+    fireEvent.change(modal.getByLabelText('Company purpose'), {target: {value: 'Hiring team review'}});
+    fireEvent.change(modal.getByLabelText('Job ID'), {target: {value: 'job-1'}});
+    fireEvent.change(modal.getByLabelText('Job role'), {target: {value: 'Staff Engineer'}});
+    fireEvent.change(modal.getByLabelText('Attributed name'), {target: {value: 'Jordan Example'}});
+    fireEvent.change(modal.getByLabelText('Role evidence'), {target: {value: 'Hiring manager'}});
+    await act(async () => { fireEvent.submit(dialog.querySelector('form')!); });
+    await flush();
+
+    expect(postedBodies).toHaveLength(1);
+    expect(postedBodies[0]).toMatchObject({
+      company_id: 'cmp-1',
+      company_purpose: 'Hiring team review',
+      job_id: 'job-1',
+      job_role: 'Staff Engineer',
+      evidence: [{
+        profile_id: 'profile-A',
+        company_id: 'cmp-1',
+        company_purpose: 'Hiring team review',
+        job_id: 'job-1',
+        job_role: 'Staff Engineer',
+        source_reference: null,
+        observed_at: null,
+        attributed_name: 'Jordan Example',
+        role_excerpt: 'Hiring manager',
+      }],
+    });
+    expect(typeof postedBodies[0].request_id).toBe('string');
+    expect(dialog.hasAttribute('open')).toBe(false);
+    expect(ui.getByRole('status').textContent).toContain('Evidence proposals saved for review.');
+    expect(ui.getByRole('status').textContent).toContain('No contact or outreach action was performed.');
+    expect(ui.getByText('Jordan Example')).toBeTruthy();
+    expect(ui.getByText('Missing source URL')).toBeTruthy();
+    expect(ui.getByText('Missing observation time')).toBeTruthy();
+    expect(ui.getByText(/Missing provenance: a source URL and observation time are required before CRM handoff/)).toBeTruthy();
+    expect(ui.getByText('Review required')).toBeTruthy();
+    expect(ui.queryByRole('button', {name: 'Review and save CRM candidate'})).toBeNull();
+    expect(ui.getByRole('button', {name: 'Dismiss proposal'})).toBeTruthy();
+  });
+
+  it('guides conflict review refusal and releases a remaining proposal after dismissal', async () => {
+    const firstProposal = {
+      ...publicProposal('req-conflict'),
+      id: 'prop-conflict-1',
+      attributed_name: 'Riley Example',
+      disposition: 'REVIEW_REQUIRED',
+      review_reasons: ['CONFLICTING_IDENTITIES'],
+      origin: null,
+      uncertainty: null,
+      crm_handoff: null,
+    };
+    const secondProposal = {
+      ...firstProposal,
+      id: 'prop-conflict-2',
+      attributed_name: 'Casey Example',
+    };
+    let dismissed = false;
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.endsWith('/dismiss')) {
+        expect(url).toBe('/profiles/profile-A/contact-proposals/prop-conflict-1/dismiss');
+        expect(JSON.parse(String(init.body))).toMatchObject({user_reviewed: true});
+        expect(Number.isNaN(new Date(JSON.parse(String(init.body)).dismissed_at).getTime())).toBe(false);
+        dismissed = true;
+        return new Response(JSON.stringify({ok: true}), {
+          status: 200, headers: {'content-type': 'application/json'},
+        });
+      }
+      return new Response(JSON.stringify({
+        profile_id: 'profile-A',
+        proposals: [
+          {...firstProposal, dismissed_at: dismissed ? '2026-12-19T19:00:00Z' : null},
+          dismissed
+            ? {...secondProposal, disposition: 'AWAITING_USER_REVIEW', review_reasons: []}
+            : secondProposal,
+        ],
+      }), {status: 200, headers: {'content-type': 'application/json'}});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ui = await mountProposals();
+    expect(ui.getAllByText(/Conflicting identities: dismiss the competing proposal for this job/)).toHaveLength(2);
+    expect(ui.queryByRole('button', {name: 'Review and save CRM candidate'})).toBeNull();
+    act(() => { fireEvent.click(ui.getAllByRole('button', {name: 'Dismiss proposal'})[0]); });
+    await flush();
+
+    expect(dismissed).toBe(true);
+    expect(ui.getAllByText('Dismissed').length).toBeGreaterThan(0);
+    expect(ui.getByText(/Evidence retained; no outreach was performed/)).toBeTruthy();
+    expect(ui.getByText(/any remaining non-conflicting proposal for this job may now be reviewed/)).toBeTruthy();
+    expect(ui.getByRole('button', {name: 'Review and save CRM candidate'})).toBeTruthy();
+    expect(ui.queryAllByRole('button', {name: 'Dismiss proposal'})).toHaveLength(1);
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('surfaces a conflict-specific recovery when CRM review is refused', async () => {
+    const conflictProposal = {
+      ...sampleProposal,
+      review_reasons: [],
+    };
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && _url.endsWith('/review')) {
+        return new Response(JSON.stringify({detail: 'CONTACT_PROPOSAL_CONFLICTING_IDENTITIES'}), {
+          status: 422, headers: {'content-type': 'application/json'},
+        });
+      }
+      return new Response(JSON.stringify({profile_id: 'profile-A', proposals: [conflictProposal]}), {
+        status: 200, headers: {'content-type': 'application/json'},
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ui = await mountProposals();
+    act(() => { fireEvent.click(ui.getByRole('button', {name: 'Review and save CRM candidate'})); });
+    await flush();
+
+    const alert = ui.getByRole('alert');
+    expect(within(alert).getByRole('heading', {name: 'Identity conflict blocks CRM review'})).toBeTruthy();
+    expect(within(alert).getByText(/Dismiss the competing proposal for this job/)).toBeTruthy();
+    expect(ui.getByText('Jordan Example')).toBeTruthy();
+    expect(ui.queryByRole('status')).toBeNull();
+  });
+
+  it('reviews an eligible proposal into the CRM and shows the confirmed handoff without outreach', async () => {
+    const eligible = {...sampleProposal, review_reasons: []};
+    const reviewed = {
+      ...eligible,
+      disposition: 'USER_REVIEWED',
+      reviewed_at: '2026-12-19T19:05:00Z',
+      crm_contact_id: 'contact-crm-1',
+      crm_handoff: {
+        status: 'USER_REVIEWED_CANDIDATE',
+        crm_contact_id: 'contact-crm-1',
+        crm_write_performed: true,
+        outbound_action: 'NONE',
+        candidate: {
+          name: 'Jordan Example',
+          role_evidence: 'Hiring manager on fictional posting.',
+          source_reference: 'https://example.invalid/jobs/1',
+          observed_at: '2026-12-19T18:00:00Z',
+          user_reviewed: true,
+          reviewed_at: '2026-12-19T19:05:00Z',
+        },
+      },
+    };
+    let isReviewed = false;
+    const reviewBodies: Record<string, unknown>[] = [];
+    const fetchMock = vi.fn(async (url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && url.endsWith('/review')) {
+        reviewBodies.push(JSON.parse(String(init.body)) as Record<string, unknown>);
+        isReviewed = true;
+        return new Response(JSON.stringify(reviewed), {
+          status: 200, headers: {'content-type': 'application/json'},
+        });
+      }
+      return new Response(JSON.stringify({
+        profile_id: 'profile-A',
+        proposals: [isReviewed ? reviewed : eligible],
+      }), {status: 200, headers: {'content-type': 'application/json'}});
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ui = await mountProposals();
+    act(() => { fireEvent.click(ui.getByRole('button', {name: 'Review and save CRM candidate'})); });
+    await flush();
+
+    expect(reviewBodies).toHaveLength(1);
+    expect(reviewBodies[0]).toMatchObject({user_reviewed: true});
+    expect(typeof reviewBodies[0].request_id).toBe('string');
+    expect(Number.isNaN(new Date(String(reviewBodies[0].reviewed_at)).getTime())).toBe(false);
+    expect(ui.getByRole('status').textContent).toContain('saved to CRM contact contact-crm-1');
+    expect(ui.getByRole('status').textContent).toContain('No outreach was performed.');
+    expect(ui.getByText('Reviewed')).toBeTruthy();
+    expect(ui.getByText('contact-crm-1')).toBeTruthy();
+    expect(ui.getAllByText(/No outreach was performed/).length).toBeGreaterThan(0);
+    expect(ui.queryByRole('button', {name: 'Review and save CRM candidate'})).toBeNull();
+    expect(ui.queryByRole('button', {name: 'Dismiss proposal'})).toBeNull();
+    expect(fetchMock.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('does not claim a CRM handoff when the reviewed readback still awaits review', async () => {
+    const fetchMock = vi.fn(async (_url: string, init?: RequestInit) => {
+      if (init?.method === 'POST' && _url.endsWith('/review')) {
+        return new Response(JSON.stringify({id: 'prop-1', profile_id: 'profile-A',
+          disposition: 'USER_REVIEWED', crm_contact_id: 'contact-crm-1'}), {
+          status: 200, headers: {'content-type': 'application/json'},
+        });
+      }
+      return new Response(JSON.stringify({profile_id: 'profile-A', proposals: [sampleProposal]}), {
+        status: 200, headers: {'content-type': 'application/json'},
+      });
+    });
+    vi.stubGlobal('fetch', fetchMock);
+
+    const ui = await mountProposals();
+    act(() => { fireEvent.click(ui.getByRole('button', {name: 'Review and save CRM candidate'})); });
+    await flush();
+
+    const alert = ui.getByRole('alert');
+    expect(within(alert).getByText(/not confirmed by the durable CRM readback/)).toBeTruthy();
+    expect(ui.queryByRole('status')).toBeNull();
+    expect(ui.getByRole('button', {name: 'Review and save CRM candidate'})).toBeTruthy();
+  });
 });
