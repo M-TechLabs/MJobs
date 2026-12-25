@@ -212,7 +212,7 @@ def schedule_fixture_sources(store, origin, at=None):
             if previous and previous['state'] in ACTIVE:
                 continue
             if previous and monitor['status'] == 'SCHEDULED':
-                if (previous['state'] == 'BLOCKED'
+                if (previous['state'] in {'BLOCKED', 'FAILED', 'DEAD_LETTERED'}
                         and previous['error'] in SWITCH_REFUSAL_CODES):
                     # A switch refusal happens before the source is touched; it is
                     # not a monitor failure. Release the stale pointer so a later

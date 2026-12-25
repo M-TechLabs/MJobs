@@ -11,7 +11,7 @@ from uuid import uuid4
 from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeoutError
 
-from services.discovery.pause import discovery_pause_reason
+from services.discovery.pause import discovery_pause_reason, is_company_paused
 from services.automation.queue_pause import (
     QUEUE_PAUSE_KINDS, filter_paused_queue_rows, queue_pause_reason,
 )
@@ -290,12 +290,21 @@ def claim(store, operation_id, *, _return_diagnostic_refusal=False):
             return None
         if kind in NON_RETRYABLE_KINDS and (row["attempt_count"] != 0 or row["retry_count"] != 0):
             return None
-        if kind == "DISCOVER" and discovery_pause_reason(
+        if kind in {"DISCOVER", "COMPANY_DISCOVER"} and discovery_pause_reason(
                 store, connection, kind, row["entity_id"], row["params"]) is not None:
-            # A paused saved search, source or profile stays queued without an attempt.
+            # A paused saved search, source, company or profile stays queued without an attempt.
             return None
+        if kind in {"APPLY_MOCK", "APPLICATION_DRY_RUN", "APPLICATION_FORM_REVIEW"}:
+            app_company_id = connection.execute(
+                select(m.jobs.c.company_id)
+                .join(m.applications, m.applications.c.job_id == m.jobs.c.id)
+                .where(m.applications.c.id == row["entity_id"])
+            ).scalar_one_or_none()
+            if app_company_id is not None and is_company_paused(connection, app_company_id):
+                return None
         if kind in QUEUE_PAUSE_KINDS and queue_pause_reason(
-                store, connection, kind, row["entity_id"], row["params"]) is not None:
+                store, connection, kind, row["entity_id"], row["params"],
+                operation_id=row["id"]) is not None:
             # A paused preparation or AI queue stays queued without an attempt.
             return None
         from workers.browser_quiet_hours import should_defer_browser_diagnostic

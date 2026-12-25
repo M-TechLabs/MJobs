@@ -218,8 +218,48 @@ def saved_search_pause_reason(connection, params):
     return None
 
 
+def _company_discover_company_ids(connection, entity_id, params):
+    company_ids = set()
+    if isinstance(params, dict):
+        direct = params.get("company_id")
+        if isinstance(direct, str) and direct:
+            company_ids.add(direct)
+        resolution = params.get("resolution")
+        if isinstance(resolution, dict):
+            resolved_cid = resolution.get("company_id")
+            if isinstance(resolved_cid, str) and resolved_cid:
+                company_ids.add(resolved_cid)
+        for source_key in ("fixture_source_id", "monitoring_source_id"):
+            source_id = params.get(source_key)
+            if isinstance(source_id, str) and source_id:
+                cid = connection.execute(
+                    select(m.company_sources.c.company_id).where(
+                        m.company_sources.c.id == source_id,
+                    )
+                ).scalar_one_or_none()
+                if isinstance(cid, str) and cid:
+                    company_ids.add(cid)
+    if isinstance(entity_id, str) and entity_id:
+        source_cid = connection.execute(
+            select(m.company_sources.c.company_id).where(
+                m.company_sources.c.id == entity_id,
+            )
+        ).scalar_one_or_none()
+        if isinstance(source_cid, str) and source_cid:
+            company_ids.add(source_cid)
+        else:
+            company_ids.add(entity_id)
+    return company_ids
+
+
 def discovery_pause_reason(store, connection, kind, entity_id, params):
-    """Return a pause code while a DISCOVER operation's profile, source, company or search is paused."""
+    """Return a pause code while a DISCOVER/COMPANY_DISCOVER operation's profile, source, company or search is paused."""
+    if kind == "COMPANY_DISCOVER":
+        params = params if isinstance(params, dict) else {}
+        company_ids = _company_discover_company_ids(connection, entity_id, params)
+        if company_ids and paused_company_ids(connection, company_ids):
+            return COMPANY_PAUSED_CODE
+        return None
     if kind != "DISCOVER":
         return None
     params = params if isinstance(params, dict) else {}

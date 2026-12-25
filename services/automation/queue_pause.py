@@ -86,9 +86,52 @@ def _operation_company_id(connection, params):
     return None
 
 
+def _ai_batch_job_ids(candidate_states, snapshot):
+    job_ids = set()
+    if isinstance(candidate_states, dict):
+        job_ids.update(jid for jid in candidate_states if isinstance(jid, str) and jid)
+    if isinstance(snapshot, dict):
+        raw_ids = snapshot.get("job_ids")
+        if isinstance(raw_ids, list):
+            job_ids.update(jid for jid in raw_ids if isinstance(jid, str) and jid)
+        for key in ("candidates", "jobs"):
+            items = snapshot.get(key)
+            if isinstance(items, list):
+                for item in items:
+                    if isinstance(item, dict):
+                        for id_key in ("job_id", "id"):
+                            val = item.get(id_key)
+                            if isinstance(val, str) and val:
+                                job_ids.add(val)
+    return job_ids
+
+
+def _ai_batch_company_ids(connection, operation_id):
+    if not isinstance(operation_id, str) or not operation_id:
+        return set()
+    batch = connection.execute(
+        select(
+            m.ai_evaluation_batches.c.candidate_states,
+            m.ai_evaluation_batches.c.snapshot,
+        ).where(m.ai_evaluation_batches.c.id == operation_id)
+    ).mappings().one_or_none()
+    if batch is None:
+        return set()
+    job_ids = _ai_batch_job_ids(batch["candidate_states"], batch["snapshot"])
+    if not job_ids:
+        return set()
+    return {
+        cid for cid in connection.execute(
+            select(m.jobs.c.company_id).where(m.jobs.c.id.in_(sorted(job_ids)))
+        ).scalars()
+        if isinstance(cid, str) and cid
+    }
+
+
 def _batch_operation_company_ids(connection, rows):
     job_ids = set()
     app_ids = set()
+    ai_op_ids = set()
     for row in rows:
         params = row["params"] if isinstance(row["params"], dict) else {}
         if isinstance(params.get("company_id"), str) and params["company_id"]:
@@ -97,6 +140,23 @@ def _batch_operation_company_ids(connection, rows):
             job_ids.add(params["job_id"])
         elif isinstance(params.get("application_id"), str) and params["application_id"]:
             app_ids.add(params["application_id"])
+        elif row["kind"] == "AI_EVALUATE_QUEUED":
+            op_id = row.get("id") if hasattr(row, "get") else row["id"]
+            if isinstance(op_id, str) and op_id:
+                ai_op_ids.add(op_id)
+    ai_op_jobs = {}
+    if ai_op_ids:
+        for batch in connection.execute(
+            select(
+                m.ai_evaluation_batches.c.id,
+                m.ai_evaluation_batches.c.candidate_states,
+                m.ai_evaluation_batches.c.snapshot,
+            ).where(m.ai_evaluation_batches.c.id.in_(sorted(ai_op_ids)))
+        ).mappings():
+            b_jobs = _ai_batch_job_ids(batch["candidate_states"], batch["snapshot"])
+            if b_jobs:
+                ai_op_jobs[batch["id"]] = b_jobs
+                job_ids.update(b_jobs)
     job_companies = {}
     if job_ids:
         for job_id, company_id in connection.execute(
@@ -116,17 +176,23 @@ def _batch_operation_company_ids(connection, rows):
         params = row["params"] if isinstance(row["params"], dict) else {}
         company_id = params.get("company_id")
         if isinstance(company_id, str) and company_id:
-            resolved.append(company_id)
+            resolved.append({company_id})
         elif isinstance(params.get("job_id"), str) and params["job_id"]:
-            resolved.append(job_companies.get(params["job_id"]))
+            cid = job_companies.get(params["job_id"])
+            resolved.append({cid} if cid else set())
         elif isinstance(params.get("application_id"), str) and params["application_id"]:
-            resolved.append(app_companies.get(params["application_id"]))
+            cid = app_companies.get(params["application_id"])
+            resolved.append({cid} if cid else set())
+        elif row["kind"] == "AI_EVALUATE_QUEUED":
+            op_id = row.get("id") if hasattr(row, "get") else row["id"]
+            b_jobs = ai_op_jobs.get(op_id, ())
+            resolved.append({job_companies[jid] for jid in b_jobs if job_companies.get(jid)})
         else:
-            resolved.append(None)
+            resolved.append(set())
     return resolved
 
 
-def queue_pause_reason(store, connection, kind, entity_id, params):
+def queue_pause_reason(store, connection, kind, entity_id, params, *, operation_id=None):
     """Resolve profile switch and company-wide pause state for a queued operation."""
     if kind not in _QUEUE_SWITCHES:
         return None
@@ -143,6 +209,10 @@ def queue_pause_reason(store, connection, kind, entity_id, params):
     company_id = _operation_company_id(connection, params)
     if company_id is not None and is_company_paused(connection, company_id):
         return COMPANY_PAUSED_CODE
+    if kind == "AI_EVALUATE_QUEUED" and operation_id is not None:
+        batch_companies = _ai_batch_company_ids(connection, operation_id)
+        if batch_companies and paused_company_ids(connection, batch_companies):
+            return COMPANY_PAUSED_CODE
     return None
 
 
@@ -164,8 +234,9 @@ def filter_paused_queue_rows(connection, rows):
     if not rows:
         return rows
     eligible_rows = [row for row in rows if row["kind"] in _QUEUE_SWITCHES]
-    company_ids_by_row = _batch_operation_company_ids(connection, eligible_rows) if eligible_rows else []
-    paused_companies = paused_company_ids(connection, company_ids_by_row)
+    company_sets_by_row = _batch_operation_company_ids(connection, eligible_rows) if eligible_rows else []
+    all_company_ids = {cid for cset in company_sets_by_row for cid in cset}
+    paused_companies = paused_company_ids(connection, all_company_ids)
     eligible_idx = 0
     cache = {}
     result = []
@@ -174,9 +245,9 @@ def filter_paused_queue_rows(connection, rows):
         if kind not in _QUEUE_SWITCHES:
             result.append(row)
             continue
-        row_company_id = company_ids_by_row[eligible_idx]
+        row_company_ids = company_sets_by_row[eligible_idx]
         eligible_idx += 1
-        if row_company_id is not None and row_company_id in paused_companies:
+        if row_company_ids and (row_company_ids & paused_companies):
             continue
         profile_id = _profile_id(kind, row["entity_id"], row["params"])
         if profile_id is None:

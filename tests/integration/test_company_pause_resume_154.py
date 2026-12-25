@@ -466,6 +466,215 @@ class CompanyPauseResumeTests(unittest.TestCase):
             finally:
                 store.engine.dispose()
 
+    def test_real_ai_evaluate_queued_batch_is_gated_by_company_pause(self):
+        _seed_job_and_app(self.store, "co-a", "job-ai-a", "app-ai-a")
+        _seed_job_and_app(self.store, "co-b", "job-ai-b", "app-ai-b")
+        with self.store.engine.begin() as conn:
+            # Real AI_EVALUATE_QUEUED params contain no company/job/application id.
+            op_a = enqueue_operation(
+                self.store,
+                "AI_EVALUATE_QUEUED",
+                "profile-1",
+                {"profile_id": "profile-1", "request_id": "req-ai-batch-a-0001", "snapshot_digest": "a" * 64},
+                connection=conn,
+            )
+            conn.execute(
+                m.ai_evaluation_batches.insert().values(
+                    id=op_a,
+                    profile_id="profile-1",
+                    snapshot={"job_ids": ["job-ai-a"]},
+                    candidate_states={"job-ai-a": {"state": "PENDING"}},
+                    created_at=now(),
+                )
+            )
+            op_b = enqueue_operation(
+                self.store,
+                "AI_EVALUATE_QUEUED",
+                "profile-1",
+                {"profile_id": "profile-1", "request_id": "req-ai-batch-b-0001", "snapshot_digest": "b" * 64},
+                connection=conn,
+            )
+            conn.execute(
+                m.ai_evaluation_batches.insert().values(
+                    id=op_b,
+                    profile_id="profile-1",
+                    snapshot={"job_ids": ["job-ai-b"]},
+                    candidate_states={"job-ai-b": {"state": "PENDING"}},
+                    created_at=now(),
+                )
+            )
+
+        pause_company(self.store, "co-a")
+
+        from workers.operations import claim
+        with self.store.engine.connect() as conn:
+            self.assertEqual(
+                queue_pause_reason(
+                    self.store, conn, "AI_EVALUATE_QUEUED", "profile-1",
+                    {"profile_id": "profile-1", "request_id": "req-ai-batch-a-0001", "snapshot_digest": "a" * 64},
+                    operation_id=op_a,
+                ),
+                COMPANY_PAUSED_CODE,
+            )
+            rows = [
+                {"id": op_a, "kind": "AI_EVALUATE_QUEUED", "entity_id": "profile-1",
+                 "params": {"profile_id": "profile-1", "request_id": "req-ai-batch-a-0001", "snapshot_digest": "a" * 64}},
+                {"id": op_b, "kind": "AI_EVALUATE_QUEUED", "entity_id": "profile-1",
+                 "params": {"profile_id": "profile-1", "request_id": "req-ai-batch-b-0001", "snapshot_digest": "b" * 64}},
+            ]
+            self.assertEqual([r["id"] for r in filter_paused_queue_rows(conn, rows)], [op_b])
+
+        self.assertIsNone(claim(self.store, op_a))
+        with self.store.engine.connect() as conn:
+            row_a = dict(conn.execute(select(m.operations).where(m.operations.c.id == op_a)).mappings().one())
+        self.assertEqual(row_a["state"], "QUEUED")
+
+        resume_company(self.store, "co-a")
+        claimed_a = claim(self.store, op_a)
+        self.assertIsNotNone(claimed_a)
+        self.assertEqual(claimed_a["state"], "RUNNING")
+
+    def test_generic_company_discover_is_gated_on_enqueue_claim_and_execute(self):
+        import os
+        from unittest.mock import patch
+        from services.company_discovery.triggers import queue_company_discovery
+        from workers.operations import claim
+        from workers.tasks import execute_operation
+
+        candidate = {"company_name": "Acme Systems", "company_website": "https://acme.example"}
+        queued = queue_company_discovery(self.store, candidate, "USER_ADDED_COMPANY", profile_id="profile-1", public=True)
+        self.assertEqual(queued["status"], "QUEUED")
+        op_id = queued["operation_id"]
+
+        pause_company(self.store, queued["company_id"])
+
+        with self.assertRaisesRegex(ValueError, COMPANY_PAUSED_CODE):
+            queue_company_discovery(self.store, candidate, "USER_ADDED_COMPANY", profile_id="profile-1", public=True)
+
+        self.assertIsNone(claim(self.store, op_id))
+        with patch.dict(os.environ, {"MJOBS_DATABASE_URL": self.store.url, "MJOBS_OPERATION_MODE": "PERSONAL"}):
+            outcome = execute_operation(op_id)
+        self.assertEqual(outcome["status"], "PAUSED")
+        self.assertEqual(outcome["error"], COMPANY_PAUSED_CODE)
+
+        resume_company(self.store, queued["company_id"])
+        claimed = claim(self.store, op_id)
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed["state"], "RUNNING")
+
+    def test_fixture_monitoring_mid_run_pause_requeues_without_dead_lettering(self):
+        import os
+        from unittest.mock import patch
+        from services.company_discovery.fixture_monitoring import configure_fixture_monitoring
+        from workers.tasks import execute_operation
+
+        with tempfile.TemporaryDirectory() as tmp:
+            db_url = f"sqlite:///{Path(tmp) / 'fixture-mid.db'}"
+            store = Store(db_url)
+            try:
+                store.migrate()
+                store.bind_workspace_mode("FIXTURE")
+                _seed_profile(store, "profile-1")
+                _seed_company(store, "co-fix", "Fixture Co", "localhost")
+                origin = "http://127.0.0.1:18080"
+                src = _seed_company_source(
+                    store, "src-fix", "co-fix", "127.0.0.1:18080",
+                    provider="mock-ats", strategy="FIXTURE", tenant="fixture-co",
+                    career_url=f"{origin}/ats/fixture-co",
+                    endpoint=f"{origin}/ats/fixture-co/jobs",
+                )
+                due = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+                with store.engine.begin() as conn:
+                    store._audit(conn, "profile-1", "COMPANY_SOURCE_ENROLLED", {"company_id": "co-fix"})
+                configure_fixture_monitoring(store, origin, "profile-1", src["id"], source_version(src), 0, 300)
+                with store.engine.begin() as conn:
+                    conn.execute(update(m.company_source_monitoring).where(
+                        m.company_source_monitoring.c.source_id == src["id"]).values(next_due=due))
+
+                scheduled = schedule_fixture_sources(store, origin, at=datetime.now(timezone.utc))
+                op_id = scheduled["scheduled"][0]["operation_id"]
+
+                # Simulate pause happening mid-run inside refresh_fixture_source.
+                def _pause_and_raise(st, orig, op, check=lambda: None):
+                    pause_company(st, "co-fix")
+                    raise ValueError(COMPANY_PAUSED_CODE)
+
+                with patch.dict(os.environ, {
+                    "MJOBS_DATABASE_URL": db_url,
+                    "MJOBS_OPERATION_MODE": "FIXTURE",
+                    "MJOBS_MOCK_BASE_URL": origin,
+                }):
+                    with patch(
+                        "services.company_discovery.fixture_monitoring.refresh_fixture_source",
+                        side_effect=_pause_and_raise,
+                    ):
+                        outcome = execute_operation(op_id)
+
+                with store.engine.connect() as conn:
+                    op_row = dict(conn.execute(select(m.operations).where(m.operations.c.id == op_id)).mappings().one())
+                self.assertEqual(op_row["state"], "QUEUED", outcome)
+                self.assertEqual(op_row["error"], COMPANY_PAUSED_CODE)
+
+                # While paused, pre-claim holds the op QUEUED.
+                with patch.dict(os.environ, {
+                    "MJOBS_DATABASE_URL": db_url,
+                    "MJOBS_OPERATION_MODE": "FIXTURE",
+                    "MJOBS_MOCK_BASE_URL": origin,
+                }):
+                    paused_outcome = execute_operation(op_id)
+                self.assertEqual(paused_outcome["status"], "PAUSED")
+                self.assertEqual(paused_outcome["error"], COMPANY_PAUSED_CODE)
+
+                # After resume, monitor is not BLOCKED and failure_count remains 0.
+                resume_company(store, "co-fix")
+                with store.engine.connect() as conn:
+                    monitor = dict(conn.execute(select(m.company_source_monitoring).where(
+                        m.company_source_monitoring.c.source_id == src["id"])).mappings().one())
+                self.assertNotEqual(monitor["status"], "BLOCKED")
+                self.assertEqual(monitor["failure_count"], 0)
+            finally:
+                store.engine.dispose()
+
+    def test_application_operations_are_company_gated(self):
+        import os
+        from unittest.mock import patch
+        from workers.operations import claim
+        from workers.tasks import _paused_application_operation, execute_operation
+
+        _seed_job_and_app(self.store, "co-a", "job-app-a", "app-gate-a")
+        op_ids = {}
+        with self.store.engine.begin() as conn:
+            for kind in ("APPLY_MOCK", "APPLICATION_DRY_RUN", "APPLICATION_FORM_REVIEW"):
+                op_ids[kind] = enqueue_operation(
+                    self.store,
+                    kind,
+                    "app-gate-a",
+                    {"profile_id": "profile-1", "application_id": "app-gate-a", "request_id": f"req-{kind.lower()}"},
+                    connection=conn,
+                )
+
+        pause_company(self.store, "co-a")
+        for kind, op_id in op_ids.items():
+            with self.subTest(kind=kind):
+                self.assertEqual(_paused_application_operation(self.store, op_id), COMPANY_PAUSED_CODE)
+                self.assertIsNone(claim(self.store, op_id))
+                with patch.dict(os.environ, {"MJOBS_DATABASE_URL": self.store.url, "MJOBS_OPERATION_MODE": "PERSONAL"}):
+                    outcome = execute_operation(op_id)
+                self.assertEqual(outcome["status"], "PAUSED")
+                self.assertEqual(outcome["error"], COMPANY_PAUSED_CODE)
+
+        resume_company(self.store, "co-a")
+        for kind, op_id in op_ids.items():
+            with self.subTest(resumed_kind=kind):
+                self.assertIsNone(_paused_application_operation(self.store, op_id))
+                claimed = claim(self.store, op_id)
+                self.assertIsNotNone(claimed)
+                self.assertEqual(claimed["state"], "RUNNING")
+                # Release the concurrency-1 application slot before claiming the next kind.
+                with self.store.engine.begin() as conn:
+                    conn.execute(update(m.operations).where(m.operations.c.id == op_id).values(
+                        state="COMPLETED", lease_expires_at=None, completed_at=now()))
+
 
 if __name__ == "__main__":
     unittest.main()
