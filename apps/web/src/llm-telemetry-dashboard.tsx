@@ -452,6 +452,7 @@ export function LLMTelemetryDashboard({
 
 export type TelemetrySummaryResponse = {
   status: string;
+  profile_id: string;
   enforcement_scope: string;
   shared_admission_enabled: boolean;
   total_calls: number;
@@ -475,7 +476,13 @@ export type TelemetrySummaryResponse = {
   recent_attempts: AttemptRecord[];
 };
 
-export function ConnectedLLMTelemetryDashboard({ refreshToken = 0 }: { refreshToken?: number }) {
+export function ConnectedLLMTelemetryDashboard({
+  profileId,
+  refreshToken = 0,
+}: {
+  profileId: string;
+  refreshToken?: number;
+}) {
   const [summary, setSummary] = useState<TelemetrySummaryResponse | null>(null);
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState(false);
@@ -484,15 +491,21 @@ export function ConnectedLLMTelemetryDashboard({ refreshToken = 0 }: { refreshTo
   useEffect(() => {
     const sequence = ++requestSequence.current;
     let active = true;
+    setSummary(null);
+    setError(false);
+    if (!profileId) {
+      setLoading(false);
+      return () => { active = false; };
+    }
     const controller = new AbortController();
     setLoading(true);
-    setError(false);
-    void api<TelemetrySummaryResponse>('/ai-telemetry/summary', {
-      signal: controller.signal,
-    })
+    void api<TelemetrySummaryResponse>(
+      `/profiles/${encodeURIComponent(profileId)}/ai-telemetry/summary`,
+      { signal: controller.signal },
+    )
       .then(value => {
         if (!active || sequence !== requestSequence.current) return;
-        if (value && value.status === 'AVAILABLE') {
+        if (value && value.status === 'AVAILABLE' && value.profile_id === profileId) {
           setSummary(value);
         } else {
           setSummary(null);
@@ -514,12 +527,15 @@ export function ConnectedLLMTelemetryDashboard({ refreshToken = 0 }: { refreshTo
       active = false;
       controller.abort();
     };
-  }, [refreshToken]);
+  }, [profileId, refreshToken]);
 
+  if (!profileId) {
+    return <p className="muted">Select a profile to view its LLM telemetry.</p>;
+  }
   if (loading && !summary) {
     return <p role="status" className="muted">Loading LLM telemetry…</p>;
   }
-  if (error || !summary) {
+  if (error || !summary || summary.profile_id !== profileId) {
     return <p role="alert" className="muted">LLM telemetry summary is unavailable.</p>;
   }
 

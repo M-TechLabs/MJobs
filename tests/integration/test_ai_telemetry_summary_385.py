@@ -1,4 +1,4 @@
-"""Integration tests for GET /ai-telemetry/summary (Refs #385)."""
+"""Integration tests for profile-scoped GET /profiles/{profile_id}/ai-telemetry/summary (Refs #385)."""
 
 from __future__ import annotations
 
@@ -7,72 +7,143 @@ import os
 import unittest
 from unittest.mock import patch
 
-from fastapi import FastAPI
-from fastapi.testclient import TestClient
+import httpx
+from sqlalchemy import select, update
 
-from apps.api.ai_usage_aggregate import create_ai_usage_aggregate_router
-import services.ai.telemetry as ai_telemetry
-
-
-class _DummyStore:
-    def profile(self, profile_id: str):
-        raise NotImplementedError
+from packages.persistence import models as m
+from services.ai import telemetry as ai_telemetry
+from services.ai.providers import OpenAICompatibleProvider
+from services.ai.tasks import AITaskRouter
+from tests.integration import test_durable_ai_evaluation as durable
 
 
 class AITelemetrySummaryEndpointTests(unittest.TestCase):
     def setUp(self):
-        app = FastAPI()
-        app.include_router(create_ai_usage_aggregate_router(_DummyStore()))
-        self.client = TestClient(app)
+        self.h = durable.DurableAIEvaluationTests(methodName="runTest")
+        self.h.setUp()
+        self.addCleanup(self.h.doCleanups)
+        self.h.store.save_ai_task_settings("fixture", {
+            "job_scoring": {"provider": "openai-compatible", "model": "gpt-4o"}
+        })
+        with self.h.store.engine.begin() as connection:
+            connection.execute(update(m.matches).where(m.matches.c.profile_id == "fixture").values(score=99))
+        response = {"choices": [{"message": {"content": json.dumps({
+            "category": "STRONG", "rationale": "Synthetic result.", "job_evidence": []
+        })}}], "usage": {"prompt_tokens": 1000, "completion_tokens": 200}}
+        provider = OpenAICompatibleProvider(client_factory=lambda **kwargs: httpx.Client(
+            transport=httpx.MockTransport(lambda _req: httpx.Response(200, json=response)),
+            **kwargs,
+        ))
 
-    def test_summary_exposes_live_spend_concurrency_billed_cost_without_pii(self):
+        class Router:
+            def __init__(self, configuration):
+                self.router = AITaskRouter(configuration, provider_factory=lambda _name: provider)
+
+            def generate_structured(self, **kwargs):
+                return self.router.generate_structured(**kwargs)
+
+        self.router = Router
+        self.h.router = Router
+
+    def _complete_run(self, request_id="telemetry-fixture-0001"):
+        queued = self.h.client.post("/profiles/fixture/ai-cost-plan/evaluate/queued", json={
+            "request_id": request_id})
+        self.assertEqual(queued.status_code, 202, queued.text)
+        with patch.dict(os.environ, {"MJOBS_DATABASE_URL": self.h.url, "MJOBS_OPERATION_MODE": "PERSONAL"}), \
+             patch("services.ai.durable_evaluation.AITaskRouter", self.router):
+            result = self.h.run_worker(queued.json()["operation_id"])
+        self.assertEqual(result["status"], "COMPLETED")
+        return queued.json()["operation_id"]
+
+    def test_unscoped_telemetry_endpoint_is_not_exposed(self):
+        response = self.h.client.get("/ai-telemetry/summary")
+        self.assertEqual(response.status_code, 404)
+
+    def test_summary_is_strictly_profile_scoped_and_excludes_other_profiles_and_process_attempts(self):
+        operation_id = self._complete_run()
+        # Attach a synthetic provider-reported USD billed cost on fixture's receipt.
+        with self.h.store.engine.begin() as connection:
+            states = connection.execute(select(m.ai_evaluation_batches.c.candidate_states).where(
+                m.ai_evaluation_batches.c.id == operation_id,
+                m.ai_evaluation_batches.c.profile_id == "fixture",
+            )).scalar_one()
+            for state in states.values():
+                for attempt in state["usage_receipt"]:
+                    if attempt["request_sent"]:
+                        attempt["actual_billed_cost_usd"] = 0.0123
+                        attempt["actual_billed_cost_provenance"] = "PROVIDER_REPORTED_USAGE_COST"
+            connection.execute(update(m.ai_evaluation_batches).where(
+                m.ai_evaluation_batches.c.id == operation_id,
+                m.ai_evaluation_batches.c.profile_id == "fixture",
+            ).values(candidate_states=states))
+
         with patch.dict(os.environ, {
             "MJOBS_AI_CONCURRENCY_GLOBAL": "6",
-            "MJOBS_AI_PROVIDER_BUDGETS_USD": '{"openai-compatible": 0.5}',
-            "MJOBS_AI_BUDGET_WARNING_THRESHOLD": "0.5",
         }, clear=False), patch.object(ai_telemetry, "_DEFAULT_ENGINE", None):
+            # Record an unrelated process-wide attempt that must never leak to any profile.
             engine = ai_telemetry.get_default_telemetry_engine()
             engine.record_attempt(
-                task="job_scoring",
-                provider="openai-compatible",
-                model="gpt-4o",
-                latency_ms=42,
+                task="cover_letters",
+                provider="other-secret-provider",
+                model="other-secret-model",
+                latency_ms=99,
                 status="SUCCESS",
-                prompt_tokens=1000,
-                completion_tokens=200,
-                billed_cost_usd=0.0123,
+                prompt_tokens=9999,
+                completion_tokens=9999,
+                billed_cost_usd=9.99,
             )
-            response = self.client.get("/ai-telemetry/summary")
 
-        self.assertEqual(response.status_code, 200)
-        payload = response.json()
-        self.assertEqual(payload["status"], "AVAILABLE")
-        self.assertEqual(payload["enforcement_scope"], "PROCESS_LOCAL_ONLY")
-        self.assertEqual(payload["global_concurrency_limit"], 6)
-        self.assertEqual(payload["total_calls"], 1)
-        self.assertEqual(payload["successful_calls"], 1)
-        self.assertEqual(payload["total_tokens"], 1200)
-        self.assertAlmostEqual(payload["actual_billed_cost_usd"], 0.0123, places=6)
+            fixture_resp = self.h.client.get("/profiles/fixture/ai-telemetry/summary")
+            other_resp = self.h.client.get("/profiles/other/ai-telemetry/summary")
+            missing_resp = self.h.client.get("/profiles/does-not-exist/ai-telemetry/summary")
+
+        self.assertEqual(fixture_resp.status_code, 200)
+        self.assertEqual(other_resp.status_code, 200)
+        self.assertEqual(missing_resp.status_code, 404)
+
+        fixture = fixture_resp.json()
+        self.assertEqual(fixture["status"], "AVAILABLE")
+        self.assertEqual(fixture["profile_id"], "fixture")
+        self.assertEqual(fixture["enforcement_scope"], "PROCESS_LOCAL_ONLY")
+        self.assertEqual(fixture["global_concurrency_limit"], 6)
+        self.assertGreaterEqual(fixture["total_calls"], 1)
+        self.assertEqual(fixture["active_concurrency"], 0)
+        self.assertIn("openai-compatible", fixture["by_provider"])
+        self.assertIn("job_scoring", fixture["by_task"])
         self.assertEqual(
-            payload["actual_billed_cost_provenance"],
+            fixture["actual_billed_cost_provenance"],
             "PROVIDER_REPORTED_USAGE_COST",
         )
-        self.assertIn("openai-compatible", payload["by_provider"])
-        self.assertIn("job_scoring", payload["by_task"])
-        self.assertEqual(len(payload["recent_attempts"]), 1)
-        dumped = json.dumps(payload)
-        self.assertNotIn("prompt_text", dumped)
-        self.assertNotIn("response_text", dumped)
+        self.assertNotIn("other-secret-provider", json.dumps(fixture))
+        self.assertNotIn("other-secret-model", json.dumps(fixture))
+        self.assertNotIn("cover_letters", json.dumps(fixture))
+        self.assertNotIn("prompt_text", json.dumps(fixture))
+        self.assertNotIn("response_text", json.dumps(fixture))
+
+        other = other_resp.json()
+        self.assertEqual(other["status"], "AVAILABLE")
+        self.assertEqual(other["profile_id"], "other")
+        self.assertEqual(other["total_calls"], 0)
+        self.assertEqual(other["total_tokens"], 0)
+        self.assertEqual(other["total_cost_usd"], 0.0)
+        self.assertIsNone(other["actual_billed_cost_usd"])
+        self.assertEqual(other["by_provider"], {})
+        self.assertEqual(other["by_task"], {})
+        self.assertEqual(other["recent_attempts"], [])
+        self.assertNotIn("openai-compatible", json.dumps(other))
+        self.assertNotIn("other-secret-provider", json.dumps(other))
+        self.assertNotIn(operation_id, json.dumps(other))
 
     def test_invalid_env_config_degrades_summary_safely_without_leaking_value(self):
         with patch.dict(os.environ, {
             "MJOBS_AI_PROVIDER_CONCURRENCY_LIMITS": "secret-invalid-json-sentinel",
         }, clear=False), patch.object(ai_telemetry, "_DEFAULT_ENGINE", None):
-            response = self.client.get("/ai-telemetry/summary")
+            response = self.h.client.get("/profiles/fixture/ai-telemetry/summary")
 
         self.assertEqual(response.status_code, 200)
         payload = response.json()
         self.assertEqual(payload["status"], "UNAVAILABLE")
+        self.assertEqual(payload["profile_id"], "fixture")
         self.assertEqual(payload["enforcement_scope"], "UNAVAILABLE")
         self.assertEqual(payload["total_calls"], 0)
         self.assertIsNone(payload["actual_billed_cost_usd"])

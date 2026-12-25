@@ -780,7 +780,7 @@ export function AISettingsScreen(props: AISettingsScreenProps) {
         </div>
 
         <div className="ai-subsection">
-          <ConnectedLLMTelemetryDashboard refreshToken={aiUsageRefresh} />
+          <ConnectedLLMTelemetryDashboard profileId={profileId} refreshToken={aiUsageRefresh} />
         </div>
 
         <section className="ai-subsection ai-evaluation-history" aria-label="AI evaluation history">
