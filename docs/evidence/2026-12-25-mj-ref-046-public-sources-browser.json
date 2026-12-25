@@ -1,103 +1,127 @@
 {
   "schema_version": 1,
   "evidence_id": "MJ-REF-046-PUBLIC-SOURCES-BROWSER-20261225",
-  "recorded_at_utc": "2026-12-25T06:45:00Z",
+  "recorded_at_utc": "2026-12-25T09:29:30Z",
   "requirement_id": "MJ-REF-046",
   "github_issue": 457,
   "issue_title": "[MJ-REF-046] Recruiter and hiring-manager discovery workflow",
   "result": "PARTIAL",
-  "scope": "Fresh verification of MJ-REF-046 on origin/main 21ee669ca52580ced21e8e818b67af05ecc5ca81 plus the new headless Chromium browser test dc8866e634862dbe87460805baaa6e09abd8f876 (tree 605a71b691323833eecd6b63d23b28271be11b9c). The Contacts UI public-source controls already exist on origin/main from commit b05eb1030ae40e166c7a1045d3f0632cc77db3c2; this slice adds the missing connected loopback browser success-path test (fixture-backed only, no live fetching of real employer sites) and refreshes planning evidence. Result stays PARTIAL because live public-source fetching, PostgreSQL-gated tests, hosted CI, and independent non-author review were not executed, and public-source uncertainty still marks role evidence without recruiter/hiring-manager wording as ROLE_EVIDENCE_INDIRECT/MEDIUM.",
+  "scope": "Independent acceptance review of current origin/main. Focused public-source unit and SQLite integration tests passed. The headless browser test was skipped because the built Contacts web assets are not present, so the connected UI flow is not verified by this review.",
   "tested_revision": {
-    "branch": "MulattoTech/s-457c",
-    "origin_main": "21ee669ca52580ced21e8e818b67af05ecc5ca81",
-    "tested_commit": "dc8866e634862dbe87460805baaa6e09abd8f876",
-    "tested_tree": "605a71b691323833eecd6b63d23b28271be11b9c",
-    "tested_at_utc": "2026-12-25T06:45:00Z",
-    "workspace": "C:\\Users\\Dylan\\orca\\workspaces\\MJobs\\s-457c"
+    "branch": "MulattoTech/review-457-record",
+    "origin_main": "047792f80c489e0cbbf1119b766074d16aa23b4f",
+    "tested_commit": "047792f80c489e0cbbf1119b766074d16aa23b4f",
+    "tested_tree": "2304e3a880d8467508f5cb1b112aec43fa4cd6ac",
+    "tested_at_utc": "2026-12-25T09:25:18Z",
+    "workspace": "C:\\Users\\Dylan\\orca\\workspaces\\MJobs\\review-457-record"
   },
-  "already_on_origin_main": [
+  "files_reviewed": [
+    "docs/AI_AGENT_CONTINUITY.md",
+    "docs/PR_PUBLICATION_POLICY.md",
+    "docs/evidence/2026-12-25-mj-ref-046-public-sources-browser.json",
+    "docs/spec/areas/company_ats_discovery.md",
+    "planning/REFERENCE_GAP_MATRIX.json",
+    "planning/REQUIREMENT_INDEX.json",
+    "planning/PR_QUEUE.json",
+    "services/company_discovery/contact_proposals.py",
+    "services/company_discovery/public_contact_proposals.py",
+    "tests/browser/test_public_contact_proposals_457.py",
+    "tests/integration/test_public_contact_proposals_457.py",
+    "tests/unit/test_public_contact_proposals_457.py"
+  ],
+  "acceptance_review": [
     {
-      "commit": "b05eb1030ae40e166c7a1045d3f0632cc77db3c2",
-      "subject": "feat(contacts): add public-source proposal workflow UI (Refs #457)",
-      "note": "Propose from public sources button, per-source Enable this source checkboxes, source outcome reporting, provenance/uncertainty display, dismissal recovery, and reviewed-to-CRM handoff readback were already present on origin/main."
+      "criterion": "Use explicitly enabled bounded public sources or user-provided evidence to propose relevant contacts.",
+      "result": "PARTIAL",
+      "evidence": "Focused unit and SQLite integration tests passed for enabled and disabled sources, bounded source counts, blocked hosts, and fixture-backed proposal creation. Real public-source fetching and connected browser controls were not exercised in this review."
     },
     {
-      "pr": 2114,
-      "state": "MERGED",
-      "subject": "fix(contacts): reject credential URLs without observation time",
-      "note": "Already merged on origin/main before this slice."
+      "criterion": "Record source URL, observation time, role evidence and uncertainty; conflicting identities require review.",
+      "result": "PASS",
+      "evidence": "Focused tests cover URL and observation-time provenance, role evidence and uncertainty, missing identity or role evidence, and conflicting identities requiring review."
+    },
+    {
+      "criterion": "Never fabricate names/contact details, bypass restrictions or automatically send messages; reviewed candidates can enter the CRM.",
+      "result": "PARTIAL",
+      "evidence": "Focused tests cover absent identity without fabrication, blocked sources, no outbound action, explicit review before CRM persistence, and profile isolation. The connected browser review-to-CRM path was skipped."
     }
   ],
   "commands_executed": [
     {
-      "command": "python -m pytest -q tests/unit/test_contact_proposals_457.py tests/unit/test_contact_proposals_workflow_457.py tests/unit/test_public_contact_proposals_457.py tests/integration/test_public_contact_proposals_457.py tests/integration/test_contact_proposals_mount_457.py tests/integration/test_contact_proposals_review_conflict_457.py",
-      "result": "PASS",
-      "summary": "43 passed, 7 subtests passed in 9.00s (run on origin/main 21ee669ca before adding tests/browser/test_public_contact_proposals_457.py; no production code changed)."
+      "command": "python -m pytest -q tests/unit/test_public_contact_proposals_457.py tests/integration/test_public_contact_proposals_457.py tests/browser/test_public_contact_proposals_457.py",
+      "executed_at_utc": "2026-12-25T09:25:18Z",
+      "result": "PARTIAL",
+      "summary": "27 passed, 1 skipped, 7 subtests passed in 2.66s. The skipped test is the connected browser acceptance test."
     },
     {
-      "command": "python -m pytest -q tests/integration/test_contact_proposals_cross_request_457.py tests/integration/test_contact_proposals_dismiss_457.py",
-      "result": "PASS",
-      "summary": "5 passed in 2.39s."
+      "command": "python -m pytest -q -rs tests/browser/test_public_contact_proposals_457.py",
+      "executed_at_utc": "2026-12-25T09:25:31Z",
+      "result": "SKIPPED",
+      "summary": "1 skipped: Build apps/web from the mounted ContactProposals source before browser acceptance."
     },
     {
-      "command": "npm --prefix apps/web ci --prefer-offline --no-audit --no-fund && npm --prefix apps/web run build",
+      "command": "gh issue view 457 --repo M-TechLabs/MJobs --json number,title,state,body,labels,url",
+      "observed_at_utc": "2026-12-25T09:26:26Z",
       "result": "PASS",
-      "summary": "tsc --noEmit and vite build succeeded in 343ms (244 modules transformed)."
+      "summary": "Issue #457 is OPEN; its three acceptance criteria were read."
     },
     {
-      "command": "npm --prefix apps/web exec vitest run src/professional-contacts.test.tsx src/contact-proposals-client.test.ts",
+      "command": "gh run list --repo M-TechLabs/MJobs --commit 047792f80c489e0cbbf1119b766074d16aa23b4f --limit 20 --json databaseId,workflowName,displayTitle,status,conclusion,headSha,url,createdAt,updatedAt",
+      "observed_at_utc": "2026-12-25T09:26:26Z",
       "result": "PASS",
-      "summary": "2 test files passed, 28 tests passed in 2.22s."
+      "summary": "Read-only listing showed CI - fast run 51759474500 and exact merge-commit run 51761456030 completed successfully on current main. These runs do not cover this draft PR head."
     },
     {
-      "command": "python -m pytest -q tests/browser/test_public_contact_proposals_457.py",
+      "command": "git fetch origin main",
+      "observed_at_utc": "2026-12-25T09:28:25Z",
       "result": "PASS",
-      "summary": "1 passed in 7.09s (headless Chromium against loopback FastAPI create_app + built apps/web/dist with FixturePublicSourceFactory)."
+      "summary": "origin/main resolved to 047792f80c489e0cbbf1119b766074d16aa23b4f, matching the tested revision."
+    },
+    {
+      "command": "gh pr list --repo M-TechLabs/MJobs --state open --limit 1000 --json number,isDraft,title,headRefName",
+      "observed_at_utc": "2026-12-25T09:28:25Z",
+      "result": "PASS",
+      "summary": "22 open PRs; no open PR uses the proposed feature branch."
+    },
+    {
+      "command": "git merge --no-edit origin/main",
+      "executed_at_utc": "2026-12-25T09:29:00Z",
+      "result": "PASS",
+      "summary": "Already up to date; the evidence branch starts from current origin/main."
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_public_contact_proposals_457.py",
+      "executed_at_utc": "2026-12-25T09:29:00Z",
+      "result": "PASS",
+      "summary": "8 passed in 2.16s after merging current origin/main; no product code was changed."
     }
   ],
-  "browser_verification": {
-    "test_file": "tests/browser/test_public_contact_proposals_457.py",
-    "browser": "Playwright Chromium (headless)",
-    "live_employer_fetch": false,
-    "verified_behaviors": [
-      "Contacts view displays Recruiter and hiring-manager proposals region and Propose from public sources button.",
-      "Submit button stays disabled while no public source is explicitly checked Enable this source.",
-      "Submitting three sources (enabled employer team page, enabled blocked social host, disabled employer page) calls POST /profiles/fixture/contact-proposals/public-sources and returns 201 with outbound_action NONE.",
-      "Exactly one fixture fetch executed for https://careers.example.test/team and was closed; zero external or outbound requests occurred.",
-      "Public source results show Fetched, SOURCE_HOST_BLOCKED, and SOURCE_NOT_ENABLED outcomes.",
-      "Proposal row displays Riley Example, https://careers.example.test/team, Public source: careers-team, Uncertainty: LOW, and Awaiting review.",
-      "Review and save CRM candidate returns 200, displays Reviewed and CRM contact ID with No outreach was performed., and persists the contact in /profiles/fixture/professional-contacts.",
-      "Switching Active profile to contacts-other isolates proposals and returning to fixture restores the reviewed proposal."
-    ]
-  },
-  "prerequisites": [
+  "hosted_runs_on_reviewed_main": [
     {
-      "requirement_id": "MJ-REQ-054",
-      "canonical_result": "PASS"
+      "workflow": "CI - fast",
+      "run_id": 51759474500,
+      "head_sha": "047792f80c489e0cbbf1119b766074d16aa23b4f",
+      "status": "completed",
+      "conclusion": "success"
     },
     {
-      "requirement_id": "MJ-REQ-062",
-      "canonical_result": "PASS"
-    },
-    {
-      "requirement_id": "MJ-REQ-080",
-      "canonical_result": "PASS"
-    },
-    {
-      "requirement_id": "MJ-REF-045",
-      "canonical_result": "PASS"
+      "workflow": "CI - fast",
+      "run_id": 51761456030,
+      "head_sha": "047792f80c489e0cbbf1119b766074d16aa23b4f",
+      "status": "completed",
+      "conclusion": "success"
     }
   ],
   "not_run": [
-    "Live public-source fetching against real employer websites (explicitly excluded).",
-    "PostgreSQL-gated tests (SQLite only).",
-    "Full pytest/vitest suites (targeted checks only).",
-    "Hosted CI (CI / required) on this PR head.",
-    "Independent non-author review on this PR head.",
-    "Gitleaks Docker scan on a fresh clone (not run locally in this slice; CI secret-scan job pending)."
+    "Connected headless browser acceptance: skipped because apps/web build assets are absent.",
+    "Live public-source fetching against employer websites.",
+    "PostgreSQL-gated validation.",
+    "Hosted CI / required on this draft PR head.",
+    "Independent non-author review on this draft PR head.",
+    "Full pytest or Vitest suites."
   ],
   "remaining_gaps": [
-    "services/company_discovery/public_contact_proposals.py:527 still emits ROLE_EVIDENCE_INDIRECT / MEDIUM when role excerpts lack recruiter/hiring-manager wording (issue #457 comment item 4; left unchanged in this focused verification slice).",
-    "Live employer fetching, PostgreSQL concurrency verification, hosted CI, and independent non-author review remain NOT_RUN."
+    "Public-source uncertainty treats indirect role evidence as MEDIUM uncertainty in services/company_discovery/contact_proposals.py; tests confirm that behavior but do not establish that the evidence identifies a recruiter or hiring manager.",
+    "The connected UI browser flow, real-source behavior, PostgreSQL validation, and this PR's hosted checks and independent review remain unverified."
   ]
 }
