@@ -78,9 +78,10 @@ Dylan's 2026-12-25 retention decision for `mtl-local-runner:ubuntu-2404-`
 keeps `-8` and `-9` for rollback and `-10` as the active tag at the time of
 the decision. The `-1` through `-7` tags and `recipe-check` were removed after
 a reference check. Preserve volumes, build cache and containers unless Dylan
-explicitly approves their cleanup. Freeing image layers inside Docker's WSL
-storage does not immediately increase free space on `C:`. Host space
-reclamation depends on WSL trimming or restarting. Leave WSL running.
+explicitly approves their cleanup. Docker can free space inside its WSL disk
+while the backing VHDX still occupies the same space on `C:`. Restarting WSL
+alone does not guarantee the VHDX will shrink. Leave WSL running and get
+Dylan's approval before any storage reclamation.
 
 ## Troubleshooting
 

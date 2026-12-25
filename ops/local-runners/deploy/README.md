@@ -40,29 +40,22 @@ connectivity. For an approved deployment of an already provisioned host, run
 
 ## Large-pool Docker daemon image
 
-From the bundle directory, the following builds the live recipe. Build only as
-part of an approved image change and use a new tag for recipe updates.
+From the bundle directory, use a new, unused tag for an approved build. For
+example, use `27-3` if it is available. The large pool keeps using
+`mtl-local-dind:27-2` until its image setting is changed separately.
 
 ```powershell
-docker build -t mtl-local-dind:27-2 ./dind-image-27-2
+docker build -t mtl-local-dind:27-3 ./dind-image-27-2
 ```
 
 The recipe uses the Docker Desktop resolver and the host-local registry mirror
 and layer cache from `daemon.json`. Those HTTP registry endpoints must stay on
 the local runner network.
 
-## Optional tailnet gateway
+## Tailnet gateway
 
-The [NGINX template](tailscale-dashboard-gateway/nginx.conf) is deployed
-separately from Compose. Render it outside the checkout. Set both
-`server_name` entries to the actual tailnet hostname. Mount a locally supplied
-`runner-ops-allowlist.conf` at `/etc/nginx/runner-ops-allowlist.conf` with
-explicit `allow <address>;` directives for approved devices. Keep the final
-`deny all;` in the template. The include must exist for NGINX to load the
-configuration.
-
-Verify the trusted Docker Desktop publishing gateway address in
-`set_real_ip_from` before use and preserve the PROXY protocol boundary. Attach
-NGINX where it can resolve `zoomies` and `grafana`. Mount the trusted Zoomies
-origin certificate at `/etc/nginx/zoomies-origin.pem` so the gateway verifies the
-`zoomies` upstream. Keep the actual hostname, allowlist and certificate local.
+The optional tailnet gateway remains a separate host-managed deployment.
+Before adding its configuration to this bundle, verify that only the trusted
+tailnet forwarder can reach either PROXY protocol listener and that direct
+access outside that boundary is rejected. The peer allowlist depends on that
+isolation because the listeners use addresses asserted by the forwarder.
