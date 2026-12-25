@@ -349,7 +349,12 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                                 "record_browser_profile_auth_required",
                                 side_effect=observed_auth_required), \
                             question_patch:
-                        record_mock_slot_reviews(store, app_id, origin)
+                        record_mock_slot_reviews(
+                            store, app_id, origin,
+                            # Keep the deliberately unexpected sensitive question
+                            # unanswered so preflight must stop before review.
+                            slots={} if mutation == "sensitive_question" else None,
+                        )
                         check = None
                         if remaining_seconds is not None:
                             check = lambda: None
