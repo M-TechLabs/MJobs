@@ -246,12 +246,9 @@ class ApplicationAnswerStoryReferenceBrowserTests(unittest.TestCase):
                     sensitive_question.fill("What is your ethnic origin?")
                     sensitive_draft = page.locator("fieldset.fact").last
                     expect(sensitive_draft.get_by_text("Sensitive or legal question", exact=False)).to_be_visible()
-                    sensitive_references = sensitive_draft.get_by_role(
+                    self.assertEqual(sensitive_draft.get_by_role(
                         "region", name="Application story references", exact=True
-                    )
-                    expect(sensitive_references.get_by_role("alert")).to_contain_text(
-                        "do not receive career story references"
-                    )
+                    ).count(), 0)
                     self.assertEqual(browser_writes, [])
                     self.assertEqual(len(answer_match_requests), matches_before_sensitive)
 
