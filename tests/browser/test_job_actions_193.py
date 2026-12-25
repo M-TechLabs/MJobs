@@ -415,6 +415,9 @@ class JobActions193BrowserTests(unittest.TestCase):
                             "region", name="Job tracking", exact=True)
                         expect(other_tracking).to_contain_text("Current status: ACTIVE")
                         expect(other_tracking).to_contain_text("No status changes or notes yet.")
+                        # Profile selection starts several independent read requests. Let
+                        # them drain before closing the browser context and stopping Uvicorn.
+                        page.wait_for_load_state("networkidle")
                         self.assertEqual(external_requests, [])
                         self.assertEqual(unexpected_mutations, [])
                     finally:
