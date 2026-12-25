@@ -13,9 +13,29 @@ from services.data_export import (
     export_profile_json,
 )
 from services.discovery.search_semantics import evaluate_search, filter_jobs
+from services.career_profile.extraction import extract_resume, extract_resume_text
 
 
 class MultilingualUnicodeTests(unittest.TestCase):
+    def test_resume_parsing_preserves_non_english_unicode(self):
+        text = (
+            "Zoë Núñez\n"
+            "SKILLS\n"
+            "Développement logiciel, 数据分析, 日本語\n"
+            "EXPERIENCE\n"
+            "Built résumé tools for München teams and 東京 partners.\n"
+        )
+
+        parsed_text = extract_resume_text(text.encode("utf-8"), "txt")
+        result = extract_resume(text.encode("utf-8"), "txt", "synthetic-unicode-resume")
+
+        self.assertEqual(parsed_text["status"], "READY_FOR_REVIEW")
+        self.assertEqual(parsed_text["text"], text)
+        fact_text = [fact["text"] for fact in result["facts"]]
+        for skill in ("Développement logiciel", "数据分析", "日本語"):
+            self.assertIn(skill, fact_text)
+        self.assertIn("Built résumé tools for München teams and 東京 partners.", fact_text)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="mjobs-unicode-")
         self.addCleanup(self.temp.cleanup)
