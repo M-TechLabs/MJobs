@@ -203,6 +203,49 @@ class UserConfirmationApiTests(unittest.TestCase):
         self.assertEqual(ctrl_text.status_code, 422)
         self.assertEqual(ctrl_text.json()["detail"]["code"], "USER_CONFIRMATION_TEXT_INVALID")
 
+        trailing_nl_ref = self.client.post(self.path, json=self._payload(reference_number="REF-1\n"))
+        self.assertEqual(trailing_nl_ref.status_code, 422)
+        self.assertEqual(trailing_nl_ref.json()["detail"]["code"], "USER_CONFIRMATION_REFERENCE_INVALID")
+
+        bidi_text = self.client.post(self.path, json=self._payload(confirmation_text="ok\u202ebad"))
+        self.assertEqual(bidi_text.status_code, 422)
+        self.assertEqual(bidi_text.json()["detail"]["code"], "USER_CONFIRMATION_TEXT_INVALID")
+
+        c1_url = self.client.post(self.path, json=self._payload(confirmation_url="https://example.com/a\x85b"))
+        self.assertEqual(c1_url.status_code, 422)
+        self.assertEqual(c1_url.json()["detail"]["code"], "USER_CONFIRMATION_URL_INVALID")
+
+    def test_real_externally_applied_application_records_user_confirmation(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(
+                m.applications.update()
+                .where(m.applications.c.id == self.app_id)
+                .values(target="REAL", state="EXTERNALLY_APPLIED", confirmation=None)
+            )
+
+        real_path = f"/profiles/fixture/applications/{self.app_id}/user-confirmation"
+        created = self.client.post(
+            real_path,
+            json=self._payload(request_id="real-ext-req-1", confirmed_at="2026-12-25T12:30:00z"),
+        )
+        self.assertEqual(created.status_code, 200)
+        body = created.json()
+        self.assertEqual(body["attribution"], "USER_REPORTED")
+        self.assertEqual(body["source"], "USER_REPORTED")
+        self.assertFalse(body["detected"])
+        self.assertFalse(body["provider_receipt_verified"])
+        self.assertEqual(body["confirmed_at"], "2026-12-25T12:30:00z")
+
+        latest = self.client.get(f"{real_path}/latest")
+        self.assertEqual(latest.status_code, 200)
+        self.assertEqual(latest.json()["result"]["confirmation_id"], body["confirmation_id"])
+        self.assertFalse(latest.json()["result"]["replayed"])
+
+        app_row = self.store.application(self.app_id)
+        self.assertEqual(app_row["state"], "EXTERNALLY_APPLIED")
+        self.assertEqual(app_row["target"], "REAL")
+        self.assertIsNone(app_row["confirmation"])
+
 
 if __name__ == "__main__":
     unittest.main()

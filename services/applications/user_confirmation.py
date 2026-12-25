@@ -27,8 +27,8 @@ SOURCE = "USER_REPORTED"
 ELIGIBLE_STATES = frozenset({"SUBMITTING", "SUBMISSION_UNCONFIRMED", "CONFIRMED", "EXTERNALLY_APPLIED"})
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
-_CONTROL_OR_WS = re.compile(r"[\s\\\x00-\x1f\x7f]")
-_CONTROL = re.compile(r"[\x00-\x1f\x7f]")
+_CONTROL_OR_WS = re.compile(r"[\s\\\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
+_CONTROL = re.compile(r"[\x00-\x1f\x7f-\x9f\u061c\u200e\u200f\u202a-\u202e\u2066-\u2069]")
 _MAX_URL_LENGTH = 2048
 _MAX_TEXT_LENGTH = 2000
 _MAX_REFERENCE_LENGTH = 128
@@ -52,10 +52,12 @@ def _validate_request_id(request_id: object) -> str:
 def _validate_confirmed_at(value: object) -> str:
     if not isinstance(value, str) or len(value) > _MAX_TIMESTAMP_LENGTH:
         raise UserConfirmationValidationError("USER_CONFIRMATION_TIMESTAMP_INVALID")
+    if _CONTROL.search(value):
+        raise UserConfirmationValidationError("USER_CONFIRMATION_TIMESTAMP_INVALID")
     trimmed = value.strip()
     if not trimmed:
         raise UserConfirmationValidationError("USER_CONFIRMATION_TIMESTAMP_INVALID")
-    candidate = trimmed[:-1] + "+00:00" if trimmed.endswith("Z") else trimmed
+    candidate = trimmed[:-1] + "+00:00" if trimmed.endswith(("Z", "z")) else trimmed
     try:
         parsed = datetime.fromisoformat(candidate)
     except (ValueError, OverflowError):
@@ -66,10 +68,12 @@ def _validate_confirmed_at(value: object) -> str:
 
 
 def _validate_confirmation_url(value: object) -> str:
-    if not isinstance(value, str):
+    if not isinstance(value, str) or len(value) > _MAX_URL_LENGTH:
+        raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
+    if _CONTROL.search(value):
         raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
     trimmed = value.strip()
-    if not trimmed or len(trimmed) > _MAX_URL_LENGTH:
+    if not trimmed:
         raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
     if _CONTROL_OR_WS.search(trimmed):
         raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
@@ -93,23 +97,23 @@ def _validate_confirmation_url(value: object) -> str:
 
 
 def _validate_confirmation_text(value: object) -> str:
-    if not isinstance(value, str):
+    if not isinstance(value, str) or len(value) > _MAX_TEXT_LENGTH:
         raise UserConfirmationValidationError("USER_CONFIRMATION_TEXT_INVALID")
     if _CONTROL.search(value):
         raise UserConfirmationValidationError("USER_CONFIRMATION_TEXT_INVALID")
     trimmed = value.strip()
-    if not trimmed or len(trimmed) > _MAX_TEXT_LENGTH:
+    if not trimmed:
         raise UserConfirmationValidationError("USER_CONFIRMATION_TEXT_INVALID")
     return trimmed
 
 
 def _validate_reference_number(value: object) -> str:
-    if not isinstance(value, str):
+    if not isinstance(value, str) or len(value) > _MAX_REFERENCE_LENGTH:
+        raise UserConfirmationValidationError("USER_CONFIRMATION_REFERENCE_INVALID")
+    if _CONTROL.search(value):
         raise UserConfirmationValidationError("USER_CONFIRMATION_REFERENCE_INVALID")
     trimmed = value.strip()
-    if not trimmed or len(trimmed) > _MAX_REFERENCE_LENGTH:
-        raise UserConfirmationValidationError("USER_CONFIRMATION_REFERENCE_INVALID")
-    if _CONTROL.search(trimmed):
+    if not trimmed:
         raise UserConfirmationValidationError("USER_CONFIRMATION_REFERENCE_INVALID")
     return trimmed
 

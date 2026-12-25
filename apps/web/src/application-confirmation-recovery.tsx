@@ -17,6 +17,10 @@ export function shouldLoadConfirmationRecovery(state: string): boolean {
   return ['SUBMITTING', 'SUBMISSION_UNCONFIRMED', 'CONFIRMED'].includes(state);
 }
 
+export function shouldLoadUserReportedConfirmation(state: string): boolean {
+  return ['SUBMITTING', 'SUBMISSION_UNCONFIRMED', 'CONFIRMED', 'EXTERNALLY_APPLIED'].includes(state);
+}
+
 function isConfirmationCheck(value: unknown, profileId: string, applicationId: string): value is ConfirmationCheck {
   if (typeof value !== 'object' || value === null) return false;
   const check = value as Record<string, unknown>;
@@ -238,17 +242,22 @@ export async function recordUserConfirmation(
   signal?: AbortSignal,
 ): Promise<UserConfirmationRecord> {
   return withRequestDeadline(async fetcher => {
-    const response = await fetcher(
-      `/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}/user-confirmation`,
-      {
-        method: 'POST',
-        signal,
-        cache: 'no-store',
-        credentials: 'same-origin',
-        headers: {'Content-Type': 'application/json'},
-        body: JSON.stringify(input),
-      },
-    );
+    let response: Response;
+    try {
+      response = await fetcher(
+        `/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}/user-confirmation`,
+        {
+          method: 'POST',
+          signal,
+          cache: 'no-store',
+          credentials: 'same-origin',
+          headers: {'Content-Type': 'application/json'},
+          body: JSON.stringify(input),
+        },
+      );
+    } catch {
+      throw new Error('Could not save user-reported confirmation. The save may not have completed; retry to check.');
+    }
     let body: unknown = null;
     try { body = await response.json(); } catch { /* handled below */ }
     if (!response.ok) {
@@ -284,41 +293,78 @@ export function UserReportedConfirmation({profileId, applicationId, onRecorded}:
   const [referenceNumber, setReferenceNumber] = useState('');
   const [busy, setBusy] = useState(false);
   const [error, setError] = useState('');
-  const requestIdRef = useRef<string | null>(null);
+  const requestRef = useRef<{profile: string; application: string; payloadKey: string; id: string} | null>(null);
+  const saveControllerRef = useRef<AbortController | null>(null);
+  const scope = JSON.stringify([profileId, applicationId]);
+  const scopeRef = useRef(scope);
+  scopeRef.current = scope;
 
   useEffect(() => {
     const controller = new AbortController();
-    setRecord(null); setError(''); requestIdRef.current = null;
+    saveControllerRef.current?.abort();
+    saveControllerRef.current = null;
+    setRecord(null); setError(''); setBusy(false); requestRef.current = null;
     void loadLatestUserConfirmation(profileId, applicationId, fetch, controller.signal)
-      .then(value => { if (!controller.signal.aborted) setRecord(value); })
+      .then(value => { if (!controller.signal.aborted && scopeRef.current === scope) setRecord(value); })
       .catch(problem => {
-        if (!controller.signal.aborted) {
+        if (!controller.signal.aborted && scopeRef.current === scope) {
           setError(problem instanceof Error ? problem.message : 'Saved user-reported confirmation could not be loaded.');
         }
       });
-    return () => controller.abort();
-  }, [profileId, applicationId]);
+    return () => {
+      controller.abort();
+      saveControllerRef.current?.abort();
+      saveControllerRef.current = null;
+    };
+  }, [profileId, applicationId, scope]);
 
   async function save(event: React.FormEvent) {
     event.preventDefault();
     if (busy) return;
+    const activeScope = scope;
+    const payload = {
+      confirmed_at: confirmedAt.trim(),
+      confirmation_url: confirmationUrl.trim(),
+      confirmation_text: confirmationText.trim(),
+      reference_number: referenceNumber.trim(),
+    };
+    const payloadKey = JSON.stringify(payload);
+    if (
+      !requestRef.current ||
+      requestRef.current.profile !== profileId ||
+      requestRef.current.application !== applicationId ||
+      requestRef.current.payloadKey !== payloadKey
+    ) {
+      requestRef.current = {
+        profile: profileId,
+        application: applicationId,
+        payloadKey,
+        id: crypto.randomUUID(),
+      };
+    }
+    const controller = new AbortController();
+    saveControllerRef.current?.abort();
+    saveControllerRef.current = controller;
     setBusy(true); setError('');
-    if (!requestIdRef.current) requestIdRef.current = crypto.randomUUID();
     try {
       const saved = await recordUserConfirmation(profileId, applicationId, {
-        request_id: requestIdRef.current,
-        confirmed_at: confirmedAt.trim(),
-        confirmation_url: confirmationUrl.trim(),
-        confirmation_text: confirmationText.trim(),
-        reference_number: referenceNumber.trim(),
-      });
-      setRecord(saved);
-      requestIdRef.current = null;
-      onRecorded?.(saved);
+        request_id: requestRef.current.id,
+        ...payload,
+      }, fetch, controller.signal);
+      if (!controller.signal.aborted && scopeRef.current === activeScope) {
+        setRecord(saved);
+        requestRef.current = null;
+        onRecorded?.(saved);
+      }
     } catch (problem) {
-      setError(problem instanceof Error ? problem.message : 'Could not save user-reported confirmation.');
+      if (!controller.signal.aborted && scopeRef.current === activeScope) {
+        setError(problem instanceof Error ? problem.message : 'Could not save user-reported confirmation.');
+      }
     } finally {
-      setBusy(false);
+      if (!controller.signal.aborted && scopeRef.current === activeScope) {
+        saveControllerRef.current = null;
+        setBusy(false);
+      }
     }
   }
 

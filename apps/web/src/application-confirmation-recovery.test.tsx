@@ -1,4 +1,5 @@
 import {describe, expect, it, vi} from 'vitest';
+import {readFileSync} from 'node:fs';
 import {renderToStaticMarkup} from 'react-dom/server';
 import {
   checkApplicationConfirmation,
@@ -6,9 +7,11 @@ import {
   loadLatestUserConfirmation,
   recordUserConfirmation,
   shouldLoadConfirmationRecovery,
+  shouldLoadUserReportedConfirmation,
   ApplicationConfirmationRecovery,
   ConfirmationCheckResult,
   UserConfirmationSummary,
+  UserReportedConfirmation,
   type ConfirmationCheck,
   type UserConfirmationRecord,
 } from './application-confirmation-recovery';
@@ -228,5 +231,35 @@ describe('user-reported confirmation', () => {
       await expect(loadLatestUserConfirmation('fixture', 'app', fetcher))
         .rejects.toThrow('Saved user-reported confirmation was invalid.');
     }
+  });
+
+  it('includes EXTERNALLY_APPLIED in eligible user-reported confirmation states', () => {
+    for (const state of ['SUBMITTING', 'SUBMISSION_UNCONFIRMED', 'CONFIRMED', 'EXTERNALLY_APPLIED']) {
+      expect(shouldLoadUserReportedConfirmation(state)).toBe(true);
+    }
+    for (const state of ['PREPARED', 'REVIEW_REQUIRED', 'CANCELLED', 'DRAFT']) {
+      expect(shouldLoadUserReportedConfirmation(state)).toBe(false);
+    }
+  });
+
+  it('returns generic error copy when saving hits a transport failure', async () => {
+    const fetcher = vi.fn<typeof fetch>().mockRejectedValue(new Error('private transport detail'));
+    await expect(recordUserConfirmation('fixture', 'app', {
+      request_id: 'req-net-1',
+      confirmed_at: '2026-12-25T12:00:00Z',
+      confirmation_url: 'https://example.com/applied/confirm',
+      confirmation_text: 'Saved confirmation note',
+      reference_number: 'REF-1001',
+    }, fetcher)).rejects.toThrow('Could not save user-reported confirmation. The save may not have completed; retry to check.');
+  });
+
+  it('wires UserReportedConfirmation in main.tsx for REAL and EXTERNALLY_APPLIED applications', () => {
+    const mainSource = readFileSync(new URL('./main.tsx', import.meta.url), 'utf8');
+    expect(mainSource).toContain('shouldLoadUserReportedConfirmation');
+    expect(mainSource).toContain("selectedApp.target==='REAL'||selectedApp.state==='EXTERNALLY_APPLIED'");
+    expect(mainSource).toContain('<UserReportedConfirmation key={`user-confirm:${profileId}:${selectedApp.id}`}');
+    const html = renderToStaticMarkup(<UserReportedConfirmation profileId="fixture" applicationId="real-ext-app"/>);
+    expect(html).toContain('Record user-reported confirmation');
+    expect(html).toContain('marked as user-reported, not detected');
   });
 });
