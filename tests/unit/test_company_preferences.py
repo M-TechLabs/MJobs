@@ -4,7 +4,7 @@ from pathlib import Path
 import tempfile
 import unittest
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store
@@ -119,3 +119,19 @@ class CompanyPreferencesTests(unittest.TestCase):
             get_company_preference(self.store, "fixture", "missing-company")
         with self.assertRaises(ValueError):
             set_company_preference(self.store, "fixture", self.job["company_id"], "BLOCKED", "bad-status")
+
+    def test_profile_rejects_non_mapping_stored_preferences_clearly(self):
+        version = self.store.profile("fixture")["version"]
+        with self.store.engine.begin() as connection:
+            stored = connection.execute(select(m.profile_versions.c.contact).where(
+                m.profile_versions.c.profile_id == "fixture",
+                m.profile_versions.c.version == version,
+            )).scalar_one()
+            corrupted = {**stored, "preferences": ["malformed"]}
+            connection.execute(update(m.profile_versions).where(
+                m.profile_versions.c.profile_id == "fixture",
+                m.profile_versions.c.version == version,
+            ).values(contact=corrupted))
+
+        with self.assertRaisesRegex(ValueError, "Stored profile preferences must be a mapping"):
+            self.store.profile("fixture")
