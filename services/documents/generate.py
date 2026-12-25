@@ -691,7 +691,8 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
         from services.company_discovery.company_context import company_identity_verified
         # Cover letters are blocked for unverified companies; the resume and
         # other non-letter artifacts are still prepared, without a letter.
-        letter_blocked = not company_identity_verified(connection, job_id, job["company_id"])
+        letter_blocked = not company_identity_verified(
+            connection, job_id, job["company_id"], profile_id)
         if letter_blocked and reviewed_cover_letter_document_id is not None:
             raise PreparationError(COVER_LETTER_COMPANY_UNVERIFIED_CODE, COMPANY_UNVERIFIED_MESSAGE)
         if letter_blocked:

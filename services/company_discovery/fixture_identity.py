@@ -66,6 +66,14 @@ def confirm_fixture_company_identity(store, profile_id, job_id, confirmed_compan
         ["synthetic fixture explicit company-name confirmation"],
         confirmed_company_name=confirmed_company_name,
     )
+    from services.company_discovery.domains import record_company_name_confirmation
+    with store.engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        record_company_name_confirmation(
+            connection, profile_id, job["company_id"], confirmed_company_name,
+            job["id"], now(),
+        )
     posting_id = identity("fixture-company-feed-posting", job["id"])
     with store.engine.begin() as connection:
         existing = connection.execute(select(m.postings.c.id).where(

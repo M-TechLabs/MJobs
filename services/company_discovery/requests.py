@@ -1369,6 +1369,12 @@ def approve_discovery_request(store, request_id, website, revision, confirm_comp
                    for domain_row in confirmation_rows):
                 from services.company_discovery.domains import _record_verified_company_name
                 _record_verified_company_name(connection, row['company_id'], now(), confirmed_company_name)
+            if row.get('profile_id') and row.get('trigger_job_id'):
+                from services.company_discovery.domains import record_company_name_confirmation
+                record_company_name_confirmation(
+                    connection, row['profile_id'], row['company_id'],
+                    confirmed_company_name, row['trigger_job_id'], now(),
+                )
             return _queue(connection, row, website, 'USER_CONFIRMED_DOMAIN', evidence,
                 audit_details=dict(reviewed_revision=row['revision'],
                     confirmation='USER_ASSERTED_COMPANY_DOMAIN', independent_verification=False,

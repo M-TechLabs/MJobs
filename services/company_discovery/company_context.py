@@ -252,38 +252,41 @@ def _connection(store_or_connection):
     return nullcontext(store_or_connection)
 
 
-def company_identity_verified(connection, job_id, company_id):
-    """True only when the job's single company-feed source has a verified identity.
+def company_identity_verified(connection, job_id, company_id, profile_id=None):
+    """True only when this profile confirmed the exact current name of the job's company.
 
-    Cover letters require this proof; a posting-listed or user-entered company
-    name is never enough on its own.
+    The confirmation is bound to the active profile, the company identity currently
+    attached to the job, and its exact displayed name. A changed company name or a
+    job reassigned to another employer invalidates it. Other profiles' confirmations
+    and older global verified-name aliases are never reused here.
     """
-    if not job_id or not company_id:
+    if (not job_id or not company_id or not isinstance(profile_id, str)
+            or not profile_id):
         return False
-    posting_sources = set(connection.execute(select(m.postings.c.source).where(
-        m.postings.c.job_id == job_id,
-        m.postings.c.source.like("company-feed:%"))).scalars())
-    source_ids = {value.removeprefix("company-feed:") for value in posting_sources
-                  if value.startswith("company-feed:") and value.removeprefix("company-feed:")}
-    if len(source_ids) != 1:
+    job_company_id = connection.execute(select(m.jobs.c.company_id).where(
+        m.jobs.c.id == job_id)).scalar_one_or_none()
+    if job_company_id != company_id:
         return False
-    source_id = next(iter(source_ids))
-    source = connection.execute(select(m.company_sources.c.id).where(
-        m.company_sources.c.id == source_id,
-        m.company_sources.c.company_id == company_id)).scalar_one_or_none()
-    if source is None:
+    current_name = connection.execute(select(m.companies.c.name).where(
+        m.companies.c.id == company_id)).scalar_one_or_none()
+    current_key = exact_company_name_key(current_name)
+    if not current_key:
         return False
-    if _verified_source_identity(connection, source_id, company_id) is None:
-        return False
-    return company_name_verified(connection, company_id)
+    confirmed_name = connection.execute(select(
+        m.company_name_confirmations.c.company_name).where(
+        m.company_name_confirmations.c.profile_id == profile_id,
+        m.company_name_confirmations.c.company_id == company_id,
+    )).scalar_one_or_none()
+    return isinstance(confirmed_name, str) and confirmed_name == current_key
 
 
 def company_name_verified(connection, company_id):
-    """True only when the exact current name was explicitly confirmed.
+    """Legacy exact-name alias diagnostic retained for domain-evidence callers.
 
     The comparison is exact over the displayed spelling: Unicode compatibility
     forms, whitespace, case differences and punctuation changes are not folded,
-    so an old confirmation cannot silently verify a renamed company.
+    so an old confirmation cannot silently verify a renamed company. The
+    cover-letter gate itself uses profile-scoped company_name_confirmations.
     """
     current = connection.execute(select(m.companies.c.name).where(
         m.companies.c.id == company_id)).scalar_one_or_none()

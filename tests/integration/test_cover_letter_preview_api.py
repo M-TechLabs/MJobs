@@ -18,7 +18,7 @@ from services.company_discovery.company_context_refresh import (
     refresh_company_context,
     review_generated_company_context,
 )
-from services.company_discovery.domains import record_company_domain
+from services.company_discovery.domains import confirm_company_name, record_company_domain
 from services.company_discovery.aliases import record_company_alias
 from services.company_discovery.sources import upsert_company_job_source
 from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
@@ -93,6 +93,12 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
                 m.companies.c.id == self.job["company_id"]).values(name=company_name))
         self.job = next(row for row in self.store.jobs("fixture")
                         if row["id"] == self.job["id"])
+
+    def _confirm_profile_name(self, company_name):
+        return confirm_company_name(
+            self.store, self.job["company_id"], company_name,
+            profile_id="fixture", job_id=self.job["id"],
+        )
 
     def _reviewed_feed_context(self, content, request_id):
         domain = "fixture-company.example"
@@ -337,6 +343,7 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
             "VERIFIED_EXISTING_DOMAIN", ["synthetic unicode identity confirmation"],
             confirmed_company_name=company_name,
         )
+        self._confirm_profile_name(company_name)
         self.job = next(row for row in self.store.jobs("fixture")
                         if row["id"] == self.job["id"])
         from services.company_discovery.company_context import company_name_verified
@@ -362,6 +369,7 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
             "VERIFIED_EXISTING_DOMAIN", ["synthetic unicode identity confirmation"],
             confirmed_company_name=confirmed_name,
         )
+        self._confirm_profile_name(confirmed_name)
         with self.store.engine.connect() as connection:
             self.assertTrue(company_name_verified(connection, company_id))
 
@@ -380,6 +388,7 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
             "VERIFIED_EXISTING_DOMAIN", ["synthetic exact re-confirmation"],
             confirmed_company_name=renamed,
         )
+        self._confirm_profile_name(renamed)
         with self.store.engine.connect() as connection:
             self.assertTrue(company_name_verified(connection, company_id))
         preview = self._request()
@@ -396,6 +405,7 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
             "VERIFIED_EXISTING_DOMAIN", ["synthetic mixed-script identity confirmation"],
             confirmed_company_name=confirmed_name,
         )
+        self._confirm_profile_name(confirmed_name)
         with self.store.engine.connect() as connection:
             self.assertTrue(company_name_verified(connection, company_id))
 
@@ -414,6 +424,7 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
             "VERIFIED_EXISTING_DOMAIN", ["synthetic exact re-confirmation"],
             confirmed_company_name=renamed,
         )
+        self._confirm_profile_name(renamed)
         with self.store.engine.connect() as connection:
             self.assertTrue(company_name_verified(connection, company_id))
         preview = self._request()
@@ -442,6 +453,7 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
             "VERIFIED_EXISTING_DOMAIN", ["synthetic exact re-confirmation"],
             confirmed_company_name=renamed,
         )
+        self._confirm_profile_name(renamed)
         with self.store.engine.connect() as connection:
             self.assertTrue(company_name_verified(connection, company_id))
         preview = self._request()
@@ -459,6 +471,7 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
             "VERIFIED_EXISTING_DOMAIN", ["synthetic fresh identity confirmation"],
             confirmed_company_name=new_name,
         )
+        self._confirm_profile_name(new_name)
         with self.store.engine.connect() as connection:
             self.assertTrue(company_name_verified(connection, company_id))
             retired = connection.execute(select(
@@ -484,6 +497,7 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
             "VERIFIED_EXISTING_DOMAIN", ["synthetic re-confirmation after revert"],
             confirmed_company_name=old_name,
         )
+        self._confirm_profile_name(old_name)
         with self.store.engine.connect() as connection:
             self.assertTrue(company_name_verified(connection, company_id))
         preview = self._request()
@@ -695,6 +709,10 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         other["name"] = "Other Fixture"
         other["email"] = "other@example.test"
         self.store.save_profile(other)
+        confirm_company_name(
+            self.store, self.job["company_id"], self.job["company"],
+            profile_id="other", job_id=self.job["id"],
+        )
         before_other = self._write_counts()
         other_job = self.client.get(
             f"/jobs/{self.job['id']}", params={"profile_id": "other"},

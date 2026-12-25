@@ -70,10 +70,11 @@ def _job(store, job_id: str) -> dict:
     return dict(row)
 
 
-def _company_identity_verified(store, job: dict) -> bool:
+def _company_identity_verified(store, job: dict, profile_id: str) -> bool:
     from services.company_discovery.company_context import company_identity_verified
     with store.engine.connect() as connection:
-        return company_identity_verified(connection, job.get("id"), job.get("company_id"))
+        return company_identity_verified(
+            connection, job.get("id"), job.get("company_id"), profile_id)
 
 
 def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRouter:
@@ -93,7 +94,7 @@ def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRout
                 expected_profile_version=request.expected_profile_version,
                 expected_job_fingerprint=request.expected_job_fingerprint,
                 approved_company_context=company_context,
-                company_identity_verified=_company_identity_verified(store, job),
+                company_identity_verified=_company_identity_verified(store, job, profile_id),
                 style=request.style,
                 length=request.length,
             )
@@ -148,7 +149,7 @@ def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRout
                 expected_profile_version=request.expected_profile_version,
                 expected_job_fingerprint=request.expected_job_fingerprint,
                 approved_company_context=company_context,
-                company_identity_verified=_company_identity_verified(store, job),
+                company_identity_verified=_company_identity_verified(store, job, profile_id),
                 style=request.style,
                 length=request.length,
             )

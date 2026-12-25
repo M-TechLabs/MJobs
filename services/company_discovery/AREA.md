@@ -77,29 +77,34 @@ Reports are revalidated against the raw SHA-256, exact URL, endpoint and time be
 
 ## Exact company-name confirmation and non-English limitation
 
-Cover letters require `company_name_verified`: the company's exact current displayed
-name must match an explicitly recorded `VERIFIED_NAME` alias from
-`USER_CONFIRMED_VERIFIED_DOMAIN`. The comparison applies no Unicode compatibility
-folding, case folding, whitespace collapsing or punctuation removal, and a fresh
-confirmation retires earlier confirmed names so an old confirmation cannot be
-silently reused after a rename. Wholly non-Latin and mixed-script names use the same
-exact spelling requirement and can be confirmed.
+Cover letters require a profile-scoped exact company-name confirmation in
+`company_name_confirmations`: the active profile confirmed the exact current
+displayed name of the company currently attached to the job. The comparison applies
+no Unicode compatibility folding, case folding, whitespace collapsing or punctuation
+removal; punctuation/emoji-only names are rejected. Confirmation is bound to the
+profile, company identity and current job employer: another profile or company is
+never authorized, and a renamed company or reassigned job invalidates it until the
+user confirms the new exact current name. Earlier global `VERIFIED_NAME` aliases are
+not silently reused as profile confirmation.
 
 `POST /profiles/{profile_id}/jobs/{job_id}/company-name-confirmation` is the
-production path for a company whose official domain evidence is already verified but
-whose discovery request is completed/unavailable. It authorizes the active profile
+production path for every job source, including Greenhouse/Lever collector postings
+and manual jobs without verified domain evidence. It authorizes the active profile
 and a job that is a current match or owned application, requires the exact current
-company name, refuses companies without verified official-domain evidence, and never
-creates or upgrades domain evidence. The job and application cover-letter review
-surfaces show a small explicit confirmation prompt when a letter is blocked with
-`COVER_LETTER_COMPANY_UNVERIFIED`; after confirmation the user can retry letter
-review/preparation. The separate fixture identity route remains FIXTURE-only.
+company name, records only the profile/company confirmation, and verifies the same
+cover-letter identity gate inside the transaction before reporting success; it never
+creates or upgrades domain evidence. A confirmation for the same profile and company
+counts for all of that company's jobs regardless of posting source. The job and
+application cover-letter review surfaces show a small explicit confirmation prompt
+when a letter is blocked with `COVER_LETTER_COMPANY_UNVERIFIED`; failed confirmations
+keep the prompt visible and retryable. The separate fixture identity route remains
+FIXTURE-only and also records the profile-scoped confirmation.
 
 Known limitation: generated company-context refresh still uses the ASCII
 `normalize_company_name` helper for employer-statement extraction/attribution and
 generated-context binding. Wholly non-Latin names (and mixed names whose Latin
 portion normalizes to empty) therefore still cannot refresh company details. Full
 non-English normalization support is not implemented; those names instead always
-require exact explicit user confirmation before cover-letter use, and the production
+require exact explicit user confirmation before cover-letter use, and the profile
 confirmation route/prompt lets the user confirm so letters are not permanently
 blocked.

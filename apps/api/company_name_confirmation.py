@@ -1,11 +1,11 @@
-"""Profile/job-scoped exact company-name confirmation for verified-domain companies."""
+"""Profile/job-scoped exact company-name confirmation for cover letters."""
 from fastapi import APIRouter, HTTPException, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
 
 from apps.api.job_tasks import profile_job_authority
 from packages.persistence import models as m
-from services.company_discovery.domains import confirm_verified_company_name
+from services.company_discovery.domains import confirm_company_name
 
 
 class CompanyNameConfirmationInput(BaseModel):
@@ -14,10 +14,13 @@ class CompanyNameConfirmationInput(BaseModel):
 
 
 _ERROR_STATUS = {
+    "COMPANY_NAME_CONFIRMATION_PROFILE_NOT_FOUND": 404,
     "COMPANY_NAME_CONFIRMATION_COMPANY_NOT_FOUND": 404,
+    "COMPANY_NAME_CONFIRMATION_JOB_INVALID": 409,
     "COMPANY_NAME_CONFIRMATION_REQUIRED": 409,
     "COMPANY_NAME_CONFIRMATION_INVALID": 422,
-    "COMPANY_NAME_CONFIRMATION_DOMAIN_UNVERIFIED": 409,
+    "COMPANY_NAME_CONFIRMATION_NAME_INVALID": 422,
+    "COMPANY_NAME_CONFIRMATION_NOT_VERIFIED": 409,
 }
 
 
@@ -31,7 +34,7 @@ def _valid_scope_id(value: str) -> bool:
 
 
 def create_company_name_confirmation_router(store) -> APIRouter:
-    """Confirm the exact current company name when verified domain evidence exists."""
+    """Confirm the exact current company name for a profile-owned job's company."""
     router = APIRouter()
 
     @router.post("/profiles/{profile_id}/jobs/{job_id}/company-name-confirmation")
@@ -52,9 +55,9 @@ def create_company_name_confirmation_router(store) -> APIRouter:
                 ).where(m.jobs.c.id == job_id)).mappings().one_or_none()
                 if row is None:
                     _not_found()
-                result = confirm_verified_company_name(
+                result = confirm_company_name(
                     store, row["company_id"], value.confirmed_company_name,
-                    connection=connection,
+                    profile_id=profile_id, job_id=job_id, connection=connection,
                 )
         except HTTPException:
             raise

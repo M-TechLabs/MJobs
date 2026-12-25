@@ -64,8 +64,8 @@ export function CompanyNameConfirmationPrompt({
     } catch (failure) {
       if (sequence.current !== call || scopeRef.current !== requestedScope) return;
       const code = apiCode(failure);
-      if (code === 'COMPANY_NAME_CONFIRMATION_DOMAIN_UNVERIFIED') {
-        setError('This company does not have verified domain evidence yet, so its name cannot be confirmed here.');
+      if (code === 'COMPANY_NAME_CONFIRMATION_NAME_INVALID') {
+        setError('This company name cannot be confirmed because it has no letters or digits.');
       } else if (code === 'COMPANY_NAME_CONFIRMATION_REQUIRED' || code === 'COMPANY_NAME_CONFIRMATION_INVALID') {
         setError('Confirm the exact current company name shown before continuing.');
       } else if (record(failure) && failure.status === 404) {

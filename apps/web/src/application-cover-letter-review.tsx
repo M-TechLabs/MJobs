@@ -67,6 +67,7 @@ export function ApplicationCoverLetterReview({profileId, applicationId, jobId, a
         const code = typeof (failure as {code?:unknown})?.code === 'string'
           ? (failure as {code:string}).code : '';
         setErrorCode(code === 'COMPANY_UNVERIFIED' ? code : '');
+        if (code === 'COMPANY_UNVERIFIED') setCompanyNameConfirmed(false);
         setError(failure instanceof ApplicationCoverLetterError || failure instanceof CoverLetterPreviewError
           ? failure.message
           : 'The cover letter status could not be confirmed. Reload saved status before continuing.');

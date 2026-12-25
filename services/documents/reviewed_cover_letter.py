@@ -477,7 +477,7 @@ def materialize_reviewed_preview(
     )
     with store.engine.connect() as identity_connection:
         require_verified_company(company_identity_verified(
-            identity_connection, job["id"], job["company_id"]))
+            identity_connection, job["id"], job["company_id"], profile["id"]))
     paragraphs, generated_context = build_cover_letter(
         profile, with_verified_company_identity(job), profile["facts"], preview["style"], preview["length"],
     )

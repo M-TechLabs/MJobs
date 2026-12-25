@@ -29,12 +29,19 @@ describe('job cover-letter review company-name confirmation', () => {
     vi.unstubAllGlobals();
   });
 
-  it('prompts for the exact company name when preview is blocked and retries after confirmation', async () => {
+  it('prompts for the exact company name, survives a failed confirmation, and retries', async () => {
+    let confirmationAttempts = 0;
     const api = vi.fn(async (path: string, init: RequestInit) => {
       if (init.method === 'POST' && path.endsWith('/cover-letter-preview')) {
         throw Object.assign(new Error('blocked'), {status: 422, code: 'COVER_LETTER_COMPANY_UNVERIFIED'});
       }
       if (init.method === 'POST' && path.endsWith('/company-name-confirmation')) {
+        confirmationAttempts += 1;
+        if (confirmationAttempts === 1) {
+          throw Object.assign(new Error('rejected'), {
+            status: 409, code: 'COMPANY_NAME_CONFIRMATION_REQUIRED',
+          });
+        }
         const body = JSON.parse(init.body as string);
         return {
           profile_id: selection.profileId, job_id: selection.jobId, company_id: 'company-exact',
@@ -61,6 +68,15 @@ describe('job cover-letter review company-name confirmation', () => {
     });
     expect(confirm.disabled).toBe(false);
     await act(async () => {confirm.click();});
+    await waitFor(() => expect(
+      container.querySelector('.company-name-confirmation [role="alert"]')?.textContent,
+    ).toContain('Confirm the exact current company name shown'));
+    expect(container.textContent).toContain('Confirm the current company name');
+    const retry = getByRole(container, 'button', {name: 'Confirm company name'}) as HTMLButtonElement;
+    expect(retry.disabled).toBe(false);
+    expect((getByLabelText(container, 'I confirm the current company name is Northwind Systems',
+      {exact: true}) as HTMLInputElement).checked).toBe(true);
+    await act(async () => {retry.click();});
     await waitFor(() => expect(api).toHaveBeenLastCalledWith(
       '/profiles/profile-exact/jobs/job-exact/company-name-confirmation',
       {

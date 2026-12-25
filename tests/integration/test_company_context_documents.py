@@ -15,7 +15,7 @@ from services.company_discovery.company_context import (
     review_company_context,
     save_company_context,
 )
-from services.company_discovery.domains import record_company_domain
+from services.company_discovery.domains import confirm_company_name, record_company_domain
 from services.company_discovery.company_context_refresh import (
     approved_generated_company_context,
     refresh_company_context,
@@ -109,6 +109,10 @@ class CompanyContextDocumentTests(unittest.TestCase):
                 store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
                 ["synthetic verified record"], confirmed_company_name="Acme",
             )
+            confirm_company_name(
+                store, "acme", "Acme", profile_id="fixture",
+                job_id="job-generated-context",
+            )
             # Model a company verified before VERIFIED_NAME records existed.
             # Re-recording its domain after a rename must not bless the new name.
             with store.engine.begin() as connection:
@@ -184,7 +188,8 @@ class CompanyContextDocumentTests(unittest.TestCase):
             from services.documents.cover_letter import require_verified_company
             from services.documents.errors import PreparationError
             with store.engine.connect() as connection:
-                self.assertFalse(company_identity_verified(connection, "job-generated-context", "acme"))
+                self.assertFalse(company_identity_verified(
+                    connection, "job-generated-context", "acme", "fixture"))
             with self.assertRaises(PreparationError) as blocked:
                 require_verified_company(False)
             self.assertEqual(blocked.exception.code, "COVER_LETTER_COMPANY_UNVERIFIED")
@@ -267,6 +272,10 @@ class CompanyContextDocumentTests(unittest.TestCase):
             record_company_domain(
                 store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
                 ["synthetic verified record"], confirmed_company_name="Acme",
+            )
+            confirm_company_name(
+                store, "acme", "Acme", profile_id="fixture",
+                job_id="job-generated-context",
             )
 
             class SyntheticClient:
@@ -392,6 +401,9 @@ class CompanyContextDocumentTests(unittest.TestCase):
             record_company_domain(store, "acme", "acme.example",
                                   "VERIFIED_EXISTING_DOMAIN", ["synthetic verified record"],
                                   confirmed_company_name="Acme")
+            confirm_company_name(
+                store, "acme", "Acme", profile_id="fixture", job_id="job-context",
+            )
             context = save_company_context(
                 store, source["id"], text="Acme supports regional infrastructure operations.",
                 source_url="https://careers.acme.example/about/company",

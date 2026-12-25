@@ -9,7 +9,10 @@ from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
-from services.company_discovery.domains import record_company_domain
+from services.company_discovery.domains import (
+    record_company_domain,
+    record_company_name_confirmation,
+)
 from services.company_discovery.sources import upsert_company_job_source
 
 SYNTHETIC_DOMAIN = "fixture-company.example"
@@ -41,6 +44,23 @@ def verify_job_company(store, job, *, tenant="verified-letter-fixture", domain=S
         "VERIFIED_EXISTING_DOMAIN", ["synthetic local letter fixture"],
         confirmed_company_name=job["company"],
     )
+    with store.engine.connect() as connection:
+        profile_ids = set(connection.execute(select(m.matches.c.profile_id).where(
+            m.matches.c.job_id == job["id"])).scalars())
+        profile_ids.update(connection.execute(select(m.applications.c.profile_id).where(
+            m.applications.c.job_id == job["id"])).scalars())
+        if not profile_ids:
+            all_profiles = set(connection.execute(select(m.profiles.c.id)).scalars())
+            if len(all_profiles) == 1:
+                profile_ids = all_profiles
+    with store.engine.begin() as connection:
+        if connection.dialect.name == "sqlite":
+            connection.exec_driver_sql("BEGIN IMMEDIATE")
+        for profile_id in sorted(profile_ids):
+            record_company_name_confirmation(
+                connection, profile_id, job["company_id"], job["company"],
+                job["id"], now(),
+            )
     with store.engine.begin() as connection:
         posting_exists = connection.execute(select(m.postings.c.id).where(
             m.postings.c.job_id == job["id"])).first() is not None
@@ -59,10 +79,12 @@ def verify_job_company(store, job, *, tenant="verified-letter-fixture", domain=S
 
 
 def unverify_job_company(store, job):
-    """Detach the posting from any company-feed proof, leaving it source-listed."""
+    """Remove the profile confirmations and company-feed proof for the job."""
     with store.engine.begin() as connection:
         connection.execute(update(m.postings).where(m.postings.c.job_id == job["id"]).values(
             source="fixture-source-listed"))
+        connection.execute(m.company_name_confirmations.delete().where(
+            m.company_name_confirmations.c.company_id == job["company_id"]))
 
 
 def verify_discovered_jobs(store):

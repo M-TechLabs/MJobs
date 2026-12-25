@@ -63,24 +63,60 @@ describe('company name confirmation prompt', () => {
     expect(getByText(container, `Company name confirmed for ${company}.`)).toBeTruthy();
   });
 
-  it('shows the verified-domain requirement without pretending confirmation succeeded', async () => {
-    const api = vi.fn(async () => {
-      throw Object.assign(new Error('rejected'), {
-        status: 409, code: 'COMPANY_NAME_CONFIRMATION_DOMAIN_UNVERIFIED',
-      });
+  it('stays visible and retryable after a failed confirmation', async () => {
+    let fail = true;
+    const api = vi.fn(async (_path: string, init: RequestInit) => {
+      if (fail) {
+        throw Object.assign(new Error('rejected'), {
+          status: 409, code: 'COMPANY_NAME_CONFIRMATION_REQUIRED',
+        });
+      }
+      const body = JSON.parse(init.body as string);
+      return {
+        profile_id: 'profile-a', job_id: 'job-a', company_id: 'company-a',
+        company_name: company, confirmed_company_name: body.confirmed_company_name, verified: true,
+      };
     });
     const confirmed = vi.fn();
     await act(async () => {
       root.render(<CompanyNameConfirmationPrompt profileId="profile-a" jobId="job-a"
         company={company} api={api} onConfirmed={confirmed} />);
     });
+    const checkbox = getByRole(container, 'checkbox') as HTMLInputElement;
+    await act(async () => {checkbox.click();});
+    const retry = getByRole(container, 'button', {name: 'Confirm company name'}) as HTMLButtonElement;
+    await act(async () => {
+      retry.click();
+    });
+    await waitFor(() => expect(getByRole(container, 'alert').textContent)
+      .toContain('Confirm the exact current company name shown'));
+    expect(confirmed).not.toHaveBeenCalled();
+    expect(container.textContent).not.toContain('Company name confirmed for');
+    expect(container.textContent).toContain('Confirm the current company name');
+    expect(checkbox.checked).toBe(true);
+    expect(retry.disabled).toBe(false);
+    fail = false;
+    await act(async () => {retry.click();});
+    await waitFor(() => expect(confirmed).toHaveBeenCalledTimes(1));
+    expect(getByText(container, `Company name confirmed for ${company}.`)).toBeTruthy();
+  });
+
+  it('explains punctuation-only names that cannot be confirmed', async () => {
+    const api = vi.fn(async () => {
+      throw Object.assign(new Error('rejected'), {
+        status: 422, code: 'COMPANY_NAME_CONFIRMATION_NAME_INVALID',
+      });
+    });
+    await act(async () => {
+      root.render(<CompanyNameConfirmationPrompt profileId="profile-a" jobId="job-a"
+        company="---" api={api} />);
+    });
     await act(async () => {(getByRole(container, 'checkbox') as HTMLInputElement).click();});
     await act(async () => {
       (getByRole(container, 'button', {name: 'Confirm company name'}) as HTMLButtonElement).click();
     });
     await waitFor(() => expect(getByRole(container, 'alert').textContent)
-      .toContain('does not have verified domain evidence yet'));
-    expect(confirmed).not.toHaveBeenCalled();
-    expect(container.textContent).not.toContain('Company name confirmed for');
+      .toContain('no letters or digits'));
+    expect(container.textContent).toContain('Confirm the current company name');
   });
 });
