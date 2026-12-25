@@ -91,7 +91,7 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
             "MJOBS_OUTPUT_DIR": str(self.root / "out"),
         }
         self.feed_content_type = "application/feed+json; charset=utf-8"
-        self.documentation_url = "https://independent-docs.example.org/employer/feed"
+        self.documentation_url = "https://developers.greenhouse.io/employer/feed"
         self.pages = {
             "/robots.txt": "User-agent: *\nAllow: /",
             "/careers": (
@@ -196,6 +196,9 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
                     "observed_format": "JSON_FEED",
                     "external_documentation_url": self.documentation_url,
                     "external_documentation_basis": "EXACT_ENDPOINT_REFERENCE",
+                    "external_documentation_redirect_chain": [
+                        self.documentation_url, self.documentation_url,
+                    ],
                     "reasons": [],
                 },
             },
@@ -298,7 +301,7 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
         self.assertFalse(declaration["endpoint_documentation_verified"])
         self.assertTrue(declaration["same_origin_declaration_verified"])
         self.assertEqual(
-            declaration["verification"]["status"], "SAME_ORIGIN_VERIFIED")
+            declaration["verification"]["status"], "COMPANY_DECLARED")
         self.assertEqual(declaration["verification"]["observed_media_type"], "JSON_FEED")
 
     def _valid_declaration(self):

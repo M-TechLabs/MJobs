@@ -708,6 +708,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                             response_media_type = None
                         external_documentation_body = None
                         external_documentation_url = None
+                        external_documentation_redirect_chain = None
                         declared_documentation_url = feed["declaration"].get(
                             "external_documentation_url")
                         if isinstance(declared_documentation_url, str):
@@ -717,6 +718,10 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                                 external_documentation_body = documentation_response.text
                                 external_documentation_url = str(
                                     getattr(documentation_response, "url", "") or "") or None
+                                external_documentation_redirect_chain = [
+                                    str(getattr(hop, "url", "") or "")
+                                    for hop in getattr(documentation_response, "history", ())
+                                ]
                             except (httpx.HTTPError, ValueError, PublicFetchError):
                                 # External documentation is review provenance,
                                 # not a prerequisite for safely parsing the feed.
@@ -729,6 +734,8 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                             final_url=str(getattr(feed_response, "url", "") or "") or None,
                             external_documentation_body=external_documentation_body,
                             external_documentation_url=external_documentation_url,
+                            external_documentation_redirect_chain=(
+                                external_documentation_redirect_chain),
                         )
                         feed = admission["feed"]
             except (httpx.HTTPError, ValueError, PublicFetchError) as failure:

@@ -25,7 +25,7 @@ class CompanyJobEndpointTests(unittest.TestCase):
 
     def test_external_documentation_must_be_linked_and_name_exact_feed_endpoint(self):
         origin = "https://employer.example"
-        documentation_url = "https://docs.example.org/employer/jobs"
+        documentation_url = "https://developers.greenhouse.io/employer/jobs"
         feed_url = origin + "/jobs.json"
         feed = machine_readable_job_endpoints(
             origin + "/careers",
@@ -59,7 +59,7 @@ class CompanyJobEndpointTests(unittest.TestCase):
         self.assertFalse(unverified["declaration"]["external_documentation_verified"])
         self.assertEqual(
             unverified["declaration"]["verification"]["status"],
-            "SAME_ORIGIN_VERIFIED",
+            "COMPANY_DECLARED",
         )
 
     def test_same_origin_documentation_link_cannot_establish_external_verification(self):

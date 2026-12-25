@@ -82,74 +82,23 @@ def _canonical_origin(origin):
     return scheme, host, port
 
 
-_MULTI_LABEL_PUBLIC_SUFFIXES = frozenset({
-    "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au",
-    "edu.au", "gov.au", "co.nz", "org.nz", "net.nz", "govt.nz", "co.jp",
-    "or.jp", "ne.jp", "go.jp", "com.br", "net.br", "org.br", "com.cn",
-    "net.cn", "org.cn", "com.sg", "net.sg", "org.sg", "com.hk", "net.hk",
-    "org.hk", "com.tw", "org.tw", "com.mx", "com.tr", "com.ar", "com.co",
-    "com.pe", "com.ph", "com.my", "com.pk", "com.bd", "co.in", "firm.in",
-    "net.in", "org.in", "gen.in", "ind.in", "co.za", "com.ru", "com.ua",
-    "com.ng", "co.id", "co.kr", "com.sa", "com.eg", "com.pl", "com.gr",
-    "com.pt",
-})
-_KNOWN_SINGLE_LABEL_PUBLIC_SUFFIXES = frozenset({
-    "com", "org", "net", "edu", "gov", "mil", "int", "info", "biz",
-    "name", "pro", "aero", "coop", "museum", "jobs", "mobi", "travel",
-    "cat", "tel", "asia", "xyz", "online", "site", "store", "tech", "app",
-    "dev", "ai", "io", "test", "example",
-})
-# These shared hosting suffixes let an employer control page content under a
-# provider-owned parent domain. They cannot establish an independent documenter.
-_SHARED_DOCUMENTATION_HOST_SUFFIXES = frozenset({
-    "github.io", "readthedocs.io", "gitbook.io", "notion.site", "pages.dev",
-    "workers.dev", "netlify.app", "vercel.app", "appspot.com", "blogspot.com",
-    "wordpress.com", "herokuapp.com", "azurewebsites.net", "cloudfront.net",
-})
+# Exact official documentation hosts only. Keep each entry's reason beside it;
+# adding a host requires a reviewed PR with its own reason.
+_EXTERNAL_FEED_DOCUMENTATION_HOSTS = {
+    "developers.greenhouse.io": "Greenhouse publishes its first-party API documentation here.",
+    "developers.google.com": "Google publishes its first-party developer documentation here.",
+    "developer.mozilla.org": "Mozilla publishes its first-party web platform documentation here.",
+    "docs.github.com": "GitHub publishes its first-party product documentation here.",
+    "docs.oracle.com": "Oracle publishes its first-party product documentation here.",
+    "learn.microsoft.com": "Microsoft publishes its first-party product and API documentation here.",
+}
 
 
-def _registrable_domain(host):
-    """Return a conservative eTLD+1, or None when the suffix is unknown/shared."""
-    if not isinstance(host, str) or not host or len(host) > 253:
-        return None
-    try:
-        normalized = host.encode("idna").decode("ascii").casefold().rstrip(".")
-    except UnicodeError:
-        return None
-    if any(normalized == suffix or normalized.endswith("." + suffix)
-           for suffix in _SHARED_DOCUMENTATION_HOST_SUFFIXES):
-        return None
-    labels = normalized.split(".")
-    if len(labels) < 2 or any(not label or len(label) > 63 for label in labels):
-        return None
-    suffix2 = ".".join(labels[-2:])
-    if suffix2 in _MULTI_LABEL_PUBLIC_SUFFIXES:
-        return ".".join(labels[-3:]) if len(labels) >= 3 else None
-    suffix = labels[-1]
-    if suffix not in _KNOWN_SINGLE_LABEL_PUBLIC_SUFFIXES and not (
-            len(suffix) == 2 and suffix.isalpha()):
-        return None
-    return suffix2
-
-
-def _registrable_domain_reason(page_url, documentation_url):
-    if not isinstance(documentation_url, str):
-        return "EXTERNAL_DOCUMENTATION_UNVERIFIED"
-    page_origin = _canonical_origin(_origin(page_url))
-    docs_origin = _canonical_origin(_origin(documentation_url))
-    if page_origin is None or docs_origin is None or docs_origin[0] != "https":
-        return "EXTERNAL_DOCUMENTATION_DOMAIN_UNCERTAIN"
-    page_domain = _registrable_domain(page_origin[1])
-    docs_domain = _registrable_domain(docs_origin[1])
-    if page_domain is None or docs_domain is None:
-        return "EXTERNAL_DOCUMENTATION_DOMAIN_UNCERTAIN"
-    if page_domain == docs_domain:
-        return "EXTERNAL_DOCUMENTATION_NOT_INDEPENDENT"
-    # Equal registrant labels across different suffixes are conservatively
-    # treated as potentially controlled by the same company.
-    if page_domain.split(".")[0] == docs_domain.split(".")[0]:
-        return "EXTERNAL_DOCUMENTATION_NOT_INDEPENDENT"
-    return None
+def _external_documentation_url_allowed(value):
+    """Accept only HTTPS URLs on an exact reviewed documentation hostname."""
+    origin = _origin(value)
+    return bool(origin and origin[0] == "https"
+                and origin[1] in _EXTERNAL_FEED_DOCUMENTATION_HOSTS)
 
 
 def machine_readable_job_endpoints(page_url, html, *, include_provenance=False):
@@ -329,17 +278,15 @@ def _response_media_type_token(value):
 
 def verify_documented_feed(feed, *, body, response_media_type=None, final_url=None,
                            external_documentation_body=None,
-                           external_documentation_url=None):
+                           external_documentation_url=None,
+                           external_documentation_redirect_chain=None):
     """Verify one declared employer feed against its observed response.
 
-    The proof is deliberately bounded to local evidence: an explicit,
-    same-origin feed declaration on the employer page, a successful bounded
-    fetch, a compatible response media type, and a parsed representation that
-    matches the declared feed format (JSON Feed, RSS or Atom). It cannot prove
-    that an external documentation page exists unless a separate, external
-    documentation response explicitly names this exact feed endpoint. Unverified feeds stay admissible at the lower
-    ``RSS_ATOM`` or ``PUBLIC_STRUCTURED_JSON`` tier, never as
-    ``DOCUMENTED_PUBLIC_FEED``.
+    External proof requires an exact reviewed HTTPS documentation hostname at
+    the declaration, every redirect hop, and the final address, plus a page
+    that names this exact feed endpoint. Company-declared feeds remain
+    admissible at the lower ``RSS_ATOM`` or ``PUBLIC_STRUCTURED_JSON`` tier,
+    never as ``DOCUMENTED_PUBLIC_FEED``.
     """
     if not isinstance(feed, Mapping):
         raise ValueError("COMPANY_JOB_FEED_DECLARATION_INVALID")
@@ -392,20 +339,36 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
         if declared_info is not None and declared_info[3] != observed_format:
             reasons.append("FEED_FORMAT_MISMATCH")
     verified = not reasons
-    candidate_documentation_url = external_documentation_url
-    if candidate_documentation_url is None and isinstance(declaration, Mapping):
-        candidate_documentation_url = declaration.get("external_documentation_url")
-    external_reason = (_registrable_domain_reason(page_url, candidate_documentation_url)
-                       if isinstance(declaration, Mapping) else None)
+    declared_documentation_url = (
+        declaration.get("external_documentation_url")
+        if isinstance(declaration, Mapping) else None)
+    documentation_urls = [declared_documentation_url]
+    if isinstance(external_documentation_redirect_chain, (list, tuple)):
+        documentation_urls.extend(external_documentation_redirect_chain)
+    documentation_urls.append(external_documentation_url)
+    documentation_urls = [value for value in documentation_urls if value is not None]
+    external_reason = None
+    if not documentation_urls:
+        external_reason = "EXTERNAL_DOCUMENTATION_UNVERIFIED"
+    elif any(not isinstance(value, str) for value in documentation_urls):
+        external_reason = "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED"
+    elif any(_origin(value) is None or _origin(value)[0] != "https"
+             for value in documentation_urls):
+        external_reason = "EXTERNAL_DOCUMENTATION_HTTPS_REQUIRED"
+    elif any(not _external_documentation_url_allowed(value)
+             for value in documentation_urls):
+        external_reason = "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED"
     external_verified = _external_feed_documentation_matches(
         feed,
         body=external_documentation_body,
         documentation_url=external_documentation_url,
+        redirect_chain=external_documentation_redirect_chain,
     )
-    if external_reason is not None:
-        reasons.append(external_reason)
-    elif not external_verified and isinstance(declaration, Mapping):
-        reasons.append("EXTERNAL_DOCUMENTATION_UNVERIFIED")
+    if isinstance(declaration, Mapping):
+        if external_reason is not None:
+            reasons.append(external_reason)
+        elif not external_verified:
+            reasons.append("EXTERNAL_DOCUMENTATION_UNVERIFIED")
     fully_verified = verified and external_verified
     if fully_verified:
         tier, order = "DOCUMENTED_PUBLIC_FEED", 2
@@ -419,7 +382,7 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
         "same_origin_declaration_verified": verified,
         "verification": {
             "status": ("VERIFIED" if fully_verified else
-                       "SAME_ORIGIN_VERIFIED" if verified else "UNVERIFIED"),
+                       "COMPANY_DECLARED" if verified else "UNVERIFIED"),
             "basis": "SAME_ORIGIN_EXTERNAL_DOCUMENTATION_AND_OBSERVED_FORMAT",
             "precedence_tier": tier,
             "precedence_order": order,
@@ -437,9 +400,14 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
         if isinstance(declaration_documentation_url, str) else None)
     normalized["external_documentation_verified"] = external_verified
     if external_verified:
+        documentation_chain = [declared_documentation_url]
+        if isinstance(external_documentation_redirect_chain, (list, tuple)):
+            documentation_chain.extend(external_documentation_redirect_chain)
+        documentation_chain.append(external_documentation_url)
         normalized["verification"].update({
             "external_documentation_url": external_documentation_url,
             "external_documentation_basis": "EXACT_ENDPOINT_REFERENCE",
+            "external_documentation_redirect_chain": documentation_chain,
         })
     return {
         "verified": fully_verified,
@@ -452,8 +420,9 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
     }
 
 
-def _external_feed_documentation_matches(feed, *, body, documentation_url):
-    """Require an external HTTPS documentation page to name the exact feed URL."""
+def _external_feed_documentation_matches(feed, *, body, documentation_url,
+                                         redirect_chain=None):
+    """Require an exact allowlisted HTTPS host to name the exact feed URL."""
     if (not isinstance(feed, Mapping) or not isinstance(body, str)
             or len(body.encode("utf-8")) > _MAX_FEED_BYTES
             or not isinstance(documentation_url, str)):
@@ -463,14 +432,16 @@ def _external_feed_documentation_matches(feed, *, body, documentation_url):
     page_origin = _canonical_origin(_origin(page_url))
     docs_origin = _canonical_origin(_origin(documentation_url))
     endpoint = feed.get("url")
+    declared_docs_url = (declaration.get("external_documentation_url")
+                         if isinstance(declaration, Mapping) else None)
+    urls = [declared_docs_url]
+    if isinstance(redirect_chain, (list, tuple)):
+        urls.extend(redirect_chain)
+    urls.append(documentation_url)
     if (page_origin is None or docs_origin is None or docs_origin == page_origin
             or not isinstance(endpoint, str) or _origin(endpoint) is None):
         return False
-    if _registrable_domain_reason(page_url, documentation_url) is not None:
-        return False
-    declared_docs_url = (declaration.get("external_documentation_url")
-                         if isinstance(declaration, Mapping) else None)
-    if declared_docs_url != documentation_url:
+    if any(not _external_documentation_url_allowed(value) for value in urls):
         return False
     soup = BeautifulSoup(body, "html.parser")
     endpoint_values = [node.get_text(" ", strip=True) for node in soup.find_all(True)]
@@ -484,12 +455,14 @@ def _external_feed_documentation_matches(feed, *, body, documentation_url):
 
 def documented_feed_admission(feed, *, body, response_media_type=None, final_url=None,
                               external_documentation_body=None,
-                              external_documentation_url=None):
+                              external_documentation_url=None,
+                              external_documentation_redirect_chain=None):
     """Return one feed with its verified declaration and admission tier."""
     verification = verify_documented_feed(
         feed, body=body, response_media_type=response_media_type, final_url=final_url,
         external_documentation_body=external_documentation_body,
-        external_documentation_url=external_documentation_url)
+        external_documentation_url=external_documentation_url,
+        external_documentation_redirect_chain=external_documentation_redirect_chain)
     admitted = dict(feed)
     if isinstance(feed.get("declaration"), Mapping):
         admitted["declaration"] = verification["declaration"]

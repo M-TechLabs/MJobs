@@ -1401,8 +1401,8 @@ _FEED_VERIFICATION_REASONS = frozenset({
     'RESPONSE_FINAL_URL_MISMATCH',
     'FEED_FORMAT_MISMATCH',
     'EXTERNAL_DOCUMENTATION_UNVERIFIED',
-    'EXTERNAL_DOCUMENTATION_NOT_INDEPENDENT',
-    'EXTERNAL_DOCUMENTATION_DOMAIN_UNCERTAIN',
+    'EXTERNAL_DOCUMENTATION_HTTPS_REQUIRED',
+    'EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED',
 })
 _MAX_FEED_REASONS = len(_FEED_VERIFICATION_REASONS)
 
@@ -1460,22 +1460,34 @@ def _valid_feed_declaration_receipt(declaration):
         'observed_media_type', 'reasons',
     }
     if not required_vkeys.issubset(vkeys) or not vkeys - required_vkeys <= {
-            'observed_format', 'external_documentation_url', 'external_documentation_basis'}:
+            'observed_format', 'external_documentation_url', 'external_documentation_basis',
+            'external_documentation_redirect_chain'}:
+        return False
+    redirect_chain = verification.get('external_documentation_redirect_chain')
+    if redirect_chain is not None and (
+            type(redirect_chain) is not list or not 1 <= len(redirect_chain) <= 12
+            or any(type(value) is not str or not value.startswith('https://')
+                   or len(value) > 2000 for value in redirect_chain)):
         return False
     if external_verified:
-        if (verification.get('external_documentation_url') != external_url
-                or verification.get('external_documentation_basis') != 'EXACT_ENDPOINT_REFERENCE'):
+        final_documentation_url = verification.get('external_documentation_url')
+        if (type(final_documentation_url) is not str
+                or verification.get('external_documentation_basis') != 'EXACT_ENDPOINT_REFERENCE'
+                or redirect_chain is None or not redirect_chain
+                or redirect_chain[0] != external_url
+                or redirect_chain[-1] != final_documentation_url):
             return False
     elif ('external_documentation_url' in verification
-          or 'external_documentation_basis' in verification):
+          or 'external_documentation_basis' in verification
+          or 'external_documentation_redirect_chain' in verification):
         return False
     status = verification.get('status')
     if type(status) is not str or status not in {
-            'VERIFIED', 'SAME_ORIGIN_VERIFIED', 'UNVERIFIED'}:
+            'VERIFIED', 'COMPANY_DECLARED', 'SAME_ORIGIN_VERIFIED', 'UNVERIFIED'}:
         return False
     if (status == 'VERIFIED') != verified:
         return False
-    if status == 'SAME_ORIGIN_VERIFIED' and (
+    if status in {'COMPANY_DECLARED', 'SAME_ORIGIN_VERIFIED'} and (
             not same_origin_verified or external_verified or verified):
         return False
     if status == 'VERIFIED' and (
@@ -1913,6 +1925,7 @@ def _feed_declaration_admission(feed, response, check=None):
         response_media_type = None
     external_documentation_body = None
     external_documentation_url = None
+    external_documentation_redirect_chain = None
     declaration = feed.get("declaration")
     declared_documentation_url = (
         declaration.get("external_documentation_url")
@@ -1924,6 +1937,10 @@ def _feed_declaration_admission(feed, response, check=None):
             external_documentation_body = documentation_response.text
             external_documentation_url = str(
                 getattr(documentation_response, "url", "") or "") or None
+            external_documentation_redirect_chain = [
+                str(getattr(hop, "url", "") or "")
+                for hop in getattr(documentation_response, "history", ())
+            ]
         except (PublicFetchError, ValueError):
             pass
     admission = documented_feed_admission(
@@ -1933,6 +1950,7 @@ def _feed_declaration_admission(feed, response, check=None):
         final_url=str(getattr(response, "url", "") or "") or None,
         external_documentation_body=external_documentation_body,
         external_documentation_url=external_documentation_url,
+        external_documentation_redirect_chain=external_documentation_redirect_chain,
     )
     declaration = admission["feed"].get("declaration")
     if not _valid_feed_declaration_receipt(declaration):

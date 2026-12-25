@@ -11,6 +11,7 @@ from services.company_discovery.endpoints import (
     machine_readable_job_endpoints,
     verify_documented_feed,
 )
+from services.company_discovery.monitoring import _valid_feed_declaration_receipt
 from services.discovery.sources.contract import (
     CollectionStrategy,
     collection_precedence_order,
@@ -20,7 +21,7 @@ from services.discovery.sources.contract import (
 
 ORIGIN = "https://employer.example"
 CAREERS = f"{ORIGIN}/careers"
-DOCUMENTATION_URL = "https://docs.example.org/jobs"
+DOCUMENTATION_URL = "https://developers.greenhouse.io/jobs"
 JSON_FEED_BODY = json.dumps({
     "version": "https://jsonfeed.org/version/1.1",
     "items": [{
@@ -196,27 +197,28 @@ def test_same_origin_declaration_only_is_a_distinct_weaker_status():
     assert result["verified"] is False
     assert result["declaration"]["same_origin_declaration_verified"] is True
     assert result["declaration"]["endpoint_documentation_verified"] is False
-    assert result["declaration"]["verification"]["status"] == "SAME_ORIGIN_VERIFIED"
+    assert result["declaration"]["verification"]["status"] == "COMPANY_DECLARED"
     assert result["precedence_tier"] == "PUBLIC_STRUCTURED_JSON"
     assert result["precedence_order"] == 4
     assert result["reasons"] == ["EXTERNAL_DOCUMENTATION_UNVERIFIED"]
 
 
 @pytest.mark.parametrize(
-    ("career_url", "documentation_url", "expected_reason"),
+    "documentation_url",
     [
-        (CAREERS, "https://docs.employer.example/jobs", "EXTERNAL_DOCUMENTATION_NOT_INDEPENDENT"),
-        (CAREERS, "https://docs.employer.org/jobs", "EXTERNAL_DOCUMENTATION_NOT_INDEPENDENT"),
-        (CAREERS, "https://docs.employer.unknownprivate/jobs", "EXTERNAL_DOCUMENTATION_DOMAIN_UNCERTAIN"),
-        ("https://careers.employer.co.uk/careers",
-         "https://docs.employer.co.uk/jobs", "EXTERNAL_DOCUMENTATION_NOT_INDEPENDENT"),
+        "https://employer.wixsite.com/careers",
+        "https://support.wixsite.com/employer/help",
+        "https://employer.wix.com/careers",
+        "https://employer.github.io/jobs",
+        "https://boards.greenhouse.io/employer/jobs",
+        "https://developers.greenhouse.io.attacker.example/jobs",
+        "https://docs-greenhouse.io/jobs",
+        "https://developers.greenhouse.io.evil.example/jobs",
     ],
 )
-def test_sibling_or_uncertain_documentation_domains_fail_closed(
-    career_url, documentation_url, expected_reason,
-):
+def test_company_pages_lookalikes_and_free_hosts_are_company_declared(documentation_url):
     feed = machine_readable_job_endpoints(
-        career_url,
+        CAREERS,
         '<link rel="alternate" type="application/feed+json" href="/jobs">'
         f'<link rel="documentation" href="{documentation_url}">',
         include_provenance=True,
@@ -232,10 +234,75 @@ def test_sibling_or_uncertain_documentation_domains_fail_closed(
         external_documentation_url=documentation_url,
     )
     assert result["verified"] is False
-    assert expected_reason in result["reasons"]
+    assert "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED" in result["reasons"]
     assert result["declaration"]["external_documentation_verified"] is False
-    assert result["declaration"]["verification"]["status"] == "SAME_ORIGIN_VERIFIED"
+    assert result["declaration"]["verification"]["status"] == "COMPANY_DECLARED"
     assert result["precedence_tier"] == "PUBLIC_STRUCTURED_JSON"
+
+
+def test_allowlisted_documentation_may_redirect_only_between_allowlisted_https_hosts():
+    feed = declared("application/feed+json")
+    final_url = "https://docs.github.com/company/feed-reference"
+    result = verify_documented_feed(
+        feed,
+        body=JSON_FEED_BODY,
+        response_media_type="application/feed+json",
+        final_url=feed["url"],
+        external_documentation_body=f'<a href="{feed["url"]}">Feed</a>',
+        external_documentation_url=final_url,
+        external_documentation_redirect_chain=[DOCUMENTATION_URL],
+    )
+    assert result["verified"] is True
+    assert result["declaration"]["verification"]["external_documentation_redirect_chain"] == [
+        DOCUMENTATION_URL, DOCUMENTATION_URL, final_url,
+    ]
+    assert _valid_feed_declaration_receipt(result["declaration"]) is True
+
+
+def test_redirect_off_list_or_http_declared_host_cannot_be_outside_proof():
+    feed = declared("application/feed+json")
+    redirected_url = "https://company.github.io/feed-docs"
+    feed["declaration"]["external_documentation_url"] = (
+        "https://docs.github.com/company/feed-docs")
+    result = verify_documented_feed(
+        feed,
+        body=JSON_FEED_BODY,
+        response_media_type="application/feed+json",
+        final_url=feed["url"],
+        external_documentation_body=f'<a href="{feed["url"]}">Feed</a>',
+        external_documentation_url=redirected_url,
+        external_documentation_redirect_chain=["https://docs.github.com/company/feed-docs"],
+    )
+    assert result["verified"] is False
+    assert "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED" in result["reasons"]
+    assert result["declaration"]["verification"]["status"] == "COMPANY_DECLARED"
+
+    feed["declaration"]["external_documentation_url"] = DOCUMENTATION_URL
+    final_allowlisted_url = "https://docs.github.com/company/feed-docs"
+    intermediate_offlist = verify_documented_feed(
+        feed,
+        body=JSON_FEED_BODY,
+        response_media_type="application/feed+json",
+        final_url=feed["url"],
+        external_documentation_body=f'<a href="{feed["url"]}">Feed</a>',
+        external_documentation_url=final_allowlisted_url,
+        external_documentation_redirect_chain=["https://company.github.io/redirect"],
+    )
+    assert "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED" in intermediate_offlist["reasons"]
+    assert intermediate_offlist["declaration"]["verification"]["status"] == "COMPANY_DECLARED"
+
+    feed["declaration"]["external_documentation_url"] = (
+        "http://developers.greenhouse.io/jobs")
+    http_result = verify_documented_feed(
+        feed,
+        body=JSON_FEED_BODY,
+        response_media_type="application/feed+json",
+        final_url=feed["url"],
+        external_documentation_body=f'<a href="{feed["url"]}">Feed</a>',
+        external_documentation_url=DOCUMENTATION_URL,
+    )
+    assert "EXTERNAL_DOCUMENTATION_HTTPS_REQUIRED" in http_result["reasons"]
+    assert http_result["declaration"]["verification"]["status"] == "COMPANY_DECLARED"
 
 
 def test_missing_declaration_is_unverified_and_kept_absent():
