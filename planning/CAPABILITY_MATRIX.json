@@ -1995,7 +1995,7 @@
       "evidence": [
         "docs/evidence/2026-12-24-mj-req-148-channel-review-fixes.md"
       ],
-      "note": "PR #1966 merged at c37c4925b895086b57c24e81a6a7c9b43b9ff9e6; targeted post-merge channel unit, SQLite migration, channel integration, and daily inbox integration tests: 29 passed. Bulk ALL_DISTINCT fan-out and frontend policy/channel UI remain incomplete; PostgreSQL migration, Redis, browser E2E, live providers, full suites, and hosted CI remain NOT_RUN.",
+      "note": "PR #1966 merged at c37c4925b895086b57c24e81a6a7c9b43b9ff9e6; targeted post-merge tests: 29 passed. Merge-group CI run 51757387336 passed full Python and web suites, all eight PostgreSQL/Redis integration shards, policy/docs checks, and disposable Compose mock E2E with browser-integrated UI; push run 51759812560 passed CI / required on the same SHA. Still NOT_RUN: PostgreSQL upgrade over existing data and downgrade for migration 20261223ac01, channel-specific browser E2E, and live providers. Bulk ALL_DISTINCT fan-out and frontend policy/channel UI remain incomplete.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
