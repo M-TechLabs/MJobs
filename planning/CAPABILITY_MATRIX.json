@@ -1379,14 +1379,15 @@
     },
     {
       "requirement_id": "MJ-REQ-100",
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
         "docs/evidence/2026-10-05-job-specific-cover-letter.json",
         "docs/evidence/2026-10-05-core-workflow-trial-combined.json",
         "docs/evidence/2026-10-08-cover-letter-relevance-ranking.json",
-        "docs/evidence/2026-10-08-verified-company-context.json"
+        "docs/evidence/2026-10-08-verified-company-context.json",
+        "docs/evidence/2026-12-25-mj-req-100-closure.md"
       ],
-      "note": "Connected job-specific cover-letter slice now accepts only context tied to the exact job company source and current user-approved content hash; UI labels context USER_PROVIDED / CONTENT UNVERIFIED, source attribution is retained, and generation snapshots persist through immutable document history. No employer URL fetch or external application submission occurred. Full MJ-REQ-100 remains PARTIAL; hosted/provider checks NOT_RUN.",
+      "note": "PASS for 1.0 criteria under the 2026-12-25 owner decision: job-specific letters use verified company and posting fields, eligible approved career facts/accomplishments and reviewed company context; generated company claims require exact source quotes and review shows each whole source sentence, including quotes crossing statement lines. Local focused tests and exact-main hosted checks are recorded in docs/evidence/2026-12-25-mj-req-100-closure.md. Meaning-level entailment is explicitly deferred to #2159 and is not claimed; live provider/employer and deployment checks remain NOT_RUN. Issue #101 stays open.",
       "priority": "P3",
       "area": "career_profile_documents",
       "category": "major-feature"
