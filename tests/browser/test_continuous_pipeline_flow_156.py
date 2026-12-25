@@ -192,7 +192,9 @@ class ContinuousPipelineFlowBrowserTests(unittest.TestCase):
             with patch.dict(os.environ, worker_env):
                 dry_done = execute_operation(dry_res.json()["operation_id"])
             self.assertEqual(dry_done["status"], "COMPLETED", dry_done)
-            dry_app = store.application(app_id)
+            dry_app_res = client.get(f"/profiles/fixture/applications/{app_id}")
+            self.assertEqual(dry_app_res.status_code, 200, dry_app_res.text)
+            dry_app = dry_app_res.json()
             self.assertEqual(dry_app["state"], "DRY_RUN_COMPLETE")
             self.assertEqual(dry_app["question_preflight"]["result"], "PASS")
             self.assertEqual(counts()["submit"], 0)
