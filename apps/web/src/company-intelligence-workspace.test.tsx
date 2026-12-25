@@ -434,6 +434,69 @@ describe('CompanyIntelligenceWorkspace', () => {
       .toContain('The requested source page cursor is invalid. Reload the workspace.');
   });
 
+  it('resets source paging and retries from the first page after a stale cursor 409', async () => {
+    const base = makeWorkspace();
+    const pageOne = makeWorkspace({
+      sources: [
+        base.sources[0],
+        {...base.sources[0], id: 'source-2', tenant: 'northstar-2'},
+      ],
+      source_listing: {
+        limit: 2,
+        offset: 0,
+        total_count: 4,
+        has_more: true,
+        next_cursor: 'cursor-stale',
+        truncated: true,
+      },
+      source_health: [
+        base.source_health[0],
+        {...base.source_health[0], source_id: 'source-2'},
+      ],
+    });
+    apiMock
+      .mockResolvedValueOnce(pageOne)
+      .mockRejectedValueOnce(Object.assign(
+        new Error('Request rejected (409).'),
+        {code: 'COMPANY_WORKSPACE_SOURCE_CURSOR_OUT_OF_RANGE'},
+      ))
+      .mockResolvedValueOnce(pageOne);
+    await act(async () => root.render(
+      <CompanyIntelligenceWorkspace
+        profileId="profile-1"
+        companyId="company-1"
+        companyName="Northstar Systems"
+        active
+      />,
+    ));
+    await flush();
+
+    const pagination = getByRole(
+      container, 'region', {name: 'Source listing pagination for Northstar Systems'},
+    );
+    await act(async () => fireEvent.click(
+      getByRole(pagination, 'button', {name: 'Next sources'}),
+    ));
+    await flush();
+    expect(apiMock).toHaveBeenLastCalledWith(
+      '/profiles/profile-1/companies/company-1/workspace?cursor=cursor-stale',
+      expect.objectContaining({signal: expect.any(AbortSignal)}),
+    );
+    expect(getByRole(container, 'alert').textContent)
+      .toContain('The requested source page is no longer available. Reload the workspace.');
+
+    await act(async () => fireEvent.click(
+      getByRole(container, 'button', {name: 'Retry workspace'}),
+    ));
+    await flush();
+    expect(apiMock).toHaveBeenLastCalledWith(
+      '/profiles/profile-1/companies/company-1/workspace',
+      expect.objectContaining({signal: expect.any(AbortSignal)}),
+    );
+    expect(container.textContent).toContain('Page 1 · showing sources 1–2 of 4');
+    expect(container.textContent).toContain('rss / northstar-2');
+  });
+
   it('does not fetch while inactive until expanded inside CompanySources', async () => {
     apiMock.mockImplementation(async (path: string) => {
       if (path.endsWith('/tracking')) return {notes: [], history: []};

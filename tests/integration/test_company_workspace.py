@@ -554,6 +554,16 @@ class CompanyWorkspaceTests(unittest.TestCase):
         self.assertEqual(invalid.json()["detail"], {
             "code": "COMPANY_WORKSPACE_SOURCE_CURSOR_INVALID",
         })
+        for bad_cursor in ("", "x" * 513):
+            with self.subTest(cursor_length=len(bad_cursor)):
+                malformed = self.client.get(
+                    "/profiles/fixture/companies/acme/workspace",
+                    params={"cursor": bad_cursor},
+                )
+                self.assertEqual(malformed.status_code, 422, malformed.text)
+                self.assertEqual(malformed.json()["detail"], {
+                    "code": "COMPANY_WORKSPACE_SOURCE_CURSOR_INVALID",
+                })
         first = self.client.get(
             "/profiles/fixture/companies/acme/workspace", params={"limit": 1},
         )

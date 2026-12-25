@@ -59,11 +59,12 @@ company sources per page in deterministic (company name, source id) order.
 The workspace accepts optional `limit` (integer 1-100, default 100) and `cursor`
 (opaque continuation token, at most 512 characters) query parameters for that
 page. The cursor is bound to the selected profile, company and deterministic
-sort order. Invalid, malformed or foreign-scope cursors return `422` with code
-`COMPANY_WORKSPACE_SOURCE_CURSOR_INVALID`; a cursor that points past the
-currently available sources (for example after sources were removed) returns
-`409` with code `COMPANY_WORKSPACE_SOURCE_CURSOR_OUT_OF_RANGE`. Omitting both
-parameters keeps the original first-page request and its 100-source bound.
+sort order. Invalid, malformed, empty, over-512-character or foreign-scope
+cursors return `422` with code `COMPANY_WORKSPACE_SOURCE_CURSOR_INVALID`; a
+cursor that points past the currently available sources (for example after
+sources were removed) returns `409` with code
+`COMPANY_WORKSPACE_SOURCE_CURSOR_OUT_OF_RANGE`. Omitting both parameters keeps
+the original first-page request and its 100-source bound.
 
 `source_listing` reports the applied `limit` and zero-based `offset`, the exact
 company `total_count`, `has_more` when another page exists, `next_cursor` for

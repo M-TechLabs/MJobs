@@ -16,7 +16,7 @@ def create_company_workspace_router(store) -> APIRouter:
         profile_id: str,
         company_id: str,
         limit: int = Query(default=100, ge=1, le=100),
-        cursor: str | None = Query(default=None, min_length=1, max_length=512),
+        cursor: str | None = Query(default=None),
     ):
         try:
             return build_company_workspace(

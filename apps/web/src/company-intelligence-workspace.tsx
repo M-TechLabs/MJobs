@@ -590,6 +590,12 @@ export function CompanyIntelligenceWorkspace({
       loadedForRef.current = targetScope;
     } catch (reason) {
       if (sequence.current !== expected || scopeRef.current !== targetScope) return;
+      const code = isRecord(reason) && typeof reason.code === 'string' ? reason.code : '';
+      if (code === 'COMPANY_WORKSPACE_SOURCE_CURSOR_INVALID'
+          || code === 'COMPANY_WORKSPACE_SOURCE_CURSOR_OUT_OF_RANGE') {
+        setSourceCursors([null]);
+        setSourcePageIndex(0);
+      }
       setWorkspace(null);
       setLoadedScope('');
       loadedForRef.current = '';
