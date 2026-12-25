@@ -84,6 +84,73 @@ class LLMTelemetryIntegrationTests(unittest.TestCase):
         self.assertNotIn("input_content", att)
         self.assertNotIn("pii", att)
 
+    def test_multi_provider_invoice_reconciliation_aggregates_tax_credits_and_fx(self):
+        engine = LLMTelemetryEngine(
+            global_concurrency_limit=2,
+            budget_ceiling_usd=None,
+        )
+        for provider, model, billed, request_id, tokens in (
+            ("openai-compatible", "gpt-4o", 1.20, "req-openai-1", 1000),
+            ("openai-compatible", "gpt-4o", 0.80, "req-openai-2", 1000),
+            ("anthropic", "claude-3-5-sonnet", 1.98, "req-anthropic-1", 1000),
+        ):
+            with engine.acquire_slot(provider, "job_scoring", timeout_seconds=1):
+                engine.record_attempt(
+                    task="job_scoring", provider=provider, model=model,
+                    latency_ms=5, status="SUCCESS",
+                    prompt_tokens=tokens, completion_tokens=0,
+                    billed_cost_usd=billed, provider_request_id=request_id,
+                )
+
+        summary = engine.reconcile_provider_invoices([
+            {
+                "invoice_id": "INV-OPENAI-1",
+                "provider": "openai-compatible",
+                "currency": "USD",
+                "lines": [
+                    {"amount": 1.20, "provider_request_ids": ["req-openai-1"],
+                     "description": "synthetic private line"},
+                    {"amount": 0.80, "provider_request_ids": ["req-openai-2"]},
+                ],
+                "subtotal": 2.0,
+                "tax": 0.20,
+                "credits": 0.10,
+                "total": 2.10,
+            },
+            {
+                "invoice_id": "INV-ANTHROPIC-EUR-1",
+                "provider": "anthropic",
+                "currency": "EUR",
+                "exchange_rate_to_usd": 1.1,
+                "lines": None,
+                "subtotal": 1.8,
+                "tax": 0.10,
+                "credits": 0.0,
+                "total": 1.90,
+            },
+        ])
+
+        self.assertEqual(summary["status"], "RECONCILED")
+        self.assertEqual(summary["invoice_count"], 2)
+        self.assertEqual(summary["actual_cost_usd"], 4.19)
+        self.assertEqual(summary["actual_cost_provenance"], "PROVIDER_INVOICE_TOTAL")
+        self.assertEqual(summary["subtotal_usd"], 3.98)
+        self.assertEqual(summary["tax_usd"], 0.31)
+        self.assertEqual(summary["credits_usd"], 0.10)
+        self.assertEqual(summary["reported_usage_cost_usd"], 3.98)
+        self.assertEqual(summary["reconciliation_variance_usd"], 0.0)
+        self.assertEqual(
+            [row["status"] for row in summary["invoices"]],
+            ["RECONCILED", "RECONCILED"],
+        )
+        self.assertEqual(
+            summary["invoices"][1]["currency_provenance"], "EXPLICIT_EXCHANGE_RATE"
+        )
+        self.assertEqual(summary["invoices"][1]["exchange_rate_to_usd"], 1.1)
+        self.assertNotIn("synthetic private line", repr(summary))
+        self.assertEqual(engine.get_summary()["actual_billed_cost_usd"], 3.98)
+        self.assertEqual(engine.get_summary()["successful_calls"], 3)
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -243,6 +243,48 @@ class AggregateTelemetryReport(TypedDict):
     recent_attempts: list[AttemptRecord]
 
 
+class ProviderInvoiceReconciliationReport(TypedDict):
+    status: Literal[
+        "RECONCILED", "VARIANCE", "NO_RECORDED_USAGE", "USAGE_UNAVAILABLE",
+        "UNMATCHED_REQUEST_IDS", "CURRENCY_CONVERSION_REQUIRED",
+        "INVALID_INVOICE", "DUPLICATE_INVOICE",
+    ]
+    reason_code: str | None
+    invoice_id: str | None
+    provider: str | None
+    currency: str | None
+    currency_provenance: Literal["USD_NATIVE", "EXPLICIT_EXCHANGE_RATE", "UNAVAILABLE"]
+    exchange_rate_to_usd: float | None
+    subtotal_usd: float | None
+    tax_usd: float | None
+    credits_usd: float | None
+    total_usd: float | None
+    actual_cost_usd: float | None
+    actual_cost_provenance: Literal["PROVIDER_INVOICE_TOTAL", "UNAVAILABLE"]
+    reported_usage_cost_usd: float | None
+    reconciliation_variance_usd: float | None
+    matched_attempt_count: int
+    unmatched_request_ids: list[str]
+    line_count: int
+
+
+class ProviderInvoiceReconciliationSummary(TypedDict):
+    status: Literal["NO_INVOICES", "RECONCILED", "VARIANCE", "INCOMPLETE"]
+    reason_code: str | None
+    invoice_count: int
+    actual_cost_usd: float | None
+    actual_cost_provenance: Literal[
+        "PROVIDER_INVOICE_TOTAL", "UNAVAILABLE", "NO_RECORDED_PROVIDER_INVOICE"
+    ]
+    subtotal_usd: float | None
+    tax_usd: float | None
+    credits_usd: float | None
+    total_usd: float | None
+    reported_usage_cost_usd: float | None
+    reconciliation_variance_usd: float | None
+    invoices: list[ProviderInvoiceReconciliationReport]
+
+
 class LLMTelemetryEngine:
     """Thread-safe telemetry engine tracking attempts, tokens, costs, and concurrency."""
 
@@ -915,6 +957,25 @@ class LLMTelemetryEngine:
                 event_name, record["task"], record["provider"],
                 liability_micros / 1_000_000,
             )
+
+    def reconcile_provider_invoices(
+        self,
+        invoices: Iterable[Mapping[str, object]],
+        *,
+        tolerance_usd: float = 0.000001,
+    ) -> ProviderInvoiceReconciliationSummary:
+        """Reconcile synthetic/provider invoices against recorded attempt usage.
+
+        Does not mutate attempt costs or budget spend: invoice totals remain
+        invoice-scope provenance, and unresolved currency or usage comparisons
+        fail closed instead of guessing exchange or allocation rules.
+        """
+        with self._lock:
+            attempts = list(self._attempts)
+        from services.ai.usage_receipt import reconcile_provider_invoices
+        return reconcile_provider_invoices(
+            list(invoices), attempts, tolerance_usd=tolerance_usd
+        )
 
     def _emit_budget_warnings(self, task_key: str, provider_key: str) -> None:
         threshold = self.budget_warning_threshold
