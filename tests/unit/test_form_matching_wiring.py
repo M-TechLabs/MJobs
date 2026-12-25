@@ -184,6 +184,19 @@ def test_shared_explicit_nearby_text_fails_closed_as_ambiguous():
     assert result["fields"][0]["control_id"] is None
 
 
+@pytest.mark.parametrize("context_key", ["section_heading", "fieldset_legend"])
+def test_heading_and_legend_do_not_match_surrounding_text_or_fuzzy(context_key):
+    result = _match(
+        "custom_note", "Additional context",
+        [_control(name="wrong_box", nearby_text=None, **{context_key: "Additional context"})],
+    )
+    assert result["status"] == "REVIEW_REQUIRED"
+    assert result["reason"] == REASON_OCR_FALLBACK_UNAVAILABLE
+    assert result["fields"][0]["status"] == MANUAL_REVIEW_REQUIRED
+    assert result["fields"][0]["tier"] == VISUAL_OCR_FALLBACK
+    assert result["fields"][0]["control_id"] is None
+
+
 def test_controlled_fuzzy_tier_resolves_one_qualified_control():
     result = _match(
         "custom_note", "Phone Number",

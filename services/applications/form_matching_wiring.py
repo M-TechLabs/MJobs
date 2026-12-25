@@ -12,9 +12,11 @@ an observation with no earlier evidence fails closed to manual review. Per the
 2026-12-25 owner decision on #131, ``nearby_text`` contains only text the page
 explicitly associates with the control (``aria-labelledby`` or
 ``aria-describedby``; wrapping and ``for`` labels are extracted into
-``labels``). Loose or unlinked surrounding text is intentionally not extracted
-and is deferred (issue #2154). No answer, control value, or page text is
-retained in a result or audit payload.
+``labels``). ``section_heading`` and ``fieldset_legend`` are retained only as
+bounded context metadata and are not used as ``SURROUNDING_TEXT`` or
+``CONTROLLED_FUZZY`` matching evidence. Loose or unlinked surrounding text is
+intentionally not extracted and is deferred (issue #2154). No answer, control
+value, or page text is retained in a result or audit payload.
 """
 from __future__ import annotations
 
@@ -211,9 +213,7 @@ def _control_text_values(control):
     values = []
     labels = control.get("labels", [])
     values.extend(labels)
-    for key in (
-            "aria_label", "placeholder", "nearby_text", "section_heading",
-            "fieldset_legend", "name", "id"):
+    for key in ("aria_label", "placeholder", "nearby_text", "name", "id"):
         value = control.get(key)
         if isinstance(value, str):
             values.append(value)
@@ -278,7 +278,7 @@ def _field_evidence(spec, controls):
         if any(
             _normalize(control.get(key)) in {label_norm, field_id_norm}
             and _normalize(control.get(key))
-            for key in ("placeholder", "nearby_text", "section_heading", "fieldset_legend")
+            for key in ("placeholder", "nearby_text")
         )
     ]
     fuzzy_candidates = []
@@ -470,8 +470,12 @@ _MATCH_CONTROL_SCRIPT = r"""(form, request) => {
       seen.add(id);
       if (idCounts.get(id) !== 1) return { tooLong: false, value: null };
       const target = doc.getElementById(id);
-      if (!target || target === element) continue;
-      if (target.querySelectorAll('input,select,textarea').length > 1) {
+      if (!target || target === element) return { tooLong: false, value: null };
+      if (target.matches('input,select,textarea')) {
+        return { tooLong: false, value: null };
+      }
+      if (Array.from(target.querySelectorAll('input,select,textarea'))
+          .some(ctrl => ctrl !== element)) {
         return { tooLong: false, value: null };
       }
       const text = textOf(target);

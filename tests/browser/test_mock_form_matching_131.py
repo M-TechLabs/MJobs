@@ -374,6 +374,82 @@ class ExplicitNearbyTextBrowserTests(unittest.TestCase):
         self.assertEqual(result["fields"][0]["status"], "MANUAL_REVIEW_REQUIRED")
         self.assertIsNone(result["fields"][0]["control_id"])
 
+    def test_wrong_box_section_heading_does_not_match(self):
+        html = """
+        <form>
+          <section>
+            <h2>Additional context</h2>
+            <input name="wrong_box">
+          </section>
+        </form>
+        """
+        controls, result = self._extract_and_match(
+            html, [{"field_id": "custom_note", "label": "Additional context"}])
+
+        self.assertIsNone(controls[0]["nearby_text"])
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["reason"], "OCR_FALLBACK_UNAVAILABLE")
+        self.assertEqual(result["fields"][0]["status"], "MANUAL_REVIEW_REQUIRED")
+        self.assertEqual(result["fields"][0]["tier"], "VISUAL_OCR_FALLBACK")
+        self.assertIsNone(result["fields"][0]["control_id"])
+
+    def test_wrong_box_fieldset_legend_does_not_match(self):
+        html = """
+        <form>
+          <fieldset>
+            <legend>Additional context</legend>
+            <input name="wrong_box">
+          </fieldset>
+        </form>
+        """
+        controls, result = self._extract_and_match(
+            html, [{"field_id": "custom_note", "label": "Additional context"}])
+
+        self.assertIsNone(controls[0]["nearby_text"])
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["reason"], "OCR_FALLBACK_UNAVAILABLE")
+        self.assertEqual(result["fields"][0]["status"], "MANUAL_REVIEW_REQUIRED")
+        self.assertEqual(result["fields"][0]["tier"], "VISUAL_OCR_FALLBACK")
+        self.assertIsNone(result["fields"][0]["control_id"])
+
+    def test_wrong_box_self_reference_plus_valid_idref_fails_closed(self):
+        html = """
+        <form>
+          <span id="valid-lbl">Additional context</span>
+          <input id="self-box" name="wrong_box" aria-labelledby="self-box valid-lbl">
+        </form>
+        """
+        controls, result = self._extract_and_match(
+            html, [{"field_id": "custom_note", "label": "Additional context"}])
+
+        self.assertIsNone(controls[0]["nearby_text"])
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["reason"], "OCR_FALLBACK_UNAVAILABLE")
+        self.assertEqual(result["fields"][0]["status"], "MANUAL_REVIEW_REQUIRED")
+        self.assertIsNone(result["fields"][0]["control_id"])
+
+    def test_wrong_box_referenced_form_control_target_fails_closed(self):
+        html = """
+        <form>
+          <select id="other-select" name="other_select">
+            <option>Additional context</option>
+          </select>
+          <textarea id="other-textarea" name="other_textarea">Additional context</textarea>
+          <input name="box_from_select" aria-describedby="other-select">
+          <input name="box_from_textarea" aria-labelledby="other-textarea">
+        </form>
+        """
+        controls, result = self._extract_and_match(
+            html, [{"field_id": "custom_note", "label": "Additional context"}])
+
+        by_name = {control["name"]: control for control in controls}
+        self.assertIsNone(by_name["box_from_select"]["nearby_text"])
+        self.assertIsNone(by_name["box_from_textarea"]["nearby_text"])
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["reason"], "OCR_FALLBACK_UNAVAILABLE")
+        self.assertEqual(result["fields"][0]["status"], "MANUAL_REVIEW_REQUIRED")
+        self.assertIsNone(result["fields"][0]["control_id"])
+
 
 if __name__ == "__main__":
     unittest.main()
