@@ -140,7 +140,7 @@ result = enroll_public_ats(
 )
 ```
 
-Call this only after the bounded public discovery flow has fetched the career page and established employer authority. The production call site does exactly that for detected Greenhouse/Lever matches (`services/company_discovery/flywheel.py:499-507`). Because the function persists rows and can invoke collection, examples must use an isolated test store, fixture transport/provider adapter, and a real cancellation/deadline callback—not a production employer or real application endpoint.
+Call this only after the bounded public discovery flow has fetched the career page and established employer authority. The production call site does exactly that for detected registered-ATS matches (`services/company_discovery/flywheel.py:499-507`), including Greenhouse, Lever, Recruitee and Workable. Because the function persists rows and can invoke collection, examples must use an isolated test store, fixture transport/provider adapter, and a real cancellation/deadline callback—not a production employer or real application endpoint.
 
 ## Tested contracts visible in the source tree
 

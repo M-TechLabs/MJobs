@@ -42,6 +42,10 @@ CANONICAL_ROUTES = {
         "https://jobs.smartrecruiters.com/example/"
         "743999123456789-Software-Engineer"
     ),
+    "successfactors": (
+        "https://career4.successfactors.com/career"
+        "?company=Acme&career_job_req_id=12345"
+    ),
     "teamtailor": "https://acme.teamtailor.com/jobs/senior-engineer",
     "workable": "https://apply.workable.com/exampleco/j/abc123def",
     "workday": (

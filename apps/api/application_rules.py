@@ -1,11 +1,14 @@
 """Profile-owned automatic-application rule configuration (MJ-REQ-149)."""
-from fastapi import APIRouter, HTTPException
+from fastapi import APIRouter, HTTPException, Query
 from pydantic import BaseModel, ConfigDict, Field, model_validator
+from sqlalchemy import select
 from sqlalchemy.orm.exc import NoResultFound
 
 from packages.domain.application_rules import ApplicationRuleSettings
+from packages.persistence import models as m
 from packages.persistence.store import ProfileVersionConflict
 from services.applications.rule_gate import rule_configuration_status
+from services.applications.rule_receipts import list_receipts
 
 
 class ApplicationRuleUpdate(BaseModel):
@@ -70,6 +73,33 @@ def create_application_rules_router(store) -> APIRouter:
         except NoResultFound:
             raise HTTPException(404, {"code": "PROFILE_NOT_FOUND"}) from None
         return _read_response(profile)
+
+    @router.get(path + "/receipts")
+    def read_rule_receipts(
+            profile_id: str,
+            application_id: str | None = None,
+            limit: int = Query(default=20, ge=1, le=100),
+    ):
+        try:
+            store.profile(profile_id)
+        except NoResultFound:
+            raise HTTPException(404, {"code": "PROFILE_NOT_FOUND"}) from None
+        with store.engine.connect() as connection:
+            if application_id is not None:
+                owned = connection.execute(select(m.applications.c.id).where(
+                    m.applications.c.id == application_id,
+                    m.applications.c.profile_id == profile_id,
+                )).scalar_one_or_none()
+                if owned is None:
+                    raise HTTPException(404, {"code": "APPLICATION_NOT_FOUND"})
+            receipts = list_receipts(
+                connection, profile_id, application_id=application_id, limit=limit)
+        return {
+            "profile_id": profile_id,
+            "application_id": application_id,
+            "receipts": receipts,
+            "external_submission_enabled": False,
+        }
 
     @router.put(path)
     def save_rules(profile_id: str, value: ApplicationRuleUpdate):

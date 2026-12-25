@@ -11,14 +11,13 @@ from dataclasses import dataclass
 from html import unescape
 import re
 import threading
-import time
 from urllib.parse import urlsplit
 from xml.etree import ElementTree
 
 from bs4 import BeautifulSoup
 
 from services.discovery.sources.errors import SourceError
-from services.discovery.sources.http_client import SourceHttpClient
+from services.discovery.sources.http_client import RateGate, SourceHttpClient
 from services.discovery.sources.locale import WWR_LOCALE
 from services.discovery.sources.structured_text import structured_text
 
@@ -282,8 +281,7 @@ class WeWorkRemotely:
         self.request_timeout = request_timeout
         self.rate_limit = rate_limit
         self.concurrency = concurrency
-        self._last_request = None
-        self._rate_limit_lock = threading.Lock()
+        self._rate_gate = RateGate()
         self._status_lock = threading.Lock()
         self._request_failed = False
         self.status = "NOT_CHECKED"
@@ -304,17 +302,8 @@ class WeWorkRemotely:
             self._request_failed = False
 
     def _wait_for_rate_limit(self):
-        interval = 60.0 / self.rate_limit
-        with self._rate_limit_lock:
-            now_mono = time.monotonic()
-            scheduled = now_mono if self._last_request is None else max(now_mono, self._last_request + interval)
-            self._last_request = scheduled
-        wait = scheduled - time.monotonic()
-        while wait > 0:
-            self.check()
-            time.sleep(min(wait, CANCELLATION_POLL_INTERVAL))
-            wait = scheduled - time.monotonic()
-        self.check()
+        self._rate_gate.wait(self.rate_limit, check=self.check,
+                             poll_interval=CANCELLATION_POLL_INTERVAL)
 
     def _request(self):
         """Perform rate-limited GET against the WWR RSS feed and return parsed XML."""

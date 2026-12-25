@@ -52,9 +52,17 @@ restore token. This read model has no snapshot/history mutation consumer.
 ## Overview limits
 
 The inherited limits are 100 jobs, 100 applications, 100 company notes and 200
-discovery-evidence entries. Sources and verified domains are company scoped.
-This overview is not a complete history export; existing dedicated tracking
-readers remain available for their full histories. No durable record is removed.
+discovery-evidence entries. Verified domains are company scoped. The company
+source listing (`sources` and `source_health`) is bounded to the first 100
+company sources in deterministic (company name, source id) order.
+`source_listing` reports the applied `limit`, the exact company `total_count`,
+and `truncated` when sources are omitted from the listing; the web workspace
+displays a truncation notice. Only the listed source objects are bounded:
+`jobs[].source_ids`, discovery evidence and profile-event `source_id` attribution
+remain complete for all company sources, including omitted ones.
+`source_snapshot.source_ids` lists the displayed source page. This overview is
+not a complete history export; existing dedicated tracking readers remain
+available for their full histories. No durable record is removed.
 
 ## Recovery provenance
 

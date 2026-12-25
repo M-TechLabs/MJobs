@@ -26,10 +26,11 @@ def contract(provider="synthetic"):
 
 
 def test_registered_public_ats_contracts_bind_evidence_endpoint_parser_and_collector():
-    assert set(PUBLIC_ATS_PROVIDER_REGISTRY.contracts) == {"greenhouse", "lever"}
+    assert set(PUBLIC_ATS_PROVIDER_REGISTRY.contracts) == {
+        "greenhouse", "lever", "recruitee", "workable"}
     assert set(PUBLIC_ATS_PROVIDER_REGISTRY.contracts).issubset(
         DEFAULT_SOURCE_ADAPTER_REGISTRY.providers())
-    for provider in ("greenhouse", "lever"):
+    for provider in ("greenhouse", "lever", "recruitee", "workable"):
         selected = public_ats_provider_contract(provider)
         assert selected is not None
         assert selected.tenant_evidence.startswith("services.ats_detection.board_links.")
@@ -46,6 +47,10 @@ def test_contract_registry_is_immutable_and_unknown_vendors_are_not_enrolled():
     assert _endpoint("example", "greenhouse") == (
         "https://boards-api.greenhouse.io/v1/boards/example/jobs")
     assert _endpoint("global:example", "lever") == "https://api.lever.co/v0/postings/example"
+    assert _endpoint("example", "workable") == (
+        "https://apply.workable.com/api/v1/widget/accounts/example")
+    assert _endpoint("example", "recruitee") == (
+        "https://example.recruitee.com/api/offers")
     with pytest.raises(PublicFetchError, match="COMPANY_ATS_ENUMERATION_UNSUPPORTED"):
         _endpoint("example", "synthetic")
 
@@ -67,6 +72,25 @@ def test_contract_registry_is_immutable_and_unknown_vendors_are_not_enrolled():
           "description": "Python role", "categories": {"location": "Remote"},
           "hostedUrl": "https://jobs.eu.lever.co/acme/00000000-0000-0000-0000-000000000101",
           "applyUrl": "https://jobs.eu.lever.co/acme/00000000-0000-0000-0000-000000000101/apply"}],
+    ),
+    (
+        "workable",
+        '<a href="https://apply.workable.com/acme">Jobs</a>',
+        "acme",
+        {"name": "Acme", "jobs": [{
+            "title": "Engineer", "shortcode": "ABC123",
+            "description": "Python role", "location": "Remote",
+            "url": "https://apply.workable.com/j/ABC123"}]},
+    ),
+    (
+        "recruitee",
+        '<a href="https://acme.recruitee.com/o/platform-engineer">Jobs</a>',
+        "acme",
+        {"offers": [{
+            "id": 101, "slug": "platform-engineer", "status": "published",
+            "title": "Engineer", "description": "Python role",
+            "company_name": "Acme", "location": "Remote",
+            "careers_url": "https://acme.recruitee.com/o/platform-engineer"}]},
     ),
 ])
 def test_contract_extracts_synthetic_tenant_and_collects_through_registered_adapter(
@@ -98,6 +122,8 @@ def test_contract_extracts_synthetic_tenant_and_collects_through_registered_adap
 @pytest.mark.parametrize("provider,board_url", [
     ("greenhouse", "https://boards.greenhouse.io/acme"),
     ("lever", "https://jobs.eu.lever.co/acme"),
+    ("workable", "https://apply.workable.com/acme"),
+    ("recruitee", "https://acme.recruitee.com/o/platform-engineer"),
 ])
 def test_authoritative_registered_ats_api_precedes_an_advertised_job_feed(provider, board_url):
     careers = "https://employer.example/careers"
