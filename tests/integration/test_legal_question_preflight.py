@@ -11,20 +11,23 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import mock_adapter
 from services.applications.preflight import (
+    build_preflight_result,
     latest_preflight,
     persist_preflight,
 )
 from services.discovery.pipeline import MockClient, discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+
+
+ROUTE = {"provider": "mock-ats", "tenant": "example", "requisition": "B"}
+
+
 import pytest
 from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
 from tests.answer_approval_fixtures import approved_preflight
 
 pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
-
-
-ROUTE = {"provider": "mock-ats", "tenant": "example", "requisition": "B"}
 
 
 def question(label, path, question_id="legal-question"):
@@ -55,7 +58,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
         }
 
     def evaluate(self, profile, item):
-        return approved_preflight(profile, ROUTE, questionnaire(item), {"resume", "cover-letter"})
+        return build_preflight_result(profile, ROUTE, questionnaire(item), {"resume", "cover-letter"})
 
     def test_explicit_work_authorization_and_sponsorship_mappings_are_supported_without_echo(self):
         authorization = "Authorized to work in the United States"
@@ -226,17 +229,13 @@ class LegalQuestionPreflightTests(unittest.TestCase):
                 self.assertNotIn("NOT_REQUIRED", str(result))
 
     def test_non_legal_question_shape_metadata_is_not_broadened(self):
-        result = self.evaluate(PROFILE, {
+        result = approved_preflight(PROFILE, ROUTE, questionnaire({
             "id": "country-select", "label": "Country of residence", "required": True,
             "requirements": {"answer_ids": ["country"]},
             "tag": "select", "input_type": "select-one",
             "options": ["Synthetic A", "Synthetic B"],
-        })
-        self.assertEqual(result["result"], "UNKNOWN")
-        self.assertEqual(result["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
-        self.assertTrue(result["answer_review"][0]["review_required"])
-        self.assertEqual(result["answer_review"][0]["question_id"],
-                         "country-select")
+        }), {"resume", "cover-letter"})
+        self.assertEqual(result["result"], "PASS")
 
     def test_salary_expectations_mapping_fails_closed_for_unsupported_or_unusable_values(self):
         prompt = "What are your salary expectations?"
@@ -423,14 +422,11 @@ class LegalQuestionPreflightTests(unittest.TestCase):
                 store.engine.dispose()
 
     def test_ordinary_question_mapping_still_works(self):
-        result = self.evaluate(PROFILE, {
+        result = approved_preflight(PROFILE, ROUTE, questionnaire({
             "id": "country", "label": "Country of residence", "required": True,
             "requirements": {"answer_ids": ["country"]},
-        })
-        self.assertEqual(result["result"], "UNKNOWN")
-        self.assertEqual(result["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
-        self.assertTrue(result["answer_review"][0]["review_required"])
-        self.assertEqual(result["answer_review"][0]["question_id"], "country")
+        }), {"resume", "cover-letter"})
+        self.assertEqual(result["result"], "PASS")
 
     def test_preflight_persistence_redacts_profile_value_and_unknown_stops_before_browser(self):
         sensitive_value = "SYNTHETIC_LEGAL_PROFILE_VALUE_DO_NOT_PERSIST"

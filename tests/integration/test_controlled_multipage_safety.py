@@ -6,14 +6,14 @@ from unittest.mock import patch
 
 from tests.integration import test_controlled_application_dry_run as contract
 from services.applications import controlled_dry_run as service
+UNAUTHORIZED_LOCAL = "http://127.0.0.1:1/mjobs-controlled-application/unauthorized"
+EXTERNAL = "https://example.invalid/collect"
+
+
 import pytest
 from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
-
-
-UNAUTHORIZED_LOCAL = "http://127.0.0.1:1/mjobs-controlled-application/unauthorized"
-EXTERNAL = "https://example.invalid/collect"
 
 
 class ControlledMultipageSafetyTests(unittest.TestCase):

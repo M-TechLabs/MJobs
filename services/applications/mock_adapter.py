@@ -39,7 +39,11 @@ from services.applications.form_classification_receipts import (
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
     bind_mock_answer_slots,
+    preflight_profile_answers,
     same_mock_question,
+)
+from services.applications.answer_review_gate import (
+    active_application_answer_reviews,
 )
 from services.applications.application_adapter import (
     ConfiguredPrivateBrowserProfile,
@@ -54,9 +58,8 @@ from services.applications.debug_capture import (
 from services.documents.errors import PreparationError
 from services.applications.errors import ApplicationValidationError
 from services.documents.validation import (
-    validate_stored_cover_letter,
+    VALIDATOR, validate_document_job_binding, validate_stored_cover_letter,
     validate_stored_resume,
-    VALIDATOR,
 )
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.answer_approvals import active_answer_approvals
@@ -66,6 +69,24 @@ from services.documents.answers import get_answer_confidence_policy, validate_an
 _DYNAMIC_QUESTION_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MAX_DYNAMIC_REQUIRED_FIELDS = 20
 FIXTURE_MOCK_SESSION_MAX_AGE = timedelta(minutes=2)
+_RECEIPT_TIMESTAMP = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"
+    r"(?:\.\d+)?(?:Z|z|(?P<sign>[+-])(?P<offset_hour>\d{2}):(?P<offset_minute>\d{2}))$"
+)
+_MOCK_CONFIRMATION_REFERENCE = re.compile(r"^MOCK-[A-Za-z0-9_-]{1,80}$")
+_MOCK_CONFIRMATION_PREFIXES = (
+    "thank you for applying. application received. application reference: ",
+    "thank you for applying. ",
+    "thank you for applying: ",
+    "application received: ",
+    "we've received your application: ",
+    "confirmation id: ",
+    "application reference: ",
+)
+_APOSTROPHE_TRANSLATION = str.maketrans({
+    "\u2018": "'", "\u2019": "'", "\u02bc": "'",
+    "\uff07": "'", "\u2032": "'",
+})
 MOCK_FORM_MATCH_SELECTORS = {
     "name": 'input[name="name"]',
     "email": 'input[name="email"]',
@@ -308,15 +329,29 @@ def _receipt(client, application, requisition, *, observed_url=None,
             or not isinstance(captured_at, str)):
         return None
     try:
-        timestamp = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+        timestamp_match = _RECEIPT_TIMESTAMP.fullmatch(captured_at)
+        if timestamp_match is None:
+            return None
+        offset_hour = timestamp_match.group("offset_hour")
+        offset_minute = timestamp_match.group("offset_minute")
+        if offset_hour is not None and (int(offset_hour) > 23 or int(offset_minute) > 59):
+            return None
+        if captured_at.endswith(("Z", "z")):
+            captured_at = captured_at[:-1] + "+00:00"
+        timestamp = datetime.fromisoformat(captured_at)
     except ValueError:
         return None
     if timestamp.tzinfo is None:
         return None
-    normalized_text = " ".join(confirmation_text.split()).casefold()
-    if not any(phrase in normalized_text for phrase in (
-            "thank you for applying", "application received",
-            "we've received your application", "confirmation id", "application reference")):
+    normalized_text = " ".join(
+        confirmation_text.translate(_APOSTROPHE_TRANSLATION).split()
+    ).casefold()
+    if not _MOCK_CONFIRMATION_REFERENCE.fullmatch(reference):
+        return None
+    if not any(
+        normalized_text == prefix + reference.casefold()
+        for prefix in _MOCK_CONFIRMATION_PREFIXES
+    ):
         return None
     if reference.casefold() not in normalized_text:
         return None
@@ -359,12 +394,19 @@ def _read_questionnaire(client, route):
 
 
 def _answer_policy_problem(store, profile_id, expected, expected_answers,
-                           expected_approvals):
+                           expected_approvals, *, application, route, expected_reviews,
+                           metadata_fingerprint):
     try:
         current = validate_answer_confidence_policy(get_answer_confidence_policy(store, profile_id))
         current_profile = store.profile(profile_id)
         current_answers = current_profile.get("answers", [])
         current_approvals = active_answer_approvals(store, current_profile)
+        snapshot_profile = store.profile(profile_id, application["profile_version"])
+        current_reviews = active_application_answer_reviews(
+            store, profile_id, application["id"], profile=snapshot_profile,
+            application=application, metadata_fingerprint=metadata_fingerprint,
+            route=route,
+        )
     except Exception:
         # Database failures and malformed persisted policies must never admit a
         # browser, nor place raw exception text in the application's audit trail.
@@ -372,7 +414,8 @@ def _answer_policy_problem(store, profile_id, expected, expected_answers,
     if current != expected:
         return "STALE_ANSWER_POLICY"
     return (None if current_answers == expected_answers
-            and current_approvals == expected_approvals else "CHANGED_ANSWER")
+            and current_approvals == expected_approvals
+            and current_reviews == expected_reviews else "CHANGED_ANSWER")
 
 
 def _stop_for_answer_policy(store, application, preflight, reason):
@@ -386,6 +429,10 @@ def _preflight(store, application, route, profile, document_kinds, client,
                answer_bindings=None, reviewed_fingerprint=None, request_id=None):
     questionnaire = _read_questionnaire(client, route)
     form_analysis = analyze_questionnaire(questionnaire)
+    try:
+        metadata_fingerprint = questionnaire_fingerprint(questionnaire)
+    except (TypeError, ValueError):
+        metadata_fingerprint = None
     # Persist only the analyzer's allowlisted, value-free metadata projection.
     # Keep it separate from the legal preflight payload and implementation.
     with store.engine.begin() as connection:
@@ -397,11 +444,16 @@ def _preflight(store, application, route, profile, document_kinds, client,
                 "document_version": application["document_version"], **observed,
             })
     approvals = active_answer_approvals(store, profile)
-    # No automatic answer reuse: never bind saved-bank answers to mock slots.
-    bindings = {}
-    preflight_questionnaire = _questionnaire_with_mock_answer_bindings(questionnaire, bindings)
-    # Keep every profile answer so preflight assesses each mapped answer id.
-    preflight_profile = profile
+    reviews = (active_application_answer_reviews(
+        store, application["profile_id"], application["id"], profile=profile,
+        application=application, metadata_fingerprint=metadata_fingerprint,
+        route=route,
+    ) if isinstance(metadata_fingerprint, str) else [])
+    bindings = bind_mock_answer_slots(profile.get("answers", []), reviews)
+    preflight_questionnaire = _questionnaire_with_mock_answer_bindings(
+        questionnaire, bindings, profile.get("answers", []),
+    )
+    preflight_profile = preflight_profile_answers(profile, bindings)
     try:
         policy = validate_answer_confidence_policy(
             get_answer_confidence_policy(store, application["profile_id"]))
@@ -417,6 +469,7 @@ def _preflight(store, application, route, profile, document_kinds, client,
             application_id=application["id"], answer_confidence_policy=policy,
             review_profile_answers=profile.get("answers", []),
             answer_approvals=approvals,
+            application_answer_reviews=reviews,
         )
     if isinstance(questionnaire, dict):
         try:
@@ -424,6 +477,9 @@ def _preflight(store, application, route, profile, document_kinds, client,
         except (TypeError, ValueError):
             pass
     _include_question_shape(result, questionnaire, form_analysis)
+    result["_answer_bindings"] = bindings
+    result["_application_answer_reviews"] = reviews
+    result["_answer_approvals"] = approvals
     if result["result"] == "PASS" and (
             form_analysis["status"] != "PASS"
             or any(field["ambiguous"] or (
@@ -450,7 +506,8 @@ def _preflight(store, application, route, profile, document_kinds, client,
                                        application_id=application["id"],
                                        answer_confidence_policy=policy,
                                        review_profile_answers=profile.get("answers", []),
-                                       answer_approvals=approvals)
+                                       answer_approvals=approvals,
+                                       application_answer_reviews=reviews)
         _include_question_shape(stale, latest, analyze_questionnaire(latest))
         stale.update({"reason": "STALE_PREFLIGHT", "result": "UNKNOWN",
                       "document_version": application["document_version"]})
@@ -460,6 +517,8 @@ def _preflight(store, application, route, profile, document_kinds, client,
         return stale
     policy_problem = _answer_policy_problem(
         store, application["profile_id"], policy, profile.get("answers", []), approvals,
+        application=application, route=route, expected_reviews=reviews,
+        metadata_fingerprint=result.get("metadata_fingerprint"),
     )
     if policy_problem is not None:
         return _stop_for_answer_policy(store, application, result, policy_problem)
@@ -467,6 +526,7 @@ def _preflight(store, application, route, profile, document_kinds, client,
     # and does not store this transient value or any answer values.
     result["_answer_confidence_policy"] = policy
     result["_answer_approvals"] = approvals
+    result["_application_answer_reviews"] = reviews
     dynamic_modes = parse_qs(urlsplit(route.get("url", "")).query).get("dynamic", [])
     if not dynamic_modes:
         fixture_mode = None
@@ -479,7 +539,7 @@ def _preflight(store, application, route, profile, document_kinds, client,
     return result
 
 
-def _questionnaire_with_mock_answer_bindings(questionnaire, bindings):
+def _questionnaire_with_mock_answer_bindings(questionnaire, bindings, answers=()):
     """Apply exact known slot IDs to preflight without changing the source fingerprint."""
     if not isinstance(questionnaire, dict) or not isinstance(questionnaire.get("questions"), list):
         return questionnaire
@@ -498,7 +558,12 @@ def _questionnaire_with_mock_answer_bindings(questionnaire, bindings):
             if (isinstance(label, str)
                     and same_mock_question(label, expected_label)):
                 fact = bindings.get(slot_id)
-                requirements["answer_ids"] = [fact.id] if fact is not None else [slot_id]
+                if fact is not None:
+                    requirements["answer_ids"] = [fact.id]
+                else:
+                    from services.applications.mock_answer_bindings import slot_candidate_ids
+                    candidates = slot_candidate_ids(answers, slot_id, expected_label)
+                    requirements["answer_ids"] = candidates or [slot_id]
             else:
                 # A familiar identifier with a different question is unsupported.
                 requirements["answer_ids"] = []
@@ -834,6 +899,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         check()
         profile = store.profile(application["profile_id"], application["profile_version"])
         current_profile = store.profile(application["profile_id"])
+        job = store.job(application["job_id"], application["profile_id"])
         if not _source_autofill_allowed(store, application, route, current_profile, native): return store.application(application_id)
         from services.applications.supporting_documents import (
             SupportingDocumentError, read_selected_files,
@@ -868,7 +934,14 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             store.transition(application_id, [application['state']], 'REVIEW_REQUIRED', error.code)
             raise
         resume = next(document for document in documents if document['kind']=='resume')
+        letter = next(document for document in documents if document['kind']=='cover-letter')
         try:
+            validate_document_job_binding(resume, job)
+            from services.documents.cover_letter_preview import approved_company_context_job
+            validation_job, _ = approved_company_context_job(
+                store, job, application['profile_id'])
+            validate_document_job_binding(
+                letter, validation_job, profile_id=profile.get('id'))
             resume_context = resume.get('generation_context') or {}
             resume_stories = []
             if resume_context.get('story_refs'):
@@ -885,46 +958,39 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 profile, resume['fact_ids'], resume['template'], resume['generation_model'],
                 generation_context=resume_context, selected_stories=resume_stories,
             )
+            letter_context = letter.get('generation_context') or {}
+            letter_stories = []
+            if letter_context.get('story_refs'):
+                from services.career_profile.story_selection import StorySelectionError, resolve_story_revisions
+                try:
+                    letter_stories = resolve_story_revisions(
+                        store, application['profile_id'], letter_context['story_refs'],
+                        letter['profile_version'], 'COVER_LETTER',
+                    )
+                except StorySelectionError as error:
+                    raise PreparationError(error.code, str(error)) from error
+            validate_stored_cover_letter(
+                {ext:path for (kind,ext),path in files.items() if kind=='cover-letter'},
+                profile, letter['fact_ids'], letter['template'], letter['generation_model'],
+                generation_context=letter_context, selected_stories=letter_stories,
+                job_title=validation_job['title'], job=validation_job,
+            )
         except PreparationError as error:
             store.transition(application_id, [application['state']], 'REVIEW_REQUIRED', error.code)
             raise
         with store.engine.begin() as connection:
             store._audit(connection, application_id, 'RESUME_VALIDATED_BEFORE_USE',
                          {'validator': VALIDATOR, 'document_id': resume['id'], 'sha256': resume['sha256']})
-        cover_letter = next(document for document in documents if document['kind']=='cover-letter')
-        try:
-            cover_context = cover_letter.get('generation_context') or {}
-            cover_stories = []
-            if cover_context.get('story_refs'):
-                from services.career_profile.story_selection import StorySelectionError, resolve_story_revisions
-                try:
-                    cover_stories = resolve_story_revisions(
-                        store, application['profile_id'], cover_context['story_refs'],
-                        cover_letter['profile_version'], 'COVER_LETTER',
-                    )
-                except StorySelectionError as error:
-                    raise PreparationError(error.code, str(error)) from error
-            validate_stored_cover_letter(
-                {ext:path for (kind,ext),path in files.items() if kind=='cover-letter'},
-                profile, cover_letter['fact_ids'], cover_letter['template'],
-                generation_context=cover_context, selected_stories=cover_stories,
-            )
-        except PreparationError as error:
-            store.transition(application_id, [application['state']], 'REVIEW_REQUIRED', error.code)
-            raise
-        with store.engine.begin() as connection:
             store._audit(connection, application_id, 'COVER_LETTER_VALIDATED_BEFORE_USE',
-                         {'validator': VALIDATOR, 'document_id': cover_letter['id'],
-                          'sha256': cover_letter['sha256']})
-        answer_bindings = bind_mock_answer_slots(
-            profile.get("answers", []), active_answer_approvals(store, profile))
+                         {'validator': VALIDATOR, 'document_id': letter['id'], 'sha256': letter['sha256']})
         preflight = _preflight(store, application, route, profile,
                                {document["kind"] for document in documents}, client,
-                               answer_bindings,
+                               None,
                                reviewed_fingerprint=resume_fingerprint(store, request_id) if native else None,
                                request_id=request_id)
         if preflight["result"] != "PASS":
             return store.application(application_id)
+        answer_bindings = preflight.get("_answer_bindings", {})
         # Question-aware reusable-answer metadata is outside the legacy mock
         # form's Fact contract; only its original safety fields reach policy.
         if any(slot_id not in answer_bindings for slot_id in MOCK_ANSWER_SLOTS):
@@ -1033,6 +1099,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             policy_problem = _answer_policy_problem(
                 store, application["profile_id"], preflight["_answer_confidence_policy"],
                 profile.get("answers", []), preflight["_answer_approvals"],
+                application=application, route=route,
+                expected_reviews=preflight.get("_application_answer_reviews", []),
+                metadata_fingerprint=preflight.get("metadata_fingerprint"),
             )
             if policy_problem is not None:
                 _stop_for_answer_policy(store, application, preflight, policy_problem)
@@ -1053,7 +1122,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 application=application,
                 operation_id=native_operation_id,
                 profile=profile,
-                job=store.job(application["job_id"], application["profile_id"]),
+                job=job,
                 route=route,
                 documents=documents,
                 answer_bank=answer_bindings,

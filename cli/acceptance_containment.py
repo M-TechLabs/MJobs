@@ -21,6 +21,7 @@ from urllib.parse import quote, unquote, urlsplit
 
 import httpx
 
+from cli.company_source_pages import read_company_source_pages
 from cli.acceptance_public_source import ENDPOINTS, FINGERPRINT_FIELDS, POLICY_FIELDS, primary_source_rate_limit
 
 API_TIMEOUT_SECONDS = 15
@@ -84,6 +85,15 @@ class ContainmentError(RuntimeError):
 def _require(condition, code):
     if not condition:
         raise ContainmentError(code)
+
+
+def _read_company_source_view(request, profile_id):
+    return read_company_source_pages(
+        lambda params: request("GET", "/company-sources/view", params=params),
+        profile_id,
+        fail=lambda code: _require(False, code),
+        error_code="COMPANY_SOURCE_VIEW_INVALID",
+    )
 
 
 def _digest(value):
@@ -1579,8 +1589,8 @@ class OwnedPublicContainment:
         self._verify_baseline()
         _require(observed.get("state") == "VERIFIED" and isinstance(observed.get("proof"), dict),
                  observed.get("reason", "NATIVE_EMPLOYER_PUBLIC_CORROBORATION_UNAVAILABLE"))
-        view = self.request("GET", "/company-sources/view", params={"profile_id": profile_id})
-        readback = domain_view(view["company_sources"], observed["proof"]["native_job_link"]["source_id"])
+        view_rows = _read_company_source_view(self.request, profile_id)
+        readback = domain_view(view_rows, observed["proof"]["native_job_link"]["source_id"])
         read_containment("read", context)
         return {
             "proof": observed["proof"], "cleanup": cleanup, "started_at": started.isoformat(),

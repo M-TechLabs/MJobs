@@ -71,10 +71,11 @@ class RouteAttemptConcurrencyTests(unittest.TestCase):
             profile = deepcopy(PROFILE)
             profile['id'] = profile_id
             self.store.save_profile(profile)
-            record_approvals(self.store, profile["id"])
             discover(self.store, self.origin, profile_id)
-            self.app_ids.append(prepare(self.store, self.store.jobs(profile_id)[0]['id'],
-                                        profile_id, self.root))
+            prepared_id = prepare(self.store, self.store.jobs(profile_id)[0]['id'],
+                                  profile_id, self.root)
+            record_approvals(self.store, profile["id"], prepared_id)
+            self.app_ids.append(prepared_id)
         self.assertEqual(*(self.store.application(i)['route_id'] for i in self.app_ids))
 
     def reserve(self, index, request, store=None):

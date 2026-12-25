@@ -24,14 +24,14 @@ from services.applications import submission_admission as admission_module
 from services.applications.submission_admission import authorize_submission
 from tests.integration.mock_admission_review_fixture import prepare_mock_admission_review
 from tests.integration.test_spine import PROFILE
+EVALUATED_AT = datetime(2026, 11, 9, 12, tzinfo=timezone.utc)
+CUTOFF = EVALUATED_AT - timedelta(days=1)
+
+
 import pytest
 from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
-
-
-EVALUATED_AT = datetime(2026, 11, 9, 12, tzinfo=timezone.utc)
-CUTOFF = EVALUATED_AT - timedelta(days=1)
 
 
 class CompanySubmissionWindowTests(unittest.TestCase):

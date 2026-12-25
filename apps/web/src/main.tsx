@@ -2253,7 +2253,7 @@ function App() {
     if(!persisted||!saved.version)throw new Error('The saved answer was not confirmed by the durable Answer Bank readback. Review and save it again.');
     const savedReadback:AnswerSaveReadback={answer:persisted as ReviewedAnswer,profile_version:saved.version,external_submission:'OFF'};
     setSelectedApp(currentApp=>currentApp?.id===selectedApplication?{...currentApp,answer_bank:saved.answers||[]}:currentApp);
-    setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index?{...row,answer_id:undefined,savedReadback,bankConsent:false}:row));
+    setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index?{...row,answer_id:answer.id,savedReadback,bankConsent:false}:row));
     setNotice(`Reviewed answer saved to this profile's Answer Bank at ${answer.confidence}% confidence. Every application still requires its own review.`);
   }
   async function resumeReviewedAnswer(index:number) {

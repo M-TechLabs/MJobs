@@ -245,7 +245,10 @@ def test_optional_review_gate_is_recorded_without_changing_missing_answer_semant
 def test_optional_mapped_field_uses_the_same_gate_and_never_carries_the_answer():
     metadata = questionnaire(label="What is your greatest weakness?")
     metadata["questions"][0].update(id="country", required=False)
-    result = evaluate([saved(question="What is your greatest weakness?")], metadata)
+    result = build_preflight_result(
+        {"version": 1, "answers": [saved(question="What is your greatest weakness?")]},
+        ROUTE, metadata, {"resume"},
+    )
     assert result["result"] == "PASS"
     assert result["answer_review"][0]["review_required"] is True
     assert result["answer_review"][0]["reason"] == "REVIEW_REQUIRED"

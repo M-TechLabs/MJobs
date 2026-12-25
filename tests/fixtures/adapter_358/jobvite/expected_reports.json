@@ -1,0 +1,73 @@
+{
+  "standard_contact.html": {
+    "status": "ANALYZED",
+    "reason": null,
+    "fields": [
+      {"id": "candidate-name", "name": "full_name", "type": "text", "required": false, "review_reason": null},
+      {"id": "candidate-email", "name": "email", "type": "email", "required": false, "review_reason": null},
+      {"id": "candidate-phone", "name": "phone", "type": "tel", "required": false, "review_reason": null}
+    ]
+  },
+  "custom_question.html": {
+    "status": "REVIEW_REQUIRED",
+    "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+    "fields": [
+      {"id": "email", "name": "email", "type": "email", "required": false, "review_reason": null},
+      {"id": "motivation", "name": "motivation", "type": "textarea", "required": false, "review_reason": "UNKNOWN_QUESTION"}
+    ]
+  },
+  "required_contact.html": {
+    "status": "REVIEW_REQUIRED",
+    "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+    "fields": [
+      {"id": "email", "name": "email", "type": "email", "required": true, "review_reason": "REQUIRED_FIELD_REVIEW"}
+    ]
+  },
+  "credential.html": {
+    "status": "REVIEW_REQUIRED",
+    "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+    "fields": [
+      {"id": "password", "name": "password", "type": "password", "required": false, "review_reason": "CREDENTIAL_FIELD"}
+    ]
+  },
+  "sensitive_identity.html": {
+    "status": "REVIEW_REQUIRED",
+    "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+    "fields": [
+      {"id": "ssn", "name": "ssn", "type": "text", "required": false, "review_reason": "SENSITIVE_FIELD"}
+    ]
+  },
+  "documents.html": {
+    "status": "REVIEW_REQUIRED",
+    "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+    "fields": [
+      {"id": "resume", "name": "resume", "type": "file", "required": false, "review_reason": "SENSITIVE_FIELD"},
+      {"id": "cover", "name": "cover_letter", "type": "file", "required": false, "review_reason": "SENSITIVE_FIELD"}
+    ]
+  },
+  "challenge.html": {
+    "status": "REVIEW_REQUIRED",
+    "reason": "CHALLENGE_PROTECTED",
+    "fields": []
+  },
+  "malformed.html": {
+    "status": "REVIEW_REQUIRED",
+    "reason": "MARKUP_PARSE_FAILED",
+    "fields": []
+  },
+  "no_form.html": {
+    "status": "REVIEW_REQUIRED",
+    "reason": "NO_FORM",
+    "fields": []
+  },
+  "unsupported_controls.html": {
+    "status": "REVIEW_REQUIRED",
+    "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+    "fields": [
+      {"id": "email-note", "name": "email", "type": "textarea", "required": false, "review_reason": "UNKNOWN_QUESTION"},
+      {"id": "email-file", "name": "email_file", "type": "file", "required": false, "review_reason": "UNKNOWN_QUESTION"},
+      {"id": "email-hidden", "name": "email_hidden", "type": "other", "required": false, "review_reason": "UNSUPPORTED_FIELD_TYPE"},
+      {"id": "email-range", "name": "email_range", "type": "other", "required": false, "review_reason": "UNSUPPORTED_FIELD_TYPE"}
+    ]
+  }
+}

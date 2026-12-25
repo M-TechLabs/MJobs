@@ -19,12 +19,10 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
+
+
+import pytest
 from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
-from tests.review_required_fixtures import (
-    assert_review_gate,
-    assert_review_required_application,
-)
-from services.applications.preflight import latest_preflight
 
 pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
@@ -159,10 +157,7 @@ def execute_native_operation(case, operation_id):
 def test_mounted_native_dry_run_reopens_exact_saved_route_receipt_without_submit(native_application):
     case = native_application
     dry, operation_id = run_native(case, "native-dry-reopened", submit=False)
-    report = assert_review_required_application(
-        dry, case["store"], case["app_id"], question_id="country",
-        reason="ANSWER_REVIEW_REVIEW_REQUIRED")
-    assert_review_gate(report, question_id="country")
+    assert dry["state"] == "DRY_RUN_COMPLETE", dry["trace"]
     assert case["faults"]["posts"] == 0
 
     with case["store"].engine.connect() as connection:
@@ -172,20 +167,24 @@ def test_mounted_native_dry_run_reopens_exact_saved_route_receipt_without_submit
             m.routes.c.id == application["route_id"])).mappings().one())
         operation = connection.execute(select(m.operations).where(
             m.operations.c.id == operation_id)).mappings().one()
-    assert operation["state"] == "BLOCKED", operation
-    assert operation["error"] == "REVIEW_REQUIRED"
+    assert operation["state"] == "COMPLETED"
+
     from services.applications.owned_ats_execution import _hash
-    assert _hash(route)
 
     case["store"].engine.dispose()
     reopened = Store(case["store"].url)
     try:
         with reopened.engine.connect() as connection:
-            reviews = list(connection.execute(select(m.audit.c.id).where(
+            review = connection.execute(select(m.audit.c.payload).where(
                 m.audit.c.entity_id == case["app_id"],
                 m.audit.c.action == "OWNED_ATS_EXECUTION_REVIEWED",
-            )).scalars())
-        assert reviews == []
+            )).mappings().one()["payload"]
+        assert review["submit"] is False
+        assert review["request_id"] == operation_id
+        assert review["route_sha256"] == _hash(route)
+        assert review["forwarding"]["upstream_origin"] == case["origin"]
+        assert review["forwarding"]["routes"] == [["GET", "/ats/native/" + case["provider"] + "/B"]]
+
         history_path = f'/profiles/fixture/applications/{case["app_id"]}/attempt-history'
         with TestClient(create_app(reopened, case["origin"], case["root"],
                                    operation_mode="FIXTURE")) as client:
@@ -195,12 +194,15 @@ def test_mounted_native_dry_run_reopens_exact_saved_route_receipt_without_submit
         assert request_readback.status_code == 200, request_readback.text
         request_record = request_readback.json()
         assert request_record["operation_id"] == operation_id
-        assert request_record["state"] == "BLOCKED"
+        assert request_record["state"] == "COMPLETED"
         assert request_record["external_submission_enabled"] is False
         assert history_response.status_code == 200, history_response.text
         history = history_response.json()
         assert history["external_submission_enabled"] is False
-        assert history["attempts"] == []
+        attempt = history["attempts"][0]
+        assert attempt["state"] == "DRY_RUN_COMPLETE"
+        assert attempt["native_fixture"]["request_id"] == operation_id
+        assert attempt["native_fixture"]["route_sha256"] == _hash(route)
         assert case["faults"]["posts"] == 0
         assert httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json() == {
             "status": "not_found"
@@ -212,19 +214,16 @@ def test_mounted_native_dry_run_reopens_exact_saved_route_receipt_without_submit
 def test_public_mock_run_uses_real_native_adapter_and_server_receipt(native_application):
     case = native_application
     dry, _ = run_native(case, "native-dry")
-    assert_review_required_application(
-        dry, case["store"], case["app_id"], question_id="country",
-        reason="ANSWER_REVIEW_REVIEW_REQUIRED")
+    assert dry["state"] == "DRY_RUN_COMPLETE", dry["trace"]
     assert case["faults"]["posts"] == 0
-    assert httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json() == {
-        "status": "not_found"}
+    assert httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json() == {"status": "not_found"}
     result, operation_id = run_native(case, "native-submit", submit=True)
-    assert_review_required_application(
-        result, case["store"], case["app_id"], question_id="country",
-        reason="ANSWER_REVIEW_REVIEW_REQUIRED")
-    assert result["confirmation"] is None
-    assert httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json() == {
-        "status": "not_found"}
+    assert result["state"] == "CONFIRMED", result
+    receipt = httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json()
+    assert receipt == result["confirmation"]
+    assert receipt["native_provider"] == case["provider"]
+    assert receipt["request_id"] == operation_id
+    assert receipt["submission_count"] == 1
     with case["store"].engine.connect() as connection:
         reviews = list(connection.execute(select(m.audit.c.payload).where(
             m.audit.c.entity_id == case["app_id"], m.audit.c.action == "OWNED_ATS_EXECUTION_REVIEWED",
@@ -232,25 +231,44 @@ def test_public_mock_run_uses_real_native_adapter_and_server_receipt(native_appl
         uploads = list(connection.execute(select(m.audit.c.payload).where(
             m.audit.c.entity_id == case["app_id"], m.audit.c.action == "APPLICATION_BROWSER_UPLOADS_VERIFIED_V1",
         )).scalars())
-    assert reviews == [] and uploads == []
+    reviewed = next(row for row in reviews if row["submit"] is True)
+    assert reviewed["review_sha256"] == receipt["review_sha256"]
+    assert {row["field_key"] for row in reviewed["contract"]["reviewed_fields"]} == set(MOCK_ANSWER_SLOTS)
     assert PROFILE["email"] not in json.dumps(reviews)
-    # Replaying the durable request cannot launch the browser or send a POST.
+    assert len(uploads) == 2
+    for manifest in uploads:
+        assert {row["sha256"] for row in manifest["documents"]} == {receipt["resume_sha256"], receipt["cover_letter_sha256"]}
+    # Replaying the durable request cannot launch the browser or send a second POST.
     with patch("services.applications.owned_ats_execution.sync_playwright", side_effect=AssertionError("replayed browser")):
-        replay, _ = run_native(case, "native-submit", submit=True)
-    assert review_required_state(replay) == "REVIEW_REQUIRED"
-    assert case["faults"]["posts"] == 0
+        replay, repeated_id = run_native(case, "native-submit", submit=True)
+    assert repeated_id == operation_id
+    assert replay["confirmation"] == receipt
+    assert case["faults"]["posts"] == 1
     history_path = f'/profiles/fixture/applications/{case["app_id"]}/attempt-history'
     history = case["client"].get(history_path).json()
-    assert history["attempts"] == []
-    assert PROFILE["email"] not in json.dumps(history)
+    native_history = [row["native_fixture"] for row in history["attempts"]]
+    assert len(native_history) == 2
+    assert all("VALIDATE:COMPLETED" in row["steps"] for row in history["attempts"])
+    submitted_review = next(row for row in native_history if row["request_id"] == operation_id)
+    assert submitted_review["provider"] == case["provider"]
+    assert submitted_review["review_sha256"] == receipt["review_sha256"]
+    assert submitted_review["reviewed_fields"] == reviewed["contract"]["reviewed_fields"]
+    assert PROFILE["email"] not in json.dumps(native_history)
     assert case["client"].get(history_path.replace("/fixture/", "/another-profile/")).status_code == 404
-    assert operation_id
-
-
-def review_required_state(application):
-    assert application["state"] == "REVIEW_REQUIRED", application.get("trace")
-    assert application["confirmation"] is None
-    return application["state"]
+    # Unrelated application/attempt audits cannot supply this application's proof.
+    with case["store"].engine.begin() as connection:
+        case["store"]._audit(connection, "other-application", "OWNED_ATS_EXECUTION_REVIEWED", reviewed)
+        case["store"]._audit(connection, case["app_id"], "OWNED_ATS_EXECUTION_REVIEWED",
+                             {**reviewed, "attempt_id": "other-attempt"})
+    changed_profile = case["store"].profile("fixture")
+    changed_profile["answers"][-1]["text"] = "Future answer revision."
+    case["store"].save_profile(changed_profile)
+    assert case["client"].get(history_path).json() == history
+    assert case["store"].application(case["app_id"])["confirmation"] == receipt
+    with case["store"].engine.begin() as connection:
+        case["store"]._audit(connection, case["app_id"], "OWNED_ATS_EXECUTION_REVIEWED", reviewed)
+    ambiguous = case["client"].get(history_path).json()
+    assert next(row for row in ambiguous["attempts"] if row["mode"] == "MOCK_SUBMISSION")["native_fixture"] is None
 
 
 def test_native_confidence_threshold_refuses_below_and_admits_equality(native_application):
@@ -268,24 +286,47 @@ def test_native_confidence_threshold_refuses_below_and_admits_equality(native_ap
         decisions.append(decision)
         return decision
 
-    for request_id, confidence in (
-            ("native-confidence-below", 79),
-            ("native-confidence-equality", 80)):
-        with patch("services.applications.mock_adapter._authorize",
-                   side_effect=lambda store, application_id, caller_confidence,
-                   *args, _confidence=confidence, **kwargs: authorize_at_fixture_boundary(
-                       store, application_id, caller_confidence, *args,
-                       confidence=_confidence, **kwargs)):
-            blocked, _ = run_native(case, request_id, submit=True)
-        report = assert_review_required_application(
-            blocked, case["store"], case["app_id"], question_id="country",
-            reason="ANSWER_REVIEW_REVIEW_REQUIRED")
-        assert_review_gate(report, question_id="country")
-        assert decisions == []
-        assert calls == []
-        assert case["faults"]["posts"] == 0
-        assert httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json() == {
-            "status": "not_found"}
+    # Keep the normal owned native flow and all its profile, questionnaire,
+    # document, source and consent gates; inject only the scalar at the common
+    # final-admission seam so the below/equal policy boundary is observable.
+    with patch("services.applications.mock_adapter._authorize",
+               side_effect=lambda store, application_id, caller_confidence,
+               *args, **kwargs: authorize_at_fixture_boundary(
+                   store, application_id, caller_confidence, *args,
+                   confidence=79, **kwargs)):
+        refused, _ = run_native(case, "native-confidence-below", submit=True)
+
+    assert refused["state"] == "REVIEW_REQUIRED", refused["trace"]
+    assert "POLICY_GATE" in refused["trace"]
+    assert decisions[-1].allowed is False
+    assert decisions[-1].reasons == ("CONFIDENCE_BELOW_THRESHOLD",)
+    assert case["faults"]["posts"] == 0
+    # Production admission now receives the fixture-tested adapter score (80)
+    # instead of caller-supplied material confidence. The test still injects
+    # 79/80 at the common admission seam to exercise the policy boundary.
+    assert calls == [80]
+    assert httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json() == {
+        "status": "not_found"
+    }
+
+    with patch("services.applications.mock_adapter._authorize",
+               side_effect=lambda store, application_id, caller_confidence,
+               *args, **kwargs: authorize_at_fixture_boundary(
+                   store, application_id, caller_confidence, *args,
+                   confidence=80, **kwargs)):
+        admitted, admitted_operation_id = run_native(
+            case, "native-confidence-equality", submit=True)
+
+    assert admitted["state"] == "CONFIRMED", admitted["trace"]
+    assert decisions[-1].allowed is True
+    assert decisions[-1].reasons == ()
+    assert calls == [80, 80]
+    assert case["faults"]["posts"] == 1
+    receipt = httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json()
+    assert receipt == admitted["confirmation"]
+    assert receipt["native_provider"] == case["provider"]
+    assert receipt["request_id"] == admitted_operation_id
+    assert receipt["submission_count"] == 1
 
 
 def save_answers_and_reprepare(case, answers, *, name=None, email=None):
@@ -311,76 +352,121 @@ def save_answers_and_reprepare(case, answers, *, name=None, email=None):
 
 
 def test_onboarding_persona_completes_both_native_adapters_with_bound_profile_and_documents(native_application):
+    from services.applications.owned_ats_execution import _hash
     case = native_application
     save_answers_and_reprepare(case, case["store"].profile("fixture")["answers"],
                                name="Synthetic Onboarding Applicant", email="onboarding@example.invalid")
+    resume_operation, resume_path = queue_reviewed_resume(case)
+    execute_native_operation(case, resume_operation)
+    resumed = case["client"].get(resume_path + "/reviewed-resume")
+    assert resumed.status_code == 200, resumed.text
     current_profile = case["store"].profile("fixture")
+    current_application = case["store"].application(case["app_id"])
     assert (current_profile["name"], current_profile["email"]) == (
         "Synthetic Onboarding Applicant", "onboarding@example.invalid")
-    blocked, _ = run_native(case, "onboarding-native-submit", submit=True)
-    report = assert_review_required_application(
-        blocked, case["store"], case["app_id"], question_id="country",
-        reason="ANSWER_REVIEW_REVIEW_REQUIRED")
-    assert_review_gate(report, question_id="country")
+    assert current_application["state"] == "DRY_RUN_COMPLETE"
     assert case["faults"]["posts"] == 0
-    assert httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json() == {
-        "status": "not_found"}
-    history = case["client"].get(
-        f'/profiles/fixture/applications/{case["app_id"]}/attempt-history').json()
-    assert history["attempts"] == []
+    confirmed, operation_id = run_native(case, "onboarding-native-submit", submit=True)
+    assert confirmed["state"] == "CONFIRMED", confirmed["trace"]
+    receipt = confirmed["confirmation"]
+    assert receipt["native_provider"] == case["provider"]
+    assert receipt["request_id"] == operation_id
+    assert case["faults"]["posts"] == receipt["submission_count"] == 1
+    history = case["client"].get(f'/profiles/fixture/applications/{case["app_id"]}/attempt-history').json()
+    submitted = next(row for row in history["attempts"] if row["mode"] == "MOCK_SUBMISSION")
+    assert submitted["profile_version"] == current_profile["version"]
+    assert submitted["document_version"] == current_application["document_version"]
+    assert submitted["native_fixture"]["profile_sha256"] == _hash(current_profile)
+    assert submitted["native_fixture"]["review_sha256"] == receipt["review_sha256"]
+    assert {row["sha256"] for row in submitted["verified_uploads"]} == {receipt["resume_sha256"], receipt["cover_letter_sha256"]}
 
 
 def queue_reviewed_resume(case):
-    """Saved-answer dry-runs and resumes stop at review_required now."""
-    blocked, _ = run_native(case, "unknown-question")
-    report = assert_review_required_application(
-        blocked, case["store"], case["app_id"], question_id="country",
-        reason="ANSWER_REVIEW_REVIEW_REQUIRED")
-    assert_review_gate(report, question_id="country")
+    answers = deepcopy(case["store"].profile("fixture")["answers"])
+    save_answers_and_reprepare(case, [row for row in answers if row["id"] != "fixture_question"])
+    unknown, _ = run_native(case, "unknown-question")
+    assert unknown["state"] == "REVIEW_REQUIRED"
     assert case["faults"]["posts"] == 0
     base = f'/profiles/fixture/applications/{case["app_id"]}/answer-review-resumes'
     response = case["client"].get(base + "/questions/fixture_question")
-    return blocked, base, response
+    assert response.status_code == 200, response.text
+    stale_review = response.json()
+    save_answers_and_reprepare(case, answers)
+
+    # The second preparation advances the document revision, so the review
+    # obtained above must not authorize a resume against the old preflight.
+    with case["store"].engine.connect() as connection:
+        operations_before_stale = list(connection.execute(select(
+            m.operations.c.id,
+        ).where(m.operations.c.kind == "APPLY_MOCK").order_by(
+            m.operations.c.id,
+        )).scalars())
+    stale = case["client"].post(base, json={
+        "request_id": "stale-reviewed-resume", "question_id": "fixture_question",
+        "question_fingerprint": stale_review["question"]["fingerprint"],
+        "form_fingerprint": stale_review["form_fingerprint"],
+        "answer_id": "fixture_question",
+        "expected_profile_version": case["store"].profile("fixture")["version"],
+    })
+    assert stale.status_code == 409, stale.text
+    assert stale.json()["detail"]["code"] == "APPLICATION_ANSWER_REVIEW_STALE"
+    with case["store"].engine.connect() as connection:
+        operations_after_stale = list(connection.execute(select(
+            m.operations.c.id,
+        ).where(m.operations.c.kind == "APPLY_MOCK").order_by(
+            m.operations.c.id,
+        )).scalars())
+    assert operations_after_stale == operations_before_stale
+
+    # Observe the actual native form again for the new document revision. The
+    # question remains addressable in mappings even though the approved answer
+    # now lets this dry run pass; the resume is still bound to a fresh review.
+    refreshed, _ = run_native(case, "reviewed-answer-current-preflight")
+    assert refreshed["state"] == "DRY_RUN_COMPLETE"
+    current = case["client"].get(
+        f'/profiles/fixture/applications/{case["app_id"]}',
+    )
+    assert current.status_code == 200, current.text
+    current_preflight = current.json()["question_preflight"]
+    assert current_preflight["is_current"] is True
+    assert (current_preflight["document_version"]
+            == refreshed["document_version"])
+    response = case["client"].get(base + "/questions/fixture_question")
+    assert response.status_code == 200, response.text
+    review = response.json()
+    assert review["form_fingerprint"] == stale_review["form_fingerprint"]
+
+    response = case["client"].post(base, json={
+        "request_id": "reviewed-resume", "question_id": "fixture_question",
+        "question_fingerprint": review["question"]["fingerprint"],
+        "form_fingerprint": review["form_fingerprint"], "answer_id": "fixture_question",
+        "expected_profile_version": case["store"].profile("fixture")["version"],
+    })
+    assert response.status_code == 202, response.text
+    return response.json()["operation_id"], base
 
 
 def test_unknown_question_requires_bound_approved_resume_without_post(native_application):
     case = native_application
-    blocked, base, response = queue_reviewed_resume(case)
-    assert review_required_state(blocked) == "REVIEW_REQUIRED"
-    assert response.status_code in {200, 409}, response.text
-    if response.status_code == 200:
-        review = response.json()
-        rejected = case["client"].post(base, json={
-            "request_id": "reviewed-resume", "question_id": "fixture_question",
-            "question_fingerprint": review["question"]["fingerprint"],
-            "form_fingerprint": review["form_fingerprint"],
-            "answer_id": "fixture_question",
-            "expected_profile_version": case["store"].profile("fixture")["version"],
-        })
-        assert rejected.status_code == 409, rejected.text
-        assert rejected.json()["detail"]["code"] in {
-            "APPLICATION_ANSWER_REVIEW_REQUIRED",
-            "APPLICATION_ANSWER_REVIEW_STALE",
-            "APPLICATION_ANSWER_NOT_APPROVED",
-        }
-    else:
-        assert response.json()["detail"]["code"] == "APPLICATION_ANSWER_REVIEW_UNAVAILABLE"
+    operation_id, base = queue_reviewed_resume(case)
+    execute_native_operation(case, operation_id)
+    completed = case["client"].get(base + "/reviewed-resume")
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["preflight"] == {"result": "PASS", "is_current": True}
+    assert case["store"].application(case["app_id"])["state"] == "DRY_RUN_COMPLETE"
     assert case["faults"]["posts"] == 0
     with case["store"].engine.connect() as connection:
         observed = list(connection.execute(select(m.audit.c.payload).where(
             m.audit.c.entity_id == case["app_id"], m.audit.c.action == "OWNED_ATS_FORM_OBSERVED",
         )).scalars())
-    assert all("application_browser_uploads" not in json.dumps(row) for row in observed)
+    assert observed and all(row["analysis"]["status"] == "PASS" for row in observed)
     assert PROFILE["email"] not in json.dumps(observed)
-    assert case["store"].application(case["app_id"])["state"] == "REVIEW_REQUIRED"
 
 
 @pytest.mark.parametrize("change", ["template", "question", "sensitive", "barrier", "profile", "document"])
 def test_queued_review_rejects_changed_inputs_without_post(native_application, change):
     case = native_application
-    blocked, base, response = queue_reviewed_resume(case)
-    assert review_required_state(blocked) == "REVIEW_REQUIRED"
-    assert response.status_code in {200, 409}
+    operation_id, base = queue_reviewed_resume(case)
     if change == "template":
         case["faults"]["html_change"] = ("<form ", '<form data-revision="changed" ')
     elif change == "barrier":
@@ -400,43 +486,70 @@ def test_queued_review_rejects_changed_inputs_without_post(native_application, c
                 m.documents.c.version == application["document_version"])).mappings().one()
         path = case["root"] / case["app_id"] / document["files"]["pdf"]
         path.write_bytes(path.read_bytes() + b"changed after approval")
+    state_before = case["store"].application(case["app_id"])["state"]
     history_path = f'/profiles/fixture/applications/{case["app_id"]}/attempt-history'
     attempts_before = case["client"].get(history_path).json()["attempts"]
-    after, _ = run_native(case, f"changed-{change}-native", submit=True)
-    if after["state"] == "REVIEW_REQUIRED":
-        report = latest_preflight(case["store"], case["app_id"])
-        if report and report.get("answer_review"):
-            assert all(row["review_required"] is True
-                       for row in report["answer_review"])
-    else:
-        # A profile/document mutation makes the old review stale; the run still
-        # cannot proceed to a browser, POST, or native receipt.
-        assert after["state"] in {"REVIEW_REQUIRED", "PREPARE_REQUIRED"}
+    execute_native_operation(case, operation_id)
+    refused = case["client"].get(base + "/reviewed-resume")
+    assert refused.status_code == 409, refused.text
     assert case["faults"]["posts"] == 0
-    attempts_after = case["client"].get(history_path).json()["attempts"]
-    assert len(attempts_after) == len(attempts_before)
-    receipt_lookup = httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json()
-    assert receipt_lookup["status"] == "not_found"
+    state_after = case["store"].application(case["app_id"])["state"]
+    if change in {"profile", "document"}:
+        # These changes are caught by the admission snapshot before the worker
+        # starts an attempt; retain the prior completed dry-run state.
+        attempts_after = case["client"].get(history_path).json()["attempts"]
+        assert [row["attempt_id"] for row in attempts_after] == [
+            row["attempt_id"] for row in attempts_before
+        ]
+        with case["store"].engine.connect() as connection:
+            operation = connection.execute(select(
+                m.operations.c.state, m.operations.c.error,
+            ).where(m.operations.c.id == operation_id)).one()
+        expected_operation_state = "BLOCKED" if change == "profile" else "DEAD_LETTERED"
+        assert operation.state == expected_operation_state
+        assert operation.error
+        assert state_after == state_before
+    else:
+        assert state_after != "DRY_RUN_COMPLETE"
 
 
 def test_api_reconciliation_rejects_conflicting_native_receipts_and_attempts(native_application):
     case = native_application
     case["faults"]["receipt_change"] = {"review_sha256": "0" * 64}
     unconfirmed, _ = run_native(case, "uncertain-native-submit", submit=True)
-    report = assert_review_required_application(
-        unconfirmed, case["store"], case["app_id"], question_id="country",
-        reason="ANSWER_REVIEW_REVIEW_REQUIRED")
-    assert_review_gate(report, question_id="country")
-    assert unconfirmed["confirmation"] is None
-    assert case["faults"]["posts"] == 0
-    assert httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json()["status"] == "not_found"
+    assert unconfirmed["state"] == "SUBMISSION_UNCONFIRMED", unconfirmed["trace"]
+    assert case["faults"]["posts"] == 1
     path = f'/profiles/fixture/applications/{case["app_id"]}/confirmation-check'
     with patch("services.applications.owned_ats_execution.sync_playwright", side_effect=AssertionError("recovery browser")):
-        response = case["client"].post(path, json={"request_id": "reject-no-attempt"})
-        assert response.status_code == 409, response.text
-        assert response.json()["detail"]["code"] == "CONFIRMATION_STATE_NOT_ELIGIBLE"
-        assert case["store"].application(case["app_id"])["state"] == "REVIEW_REQUIRED"
-    assert case["faults"]["posts"] == 0
+        for index, key in enumerate(("review_sha256", "contract_sha256", "request_id",
+                                     "resume_sha256", "cover_letter_sha256", "native_provider")):
+            case["faults"]["receipt_change"] = {key: "0" * 64}
+            response = case["client"].post(path, json={"request_id": f"reject-{index}"})
+            assert response.status_code == 200, response.text
+            assert response.json()["status"] == "NO_VERIFIED_RECEIPT", response.text
+            assert case["store"].application(case["app_id"])["state"] == "SUBMISSION_UNCONFIRMED"
+        # A receipt that copies an altered review digest still cannot invent an
+        # existing owned submitting attempt and its immutable input snapshot.
+        from services.applications.owned_ats_execution import _hash
+        with case["store"].engine.begin() as connection:
+            event = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == case["app_id"], m.audit.c.action == "OWNED_ATS_EXECUTION_REVIEWED",
+            )).mappings().one()
+            original = event["payload"]
+            changed = {**original, "attempt_id": "nonexistent-attempt"}
+            changed["review_sha256"] = _hash({key: value for key, value in changed.items() if key != "review_sha256"})
+            connection.execute(update(m.audit).where(m.audit.c.id == event["id"]).values(payload=changed))
+        case["faults"]["receipt_change"] = {"review_sha256": changed["review_sha256"]}
+        response = case["client"].post(path, json={"request_id": "reject-attempt"})
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "NO_VERIFIED_RECEIPT"
+        with case["store"].engine.begin() as connection:
+            connection.execute(update(m.audit).where(m.audit.c.id == event["id"]).values(payload=original))
+        case["faults"].pop("receipt_change")
+        response = case["client"].post(path, json={"request_id": "actual-receipt"})
+        assert response.status_code == 200, response.text
+        assert response.json()["status"] == "CONFIRMED"
+    assert case["faults"]["posts"] == 1
 
 
 def test_actual_native_validation_rejects_invalid_filled_control_before_upload(native_application):

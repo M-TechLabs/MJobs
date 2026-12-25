@@ -33,8 +33,10 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
-from tests.answer_approval_fixtures import approvals_for, seeded_answers_approved  # noqa: F401
-from tests.review_required_fixtures import assert_review_gate, assert_review_required_application
+
+
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
@@ -274,10 +276,7 @@ def save_answers_and_reprepare(case, answers):
 def test_mounted_ashby_dry_run_fills_reviewed_fields_uploads_and_reopens_receipt(ashby_application):
     case = ashby_application
     dry, operation_id = run_ashby_dry_run(case, "ashby-dry-reopened")
-    report = assert_review_required_application(
-        dry, case["store"], case["app_id"], question_id="country",
-        reason="ANSWER_REVIEW_REVIEW_REQUIRED")
-    assert_review_gate(report, question_id="country")
+    assert dry["state"] == "DRY_RUN_COMPLETE", dry["trace"]
     assert case["faults"]["posts"] == 0
     assert httpx.get(case["origin"] + "/ats/receipts/" + case["app_id"]).json() == {
         "status": "not_found"
@@ -286,24 +285,41 @@ def test_mounted_ashby_dry_run_fills_reviewed_fields_uploads_and_reopens_receipt
     with case["store"].engine.connect() as connection:
         application = connection.execute(select(m.applications).where(
             m.applications.c.id == case["app_id"])).mappings().one()
+        route = dict(connection.execute(select(m.routes).where(
+            m.routes.c.id == application["route_id"])).mappings().one())
         operation = connection.execute(select(m.operations).where(
             m.operations.c.id == operation_id)).mappings().one()
-        reviews = list(connection.execute(select(m.audit.c.id).where(
-            m.audit.c.entity_id == case["app_id"],
-            m.audit.c.action == "OWNED_ATS_EXECUTION_REVIEWED",
-        )).scalars())
-        uploads = list(connection.execute(select(m.audit.c.id).where(
-            m.audit.c.entity_id == case["app_id"],
-            m.audit.c.action == "APPLICATION_BROWSER_UPLOADS_VERIFIED_V1",
-        )).scalars())
-    assert operation["state"] == "BLOCKED"
-    assert operation["error"] == "REVIEW_REQUIRED"
-    assert reviews == [] and uploads == []
-    assert application["state"] == "REVIEW_REQUIRED"
+        documents = list(connection.execute(select(m.documents).where(
+            m.documents.c.application_id == case["app_id"],
+            m.documents.c.version == application["document_version"],
+        )).mappings())
+    assert operation["state"] == "COMPLETED"
+    expected_doc_hashes = {row["sha256"]["pdf"] for row in documents}
+    assert len(expected_doc_hashes) == 2
 
     case["store"].engine.dispose()
     reopened = Store(case["store"].url)
     try:
+        with reopened.engine.connect() as connection:
+            review = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == case["app_id"],
+                m.audit.c.action == "OWNED_ATS_EXECUTION_REVIEWED",
+            )).mappings().one()["payload"]
+            uploads = list(connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == case["app_id"],
+                m.audit.c.action == "APPLICATION_BROWSER_UPLOADS_VERIFIED_V1",
+            )).scalars())
+        assert review["submit"] is False
+        assert review["request_id"] == operation_id
+        assert review["route_sha256"] == _hash(route)
+        assert review["contract"]["provider"] == "ashby"
+        assert {row["field_key"] for row in review["contract"]["reviewed_fields"]} == set(MOCK_ANSWER_SLOTS)
+        assert review["forwarding"]["upstream_origin"] == case["origin"]
+        assert review["forwarding"]["routes"] == [["GET", "/ats/native/ashby/B"]]
+        assert PROFILE["email"] not in json.dumps(review)
+        assert len(uploads) == 1
+        assert {row["sha256"] for row in uploads[0]["documents"]} == expected_doc_hashes
+
         history_path = f'/profiles/fixture/applications/{case["app_id"]}/attempt-history'
         with TestClient(create_app(reopened, case["origin"], case["root"],
                                    operation_mode="FIXTURE")) as client:
@@ -314,22 +330,31 @@ def test_mounted_ashby_dry_run_fills_reviewed_fields_uploads_and_reopens_receipt
         assert request_readback.status_code == 200, request_readback.text
         request_record = request_readback.json()
         assert request_record["operation_id"] == operation_id
-        assert request_record["state"] == "BLOCKED"
+        assert request_record["state"] == "COMPLETED"
         assert request_record["external_submission_enabled"] is False
         assert history_response.status_code == 200, history_response.text
         history = history_response.json()
         assert history["external_submission_enabled"] is False
-        assert history["attempts"] == []
+        attempt = history["attempts"][0]
+        assert attempt["state"] == "DRY_RUN_COMPLETE"
+        assert "VALIDATE:COMPLETED" in attempt["steps"]
+        assert {row["sha256"] for row in attempt["verified_uploads"]} == expected_doc_hashes
+        assert attempt["native_fixture"]["provider"] == "ashby"
+        assert attempt["native_fixture"]["request_id"] == operation_id
+        assert attempt["native_fixture"]["route_sha256"] == _hash(route)
+        assert attempt["native_fixture"]["reviewed_fields"] == review["contract"]["reviewed_fields"]
         assert PROFILE["email"] not in json.dumps(history)
         assert case["faults"]["posts"] == 0
-        # Replaying the exact dry-run request never launches a browser.
+
+        # Replaying the exact dry-run request ID never re-launches Playwright.
         with patch("services.applications.owned_ats_execution.sync_playwright",
                    side_effect=AssertionError("replayed browser")):
-            replay = client.post(
+            replay_res = case["client"].post(
                 f'/profiles/fixture/applications/{case["app_id"]}/mock-run',
                 json={"submit": False, "request_id": "ashby-dry-reopened"},
             )
-            assert replay.status_code in {202, 409}, replay.text
+            assert replay_res.status_code == 202
+            assert replay_res.json()["replayed"] is True
     finally:
         reopened.engine.dispose()
 
@@ -475,8 +500,6 @@ def test_review_bindings_select_ashby_policy_only_for_ashby():
         },
         "reviewed_fields": ({"field_key": "email", "answer_id": "custom-email-1"},),
     }
-    reviewed_inputs["answer_approvals"] = approvals_for(reviewed_inputs["profile"]["answers"],
-                                                        "Custom email prompt")
     for provider in ("greenhouse", "lever", "ashby"):
         contract = freeze_fixture(
             provider=provider,
@@ -526,29 +549,26 @@ def test_ashby_unapproved_answer_requires_reviewed_resume_without_post(ashby_app
 
     save_answers_and_reprepare(case, answers)
     refreshed, _ = run_ashby_dry_run(case, "ashby-reviewed-current-preflight")
-    report = assert_review_required_application(
-        refreshed, case["store"], case["app_id"], question_id="country",
-        reason="ANSWER_REVIEW_REVIEW_REQUIRED")
-    assert_review_gate(report, question_id="country")
-    assert refreshed["state"] == "REVIEW_REQUIRED"
+    assert refreshed["state"] == "DRY_RUN_COMPLETE"
     base = f'/profiles/fixture/applications/{case["app_id"]}/answer-review-resumes'
     review = case["client"].get(base + "/questions/fixture_question")
-    assert review.status_code in {200, 409}, review.text
-    if review.status_code == 200:
-        review_data = review.json()
-        resumed = case["client"].post(
-            base,
-            json={
-                "request_id": "ashby-reviewed-resume",
-                "question_id": "fixture_question",
-                "question_fingerprint": review_data["question"]["fingerprint"],
-                "form_fingerprint": review_data["form_fingerprint"],
-                "answer_id": "fixture_question",
-                "expected_profile_version": case["store"].profile("fixture")["version"],
-            },
-        )
-        assert resumed.status_code == 409, resumed.text
-    else:
-        assert review.json()["detail"]["code"] == "APPLICATION_ANSWER_REVIEW_UNAVAILABLE"
-    assert case["store"].application(case["app_id"])["state"] == "REVIEW_REQUIRED"
+    assert review.status_code == 200, review.text
+    review_data = review.json()
+    resumed = case["client"].post(
+        base,
+        json={
+            "request_id": "ashby-reviewed-resume",
+            "question_id": "fixture_question",
+            "question_fingerprint": review_data["question"]["fingerprint"],
+            "form_fingerprint": review_data["form_fingerprint"],
+            "answer_id": "fixture_question",
+            "expected_profile_version": case["store"].profile("fixture")["version"],
+        },
+    )
+    assert resumed.status_code == 202, resumed.text
+    execute_ashby_operation(case, resumed.json()["operation_id"])
+    completed = case["client"].get(base + "/ashby-reviewed-resume")
+    assert completed.status_code == 200, completed.text
+    assert completed.json()["preflight"] == {"result": "PASS", "is_current": True}
+    assert case["store"].application(case["app_id"])["state"] == "DRY_RUN_COMPLETE"
     assert case["faults"]["posts"] == 0

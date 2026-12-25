@@ -33,7 +33,14 @@ class ApplicationRehearsalApiTests(unittest.TestCase):
         self.store = Store(self.database_url)
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(deepcopy(PROFILE))
+        profile = deepcopy(PROFILE)
+        profile["answers"].append({
+            "id": "weekends", "question": "Can you work weekends?",
+            "text": "Yes, by prior arrangement.",
+            "source": "fictional-test-profile", "verified": True,
+            "user_approved": True, "confidence": 100,
+        })
+        self.store.save_profile(profile)
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
         job = self.store.jobs("fixture")[0]
@@ -73,6 +80,8 @@ class ApplicationRehearsalApiTests(unittest.TestCase):
                  "required": True, "review_reason": None},
                 {"id": "custom_question", "name": "custom_question", "type": "text",
                  "required": True, "review_reason": "AMBIGUOUS_FIELD"},
+                {"id": "weekend_availability", "name": "weekend_availability",
+                 "type": "text", "required": True, "review_reason": None},
             ],
         }
         payload = {
@@ -274,6 +283,30 @@ class ApplicationRehearsalApiTests(unittest.TestCase):
         self.assertEqual(response.json()["detail"]["code"], "APPLICATION_REHEARSAL_INVALID_REQUEST")
         self.assertNotIn("PRIVATE_REHEARSAL_PASSWORD", response.text)
         self.assertEqual(self._review_events(), [])
+
+    def test_verified_saved_answer_requires_application_review_before_prefill(self):
+        from services.applications.answer_review_gate import (
+            record_application_answer_review,
+        )
+
+        preview = self.client.get(self._path()).json()
+        field = next(item for item in preview["fields"]
+                     if item["key"] == "weekend_availability")
+        self.assertEqual(field["source"], "UNRESOLVED")
+        self.assertIsNone(field["value"])
+        self.assertEqual(field["reason_code"], "ANSWER_REVIEW_REQUIRED")
+
+        record_application_answer_review(
+            self.store, "fixture", self.application_id,
+            question_id="weekend_availability",
+            question="Can you work weekends?", answer_id="weekends",
+            metadata_fingerprint="a" * 64,
+        )
+        refreshed = self.client.get(self._path()).json()
+        field = next(item for item in refreshed["fields"]
+                     if item["key"] == "weekend_availability")
+        self.assertEqual(field["source"], "VERIFIED_ANSWER")
+        self.assertEqual(field["value"], "Yes, by prior arrangement.")
 
 
 if __name__ == "__main__":

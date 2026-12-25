@@ -20,7 +20,12 @@ from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
-from tests.review_required_fixtures import assert_review_required_application
+
+
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class UploadIntegrityBrowserTests(unittest.TestCase):
@@ -77,81 +82,60 @@ class UploadIntegrityBrowserTests(unittest.TestCase):
         selected = client.put(f"/profiles/fixture/applications/{self.app_id}/supporting-documents",
             json={"revision_ids": [revision], "request_id": "selected-files"})
         self.assertEqual(selected.status_code, 200, selected.text)
-        with patch("services.applications.mock_adapter.sync_playwright") as browser:
-            result = apply_mock(self.store, self.app_id, self.origin, self.root,
-                                request_id="upload-proof")
-        browser.assert_not_called()
-        report = assert_review_required_application(
-            result, self.store, self.app_id, question_id="country",
-            reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
-        self.assertIs(report["answer_review"][0]["review_required"], True)
-        self.assertEqual(result["state"], "REVIEW_REQUIRED")
-        self.assertEqual(result["trace"][-1], "QUESTION_PREFLIGHT_UNKNOWN")
-        self.assertEqual(read_attempt_history(
-            self.store, "fixture", self.app_id)["attempts"], [])
-        self.assertEqual(self.store.count("application_attempts"), 0)
+        result = apply_mock(self.store, self.app_id, self.origin, self.root, request_id="upload-proof")
+        self.assertEqual(result["state"], "DRY_RUN_COMPLETE")
+        manifest = read_attempt_history(self.store, "fixture", self.app_id)["attempts"][0]["verified_uploads"]
+        self.assertEqual(len(manifest), 3)
+        self.assertEqual({row["kind"] for row in manifest}, {"resume", "cover-letter", "supporting-document"})
+        for row in self.documents:
+            entry = next(item for item in manifest if item["document_id"] == row["id"])
+            self.assertEqual(entry["sha256"], row["sha256"]["pdf"])
+        entry = next(item for item in manifest if item["document_id"] == revision)
+        self.assertEqual(entry["sha256"], hashlib.sha256(content).hexdigest())
         received = httpx.get(self.origin + "/_test/supporting-uploads", trust_env=False).json()
-        self.assertEqual(received, {"uploads": []})
-        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
+        self.assertIn(hashlib.sha256(content).hexdigest(), str(received))
+        self.assertEqual(self.counts(), {"review": 1, "submit": 0})
         reopened = Store(str(self.store.engine.url))
         try:
-            self.assertEqual(read_attempt_history(
-                reopened, "fixture", self.app_id)["attempts"], [])
-            self.assertEqual(reopened.application(self.app_id)["state"], "REVIEW_REQUIRED")
+            self.assertEqual(read_attempt_history(reopened, "fixture", self.app_id)["attempts"][0]["verified_uploads"], manifest)
         finally:
             reopened.engine.dispose()
-        # Selection remains durable, but no auto-filled upload was performed.
-        cleared = client.put(f"/profiles/fixture/applications/{self.app_id}/supporting-documents",
+        # A different supporting-file selection cannot silently reuse the same
+        # durable execution request identity.
+        selected = client.put(f"/profiles/fixture/applications/{self.app_id}/supporting-documents",
             json={"revision_ids": [], "request_id": "clear-selection"})
-        self.assertEqual(cleared.status_code, 200, cleared.text)
-        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
+        self.assertEqual(selected.status_code, 200, selected.text)
+        with self.assertRaisesRegex(AttemptConflict, "REQUEST_REUSED"):
+            apply_mock(self.store, self.app_id, self.origin, self.root, request_id="upload-proof")
+        self.assertEqual(self.counts(), {"review": 1, "submit": 0})
         client.close()
 
     def test_file_changed_after_early_validation_is_rejected_before_browser(self):
         original = mock_adapter._preflight
-        preflight_called = []
         def change_after_validation(*args, **kwargs):
             result = original(*args, **kwargs)
-            preflight_called.append(True)
             self.resume_path.write_bytes(b"%PDF-unverified replacement")
             return result
         with patch.object(mock_adapter, "_preflight", side_effect=change_after_validation), \
              patch.object(mock_adapter, "sync_playwright", side_effect=AssertionError("No browser allowed")):
-            result = apply_mock(self.store, self.app_id, self.origin, self.root)
-        self.assertEqual(preflight_called, [True])
-        report = assert_review_required_application(
-            result, self.store, self.app_id, question_id="country",
-            reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
-        self.assertIs(report["answer_review"][0]["review_required"], True)
-        self.assertEqual(result["state"], "REVIEW_REQUIRED")
+            with self.assertRaisesRegex(upload_integrity.UploadIntegrityError, "CONTENT_CHANGED"):
+                apply_mock(self.store, self.app_id, self.origin, self.root)
         self.assertEqual(self.store.count("application_attempts"), 0)
         self.assertEqual(self.counts(), {"review": 0, "submit": 0})
-        self.assertEqual(self.resume_path.read_bytes(), b"%PDF-unverified replacement")
 
     def test_disk_changes_after_snapshot_cannot_change_browser_uploaded_bytes(self):
         original = upload_integrity.attach_verified_files
-        calls = []
         def mutate_after_snapshot(locator, snapshots, **kwargs):
-            calls.append(snapshots)
             if snapshots[0].kind == "resume":
                 self.resume_path.write_bytes(b"%PDF-replaced after immutable snapshot")
             return original(locator, snapshots, **kwargs)
-        with patch.object(upload_integrity, "attach_verified_files",
-                          side_effect=mutate_after_snapshot), \
-                patch.object(mock_adapter, "sync_playwright") as browser:
-            result = apply_mock(self.store, self.app_id, self.origin, self.root)
-        browser.assert_not_called()
-        self.assertEqual(calls, [])
-        report = assert_review_required_application(
-            result, self.store, self.app_id, question_id="country",
-            reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
-        self.assertIs(report["answer_review"][0]["review_required"], True)
-        self.assertEqual(read_attempt_history(
-            self.store, "fixture", self.app_id)["attempts"], [])
-        self.assertEqual(
-            hashlib.sha256(self.resume_path.read_bytes()).hexdigest(),
-            self.resume["sha256"]["pdf"])
-        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
+        with patch.object(upload_integrity, "attach_verified_files", side_effect=mutate_after_snapshot):
+            self.assertEqual(apply_mock(self.store, self.app_id, self.origin, self.root)["state"], "DRY_RUN_COMPLETE")
+        manifest = read_attempt_history(self.store, "fixture", self.app_id)["attempts"][0]["verified_uploads"]
+        selected = next(row for row in manifest if row["kind"] == "resume")
+        self.assertEqual(selected["sha256"], self.resume["sha256"]["pdf"])
+        self.assertNotEqual(selected["sha256"], hashlib.sha256(self.resume_path.read_bytes()).hexdigest())
+        self.assertEqual(self.counts(), {"review": 1, "submit": 0})
 
     def test_late_browser_file_replacement_is_blocked_before_review(self):
         original = upload_integrity.verify_file_selection
@@ -160,17 +144,20 @@ class UploadIntegrityBrowserTests(unittest.TestCase):
             nonlocal resume_checks
             if snapshots[0].kind == "resume":
                 resume_checks += 1
+                if resume_checks == 2:
+                    locator.evaluate("""input => {
+                        const changed = new DataTransfer();
+                        changed.items.add(new File(['%PDF-tampered browser file'], input.files[0].name,
+                            {type: 'application/pdf'}));
+                        input.files = changed.files;
+                    }""")
             return original(locator, snapshots, **kwargs)
-        with patch.object(upload_integrity, "verify_file_selection",
-                          side_effect=tamper_before_final_readback), \
-                patch.object(mock_adapter, "sync_playwright") as browser:
-            result = apply_mock(self.store, self.app_id, self.origin, self.root)
-        browser.assert_not_called()
-        self.assertEqual(resume_checks, 0)
-        report = assert_review_required_application(
-            result, self.store, self.app_id, question_id="country",
-            reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
-        self.assertIs(report["answer_review"][0]["review_required"], True)
+        with patch.object(upload_integrity, "verify_file_selection", side_effect=tamper_before_final_readback):
+            with self.assertRaisesRegex(upload_integrity.UploadIntegrityError, "BROWSER_BYTES_MISMATCH"):
+                apply_mock(self.store, self.app_id, self.origin, self.root)
+        self.assertEqual(resume_checks, 2)
         self.assertEqual(self.counts(), {"review": 0, "submit": 0})
-        self.assertEqual(read_attempt_history(
-            self.store, "fixture", self.app_id)["attempts"], [])
+        attempt = read_attempt_history(self.store, "fixture", self.app_id)["attempts"][0]
+        self.assertEqual(attempt["state"], "REVIEW_REQUIRED")
+        self.assertEqual(attempt["error_code"], "UPLOAD_INTEGRITY_FAILED")
+        self.assertEqual(attempt["verified_uploads"], [])

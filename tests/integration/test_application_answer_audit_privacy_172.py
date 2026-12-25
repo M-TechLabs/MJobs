@@ -19,7 +19,7 @@ pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 class TestApplicationAnswerAuditPrivacy(unittest.TestCase):
     def setUp(self):
         self.fixture = answer_export_fixture.ApplicationAnswerExportTests(
-            "test_export_requires_explicit_review_and_exact_approved_answer"
+            "test_export_requires_explicit_review_and_rejects_saved_reuse"
         )
         self.fixture.setUp()
         self.addCleanup(self.fixture.tearDown)
@@ -47,7 +47,6 @@ class TestApplicationAnswerAuditPrivacy(unittest.TestCase):
             "profile_id": "fixture",
             "items": [{
                 "question": private_question,
-                "answer_id": "synthetic-private-answer",
                 "text": private_answer,
                 "reviewed": True,
             }],

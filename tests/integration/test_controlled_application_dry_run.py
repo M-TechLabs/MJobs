@@ -1,6 +1,7 @@
 """Real API/worker acceptance for explicitly local ATS fixture preparation."""
 import json
 import os
+import shutil
 import unittest
 from unittest.mock import patch
 
@@ -8,6 +9,7 @@ from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from tests.integration import test_application_form_review_flow as base_flow
+from services.documents.generate import prepare
 from workers.tasks import execute_operation
 from services.applications import controlled_dry_run as service
 import pytest
@@ -259,6 +261,41 @@ class ControlledApplicationDryRunTests(unittest.TestCase):
             result = self.execute(queued["operation_id"])
         self.assertEqual(result["status"], "BLOCKED", result)
         self.assertIsNone(self.client.get(self.path()+"/runs/controlled-run").json()["receipt"])
+
+    def test_prepared_materials_from_another_job_are_rejected_before_browser(self):
+        current_job = self.store.application(self.application_id)["job_id"]
+        other_job = next(row for row in self.store.jobs("fixture")
+                         if row["id"] != current_job)
+        other_application = prepare(self.store, other_job["id"], "fixture", self.root)
+        with self.store.engine.connect() as connection:
+            target = dict(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == self.application_id,
+                m.documents.c.kind == "resume",
+            )).mappings().one())
+            source = dict(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == other_application,
+                m.documents.c.kind == "resume",
+            )).mappings().one())
+        for relative in source["files"].values():
+            destination = self.root / self.application_id / relative
+            destination.parent.mkdir(parents=True, exist_ok=True)
+            shutil.copyfile(self.root / other_application / relative, destination)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.documents).where(
+                m.documents.c.id == target["id"],
+            ).values(
+                files=source["files"], fact_ids=source["fact_ids"],
+                sha256=source["sha256"], template=source["template"],
+                generation_model=source["generation_model"],
+                generation_context=source["generation_context"],
+            ))
+        _, body, queued = self.review_and_queue("wrong-job-controlled")
+        with patch.object(service, "run_browser", side_effect=AssertionError("must not launch")):
+            result = self.execute(queued["operation_id"])
+        self.assertEqual(result["status"], "BLOCKED", result)
+        read = self.client.get(self.path()+"/runs/"+body["request_id"]).json()
+        self.assertEqual(read["error_code"], "CONTROLLED_DRY_RUN_DOCUMENT_CHANGED")
+        self.assertIsNone(read["receipt"])
 
     def test_file_readback_obeys_remaining_operation_budget(self):
         import time

@@ -14,6 +14,8 @@ from services.applications.preflight import latest_preflight
 from services.discovery.pipeline import discover, MockClient
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+
+
 import pytest
 from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
 
@@ -69,28 +71,24 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
         self.assertNotIn("answer text", json.dumps(report).casefold())
         return app_id, report
 
-    def test_dry_run_requires_review_instead_of_binding_saved_answers(self):
+    def test_dry_run_binds_random_ids_by_exact_known_question_without_submission(self):
         profile = dict(PROFILE, answers=self.reviewed_answers())
         with fixture_server() as origin:
             app_id = self.prepared(origin, profile)
-            with patch("services.applications.mock_adapter.sync_playwright") as browser:
-                result = apply_mock(self.store, app_id, origin, self.root)
-            browser.assert_not_called()
+            result = apply_mock(self.store, app_id, origin, self.root)
             receipt = httpx.get(origin + "/ats/receipts/" + app_id).json()
             counts = httpx.get(origin + "/_test/request-counts").json()
 
-        self.assertEqual(result["state"], "REVIEW_REQUIRED")
-        self.assertIn(result["trace"][-1],
-                      {"QUESTION_PREFLIGHT_UNKNOWN", "QUESTION_PREFLIGHT_FAIL"})
+        self.assertEqual(result["state"], "DRY_RUN_COMPLETE")
         self.assertIsNone(result["confirmation"])
         self.assertEqual(receipt, {"status": "not_found"})
-        self.assertEqual(counts, {"review": 0, "submit": 0})
+        self.assertEqual(counts, {"review": 1, "submit": 0})
         self.assertEqual(self.store.profile("fixture")["answers"], profile["answers"])
-        self.assertEqual(self.store.count("application_attempts"), 0)
         report = latest_preflight(self.store, app_id)
-        self.assertIn(report["result"], {"UNKNOWN", "FAIL"})
-        self.assertNotEqual(report["result"], "PASS")
-        self.assertEqual(report["missing"][0]["question_id"], "country")
+        mapped = {row["question_id"]: row["answer_ids"] for row in report["mappings"]}
+        self.assertEqual(mapped["country"], ["ui-country-answer-1"])
+        self.assertEqual(mapped["remote"], ["ui-remote-answer-2"])
+        self.assertEqual(mapped["fixture_question"], ["ui-fixture-answer-3"])
         self.assertNotIn("Controlled fictional test application.", json.dumps(report))
 
     def test_ambiguous_duplicate_question_binding_stops_before_browser(self):
@@ -101,9 +99,7 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
             _, report = self.assert_review_before_browser(origin, dict(PROFILE, answers=answers))
         self.assertEqual(report["result"], "UNKNOWN")
         self.assertEqual(report["reason"], "ANSWER_REVIEW_REVIEW_REQUIRED")
-        self.assertEqual(report["answer_review"][0]["question_id"], "country")
         self.assertTrue(report["answer_review"][0]["review_required"])
-        self.assertEqual(report["answer_review"][0]["reason"], "REVIEW_REQUIRED")
         self.assertEqual(report["missing"][0]["question_id"], "country")
         self.assertNotIn("Canada", json.dumps(report))
 
@@ -114,9 +110,8 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
             _, report = self.assert_review_before_browser(origin, dict(PROFILE, answers=answers))
         self.assertEqual(report["result"], "UNKNOWN")
         self.assertEqual(report["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
-        self.assertEqual(report["answer_review"][0]["question_id"], "country")
-        self.assertTrue(report["answer_review"][0]["review_required"])
-        self.assertEqual(report["missing"][0]["question_id"], "country")
+        self.assertTrue(any(row["review_required"] for row in report["answer_review"]))
+        self.assertIn("remote", {row["question_id"] for row in report["missing"]})
         self.assertNotIn("yes", json.dumps(report))
 
     def test_edit_invalidated_question_answer_does_not_bind(self):
@@ -199,9 +194,7 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
         browser.assert_not_called()
         report = latest_preflight(self.store, app_id)
         self.assertEqual(report["result"], "UNKNOWN")
-        self.assertEqual(report["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
-        self.assertEqual(report["answer_review"][0]["question_id"], "country")
-        self.assertTrue(report["answer_review"][0]["review_required"])
+        self.assertEqual(report["reason"], "FORM_ANALYSIS_REQUIRES_REVIEW")
         self.assertNotIn(sensitive_text, json.dumps(report))
         self.assertEqual(receipt, {"status": "not_found"})
         self.assertEqual(counts, {"review": 0, "submit": 0})

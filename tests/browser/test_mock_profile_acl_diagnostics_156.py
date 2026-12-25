@@ -9,13 +9,8 @@ from playwright.sync_api import expect
 
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from services.applications.preflight import latest_preflight
 from tests.browser.test_mock_run_controls import MockRunBrowserHarness, ROOT
 from tests.integration.test_spine import PROFILE
-import pytest
-from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
-
-pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 _WORKER = r'''
@@ -50,6 +45,12 @@ CHROMIUM_CONTENT_DEFAULT_SOURCE = (
     "8ca162103ebd3a969f2a2fa708701951be27b2e0/content/public/browser/"
     "content_browser_client.cc"
 )
+
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
 
 def derive_chromium_capability_sids():
     """Derive only Chromium's six published network names; never expose SIDs."""
@@ -654,16 +655,8 @@ class MockProfileAclDiagnostic156(MockRunBrowserHarness):
             self.fail("PROFILE_ACL_DIAG_SUBMIT_GUARD_FAILED")
         if self.external:
             self.fail("PROFILE_ACL_DIAG_EXTERNAL_ROUTE_BLOCKED")
-        if ";OPERATION=OPERATION_BLOCKED;" not in marker:
-            self.fail("PROFILE_ACL_DIAG_DRY_RUN_NOT_REVIEW_BLOCKED")
-        application = self.store.application(self.app_id)
-        if application["state"] != "REVIEW_REQUIRED":
-            self.fail("PROFILE_ACL_DIAG_REVIEW_STATE_UNEXPECTED")
-        preflight = latest_preflight(self.store, self.app_id)
-        if (preflight["result"] != "UNKNOWN"
-                or preflight["reason"] != "ANSWER_REVIEW_UNKNOWN_ANSWER"
-                or preflight["answer_review"][0]["review_required"] is not True):
-            self.fail("PROFILE_ACL_DIAG_REVIEW_GATE_MISSING")
+        if ";OPERATION=OPERATION_COMPLETED;" not in marker:
+            self.fail("PROFILE_ACL_DIAG_DRY_RUN_NOT_COMPLETED")
 
 
 if __name__ == "__main__":

@@ -115,10 +115,10 @@ class ApplicationWorkerCrashTests(unittest.TestCase):
         self.profile_id = "pg-crash-" + uuid4().hex[:16]
         profile = dict(PROFILE, id=self.profile_id, email=f"{self.profile_id}@example.test")
         self.store.save_profile(profile)
-        record_approvals(self.store, self.profile_id)
         discover(self.store, self.origin, self.profile_id)
         job = self.store.jobs(self.profile_id)[0]
         self.application_id = prepare(self.store, job["id"], self.profile_id, self.root)
+        record_approvals(self.store, self.profile_id, self.application_id)
         self.worker_env = {
             key: os.environ[key]
             for key in ("PATH", "SYSTEMROOT", "WINDIR", "TEMP", "TMP", "LOCALAPPDATA", "APPDATA")

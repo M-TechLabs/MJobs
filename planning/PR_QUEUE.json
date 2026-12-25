@@ -3514,7 +3514,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-063-performance-learning-history",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-233 authored scope verified in protected PR #1302. Evidence docs/evidence/2026-12-13-mj-req-233-source-rate-bounds.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-234 bounded scope verified in protected PR #1344. Requirement advances to PARTIAL. Evidence docs/evidence/2026-12-13-verified-source-counts-and-pooling.json.\n\n2026-12-13 protected PR #1407. The Jobs view retains one cursor page, preserves compact explicit selections across pages, and retries the failed navigation destination. A single visible job can start a comparison selection. Large datasets in other views and sustained scale remain unverified. Evidence docs/evidence/2026-12-13-protected-local-workflow-evidence.json.\n\n2026-12-14. Protected PR #1436. Four earlier pagination assertions still expected accumulated pages. The regression now exercises the protected bounded page replacement behavior, exact failed-cursor retry, selection continuity and stale response rejection. The production pagination code is unchanged. Sustained performance and pagination in other views remain unverified. Evidence docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json.",
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-13: MJ-REQ-233 authored scope verified in protected PR #1302. Evidence docs/evidence/2026-12-13-mj-req-233-source-rate-bounds.json. Other queue requirements retain their own status.\n\n2026-12-13: MJ-REQ-234 bounded scope verified in protected PR #1344. Requirement advances to PARTIAL. Evidence docs/evidence/2026-12-13-verified-source-counts-and-pooling.json.\n\n2026-12-13 protected PR #1407. The Jobs view retains one cursor page, preserves compact explicit selections across pages, and retries the failed navigation destination. A single visible job can start a comparison selection. Large datasets in other views and sustained scale remain unverified. Evidence docs/evidence/2026-12-13-protected-local-workflow-evidence.json.\n\n2026-12-14. Protected PR #1436. Four earlier pagination assertions still expected accumulated pages. The regression now exercises the protected bounded page replacement behavior, exact failed-cursor retry, selection continuity and stale response rejection. The production pagination code is unchanged. Sustained performance and pagination in other views remain unverified. Evidence docs/evidence/2026-12-14-company-and-controlled-workflow-verification.json.\n\n2026-12-24: Draft PR #2066 (Refs #232) advances MJ-REQ-231; issue stays OPEN/PARTIAL. Initial code/test commit 2cdc8f3adce2b102eb21a6c0d6aaa992d73b2dbd bounded legacy /company-sources/view to 100 rows with truncation metadata, added a PostgreSQL test for the existing audit-index migration 20261222au01 (no migration was added) and a 2,000-source bounded-page PostgreSQL probe that runs whenever MJOBS_TEST_POSTGRES_URL is available (including hosted PostgreSQL integration/merge_group lanes; the opt-in env gate was removed in 4eff75beb34510e72e9c665adbc98f503e9656fc after merge-group run 51629411163 flagged the hosted skip). Review follow-up code/test commit 1878bcc006fd4ddf126b54921906b740205ac9dd makes every acceptance CLI/fixture caller paginate the view (public employer, employer baseline/observe, containment, monitoring, monitoring stack) and fail closed on truncation, missing cursor, duplicates or inconsistent pages, with >100-source unit and real-API SQLite tests. Evidence: docs/evidence/2026-12-24-mj-req-231-postgres-and-legacy-bound.md. Checks by exact revision: on 2cdc8f3, targeted SQLite company-source tests passed 51 passed/4 skipped/44 subtests and the disposable PostgreSQL guard run passed 2 tests in 11.16s (PostgreSQL was not repeated on 1878bcc); on 1878bcc, targeted acceptance unit/integration tests passed 302 passed/407 subtests; on 4a9d059, catalogue, progress, dashboard, check_repository, ownership index, commit provenance and git diff --check passed. On 4eff75beb (after merging origin/main 19b6206f463fd80886b2ba6f06b700511822893b), the disposable PostgreSQL guard run without the opt-in env passed 2 tests in 12.03s and targeted SQLite/new acceptance tests passed 68 passed/4 existing skips/49 subtests; hosted merge-group rerun pending. Hosted CI, independent exact-head review, full target volumes, browser memory, company workspace source listing and /company-sources registry pagination remain NOT_RUN or open; canonical acceptance matrices unchanged.",
       "slice_history": [
         {
           "issue_number": 235,
@@ -3541,6 +3541,41 @@
           "scope": "Ordinary RemoteOK source reads now use the shared bounded client and retain existing observable deadlines, pacing, error categories and fresh response semantics. Broader adapter parity remains open.",
           "validation": [
             "docs/evidence/2026-12-14-mj-req-234-remoteok-shared-client.json"
+          ]
+        },
+        {
+          "name": "Company-source pagination evidence and acceptance caller pagination",
+          "issue": 232,
+          "requirement_id": "MJ-REQ-231",
+          "status": "DRAFT_PARTIAL",
+          "source_commit": "1878bcc006fd4ddf126b54921906b740205ac9dd",
+          "initial_source_commit": "2cdc8f3adce2b102eb21a6c0d6aaa992d73b2dbd",
+          "pr_number": 2066,
+          "pr_url": "https://github.com/MulattoTech/MJobs/pull/2066",
+          "evidence_path": "docs/evidence/2026-12-24-mj-req-231-postgres-and-legacy-bound.md",
+          "recorded_at_utc": "2026-12-24T11:07:56Z",
+          "validation": "PASS by exact revision: on 2cdc8f3, targeted SQLite company-source tests 51 passed/4 skipped/44 subtests and disposable PostgreSQL guard 2 passed in 11.16s (test for the existing 20261222au01 audit-index migration; no migration added; not repeated on 1878bcc); on 1878bcc, targeted acceptance unit/integration 302 passed and 407 subtests; on 4a9d059, catalogue, progress, dashboard, check_repository, ownership index, commit provenance and git diff --check passed.",
+          "limitations": [
+            "Issue #232 / MJ-REQ-231 remains OPEN/PARTIAL; no canonical acceptance promotion.",
+            "Company workspace source listing and GET /company-sources registry remain unpaginated; legacy /company-sources/view requests with <=100 rows still omit pagination metadata.",
+            "Full target volumes, sustained load, browser memory, hosted CI, independent review and local gitleaks remain NOT_RUN or pending; no migration was added."
+          ]
+        },
+        {
+          "name": "Run company-source PostgreSQL scale probe in hosted integration lane",
+          "issue": 232,
+          "requirement_id": "MJ-REQ-231",
+          "status": "DRAFT_PARTIAL",
+          "source_commit": "4eff75beb34510e72e9c665adbc98f503e9656fc",
+          "merge_of_origin_main": "19b6206f463fd80886b2ba6f06b700511822893b",
+          "pr_number": 2066,
+          "pr_url": "https://github.com/MulattoTech/MJobs/pull/2066",
+          "evidence_path": "docs/evidence/2026-12-24-mj-req-231-postgres-and-legacy-bound.md",
+          "recorded_at_utc": "2026-12-24T17:35:43Z",
+          "validation": "PASS: removed the MJOBS_RUN_MJREQ231_TIMING opt-in skip so test_company_source_view_scale_232_postgres.py runs whenever MJOBS_TEST_POSTGRES_URL is available; no hosted_skip_contract entry was added or verifier changed; guard PostgreSQL run without opt-in env 2 passed in 12.03s; targeted SQLite/new acceptance tests 68 passed/4 existing skips/49 subtests; catalogue, progress, dashboard, check_repository, ownership index, py_compile, commit provenance and git diff --check passed on 4eff75beb.",
+          "limitations": [
+            "Merge-group rerun is pending; other gaps remain as recorded in the previous slice and evidence file.",
+            "No migration was added; the PostgreSQL test covers the existing 20261222au01 audit-index migration only."
           ]
         },
         {

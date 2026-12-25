@@ -7,6 +7,7 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications.preflight import (
+    build_preflight_result,
     latest_preflight,
     persist_preflight,
     questionnaire_fingerprint,
@@ -80,8 +81,8 @@ class ApplicationPreflightTests(unittest.TestCase):
             ],
         }
 
-        result = approved_preflight(PROFILE, {"provider": "mock-ats", "tenant": "example",
-                                                   "requisition": "B"}, questionnaire, set())
+        result = build_preflight_result(PROFILE, {"provider": "mock-ats", "tenant": "example",
+                                                  "requisition": "B"}, questionnaire, set())
 
         self.assertEqual(result["result"], "UNKNOWN")
         self.assertEqual(result["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")

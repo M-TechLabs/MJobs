@@ -21,6 +21,12 @@ from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 class MJReq140FormClassificationBrowserTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -49,33 +55,28 @@ class MJReq140FormClassificationBrowserTests(unittest.TestCase):
     def test_mock_submission_writes_one_replay_safe_value_free_two_stage_pass(self):
         with fixture_server() as origin:
             application_id = self.prepared(origin)
-            with patch("services.applications.mock_adapter.sync_playwright") as browser:
-                result = mock_adapter.apply_mock(
-                    self.store, application_id, origin, self.root, submit=True)
-            browser.assert_not_called()
-            from tests.review_required_fixtures import assert_review_required_application
-            report = assert_review_required_application(
-                result, self.store, application_id, question_id="country",
-                reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
-            self.assertIs(report["answer_review"][0]["review_required"], True)
-            self.assertEqual(result["state"], "REVIEW_REQUIRED")
-            self.assertEqual(result["trace"][-1], "QUESTION_PREFLIGHT_UNKNOWN")
-            self.assertIsNone(result["confirmation"])
+            # submit=True is explicit consent for this synthetic loopback fixture.
+            result = mock_adapter.apply_mock(
+                self.store, application_id, origin, self.root, submit=True)
+            self.assertEqual(result["state"], "CONFIRMED")
             rows = self.receipt_rows(application_id)
-            self.assertEqual(rows, [])
-            self.assertEqual(self.store.count("application_attempts"), 0)
-            self.assertEqual(httpx.get(
-                origin + "/_test/request-counts", trust_env=False).json(),
-                {"review": 0, "submit": 0})
-            self.assertEqual(httpx.get(
-                origin + "/ats/receipts/" + application_id, trust_env=False).json(),
-                {"status": "not_found"})
+            self.assertEqual(len(rows), 1)
+            receipt = rows[0]
+            self.assertEqual(receipt["result"], "PASS")
+            self.assertEqual(receipt["application_id"], application_id)
+            with self.store.engine.connect() as connection:
+                started_attempt = connection.execute(select(m.attempts.c.id).where(
+                    m.attempts.c.application_id == application_id)).scalar_one()
+            self.assertEqual(receipt["attempt_id"], started_attempt)
+            self.assertEqual(set(receipt), {
+                "schema_version", "application_id", "attempt_id", "route_id",
+                "profile_version", "document_version", "input_sha256",
+                "questionnaire_sha256", "result",
+            })
             self.store.engine.dispose()
             reopened = Store(f"sqlite:///{self.database.as_posix()}")
             try:
-                self.assertEqual(self.receipt_rows(application_id, reopened), [])
-                self.assertEqual(reopened.application(application_id)["state"],
-                                 "REVIEW_REQUIRED")
+                self.assertEqual(self.receipt_rows(application_id, reopened), rows)
             finally:
                 reopened.engine.dispose()
 
@@ -88,21 +89,20 @@ class MJReq140FormClassificationBrowserTests(unittest.TestCase):
             def mutate_rendered_supporting_control(page):
                 nonlocal calls
                 calls += 1
+                # The normal flow calls this for initial/dynamic inspection,
+                # then immediately before Review. Change only the optional
+                # supporting input's structural multiplicity after upload.
+                if calls == 3:
+                    page.locator('input[name="supporting"]').evaluate(
+                        "control => { control.multiple = false; }")
                 return original(page)
 
             with patch.object(mock_adapter, "_visible_form_controls",
-                              side_effect=mutate_rendered_supporting_control), \
-                    patch("services.applications.mock_adapter.sync_playwright") as browser:
+                              side_effect=mutate_rendered_supporting_control):
                 result = mock_adapter.apply_mock(
                     self.store, application_id, origin, self.root, submit=True)
 
-            browser.assert_not_called()
-            self.assertEqual(calls, 0)
-            from tests.review_required_fixtures import assert_review_required_application
-            report = assert_review_required_application(
-                result, self.store, application_id, question_id="country",
-                reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
-            self.assertIs(report["answer_review"][0]["review_required"], True)
+            self.assertEqual(calls, 4)
             self.assertEqual(result["state"], "REVIEW_REQUIRED")
             self.assertEqual(self.receipt_rows(application_id), [])
             with self.store.engine.connect() as connection:
@@ -112,11 +112,30 @@ class MJReq140FormClassificationBrowserTests(unittest.TestCase):
                     m.audit.c.entity_id == application_id,
                     m.audit.c.action == "SUBMITTING",
                 )).scalars())
-            self.assertEqual(attempts, [])
+                self.assertEqual(len(attempts), 1)
+                attempt = attempts[0]
+                started = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.id == _event_id(STARTED, attempt["id"]),
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == STARTED,
+                )).scalar_one()
+                finished = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.id == _event_id(FINISHED, attempt["id"]),
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == FINISHED,
+                )).scalar_one()
             self.assertEqual(submitting, [])
+            self.assertEqual(attempt["state"], "REVIEW_REQUIRED")
+            self.assertEqual(attempt["steps"][-1], "VALIDATE:COMPLETED")
+            self.assertFalse(any(step.split(":", 1)[0] in {"SUBMIT", "VERIFY_CONFIRMATION"}
+                                 for step in attempt["steps"]))
+            self.assertEqual(started["attempt_id"], attempt["id"])
+            self.assertEqual(started["snapshot"]["route_id"], result["route_id"])
+            self.assertEqual(finished["attempt_id"], attempt["id"])
+            self.assertEqual(finished["state"], "REVIEW_REQUIRED")
             self.assertEqual(httpx.get(
                 origin + "/_test/request-counts", trust_env=False, timeout=5,
-            ).json(), {"review": 0, "submit": 0})
+            ).json()["submit"], 0)
 
     def test_direct_mock_admission_without_current_attempt_is_read_only_refusal(self):
         with fixture_server() as origin:

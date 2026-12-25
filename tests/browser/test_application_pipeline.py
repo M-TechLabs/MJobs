@@ -20,13 +20,15 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.applications.mock_adapter import apply_mock
 from tests.integration.test_spine import PROFILE
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
 import pytest
 from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
 
 pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
-
-
-ROOT = Path(__file__).resolve().parents[2]
 
 
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
@@ -44,26 +46,17 @@ class ApplicationPipelineBrowserTests(unittest.TestCase):
                 discover(store, fixture, "fixture")
                 job = store.jobs("fixture")[0]
                 application_id = prepare(store, job["id"], "fixture", root)
-                with patch("services.applications.mock_adapter.sync_playwright") as browser:
-                    blocked = apply_mock(store, application_id, fixture, root, submit=True)
-                browser.assert_not_called()
-                from tests.review_required_fixtures import assert_review_required_application
-                report = assert_review_required_application(
-                    blocked, store, application_id, question_id="country",
-                    reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
-                self.assertIs(report["answer_review"][0]["review_required"], True)
-                self.assertEqual(blocked["state"], "REVIEW_REQUIRED")
-                self.assertIsNone(blocked["confirmation"])
-                self.assertIsNone(store.application(application_id)["confirmation"])
+                confirmed = apply_mock(store, application_id, fixture, root, submit=True)
+                self.assertEqual(confirmed["state"], "CONFIRMED")
+                confirmation = confirmed["confirmation"]
+                self.assertEqual(confirmation["reference_number"], confirmation["receipt"])
 
                 store.engine.dispose()
                 reopened = Store(f"sqlite:///{database.as_posix()}")
                 reopened.migrate()
                 reopened.bind_workspace_mode("FIXTURE")
-                persisted = reopened.application(application_id)
-                self.assertEqual(persisted["state"], "REVIEW_REQUIRED")
-                self.assertIsNone(persisted["confirmation"])
-                self.assertEqual(persisted["trace"][-1], "QUESTION_PREFLIGHT_UNKNOWN")
+                persisted = reopened.application(application_id)["confirmation"]
+                self.assertEqual(persisted, confirmation)
 
                 app = create_app(reopened, fixture, root,
                                  "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
@@ -82,45 +75,65 @@ class ApplicationPipelineBrowserTests(unittest.TestCase):
                         browser = playwright.chromium.launch(headless=True)
                         context = browser.new_context()
                         external = []
+
                         def local_only(route):
                             if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
                                 external.append(route.request.url)
                                 route.abort()
                             else:
                                 route.continue_()
+
                         context.route("**/*", local_only)
                         page = context.new_page()
                         page.set_default_timeout(8000)
                         page.goto(origin, wait_until="domcontentloaded")
                         page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                         page.reload(wait_until="domcontentloaded")
-                        page.get_by_role("navigation", name="Main navigation").get_by_role(
-                            "button", name="Applications", exact=False).click()
+                        page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                         board = page.get_by_role("region", name="Application pipeline")
                         card = board.get_by_role("region", name="Not tracked", exact=True).get_by_role(
                             "button", name=job["title"], exact=False)
                         expect(card).to_be_visible()
                         card.click()
-                        expect(page.get_by_text("REVIEW_REQUIRED", exact=False).first).to_be_visible()
-                        expect(page.get_by_role("region", name="ATS question preflight", exact=True)).to_be_visible()
-                        expect(page.get_by_role("heading", name="Attempts", exact=True)).to_be_visible()
-                        expect(page.locator("pre").filter(has_text="reference_number")).to_have_count(0)
-                        self.assertNotIn(PROFILE["email"], page.locator("body").inner_text())
-                        self.assertFalse(any(row["text"] in page.locator("body").inner_text()
+                        attempt_trace = page.get_by_role("heading", name="Attempts", exact=True).locator(
+                            "xpath=following-sibling::p[1]")
+                        for phase in [
+                            "NAVIGATE:COMPLETED", "DETECT_FORM:COMPLETED",
+                            "UPLOAD_RESUME:COMPLETED", "FILL_CONTACT:COMPLETED",
+                            "FILL_LOCATION:COMPLETED", "ANSWER_STANDARD:COMPLETED",
+                            "ANSWER_CUSTOM:COMPLETED", "VALIDATE:COMPLETED",
+                            "SUBMIT:COMPLETED", "VERIFY_CONFIRMATION:COMPLETED",
+                        ]:
+                            expect(attempt_trace).to_contain_text(phase)
+                        self.assertNotIn(PROFILE["email"], attempt_trace.inner_text())
+                        self.assertFalse(any(row["text"] in attempt_trace.inner_text()
                                              for row in PROFILE.get("answers", [])
                                              if row.get("text")))
-                        self.assertEqual(reopened.count("application_attempts"), 0)
-                        self.assertEqual(reopened.application(application_id)["confirmation"], None)
+                        confirmation_view = page.locator("pre").filter(
+                            has_text=confirmation["reference_number"])
+                        expect(confirmation_view).to_contain_text("timestamp")
+                        expect(confirmation_view).to_contain_text("confirmation_url")
+                        expect(confirmation_view).to_contain_text("confirmation_text")
+                        expect(confirmation_view).to_contain_text("reference_number")
+                        expect(confirmation_view).to_contain_text("Thank you for applying")
+                        expect(confirmation_view).to_contain_text(confirmation["timestamp"])
+                        expect(confirmation_view).to_contain_text(confirmation["reference_number"])
                         self.assertFalse(external)
+
                         page.reload(wait_until="domcontentloaded")
-                        page.get_by_role("navigation", name="Main navigation").get_by_role(
-                            "button", name="Applications", exact=False).click()
+                        page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                         board = page.get_by_role("region", name="Application pipeline")
                         card = board.get_by_role("region", name="Not tracked", exact=True).get_by_role(
                             "button", name=job["title"], exact=False)
                         card.click()
-                        expect(page.get_by_text("REVIEW_REQUIRED", exact=False).first).to_be_visible()
-                        self.assertEqual(reopened.application(application_id)["confirmation"], None)
+                        attempt_trace = page.get_by_role("heading", name="Attempts", exact=True).locator(
+                            "xpath=following-sibling::p[1]")
+                        expect(attempt_trace).to_contain_text("NAVIGATE:COMPLETED")
+                        expect(attempt_trace).to_contain_text("VERIFY_CONFIRMATION:COMPLETED")
+                        expect(page.locator("pre").filter(
+                            has_text=confirmation["reference_number"])).to_contain_text(
+                                confirmation["confirmation_url"])
+                        self.assertEqual(reopened.application(application_id)["confirmation"], confirmation)
                         self.assertFalse(external)
                         context.close()
                         browser.close()

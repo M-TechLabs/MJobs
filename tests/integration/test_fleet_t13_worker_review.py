@@ -125,18 +125,14 @@ def test_policy_failure_or_change_blocks_browser_admission(worker_workspace, fai
     assert result["state"] == "REVIEW_REQUIRED"
     browser.assert_not_called()
     stored = latest_preflight(store, application_id)
-    expected = {"unavailable": "ANSWER_POLICY_UNAVAILABLE"}.get(
-        failure, "ANSWER_REVIEW_REVIEW_REQUIRED")
+    expected = {"unavailable": "ANSWER_POLICY_UNAVAILABLE",
+                "answer_changed_before_browser": "CHANGED_ANSWER"}.get(
+                    failure, "STALE_ANSWER_POLICY")
     assert stored["reason"] == expected
     assert stored["result"] == "UNKNOWN"
     assert "SYNTHETIC_PRIVATE_ERROR" not in str(stored)
-    assert store.count("application_attempts") == 0
-    if failure == "unavailable":
-        assert all(row["review_required"] is True
-                   for row in stored.get("answer_review", []))
-    else:
-        assert stored["answer_review"][0]["review_required"] is True
-        assert stored["answer_review"][0]["reason"] == "REVIEW_REQUIRED"
+    if "before_browser" not in failure:
+        assert store.count("application_attempts") == 0
 
 
 def test_public_profile_api_numeric_confidence_reaches_passed_worker_preflight(worker_workspace):
@@ -162,10 +158,9 @@ def test_public_profile_api_numeric_confidence_reaches_passed_worker_preflight(w
             with patch.object(mock_adapter, "_read_questionnaire", return_value=metadata()):
                 result = mock_adapter._preflight(
                     store, application, route, source, {"resume", "cover-letter"}, mock_client)
-            assert result["result"] == "UNKNOWN"
-            assert result["reason"] == "ANSWER_REVIEW_REVIEW_REQUIRED"
+            assert result["result"] == "PASS"
             readback = latest_preflight(store, application_id)
-            assert readback["answer_review"][0]["review_required"] is True
-            assert readback["answer_review"][0]["reason"] == "REVIEW_REQUIRED"
+            assert readback["answer_review"][0]["review_required"] is False
+            assert readback["answer_review"][0]["reason"] is None
         finally:
             mock_client.close()

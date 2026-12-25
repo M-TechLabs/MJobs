@@ -11,9 +11,11 @@ from datetime import datetime, timezone
 import hashlib
 import json
 import re
-from urllib.parse import quote, urlsplit
+from urllib.parse import quote, urlencode, urlsplit
 
 from playwright.sync_api import expect
+
+from cli.company_source_pages import read_company_source_pages
 
 
 REQUIRED_CHECKS_BY_STEP = {
@@ -44,6 +46,20 @@ def _time(value):
     return datetime.fromisoformat(value.replace('Z', '+00:00')).astimezone(timezone.utc)
 
 
+def _sources(request, profile_id):
+    def fetch(params):
+        return request('/company-sources/view?' + urlencode(params))
+
+    rows = read_company_source_pages(
+        fetch, profile_id, fail=lambda code: _require(False, code),
+        error_code='EMPLOYER_SOURCE_VIEW_INVALID',
+    )
+    _require(all(isinstance(row, dict) and isinstance(row.get('id'), str)
+                 and isinstance(row.get('company_id'), str) for row in rows),
+             'EMPLOYER_SOURCE_VIEW_INVALID')
+    return rows
+
+
 def _preflight(page, request, profile_id):
     _require(isinstance(profile_id, str) and _ID.fullmatch(profile_id), 'EMPLOYER_PROFILE_INVALID')
     url = urlsplit(page.url)
@@ -61,7 +77,7 @@ def _preflight(page, request, profile_id):
 def begin_employer_observation(page, request, profile_id):
     """Read-only baseline before the first Sources collection in this journey."""
     profile = _preflight(page, request, profile_id)
-    sources = request('/company-sources/view?profile_id=' + quote(profile_id, safe=''))['company_sources']
+    sources = _sources(request, profile_id)
     jobs = request('/jobs?profile_id=' + quote(profile_id, safe=''))['jobs']
     return {'profile_id': profile_id, 'profile_version': profile['version'],
         'captured_at': datetime.now(timezone.utc).isoformat(),
@@ -116,7 +132,7 @@ def observe_employer_journey(page, request, profile_id, navigate, observe, initi
             and history_row.get('profile_id') == profile_id
             and history_row.get('status') == 'COMPLETED'
             and history_row.get('source') == 'mock-fixture', 'EMPLOYER_HISTORY_MISMATCH')
-        sources = request('/company-sources/view?profile_id=' + quote(profile_id, safe=''))['company_sources']
+        sources = _sources(request, profile_id)
         candidates = [row for row in sources if row.get('company_name') == 'Example Systems Inc.'
             and row.get('provider') == 'mock-ats' and row.get('tenant') == 'example'
             and row.get('collection_strategy') == 'FIXTURE'

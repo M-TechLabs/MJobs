@@ -1,4 +1,4 @@
-"""The mounted manual-auth API is profile-scoped and review-gated before auth."""
+"""The mounted manual-auth API is profile-scoped and side-effect bounded."""
 from pathlib import Path
 import tempfile
 import unittest
@@ -15,7 +15,8 @@ from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
-from tests.review_required_fixtures import assert_review_required_application
+
+
 import pytest
 from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
 
@@ -46,11 +47,9 @@ class ManualAuthRouterMountTests(unittest.TestCase):
                 m.routes.c.id == route_id)).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == route_id).values(
                 url=f"{self.origin}/ats/apply/{route['requisition']}?auth_expired=true"))
-        self.paused = apply_mock(self.store, self.application_id, self.origin, self.root,
-                                 submit=True)
-        assert_review_required_application(
-            self.paused, self.store, self.application_id,
-            question_id="country", reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
+        paused = apply_mock(self.store, self.application_id, self.origin, self.root,
+                            submit=True)
+        self.assertEqual(paused["state"], "AUTH_REQUIRED")
 
         self.client = TestClient(create_app(
             self.store, self.origin, self.root, operation_mode="FIXTURE"))
@@ -61,19 +60,37 @@ class ManualAuthRouterMountTests(unittest.TestCase):
         self.directory.cleanup()
 
     def test_mounted_mock_auth_route_opens_same_attempt_without_retry_or_submission(self):
-        self.assertEqual(self.paused["state"], "REVIEW_REQUIRED")
         before = self.store.application(self.application_id)
         attempts_before = self.store.count("application_attempts")
         operations_before = self.store.count("worker_operations")
+        with self.store.engine.connect() as connection:
+            attempt = connection.execute(select(m.attempts).where(
+                m.attempts.c.application_id == self.application_id
+            ).order_by(m.attempts.c.started_at.desc(), m.attempts.c.id.desc())).mappings().one()
+
         with patch("apps.api.manual_auth.open_mock_authentication",
                    return_value="MANUAL_AUTH_WINDOW_CLOSED") as open_window:
             response = self.client.post(self.url)
-        self.assertEqual(response.status_code, 409, response.text)
-        open_window.assert_not_called()
-        self.assertEqual(self.store.application(self.application_id)["state"], "REVIEW_REQUIRED")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {
+            "status": "MANUAL_AUTH_WINDOW_CLOSED",
+            "application_id": self.application_id,
+            "attempt_id": attempt["id"],
+        })
+        open_window.assert_called_once()
+        self.assertEqual(open_window.call_args.kwargs["application_id"], self.application_id)
+        self.assertEqual(open_window.call_args.kwargs["attempt_id"], attempt["id"])
+        self.assertEqual(self.store.application(self.application_id)["state"], "AUTH_REQUIRED")
         self.assertEqual(self.store.application(self.application_id)["trace"], before["trace"])
         self.assertEqual(self.store.count("application_attempts"), attempts_before)
-        self.assertEqual(self.store.count("worker_operations"), operations_before)
+        self.assertEqual(self.store.count("worker_operations"), operations_before + 1)
+        with self.store.engine.connect() as connection:
+            admission = connection.execute(select(m.operations).where(
+                m.operations.c.kind == "MANUAL_AUTH")).mappings().one()
+        self.assertEqual(admission["state"], "COMPLETED")
+        self.assertIsNone(admission["lease_expires_at"])
+        self.assertIsNone(self.store.application(self.application_id)["confirmation"])
         self.assertEqual(__import__("httpx").get(
             self.origin + "/_test/request-counts").json(), {"review": 0, "submit": 0})
 
@@ -89,11 +106,14 @@ class ManualAuthRouterMountTests(unittest.TestCase):
         self.assertEqual(wrong_profile.status_code, 404, wrong_profile.text)
         self.assertEqual(non_mock.status_code, 409, non_mock.text)
         open_window.assert_not_called()
-        self.assertEqual(self.store.count("application_attempts"), 0)
+        self.assertEqual(self.store.count("application_attempts"), 1)
         self.assertEqual(__import__("httpx").get(
             self.origin + "/_test/request-counts").json(), {"review": 0, "submit": 0})
 
     def test_manual_auth_rejects_stale_attempt_and_non_fixture_runtime(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.attempts).where(
+                m.attempts.c.application_id == self.application_id).values(state="COMPLETED"))
         with patch("apps.api.manual_auth.open_mock_authentication") as open_window:
             stale = self.client.post(self.url)
 
@@ -111,8 +131,8 @@ class ManualAuthRouterMountTests(unittest.TestCase):
         self.assertEqual(stale.status_code, 409, stale.text)
         self.assertEqual(non_fixture.status_code, 409, non_fixture.text)
         open_window.assert_not_called()
-        self.assertEqual(self.store.application(self.application_id)["state"], "REVIEW_REQUIRED")
-        self.assertEqual(self.store.count("application_attempts"), 0)
+        self.assertEqual(self.store.application(self.application_id)["state"], "AUTH_REQUIRED")
+        self.assertEqual(self.store.count("application_attempts"), 1)
         self.assertEqual(__import__("httpx").get(
             self.origin + "/_test/request-counts").json(), {"review": 0, "submit": 0})
 
@@ -125,6 +145,6 @@ class ManualAuthRouterMountTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 409, response.text)
         open_window.assert_not_called()
-        self.assertEqual(self.store.count("application_attempts"), 0)
+        self.assertEqual(self.store.count("application_attempts"), 1)
         self.assertEqual(__import__("httpx").get(
             self.origin + "/_test/request-counts").json(), {"review": 0, "submit": 0})

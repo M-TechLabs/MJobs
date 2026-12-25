@@ -10,16 +10,17 @@ from threading import Thread
 from unittest.mock import patch
 
 import pytest
-from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
-
-pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
-
 
 ROOT = Path(__file__).resolve().parents[2]
 requires_windows_connected = pytest.mark.skipif(
     sys.platform != "win32",
     reason="NOT_RUN: connected verifier requires Windows retained Job; see local Windows functional evidence",
 )
+
+
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 def command(*args, env=None):

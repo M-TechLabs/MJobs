@@ -24,6 +24,12 @@ from tests.integration.test_spine import PROFILE
 ROOT = Path(__file__).resolve().parents[2]
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
                      "Build apps/web before connected browser acceptance")
 class ManualAuthSessionConnectedBrowserTests(unittest.TestCase):
@@ -45,20 +51,11 @@ class ManualAuthSessionConnectedBrowserTests(unittest.TestCase):
                     connection.execute(m.routes.update().where(
                         m.routes.c.id == route_id).values(
                             url=f"{fixture}/ats/apply/{route['requisition']}?auth_expired=true"))
-                with patch("services.applications.mock_adapter.sync_playwright") as browser:
-                    paused = apply_mock(store, application_id, fixture, root, submit=True)
-                browser.assert_not_called()
-                from tests.review_required_fixtures import assert_review_required_application
-                report = assert_review_required_application(
-                    paused, store, application_id, question_id="country",
-                    reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
-                self.assertIs(report["answer_review"][0]["review_required"], True)
-                self.assertEqual(paused["state"], "REVIEW_REQUIRED")
+                paused = apply_mock(store, application_id, fixture, root, submit=True)
+                self.assertEqual(paused["state"], "AUTH_REQUIRED")
                 attempt_count = store.count("application_attempts")
-                self.assertEqual(attempt_count, 0)
                 expected_mock_profile = (root / application_id / "browser-profile").resolve()
-                self.assertFalse(expected_mock_profile.exists())
-                self.assertFalse((root / application_id / "browser-profile-selection.json").exists())
+                self.assertTrue(expected_mock_profile.is_dir())
 
                 app = create_app(store, fixture, root,
                                  "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
@@ -77,10 +74,12 @@ class ManualAuthSessionConnectedBrowserTests(unittest.TestCase):
                                              urlsplit(fixture).netloc}:
                         external_requests.append(parsed.netloc)
                     if parsed.path.endswith(("/manual-auth", "/mock-run")):
+                        # Retain only route, method, and the rerun's harmless control flag.
                         body = request.post_data_json if parsed.path.endswith("/mock-run") else None
                         ui_requests.append((request.method, parsed.path, body))
 
                 def record_response(response):
+                    # Record only the path; never retain a cookie value.
                     parsed = urlsplit(response.url)
                     if "set-cookie" in response.headers:
                         cookie_responses.append(parsed.path)
@@ -94,9 +93,11 @@ class ManualAuthSessionConnectedBrowserTests(unittest.TestCase):
                             if not thread.is_alive() or time.monotonic() > deadline:
                                 self.fail("Isolated manual-auth API did not start")
                             time.sleep(0.02)
+
                         with sync_playwright() as playwright:
                             browser = playwright.chromium.launch(headless=True)
                             context = browser.new_context()
+
                             def local_only(route):
                                 host = urlsplit(route.request.url).netloc
                                 if host not in {urlsplit(origin).netloc,
@@ -104,6 +105,7 @@ class ManualAuthSessionConnectedBrowserTests(unittest.TestCase):
                                     route.abort()
                                 else:
                                     route.continue_()
+
                             context.route("**/*", local_only)
                             page = context.new_page()
                             page.set_default_timeout(8000)
@@ -112,28 +114,65 @@ class ManualAuthSessionConnectedBrowserTests(unittest.TestCase):
                             page.goto(origin, wait_until="domcontentloaded")
                             page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                             page.reload(wait_until="domcontentloaded")
-                            page.get_by_role("navigation", name="Main navigation").get_by_role(
-                                "button", name="Applications", exact=False).click()
+                            page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
                             board = page.get_by_role("region", name="Application pipeline")
                             card = board.get_by_role("region", name="Not tracked", exact=True).get_by_role(
                                 "button", name=job["title"], exact=False)
                             expect(card).to_be_visible()
                             card.click()
+
                             auth_panel = page.get_by_role("region", name="Manual MOCK authentication")
-                            expect(auth_panel).to_have_count(0)
-                            expect(page.get_by_text("REVIEW_REQUIRED", exact=False).first).to_be_visible()
+                            expect(auth_panel).to_contain_text("AUTH_REQUIRED")
+                            expect(auth_panel).to_contain_text("MOCK fixture only")
+                            expect(auth_panel).to_contain_text("does not automatically rerun")
+                            expect(auth_panel).to_contain_text("does not collect or display credentials")
+                            self.assertEqual(auth_panel.locator(
+                                'input[type="password"], input[name*="cookie" i]').count(), 0)
+                            self.assertNotIn("mock_session", auth_panel.inner_text())
+                            self.assertNotIn("fixture-authenticated", auth_panel.inner_text())
+                            self.assertFalse(cookie_responses)
+
+                            # No implicit retry occurs while the review screen is opened.
                             self.assertEqual(ui_requests, [])
-                            self.assertEqual(open_window.call_count, 0)
-                            self.assertEqual(store.count("application_attempts"), attempt_count)
-                            self.assertEqual(store.application(application_id)["state"],
-                                             "REVIEW_REQUIRED")
+                            attempts_before_sign_in = store.count("application_attempts")
+                            with page.expect_response(lambda response:
+                                    response.url.endswith("/manual-auth")) as sign_in_response:
+                                auth_panel.get_by_role(
+                                    "button", name="Open MOCK sign-in", exact=True).click()
+                            self.assertEqual(sign_in_response.value.status, 200)
+                            open_window.assert_called_once()
+                            self.assertEqual(open_window.call_args.kwargs["application_id"], application_id)
+                            self.assertEqual(open_window.call_args.kwargs["mock_origin"], fixture)
+                            self.assertEqual(Path(open_window.call_args.kwargs["output_dir"]).resolve(), root.resolve())
+                            self.assertEqual(expected_mock_profile,
+                                             (root / open_window.call_args.kwargs["application_id"]
+                                              / "browser-profile").resolve())
+                            self.assertEqual(ui_requests, [(
+                                "POST", f"/profiles/fixture/applications/{application_id}/manual-auth", None)])
+                            self.assertEqual(store.count("application_attempts"), attempts_before_sign_in)
+                            self.assertEqual(store.application(application_id)["state"], "AUTH_REQUIRED")
                             self.assertFalse(external_requests)
                             self.assertFalse(cookie_responses)
-                            self.assertEqual(httpx.get(
-                                f"{fixture}/_test/request-counts").json()["submit"], 0)
-                            self.assertFalse(expected_mock_profile.exists())
-                            self.assertFalse((
-                                root / application_id / "browser-profile-selection.json").exists())
+                            self.assertEqual(httpx.get(f"{fixture}/_test/request-counts").json()["submit"], 0)
+
+                            # Rerun happens only after its separate click and stays non-submitting.
+                            rerun_button = auth_panel.get_by_role(
+                                "button", name="Rerun MOCK application", exact=True)
+                            expect(rerun_button).to_be_enabled()
+                            with page.expect_response(lambda response:
+                                    response.url.endswith("/mock-run") and response.status == 202):
+                                rerun_button.click()
+                            self.assertEqual(ui_requests[-1][:2], (
+                                "POST", f"/profiles/fixture/applications/{application_id}/mock-run"))
+                            payload=ui_requests[-1][2]
+                            self.assertEqual(set(payload), {"submit", "request_id"})
+                            self.assertIs(payload["submit"], False)
+                            self.assertRegex(payload["request_id"], r"^[0-9a-f-]{36}$")
+                            self.assertEqual(store.count("application_attempts"), attempt_count)
+                            self.assertEqual(store.application(application_id)["state"], "AUTH_REQUIRED")
+                            self.assertFalse(external_requests)
+                            self.assertFalse(cookie_responses)
+                            self.assertEqual(httpx.get(f"{fixture}/_test/request-counts").json()["submit"], 0)
                             context.close()
                             browser.close()
                     finally:
@@ -142,7 +181,3 @@ class ManualAuthSessionConnectedBrowserTests(unittest.TestCase):
                         sock.close()
                         store.engine.dispose()
                         self.assertFalse(thread.is_alive())
-
-
-if __name__ == "__main__":
-    unittest.main()

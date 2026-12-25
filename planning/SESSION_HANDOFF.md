@@ -1,6 +1,6 @@
-# PR #2019 answer approval gate (#106) - 2026-12-24
+# PR #2019 answer-review gate repair (#106 / MJ-REQ-105) - 2026-12-25
 
-Source commit 46c2b8b03f6115fd36c05bb198b8aeda4f30b31b replaces the topic allowlist with explicit per-question approval of exact answer text. Draft, not armed. Full suites are left to hosted CI. Known local failure: the review-queue near-wording browser test (matcher already rejects that pair on the merge base). Evidence: docs/evidence/2026-12-24-mj-req-105-answer-approval.json. Next: independent review of the exact head.
+Current branch `MulattoTech/fix-2019` is a draft PR #2019 repair on top of prior head `7f5ff4cc96a2031192c7e34a0674b64ddc50f76e`, merged with `origin/main` `fd2be6d0fb14e8985da0fb18c2b2e4ae2eb62c03` during this repair. The owner rule is **always ask the user to review per application; no automatic reuse**. Verified or profile-approved saved answers no longer auto-fill mock or owned applications or rehearsals. An explicit per-application review (`APPLICATION_ANSWER_REVIEWED`, recorded via `POST /profiles/{profile}/applications/{app}/answer-review-resumes`) binds the application, route, form fingerprint, question text, and exact answer digest; once valid, the reviewed answer fills through the normal mock/native pipeline. A merge migration `20261225am01` reconciles the answer-review and resume-outcome Alembic heads. Evidence: docs/evidence/2026-12-24-mj-req-105-answer-approval.json; historical confidence-tier evidence is marked superseded where it described automatic reuse. Exact final head and targeted results are reported on PR #2019; full suites were not run locally.
 
 ---
 

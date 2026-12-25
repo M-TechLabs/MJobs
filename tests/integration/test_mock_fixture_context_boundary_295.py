@@ -19,8 +19,9 @@ from services.applications.mock_adapter import (
 )
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from services.applications.preflight import latest_preflight
 from tests.integration.test_spine import PROFILE
+
+
 import pytest
 from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
 
@@ -110,25 +111,19 @@ class MockFixtureContextBoundary295Tests(unittest.TestCase):
                       side_effect=AssertionError("private profile path must stay unused")) as profile_path, \
                 patch.object(browser_profile_metadata, "record_browser_profile_use") as profile_use, \
                 patch.object(browser_profile_metadata, "record_browser_profile_auth_required") as profile_auth:
-            result = apply_mock(self.store, self.application_id, self.origin, self.root,
-                                submit=False, request_id=operation_id,
-                                fixture_browser_session=self.session(operation_id=operation_id))
+            with self.assertRaisesRegex(RuntimeError, "SYNTHETIC_NAVIGATION_STOP"):
+                apply_mock(self.store, self.application_id, self.origin, self.root,
+                           submit=False, request_id=operation_id,
+                           fixture_browser_session=self.session(operation_id=operation_id))
 
-        # Review-always: the preflight review gate stops the run before any
-        # browser context is created, while keeping private profile paths unused.
-        self.assertEqual(result["state"], "REVIEW_REQUIRED")
-        report = latest_preflight(self.store, self.application_id)
-        self.assertEqual(report["result"], "UNKNOWN")
-        self.assertEqual(report["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
-        self.assertTrue(report["answer_review"][0]["review_required"])
-        playwright.chromium.launch.assert_not_called()
-        browser.new_context.assert_not_called()
-        context.close.assert_not_called()
-        browser.close.assert_not_called()
+        playwright.chromium.launch.assert_called_once()
+        browser.new_context.assert_called_once_with(service_workers="block")
+        context.close.assert_called_once()
+        browser.close.assert_called_once()
         profile_path.assert_not_called()
         profile_use.assert_not_called()
         profile_auth.assert_not_called()
-        self.assertEqual(self.store.count("application_attempts"), 0)
+        self.assertEqual(self.store.application(self.application_id)["state"], "REVIEW_REQUIRED")
 
     def test_non_fixture_workspace_is_refused_before_browser(self):
         with self.store.engine.begin() as connection:

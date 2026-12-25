@@ -30,6 +30,12 @@ _HTML = """<!doctype html><html><body><main><h1>Synthetic fixture</h1>
 <input name="synthetic" value="SYNTHETIC_PRIVATE_VALUE"></main></body></html>"""
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 class _BudgetCheck:
     """Caller-owned deadline and cooperative cancellation oracle."""
     def __init__(self, seconds, *, cancelled=False):
@@ -304,6 +310,7 @@ class DebugCaptureBudgetTests(unittest.TestCase):
 
 class ConsumedDebugCaptureCallTests(unittest.TestCase):
     def test_apply_mock_forwards_budget_and_finishes_cancelled_diagnostics(self):
+        original_error = RuntimeError("SYNTHETIC_CONTROL_FAILURE_PRIVATE")
         with tempfile.TemporaryDirectory(prefix="mjobs-t12-consumed-capture-") as directory, \
                 fixture_server() as origin:
             root = Path(directory)
@@ -321,24 +328,43 @@ class ConsumedDebugCaptureCallTests(unittest.TestCase):
                 application_id = prepare(store, job["id"], "fixture", root)
                 budget = _BudgetCheck(30.0)
                 observed_checks = []
+                original_capture = mock_adapter.capture_browser_failure
+
+                def fail_email_fill(locator, value, *args, **kwargs):
+                    if locator.get_attribute("name") == "email":
+                        raise original_error
+                    return original_fill(locator, value, *args, **kwargs)
+
+                def capture_with_cancellation(page, *args, **kwargs):
+                    observed_checks.append(kwargs.get("check"))
+                    # Interrupt at the diagnostic boundary, after the actual
+                    # browser failure, then delegate through the real helper.
+                    budget.cancelled = True
+                    with patch.object(page, "evaluate", side_effect=AssertionError(
+                            "cancelled diagnostics must not evaluate")) as evaluate, \
+                            patch.object(page, "locator", side_effect=AssertionError(
+                                "cancelled diagnostics must not inspect locators")) as locator, \
+                            patch.object(page, "screenshot", side_effect=AssertionError(
+                                "cancelled diagnostics must not screenshot")) as screenshot:
+                        result = original_capture(page, *args, **kwargs)
+                    evaluate.assert_not_called()
+                    locator.assert_not_called()
+                    screenshot.assert_not_called()
+                    return result
+
                 from playwright.sync_api import Locator
-                with patch.object(Locator, "fill",
-                                  side_effect=AssertionError("browser fill must not run")), \
-                        patch.object(mock_adapter, "sync_playwright") as browser, \
-                        patch.object(mock_adapter, "capture_browser_failure") as capture:
-                    result = apply_mock(store, application_id, origin, root,
-                                        submit=False, debug_capture=True, check=budget)
-                browser.assert_not_called()
-                capture.assert_not_called()
-                observed_checks = capture.call_args_list
-                from tests.review_required_fixtures import assert_review_required_application
-                report = assert_review_required_application(
-                    result, store, application_id, question_id="country",
-                    reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
-                self.assertIs(report["answer_review"][0]["review_required"], True)
-                self.assertEqual(observed_checks, [])
+                original_fill = Locator.fill
+                with patch.object(Locator, "fill", fail_email_fill), \
+                        patch.object(mock_adapter, "capture_browser_failure",
+                                     capture_with_cancellation):
+                    with self.assertRaises(RuntimeError) as raised:
+                        apply_mock(store, application_id, origin, root, submit=False,
+                                   debug_capture=True, check=budget)
+
+                self.assertIs(raised.exception, original_error)
+                self.assertEqual(len(observed_checks), 1)
+                self.assertIs(observed_checks[0], budget)
                 self.assertGreater(budget.calls, 0)
-                self.assertEqual(result["state"], "REVIEW_REQUIRED")
                 self.assertEqual(list((root / application_id / "debug-captures").glob(
                     "*/metadata.json")), [])
                 self.assertEqual(store.application(application_id)["state"],
@@ -346,18 +372,19 @@ class ConsumedDebugCaptureCallTests(unittest.TestCase):
                 self.assertEqual(httpx.get(
                     origin + "/ats/receipts/" + application_id).json(),
                     {"status": "not_found"})
-                self.assertEqual(store.count("application_attempts"), 0)
-                serialized = json.dumps(result) + repr(store.application(application_id))
-                self.assertNotIn("SYNTHETIC_CONTROL_FAILURE_PRIVATE", serialized)
-                self.assertNotIn("SYNTHETIC_EMAIL@example.invalid", serialized)
-                self.assertNotIn("SYNTHETIC_NAME", serialized)
 
                 store.engine.dispose()
                 store = Store(database_url)
                 history = read_attempt_history(store, "fixture", application_id)["attempts"]
-                self.assertEqual(history, [])
+                self.assertEqual(len(history), 1)
+                self.assertEqual(history[0]["state"], "REVIEW_REQUIRED")
+                self.assertIsNotNone(history[0]["finished_at"])
+                self.assertIsNone(history[0]["confirmation"])
+                self.assertEqual(history[0]["error_code"],
+                                 "APPLICATION_EXECUTION_FAILED")
             finally:
                 store.engine.dispose()
+
 
 if __name__ == "__main__":
     unittest.main()

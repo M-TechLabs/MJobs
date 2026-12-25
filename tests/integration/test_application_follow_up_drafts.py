@@ -16,7 +16,8 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.tracking.applications import set_application_pipeline_status
 from tests.integration.test_spine import PROFILE
-from tests.review_required_fixtures import assert_review_required_application
+
+
 import pytest
 from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
 
@@ -218,13 +219,9 @@ class ApplicationFollowUpDraftTests(unittest.TestCase):
                         url=urlunsplit((live_origin.scheme, live_origin.netloc,
                                         old_url.path, old_url.query, old_url.fragment))))
             submitted = apply_mock(self.store, application_id, origin, self.root, submit=True)
-        self.assertEqual(submitted["state"], "REVIEW_REQUIRED")
-        report = assert_review_required_application(
-            submitted, self.store, application_id,
-            question_id="country", reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
-        self.assertTrue(report["answer_review"][0]["review_required"])
+        self.assertEqual(submitted["state"], "CONFIRMED")
         attempts_before_read = self.store.count("application_attempts")
-        self.assertEqual(attempts_before_read, 0)
+        self.assertEqual(attempts_before_read, 1)
         response = self.client.get(
             "/profiles/fixture/application-follow-up-drafts?quiet_days=1")
         self.assertEqual(response.status_code, 200, response.text)

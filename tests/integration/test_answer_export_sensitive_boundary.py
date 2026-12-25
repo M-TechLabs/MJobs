@@ -15,12 +15,6 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
-import pytest
-from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
-
-pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
-
-
 PARAPHRASES = (
     "Have you served in the armed forces?",
     "What are your pronouns?",
@@ -37,6 +31,12 @@ PARAPHRASES = (
     "Do you confirm that the information provided is true and complete?",
     "Which medical software have you used to track your own medical condition?",
 )
+
+
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 def approved_answer(answer_id, question, text="SYNTHETIC_SAVED_ANSWER"):

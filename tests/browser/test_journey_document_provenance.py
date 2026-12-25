@@ -19,7 +19,12 @@ from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
-from tests.review_required_fixtures import assert_review_required_application
+
+
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class JourneyDocumentProvenanceTests(unittest.TestCase):
@@ -123,17 +128,26 @@ prove_unique_cover_letter_artifacts(
                 result = apply_mock(
                     store, application_id, origin, root, request_id="journey-provenance-upload",
                 )
-                report = assert_review_required_application(
-                    result, store, application_id, question_id="country",
-                    reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
-                self.assertIs(report["answer_review"][0]["review_required"], True)
-                self.assertEqual(result["state"], "REVIEW_REQUIRED")
-                self.assertEqual(result["trace"][-1], "QUESTION_PREFLIGHT_UNKNOWN")
+                preflight = api.get(
+                    f"/profiles/fixture/applications/{application_id}"
+                ).json().get("question_preflight")
+                self.assertEqual(result["state"], "DRY_RUN_COMPLETE",
+                                 {"application": result, "question_preflight": preflight})
                 initial_history = read_attempt_history(store, "fixture", application_id)
                 self.assertEqual(initial_history["application_id"], application_id)
                 self.assertEqual(initial_history["profile_id"], "fixture")
-                self.assertEqual(initial_history["attempts"], [])
-                self.assertEqual(store.count("application_attempts"), 0)
+                self.assertEqual(len(initial_history["attempts"]), 1)
+                attempt = initial_history["attempts"][0]
+                self.assertEqual(attempt["profile_version"], application["profile_version"])
+                self.assertEqual(attempt["document_version"], application["document_version"])
+                manifest = attempt["verified_uploads"]
+                self.assertEqual({(row["kind"], row["document_id"]) for row in manifest},
+                                 set(expected_uploads))
+                for entry in manifest:
+                    document = expected_uploads[(entry["kind"], entry["document_id"])]
+                    pdf_path = root / application_id / document["files"]["pdf"]
+                    self.assertEqual(entry["sha256"], document["sha256"]["pdf"])
+                    self.assertEqual(entry["size_bytes"], pdf_path.stat().st_size)
 
             store.engine.dispose()
             reopened = Store(database_url)
@@ -143,9 +157,12 @@ prove_unique_cover_letter_artifacts(
                 self.assertEqual(recovered_application["profile_id"], "fixture")
                 self.assertEqual(recovered_application["job_id"], job["id"])
                 self.assertEqual(recovered_application["document_version"], application["document_version"])
-                self.assertEqual(recovered_application["state"], "REVIEW_REQUIRED")
                 recovered_history = read_attempt_history(reopened, "fixture", application_id)
-                self.assertEqual(recovered_history["attempts"], [])
+                self.assertEqual(recovered_history["attempts"][0]["verified_uploads"], manifest)
+                self.assertEqual(recovered_history["attempts"][0]["profile_version"],
+                                 application["profile_version"])
+                self.assertEqual(recovered_history["attempts"][0]["document_version"],
+                                 application["document_version"])
 
                 with TestClient(create_app(reopened, origin, root,
                         "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as recovered_api:

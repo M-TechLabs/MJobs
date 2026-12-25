@@ -894,7 +894,7 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
             '[aria-label="Answer Bank confirmation for question 1"]'
         )
         confirmation.get_by_label(
-            "I confirm this answer is accurate and may be reused", exact=True
+            "I confirm this answer is accurate and may be suggested for review", exact=True
         ).check()
         with self.page.expect_response(
             lambda response: response.request.method == "PUT"

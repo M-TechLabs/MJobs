@@ -11,6 +11,11 @@ from sqlalchemy.orm.exc import NoResultFound
 from packages.persistence import models as m
 from packages.persistence.store import identity
 from services.applications.attempt_history import AttemptConflict
+from services.applications.answer_review_gate import (
+    active_application_answer_reviews, record_application_answer_review,
+    review_approves_question,
+)
+from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
 from services.applications.preflight import latest_preflight
 from services.applications.run_requests import queue_mock_run, read_mock_run
 
@@ -53,20 +58,23 @@ def _question(preflight, question_id):
 
 
 def _answer(profile, answer_id, question, approvals=(), field_type=None):
-    """Resume never automatically reuses a saved answer.
-
-    Every answer must be reviewed and entered for this specific application,
-    so a saved-bank binding is always rejected as review-required.
-    """
+    """Return the exact saved answer selected by an explicit per-application review."""
     matches = [row for row in profile.get("answers", [])
                if row.get("id") == answer_id]
     if len(matches) != 1:
         raise AttemptConflict("APPLICATION_ANSWER_NOT_APPROVED")
     answer = matches[0]
-    if (answer.get("user_approved") is not True or not answer.get("text", "").strip()
-            or _normalized(answer.get("question")) != _normalized(question)):
+    saved_question = answer.get("question")
+    legacy_slot_match = (
+        answer_id in MOCK_ANSWER_SLOTS and saved_question is None
+        and bool(_normalized(question))
+    )
+    if (answer.get("verified") is not True or answer.get("user_approved") is not True
+            or not isinstance(answer.get("text"), str) or not answer["text"].strip()
+            or not (_normalized(saved_question) == _normalized(question)
+                    or legacy_slot_match)):
         raise AttemptConflict("APPLICATION_ANSWER_NOT_APPROVED")
-    raise AttemptConflict("APPLICATION_ANSWER_REVIEW_REQUIRED")
+    return answer
 
 
 def _public_answer(answer):
@@ -137,6 +145,14 @@ def _binding(store, profile_id, application_id, value):
 
 def admit_resume(store, profile_id, application_id, value):
     binding = _binding(store, profile_id, application_id, value)
+    profile = store.profile(profile_id)
+    answer = _answer(profile, binding["answer_id"], binding["question"],
+                     field_type=binding["question_id"])
+    record_application_answer_review(
+        store, profile_id, application_id,
+        question_id=binding["question_id"], question=binding["question"],
+        answer_id=answer["id"], metadata_fingerprint=binding["form_fingerprint"],
+    )
     return queue_mock_run(
         store, profile_id, application_id, submit=False,
         request_id=value["request_id"], resume_binding=binding,
@@ -156,6 +172,16 @@ def validate_resume_binding(store, operation):
     })
     if current != binding:
         raise AttemptConflict("APPLICATION_ANSWER_REVIEW_STALE")
+    reviews = active_application_answer_reviews(
+        store, binding["profile_id"], binding["application_id"],
+        metadata_fingerprint=binding["form_fingerprint"],
+    )
+    if not review_approves_question(
+            next((row for row in reviews
+                  if row.get("question_id") == binding["question_id"]), None),
+            store.profile(binding["profile_id"]), binding["question_id"],
+            binding["question"], {binding["answer_id"]}):
+        raise AttemptConflict("APPLICATION_ANSWER_REVIEW_REQUIRED")
 
 
 def complete_resume_result(store, connection, operation):
