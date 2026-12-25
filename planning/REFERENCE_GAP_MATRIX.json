@@ -393,8 +393,11 @@
       ]
     },
     "MJ-REF-049": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-25-acceptance-records-123-148-135-468-460-465.md"
+      ],
+      "note": "Campaign funnel integration (8 passed) and API integration (5 passed) ran on candidate 0faaba03d11dea9b09a966b896c9f9093e3169dc; connected browser/chart reconciliation passed (1 passed) on candidate 956374983f1a18811a00a829671e1ab42b1a5be9. Prerequisite MJ-REF-048 (#459) remains PARTIAL. The issue's explicit campaign-lineage/disambiguation contract, durable deduplicated attribution by campaign/source/profile/time with denominators and unknown outcomes, and exact API/chart drill-through remain outstanding; keep PARTIAL."
     },
     "MJ-REF-050": {
       "result": "PARTIAL",
@@ -417,8 +420,11 @@
       "evidence": []
     },
     "MJ-REF-054": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-25-acceptance-records-123-148-135-468-460-465.md"
+      ],
+      "note": "Application-kit manifest unit tests (8 passed) and route tests (20 passed) ran on candidate 0faaba03d11dea9b09a966b896c9f9093e3169dc; the headless browser prepare/review/download check passed (1 passed) on candidate 956374983f1a18811a00a829671e1ab42b1a5be9 and passed again after the local web build (1 passed in 7.71s). MJ-REQ-100 (#101) is PASS and issue #101 is CLOSED, but MJ-REQ-137 remains PARTIAL, so the full prerequisite contract is not accepted; keep PARTIAL."
     },
     "MJ-REF-055": {
       "result": "PARTIAL",
@@ -434,10 +440,12 @@
       ]
     },
     "MJ-REF-057": {
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-12-14-mj-ref-057-resume-editor-preview-version.json"
-      ]
+        "docs/evidence/2026-12-14-mj-ref-057-resume-editor-preview-version.json",
+        "docs/evidence/2026-12-25-acceptance-records-123-148-135-468-460-465.md"
+      ],
+      "note": "PASS on candidate 956374983f1a18811a00a829671e1ab42b1a5be9: the real-API integration test passed (4 tests) and the headless companion browser journey passed (1 test), proving supported-page capture/canonical resolution, job-linked resume and cover drafting with review provenance, and untrusted-page/privacy/review-only safeguards. All listed prerequisites are PASS, including MJ-REQ-100 after #2175 merged and issue #101 closed; no external submission is claimed."
     },
     "MJ-REF-058": {
       "result": "PARTIAL",
