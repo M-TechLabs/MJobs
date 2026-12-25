@@ -71,8 +71,9 @@ class World:
             return dict(company_sources=[{**self.source, 'profile_id': 'profile1', 'profile_company_associated': True,
                 'source_version': source_version(self.source), 'monitoring': self.monitor}],
                 total_count=1, limit=100, has_more=False, next_cursor=None)
-        if path == '/company-sources':
-            return dict(company_sources=[copy.deepcopy(self.source)])
+        if path == '/company-sources' or path.startswith('/company-sources?'):
+            return dict(company_sources=[copy.deepcopy(self.source)],
+                        total_count=1, limit=100, has_more=False, next_cursor=None)
         if path.endswith('/fixture-monitoring'):
             if method == 'PUT':
                 self.monitor = dict(source_id='source1', source_version=source_version(self.source), profile_id='profile1',
