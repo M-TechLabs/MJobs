@@ -68,6 +68,41 @@ class CoverLetterFacts101Tests(unittest.TestCase):
             finally:
                 store.engine.dispose()
 
+    def test_confirmed_manual_entry_preserves_user_entered_origin(self):
+        from services.documents.cover_letter import (
+            build_cover_letter,
+            with_verified_company_identity,
+        )
+
+        job = {
+            "id": "manual-job",
+            "title": "Platform Engineer",
+            "company": "Example Corp",
+            "skills": ["Python"],
+            "description": "Responsibilities:\n- Build Python services.\n",
+            "attributes": {"company_identity": "USER_ENTERED_UNVERIFIED"},
+        }
+        verified_job = with_verified_company_identity(job)
+        self.assertEqual(verified_job["attributes"]["company_identity"], "VERIFIED")
+        self.assertEqual(verified_job["attributes"]["company_identity_origin"], "USER_ENTERED")
+        profile = {
+            "id": "fixture",
+            "name": "Test Applicant",
+            "facts": [{
+                "id": "fact-python",
+                "kind": "skill",
+                "text": "Built Python services in production.",
+                "source": "Manual entry",
+                "verified": True,
+                "user_approved": True,
+                "confidence": 95,
+            }],
+        }
+        _, context = build_cover_letter(profile, verified_job, profile["facts"])
+        self.assertEqual(context["company_identity"], "VERIFIED")
+        self.assertEqual(context["company_identity_origin"], "USER_ENTERED")
+        self.assertNotIn("company_identity_origin", context["job_snapshot"]["attributes"])
+
 
 if __name__ == "__main__":
     unittest.main()
