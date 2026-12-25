@@ -230,7 +230,9 @@ describe('ATS resume compatibility panel', () => {
     expect(container.textContent).toContain('Unknown signals excluded: vendor-format');
     expect(container.textContent).toContain('Original document hash unchanged');
     expect(container.textContent).toContain(DOCUMENT_SHA);
-    expect(container.textContent).toContain('Provider-specific applicability remains UNKNOWN.');
+    expect(container.textContent).toContain(
+      'Vendor-specific resume profiles are moved to after 1.0; provider-specific applicability remains UNKNOWN.',
+    );
     expect(container.textContent).not.toContain('Generate resume');
     expect(container.textContent).not.toContain('Edit resume');
   });
