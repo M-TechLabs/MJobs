@@ -241,8 +241,11 @@ class ApplicationAnswerMatchingReviewFlowBrowserTests(unittest.TestCase):
                                 f"/profiles/fixture/applications/{first_application}/answers/match")) as aligned:
                         lookup.click()
                     self.assertEqual(aligned.value.status, 200, aligned.value.text())
-                    self.assertFalse(aligned.value.json()["review_gate"]["review_required"])
+                    self.assertTrue(aligned.value.json()["review_gate"]["review_required"])
+                    self.assertEqual(aligned.value.json()["review_gate"]["reason"], "REVIEW_REQUIRED")
                     self.assertEqual(len(aligned.value.json()["candidates"]), 2)
+                    self.assertTrue(all(candidate["review_required"] is True
+                                        for candidate in aligned.value.json()["candidates"]))
                     exact.get_by_role(
                         "button", name=("Select answer as draft: "
                                         "I have five years of synthetic professional experience.")).click()
@@ -261,7 +264,13 @@ class ApplicationAnswerMatchingReviewFlowBrowserTests(unittest.TestCase):
                     expect(candidates.get_by_role("listitem", name="Answer match 1")).to_have_count(0)
                     expect(question_group.get_by_role(
                         "button", name="Select answer as draft:", exact=False)).to_have_count(0)
-                    expect(answer).to_have_value("")
+                    # The selected draft text is user-editable local draft
+                    # content; it is no longer tied to a saved answer id and
+                    # remains unreviewed and unexportable after the edit.
+                    expect(answer).to_have_value(
+                        "I have five years of synthetic professional experience.")
+                    expect(review).not_to_be_checked()
+                    expect(export).to_be_disabled()
                     self.assertFalse(any(
                         item["body"] == {"question": changed_question}
                         for item in matching_requests))
@@ -438,7 +447,11 @@ class ApplicationAnswerMatchingReviewFlowBrowserTests(unittest.TestCase):
                     expect(sensitive_group.get_by_role(
                         "region", name="Saved answer matches")).to_have_count(0)
                     expect(sensitive_group.get_by_role(
-                        "textbox", name="Answer", exact=True)).to_have_value("")
+                        "textbox", name="Answer", exact=True)).to_have_value(
+                            "I have five years of synthetic professional experience.")
+                    expect(sensitive_group.get_by_label(
+                        "I reviewed this exact answer for this job", exact=True)).not_to_be_checked()
+                    expect(export_button).to_be_disabled()
                     self.assertEqual(len(matching_requests), previous_match_count)
 
                     self.assertEqual(outside, [])

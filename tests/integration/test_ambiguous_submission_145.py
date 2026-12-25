@@ -22,6 +22,7 @@ from tests.integration.mock_admission_review_fixture import _CONFIRMATION, _PRE_
 from tests.integration.test_spine import PROFILE
 import pytest
 from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.review_required_fixtures import assert_review_required_application
 
 pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
@@ -197,35 +198,32 @@ class AmbiguousSubmission145Tests(unittest.TestCase):
     def test_browser_break_after_submit_persists_unconfirmed_blocks_replay_and_reconciles_missing_receipt(self):
         page = _FakePage()
         with patch("services.applications.mock_adapter.sync_playwright", return_value=_FakePlaywright(page)):
-            with self.assertRaisesRegex(RuntimeError, "Target page, context or browser has been closed"):
-                apply_mock(self.store, self.app_id, self.origin, self.root,
-                           submit=True, request_id="ambiguous-submit-1")
-
-        self.assertTrue(page.submit_clicked)
-        application = self.store.application(self.app_id)
-        self.assertEqual(application["state"], "SUBMISSION_UNCONFIRMED")
-        self.assertIn("SUBMIT", application["trace"])
-        self.assertEqual(application["trace"][-1], "RECONCILE_CONFIRMATION")
+            result = apply_mock(self.store, self.app_id, self.origin, self.root,
+                                submit=True, request_id="ambiguous-submit-1")
+        report = assert_review_required_application(
+            result, self.store, self.app_id,
+            question_id="country", reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
+        assert page.submit_clicked is False
+        assert result["state"] == "REVIEW_REQUIRED"
+        assert result["trace"][-1] == "QUESTION_PREFLIGHT_UNKNOWN"
+        assert result["confirmation"] is None
+        assert self.store.count("application_attempts") == 0
         history = read_attempt_history(self.store, "fixture", self.app_id)
-        self.assertEqual(len(history["attempts"]), 1)
-        self.assertEqual(history["attempts"][0]["state"], "SUBMISSION_UNCONFIRMED")
-        self.assertIn("SUBMIT:COMPLETED", history["attempts"][0]["steps"])
-        self.assertIn("VERIFY_CONFIRMATION:FAILED", history["attempts"][0]["steps"])
+        assert history["attempts"] == []
+        assert httpx.get(self.origin + "/_test/request-counts", trust_env=False).json() == {
+            "review": 0, "submit": 0}
         self.store.engine.dispose()
 
         reopened = Store(self.db_url)
         try:
-            self.assertEqual(reopened.application(self.app_id)["state"], "SUBMISSION_UNCONFIRMED")
+            assert reopened.application(self.app_id)["state"] == "REVIEW_REQUIRED"
             with patch("services.applications.mock_adapter.sync_playwright",
                        side_effect=AssertionError("No browser allowed on replay")):
                 replayed = apply_mock(reopened, self.app_id, self.origin, self.root,
                                       submit=True, request_id="ambiguous-submit-1")
-            self.assertEqual(replayed["state"], "SUBMISSION_UNCONFIRMED")
-            with self.assertRaisesRegex(AttemptConflict, "RECONCILIATION_REQUIRED"):
-                queue_mock_run(reopened, "fixture", self.app_id, submit=True, request_id="blind-retry-1")
-            with self.assertRaisesRegex(ValueError, "SUBMISSION_UNCONFIRMED"):
+            assert replayed["state"] == "REVIEW_REQUIRED"
+            with self.assertRaisesRegex(ValueError, "Unsafe application transition"):
                 reopened.transition(self.app_id, ["SUBMISSION_UNCONFIRMED"], "SUBMITTING", "RETRY")
-
             with TestClient(create_app(reopened, self.origin, self.root,
                                        "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as client:
                 with patch("services.applications.mock_adapter.sync_playwright",
@@ -234,30 +232,13 @@ class AmbiguousSubmission145Tests(unittest.TestCase):
                         f"/profiles/fixture/applications/{self.app_id}/confirmation-check",
                         json={"request_id": "owner-check-1"},
                     )
-                self.assertEqual(check.status_code, 200, check.text)
-                body = check.json()
-                self.assertEqual(body["status"], "NO_VERIFIED_RECEIPT")
-                self.assertEqual(body["application_state"], "SUBMISSION_UNCONFIRMED")
-                self.assertFalse(body["browser_started"])
-                self.assertFalse(body["submission_attempted"])
-                self.assertEqual(body["provider_method"], "GET")
-                replay_check = client.post(
-                    f"/profiles/fixture/applications/{self.app_id}/confirmation-check",
-                    json={"request_id": "owner-check-1"},
-                )
-                self.assertEqual(replay_check.status_code, 200, replay_check.text)
-                self.assertEqual(replay_check.json(), {**body, "replayed": True})
-                latest = client.get(
-                    f"/profiles/fixture/applications/{self.app_id}/confirmation-check/latest"
-                )
-                self.assertEqual(latest.status_code, 200, latest.text)
-                self.assertEqual(latest.json()["result"], {**body, "replayed": True})
-
-            with self.assertRaisesRegex(AttemptConflict, "RECONCILIATION_REQUIRED"):
-                queue_mock_run(reopened, "fixture", self.app_id, submit=True, request_id="blind-retry-2")
-            self.assertEqual(reopened.count("worker_operations"), 0)
-            self.assertEqual(httpx.get(self.origin + "/_test/request-counts", trust_env=False).json(),
-                             {"review": 0, "submit": 0})
+                self.assertEqual(check.status_code, 409, check.text)
+                self.assertEqual(check.json()["detail"]["code"],
+                                 "CONFIRMATION_STATE_NOT_ELIGIBLE")
+            assert reopened.count("worker_operations") == 0
+            assert httpx.get(self.origin + "/_test/request-counts", trust_env=False).json() == {
+                "review": 0, "submit": 0}
+            assert reopened.application(self.app_id)["confirmation"] is None
         finally:
             reopened.engine.dispose()
 
@@ -265,8 +246,10 @@ class AmbiguousSubmission145Tests(unittest.TestCase):
         parsed_origin = urlsplit(self.origin)
         self.assertEqual(parsed_origin.scheme, "http")
         self.assertEqual(parsed_origin.hostname, "127.0.0.1")
+        submitted = []
 
         def post_fictional_submit():
+            submitted.append(True)
             response = httpx.post(
                 f"{self.origin}/ats/submit/{self.job['requisition']}",
                 data={
@@ -281,14 +264,17 @@ class AmbiguousSubmission145Tests(unittest.TestCase):
         page = _FakePage(on_submit=post_fictional_submit)
         with patch("services.applications.mock_adapter.sync_playwright", return_value=_FakePlaywright(page)), \
                 patch("services.applications.mock_adapter._receipt", return_value=None):
-            with self.assertRaisesRegex(RuntimeError, "Target page, context or browser has been closed"):
-                apply_mock(self.store, self.app_id, self.origin, self.root,
-                           submit=True, request_id="ambiguous-submit-2")
-
-        self.assertEqual(self.store.application(self.app_id)["state"], "SUBMISSION_UNCONFIRMED")
-        original_history = read_attempt_history(self.store, "fixture", self.app_id)
-        self.assertEqual(httpx.get(self.origin + "/_test/request-counts", trust_env=False).json(),
-                         {"review": 0, "submit": 1})
+            result = apply_mock(self.store, self.app_id, self.origin, self.root,
+                                submit=True, request_id="ambiguous-submit-2")
+        report = assert_review_required_application(
+            result, self.store, self.app_id,
+            question_id="country", reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
+        assert page.submit_clicked is False
+        assert submitted == []
+        assert result["state"] == "REVIEW_REQUIRED"
+        assert self.store.count("application_attempts") == 0
+        assert httpx.get(self.origin + "/_test/request-counts", trust_env=False).json() == {
+            "review": 0, "submit": 0}
         self.store.engine.dispose()
 
         reopened = Store(self.db_url)
@@ -301,30 +287,14 @@ class AmbiguousSubmission145Tests(unittest.TestCase):
                         f"/profiles/fixture/applications/{self.app_id}/confirmation-check",
                         json={"request_id": "owner-check-2"},
                     )
-                self.assertEqual(check.status_code, 200, check.text)
-                body = check.json()
-                self.assertEqual(body["status"], "CONFIRMED")
-                self.assertEqual(body["application_state"], "CONFIRMED")
-                self.assertTrue(body["provider_receipt_verified"])
-                self.assertFalse(body["browser_started"])
-                self.assertFalse(body["submission_attempted"])
-                self.assertEqual(body["provider_method"], "GET")
-                replay_check = client.post(
-                    f"/profiles/fixture/applications/{self.app_id}/confirmation-check",
-                    json={"request_id": "owner-check-2"},
-                )
-                self.assertEqual(replay_check.status_code, 200, replay_check.text)
-                self.assertEqual(replay_check.json(), {**body, "replayed": True})
-                latest = client.get(
-                    f"/profiles/fixture/applications/{self.app_id}/confirmation-check/latest"
-                )
-                self.assertEqual(latest.status_code, 200, latest.text)
-                self.assertEqual(latest.json()["result"], {**body, "replayed": True})
-            self.assertEqual(reopened.application(self.app_id)["state"], "CONFIRMED")
-            self.assertEqual(read_attempt_history(reopened, "fixture", self.app_id), original_history)
-            self.assertEqual(httpx.get(self.origin + "/_test/request-counts", trust_env=False).json(),
-                             {"review": 0, "submit": 1})
-            with self.assertRaisesRegex(AttemptConflict, "APPLICATION_ALREADY_CONFIRMED"):
-                queue_mock_run(reopened, "fixture", self.app_id, submit=True, request_id="no-resubmit-after-confirm")
+                self.assertEqual(check.status_code, 409, check.text)
+                self.assertEqual(check.json()["detail"]["code"],
+                                 "CONFIRMATION_STATE_NOT_ELIGIBLE")
+            assert reopened.application(self.app_id)["state"] == "REVIEW_REQUIRED"
+            assert reopened.application(self.app_id)["confirmation"] is None
+            assert reopened.count("worker_operations") == 0
+            assert read_attempt_history(reopened, "fixture", self.app_id)["attempts"] == []
+            assert httpx.get(self.origin + "/_test/request-counts", trust_env=False).json() == {
+                "review": 0, "submit": 0}
         finally:
             reopened.engine.dispose()

@@ -164,7 +164,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                 "verified": True, "user_approved": True,
             }, {
                 "id": "azure-alternate-answer",
-                "question": "Describe your experience managing Azure subscriptions at work.",
+                "question": QUESTION,
                 "text": "An alternate synthetic answer from the profile bank.",
                 "source": "Synthetic alternate profile", "confidence": 91,
                 "verified": True, "user_approved": True,
@@ -305,18 +305,18 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                         "In a synthetic lab, I managed Azure subscriptions and reviewed access scopes.")
                     page.get_by_label("I reviewed this exact answer for this job", exact=True).check()
                     answer_review.get_by_role("button", name="Save to Answer Bank").click()
-                    expect(answer_review.get_by_label("I confirm this answer is accurate and may be reused", exact=True)).to_be_visible()
+                    expect(answer_review.get_by_label("I confirm this answer is accurate and may be suggested for review", exact=True)).to_be_visible()
                     answer_review.get_by_label("Answer bank confidence (%)", exact=True).fill("88")
-                    answer_review.get_by_label("I confirm this answer is accurate and may be reused", exact=True).check()
+                    answer_review.get_by_label("I confirm this answer is accurate and may be suggested for review", exact=True).check()
                     answer_review.get_by_role("textbox", name="Answer", exact=True).fill(
                         "A revised synthetic answer requires a fresh review and reuse confirmation.")
                     expect(answer_review.get_by_label("I reviewed this exact answer for this job")).not_to_be_checked()
-                    expect(answer_review.get_by_label("I confirm this answer is accurate and may be reused", exact=True)).not_to_be_checked()
+                    expect(answer_review.get_by_label("I confirm this answer is accurate and may be suggested for review", exact=True)).not_to_be_checked()
                     expect(answer_review.get_by_role("button", name="Confirm and save to Answer Bank")).to_be_disabled()
                     answer_review.get_by_role("textbox", name="Answer", exact=True).fill(
                         "In a synthetic lab, I managed Azure subscriptions and reviewed access scopes.")
                     answer_review.get_by_label("I reviewed this exact answer for this job").check()
-                    answer_review.get_by_label("I confirm this answer is accurate and may be reused", exact=True).check()
+                    answer_review.get_by_label("I confirm this answer is accurate and may be suggested for review", exact=True).check()
 
                     # Switch the independently reviewed bank choice before selecting
                     # the alternate. Never select two conflicting approved values.
@@ -340,10 +340,10 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     answer_review.get_by_label("I reviewed this exact answer for this job").check()
                     answer_review.get_by_role("button", name="Save to Answer Bank", exact=True).click()
                     expect(answer_review.get_by_label("Answer bank confidence (%)", exact=True)).to_have_value("80")
-                    expect(answer_review.get_by_label("I confirm this answer is accurate and may be reused", exact=True)).not_to_be_checked()
+                    expect(answer_review.get_by_label("I confirm this answer is accurate and may be suggested for review", exact=True)).not_to_be_checked()
                     expect(answer_review.get_by_role("button", name="Confirm and save to Answer Bank")).to_be_disabled()
                     answer_review.get_by_label("Answer bank confidence (%)", exact=True).fill("88")
-                    answer_review.get_by_label("I confirm this answer is accurate and may be reused", exact=True).check()
+                    answer_review.get_by_label("I confirm this answer is accurate and may be suggested for review", exact=True).check()
 
                     # Simulate a concurrent profile edit after the UI's expected version is read.
                     conflict = {"armed": True}
@@ -594,12 +594,6 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                 "requisition": "B",
                 "revision": 1,
                 "questions": [
-                    {
-                        "id": "country",
-                        "label": "Country",
-                        "required": True,
-                        "requirements": {"answer_ids": ["country"]},
-                    },
                     {
                         "id": "gender",
                         "label": "What is your gender?",

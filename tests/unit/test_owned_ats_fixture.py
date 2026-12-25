@@ -8,8 +8,6 @@ import pytest
 
 from services.applications.form_analysis import analyze_controls
 from services.applications.upload_integrity import snapshot_bytes
-from tests.answer_approval_fixtures import approvals_for
-
 
 
 def fixture_inputs(provider="greenhouse", *, custom=False):
@@ -20,7 +18,7 @@ def fixture_inputs(provider="greenhouse", *, custom=False):
     ]
     if custom:
         controls.append({"tag": "textarea", "name": "availability",
-                         "aria_label": "Can you work weekends?"})
+                         "aria_label": "Which days are you available?"})
     documents = []
     for kind in ("resume", "cover-letter"):
         content = b"%PDF-1.4\nsynthetic " + kind.encode()
@@ -29,13 +27,13 @@ def fixture_inputs(provider="greenhouse", *, custom=False):
                                         hashlib.sha256(content).hexdigest()))
     route = ("https://boards.greenhouse.io/example/jobs/12345" if provider == "greenhouse"
              else "https://jobs.lever.co/example/01234567-89ab-cdef-0123-456789abcdef")
-    answers = [{"id": "availability-1", "question": "Can you work weekends?",
-                "text": "Yes, weekends are available.", "verified": True, "user_approved": True}]
-    return {"answer_approvals": approvals_for(answers), "workspace_mode": "FIXTURE", "application_id": "application-1", "provider": provider,
+    return {"workspace_mode": "FIXTURE", "application_id": "application-1", "provider": provider,
                 "route": {"provider": provider, "url": route}, "origin": "http://127.0.0.1:8765",
                 "page_url": "http://127.0.0.1:8765/owned/application", "template": b"<form>owned fixture</form>",
                 "analysis": analyze_controls(controls), "profile": {"id": "profile-1", "version": 3,
-                    "email": "synthetic@example.invalid", "answers": answers}, "document_version": 4,
+                    "email": "synthetic@example.invalid", "answers": [{"id": "availability-1",
+                        "question": "Which days are you available?", "text": "Weekdays only.",
+                        "verified": True, "user_approved": True}]}, "document_version": 4,
                 "documents": documents,
                 "reviewed_fields": ({"field_key": "availability", "answer_id": "availability-1"},)
                 if custom else ()}
@@ -49,7 +47,7 @@ def test_contract_is_immutable_and_contains_no_applicant_values(provider):
     assert validate_fixture(contract, **inputs) == contract
     assert contract.provider == provider
     assert contract.reviewed_fields[0].field_key == "availability"
-    assert "Yes, weekends are available." not in repr(contract)
+    assert "Weekdays only." not in repr(contract)
     assert "synthetic@example.invalid" not in repr(contract)
     assert "%PDF" not in repr(contract)
     with pytest.raises(FrozenInstanceError):
@@ -95,8 +93,8 @@ def test_changed_reviewed_input_is_rejected(change):
     elif change == "document_id":
         current["documents"][0] = replace(current["documents"][0], document_id="other-document")
     elif change == "question":
-        current["analysis"]["fields"][-1]["aria_label"] = "Can you work nights?"
-        current["profile"]["answers"][0]["question"] = "Can you work nights?"
+        current["analysis"]["fields"][-1]["aria_label"] = "Which nights are you available?"
+        current["profile"]["answers"][0]["question"] = "Which nights are you available?"
     elif change == "template":
         current["template"] += b"changed"
     elif change == "origin":

@@ -152,22 +152,20 @@ class ApplicationSupportingDocumentTests(unittest.TestCase):
             result = apply_mock(
                 self.store, self.application_id, origin, self.root, submit=False,
             )
-            self.assertEqual(result["state"], "DRY_RUN_COMPLETE")
-            with self.store.engine.connect() as connection:
-                attempts = connection.execute(select(m.attempts.c.steps).where(
-                    m.attempts.c.application_id == self.application_id,
-                )).scalar_one()
-            self.assertIn("UPLOAD_SUPPORTING_DOCUMENTS:COMPLETED", attempts)
+            self.assertEqual(result["state"], "REVIEW_REQUIRED")
+            report = self.store.application(self.application_id)["trace"]
+            self.assertEqual(result["trace"][-1], "QUESTION_PREFLIGHT_UNKNOWN")
+            self.assertEqual(self.store.count("application_attempts"), 0)
+            from services.applications.preflight import latest_preflight
+            preflight = latest_preflight(self.store, self.application_id)
+            self.assertEqual(preflight["result"], "UNKNOWN")
+            self.assertTrue(preflight["answer_review"][0]["review_required"])
+            self.assertNotIn("supporting-evidence.txt", __import__("json").dumps(preflight))
             import httpx
             self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
-                             {"review": 1, "submit": 0})
-            self.assertEqual(httpx.get(origin + "/_test/supporting-uploads").json(), {
-                "uploads": [{
-                    "filename": "supporting-evidence.txt",
-                    "size_bytes": len(b"Synthetic, unreviewed supporting document."),
-                    "sha256": revision["sha256"],
-                }],
-            })
+                             {"review": 0, "submit": 0})
+            self.assertEqual(httpx.get(origin + "/_test/supporting-uploads").json(),
+                             {"uploads": []})
 
         with self.store.engine.connect() as connection:
             event = connection.execute(select(m.audit).where(

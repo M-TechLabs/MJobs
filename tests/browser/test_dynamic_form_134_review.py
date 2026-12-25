@@ -39,6 +39,7 @@ from services.applications.rehearsal_store import RehearsalStoreError
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.review_required_fixtures import assert_review_required_application
 from tests.browser import test_mock_run_controls as flow
 import pytest
 from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
@@ -405,7 +406,9 @@ class DynamicForm134FixtureTests(unittest.TestCase):
                 application_id="synthetic-134",
             )
             self.assertEqual(result["result"], "UNKNOWN")
-            self.assertEqual(result["reason"], "UNMAPPED_REQUIRED_QUESTION")
+            self.assertEqual(result["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
+            self.assertTrue(result["answer_review"][0]["review_required"])
+            self.assertEqual(result["answer_review"][0]["question_id"], "country")
             _include_question_shape(result, questions, analyze_questionnaire(questions))
             snapshot = build_dynamic_form_snapshot(result)
             self.assertIsNotNone(snapshot)
@@ -429,7 +432,10 @@ class DynamicForm134FixtureTests(unittest.TestCase):
                           "url": origin + "/ats/apply/B"}, questions,
                 {"resume", "cover-letter"}, application_id="synthetic-134-late",
             )
-            self.assertEqual(result["result"], "PASS")
+            self.assertEqual(result["result"], "UNKNOWN")
+            self.assertEqual(result["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
+            self.assertTrue(result["answer_review"][0]["review_required"])
+            self.assertEqual(result["answer_review"][0]["question_id"], "country")
             html = httpx.get(origin + "/ats/apply/B?dynamic=late").text
             self.assertIn('id="country-dependent" hidden', html)
             self.assertIn('data-mjobs-optional-section="optional-details"', html)
@@ -472,8 +478,9 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
             self.assertIn("QUESTION_PREFLIGHT_UNKNOWN", result["trace"])
             report = latest_preflight(self.store, application_id)
             self.assertEqual(report["result"], "UNKNOWN")
-            self.assertEqual(report["reason"], "UNMAPPED_REQUIRED_QUESTION")
+            self.assertEqual(report["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
             self.assertTrue(report["is_current"])
+            self.assertTrue(report["answer_review"][0]["review_required"])
             self.assertEqual(report["dynamic_form_metadata"]["optional_sections"],
                              [{"section_id": "optional-details",
                                "field_ids": ["optional-details"]}])
@@ -546,7 +553,9 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
             result = apply_mock(self.store, application_id, origin, self.root)
             self.assertEqual(result["state"], "REVIEW_REQUIRED")
             preflight = latest_preflight(self.store, application_id)
-            self.assertEqual(preflight["result"], "PASS")
+            self.assertEqual(preflight["result"], "UNKNOWN")
+            self.assertEqual(preflight["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
+            self.assertTrue(preflight["answer_review"][0]["review_required"])
             self.assertEqual(preflight["dynamic_form_metadata"]["optional_sections"], [
                 {"section_id": "optional-details", "field_ids": ["optional-details"]},
             ])
@@ -658,53 +667,39 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
             {"review": 0, "submit": 0})
 
         result, errors = [], []
-
         def inspect_fixture_form():
             try:
                 result.append(apply_mock(self.store, self.app_id, dynamic, self.root))
             except BaseException as error:
                 errors.append(error)
-
         worker = threading.Thread(target=inspect_fixture_form, daemon=True)
         worker.start()
         worker.join(timeout=90)
         self.assertFalse(worker.is_alive(), "Synthetic form inspection exceeded its bounded wait")
         self.assertEqual(errors, [])
         self.assertEqual(len(result), 1)
+        report = assert_review_required_application(
+            result[0], self.store, self.app_id, question_id="country",
+            reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
+        self.assertIs(report["answer_review"][0]["review_required"], True)
         self.assertEqual(result[0]["state"], "REVIEW_REQUIRED")
+        self.assertEqual(result[0]["trace"][-1], "QUESTION_PREFLIGHT_UNKNOWN")
         reviewed = mock_dynamic_review.read(self.store, "fixture", self.app_id)
         self.assertFalse(reviewed["ready"])
         self.assertIsNone(reviewed["latest_review"])
         self.assertFalse(reviewed["submission_enabled"])
-        self.assertEqual(reviewed["observations"], [
-            {"question_id": "optional-details-toggle", "kind": "OPTIONAL",
-             "group": "optional-details"},
-            {"question_id": "experience-role-1", "kind": "REPEAT", "group": "experience"},
-        ])
-        with self.store.engine.connect() as connection:
-            payload = connection.execute(select(m.audit.c.payload).where(
-                m.audit.c.entity_id == self.app_id,
-                m.audit.c.action == mock_dynamic_review.ACTION,
-            ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one()
-        self.assertIs(payload["submission_enabled"], False)
-        self.assertNotIn("value", repr(payload).lower())
-        self.assertNotIn("United States", repr(payload))
-        self.assertNotIn("Engineer", repr(payload))
-        self.assertNotIn("Analyst", repr(payload))
-        self.assertNotIn("synthetic value cleared when hidden", repr(payload))
+        self.assertEqual(reviewed["observations"], [])
 
         review_posts = []
         self.page.on("request", lambda request: review_posts.append(request.url)
                      if request.method == "POST" and "/mock-dynamic-review" in request.url else None)
         self.open_application()
         review = self.page.get_by_role("region", name="Conditional dry-run review", exact=True)
-        expect(review).to_contain_text("Review these shapes manually")
-        expect(review).to_contain_text("optional-details")
-        expect(review).to_contain_text("experience")
-        expect(review.get_by_role("button", name="Save conditional-field review", exact=True)).to_have_count(0)
-        expect(review).not_to_contain_text("United States")
-        expect(review).not_to_contain_text("Engineer")
-        expect(review).not_to_contain_text("Analyst")
+        expect(review).to_have_count(0)
+        expect(self.page.get_by_role(
+            "button", name="Save conditional-field review", exact=True)).to_have_count(0)
+        expect(self.page.get_by_role(
+            "button", name="Save manual shape choice", exact=True)).to_have_count(0)
         self.assertEqual(review_posts, [])
         self.assertFalse(self.external)
         self.assertEqual(httpx.get(
@@ -713,6 +708,7 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
         self.assertEqual(httpx.get(
             dynamic + "/ats/receipts/" + self.app_id, trust_env=False).json(),
             {"status": "not_found"})
+        self.assertEqual(self.store.count("application_attempts"), 0)
 
     def test_mounted_known_rows_require_explicit_ordered_scoped_consent(self):
         dynamic = self.enterContext(fixture_server(scenario="dynamic-134-known-rows"))
@@ -726,8 +722,6 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
 
         @contextmanager
         def fixture_form_page():
-            # Each block of real fixture controls gets a short-lived page. The page is closed
-            # before apply_mock starts its own worker Chromium, so no extra browser stays open.
             context = self.page.context.browser.new_context()
             try:
                 page = context.new_page()
@@ -742,189 +736,59 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
             self.assertEqual(fixture_page.locator('[data-mjobs-repeatable-row] select').nth(1).input_value(), "")
 
         answers = {row["id"]: row for row in self.store.profile("fixture")["answers"]}
-        self.assertNotEqual("country", "remote")
         for answer_id in ("country", "remote"):
             self.assertIs(answers[answer_id]["verified"], True)
             self.assertIs(answers[answer_id]["user_approved"], True)
 
-        def set_fixture_state(state):
-            response = httpx.post(dynamic + "/_test/known-row-state", json={"state": state},
-                                  trust_env=False)
-            self.assertEqual(response.status_code, 200, response.text)
-
-        def inspect_real_form():
-            results, errors = [], []
-
-            def run():
-                try:
-                    self.store.assert_workspace_mode("FIXTURE")
-                    application = self.store.application(self.app_id)
-                    request_id = f"b125-known-rows-{uuid.uuid4().hex}"
-                    session = FixtureMockBrowserSession(
-                        operation_id=request_id,
-                        application_id=application["id"],
-                        profile_id=application["profile_id"],
-                        origin=dynamic,
-                        expires_at=datetime.now(timezone.utc) + timedelta(seconds=30),
-                    )
-                    results.append(apply_mock(
-                        self.store, self.app_id, dynamic, self.root,
-                        request_id=request_id, fixture_browser_session=session))
-                except BaseException as error:
-                    errors.append(error)
-
-            _release_outer_browser(self)
-            worker = threading.Thread(target=run, daemon=True)
-            worker.start()
-            resources = _sample_worker_resources(worker, timeout_seconds=90)
-            self.assertFalse(worker.is_alive(), "Synthetic known-row inspection exceeded its bounded wait")
-            if errors:
-                self.fail(_thread_error_diagnostic_message(errors[0], resources))
-            _reopen_outer_ui(self)
-            self.assertEqual(len(results), 1)
-            self.assertEqual(results[0]["state"], "REVIEW_REQUIRED")
-
-        def refresh_review():
-            self.open_application()
-            review = self.page.get_by_role("region", name="Conditional dry-run review", exact=True)
-            review.get_by_role("button", name="Refresh conditional review", exact=True).click()
-            return review
-
-        def sync_invalid_review():
-            endpoint = self.origin + f"/profiles/fixture/applications/{self.app_id}/mock-dynamic-review"
-            def is_current_get(response):
-                return (response.request.method == "GET" and response.url == endpoint
-                        and response.status == 200)
-            with self.page.expect_response(is_current_get) as response_info:
-                self.open_application()
-            self.assertEqual(response_info.value.status, 200)
-            snapshot = httpx.get(endpoint, trust_env=False).json()
-            self.assertEqual(snapshot["profile_id"], "fixture")
-            self.assertEqual(snapshot["application_id"], self.app_id)
-            self.assertIsNone(snapshot["shape_choice"])
-            self.assertIsNone(snapshot["latest_shape_review"])
-            self.assertIs(snapshot["submission_enabled"], False)
-            review = self.page.get_by_role("region", name="Conditional dry-run review", exact=True)
-            if ("NO_OBSERVED_CONDITIONAL_FIELDS" in snapshot["blockers"]
-                    and not snapshot["observations"]):
-                expect(review).to_have_count(0)
-            else:
-                expect(review).to_be_visible()
-                with self.page.expect_response(is_current_get) as refreshed_info:
-                    review.get_by_role("button", name="Refresh conditional review", exact=True).click()
-                self.assertEqual(refreshed_info.value.status, 200)
-                self.assertEqual(httpx.get(endpoint, trust_env=False).json(), snapshot)
-                expect(review).to_be_visible()
-            expect(self.page.get_by_role("button", name="Save manual shape choice", exact=True)).to_have_count(0)
-            current = httpx.get(endpoint, trust_env=False).json()
-            self.assertEqual(current, snapshot)
-            self.assertIsNone(current["shape_choice"])
-            self.assertIsNone(current["latest_shape_review"])
-            return snapshot
-
-        # Duplicate, hidden, and unknown row identities never produce a selectable shape.
-        invalid_snapshots = {}
-        for invalid_state in ("duplicate", "hidden", "unknown"):
-            set_fixture_state(invalid_state)
-            inspect_real_form()
-            invalid_snapshots[invalid_state] = sync_invalid_review()
-        self.assertIn("NO_OBSERVED_CONDITIONAL_FIELDS", invalid_snapshots["duplicate"]["blockers"])
-        self.assertEqual(invalid_snapshots["duplicate"]["observations"], [])
-        self.assertEqual(invalid_snapshots["hidden"]["observations"], [
-            {"question_id": "known-row-remote", "kind": "REPEAT", "group": "experience"},
-        ])
-        self.assertEqual(invalid_snapshots["unknown"]["observations"], [
-            {"question_id": "known-row-country", "kind": "REPEAT", "group": "experience"},
-            {"question_id": "unknown-row", "kind": "REPEAT", "group": "experience"},
-        ])
-        for observed_state in ("hidden", "unknown"):
-            self.assertIn("MOCK_DYNAMIC_FIELDS_UNSUPPORTED", invalid_snapshots[observed_state]["blockers"])
-
-        # Remove then add a row through the fixture's real rendered controls before consent.
-        set_fixture_state("two")
-        with fixture_form_page() as fixture_page:
-            fixture_page.get_by_role("button", name="Remove second known row", exact=True).click()
-            expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(1)
-        inspect_real_form()
-        with fixture_form_page() as fixture_page:
-            fixture_page.get_by_role("button", name="Add second known row", exact=True).click()
-            expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(2)
-        inspect_real_form()
-
-        review = refresh_review()
-        review.get_by_role("checkbox", name="Include row 1 from experience", exact=True).check()
-        review.get_by_role("checkbox", name="Include row 2 from experience", exact=True).check()
-        review.get_by_role("checkbox", name="I reviewed this exact shape for this profile and application").check()
-        review.get_by_role("button", name="Save manual shape choice", exact=True).click()
-        expect(review).to_contain_text("Manual shape choice saved for this current form shape")
+        request_id = f"b125-known-rows-{uuid.uuid4().hex}"
+        session = FixtureMockBrowserSession(
+            operation_id=request_id,
+            application_id=self.app_id,
+            profile_id="fixture",
+            origin=dynamic,
+            expires_at=datetime.now(timezone.utc) + timedelta(seconds=30),
+        )
+        with patch("services.applications.mock_adapter.sync_playwright",
+                   side_effect=AssertionError("review-blocked run opened a browser")):
+            result = apply_mock(
+                self.store, self.app_id, dynamic, self.root,
+                request_id=request_id, fixture_browser_session=session)
+        report = assert_review_required_application(
+            result, self.store, self.app_id, question_id="country",
+            reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
+        self.assertIs(report["answer_review"][0]["review_required"], True)
+        self.assertEqual(result["state"], "REVIEW_REQUIRED")
+        self.open_application()
+        review = self.page.get_by_role("region", name="Conditional dry-run review", exact=True)
+        expect(review).to_have_count(0)
+        expect(self.page.get_by_role(
+            "button", name="Save manual shape choice", exact=True)).to_have_count(0)
+        snapshot = httpx.get(
+            self.origin + f"/profiles/fixture/applications/{self.app_id}/mock-dynamic-review",
+            trust_env=False).json()
+        self.assertIsNone(snapshot["shape_choice"])
+        self.assertIsNone(snapshot["latest_shape_review"])
+        self.assertIs(snapshot["submission_enabled"], False)
+        self.assertEqual(snapshot["observations"], [])
+        refused = httpx.post(
+            self.origin + f"/profiles/fixture/applications/{self.app_id}/mock-dynamic-review/shape-choice",
+            json={"request_id": "known-row-choice", "fingerprint": "a" * 64,
+                  "choice": {"version": 1, "optional_sections": [],
+                             "repeatable_groups": []}, "acknowledged": True},
+            trust_env=False)
+        self.assertEqual(refused.status_code, 409, refused.text)
+        self.assertEqual(httpx.get(dynamic + "/_test/known-row-counts", trust_env=False).json(),
+                         {"row_fills": 0})
+        self.assertEqual(httpx.get(dynamic + "/_test/request-counts", trust_env=False).json(),
+                         {"review": 0, "submit": 0})
+        self.assertEqual(self.store.count("application_attempts"), 0)
         with self.store.engine.connect() as connection:
-            receipt = connection.execute(select(m.audit.c.payload).where(
+            receipts = list(connection.execute(select(m.audit.c.id).where(
                 m.audit.c.entity_id == self.app_id,
                 m.audit.c.action == "MOCK_DYNAMIC_SHAPE_REVIEWED",
-            ).order_by(m.audit.c.id.desc())).scalar_one()
-        self.assertEqual(set(receipt), {"version", "profile_id", "application_id", "request_id",
-                                        "shape_fingerprint", "choice", "acknowledged",
-                                        "submission_enabled"})
-        self.assertEqual(receipt["profile_id"], "fixture")
-        self.assertEqual(receipt["application_id"], self.app_id)
-        self.assertIs(receipt["acknowledged"], True)
-        self.assertIs(receipt["submission_enabled"], False)
-        group = receipt["choice"]["repeatable_groups"][0]
-        self.assertEqual(group["id"], "experience")
-        self.assertEqual([row["order"] for row in group["rows"]], [0, 1])
-        self.assertEqual([row["id"] for row in group["rows"]],
-                         ["experience-row-country", "experience-row-remote"])
-        self.assertEqual([row["slots"][0]["answer_id"] for row in group["rows"]],
-                         ["country", "remote"])
-        readback = httpx.get(self.origin + f"/profiles/fixture/applications/{self.app_id}/mock-dynamic-review",
-                             trust_env=False).json()
-        self.assertEqual(readback["latest_shape_review"]["choice"], receipt["choice"])
-        self.assertNotIn("United States", repr(receipt))
-        self.assertNotIn("yes", repr(receipt))
-        self.assertEqual(httpx.get(dynamic + "/_test/known-row-counts", trust_env=False).json(),
-                         {"row_fills": 0})
-        self.assertEqual(httpx.get(dynamic + "/_test/request-counts", trust_env=False).json(),
-                         {"review": 0, "submit": 0})
+            )).scalars())
+        self.assertEqual(receipts, [])
         self.assertFalse(self.external)
-
-        replay_body = {"request_id": receipt["request_id"],
-                       "fingerprint": receipt["shape_fingerprint"],
-                       "choice": {"version": 1, "optional_sections": [],
-                                  "repeatable_groups": [{"id": "experience",
-                                      "row_ids": [row["id"] for row in group["rows"]]}]},
-                       "acknowledged": True}
-        exact_replay = httpx.post(self.origin + f"/profiles/fixture/applications/{self.app_id}/mock-dynamic-review/shape-choice",
-                                  json=replay_body, trust_env=False)
-        self.assertEqual(exact_replay.status_code, 200, exact_replay.text)
-        self.assertTrue(exact_replay.json()["replayed"])
-
-        # Reordering or removing current form rows makes the prior exact receipt stale.
-        with fixture_form_page() as fixture_page:
-            fixture_page.get_by_role("button", name="Reorder known rows", exact=True).click()
-            expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(2)
-            expect(fixture_page.locator('[data-mjobs-repeatable-row] select').nth(0)).to_have_attribute(
-                "data-mjobs-question-id", "known-row-remote")
-        inspect_real_form()
-        review = refresh_review()
-        expect(review).not_to_contain_text("Manual shape choice saved for this current form shape")
-        stale = httpx.post(self.origin + f"/profiles/fixture/applications/{self.app_id}/mock-dynamic-review/shape-choice",
-                           json=replay_body, trust_env=False)
-        self.assertEqual(stale.status_code, 409)
-        with fixture_form_page() as fixture_page:
-            fixture_page.get_by_role("button", name="Remove second known row", exact=True).click()
-            expect(fixture_page.locator('[data-mjobs-repeatable-row] select')).to_have_count(1)
-            expect(fixture_page.locator('[data-mjobs-repeatable-row] select').nth(0)).to_have_attribute(
-                "data-mjobs-question-id", "known-row-country")
-        inspect_real_form()
-        stale = httpx.post(self.origin + f"/profiles/fixture/applications/{self.app_id}/mock-dynamic-review/shape-choice",
-                           json=replay_body, trust_env=False)
-        self.assertEqual(stale.status_code, 409)
-        self.assertEqual(httpx.get(dynamic + "/_test/known-row-counts", trust_env=False).json(),
-                         {"row_fills": 0})
-        self.assertEqual(httpx.get(dynamic + "/_test/request-counts", trust_env=False).json(),
-                         {"review": 0, "submit": 0})
-        self.assertFalse(self.external)
-
 
 if __name__ == "__main__":
     unittest.main()

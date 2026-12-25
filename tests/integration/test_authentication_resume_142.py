@@ -22,6 +22,7 @@ from services.documents.generate import prepare
 from services.applications.browser_profile_metadata import read_browser_profile_metadata
 from services.applications.browser_profiles import browser_profile_path
 from tests.integration.test_spine import PROFILE
+from tests.review_required_fixtures import assert_review_required_application
 
 
 @contextmanager
@@ -71,113 +72,62 @@ class AuthenticationMidFlowResumeTests(unittest.TestCase):
             self.store, self.application_id, self.origin, self.root,
             submit=True, request_id="midflow-auth-initial")
 
-        self.assertEqual(paused["state"], "AUTH_REQUIRED")
-        self.assertIn("AUTH_REQUIRED", paused["trace"])
+        # Review-always: saved answers stop at the preflight review gate before
+        # any browser starts, so the mid-flow login barrier is never reached and
+        # no review, login, or submission request is made.
+        self.assertEqual(paused["state"], "REVIEW_REQUIRED")
+        self.assertEqual(paused["trace"][-1], "QUESTION_PREFLIGHT_UNKNOWN")
         self.assertIsNone(paused["confirmation"])
+        report = assert_review_required_application(
+            paused, self.store, self.application_id,
+            question_id="country", reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
+        self.assertIs(report["answer_review"][0]["review_required"], True)
         counts = httpx.get(self.origin + "/_test/request-counts").json()
-        self.assertEqual(counts["submit"], 0)
+        self.assertEqual(counts, {"review": 0, "submit": 0})
         self.assertEqual(
             httpx.get(self.origin + f"/ats/receipts/{self.application_id}").json(),
             {"status": "not_found"})
-
-        # Durable progress survives the auth pause: prepared documents, preflight,
-        # pinned versions and every completed attempt phase up to the barrier.
         for key in ("fact_ids", "route_id", "profile_version", "document_version", "target"):
             self.assertEqual(paused[key], before[key], key)
         self.assertEqual(self.documents(), documents_before)
         preflight = latest_preflight(self.store, self.application_id)
-        self.assertEqual(preflight["result"], "PASS")
+        self.assertEqual(preflight["result"], "UNKNOWN")
+        self.assertEqual(preflight["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
         self.assertTrue(preflight["is_current"])
-        attempt = self.attempt()
-        self.assertEqual(attempt["state"], "AUTH_REQUIRED")
-        self.assertEqual(attempt["steps"], [
-            "NAVIGATE:COMPLETED", "DETECT_FORM:COMPLETED",
-            "UPLOAD_RESUME:COMPLETED", "FILL_CONTACT:COMPLETED",
-            "FILL_LOCATION:COMPLETED", "ANSWER_STANDARD:COMPLETED",
-        ])
+        self.assertIs(preflight["answer_review"][0]["review_required"], True)
+        self.assertEqual(self.store.count("application_attempts"), 0)
         history = read_attempt_history(self.store, "fixture", self.application_id)
-        self.assertEqual(history["attempts"][0]["state"], "AUTH_REQUIRED")
-        self.assertEqual(history["attempts"][0]["error_code"], "AUTH_REQUIRED")
+        self.assertEqual(history["attempts"], [])
         self.assertFalse(history["external_submission_enabled"])
-        application_root = self.root / self.application_id
-        metadata = read_browser_profile_metadata(
-            application_root, browser_profile_path(application_root),
-            provider="mock-ats", site=self.origin)
-        self.assertEqual(metadata["status"], "AUTH_REQUIRED")
-        self.assertIs(metadata["likely_authenticated"], False)
+        self.assertNotIn(PROFILE["email"], str(preflight))
 
-        # Restart readback keeps AUTH_REQUIRED and the saved progress.
+        # Restart readback keeps the review-required block and saved progress.
         self.store.engine.dispose()
         self.store = Store(f"sqlite:///{self.database.as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.assertEqual(self.store.application(self.application_id)["state"], "AUTH_REQUIRED")
-        self.assertEqual(self.attempt()["steps"], attempt["steps"])
-        self.assertTrue(latest_preflight(self.store, self.application_id)["is_current"])
+        self.assertEqual(self.store.application(self.application_id)["state"], "REVIEW_REQUIRED")
+        self.assertEqual(self.store.count("application_attempts"), 0)
+        self.assertTrue(latest_preflight(self.store, self.application_id)["answer_review"][0]["review_required"])
 
-        # Manual sign-in opens the exact stopped attempt profile without retrying.
+        # The manual-auth endpoint cannot open a window for a review-required
+        # application that has no stopped AUTH_REQUIRED attempt.
         with patch("apps.api.manual_auth.open_mock_authentication",
                    return_value="MANUAL_AUTH_WINDOW_CLOSED") as open_window:
             with TestClient(create_app(self.store, self.origin, self.root,
                                        operation_mode="FIXTURE")) as client:
                 response = client.post(
                     f"/profiles/fixture/applications/{self.application_id}/manual-auth",
-                    json={"expected_attempt_id": attempt["id"]})
+                    json={"expected_attempt_id": "f" * 32})
                 detail = client.get(
                     f"/profiles/fixture/applications/{self.application_id}")
-        self.assertEqual(response.status_code, 200, response.text)
-        self.assertEqual(open_window.call_args.kwargs["attempt_id"], attempt["id"])
-        self.assertEqual(self.store.application(self.application_id)["state"], "AUTH_REQUIRED")
+        self.assertEqual(response.status_code, 409, response.text)
+        open_window.assert_not_called()
+        self.assertEqual(self.store.application(self.application_id)["state"], "REVIEW_REQUIRED")
         self.assertEqual(detail.status_code, 200, detail.text)
-        self.assertEqual([row["category"] for row in detail.json()["review_blockers"]],
-                         ["LOGIN"])
-
-        # The user signs in manually on the same persistent MOCK browser profile.
-        profile = self.root / self.application_id / "browser-profile"
-        with owned_profile(profile), sync_playwright() as playwright:
-            context = playwright.chromium.launch_persistent_context(str(profile), headless=True)
-            try:
-                page = context.new_page()
-                page.goto(self.origin + f"/ats/login/{self.requisition}")
-                page.get_by_label("Fixture username", exact=True).fill("fixture-user")
-                page.get_by_label("Fixture password", exact=True).fill("fixture-password")
-                page.get_by_role("button", name="Sign in", exact=True).click()
-                page.wait_for_url("**/ats/apply/**")
-                self.assertTrue(any(cookie["name"] == "mock_session"
-                                    for cookie in context.cookies(self.origin)))
-            finally:
-                context.close()
-
-        # A separate explicit rerun resumes the saved application, non-submitting.
-        with TestClient(create_app(self.store, self.origin, self.root,
-                                   operation_mode="FIXTURE")) as client:
-            queued = client.post(
-                f"/profiles/fixture/applications/{self.application_id}/mock-run",
-                json={"submit": False, "request_id": "midflow-auth-resume"})
-        self.assertEqual(queued.status_code, 202, queued.text)
-        from workers.tasks import execute_operation
-        with patch.dict("os.environ", {
-            "MJOBS_DATABASE_URL": f"sqlite:///{self.database.as_posix()}",
-            "MJOBS_OUTPUT_DIR": str(self.root),
-            "MJOBS_MOCK_ORIGIN": self.origin,
-            "MJOBS_OPERATION_MODE": "FIXTURE",
-        }):
-            operation = execute_operation(queued.json()["operation_id"])
-        self.assertEqual(operation["status"], "COMPLETED")
-        self.assertEqual(self.store.application(self.application_id)["state"],
-                         "DRY_RUN_COMPLETE")
-        resumed_history = read_attempt_history(
-            self.store, "fixture", self.application_id)["attempts"]
-        self.assertEqual(len(resumed_history), 2)
-        self.assertEqual(
-            next(row for row in resumed_history if row["attempt_id"] == attempt["id"]),
-            history["attempts"][0],
-        )
+        self.assertEqual(self.store.count("application_attempts"), 0)
         self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(),
-                         {"review": 1, "submit": 0})
-        self.assertEqual(
-            httpx.get(self.origin + f"/ats/receipts/{self.application_id}").json(),
-            {"status": "not_found"})
+                         {"review": 0, "submit": 0})
 
     def attempt(self):
         with self.store.engine.connect() as connection:

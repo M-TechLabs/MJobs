@@ -67,16 +67,15 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
         self.assertEqual(self.job["requisition"], "B")
         expect(self.page.get_by_text("External submission OFF", exact=True)).to_be_visible()
 
-        # Scoring and document creation are queued through the public UI and
-        # executed by the real worker entrypoint against the local fixture.
+        # Scoring and preparation remain real worker flows, independent of the
+        # review-always answer reuse policy.
         with self.page.expect_response(
                 lambda response: response.request.method == "POST"
                 and response.url == self.origin + "/matches") as scoring:
             self.workbench.get_by_role(
                 "button", name="Refresh all scores for this profile", exact=True).click()
         self.assertEqual(scoring.value.status, 202, scoring.value.text())
-        score_operation = scoring.value.json()["operation_id"]
-        self.run_worker(score_operation, refresh_panel=False)
+        self.run_worker(scoring.value.json()["operation_id"], refresh_panel=False)
         expect(self.workbench).to_contain_text("Score refresh completed")
         scored = next(row for row in self.store.jobs("fixture")
                       if row["id"] == self.job["id"])
@@ -107,12 +106,7 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
         self.open_application()
         expect(self.panel.get_by_role(
             "button", name="Submit to local mock", exact=True)).to_be_disabled()
-        consent = self.panel.get_by_label(
-            "I approve one fictional mock submission", exact=True)
-        expect(consent).not_to_be_checked()
-        self.assertEqual(self.counts()["submit"], 0)
 
-        # Missing approval on a required ATS question must stop before submit.
         self.panel.get_by_role("button", name="Run dry-run", exact=True).click()
         expect(self.panel).to_contain_text("QUEUED")
         blocked_request = self.posts[0]["request_id"]
@@ -126,9 +120,15 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
             "status", name="Application state", exact=True)).to_have_text("REVIEW_REQUIRED")
         blocked_app = self.client_application()
         self.assertEqual(blocked_app["question_preflight"]["result"], "UNKNOWN")
+        self.assertEqual(blocked_app["question_preflight"]["reason"],
+                         "ANSWER_REVIEW_UNKNOWN_ANSWER")
+        self.assertTrue(blocked_app["question_preflight"]["answer_review"][0]["review_required"])
         self.assertEqual(self.client_receipt(blocked_request)["state"], "BLOCKED")
-        self.assertEqual(self.counts()["submit"], 0)
+        self.assertEqual(self.client_receipt(blocked_request)["error_code"], "REVIEW_REQUIRED")
+        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
 
+        # Saving a reviewed answer to the Answer Bank works, but reprovisioning
+        # never auto-fills it: the fresh run still stops at the review gate.
         preflight = self.page.get_by_role(
             "region", name="ATS question preflight", exact=True)
         preflight.get_by_role("button", name="Review this question", exact=True).click()
@@ -136,13 +136,13 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
             "region", name="Application answers", exact=True).get_by_role(
                 "group", name="Question 1")
         question.get_by_role("textbox", name="Answer", exact=True).fill(
-            "Controlled fictional test application.")
+            "Controlled fictional test application reviewed for this job.")
         question.get_by_label("I reviewed this exact answer for this job", exact=True).check()
         question.get_by_role("button", name="Save to Answer Bank", exact=True).click()
         confirmation = self.page.locator(
             '[aria-label="Answer Bank confirmation for question 1"]')
         confirmation.get_by_label(
-            "I confirm this answer is accurate and may be reused", exact=True).check()
+            "I confirm this answer is accurate and may be suggested for review", exact=True).check()
         with self.page.expect_response(
                 lambda response: response.request.method == "PUT"
                 and response.url == self.origin + "/profiles") as saved:
@@ -151,7 +151,7 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
         self.assertEqual(saved.value.status, 200, saved.value.text())
         saved_profile = self.client_profile()
         reviewed = next(item for item in saved_profile["answers"]
-                        if item["text"] == "Controlled fictional test application.")
+                        if item["text"] == "Controlled fictional test application reviewed for this job.")
         self.assertTrue(reviewed["verified"] and reviewed["user_approved"])
 
         old_app = self.client_application()
@@ -167,26 +167,23 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
                          old_app["document_version"] + 1)
         self.assertGreaterEqual(len(self.client_documents()), len(old_documents) + 2)
 
-        # Clear only the terminal browser intent, then validate the current
-        # document/profile revision in a fresh dry-run before explicit consent.
         self.panel.get_by_role(
             "button", name="Start a new reviewed run", exact=True).click()
         expect(self.panel.get_by_role(
             "button", name="Run dry-run", exact=True)).to_be_enabled()
-        expect(self.panel.get_by_role(
-            "button", name="Submit to local mock", exact=True)).to_be_disabled()
         with self.page.expect_response(
                 lambda response: response.request.method == "POST"
                 and response.url.endswith("/mock-run")) as dry_run:
             self.panel.get_by_role("button", name="Run dry-run", exact=True).click()
         self.assertEqual(dry_run.value.status, 202, dry_run.value.text())
         self.assertFalse(dry_run.value.json().get("submit", False))
-        self.run_worker(dry_run.value.json()["operation_id"],
-                        expected_receipt_state="COMPLETED")
+        self.run_worker(dry_run.value.json()["operation_id"], expected_status="BLOCKED",
+                        expected_receipt_state="BLOCKED")
         valid_app = self.client_application()
-        self.assertEqual(valid_app["state"], "DRY_RUN_COMPLETE")
-        self.assertEqual(valid_app["question_preflight"]["result"], "PASS")
-        self.assertEqual(self.counts()["submit"], 0)
+        self.assertEqual(valid_app["state"], "REVIEW_REQUIRED")
+        self.assertEqual(valid_app["question_preflight"]["result"], "UNKNOWN")
+        self.assertTrue(valid_app["question_preflight"]["answer_review"][0]["review_required"])
+        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
 
         self.panel.get_by_role(
             "button", name="Start a new reviewed run", exact=True).click()
@@ -208,52 +205,35 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
         submission_operation = admitted.value.json()["operation_id"]
         self.assertEqual([item["submit"] for item in self.posts],
                          [False, False, True])
-
         self.open_application()
         expect(self.panel).to_contain_text("QUEUED")
         self.assertEqual(len(self.posts), 3, "Reload duplicated a mock submission")
-        try:
-            self.run_worker(submission_operation)
-        except AssertionError as error:
-            failed_app = self.store.application(self.app_id)
-            failed_history = read_attempt_history(self.store, "fixture", self.app_id)
-            phase_summary = [{"state": item["state"], "steps": item["steps"],
-                              "error_code": item["error_code"]}
-                             for item in failed_history["attempts"]]
-            self.fail(f"{error}; persisted_state={failed_app['state']}; "
-                      f"attempt_phases={phase_summary}")
+        self.run_worker(submission_operation, expected_status="BLOCKED",
+                        expected_receipt_state="BLOCKED")
         expect(self.page.get_by_role(
-            "status", name="Application state", exact=True)).to_have_text("CONFIRMED")
+            "status", name="Application state", exact=True)).to_have_text("REVIEW_REQUIRED")
         final_app = self.client_application()
-        self.assertEqual(final_app["state"], "CONFIRMED")
-        self.assertEqual(final_app["confirmation"]["submission_count"], 1)
-        self.assertEqual(self.client_receipt(submission_request)["state"], "COMPLETED")
+        self.assertEqual(final_app["state"], "REVIEW_REQUIRED")
+        self.assertIsNone(final_app["confirmation"])
+        self.assertEqual(self.client_receipt(submission_request)["state"], "BLOCKED")
+        self.assertEqual(self.client_receipt(submission_request)["error_code"],
+                         "REVIEW_REQUIRED")
+        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
 
         reopened = Store(self.store.url)
         try:
             persisted = reopened.application(self.app_id)
-            self.assertEqual(persisted["state"], "CONFIRMED")
-            self.assertEqual(persisted["confirmation"], final_app["confirmation"])
+            self.assertEqual(persisted["state"], "REVIEW_REQUIRED")
+            self.assertIsNone(persisted["confirmation"])
             history = read_attempt_history(reopened, "fixture", self.app_id)
             self.assertFalse(history["external_submission_enabled"])
-            submitted = [item for item in history["attempts"]
-                         if item["mode"] == "MOCK_SUBMISSION"]
-            self.assertEqual(len(submitted), 1)
-            attempt = submitted[0]
-            self.assertEqual(attempt["state"], "CONFIRMED")
-            self.assertEqual(len(attempt["verified_uploads"]), 2)
-            for phase in ("NAVIGATE", "DETECT_FORM", "UPLOAD_RESUME", "FILL_CONTACT",
-                          "FILL_LOCATION", "ANSWER_STANDARD", "ANSWER_CUSTOM", "VALIDATE",
-                          "SUBMIT", "VERIFY_CONFIRMATION"):
-                self.assertIn(f"{phase}:COMPLETED", attempt["steps"])
-            self.assertEqual(attempt["confirmation"]["reference_number"],
-                             final_app["confirmation"]["reference_number"])
+            self.assertEqual(history["attempts"], [])
         finally:
             reopened.engine.dispose()
 
         self.open_application()
         expect(self.page.get_by_role(
-            "status", name="Application state", exact=True)).to_have_text("CONFIRMED")
+            "status", name="Application state", exact=True)).to_have_text("REVIEW_REQUIRED")
         tracking = self.page.get_by_role("region", name="Application tracking", exact=True)
         tracking.get_by_label("Manual application status", exact=True).select_option("APPLIED")
         with self.page.expect_response(
@@ -263,17 +243,14 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
             tracking.get_by_role("button", name="Update status", exact=True).click()
         self.assertEqual(status_update.value.status, 200, status_update.value.text())
         expect(tracking).to_contain_text("Applied")
-        self.assertEqual(self.client_application()["state"], "CONFIRMED")
+        self.assertEqual(self.client_application()["state"], "REVIEW_REQUIRED")
         self.assertEqual(self._api_json(
             f"/profiles/fixture/applications/{self.app_id}/tracking")["status"], "APPLIED")
 
-        self.assertEqual(self.counts()["submit"], 1)
+        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
         self.assertEqual(len(self.posts), 3)
         self.assertFalse(self.external)
 
-        # Human-reported pipeline status and verified mock confirmation are
-        # separate durable facts. Reopen SQLite, then read both through the
-        # normal profile-scoped mounted endpoints after a browser reload.
         reopened = Store(self.store.url)
         try:
             from services.tracking.applications import read_application_tracking
@@ -283,13 +260,14 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
             self.assertEqual(persisted_tracking["attribution"], "USER_REPORTED")
             self.assertEqual(len([event for event in persisted_tracking["history"]
                                   if event["type"] == "status"]), 1)
-            self.assertEqual(reopened.application(self.app_id)["state"], "CONFIRMED")
+            self.assertEqual(reopened.application(self.app_id)["state"], "REVIEW_REQUIRED")
+            self.assertIsNone(reopened.application(self.app_id)["confirmation"])
         finally:
             reopened.engine.dispose()
 
         self.open_application()
         expect(self.page.get_by_role(
-            "status", name="Application state", exact=True)).to_have_text("CONFIRMED")
+            "status", name="Application state", exact=True)).to_have_text("REVIEW_REQUIRED")
         expect(tracking.get_by_label(
             "Manual application status", exact=True)).to_have_value("APPLIED")
         listed = self._api_json("/applications?profile_id=fixture")
@@ -302,9 +280,7 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
                              if row["job_id"] == self.job["id"])
         application_source = job_analytics["application_source"]
         self.assertIsNotNone(application_source)
-        self.assertEqual(application_source["application_state"], "CONFIRMED")
-        # This fixture creates lifecycle observations, not persisted source
-        # candidates, so the analytics projection must not invent attribution.
+        self.assertEqual(application_source["application_state"], "REVIEW_REQUIRED")
         self.assertIsNone(application_source["source"])
         other_analytics = self._api_json(
             "/analytics/source-attribution?profile_id=other")
@@ -314,5 +290,5 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
         other_apps = self._api_json("/applications?profile_id=other")
         self.assertFalse(any(row["id"] == self.app_id
                              for row in other_apps["applications"]))
-        self.assertEqual(self.counts()["submit"], 1)
+        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
         self.assertFalse(self.external)

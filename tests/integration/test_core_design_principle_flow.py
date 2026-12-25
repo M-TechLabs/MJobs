@@ -37,6 +37,7 @@ from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 import pytest
 from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.review_required_fixtures import assert_review_required_application
 
 pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
@@ -304,63 +305,30 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
             self.assertEqual(main_application["route_id"], preferred["id"])
             self.assertEqual(main_application["fact_ids"], ["python", "sql"])
 
-            dry_run = apply_mock(
-                self.store, application_ids["fixture"], origin, self.root, submit=False,
-                request_id="core-design-dry-run",
-            )
-            self.assertEqual(dry_run["state"], "DRY_RUN_COMPLETE")
-            self.assertIsNone(dry_run["confirmation"])
-            reviewed = latest_preflight(self.store, application_ids["fixture"])
-            self.assertEqual(reviewed["result"], "PASS")
-            self.assertTrue(reviewed["mappings"])
-
-            requisition = self._route(application_ids["fixture"])["requisition"]
-            self._set_route_url(
-                application_ids["uncertain"],
-                f"{origin}/ats/apply/{requisition}?dynamic=unknown",
-            )
-            uncertain = apply_mock(
-                self.store, application_ids["uncertain"], origin, self.root, submit=True,
-                request_id="core-design-uncertain",
-            )
-            self.assertEqual(uncertain["state"], "REVIEW_REQUIRED")
-            self.assertIn("UNKNOWN_DYNAMIC_REQUIRED_FIELD", uncertain["trace"])
-            self.assertIsNone(uncertain["confirmation"])
-
-            self._set_route_url(
-                application_ids["auth"],
-                f"{origin}/ats/apply/{requisition}?auth_expired=true",
-            )
-            auth = apply_mock(
-                self.store, application_ids["auth"], origin, self.root, submit=True,
-                request_id="core-design-auth",
-            )
-            self.assertEqual(auth["state"], "AUTH_REQUIRED")
-            self.assertIn("AUTH_REQUIRED", auth["trace"])
-            self.assertIsNone(auth["confirmation"])
-
-            self._set_route_url(
-                application_ids["captcha"],
-                f"{origin}/ats/apply/{requisition}?challenge=true",
-            )
-            captcha = apply_mock(
-                self.store, application_ids["captcha"], origin, self.root, submit=True,
-                request_id="core-design-captcha",
-            )
-            self.assertEqual(captcha["state"], "USER_INTERVENTION_REQUIRED")
-            self.assertIn("CHALLENGE_DETECTED", captcha["trace"])
-            self.assertIsNone(captcha["confirmation"])
-
+            for profile_id, application_id in application_ids.items():
+                blocked = apply_mock(
+                    self.store, application_id, origin, self.root, submit=True,
+                    request_id=f"core-design-{profile_id}",
+                )
+                report = assert_review_required_application(
+                    blocked, self.store, application_id,
+                    question_id="country", reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
+                self.assertIs(report["answer_review"][0]["review_required"], True)
+                self.assertIsNone(blocked["confirmation"])
+                self.assertNotIn(PRIVATE_SENTINEL, json.dumps(report, sort_keys=True))
             counts = httpx.get(origin + "/_test/request-counts").json()
-            self.assertEqual(counts["submit"], 0)
-
+            self.assertEqual(counts, {"review": 0, "submit": 0})
+            self.assertEqual(self.store.count("application_attempts"), 0)
             histories_before = self._attempt_histories(application_ids)
-            attempt_audits_before = self._attempt_audits(application_ids.values())
-            self._assert_attempt_contracts(histories_before, application_ids)
+            self.assertTrue(all(not history["attempts"]
+                                for history in histories_before.values()))
             self.assertNotIn(PRIVATE_SENTINEL,
                              json.dumps(histories_before, sort_keys=True))
-            self.assertNotIn(PRIVATE_SENTINEL,
-                             json.dumps(attempt_audits_before, sort_keys=True))
+            for application_id in application_ids.values():
+                self.assertIsNone(self.store.application(application_id)["confirmation"])
+                self.assertEqual(
+                    httpx.get(origin + "/ats/receipts/" + application_id).json(),
+                    {"status": "not_found"})
 
         self.store.engine.dispose()
         self.store = self._reopen_store()
@@ -371,25 +339,21 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
         self.assertEqual(self.store.count("canonical_jobs"), 2)
         self.assertEqual(self.store.count("job_postings"), 4)
         self.assertTrue(directly_monitored(self.store, company_id))
-        self.assertEqual(self.store.application(application_ids["fixture"])["state"],
-                         "DRY_RUN_COMPLETE")
-        self.assertEqual(self.store.application(application_ids["uncertain"])["state"],
-                         "REVIEW_REQUIRED")
-        self.assertEqual(self.store.application(application_ids["auth"])["state"],
-                         "AUTH_REQUIRED")
-        self.assertEqual(self.store.application(application_ids["captcha"])["state"],
-                         "USER_INTERVENTION_REQUIRED")
         self.assertEqual(self.store.count("applications"), 4)
-        self.assertEqual(self.store.count("application_attempts"), 4)
-        self.assertTrue(all(row["confirmation"] is None for row in self.store.applications()))
+        self.assertEqual(self.store.count("application_attempts"), 0)
+        for application_id in application_ids.values():
+            reopened_application = self.store.application(application_id)
+            self.assertEqual(reopened_application["state"], "REVIEW_REQUIRED")
+            self.assertIsNone(reopened_application["confirmation"])
+            self.assertTrue(all(row["review_required"] is True
+                                for row in latest_preflight(self.store, application_id)["answer_review"]))
+            self.assertNotIn(PRIVATE_SENTINEL,
+                             json.dumps(latest_preflight(self.store, application_id)))
         histories_after = self._attempt_histories(application_ids)
-        attempt_audits_after = self._attempt_audits(application_ids.values())
-        self._assert_attempt_contracts(histories_after, application_ids)
         self.assertEqual(histories_after, histories_before)
-        self.assertEqual(attempt_audits_after, attempt_audits_before)
+        self.assertTrue(all(not history["attempts"]
+                            for history in histories_after.values()))
         self.assertNotIn(PRIVATE_SENTINEL, json.dumps(histories_after, sort_keys=True))
-        self.assertNotIn(PRIVATE_SENTINEL,
-                         json.dumps(attempt_audits_after, sort_keys=True))
 
     def test_owned_mock_submission_receipt_survives_reopen(self):
         profile = deepcopy(PROFILE)
@@ -409,18 +373,26 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
                 self.store, application_id, origin, self.root, submit=True,
                 request_id="core-design-owned-mock-submit",
             )
-            self.assertEqual(result["state"], "CONFIRMED")
-            self.assertTrue(result["confirmation"])
+            self.assertEqual(result["state"], "REVIEW_REQUIRED")
+            report = assert_review_required_application(
+                result, self.store, application_id,
+                question_id="country", reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
+            self.assertIs(report["answer_review"][0]["review_required"], True)
+            self.assertIsNone(result["confirmation"])
             receipt = httpx.get(origin + "/ats/receipts/" + application_id).json()
-            self.assertEqual(receipt["submission_count"], 1)
+            self.assertEqual(receipt, {"status": "not_found"})
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
 
         self.store.engine.dispose()
         self.store = self._reopen_store()
         self.store.bind_workspace_mode("FIXTURE")
         reopened = self.store.application(application_id)
-        self.assertEqual(reopened["state"], "CONFIRMED")
-        self.assertEqual(reopened["confirmation"], result["confirmation"])
-        self.assertEqual(self.store.count("application_attempts"), 1)
+        self.assertEqual(reopened["state"], "REVIEW_REQUIRED")
+        self.assertIsNone(reopened["confirmation"])
+        self.assertEqual(self.store.count("application_attempts"), 0)
+        self.assertTrue(latest_preflight(self.store, application_id)["answer_review"][0]["review_required"])
+        self.assertNotIn(PRIVATE_SENTINEL, json.dumps(latest_preflight(self.store, application_id)))
 
 
 @unittest.skipUnless(

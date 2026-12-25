@@ -45,8 +45,17 @@ class ManualAuthSessionBrowserTests(unittest.TestCase):
                     connection.execute(m.routes.update().where(
                         m.routes.c.id == route_id).values(
                             url=f"{fixture}/ats/apply/{route['requisition']}?auth_expired=true"))
-                paused = apply_mock(store, application_id, fixture, root, submit=True)
-                self.assertEqual(paused["state"], "AUTH_REQUIRED")
+                with patch("services.applications.mock_adapter.sync_playwright") as browser:
+                    paused = apply_mock(store, application_id, fixture, root, submit=True)
+                browser.assert_not_called()
+                from tests.review_required_fixtures import assert_review_required_application
+                report = assert_review_required_application(
+                    paused, store, application_id, question_id="country",
+                    reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
+                self.assertIs(report["answer_review"][0]["review_required"], True)
+                self.assertEqual(paused["state"], "REVIEW_REQUIRED")
+                self.assertIsNone(paused["confirmation"])
+                self.assertEqual(store.count("application_attempts"), 0)
 
                 app = create_app(store, fixture, root,
                                  "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
@@ -55,15 +64,12 @@ class ManualAuthSessionBrowserTests(unittest.TestCase):
                 server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
                 thread = threading.Thread(target=server.run,
                                           kwargs={"sockets": [sock]}, daemon=True)
-                manual_requests = []
-                rerun_requests = []
+                request_paths = []
 
                 def record_request(request):
                     path = urlsplit(request.url).path
-                    if path.endswith("/manual-auth"):
-                        manual_requests.append(request)
-                    if path.endswith("/mock-run"):
-                        rerun_requests.append(request)
+                    if path.endswith(("/manual-auth", "/mock-run")):
+                        request_paths.append((request.method, path))
 
                 with patch("apps.api.manual_auth.open_mock_authentication",
                            return_value="MANUAL_AUTH_WINDOW_CLOSED") as open_window:
@@ -79,14 +85,12 @@ class ManualAuthSessionBrowserTests(unittest.TestCase):
                             browser = playwright.chromium.launch(headless=True)
                             context = browser.new_context()
                             external = []
-
                             def local_only(route):
                                 if urlsplit(route.request.url).netloc != urlsplit(origin).netloc:
                                     external.append(route.request.url)
                                     route.abort()
                                 else:
                                     route.continue_()
-
                             context.route("**/*", local_only)
                             page = context.new_page()
                             page.set_default_timeout(8000)
@@ -94,42 +98,30 @@ class ManualAuthSessionBrowserTests(unittest.TestCase):
                             page.goto(origin, wait_until="domcontentloaded")
                             page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                             page.reload(wait_until="domcontentloaded")
-                            page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
+                            page.get_by_role("navigation", name="Main navigation").get_by_role(
+                                "button", name="Applications", exact=False).click()
                             board = page.get_by_role("region", name="Application pipeline")
                             card = board.get_by_role("region", name="Not tracked", exact=True).get_by_role(
                                 "button", name=job["title"], exact=False)
                             expect(card).to_be_visible()
                             card.click()
-
                             auth_panel = page.get_by_role("region", name="Manual MOCK authentication")
-                            expect(auth_panel).to_contain_text("AUTH_REQUIRED")
-                            expect(auth_panel).to_contain_text("does not automatically rerun")
-                            expect(auth_panel).to_contain_text("does not collect or display credentials")
-                            attempts_before = store.count("application_attempts")
-                            with page.expect_response(lambda response:
-                                    response.url.endswith("/manual-auth") and response.status == 200):
-                                auth_panel.get_by_role(
-                                    "button", name="Open MOCK sign-in", exact=True).click()
-
-                            open_window.assert_called_once()
-                            self.assertEqual(len(manual_requests), 1)
-                            self.assertEqual(rerun_requests, [])
-                            self.assertEqual(store.count("application_attempts"), attempts_before)
-                            self.assertEqual(store.application(application_id)["state"], "AUTH_REQUIRED")
+                            expect(auth_panel).to_have_count(0)
+                            expect(page.get_by_text("REVIEW_REQUIRED", exact=False).first).to_be_visible()
+                            self.assertEqual(open_window.call_count, 0)
+                            self.assertEqual(request_paths, [])
+                            self.assertEqual(store.count("application_attempts"), 0)
+                            self.assertEqual(store.application(application_id)["state"],
+                                             "REVIEW_REQUIRED")
                             self.assertNotIn("mock_session", page.locator("body").inner_text())
-                            expect(auth_panel).to_be_visible()
-
-                            # The only rerun request follows this distinct user action.
-                            with page.expect_response(lambda response:
-                                    response.url.endswith("/mock-run") and response.status == 202):
-                                auth_panel.get_by_role(
-                                    "button", name="Rerun MOCK application", exact=True).click()
-                            self.assertEqual(len(rerun_requests), 1)
-                            payload=rerun_requests[0].post_data_json
-                            self.assertEqual(set(payload), {"submit", "request_id"})
-                            self.assertIs(payload["submit"], False)
-                            self.assertRegex(payload["request_id"], r"^[0-9a-f-]{36}$")
-                            self.assertEqual(store.application(application_id)["state"], "AUTH_REQUIRED")
+                            response = context.request.post(
+                                f"{origin}/profiles/fixture/applications/{application_id}/manual-auth")
+                            self.assertEqual(response.status, 409)
+                            self.assertEqual(response.json()["detail"],
+                                             "Application is not waiting for user intervention")
+                            self.assertEqual(open_window.call_count, 0)
+                            self.assertEqual(store.application(application_id)["state"],
+                                             "REVIEW_REQUIRED")
                             self.assertFalse(external)
                             context.close()
                             browser.close()
@@ -139,3 +131,7 @@ class ManualAuthSessionBrowserTests(unittest.TestCase):
                         sock.close()
                         store.engine.dispose()
                         self.assertFalse(thread.is_alive())
+
+
+if __name__ == "__main__":
+    unittest.main()

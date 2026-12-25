@@ -232,7 +232,11 @@ class LegalQuestionPreflightTests(unittest.TestCase):
             "tag": "select", "input_type": "select-one",
             "options": ["Synthetic A", "Synthetic B"],
         })
-        self.assertEqual(result["result"], "PASS")
+        self.assertEqual(result["result"], "UNKNOWN")
+        self.assertEqual(result["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
+        self.assertTrue(result["answer_review"][0]["review_required"])
+        self.assertEqual(result["answer_review"][0]["question_id"],
+                         "country-select")
 
     def test_salary_expectations_mapping_fails_closed_for_unsupported_or_unusable_values(self):
         prompt = "What are your salary expectations?"
@@ -423,7 +427,10 @@ class LegalQuestionPreflightTests(unittest.TestCase):
             "id": "country", "label": "Country of residence", "required": True,
             "requirements": {"answer_ids": ["country"]},
         })
-        self.assertEqual(result["result"], "PASS")
+        self.assertEqual(result["result"], "UNKNOWN")
+        self.assertEqual(result["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
+        self.assertTrue(result["answer_review"][0]["review_required"])
+        self.assertEqual(result["answer_review"][0]["question_id"], "country")
 
     def test_preflight_persistence_redacts_profile_value_and_unknown_stops_before_browser(self):
         sensitive_value = "SYNTHETIC_LEGAL_PROFILE_VALUE_DO_NOT_PERSIST"

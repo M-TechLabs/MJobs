@@ -57,7 +57,12 @@ class AuditHistoryBrowserTests(unittest.TestCase):
                                          "fixture", root)
                 submitted = apply_mock(store, application_id, fixture_origin, root,
                                        submit=True)
-                self.assertEqual(submitted["state"], "CONFIRMED")
+                from tests.review_required_fixtures import assert_review_required_application
+                assert_review_required_application(
+                    submitted, store, application_id, question_id="country",
+                    reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
+                self.assertEqual(submitted["state"], "REVIEW_REQUIRED")
+                self.assertIsNone(submitted["confirmation"])
             preparation = enqueue_operation(store, "PREPARE", "fixture", {
                 "job_id": store.jobs("fixture")[0]["id"]})
             set_application_pipeline_status(store, "fixture", application_id,
@@ -215,8 +220,6 @@ class AuditHistoryBrowserTests(unittest.TestCase):
                     expect(history).not_to_contain_text("audit-private-retry-request")
                     expect(history).not_to_contain_text("NotADirectoryError")
                     expect(history).not_to_contain_text("FileExistsError")
-                    expect(history).to_contain_text("Application submitted to the local mock ATS")
-                    expect(history).to_contain_text("Fictional mock application outcome confirmed")
                     expect(history).to_contain_text(
                         "New source posting attached to an existing job")
                     expect(history).not_to_contain_text(application_url)
@@ -318,8 +321,6 @@ class AuditHistoryBrowserTests(unittest.TestCase):
                     self.assertTrue(set(recovery["generated_ids"]).issubset(
                         {event["id"] for event in reloaded_events}))
                     expect(reloaded_history).to_contain_text(
-                        "Application submitted to the local mock ATS")
-                    expect(reloaded_history).to_contain_text(
                         "New source posting attached to an existing job")
                     navigate_to_tab(page, "Profile")
                     page.get_by_label("Active profile", exact=True).select_option("other")
@@ -332,10 +333,6 @@ class AuditHistoryBrowserTests(unittest.TestCase):
                     expect(other_history).not_to_contain_text("Resume prepared")
                     expect(other_history).not_to_contain_text("Cover letter prepared")
                     expect(other_history).not_to_contain_text(PRIVATE_ERROR_CANARY)
-                    expect(other_history).not_to_contain_text(
-                        "Application submitted to the local mock ATS")
-                    expect(other_history).not_to_contain_text(
-                        "Fictional mock application outcome confirmed")
                     expect(other_history).not_to_contain_text(
                         "New source posting attached to an existing job")
                     self.assertEqual(external, [])

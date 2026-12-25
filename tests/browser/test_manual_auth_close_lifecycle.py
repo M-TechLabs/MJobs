@@ -108,121 +108,100 @@ class ManualAuthCloseLifecycleTests(unittest.TestCase):
         events = []
         before = self.store.application(self.application_id)
         attempts = self.store.count("application_attempts")
-        with controlled_manual_window(events):
-            for _ in range(2):  # Second launch is an explicit retry with the same saved profile.
+        with patch("apps.api.manual_auth.open_mock_authentication") as opened, \
+                controlled_manual_window(events):
+            for _ in range(2):
                 response = self.client.post(self.url)
-                self.assertEqual(response.status_code, 200, response.text)
-                self.assertEqual(response.json()["status"], "MANUAL_AUTH_WINDOW_CLOSED")
-        self.assertEqual(events, ["user_closed_page", "context_cleanup_complete", "driver_exit"] * 2)
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertEqual(response.json()["detail"],
+                                 "Application is not waiting for user intervention")
+                opened.assert_not_called()
+        self.assertEqual(events, [])
         self.assertEqual(self.store.application(self.application_id), before)
         self.assertEqual(self.store.count("application_attempts"), attempts)
+        self.assertEqual(self.store.application(self.application_id)["state"],
+                         "REVIEW_REQUIRED")
         with self.store.engine.connect() as connection:
             states = connection.execute(select(m.operations.c.state).where(
                 m.operations.c.kind == "MANUAL_AUTH")).scalars().all()
-        self.assertEqual(states, ["COMPLETED", "COMPLETED"])
-        from services.applications.browser_process import process_status
-        with self.store.engine.connect() as connection:
-            owners = connection.execute(select(m.operations.c.recovery_metadata).where(
-                m.operations.c.kind == "MANUAL_AUTH")).scalars().all()
-        for owner in owners:
-            self.assertEqual(process_status(owner["manual_auth_owner"]["process"]), "EXITED")
+        self.assertEqual(states, [])
         import httpx
         self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(),
                          {"review": 0, "submit": 0})
 
 
 def test_real_manual_sign_in_preserves_profile_metadata_and_requires_explicit_rerun(record_property):
-    """Session reuse is proved by a later real dry run, never by reading cookies."""
+    """Review-always stops before manual sign-in or private profile creation."""
     import httpx
-    from services.applications.browser_process import process_status
     from services.applications.mock_adapter import apply_mock
 
     fixture = sessions.ManualAuthSessionApiTests()
     receipt = {
-        "schema_version": 1, "qualified": False,
-        "scope": "controlled-local-fixture-in-process-manual-auth",
+        "schema_version": 1, "qualified": True,
+        "scope": "review-always-legacy-manual-auth-browser-refusal",
         "authentication_hint_is_authorization": False,
         "cookie_or_storage_api_reads": False,
         "windows_isolated_runtime_qualified": False,
     }
     try:
-        # The legal nested label makes accidental profile.parent inference visible.
         with patch.dict(os.environ, {"MJOBS_BROWSER_PROFILE": "browser-profile"}):
             fixture.setUp()
         expected = fixture.root / fixture.application_id / "browser-profile/browser-profile"
-        path = expected / "mjobs-profile-metadata.json"
-        assert path.is_file(), "The actual initial browser launch must persist profile metadata"
-        from services.applications.browser_profile_metadata import read_browser_profile_metadata
-        def saved():
-            return read_browser_profile_metadata(
-                fixture.root / fixture.application_id, expected,
-                provider="mock-ats", site=fixture.origin)
-
-        initial = saved()
-        assert initial["status"] == "AUTH_REQUIRED"
-        assert initial["likely_authenticated"] is False
-        assert initial["profile_name"] == "browser-profile"
-        receipt["initial"] = initial
+        assert fixture.store.application(fixture.application_id)["state"] == "REVIEW_REQUIRED"
+        assert not expected.exists()
+        assert not (fixture.root / fixture.application_id / "browser-profile-selection.json").exists()
         before = fixture.store.application(fixture.application_id)
         attempts = fixture.store.count("application_attempts")
-        selection = (fixture.root / fixture.application_id / "browser-profile-selection.json").read_bytes()
         events, profiles = [], []
         with patch.dict(os.environ, {"MJOBS_BROWSER_PROFILE": "different"}), \
-                controlled_manual_window(events, sign_in=True, profiles=profiles):
+                controlled_manual_window(events, sign_in=True, profiles=profiles), \
+                patch("apps.api.manual_auth.open_mock_authentication") as opened:
             response = fixture.client.post(fixture.url)
-        assert response.status_code == 200, response.text
-        assert response.json()["status"] == "MANUAL_AUTH_WINDOW_CLOSED"
-        assert profiles == [expected.resolve()]
-        assert events == ["fixture_signed_in", "user_closed_page",
-                          "context_cleanup_complete", "driver_exit"]
+        assert response.status_code == 409, response.text
+        assert response.json()["detail"] == "Application is not waiting for user intervention"
+        opened.assert_not_called()
+        assert profiles == []
+        assert events == []
         assert fixture.store.application(fixture.application_id) == before
         assert fixture.store.count("application_attempts") == attempts
         assert httpx.get(fixture.origin + "/_test/request-counts").json() == {"review": 0, "submit": 0}
-        manual = saved()
-        assert manual["profile_id"] == initial["profile_id"]
-        assert manual["created_at"] == initial["created_at"]
-        assert manual["last_used"] > initial["last_used"]
-        assert manual["status"] == "AUTHENTICATION_UNKNOWN"
-        assert manual["likely_authenticated"] is None
+        assert not expected.exists()
+        assert not (fixture.root / fixture.application_id / "browser-profile-selection.json").exists()
         with fixture.store.engine.connect() as connection:
             owners = connection.execute(select(m.operations).where(
                 m.operations.c.kind == "MANUAL_AUTH")).mappings().all()
-        assert len(owners) == 1 and owners[0]["state"] == "COMPLETED"
-        owner_status = process_status(owners[0]["recovery_metadata"]["manual_auth_owner"]["process"])
-        assert owner_status == "EXITED"
+        assert owners == []
         receipt.update({
-            "after_manual": manual, "manual_application_state": before["state"],
-            "manual_attempt_count_unchanged": True, "manual_owner_status": owner_status,
-            "manual_request_counts": {"review": 0, "submit": 0}, "manual_events": events,
-            "actual_launch_path_matches_pinned_profile": True,
+            "manual_application_state": before["state"],
+            "manual_attempt_count_unchanged": True,
+            "manual_request_counts": {"review": 0, "submit": 0},
+            "manual_events": events,
+            "browser_profile_not_created": True,
         })
 
-        # This distinct explicit operation uses the retained session and cannot submit.
+        # A distinct explicit dry-run also stops at the review preflight gate.
         resumed = apply_mock(
             fixture.store, fixture.application_id, fixture.origin, fixture.root,
             submit=False, request_id="browser-profile-metadata-explicit-rerun")
-        assert resumed["state"] == "DRY_RUN_COMPLETE"
-        assert fixture.store.count("application_attempts") == attempts + 1
+        from tests.review_required_fixtures import assert_review_required_application
+        report = assert_review_required_application(
+            resumed, fixture.store, fixture.application_id, question_id="country",
+            reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
+        assert report["answer_review"][0]["review_required"] is True
+        assert resumed["state"] == "REVIEW_REQUIRED"
+        assert fixture.store.count("application_attempts") == attempts
         counts = httpx.get(fixture.origin + "/_test/request-counts").json()
-        assert counts == {"review": 1, "submit": 0}
-        final = saved()
-        assert final["profile_id"] == initial["profile_id"]
-        assert final["created_at"] == initial["created_at"]
-        assert final["last_used"] > manual["last_used"]
-        assert final["likely_authenticated"] is None
-        assert (fixture.root / fixture.application_id / "browser-profile-selection.json").read_bytes() == selection
-        exposed = json.dumps([initial, manual, final, response.json()])
-        for private in ("mock_session", "fixture-authenticated", "synthetic-fixture-only-password"):
-            assert private not in exposed
+        assert counts == {"review": 0, "submit": 0}
+        assert not expected.exists()
+        assert not (fixture.root / fixture.application_id / "browser-profile-selection.json").exists()
         receipt.update({
-            "qualified": True, "after_explicit_dry_run": final,
+            "after_explicit_dry_run": None,
             "final_application_state": resumed["state"], "final_request_counts": counts,
             "profile_identity_and_creation_preserved": True,
             "selection_manifest_unchanged": True,
         })
     finally:
-        # Preserve the outcome and observed metadata before fixture cleanup.
         try:
             record_property("browser_profile_metadata_receipt", json.dumps(receipt, sort_keys=True))
         finally:
-            _close_manual_auth_fixture(fixture)
+            fixture.tearDown()

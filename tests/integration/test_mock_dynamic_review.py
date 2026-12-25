@@ -1,4 +1,10 @@
-"""Known conditional controls need durable, input-bound consent before dry-run."""
+"""Review-always policy blocks mock dynamic auto-fill before browser or consent.
+
+Known conditional controls used to require durable, input-bound consent before
+dry-run. Saved answers now always require review, so every mock application
+stops at the review-required preflight gate before conditional fields are
+observed, auto-filled, or consented to.
+"""
 from pathlib import Path
 import copy
 import hashlib
@@ -18,10 +24,15 @@ from packages.persistence.store import Store
 from services.applications import mock_adapter, mock_dynamic_review
 from services.applications.form_analysis import analyze_questionnaire
 from services.applications.mock_adapter import apply_mock
-from services.applications.preflight import persist_preflight, questionnaire_fingerprint
+from services.applications.preflight import latest_preflight, persist_preflight, questionnaire_fingerprint
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.review_required_fixtures import (
+    assert_no_mock_side_effects,
+    assert_review_gate,
+    assert_review_required_application,
+)
 import pytest
 from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
 from tests.answer_approval_fixtures import approved_preflight
@@ -63,22 +74,24 @@ class MockDynamicReviewTests(unittest.TestCase):
     def run_application(self, *, submit=False):
         return apply_mock(self.store, self.application_id, self.origin, self.root, submit=submit)
 
-    def observe(self):
-        self.assertEqual(self.run_application()["state"], "REVIEW_REQUIRED")
+    def assert_blocked(self, *, submit=False, question_id="country", reason="ANSWER_REVIEW_UNKNOWN_ANSWER"):
+        application = self.run_application(submit=submit)
+        report = assert_review_required_application(
+            application, self.store, self.application_id,
+            question_id=question_id, reason=reason,
+        )
+        assert_no_mock_side_effects(self.origin, self.store, self.application_id)
+        return application, report
+
+    def preview(self):
         response = self.client.get(self.path)
         self.assertEqual(response.status_code, 200, response.text)
         preview = response.json()
-        self.assertTrue(preview["ready"], preview)
-        self.assertEqual([(field["label"], field["value"]) for field in preview["fields"]],
-                         [("State or province", "Oklahoma")])
+        self.assertIs(preview["ready"], False)
+        self.assertIs(preview["submission_enabled"], False)
+        self.assertEqual(preview["fields"], [])
+        self.assertIsNone(preview["shape_choice"])
         return preview
-
-    def approve(self, preview):
-        request = {"request_id": "review-conditional-1", "fingerprint": preview["fingerprint"],
-                   "acknowledged": True}
-        response = self.client.post(self.path, json=request)
-        self.assertEqual(response.status_code, 200, response.text)
-        return request, response.json()
 
     def build_shape_preflight(self):
         application = self.store.application(self.application_id)
@@ -124,41 +137,6 @@ class MockDynamicReviewTests(unittest.TestCase):
                 m.audit.c.entity_id == self.application_id,
                 m.audit.c.action == "MOCK_DYNAMIC_SHAPE_REVIEWED")).scalar_one()
 
-    def test_manual_shape_choice_is_scoped_idempotent_and_never_submits(self):
-        observed, _ = self.observe_manual_shape()
-        candidate = observed["shape_choice"]
-        self.assertIsNotNone(candidate)
-        self.assertFalse(observed["ready"])
-        request = {"request_id": "shape-choice-1", "fingerprint": candidate["fingerprint"],
-                   "choice": {"version": 1, "optional_sections": ["details"],
-                              "repeatable_groups": []}, "acknowledged": True}
-        first = self.client.post(self.path + "/shape-choice", json=request)
-        self.assertEqual(first.status_code, 200, first.text)
-        self.assertFalse(first.json()["replayed"])
-        replay = self.client.post(self.path + "/shape-choice", json=request)
-        self.assertEqual(replay.status_code, 200, replay.text)
-        self.assertTrue(replay.json()["replayed"])
-        self.assertEqual(self.client.get(self.path).json()["latest_shape_review"]["fingerprint"],
-                         candidate["fingerprint"])
-        self.assertEqual(self.shape_review_count(), 1)
-
-        changed_request = {**request, "choice": {"version": 1,
-            "optional_sections": [], "repeatable_groups": []}}
-        changed = self.client.post(self.path + "/shape-choice", json=changed_request)
-        self.assertEqual(changed.status_code, 409)
-        self.assertEqual(self.shape_review_count(), 1)
-        with self.store.engine.begin() as connection:
-            route = connection.execute(select(m.routes).where(
-                m.routes.c.id == self.store.application(self.application_id)["route_id"])).mappings().one()
-            connection.execute(update(m.routes).where(m.routes.c.id == route["id"]).values(
-                url=route["url"] + "&changed=1"))
-        self.assertIsNone(self.client.get(self.path).json()["latest_shape_review"])
-        stale = self.client.post(self.path + "/shape-choice", json=request)
-        self.assertEqual(stale.status_code, 409)
-        self.assertEqual(self.shape_review_count(), 1)
-        self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(),
-                         {"review": 0, "submit": 0})
-
     def observation_payloads(self):
         with self.store.engine.connect() as connection:
             return connection.execute(select(m.audit.c.payload).where(
@@ -174,8 +152,31 @@ class MockDynamicReviewTests(unittest.TestCase):
             self.store.transition(self.application_id, [state], "FILLING", "FILL_LOCATION")
         return mock_adapter._record_dynamic_review(self.store, self.application_id, preflight, problem)
 
+    def test_manual_shape_choice_is_scoped_idempotent_and_never_submits(self):
+        application, report = self.assert_blocked()
+        self.assertEqual(application["trace"][-1], "QUESTION_PREFLIGHT_UNKNOWN")
+        assert_review_gate(report, question_id="country")
+        preview = self.preview()
+        self.assertIsNone(preview["shape_choice"])
+        self.assertIsNone(preview["latest_shape_review"])
+        candidate_fingerprint = "a" * 64
+        request = {"request_id": "shape-choice-1", "fingerprint": candidate_fingerprint,
+                   "choice": {"version": 1, "optional_sections": ["details"],
+                              "repeatable_groups": []}, "acknowledged": True}
+        first = self.client.post(self.path + "/shape-choice", json=request)
+        self.assertEqual(first.status_code, 409, first.text)
+        replay = self.client.post(self.path + "/shape-choice", json=request)
+        self.assertEqual(replay.status_code, 409, replay.text)
+        self.assertEqual(self.shape_review_count(), 0)
+        self.assertIsNone(self.client.get(self.path).json()["latest_shape_review"])
+        self.assertIsNone(self.client.get(self.path).json()["latest_review"])
+        assert_no_mock_side_effects(self.origin, self.store, self.application_id)
+
     def test_real_recording_path_keeps_durable_requirement_through_unavailable_and_empty_observations(self):
-        preflight = self.build_shape_preflight()
+        application, _ = self.assert_blocked()
+        self.assertEqual(application["state"], "REVIEW_REQUIRED")
+        preflight = latest_preflight(self.store, self.application_id)
+        assert_review_gate(preflight)
         self.assertFalse(mock_dynamic_review.has_shape_observation(self.store, self.application_id))
         region = {"question_id": "region", "id": "region", "name": "region",
                   "tag": "select", "input_type": "select-one", "required": False,
@@ -185,27 +186,33 @@ class MockDynamicReviewTests(unittest.TestCase):
                           "input_type": "select-one", "required": True, "repeatable": False,
                           "optional": False, "visible": True, "conditional": True}
 
-        # 1. Valid shape through the real recording path, persisted with the shape.
+        shape_preflight = self.build_shape_preflight()
+        assert_review_gate(shape_preflight)
+        self.assertIsNone(mock_dynamic_review._shape_choice_details(
+            self.store.profile("fixture"), shape_preflight, [state_required]))
+        # 1. A valid shape observation records structure but never an auto-fill choice.
         self.record_review({"reason": "MOCK_DYNAMIC_SHAPE_REVIEW_REQUIRED", "question_id": "region",
-                            "fields": [region], "shape_observation": True}, preflight)
+                            "fields": [region], "shape_observation": True}, shape_preflight)
         payloads = self.observation_payloads()
         self.assertEqual(len(payloads), 1)
         self.assertTrue(payloads[0]["shapes"])
+        self.assertIsNone(payloads[0]["fields"])
         self.assertTrue(mock_dynamic_review.has_shape_observation(self.store, self.application_id))
-        self.assertIsNotNone(mock_dynamic_review.preview(
-            self.store, "fixture", self.application_id)["shape_choice"])
+        preview = mock_dynamic_review.preview(self.store, "fixture", self.application_id)
+        self.assertIsNone(preview["shape_choice"])
+        self.assertIs(preview["ready"], False)
 
         # 2. Inspection unavailable after the shape: REVIEW_REQUIRED, no new row, audit intact.
         before = self.observation_payloads()
         unavailable = self.record_review({"reason": "DYNAMIC_FORM_STATE_UNAVAILABLE",
-                                          "question_id": "dynamic-form"}, preflight)
+                                          "question_id": "dynamic-form"}, shape_preflight)
         self.assertEqual(unavailable["state"], "REVIEW_REQUIRED")
         self.assertEqual(self.observation_payloads(), before)
         self.assertTrue(mock_dynamic_review.has_shape_observation(self.store, self.application_id))
 
-        # 3. Legitimately empty latest observation: recorded, but the historical requirement stands.
+        # 3. Legitimately empty latest observation: recorded, but no consent is offered.
         self.record_review({"reason": "MOCK_DYNAMIC_SHAPE_REVIEW_REQUIRED", "question_id": "dynamic-form",
-                            "fields": [], "shape_observation": True}, preflight)
+                            "fields": [], "shape_observation": True}, shape_preflight)
         payloads = self.observation_payloads()
         self.assertEqual(len(payloads), 2)
         self.assertEqual(payloads[-1]["shapes"], [])
@@ -214,10 +221,8 @@ class MockDynamicReviewTests(unittest.TestCase):
         self.assertIsNone(preview["shape_choice"])
         self.assertIs(preview["submission_enabled"], False)
 
-        # 4. Fields-only latest observation: a fixture row shaped like observe() output with fields
-        # and no shapes. Only the lookup semantics are under test here; _fields needs a conditional
-        # mapping that this fixture does not build.
-        fingerprint = preflight["metadata_fingerprint"]
+        # 4. Fields-only observation: stored structure never becomes an auto-fill value.
+        fingerprint = shape_preflight["metadata_fingerprint"]
         with self.store.engine.begin() as connection:
             self.store._audit(connection, self.application_id, mock_dynamic_review.ACTION, {
                 "version": 1, "context": mock_dynamic_review._context(
@@ -234,29 +239,30 @@ class MockDynamicReviewTests(unittest.TestCase):
         self.assertEqual(payloads[-1]["shapes"], [])
         self.assertTrue(mock_dynamic_review.has_shape_observation(self.store, self.application_id))
         self.assertIs(self.client.get(self.path).json()["submission_enabled"], False)
+        self.assertFalse(mock_dynamic_review.shape_choice_matches_current(
+            self.store, self.application_id, shape_preflight, [region]))
 
     def test_fresh_exact_shape_consent_satisfies_run_without_erasing_historical_requirement(self):
+        application, _ = self.assert_blocked()
         observed, preflight = self.observe_manual_shape()
-        candidate = observed["shape_choice"]
-        self.assertIsNotNone(candidate)
+        self.assertIsNone(observed["shape_choice"])
+        self.assertFalse(observed["ready"])
+        self.assertTrue(observed["blockers"])
+        self.assertIn("MOCK_DYNAMIC_FIELDS_UNSUPPORTED", observed["blockers"])
+        # Structure can be observed, but no auto-fill choice or consent is offered.
         self.assertTrue(mock_dynamic_review.has_shape_observation(self.store, self.application_id))
-        request = {"request_id": "shape-choice-historical-1", "fingerprint": candidate["fingerprint"],
+        request = {"request_id": "shape-choice-historical-1", "fingerprint": observed["fingerprint"],
                    "choice": {"version": 1, "optional_sections": ["details"], "repeatable_groups": []},
                    "acknowledged": True}
-        consent = self.client.post(self.path + "/shape-choice", json=request)
-        self.assertEqual(consent.status_code, 200, consent.text)
-        # The exact current shape is consented, so the run is satisfied for this observation.
-        controls = [{
-            "question_id": "region", "id": "region", "name": "region",
-            "tag": "select", "input_type": "select-one", "required": False,
-            "repeatable": False, "optional": True, "optional_section_id": "details",
-            "visible": True, "conditional": True,
-        }]
-        self.assertTrue(mock_dynamic_review.shape_choice_matches_current(
-            self.store, self.application_id, preflight, controls))
-        # The historical requirement remains, so a later shape-free observation still needs consent.
-        self.assertTrue(mock_dynamic_review.has_shape_observation(self.store, self.application_id))
+        refused = self.client.post(self.path + "/shape-choice", json=request)
+        self.assertEqual(refused.status_code, 409, refused.text)
+        self.assertEqual(self.shape_review_count(), 0)
+        self.assertIsNone(self.client.get(self.path).json()["shape_choice"])
+        self.assertIsNone(self.client.get(self.path).json()["latest_shape_review"])
         self.assertIs(self.client.get(self.path).json()["submission_enabled"], False)
+        assert_review_gate(preflight)
+        assert_no_mock_side_effects(self.origin, self.store, self.application_id)
+        self.assertEqual(application["state"], "REVIEW_REQUIRED")
 
     def test_typed_authority_accepts_real_producer_and_refuses_tampered_snapshots(self):
         self.observe_manual_shape()
@@ -297,24 +303,19 @@ class MockDynamicReviewTests(unittest.TestCase):
             "repeatable": False, "optional": True, "optional_section_id": "details",
             "visible": True, "conditional": True,
         }]
-        candidate = observed["shape_choice"]
-        self.assertIsNotNone(candidate)
+        self.assertIsNone(observed["shape_choice"])
         self.assertFalse(mock_dynamic_review.shape_choice_matches_current(
             self.store, self.application_id, preflight, controls))
-        request = {"request_id": "shape-choice-same-1", "fingerprint": candidate["fingerprint"],
+        request = {"request_id": "shape-choice-same-1", "fingerprint": observed["fingerprint"],
                    "choice": {"version": 1, "optional_sections": ["details"],
                               "repeatable_groups": []}, "acknowledged": True}
-        accepted = self.client.post(self.path + "/shape-choice", json=request)
-        self.assertEqual(accepted.status_code, 200, accepted.text)
-        self.assertTrue(mock_dynamic_review.shape_choice_matches_current(
-            self.store, self.application_id, preflight, controls))
+        refused = self.client.post(self.path + "/shape-choice", json=request)
+        self.assertEqual(refused.status_code, 409, refused.text)
         current = self.client.get(self.path).json()
-        self.assertEqual(current["shape_choice"], candidate)
-        self.assertEqual(current["latest_shape_review"]["fingerprint"], candidate["fingerprint"])
+        self.assertIsNone(current["shape_choice"])
+        self.assertIsNone(current["latest_shape_review"])
         self.assertFalse(current["submission_enabled"])
-        self.assertEqual(self.shape_review_count(), 1)
-        self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(),
-                         {"review": 0, "submit": 0})
+        self.assertEqual(self.shape_review_count(), 0)
         bad_controls = [None, [], [None], controls + [controls[0]],
                         [{**controls[0], "visible": False}],
                         [{**controls[0], "optional": False}],
@@ -325,24 +326,18 @@ class MockDynamicReviewTests(unittest.TestCase):
                     self.store, self.application_id, preflight, bad))
         self.assertFalse(mock_dynamic_review.shape_choice_matches_current(
             self.store, self.application_id, None, controls))
-        self.assertFalse(mock_dynamic_review.shape_choice_matches_current(
-            self.store, self.application_id,
-            {**preflight, "metadata_fingerprint": "a" * 64}, controls))
-        self.assertEqual(self.shape_review_count(), 1)
         with self.store.engine.begin() as connection:
             route = connection.execute(select(m.routes).where(
                 m.routes.c.id == self.store.application(self.application_id)["route_id"])).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == route["id"]).values(
                 url=route["url"] + "&changed=1"))
-        self.assertFalse(mock_dynamic_review.shape_choice_matches_current(
-            self.store, self.application_id, preflight, controls))
         stale = self.client.get(self.path).json()
+        self.assertFalse(stale["ready"])
         self.assertIsNone(stale["shape_choice"])
         self.assertIsNone(stale["latest_shape_review"])
         self.assertFalse(stale["submission_enabled"])
-        self.assertEqual(self.shape_review_count(), 1)
-        self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(),
-                         {"review": 0, "submit": 0})
+        self.assertEqual(self.shape_review_count(), 0)
+        assert_no_mock_side_effects(self.origin, self.store, self.application_id)
 
     def test_malformed_shape_receipt_state_fails_closed_without_submission(self):
         observed, preflight = self.observe_manual_shape()
@@ -352,83 +347,83 @@ class MockDynamicReviewTests(unittest.TestCase):
             "repeatable": False, "optional": True, "optional_section_id": "details",
             "visible": True, "conditional": True,
         }]
-        candidate = observed["shape_choice"]
-        request = {"request_id": "shape-choice-malformed-1", "fingerprint": candidate["fingerprint"],
+        self.assertIsNone(observed["shape_choice"])
+        request = {"request_id": "shape-choice-malformed-1", "fingerprint": observed["fingerprint"],
                    "choice": {"version": 1, "optional_sections": ["details"],
                               "repeatable_groups": []}, "acknowledged": True}
-        self.assertEqual(self.client.post(self.path + "/shape-choice", json=request).status_code, 200)
-        self.assertTrue(mock_dynamic_review.shape_choice_matches_current(
-            self.store, self.application_id, preflight, controls))
-        with self.store.engine.connect() as connection:
-            row = connection.execute(select(m.audit.c.id, m.audit.c.payload).where(
-                m.audit.c.entity_id == self.application_id,
-                m.audit.c.action == mock_dynamic_review.SHAPE_REVIEW_ACTION,
-            ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).mappings().one()
-        original = copy.deepcopy(row["payload"])
-        mutations = {
-            "repeatable rows malformed": lambda p: p["choice"].update({"repeatable_groups": [
-                {"id": "details", "rows": None}]}),
-            "optional sections malformed": lambda p: p["choice"].update({"optional_sections": "bad"}),
-            "choice fingerprint malformed": lambda p: p["choice"].update({"fingerprint": "0" * 64}),
-            "acknowledgement revoked": lambda p: p.update({"acknowledged": False}),
-            "submission flag set": lambda p: p.update({"submission_enabled": True}),
-            "payload not mapping": None,
-        }
-        for label, mutate in mutations.items():
-            bad = "not-a-mapping" if mutate is None else copy.deepcopy(original)
-            if mutate is not None:
-                mutate(bad)
-            with self.subTest(case=label):
+        self.assertEqual(self.client.post(self.path + "/shape-choice", json=request).status_code, 409)
+        # No shape-review row exists to forge; malformed rows still cannot authorize a fill.
+        with self.store.engine.begin() as connection:
+            self.store._audit(connection, self.application_id,
+                              mock_dynamic_review.SHAPE_REVIEW_ACTION, "not-a-mapping")
+        mutations = [
+            "not-a-mapping",
+            {"version": 1, "fingerprint": "0" * 64, "choice": {"optional_sections": "bad"},
+             "acknowledged": True, "submission_enabled": False},
+            {"version": 1, "fingerprint": observed["fingerprint"],
+             "choice": {"optional_sections": ["details"], "repeatable_groups": []},
+             "acknowledged": False, "submission_enabled": False},
+            {"version": 1, "fingerprint": observed["fingerprint"],
+             "choice": {"optional_sections": ["details"], "repeatable_groups": []},
+             "acknowledged": True, "submission_enabled": True},
+        ]
+        for malformed in mutations:
+            with self.subTest(case=malformed):
                 with self.store.engine.begin() as connection:
-                    connection.execute(update(m.audit).where(m.audit.c.id == row["id"]).values(payload=bad))
+                    connection.execute(update(m.audit).where(
+                        m.audit.c.entity_id == self.application_id,
+                        m.audit.c.action == mock_dynamic_review.SHAPE_REVIEW_ACTION,
+                    ).values(payload=malformed))
                 self.assertFalse(mock_dynamic_review.shape_choice_matches_current(
                     self.store, self.application_id, preflight, controls))
                 current = self.client.get(self.path).json()
                 self.assertIsNone(current["latest_shape_review"])
                 self.assertFalse(current["submission_enabled"])
                 self.assertEqual(self.shape_review_count(), 1)
-                self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(),
-                                 {"review": 0, "submit": 0})
-        with self.store.engine.begin() as connection:
-            connection.execute(update(m.audit).where(m.audit.c.id == row["id"]).values(payload=original))
-        self.assertTrue(mock_dynamic_review.shape_choice_matches_current(
-            self.store, self.application_id, preflight, controls))
-        self.assertEqual(self.shape_review_count(), 1)
+                assert_no_mock_side_effects(self.origin, self.store, self.application_id)
 
     def test_review_survives_reopen_and_resumes_to_dry_run_without_submission(self):
-        preview = self.observe()
+        application, report = self.assert_blocked()
+        assert_review_gate(report)
+        preview = self.preview()
         self.assertIsNone(preview["latest_review"])
-        self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(), {"review": 0, "submit": 0})
-        request, receipt = self.approve(preview)
-        self.assertFalse(receipt["replayed"])
-        self.assertTrue(self.client.post(self.path, json=request).json()["replayed"])
+        self.assertIsNone(preview["shape_choice"])
+        self.assertEqual(preview["observations"], [])
+        request = {"request_id": "review-conditional-1", "fingerprint": preview["fingerprint"],
+                   "acknowledged": True}
+        refused = self.client.post(self.path, json=request)
+        self.assertEqual(refused.status_code, 409, refused.text)
         self.client.close(); self.store.engine.dispose()
         self.store = Store(self.url)
         self.client = TestClient(create_app(self.store, self.origin, self.root, operation_mode="FIXTURE"))
-        self.assertEqual(self.client.get(self.path).json()["latest_review"]["fingerprint"], preview["fingerprint"])
+        self.assertIsNone(self.client.get(self.path).json()["latest_review"])
         result = self.run_application()
-        self.assertEqual(result["state"], "DRY_RUN_COMPLETE")
-        self.assertIsNone(result["confirmation"])
-        self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(), {"review": 1, "submit": 0})
-        with self.store.engine.connect() as connection:
-            rows = connection.execute(select(m.audit.c.payload).where(m.audit.c.action == "MOCK_DYNAMIC_FIELDS_OBSERVED")).scalars().all()
-        self.assertTrue(rows)
-        # Option values are public form metadata, not the applicant's selection.
-        self.assertTrue(all("value" not in field for row in rows for field in row["fields"]))
-        self.assertNotIn(PROFILE["email"], __import__('json').dumps(rows))
+        reopened_report = assert_review_required_application(
+            result, self.store, self.application_id,
+            question_id="country", reason="ANSWER_REVIEW_UNKNOWN_ANSWER")
+        assert_review_gate(reopened_report)
+        self.assertEqual(self.observation_payloads(), [])
+        self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(),
+                         {"review": 0, "submit": 0})
+        self.assertEqual(httpx.get(self.origin + "/ats/receipts/" + self.application_id).json(),
+                         {"status": "not_found"})
 
     def test_dry_run_review_never_authorizes_even_mock_submission(self):
-        self.approve(self.observe())
-        self.assertEqual(self.run_application(submit=True)["state"], "REVIEW_REQUIRED")
-        self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(), {"review": 0, "submit": 0})
+        application, report = self.assert_blocked(submit=True)
+        self.assertEqual(application["state"], "REVIEW_REQUIRED")
+        assert_review_gate(report, question_id="country")
+        self.assertIsNone(application["confirmation"])
+        assert_no_mock_side_effects(self.origin, self.store, self.application_id)
+        self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(),
+                         {"review": 0, "submit": 0})
 
     def test_foreign_scope_unacknowledged_and_changed_route_cannot_reuse_review(self):
-        preview = self.observe()
+        application, report = self.assert_blocked()
+        preview = self.preview()
         foreign = self.path.replace("/fixture/", "/other/")
         self.assertEqual(self.client.get(foreign).status_code, 404)
         self.assertEqual(self.client.post(self.path, json={"request_id": "no-consent",
             "fingerprint": preview["fingerprint"], "acknowledged": False}).status_code, 422)
-        self.approve(preview)
         with self.store.engine.begin() as connection:
             app = self.store.application(self.application_id)
             route = connection.execute(select(m.routes).where(m.routes.c.id == app["route_id"])).mappings().one()
@@ -436,12 +431,15 @@ class MockDynamicReviewTests(unittest.TestCase):
         stale = self.client.get(self.path).json()
         self.assertFalse(stale["ready"])
         self.assertIsNone(stale["latest_review"])
-        self.assertEqual(self.run_application()["state"], "REVIEW_REQUIRED")
-        self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(), {"review": 0, "submit": 0})
+        changed_route_report = assert_review_required_application(
+            application, self.store, self.application_id, question_id="country")
+        assert_review_gate(changed_route_report)
+        assert_no_mock_side_effects(self.origin, self.store, self.application_id)
 
     def test_changed_document_or_current_profile_invalidates_saved_consent(self):
-        preview = self.observe()
-        self.approve(preview)
+        application, report = self.assert_blocked()
+        preview = self.preview()
+        self.assertIsNone(preview["latest_review"])
         with self.store.engine.begin() as connection:
             document = connection.execute(select(m.documents).where(
                 m.documents.c.application_id == self.application_id)).mappings().first()
@@ -460,10 +458,12 @@ class MockDynamicReviewTests(unittest.TestCase):
         stale = self.client.post(self.path, json={"request_id": "stale-review", "fingerprint": preview["fingerprint"],
                                                 "acknowledged": True})
         self.assertEqual(stale.status_code, 409)
+        assert_review_gate(report)
+        assert_no_mock_side_effects(self.origin, self.store, self.application_id)
+        self.assertEqual(application["state"], "REVIEW_REQUIRED")
 
     def test_changed_questionnaire_and_options_require_new_observation(self):
-        from services.applications import mock_adapter
-        self.approve(self.observe())
+        application, report = self.assert_blocked()
         original = mock_adapter._read_questionnaire
         def changed(client, route):
             questionnaire = original(client, route)
@@ -473,11 +473,16 @@ class MockDynamicReviewTests(unittest.TestCase):
                     field["options"] = ["Oklahoma", "Texas", "Kansas"]
             return questionnaire
         with patch.object(mock_adapter, "_read_questionnaire", changed):
-            self.assertEqual(self.run_application()["state"], "REVIEW_REQUIRED")
+            changed_application = self.run_application()
+        changed_report = assert_review_required_application(
+            changed_application, self.store, self.application_id, question_id="country")
+        assert_review_gate(changed_report)
         current = self.client.get(self.path).json()
         self.assertFalse(current["ready"])
         self.assertIsNone(current["latest_review"])
-        self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(), {"review": 0, "submit": 0})
+        self.assertIsNone(current["shape_choice"])
+        assert_no_mock_side_effects(self.origin, self.store, self.application_id)
+        self.assertEqual(application["state"], "REVIEW_REQUIRED")
 
     def test_unknown_fields_never_receive_conditional_consent(self):
         with self.store.engine.begin() as connection:
@@ -485,6 +490,13 @@ class MockDynamicReviewTests(unittest.TestCase):
             route = connection.execute(select(m.routes).where(m.routes.c.id == app["route_id"])).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == route["id"]).values(
                 url=route["url"].replace("dynamic=known", "dynamic=unknown")))
-        self.assertEqual(self.run_application()["state"], "REVIEW_REQUIRED")
+        application, report = self.assert_blocked()
+        assert_review_gate(report)
         self.assertFalse(self.client.get(self.path).json()["ready"])
-        self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(), {"review": 0, "submit": 0})
+        self.assertEqual(httpx.get(self.origin + "/_test/request-counts").json(),
+                         {"review": 0, "submit": 0})
+        self.assertEqual(application["state"], "REVIEW_REQUIRED")
+
+
+if __name__ == "__main__":
+    unittest.main()

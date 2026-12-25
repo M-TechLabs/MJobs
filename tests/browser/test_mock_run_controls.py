@@ -145,10 +145,10 @@ class MockRunBrowserHarness(unittest.TestCase):
 
 class MockRunControlsBrowserTests(MockRunBrowserHarness):
     def test_reviewed_answer_reprepare_requires_explicit_fresh_run_after_terminal_dry_run(self):
-        # Mirror the connected onboarding case: the first dry-run discovers an
-        # unanswered required question, then an explicit reviewed profile save
-        # and reprepare make a fresh dry-run possible. The old request remains
-        # durable until the user explicitly starts a new reviewed run.
+        # Review-always: the dry-run stops at the preflight review gate. Saving a
+        # reviewed answer to the Answer Bank and repreparing still prepares fresh
+        # documents, but a fresh dry-run again stops at review_required without
+        # auto-filling the saved answer or submitting.
         profile = copy.deepcopy(PROFILE)
         uncertain = next(row for row in profile["answers"] if row["id"] == "fixture_question")
         uncertain["question"] = "Approved fixture answer"
@@ -171,7 +171,10 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         self.assertEqual(first_receipt["error_code"], "REVIEW_REQUIRED")
         first_application = self.client_application()
         self.assertEqual(first_application["question_preflight"]["result"], "UNKNOWN")
+        self.assertEqual(first_application["question_preflight"]["reason"],
+                         "ANSWER_REVIEW_UNKNOWN_ANSWER")
         self.assertTrue(first_application["question_preflight"]["is_current"])
+        self.assertTrue(first_application["question_preflight"]["answer_review"][0]["review_required"])
         self.assertEqual(len(self.operations()), 1)
         self.assertEqual(self.posts, [{"request_id": self.posts[0]["request_id"], "submit": False}])
 
@@ -185,7 +188,8 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         question.get_by_role("button", name="Save to Answer Bank", exact=True).click()
         confirmation = self.page.locator(
             '[aria-label="Answer Bank confirmation for question 1"]')
-        confirmation.get_by_label("I confirm this answer is accurate and may be reused", exact=True).check()
+        confirmation.get_by_label(
+            "I confirm this answer is accurate and may be suggested for review", exact=True).check()
         with self.page.expect_response(lambda response:
                 response.request.method == "PUT" and urlsplit(response.url).path == "/profiles") as saved:
             confirmation.get_by_role(
@@ -212,8 +216,6 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         self.assertEqual(self.operations()[0]["state"], "BLOCKED")
         self.assertGreaterEqual(len(self.client_documents()), len(prior_documents) + 2)
 
-        # The previous terminal intent is still visible and cannot be silently
-        # reused for this new preparation. Only the explicit user action clears it.
         expect(self.panel.get_by_role("button", name="Run dry-run", exact=True)).to_have_count(0)
         start_new = self.panel.get_by_role("button", name="Start a new reviewed run", exact=True)
         expect(start_new).to_be_enabled()
@@ -232,11 +234,14 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         self.assertFalse(fresh.value.json().get("submit", False))
         self.assertEqual(len(self.operations()), 2)
         self.assertEqual(sorted(row["state"] for row in self.operations()), ["BLOCKED", "QUEUED"])
-        self.run_worker(fresh.value.json()["operation_id"])
-        self.assertEqual(sorted(row["state"] for row in self.operations()), ["BLOCKED", "COMPLETED"])
+        self.run_worker(fresh.value.json()["operation_id"], expected_status="BLOCKED",
+                        expected_receipt_state="BLOCKED")
+        self.assertEqual(sorted(row["state"] for row in self.operations()), ["BLOCKED", "BLOCKED"])
         final = self.client_application()
-        self.assertEqual(final["state"], "DRY_RUN_COMPLETE")
-        self.assertEqual(final["question_preflight"]["result"], "PASS")
+        self.assertEqual(final["state"], "REVIEW_REQUIRED")
+        self.assertEqual(final["question_preflight"]["result"], "UNKNOWN")
+        self.assertEqual(final["question_preflight"]["reason"],
+                         "ANSWER_REVIEW_REVIEW_REQUIRED")
         self.assertTrue(final["question_preflight"]["is_current"])
         self.assertIsNone(final["confirmation"])
         self.assertEqual(self.counts()["submit"], 0)
@@ -266,7 +271,7 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         return response.json()
 
     def test_acceptance_waits_for_owned_delayed_worker_and_real_receipt(self):
-        from cli.ui_e2e import wait_for_mock_run
+        from cli.ui_e2e import MockRunTerminalError, wait_for_mock_run
 
         path = f"/profiles/fixture/applications/{self.app_id}/mock-run"
         self.panel.get_by_label("I approve one fictional mock submission").check()
@@ -281,7 +286,8 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         def delayed_worker():
             try:
                 time.sleep(6)  # Exceeds the old assertion's five-second budget.
-                self.run_worker(operation_id, refresh_panel=False)
+                self.run_worker(operation_id, expected_status="BLOCKED",
+                                expected_receipt_state="BLOCKED", refresh_panel=False)
             except BaseException as error:
                 errors.append(error)
 
@@ -293,14 +299,18 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
                 self.assertEqual(response.status, 200)
                 return response.json()
 
-            wait_for_mock_run(request, path + "s/" + request_id, operation_id, timeout_seconds=90)
+            with self.assertRaisesRegex(MockRunTerminalError, "BLOCKED"):
+                wait_for_mock_run(request, path + "s/" + request_id, operation_id, timeout_seconds=90)
         finally:
             worker.join(timeout=100)
         self.assertFalse(worker.is_alive())
         self.assertFalse(errors, errors)
-        expect(self.page.get_by_role("status", name="Application state", exact=True)).to_have_text("CONFIRMED")
-        self.assertEqual(self.store.application(self.app_id)["confirmation"]["submission_count"], 1)
-        self.assertEqual(self.counts(), {"review": 1, "submit": 1})
+        receipt = self.client_receipt(request_id)
+        self.assertEqual(receipt["state"], "BLOCKED")
+        self.assertEqual(receipt["error_code"], "REVIEW_REQUIRED")
+        self.assertEqual(self.store.application(self.app_id)["state"], "REVIEW_REQUIRED")
+        self.assertIsNone(self.store.application(self.app_id)["confirmation"])
+        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
         self.assertEqual(len(self.posts), 1)
         self.assertFalse(self.external)
 
@@ -312,8 +322,8 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         def delay_application(route):
             held.append((route, route.fetch()))
         self.page.route(f"{self.origin}/profiles/fixture/applications/{self.app_id}", delay_application)
-        self.run_worker(self.operations()[0]["id"], refresh_panel=False)
-        expect(self.panel).to_contain_text("COMPLETED")
+        self.run_worker(self.operations()[0]["id"], expected_status="BLOCKED", refresh_panel=False)
+        expect(self.panel).to_contain_text("BLOCKED")
         deadline = time.monotonic() + 5
         while not held and time.monotonic() < deadline:
             self.page.wait_for_timeout(20)
@@ -324,7 +334,7 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         with self.page.expect_response(lambda response: urlsplit(response.url).path == "/profiles"):
             held[0][0].fulfill(response=held[0][1])
         expect(library).to_be_visible()
-        self.assertEqual(self.counts(), {"review": 1, "submit": 0})
+        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
         self.assertFalse(self.external)
 
     def test_lost_acknowledgement_reload_and_explicit_new_intent_are_distinct(self):
@@ -349,10 +359,10 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         expect(self.panel).to_contain_text(request_id)
         self.assertEqual(len(self.posts),1, "Reload sent another POST")
         first=committed[0]["operation_id"]
-        self.run_worker(first)
-        expect(self.page.get_by_role("status",name="Application state",exact=True)).to_have_text("DRY_RUN_COMPLETE")
-        self.assertEqual(self.counts(),{"review":1,"submit":0})
-        self.assertEqual(len(read_attempt_history(self.store,"fixture",self.app_id)["attempts"]),1)
+        self.run_worker(first, expected_status="BLOCKED", expected_receipt_state="BLOCKED")
+        expect(self.page.get_by_role("status",name="Application state",exact=True)).to_have_text("REVIEW_REQUIRED")
+        self.assertEqual(self.counts(),{"review":0,"submit":0})
+        self.assertEqual(len(read_attempt_history(self.store,"fixture",self.app_id)["attempts"]),0)
         next_button=self.panel.get_by_role("button",name="Start a new reviewed run",exact=True)
         expect(next_button).to_be_enabled(); next_button.click()
         run=self.panel.get_by_role("button",name="Run dry-run",exact=True)
@@ -363,9 +373,10 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         self.assertNotEqual(self.posts[1]["request_id"],request_id)
         operations=self.operations(); self.assertEqual(len(operations),2)
         second=next(row["id"] for row in operations if row["id"]!=first)
-        self.run_worker(second)
-        self.assertEqual(self.counts(),{"review":2,"submit":0})
-        self.assertEqual(len(read_attempt_history(self.store,"fixture",self.app_id)["attempts"]),2)
+        self.run_worker(second, expected_status="BLOCKED", expected_receipt_state="BLOCKED")
+        self.assertEqual(self.counts(),{"review":0,"submit":0})
+        self.assertEqual(len(read_attempt_history(self.store,"fixture",self.app_id)["attempts"]),0)
+        self.assertEqual(self.store.application(self.app_id)["state"], "REVIEW_REQUIRED")
         self.assertFalse(self.external)
 
     def test_queued_cancel_is_visible_and_survives_reload_without_work(self):
@@ -395,17 +406,18 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         self.open_application()
         expect(self.panel).to_contain_text("QUEUED")
         self.assertEqual(len(self.posts),1)
-        self.run_worker(self.operations()[0]["id"])
-        self.assertEqual(self.store.application(self.app_id)["state"],"CONFIRMED")
-        expect(self.page.get_by_role("status",name="Application state",exact=True)).to_have_text("CONFIRMED")
+        self.run_worker(self.operations()[0]["id"], expected_status="BLOCKED",
+                        expected_receipt_state="BLOCKED")
+        self.assertEqual(self.store.application(self.app_id)["state"],"REVIEW_REQUIRED")
+        expect(self.page.get_by_role("status",name="Application state",exact=True)).to_have_text("REVIEW_REQUIRED")
+        self.assertIsNone(self.store.application(self.app_id)["confirmation"])
         self.open_application()
-        expect(self.panel).to_contain_text("COMPLETED")
-        expect(self.panel.get_by_role("button",name="Start a new reviewed run",exact=True)).to_be_disabled()
+        expect(self.panel).to_contain_text("BLOCKED")
+        expect(self.panel.get_by_role("button",name="Start a new reviewed run",exact=True)).to_be_enabled()
         self.assertEqual(len(self.posts),1)
-        self.assertEqual(self.counts(),{"review":1,"submit":1})
-        self.assertEqual(len(read_attempt_history(self.store,"fixture",self.app_id)["attempts"]),1)
+        self.assertEqual(self.counts(),{"review":0,"submit":0})
+        self.assertEqual(len(read_attempt_history(self.store,"fixture",self.app_id)["attempts"]),0)
         self.assertFalse(self.external)
-
 
 if __name__ == "__main__":
     unittest.main()

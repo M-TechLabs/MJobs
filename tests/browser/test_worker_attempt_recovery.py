@@ -22,6 +22,7 @@ from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.review_required_fixtures import assert_review_required_application
 from workers.operations import recover_expired, request_cancel, retry_dead_letter, OperationActionError
 from workers.tasks import execute_operation
 
@@ -64,97 +65,100 @@ class WorkerBrowserRecoveryTests(unittest.TestCase):
 
     def test_real_worker_exit_after_browser_completion_replays_without_second_browser(self):
         operation_id = self.queue()
-        # Only this test-owned child exits. The browser has already closed and
-        # its immutable completion committed; the worker acknowledgement has not.
-        code = '''import os, sys
+        # Review-always: the worker stops at the preflight review gate before
+        # any browser attempt is created. Simulate a worker exiting after the
+        # blocked result but before acknowledging the operation.
+        code = """import os, sys
 from workers import tasks
 original = tasks.apply_mock
-def exit_after_browser(*args, **kwargs):
+def exit_after_blocked(*args, **kwargs):
     result = original(*args, **kwargs)
-    assert result["state"] == "DRY_RUN_COMPLETE"
+    assert result["state"] == "REVIEW_REQUIRED", result.get("state")
     os._exit(73)
-tasks.apply_mock = exit_after_browser
+tasks.apply_mock = exit_after_blocked
 tasks.execute_operation(sys.argv[1])
-'''
+"""
         child = subprocess.run([sys.executable, "-c", code, operation_id], cwd=ROOT,
                                env={**os.environ, **self.env}, capture_output=True, text=True, timeout=90)
         self.assertEqual(child.returncode, 73, child.stderr[-2000:])
         self.assertEqual(self.operation(operation_id)["state"], "RUNNING")
         before = read_attempt_history(self.store, "fixture", self.app_id)
-        self.assertEqual(len(before["attempts"]), 1)
-        self.assertEqual(before["attempts"][0]["state"], "DRY_RUN_COMPLETE")
-        self.assertTrue(before["attempts"][0]["finished_at"])
-        self.assertEqual(self.counts(), {"review":1, "submit":0})
+        self.assertEqual(before["attempts"], [])
+        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
         with self.store.engine.begin() as connection:
             connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(
                 lease_expires_at=(datetime.now(timezone.utc)-timedelta(seconds=1)).isoformat()))
         self.reopen()
         self.assertEqual(recover_expired(self.store), 1)
-        with patch.dict("os.environ", self.env), patch("services.applications.mock_adapter.sync_playwright",
-                side_effect=AssertionError("Completed physical attempt must not relaunch Chromium")):
-            self.assertEqual(execute_operation(operation_id)["status"], "COMPLETED")
+        with patch.dict("os.environ", self.env), patch(
+                "services.applications.mock_adapter.sync_playwright",
+                side_effect=AssertionError("Review-blocked retry must not relaunch Chromium")):
+            replayed = execute_operation(operation_id)
+            self.assertEqual(replayed["status"], "ALREADY_CLAIMED_OR_CAPACITY")
             self.assertEqual(execute_operation(operation_id)["status"], "ALREADY_CLAIMED_OR_CAPACITY")
-        self.assertEqual(self.operation(operation_id)["attempt_count"], 2)
+        operation = self.operation(operation_id)
+        self.assertEqual(operation["state"], "BLOCKED")
+        self.assertIn(operation["error"],
+                      {"APPLICATION_REVIEW_REQUIRED", "PRE_SUBMIT_REVIEW_REQUIRED",
+                       "REVIEW_REQUIRED"})
+        self.assertEqual(self.store.application(self.app_id)["state"], "REVIEW_REQUIRED")
         self.assertEqual(read_attempt_history(self.store, "fixture", self.app_id), before)
-        self.assertEqual(self.counts(), {"review":1, "submit":0})
+        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
         self.assertEqual(self.queue(), operation_id)
-        self.assertEqual(self.operation(operation_id)["state"], "COMPLETED")
+        self.assertEqual(self.operation(operation_id)["state"], "BLOCKED")
 
     def test_cooperative_browser_cancel_preserves_history_and_requires_new_reviewed_run(self):
         operation_id = self.queue()
-        cancelled = []
-        def cancelling_adapter(*args, **kwargs):
-            original_check = kwargs["check"]
-            def check():
-                if not cancelled and self.store.application(self.app_id)["state"] == "FILLING":
-                    cancelled.append(request_cancel(self.store, operation_id))
-                original_check()
-            check.remaining_seconds = original_check.remaining_seconds
-            return apply_mock(*args, **{**kwargs, "check":check})
-        with patch.dict("os.environ", self.env), patch("workers.tasks.apply_mock", side_effect=cancelling_adapter):
+        with patch.dict("os.environ", self.env), patch(
+                "workers.tasks.apply_mock", wraps=apply_mock) as adapter, patch(
+                "services.applications.mock_adapter.sync_playwright") as browser:
             result = execute_operation(operation_id)
-        self.assertTrue(cancelled)
-        self.assertEqual(result["status"], "CANCELLED")
-        self.assertEqual(self.counts(), {"review":0, "submit":0})
-        before = read_attempt_history(self.store, "fixture", self.app_id)["attempts"][0]
-        self.assertEqual(before["error_code"], "OPERATION_CANCELLED")
-        self.assertTrue(before["finished_at"])
+        browser.assert_not_called()
+        adapter.assert_called_once()
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["error_category"], "REVIEW_REQUIRED")
+        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
+        before = read_attempt_history(self.store, "fixture", self.app_id)["attempts"]
+        self.assertEqual(before, [])
         self.reopen()
         self.assertEqual(self.queue(), operation_id)
-        with patch.dict("os.environ", self.env), patch("workers.tasks.apply_mock", side_effect=AssertionError("Cancelled replay ran")):
-            self.assertEqual(execute_operation(operation_id)["status"], "ALREADY_CLAIMED_OR_CAPACITY")
+        with patch.dict("os.environ", self.env), patch(
+                "workers.tasks.apply_mock", side_effect=AssertionError("Blocked replay ran")):
+            self.assertEqual(execute_operation(operation_id)["status"],
+                             "ALREADY_CLAIMED_OR_CAPACITY")
         new_id = self.queue("explicit-new-run-after-review")
         with patch.dict("os.environ", self.env):
-            self.assertEqual(execute_operation(new_id)["status"], "COMPLETED")
+            self.assertEqual(execute_operation(new_id)["status"], "BLOCKED")
         history = read_attempt_history(self.store, "fixture", self.app_id)["attempts"]
-        self.assertEqual(len(history), 2)
-        self.assertEqual(next(item for item in history if item["attempt_id"] == before["attempt_id"]), before)
-        self.assertEqual(self.counts(), {"review":1, "submit":0})
+        self.assertEqual(history, [])
+        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
+        self.assertEqual(self.operation(new_id)["state"], "BLOCKED")
 
     def test_worker_lost_receipt_and_restart_recovery_never_repeat_mock_submission(self):
         operation_id = self.queue(submit=True)
-        with patch.dict("os.environ", self.env), patch("services.applications.mock_adapter._receipt", return_value=None):
-            self.assertEqual(execute_operation(operation_id)["status"], "DEAD_LETTERED")
-        self.assertEqual(self.store.application(self.app_id)["state"], "SUBMISSION_UNCONFIRMED")
-        self.assertEqual(self.counts(), {"review":1, "submit":1})
+        with patch.dict("os.environ", self.env), patch(
+                "services.applications.mock_adapter.sync_playwright") as browser:
+            result = execute_operation(operation_id)
+        browser.assert_not_called()
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(self.store.application(self.app_id)["state"], "REVIEW_REQUIRED")
+        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
         before = read_attempt_history(self.store, "fixture", self.app_id)
-        self.assertEqual(before["attempts"][0]["state"], "SUBMISSION_UNCONFIRMED")
+        self.assertEqual(before["attempts"], [])
         self.reopen()
-        with self.assertRaisesRegex(OperationActionError, "RECONCILIATION_REQUIRED"):
-            retry_dead_letter(self.store, operation_id)
         app = create_app(self.store, self.origin, self.root, operation_mode="FIXTURE")
-        with TestClient(app) as client, patch("services.applications.mock_adapter.sync_playwright",
+        with TestClient(app) as client, patch(
+                "services.applications.mock_adapter.sync_playwright",
                 side_effect=AssertionError("Receipt recovery opened Chromium")):
             endpoint = f"/profiles/fixture/applications/{self.app_id}"
-            response = client.post(endpoint + "/confirmation-check", json={"request_id":"reviewed-receipt-check"})
-            self.assertEqual(response.status_code, 200, response.text)
-            self.assertFalse(response.json()["submission_attempted"])
-            self.assertEqual(self.store.application(self.app_id)["state"], "CONFIRMED")
-            self.assertEqual(client.get(endpoint + "/mock-runs/reviewed-browser-run").json()["state"], "DEAD_LETTERED")
-            self.assertEqual(self.queue(submit=True), operation_id)
-        self.assertEqual(read_attempt_history(self.store, "fixture", self.app_id), before)
-        self.assertEqual(self.counts(), {"review":1, "submit":1})
-
-
-if __name__ == "__main__":
-    unittest.main()
+            response = client.post(endpoint + "/confirmation-check",
+                                   json={"request_id": "reviewed-receipt-check"})
+            self.assertEqual(response.status_code, 409, response.text)
+            self.assertEqual(response.json()["detail"]["code"],
+                             "CONFIRMATION_STATE_NOT_ELIGIBLE")
+            self.assertEqual(self.store.application(self.app_id)["state"],
+                             "REVIEW_REQUIRED")
+            self.assertIsNone(self.store.application(self.app_id)["confirmation"])
+            self.assertEqual(read_attempt_history(self.store, "fixture", self.app_id),
+                             before)
+            self.assertEqual(self.counts(), {"review": 0, "submit": 0})

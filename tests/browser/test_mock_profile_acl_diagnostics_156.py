@@ -9,6 +9,7 @@ from playwright.sync_api import expect
 
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from services.applications.preflight import latest_preflight
 from tests.browser.test_mock_run_controls import MockRunBrowserHarness, ROOT
 from tests.integration.test_spine import PROFILE
 import pytest
@@ -653,8 +654,16 @@ class MockProfileAclDiagnostic156(MockRunBrowserHarness):
             self.fail("PROFILE_ACL_DIAG_SUBMIT_GUARD_FAILED")
         if self.external:
             self.fail("PROFILE_ACL_DIAG_EXTERNAL_ROUTE_BLOCKED")
-        if ";OPERATION=OPERATION_COMPLETED;" not in marker:
-            self.fail("PROFILE_ACL_DIAG_DRY_RUN_NOT_COMPLETED")
+        if ";OPERATION=OPERATION_BLOCKED;" not in marker:
+            self.fail("PROFILE_ACL_DIAG_DRY_RUN_NOT_REVIEW_BLOCKED")
+        application = self.store.application(self.app_id)
+        if application["state"] != "REVIEW_REQUIRED":
+            self.fail("PROFILE_ACL_DIAG_REVIEW_STATE_UNEXPECTED")
+        preflight = latest_preflight(self.store, self.app_id)
+        if (preflight["result"] != "UNKNOWN"
+                or preflight["reason"] != "ANSWER_REVIEW_UNKNOWN_ANSWER"
+                or preflight["answer_review"][0]["review_required"] is not True):
+            self.fail("PROFILE_ACL_DIAG_REVIEW_GATE_MISSING")
 
 
 if __name__ == "__main__":
