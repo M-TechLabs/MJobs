@@ -22,20 +22,21 @@ from tests.integration.test_spine import PROFILE
 ROOT = Path(__file__).resolve().parents[2]
 _OPT_IN = "MJOBS_RUN_COMPANY_SOURCE_PAGINATION_232"
 TOTAL_SOURCES = 2_000
-# The largest prior ordinary page-switch sample grew by about 8.8 MiB; 16 MiB
-# leaves nearly 2x headroom for Chromium noise while still rejecting retained growth.
-MAX_PAGE_NAVIGATION_HEAP_GROWTH_BYTES = 16 * 1024 * 1024
+# A GC-stabilized diagnostic spread 571,812 bytes across five page-cycle
+# readings; 4 MiB leaves about 7x that measured variance and rejects retained growth.
+MAX_RETAINED_HEAP_SPREAD_BYTES = 4 * 1024 * 1024
 
 
-def _assert_page_navigation_heap_growth(test_case, before_bytes, after_bytes, label):
-    growth_bytes = after_bytes - before_bytes
+def _assert_retained_heap_spread(test_case, samples, label):
+    test_case.assertGreaterEqual(len(samples), 2, f"{label} needs repeated heap samples")
+    spread_bytes = max(samples) - min(samples)
     test_case.assertLessEqual(
-        growth_bytes,
-        MAX_PAGE_NAVIGATION_HEAP_GROWTH_BYTES,
-        f"{label} JS heap growth was {growth_bytes} bytes, above the "
-        f"{MAX_PAGE_NAVIGATION_HEAP_GROWTH_BYTES}-byte bound",
+        spread_bytes,
+        MAX_RETAINED_HEAP_SPREAD_BYTES,
+        f"{label} retained JS heap spread was {spread_bytes} bytes, above the "
+        f"{MAX_RETAINED_HEAP_SPREAD_BYTES}-byte bound",
     )
-    return growth_bytes
+    return spread_bytes
 
 
 @unittest.skipUnless(os.environ.get(_OPT_IN) == "1", f"Set {_OPT_IN}=1 for guarded browser acceptance")
@@ -128,8 +129,10 @@ class CompanySourcePagination232BrowserTests(unittest.TestCase):
                     page.on("response", record_company_page)
                     cdp = context.new_cdp_session(page)
                     cdp.send("Performance.enable")
+                    cdp.send("HeapProfiler.enable")
 
                     def heap_used_bytes():
+                        cdp.send("HeapProfiler.collectGarbage")
                         metrics = {
                             item["name"]: item["value"]
                             for item in cdp.send("Performance.getMetrics")["metrics"]
@@ -151,6 +154,7 @@ class CompanySourcePagination232BrowserTests(unittest.TestCase):
                     initial_dom_rows = sources_region.locator("[data-source-id]").count()
                     self.assertLessEqual(initial_dom_rows, 40)
                     heap_before = heap_used_bytes()
+                    retained_heap_samples = [heap_before]
 
                     # Source Health advances both mounted views, replacing the
                     # first page while keeping the name tie ordered by source ID.
@@ -167,6 +171,7 @@ class CompanySourcePagination232BrowserTests(unittest.TestCase):
                     )
                     expect(sources_region.locator(f'[data-source-id="{tied_sources[0]["id"]}"]')).to_be_visible()
                     expect(sources_region.locator(f'[data-source-id="{tied_sources[1]["id"]}"]')).to_have_count(0)
+                    retained_heap_samples.append(heap_used_bytes())
 
                     # Automation sees only schedules from its active page and
                     # shares Next/Previous with the source listing.
@@ -208,6 +213,19 @@ class CompanySourcePagination232BrowserTests(unittest.TestCase):
                     expect(sources_region.locator(f'[data-source-id="{tied_sources[0]["id"]}"]')).to_be_visible()
                     expect(sources_region.locator(f'[data-source-id="{tied_sources[1]["id"]}"]')).to_have_count(0)
 
+                    # Repeat the same page pair to reveal accumulation that a
+                    # single before/after sample could hide in measurement noise.
+                    for _cycle in range(3):
+                        health_pagination.get_by_role("button", name="Next", exact=True).click()
+                        expect(health).to_contain_text(
+                            f"Company source tables show Page 2 (40 of {TOTAL_SOURCES} total enrolled)."
+                        )
+                        health_pagination.get_by_role("button", name="Previous", exact=True).click()
+                        expect(health).to_contain_text(
+                            f"Company source tables show Page 1 (40 of {TOTAL_SOURCES} total enrolled)."
+                        )
+                        retained_heap_samples.append(heap_used_bytes())
+
                     self.assertTrue(api_pages, "Mounted UI did not request company source pages")
                     observed_source_ids = set()
                     for query, payload in api_pages:
@@ -218,11 +236,11 @@ class CompanySourcePagination232BrowserTests(unittest.TestCase):
                     self.assertEqual(len(observed_source_ids), 80)
                     final_dom_rows = sources_region.locator("[data-source-id]").count()
                     self.assertLessEqual(final_dom_rows, 40)
-                    heap_after = heap_used_bytes()
+                    heap_after = retained_heap_samples[-1]
                     self.assertGreater(heap_before, 0)
                     self.assertGreater(heap_after, 0)
-                    page_navigation_growth = _assert_page_navigation_heap_growth(
-                        self, heap_before, heap_after, "ordinary page navigation"
+                    retained_heap_spread = _assert_retained_heap_spread(
+                        self, retained_heap_samples, "ordinary repeated page cycles"
                     )
 
                     # Negative control: a retained 32 MiB allocation must be
@@ -231,15 +249,15 @@ class CompanySourcePagination232BrowserTests(unittest.TestCase):
                         "() => { window.__mjobsForcedHeapGrowth = new Array(8_000_000).fill(1); }"
                     )
                     forced_heap = heap_used_bytes()
-                    forced_growth = forced_heap - heap_after
+                    forced_growth = forced_heap - retained_heap_samples[-1]
                     self.assertGreater(
                         forced_growth,
-                        MAX_PAGE_NAVIGATION_HEAP_GROWTH_BYTES,
-                        "Forced allocation did not exceed the page-navigation heap bound",
+                        MAX_RETAINED_HEAP_SPREAD_BYTES,
+                        "Forced allocation did not exceed the retained-heap spread bound",
                     )
-                    with self.assertRaisesRegex(AssertionError, "forced allocation JS heap growth"):
-                        _assert_page_navigation_heap_growth(
-                            self, heap_after, forced_heap, "forced allocation"
+                    with self.assertRaisesRegex(AssertionError, "forced allocation retained JS heap spread"):
+                        _assert_retained_heap_spread(
+                            self, [retained_heap_samples[-1], forced_heap], "forced allocation"
                         )
                     page.evaluate("() => { delete window.__mjobsForcedHeapGrowth; }")
                     print("MJREQ231_BROWSER_MEMORY " + repr({
@@ -249,8 +267,9 @@ class CompanySourcePagination232BrowserTests(unittest.TestCase):
                         "distinct_api_source_rows_seen_across_two_pages": len(observed_source_ids),
                         "js_heap_before_bytes": heap_before,
                         "js_heap_after_bytes": heap_after,
-                        "page_navigation_growth_bytes": page_navigation_growth,
-                        "page_navigation_growth_limit_bytes": MAX_PAGE_NAVIGATION_HEAP_GROWTH_BYTES,
+                        "post_gc_retained_heap_samples_bytes": retained_heap_samples,
+                        "post_gc_retained_heap_spread_bytes": retained_heap_spread,
+                        "post_gc_retained_heap_spread_limit_bytes": MAX_RETAINED_HEAP_SPREAD_BYTES,
                         "forced_heap_after_bytes": forced_heap,
                         "forced_growth_bytes": forced_growth,
                         "forced_growth_rejected": True,
