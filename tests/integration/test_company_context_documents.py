@@ -7,6 +7,7 @@ import time
 import unittest
 
 import httpx
+from sqlalchemy import select, update
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
 from services.company_discovery.company_context import (
@@ -14,7 +15,7 @@ from services.company_discovery.company_context import (
     review_company_context,
     save_company_context,
 )
-from services.company_discovery.domains import record_company_domain
+from services.company_discovery.domains import confirm_company_name, record_company_domain
 from services.company_discovery.company_context_refresh import (
     approved_generated_company_context,
     refresh_company_context,
@@ -54,6 +55,149 @@ def approved_context():
 
 
 class CompanyContextDocumentTests(unittest.TestCase):
+    def test_renamed_company_never_reuses_context_approved_for_the_old_name(self):
+        with tempfile.TemporaryDirectory() as temp:
+            root = Path(temp)
+            store = Store(f"sqlite:///{(root / 'documents.db').as_posix()}")
+            store.migrate()
+            profile = dict(PROFILE)
+            profile["facts"] = [
+                *PROFILE["facts"],
+                {
+                    "id": "regional-python-accomplishment",
+                    "text": "Restored critical Python services for three regional teams.",
+                    "kind": "accomplishment",
+                    "source": "fictional-test-profile",
+                    "verified": True,
+                    "user_approved": True,
+                    "confidence": 98,
+                },
+            ]
+            profile_version = store.save_profile(profile)
+            with store.engine.begin() as connection:
+                upsert(connection, m.companies, {
+                    "id": "acme", "name": "Acme", "domain": "acme.example",
+                })
+                upsert(connection, m.jobs, {
+                    "id": "job-generated-context", "company_id": "acme",
+                    "requisition": "REQ-GENERATED", "title": "Systems Administrator",
+                    "description": "Responsibilities:\nMaintain Python systems.",
+                    "skills": ["Python"], "location": "Remote", "remote_type": "REMOTE",
+                    "attributes": {"required_skills": ["Python"]},
+                })
+                upsert(connection, m.routes, {
+                    "id": "route-generated-context", "job_id": "job-generated-context",
+                    "company_id": "acme", "provider": "rss", "tenant": "acme",
+                    "requisition": "REQ-GENERATED",
+                    "url": "https://careers.acme.example/jobs/1",
+                })
+            source = upsert_company_job_source(
+                store, company_id="acme", provider="rss", tenant_identifier="acme",
+                career_url="https://careers.acme.example/jobs",
+                feed_url="https://careers.acme.example/jobs.xml",
+                collection_strategy="RSS", confidence=0.90,
+            )
+            with store.engine.begin() as connection:
+                upsert(connection, m.postings, {
+                    "id": "generated-context-posting", "job_id": "job-generated-context",
+                    "source": "company-feed:" + source["id"], "source_job_id": "REQ-GENERATED",
+                    "source_url": "https://careers.acme.example/jobs.xml",
+                    "application_url": "https://careers.acme.example/jobs/1",
+                    "raw": {"id": "REQ-GENERATED"}, "fetched_at": "2026-12-20T00:00:00Z",
+                })
+            record_company_domain(
+                store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
+                ["synthetic verified record"],
+            )
+            confirm_company_name(
+                store, "acme", "Acme", profile_id="fixture",
+                job_id="job-generated-context",
+            )
+            class SyntheticClient:
+                def get(self, url):
+                    request = httpx.Request("GET", url)
+                    return httpx.Response(
+                        200, content=b"Acme builds regional infrastructure.",
+                        headers={"content-type": "text/plain"}, request=request,
+                    )
+
+            revision = refresh_company_context(
+                store, source["id"], profile_id="fixture",
+                expected_profile_version=profile_version, expected_revision=0,
+                request_id="letter-generated-context",
+                source_url="https://careers.acme.example/about",
+                summarize=lambda _evidence: {
+                    "company_name": "Acme", "industry": "Regional infrastructure",
+                    "summary": "Acme builds regional infrastructure.",
+                    "key_signals": ["Regional infrastructure"],
+                },
+                client=SyntheticClient(),
+            )
+
+            approved = review_generated_company_context(
+                store, revision["id"], profile_id="fixture",
+                company_source_id=source["id"], approved=True,
+                content_sha256=revision["content_sha256"],
+            )
+            self.assertTrue(approved["user_approved"])
+            self.assertIsNotNone(approved_generated_company_context(
+                store, source["id"], "fixture"))
+
+            # The verified domain stays the same, but the company is renamed. The
+            # context was approved for "Acme" and must not describe "Globex".
+            with store.engine.begin() as connection:
+                connection.execute(update(m.companies).where(m.companies.c.id == "acme")
+                                   .values(name="Globex Holdings"))
+            record_company_domain(
+                store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
+                ["repeated domain observation"],
+            )
+            self.assertIsNone(approved_generated_company_context(store, source["id"], "fixture"))
+
+            # The renamed company is no longer a verified name: preparation still
+            # produces the resume, but no letter is generated or approved for it.
+            application_id = prepare(store, "job-generated-context", "fixture", root)
+            documents = application_documents(store, application_id, root)
+            with store.engine.connect() as connection:
+                prepared_audit = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == "DOCUMENTS_PREPARED",
+                ).order_by(m.audit.c.timestamp.desc())).scalars().first()
+            latest = max(row["version"] for row in documents)
+            current_kinds = {row["kind"] for row in documents if row["version"] == latest}
+            self.assertEqual(current_kinds, {"resume"})
+            self.assertEqual(prepared_audit["omitted_documents"][0]["code"],
+                             "COVER_LETTER_COMPANY_UNVERIFIED")
+            self.assertTrue(prepared_audit["omitted_documents"][0]["reason"])
+            self.assertFalse(any("Globex Holdings" in (row.get("preview_text") or "") for row in documents
+                                 if row["kind"] == "cover-letter"))
+            # Preview and approval use the same identity proof; it is now false.
+            from services.company_discovery.company_context import company_identity_verified
+            from services.documents.cover_letter import require_verified_company
+            from services.documents.errors import PreparationError
+            with store.engine.connect() as connection:
+                self.assertFalse(company_identity_verified(
+                    connection, "job-generated-context", "acme", "fixture"))
+            with self.assertRaises(PreparationError) as blocked:
+                require_verified_company(False)
+            self.assertEqual(blocked.exception.code, "COVER_LETTER_COMPANY_UNVERIFIED")
+            # A new refresh that still names the old company is refused before any write.
+            with self.assertRaisesRegex(ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+                refresh_company_context(
+                    store, source["id"], profile_id="fixture",
+                    expected_profile_version=profile_version, expected_revision=1,
+                    request_id="renamed-company-old-name",
+                    source_url="https://careers.acme.example/about",
+                    summarize=lambda _evidence: {
+                        "company_name": "Acme", "industry": "Regional infrastructure",
+                        "summary": "Acme builds regional infrastructure.",
+                        "key_signals": ["Regional infrastructure"],
+                    },
+                    client=SyntheticClient(),
+                )
+            self.assertEqual(store.count("company_intelligence_revisions"), 1)
+            store.engine.dispose()
+
     def test_reviewed_source_grounded_summary_is_used_in_cover_letter_history(self):
         with tempfile.TemporaryDirectory() as temp:
             root = Path(temp)
@@ -107,6 +251,10 @@ class CompanyContextDocumentTests(unittest.TestCase):
             record_company_domain(
                 store, "acme", "acme.example", "VERIFIED_EXISTING_DOMAIN",
                 ["synthetic verified record"],
+            )
+            confirm_company_name(
+                store, "acme", "Acme", profile_id="fixture",
+                job_id="job-generated-context",
             )
 
             class SyntheticClient:
@@ -230,7 +378,11 @@ class CompanyContextDocumentTests(unittest.TestCase):
                     "raw": {"id": "REQ-1"}, "fetched_at": "2026-10-08T00:00:00Z",
                 })
             record_company_domain(store, "acme", "acme.example",
-                                  "VERIFIED_EXISTING_DOMAIN", ["synthetic verified record"])
+                                  "VERIFIED_EXISTING_DOMAIN", ["synthetic verified record"],
+                                  )
+            confirm_company_name(
+                store, "acme", "Acme", profile_id="fixture", job_id="job-context",
+            )
             context = save_company_context(
                 store, source["id"], text="Acme supports regional infrastructure operations.",
                 source_url="https://careers.acme.example/about/company",

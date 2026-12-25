@@ -290,10 +290,27 @@ class DiscoveryRequestApiTests(unittest.TestCase):
                 json={"website": "https://employer.example", "revision": 1,
                       "confirm_company_identity": "true"})
             self.assertEqual(invalid.status_code, 422)
-            accepted = client.post(
+            missing_name = client.post(
                 f"/company-discovery/requests/{self.request_id}/review",
                 json={"website": "https://employer.example", "revision": 1,
                       "confirm_company_identity": True})
+            self.assertEqual(missing_name.status_code, 409)
+            mismatched_name = client.post(
+                f"/company-discovery/requests/{self.request_id}/review",
+                json={"website": "https://employer.example", "revision": 1,
+                      "confirm_company_identity": True, "confirmed_company_name": "Other Employer"})
+            self.assertEqual(mismatched_name.status_code, 409)
+            with self.store.engine.begin() as connection:
+                connection.execute(m.company_domains.insert().values(
+                    id="verified-company-domain", company_id="company", domain="employer.example",
+                    confidence=0.99, verified=True, verification_method="FIRST_PARTY_JOB_LINK",
+                    first_seen_at="2026-12-01T00:00:00+00:00",
+                    last_verified_at="2026-12-01T00:00:00+00:00", evidence=["synthetic verified domain"],
+                ))
+            accepted = client.post(
+                f"/company-discovery/requests/{self.request_id}/review",
+                json={"website": "https://employer.example", "revision": 1,
+                      "confirm_company_identity": True, "confirmed_company_name": "Employer"})
         self.assertEqual(accepted.status_code, 202, accepted.text)
         with self.store.engine.connect() as connection:
             operation = connection.execute(select(m.operations).where(
@@ -303,7 +320,18 @@ class DiscoveryRequestApiTests(unittest.TestCase):
         self.assertEqual(operation["entity_id"], "company")
         self.assertEqual(request["authorization"], "USER_CONFIRMED_DOMAIN")
         self.assertEqual(request["domain_evidence"][0]["method"], "USER_CONFIRMED_DOMAIN")
-        self.assertEqual(self.store.count("company_domains"), 0)
+        self.assertEqual(request["domain_evidence"][0]["confirmed_company_name"], "Employer")
+        self.assertEqual(self.store.count("company_domains"), 1)
+        with self.store.engine.connect() as connection:
+            aliases = connection.execute(select(m.company_aliases.c.id)).all()
+            confirmations = connection.execute(select(
+                m.company_name_confirmations.c.profile_id,
+                m.company_name_confirmations.c.company_id,
+                m.company_name_confirmations.c.company_name)).all()
+        # The review confirmation is profile-scoped and writes no global alias.
+        self.assertEqual(aliases, [])
+        self.assertEqual([tuple(row) for row in confirmations],
+                         [("fixture", "company", "Employer")])
 
 
 if __name__ == "__main__":

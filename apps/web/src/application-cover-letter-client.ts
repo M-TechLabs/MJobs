@@ -14,6 +14,8 @@ export type CoverLetterApplicationContext = {
   target: CoverLetterApplicationTarget; application: CoverLetterApplication;
   selection: CoverLetterPreviewSelection; jobTitle: string; company: string;
   facts: ApprovedCoverLetterFact[]; documents: unknown[];
+  /** Set when the newest preparation deliberately omitted the cover letter. */
+  omittedCoverLetter: {code: string; reason: string}|null;
 };
 export type CoverLetterApprovalDraft = {
   preview: CoverLetterPreviewResult; style: CoverLetterPreviewStyle;
@@ -63,6 +65,12 @@ function application(value: unknown, target: CoverLetterApplicationTarget): Cove
   return {id: target.applicationId, profile_id: target.profileId, job_id: target.jobId,
     document_version: value.document_version, profile_version: value.profile_version,
     state: value.state as CoverLetterApplication['state']};
+}
+function omittedCoverLetter(value: unknown): {code: string; reason: string}|null {
+  if (!Array.isArray(value)) return null;
+  const row = value.find(item => record(item) && item.kind === 'cover-letter');
+  return record(row) && typeof row.code === 'string' && typeof row.reason === 'string' && row.reason.trim()
+    ? {code: row.code, reason: row.reason} : null;
 }
 function sameContext(left: CoverLetterApplicationContext, right: CoverLetterApplicationContext) {
   return left.application.id === right.application.id && left.application.profile_id === right.application.profile_id &&
@@ -138,7 +146,8 @@ export function createApplicationCoverLetterClient(api: CoverLetterPreviewApi, t
     return {target: {...target}, application: currentApplication,
       selection: {profileId: target.profileId, profileVersion: rawProfile.version, jobId: target.jobId,
         jobFingerprint: rawJob.cover_letter_preview_fingerprint},
-      jobTitle: rawJob.title, company: rawJob.company, facts, documents: rawDocuments.documents};
+      jobTitle: rawJob.title, company: rawJob.company, facts, documents: rawDocuments.documents,
+      omittedCoverLetter: omittedCoverLetter(rawDocuments.omitted_documents)};
   }
   async function requireSame(context: CoverLetterApplicationContext) {
     const fresh = await load();

@@ -162,12 +162,18 @@ class DocumentLibraryTests(unittest.TestCase):
         from services.discovery.sources.collect import configure_source, collect_source
         from services.documents.generate import prepare
         from tests.integration.test_greenhouse import RAW
+        from tests.integration.verified_company_fixture import verify_job_company
+        from services.company_discovery.domains import confirm_company_name
         source=configure_source(self.store,'example')
         transport=httpx.MockTransport(lambda request:httpx.Response(200,json={'jobs':[RAW]})
             if request.url.path.endswith('/jobs') else httpx.Response(200,json={'name':'Example'}))
         collect_source(self.store,source,'fixture',transport=transport)
         self.store.save_profile(dict(PROFILE,id='other',email='other@example.invalid'))
         job=self.store.jobs()[0]
+        verify_job_company(self.store, job)
+        # Confirmation is per profile; the second profile confirms for itself.
+        confirm_company_name(self.store, job['company_id'], job['company'],
+                             profile_id='other', job_id=job['id'])
         apps={profile:prepare(self.store,job['id'],profile,self.root) for profile in ('fixture','other')}
         for profile in apps:
             data=self.client.get(f'/profiles/{profile}/document-library').json()

@@ -24,6 +24,7 @@ from services.documents.generate import prepare
 from tests.integration.mock_admission_review_fixture import prepare_mock_admission_review
 from tests.integration.test_spine import PROFILE
 from workers.operations import OperationCancelled, OperationTimedOut
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class SubmissionRoutePreflightTests(unittest.TestCase):
@@ -48,6 +49,7 @@ class SubmissionRoutePreflightTests(unittest.TestCase):
         }})
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         self.application_id = prepare(
             self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
         self.store.transition(self.application_id, ["PREPARED"], "FILLING")

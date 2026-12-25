@@ -23,6 +23,7 @@ from services.data_export import export_profile_backup
 from services.profile_restore import build_restore_plan
 from tests.integration.mock_admission_review_fixture import prepare_mock_admission_review
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 from workers.tasks import execute_operation
 
 
@@ -100,6 +101,7 @@ class DistinctApplicationsFixture(unittest.TestCase):
                     "company_id": self.company_id, "provider": provider,
                     "tenant": tenant, "requisition": requisition, "url": url,
                 })
+        verify_job_company(self.store, self.store.job(self.job_id))
 
     def routes_by_id(self):
         return {route["id"]: route for route in load_job_routes(

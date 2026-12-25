@@ -1,7 +1,7 @@
 """Allow separately tracked applications for evidence-proven distinct channels.
 
 Revision ID: 20261223ac01
-Revises: 20261224jd01
+Revises: 20261225cn01
 Create Date: 2026-12-23
 """
 from alembic import op
@@ -9,7 +9,7 @@ import sqlalchemy as sa
 
 
 revision = "20261223ac01"
-down_revision = "20261224jd01"
+down_revision = "20261225cn01"
 branch_labels = None
 depends_on = None
 

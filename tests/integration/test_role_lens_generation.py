@@ -11,6 +11,7 @@ from services.documents.errors import PreparationError
 from services.documents.generate import discard_resume_page_fit_preview, prepare, preview_resume_page_fit
 from services.documents.history import application_documents
 from services.documents.tailor import target_fingerprint
+from tests.integration.verified_company_fixture import verify_job_company
 
 
 PROFILE = {
@@ -49,6 +50,7 @@ class RoleLensGenerationTests(unittest.TestCase):
         self.store.bind_workspace_mode("FIXTURE")
         self.store.save_profile(deepcopy(PROFILE))
         self.job_id = self._seed_job()
+        verify_job_company(self.store, self.store.job(self.job_id))
 
     def tearDown(self):
         self.store.engine.dispose()

@@ -14,6 +14,7 @@ from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 MODULE = Path(__file__).resolve().parents[2] / "apps" / "browser-companion" / "draft-review.js"
@@ -30,6 +31,7 @@ class CompanionTailoringRealApiTests(unittest.TestCase):
         self.store.save_profile(copy.deepcopy(PROFILE))
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         self.job = next(row for row in self.store.jobs("fixture") if row["requisition"] == "B")
         self.profile = self.store.profile("fixture")
         self.client = TestClient(create_app(

@@ -16,6 +16,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.tracking.applications import set_application_pipeline_status
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class ApplicationFollowUpDraftTests(unittest.TestCase):
@@ -30,6 +31,7 @@ class ApplicationFollowUpDraftTests(unittest.TestCase):
                                  "email": "other@example.test"})
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         self.jobs = self.store.jobs("fixture")
         self.assertGreaterEqual(len(self.jobs), 2)
         self.client = TestClient(create_app(self.store, "http://127.0.0.1:1", self.root,

@@ -356,3 +356,39 @@ not only local-model inference; the document policy stays an independent
 deferral. Nonempty malformed values fail closed only for each option's own
 queued kinds. Recreate `worker`, `source-worker`, `ai-worker`, and
 `document-worker` after changing `.env`.
+
+### Optional AI spend, rate and shared-admission controls
+
+Compose forwards these optional settings through the shared `x-runtime`
+environment anchor to the API, `ai-worker` and the other runtime workers, and
+`.env.example` documents their safe defaults. Defaults reproduce current
+behavior: empty budget maps and rate limits, warning threshold `0.8`, rate
+window `60` seconds, and `MJOBS_AI_SHARED_ADMISSION_REQUIRED=false` (process-local
+admission). They never enable a provider, authorize paid calls or enable
+external application submission.
+
+- `MJOBS_AI_TASK_BUDGETS_USD` and `MJOBS_AI_PROVIDER_BUDGETS_USD` are JSON
+  objects mapping task or provider names to positive USD ceilings, for example
+  `{"job_scoring": 5.00}` or `{"openai-compatible": 10.00}`. Leave unset or empty
+  to disable the ceiling. `MJOBS_AI_BUDGET_WARNING_THRESHOLD` is a finite
+  fraction strictly between `0` and `1`; crossing it emits an advisory
+  `AI_BUDGET_WARNING` for the configured scope, and a ceiling stops the next
+  call before transport. Unknown cost provenance stops the scoped process-local
+  budget instead of counting as zero.
+- `MJOBS_AI_RATE_LIMIT_GLOBAL`, `MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE` and
+  `MJOBS_AI_RATE_LIMIT_AZURE_OPENAI` accept positive integer request counts per
+  window; unset or empty leaves the corresponding limit unlimited.
+  `MJOBS_AI_RATE_WINDOW_SECONDS` is the positive finite window length in
+  seconds (default `60`). Without shared admission these limits apply
+  independently in each process.
+- Setting `MJOBS_AI_SHARED_ADMISSION_REQUIRED=true` enforces concurrency, rate
+  and configured task/provider budgets through the migrated durable database
+  ledger shared by API and worker processes. It requires the database URL
+  supplied by the Compose runtime credential file and a fully migrated schema;
+  an unavailable or unmigrated ledger fails closed. Otherwise leave it `false`.
+
+Recreate the API, AI worker and other runtime services with
+`docker compose up -d` after changing `.env`; restart native processes to reload
+their environment. See the [provider area](../services/ai/providers/AREA.md) for
+settlement, warning and blocked-hold semantics, including
+`python -m cli.ai_budget_disposition` for explicit operator disposition.

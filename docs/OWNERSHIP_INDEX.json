@@ -347,14 +347,14 @@
         "MJ-REQ-109",
         "MJ-REQ-110"
       ],
-      "sha256": "d7e337ff38904ae30f7c67bfeae0b5fcfcfb2c89835529ebc9f1f534d64d87dd"
+      "sha256": "85ae961b2e512f8446e5766538cbd92eafc62bd32494c5a3ac2194610d22256a"
     },
     {
       "path": "services/ai/providers/AREA.md",
       "title": "AI Provider Implementations",
       "summary": "Provider implementations live behind the provider-neutral contract in `services/ai/providers/__init__.py`.",
       "requirements": [],
-      "sha256": "1378b2115eafae854b28b798b81122653a07b363e26adb4ae559f2c4e46070f7"
+      "sha256": "f1f7f706d8c992b58731d5263faa3c57257ed8a942994718dcaae81fcda657a6"
     },
     {
       "path": "services/analytics/AREA.md",
@@ -379,7 +379,7 @@
         "MJ-REQ-122.L06",
         "MJ-REQ-224"
       ],
-      "sha256": "62afef461ba28f785d89332fa82fcc3e6aefcff1df6e71e5715f5b631621859e"
+      "sha256": "45820119474f2a790dd2b3ddcb5ad32b4fd889ed6b423f581f84540e61b1714c"
     },
     {
       "path": "services/ats_detection/AREA.md",
@@ -412,7 +412,7 @@
         "MJ-REQ-077",
         "MJ-REQ-083"
       ],
-      "sha256": "d04db520228300a521b100d470d1f875ac4065dc9557761a27273f0f40e1df92"
+      "sha256": "e553ae0e6634c94206b31f4784e943b76f70ba15ae4f4d4739afe3f17b5a1a65"
     },
     {
       "path": "services/dedupe/AREA.md",

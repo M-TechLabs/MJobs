@@ -82,6 +82,7 @@ def exercise(report, root, timeout):
         from services.discovery.sources.registry import source_adapter
         from services.applications.mock_adapter import apply_mock
         from tests.integration.test_spine import PROFILE
+        from tests.integration.verified_company_fixture import verify_job_company
         from workers.tasks import execute_operation
 
         # Registry resolves a real adapter which executes both GETs using an
@@ -242,6 +243,7 @@ def exercise(report, root, timeout):
 
                     active = "Document engine healthy"
                     job = next(job for job in jobs if job["requisition"] == "B")
+                    verify_job_company(store, store.job(job["id"]), reuse_existing=True)
                     preparation = call("POST", "/applications", json={"job_id": job["id"], "profile_id": profile["id"]})
                     execute(preparation)
                     app_id = preparation["application_id"]

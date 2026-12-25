@@ -13,6 +13,7 @@ from services.discovery.search_profiles import save_search_profile
 from services.discovery.sources.collect import collect_source, configure_source
 from tests.integration import test_durable_ai_evaluation as durable
 from tests.integration.test_mj_req_155_connected_pipeline import SYNTHETIC_PAYLOAD
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 from workers.tasks import execute_operation
 
 
@@ -37,6 +38,7 @@ class PipelineReviewTests(unittest.TestCase):
                 patch("workers.tasks.collect_source", collect):
             result = execute_operation(self.parent)
         self.assertEqual(result["status"], "COMPLETED", result)
+        verify_discovered_jobs(self.store)
         self.route = f"/profiles/fixture/pipeline/{self.parent}"
 
     def test_discovery_preview_rules_explicit_evaluation_and_restart(self):

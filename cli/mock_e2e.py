@@ -120,6 +120,8 @@ def run(api_url, evidence_path=None):
         wait(discovery["operation_id"])
         jobs = call("GET", "/jobs", params={"profile_id": profile["id"]})["jobs"]
         job_b = next(job for job in jobs if job["requisition"] == "B")
+        call("POST", f"/profiles/{profile['id']}/jobs/{job_b['id']}/fixture-company-identity",
+             json={"confirmed_company_name": job_b["company"]})
         preparation_payload = {"job_id": job_b["id"], "profile_id": profile["id"]}
         preparation = call("POST", "/applications", json=preparation_payload)
         preparation_operation = wait(preparation["operation_id"])
