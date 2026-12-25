@@ -31,6 +31,7 @@ STATIC_FORM_PROVIDERS = frozenset({
     "dayforce",
     "greenhouse",
     "icims",
+    "jobvite",
     "lever",
     "oracle_taleo",
     "recruitee",
