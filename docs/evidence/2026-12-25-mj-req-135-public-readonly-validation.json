@@ -1,6 +1,6 @@
 {
   "acceptance_gap": "Before this slice, application detection and validation evidence covered only practice and owned test forms; no repeatable public live-form read-only probe recorded results by provider.",
-  "checked_at_utc": "2026-12-25T14:43:54+00:00",
+  "checked_at_utc": "2026-12-25T14:57:42+00:00",
   "criteria_not_proven_by_read_only_probe": [
     "required_fields_are_complete_for_this_applicant",
     "identity_matches_this_applicant",

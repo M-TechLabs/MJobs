@@ -34,12 +34,34 @@ NOT_PROVEN_BY_READ_ONLY = (
 )
 
 
+class _SameHostRobotsRedirectHandler(urllib.request.HTTPRedirectHandler):
+    """Reject a robots redirect before urllib issues the redirected request."""
+
+    def __init__(self, origin_host: str):
+        super().__init__()
+        self.origin_host = origin_host.casefold()
+
+    def redirect_request(self, req, fp, code, msg, headers, newurl):
+        try:
+            target = urlsplit(newurl)
+            port = target.port
+        except ValueError:
+            raise ValueError("ROBOTS_REDIRECT_BLOCKED") from None
+        if (target.scheme != "https" or (target.hostname or "").casefold() != self.origin_host
+                or target.username is not None or target.password is not None
+                or port not in (None, 443)):
+            raise ValueError("ROBOTS_REDIRECT_BLOCKED") from None
+        return super().redirect_request(req, fp, code, msg, headers, newurl)
+
+
 def _read_robots(url: str, *, timeout: float = 15.0) -> urllib.robotparser.RobotFileParser:
     parsed = urlsplit(url)
     robots_url = f"{parsed.scheme}://{parsed.netloc}/robots.txt"
     request = urllib.request.Request(robots_url, headers={"User-Agent": USER_AGENT})
     try:
-        with urllib.request.urlopen(request, timeout=timeout) as response:
+        opener = urllib.request.build_opener(
+            _SameHostRobotsRedirectHandler(parsed.hostname or ""))
+        with opener.open(request, timeout=timeout) as response:
             final = urlsplit(response.geturl())
             if (response.status != 200 or final.scheme != "https"
                     or (final.hostname or "").casefold() != parsed.hostname.casefold()):

@@ -1,4 +1,5 @@
 from unittest.mock import patch
+import pytest
 
 from tools import application_live_readonly_probe as probe
 
@@ -51,11 +52,24 @@ def test_robots_fetch_uses_validator_user_agent():
         def read(self, _limit):
             return b"User-agent: *\nAllow: /\n"
 
-    with patch.object(probe.urllib.request, "urlopen", return_value=Response()) as opener:
+    class Opener:
+        def open(self, request, timeout):
+            assert timeout == 15.0
+            self.request = request
+            return Response()
+
+    opener = Opener()
+    with patch.object(probe.urllib.request, "build_opener", return_value=opener) as build_opener:
         probe._read_robots("https://boards.greenhouse.io/acme/jobs/123")
 
-    request = opener.call_args.args[0]
-    assert request.get_header("User-agent") == probe.USER_AGENT
+    handler = build_opener.call_args.args[0]
+    assert isinstance(handler, probe._SameHostRobotsRedirectHandler)
+    assert opener.request.get_header("User-agent") == probe.USER_AGENT
+
+    request = probe.urllib.request.Request("https://boards.greenhouse.io/robots.txt")
+    with pytest.raises(ValueError, match="^ROBOTS_REDIRECT_BLOCKED$"):
+        handler.redirect_request(
+            request, None, 302, "Found", {}, "https://other.example/robots.txt")
 
 
 def test_result_marks_detected_provider_mismatch_as_not_run():
