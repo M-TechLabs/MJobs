@@ -58,13 +58,16 @@ from services.documents.answers import (
     save_answer_confidence_policy, validate_answer_export_application_id,
 )
 from services.dedupe.reviews import list_duplicate_reviews, record_review_decision
-from services.dedupe.routes import (application_destination_explanation,
+from services.dedupe.routes import (application_channel_policy,
+                                    application_destination_explanation,
                                     application_route_explanation,
-                                    load_job_routes, list_route_choices, plan_application_routes,
+                                    load_job_routes, list_route_choices,
+                                    plan_application_routes,
+                                    plan_preparation_application,
                                     project_route_canonical_ats_identity,
                                     project_route_plan_canonical_ats_identity,
                                     qualify_route_authority, route_authority, save_verified_redirect_destination,
-                                    source_provenance_inventory)
+                                    source_provenance_inventory, route_channel_proof)
 from services.dedupe.route_redirects import resolve_aggregator_redirect
 from services.company_discovery.triggers import queue_company_discovery
 from services.applications.knowledge import (application_adapter_knowledge,
@@ -1749,6 +1752,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 and 'form_preparation_enabled' not in value.preferences.model_fields_set):
             payload['preferences'].pop('form_preparation_enabled')
         if ('preferences' in payload
+                and 'application_channel_policy' not in value.preferences.model_fields_set):
+            payload['preferences'].pop('application_channel_policy')
+        if ('preferences' in payload
                 and 'automation_switches' not in value.preferences.model_fields_set):
             payload['preferences'].pop('automation_switches')
         if 'preferences' in payload:
@@ -2838,6 +2844,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             result["tracking"] = read_job_tracking(store, profile_id, job_id)
             application = store.job_application_summary(profile_id, job_id)
             result["application"] = application
+            applications = store.job_application_summaries(profile_id, job_id)
             if application:
                 from services.tracking.applications import list_application_tracking
                 tracking = list_application_tracking(
@@ -2845,6 +2852,15 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 )[application["id"]]
                 application["pipeline_status"] = tracking["status"]
                 application["pipeline_attribution"] = tracking["attribution"]
+            if applications:
+                from services.tracking.applications import list_application_tracking
+                tracking = list_application_tracking(
+                    store, profile_id, [row["id"] for row in applications],
+                )
+                for row in applications:
+                    row["pipeline_status"] = tracking[row["id"]]["status"]
+                    row["pipeline_attribution"] = tracking[row["id"]]["attribution"]
+            result["applications"] = applications
         result["routes"] = [
             project_route_canonical_ats_identity(route)
             for route in result["routes"]
@@ -3172,6 +3188,31 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         selected_routes = [option["preferred_route"] for option in route_plan["selected"]]
         if operation_mode == "PERSONAL" and any(route["provider"] == "mock-ats" for route in selected_routes):
             raise HTTPException(409, "Fictional applications are unavailable in personal mode")
+        try:
+            channel_policy = application_channel_policy(profile)
+            with store.engine.connect() as connection:
+                existing_applications = [
+                    dict(row) for row in connection.execute(
+                        select(m.applications).where(
+                            m.applications.c.job_id == value.job_id,
+                            m.applications.c.profile_id == value.profile_id,
+                        ).order_by(m.applications.c.created_at, m.applications.c.id)
+                    ).mappings()
+                ]
+            planned_target = plan_preparation_application(
+                value.job_id, value.profile_id, selected_routes[0],
+                existing_applications,
+                {route["id"]: route for route in routes},
+                channel_policy,
+            )
+        except ValueError as error:
+            code = str(error)
+            status = 409 if code in {
+                "APPLICATION_CHANNEL_EVIDENCE_REQUIRED",
+                "APPLICATION_CHANNEL_AMBIGUOUS",
+                "APPLICATION_CHANNEL_POLICY_INVALID",
+            } else 422
+            raise HTTPException(status, code) from None
         from services.matching.preparation_priority import admission_snapshot
         from services.matching.user_match_feedback import (
             list_feedback_preferences, list_feedback_preferences_on,
@@ -3212,8 +3253,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                if value.role_lens_id is not None else {}),
         }, connection=operation_connection, preparation_priority=priority,
             reuse_saved_tailor_resume="tailor_resume" not in value.model_fields_set)
-        return {**operation, "application_id": identity(value.job_id, value.profile_id),
-                "route_mode": route_plan["mode"], "route_ids": [route["id"] for route in selected_routes]}
+        return {**operation, "application_id": planned_target["application_id"],
+                "route_mode": route_plan["mode"], "route_ids": [route["id"] for route in selected_routes],
+                "application_channel_mode": planned_target["mode"]}
 
     @app.post("/applications", status_code=202)
     def application(value: ApplicationInput):
@@ -3227,7 +3269,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         application_row = store.application(application_id)
         if application_row["profile_id"] != profile_id:
             raise NoResultFound("Application is not owned by this profile")
-        if (application_row["id"] != identity(application_row["job_id"], profile_id)
+        if (not isinstance(application_row["id"], str)
+                or re.fullmatch(r"[0-9a-f]{64}", application_row["id"]) is None
                 or application_row["document_version"] != value.expected_document_version
                 or application_row["profile_version"] != value.expected_application_profile_version
                 or application_row["state"] != value.expected_state):
@@ -3280,6 +3323,17 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 connection, data["route_id"], operation_mode=operation_mode,
                 registry=application_registry)
             data["attempts"] = [dict(row) for row in connection.execute(select(m.attempts).where(m.attempts.c.application_id == application_id).order_by(m.attempts.c.started_at)).mappings()]
+            route_row = connection.execute(select(m.routes).where(
+                m.routes.c.id == data["route_id"],
+                m.routes.c.job_id == data["job_id"],
+            )).mappings().one_or_none()
+            if route_row is not None:
+                qualified_route = qualify_route_authority(connection, [dict(route_row)])[0]
+                data["channel_identity"] = route_channel_proof(qualified_route)
+                data["channel_evidence_authority"] = qualified_route.get("authority")
+            else:
+                data["channel_identity"] = None
+                data["channel_evidence_authority"] = None
         data["route_choices"] = list_route_choices(store, application_id)
         has_route_plan = bool(data.get("job_id"))
         if has_route_plan:
