@@ -183,6 +183,45 @@ class CampaignDailyLimitSchedulerTests(unittest.TestCase):
         })
         self.assertEqual(len(self._operations()), 2)
 
+    def test_campaign_hourly_limit_allows_one_then_denies_and_rolls_after_inclusive_hour(self):
+        self._save_search("hourly-one", limits={"hourly": 1, "daily": 5})
+        first = schedule_due_search_profiles(
+            self.store, self.at, global_limits={"hourly": 5, "daily": 5},
+        )
+        self.assertEqual(
+            [row["search_profile_id"] for row in first["scheduled"]],
+            ["hourly-one"],
+        )
+        self._complete_discoveries()
+
+        same_hour = schedule_due_search_profiles(
+            self.store, self.at + timedelta(minutes=6),
+            global_limits={"hourly": 5, "daily": 5},
+        )
+        self.assertEqual(same_hour["scheduled"], [])
+        self.assertIn(
+            ("hourly-one", "CAMPAIGN_HOURLY_LIMIT_REACHED"),
+            self._skipped_reasons(same_hour),
+        )
+        exact_boundary = schedule_due_search_profiles(
+            self.store, self.at + timedelta(hours=1),
+            global_limits={"hourly": 5, "daily": 5},
+        )
+        self.assertEqual(exact_boundary["scheduled"], [])
+        self.assertIn(
+            ("hourly-one", "CAMPAIGN_HOURLY_LIMIT_REACHED"),
+            self._skipped_reasons(exact_boundary),
+        )
+        rolled = schedule_due_search_profiles(
+            self.store, self.at + timedelta(hours=1, seconds=1),
+            global_limits={"hourly": 5, "daily": 5},
+        )
+        self.assertEqual(
+            [row["search_profile_id"] for row in rolled["scheduled"]],
+            ["hourly-one"],
+        )
+        self.assertEqual(len(self._operations()), 2)
+
     def test_stricter_global_daily_limit_spans_campaigns_within_one_profile_only(self):
         self._save_search(
             "global-fixture-a", profile_id="fixture",

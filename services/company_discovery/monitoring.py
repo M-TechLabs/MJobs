@@ -1,4 +1,5 @@
 """Durable schedules for exact, reviewed public employer feeds."""
+from collections.abc import Mapping
 import hashlib
 import json
 import time
@@ -33,8 +34,9 @@ from services.ats_detection.detector import (
     KNOWN_ATS_PROVIDERS, detect_ats, fetched_url_advisory,
 )
 from services.ats_detection.observations import (
-    ROLE_CAREER_PAGE, ROLE_JOB_FEED_ENDPOINT, produce_verify_observation,
-    validate_verify_observation,
+    ROLE_CAREER_PAGE, ROLE_JOB_FEED_ENDPOINT, ROLE_REFRESH_JOB_FEED,
+    endpoint_url_provider, produce_endpoint_observation, produce_verify_observation,
+    validate_endpoint_observation, validate_verify_observation,
 )
 
 
@@ -1473,6 +1475,69 @@ def read_verify_status(store, profile_id, source_id, request_id):
             error_category=result['error_code'] if result else None)
 
 
+def _refresh_receipt_observation(payload, operation, source):
+    """Validate an optional refresh endpoint observation, returning (valid, value)."""
+    if not isinstance(payload, Mapping):
+        return False, None
+    if 'ats_endpoint_observation' not in payload:
+        return True, None
+    observation = payload.get('ats_endpoint_observation')
+    params = operation.get('params') if isinstance(operation, Mapping) else None
+    profile_ids = params.get('profile_ids') if isinstance(params, Mapping) else None
+    if (not isinstance(operation, Mapping) or not isinstance(params, Mapping)
+            or not isinstance(profile_ids, list) or not profile_ids
+            or any(not isinstance(item, str) or not item or item != item.strip()
+                   or len(item) > 128 or any(ord(ch) < 32 or ord(ch) == 127 for ch in item)
+                   for item in profile_ids)
+            or not isinstance(source, Mapping)
+            or not isinstance(observation, Mapping)):
+        return False, None
+    profile_id = observation.get('profile_id')
+    if profile_id not in profile_ids:
+        return False, None
+    if (not validate_endpoint_observation(
+            observation,
+            expected_role=ROLE_REFRESH_JOB_FEED,
+            source_id=operation.get('entity_id'),
+            company_id=source.get('company_id'),
+            profile_id=profile_id,
+            operation_id=operation.get('id'),
+            source_version=source_version(source),
+            monitoring_revision=params.get('monitoring_revision'))
+            or endpoint_url_provider(source.get('endpoint')) != observation.get('provider')):
+        return False, None
+    return True, dict(observation)
+
+
+def read_refresh_endpoint_observation(store, source_id, operation_id):
+    """Read and strictly validate the persisted refresh endpoint observation."""
+    if (not isinstance(source_id, str) or not source_id or not isinstance(operation_id, str)
+            or not operation_id):
+        raise ValueError('MONITOR_REFRESH_REQUEST_INVALID')
+    with store.engine.connect() as connection:
+        operation = connection.execute(select(m.operations).where(
+            m.operations.c.id == operation_id,
+            m.operations.c.kind == 'COMPANY_SOURCE_REFRESH',
+            m.operations.c.entity_id == source_id)).mappings().one_or_none()
+        if operation is None:
+            raise ValueError('MONITOR_REFRESH_OPERATION_INVALID')
+        operation = dict(operation)
+        payload = connection.execute(select(m.audit.c.payload).where(
+            m.audit.c.action == 'COMPANY_SOURCE_REFRESHED',
+            m.audit.c.entity_id == source_id,
+            m.audit.c.payload['company_source_id'].as_string() == source_id,
+            m.audit.c.payload['operation_id'].as_string() == operation_id)).scalar_one_or_none()
+        if payload is None:
+            raise ValueError('MONITOR_REFRESH_RECEIPT_NOT_FOUND')
+        source = connection.execute(select(m.company_sources).where(
+            m.company_sources.c.id == source_id)).mappings().one_or_none()
+        valid, observation = _refresh_receipt_observation(
+            payload, operation, dict(source) if source is not None else None)
+        if not valid:
+            raise ValueError('MONITOR_REFRESH_RECEIPT_INVALID')
+        return observation
+
+
 def _verify_company_source(store, operation, check):
     """Verify a saved source in isolation; this branch has no import or health writes."""
     source_id = operation.get('entity_id')
@@ -1661,6 +1726,8 @@ def refresh_company_source(store, operation, check=None):
     feed_attempted = False
     board_revalidation = False
     available = None
+    career_detection = None
+    endpoint_response = None
     authorization_rejected = False
     client = None
     def authorized():
@@ -1696,8 +1763,9 @@ def refresh_company_source(store, operation, check=None):
             careers = client.get(source['career_url'])
             if _url(str(careers.url), 'CAREER_URL') != source['career_url']:
                 raise PublicFetchError('MONITOR_CAREER_URL_CHANGED')
+            career_detection = _safe_detect_career_ats(careers)
             if _is_board_source(source):
-                detected = _safe_detect_career_ats(careers)
+                detected = career_detection
                 _validate_board_career_identity(careers, detected, source)
                 _validate_board_endpoint(store, operation, source, policy, authorized)
                 available = True
@@ -1739,6 +1807,7 @@ def refresh_company_source(store, operation, check=None):
                 if _url(str(response.url), 'ENDPOINT') != source['endpoint']:
                     raise PublicFetchError('MONITOR_FEED_CHANGED')
                 items = parse_public_job_feed(response.text, source['collection_strategy'])
+                endpoint_response = response
                 from services.company_discovery.application_links import sample_feed_links
                 reports = sample_feed_links(items, source['collection_strategy'], source['endpoint'], client, check=authorized)
         if board_revalidation:
@@ -1777,6 +1846,30 @@ def refresh_company_source(store, operation, check=None):
                 profiles = sorted(set(profiles) & set(_profiles(c)))
         if not profiles:
             raise PublicFetchError('MONITOR_SEARCH_PAUSED')
+        refresh_observation = None
+        if endpoint_response is not None and career_detection is not None:
+            candidate_observation = produce_endpoint_observation(
+                role=ROLE_REFRESH_JOB_FEED,
+                page_detection=career_detection,
+                response=endpoint_response,
+                authorized_url=source['endpoint'],
+                source_id=source_id,
+                company_id=source['company_id'],
+                profile_id=profiles[0],
+                operation_id=operation['id'],
+                source_version=source_version(source),
+                monitoring_revision=params.get('monitoring_revision'),
+            )
+            if (candidate_observation is not None and validate_endpoint_observation(
+                    candidate_observation,
+                    expected_role=ROLE_REFRESH_JOB_FEED,
+                    source_id=source_id,
+                    company_id=source['company_id'],
+                    profile_id=profiles[0],
+                    operation_id=operation['id'],
+                    source_version=source_version(source),
+                    monitoring_revision=params.get('monitoring_revision'))):
+                refresh_observation = candidate_observation
         def import_guard(connection):
             _lock_import_authority(connection, operation)
             if not params.get('manual'):
@@ -1814,10 +1907,13 @@ def refresh_company_source(store, operation, check=None):
                 next_due=next_due(monitor, instant, interval=interval).isoformat(), updated_at=stamp)
             connection.execute(update(m.company_source_monitoring).where(m.company_source_monitoring.c.id == source_id).values(**c_values))
             connection.execute(update(m.company_sources).where(m.company_sources.c.id == source_id).values(last_validation=stamp))
-            store._audit(connection, source_id, 'COMPANY_SOURCE_REFRESHED', dict(
+            refresh_payload = dict(
                 company_source_id=source_id, operation_id=operation['id'],
                 jobs_enumerated=len(items), duration_ms=duration_ms,
-                new_postings=new_postings, duplicates=duplicates))
+                new_postings=new_postings, duplicates=duplicates)
+            if refresh_observation is not None:
+                refresh_payload['ats_endpoint_observation'] = refresh_observation
+            store._audit(connection, source_id, 'COMPANY_SOURCE_REFRESHED', refresh_payload)
         from services.discovery.company_feed import import_company_feed_jobs
         import_attempted = True
         import_company_feed_jobs(store, company_id=source['company_id'], source_id=source_id,

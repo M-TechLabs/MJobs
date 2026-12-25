@@ -694,3 +694,5 @@ e86ca5ae6186a5b7ddc65ff47630be75d8631dfc:tests/unit/test_dev_compose_smoke.py:ge
 # Public Docker base-image Python GPG_KEY build metadata in historical evidence commit cd83ade8; not a credential (head evidence redacts values).
 cd83ade8fbba43efaf510ae5525bc4de0b0212e3:docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/verification.json:generic-api-key:26
 cd83ade8fbba43efaf510ae5525bc4de0b0212e3:docs/evidence/2026-12-21-existing-e39331a-jit-entrypoint-verification/verification.json:generic-api-key:167
+# Jobvite adapter evidence source_sha256 manifest entry; value is the SHA-256 of the public synthetic credential fixture, not a credential.
+48f371b46edae386bbc7e06029d13c000de06806:docs/evidence/2026-12-23-mj-req-122-l03-jobvite-adapter.json:generic-api-key:49

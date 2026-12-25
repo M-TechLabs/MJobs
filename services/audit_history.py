@@ -56,6 +56,18 @@ _APPLICATION_EVENTS = {
     "APPLICATION_CONFIRMATION_CHECKED_V1": (
         "APPLICATION_CONFIRMATION_CHECKED", "Application confirmation checked",
     ),
+    "RESUME_OUTCOME_BINDING_CORRECTED": (
+        "RESUME_OUTCOME_CORRECTED", "Resume version report corrected",
+    ),
+    "RESUME_OUTCOME_BINDING_RETRACTED": (
+        "RESUME_OUTCOME_RETRACTED", "Resume version report retracted",
+    ),
+    "RESUME_OUTCOME_EVENT_CORRECTED": (
+        "RESUME_OUTCOME_CORRECTED", "Reported outcome corrected",
+    ),
+    "RESUME_OUTCOME_EVENT_RETRACTED": (
+        "RESUME_OUTCOME_RETRACTED", "Reported outcome retracted",
+    ),
 }
 
 _CONFIRMATION_CHECK_SUMMARIES = {

@@ -63,17 +63,26 @@ def document_policy_for_campaign(connection, campaign_id, profile_id, *, user_re
 
 
 def effective_submission_policy(global_policy: Policy, campaign_limits) -> Policy:
-    """Apply a campaign company cap without raising any current global cap."""
+    """Apply campaign hourly, daily, and company caps without raising global caps."""
     if not isinstance(global_policy, Policy) or not isinstance(campaign_limits, Mapping):
         raise CampaignPolicyError("APPLICATION_CAMPAIGN_POLICY_INVALID")
     try:
         limits = effective_campaign_limits(
-            {"company": campaign_limits.get("company")},
-            {"company": global_policy.company_limit},
+            campaign_limits,
+            {
+                "hourly": global_policy.hourly_limit,
+                "daily": global_policy.daily_limit,
+                "company": global_policy.company_limit,
+            },
         )
     except (TypeError, ValueError):
         raise CampaignPolicyError("APPLICATION_CAMPAIGN_POLICY_INVALID") from None
-    return replace(global_policy, company_limit=limits["company"])
+    return replace(
+        global_policy,
+        hourly_limit=limits["hourly"],
+        daily_limit=limits["daily"],
+        company_limit=limits["company"],
+    )
 
 
 def submission_policy_for_application(connection, application, global_policy):
