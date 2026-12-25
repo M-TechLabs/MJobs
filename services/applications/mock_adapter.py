@@ -263,11 +263,11 @@ def _submit_payload_matches(request, application_id, answer):
     return True
 
 
-def _prepared_identity_matches(page, profile):
+def _prepared_identity_matches(page, profile, matched_controls):
     """Read back rendered identity/contact values against the prepared snapshot."""
     try:
-        name = page.get_by_label("Name", exact=True).input_value()
-        email = page.get_by_label("Email", exact=True).input_value()
+        name = _matched_locator(page, matched_controls, "name").input_value()
+        email = _matched_locator(page, matched_controls, "email").input_value()
     except Exception:
         return False
     return (isinstance(profile.get("name"), str)
@@ -1514,7 +1514,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                         "form => form.checkValidity()") is True
                     if not pre_review_form_valid:
                         raise ApplicationValidationError("Mock form validation failed")
-                    if not _prepared_identity_matches(page, profile):
+                    if not _prepared_identity_matches(page, profile, main_controls):
                         raise ApplicationValidationError(
                             "Mock identity or contact validation failed")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))

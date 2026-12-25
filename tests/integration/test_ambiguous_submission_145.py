@@ -110,9 +110,10 @@ class _FakeLocator:
         ) else 1
 
     def input_value(self):
-        if self._kind == "label" and self._target == "Name":
+        control_name = self._control_name()
+        if control_name == "name":
             return PROFILE["name"]
-        if self._kind == "label" and self._target == "Email":
+        if control_name == "email":
             return PROFILE["email"]
         return ""
 
