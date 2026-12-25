@@ -135,7 +135,8 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
                            answer_confidence_policy: dict | None = None,
                            review_profile_answers=None,
                            reviewed_answers=None,
-                           review_form_fingerprint: str | None = None) -> dict:
+                           review_form_fingerprint: str | None = None,
+                           owner_approved_answers: dict | None = None) -> dict:
     """Evaluate supported structured questions against one immutable profile snapshot."""
     if route.get("provider") != "mock-ats" or route.get("tenant") != "example":
         return _unknown(profile, route, questionnaire, document_kinds, "UNSUPPORTED_ATS")
@@ -250,6 +251,18 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             and legal_path is None
             and question_class in {"SENSITIVE", "UNKNOWN"}
         )
+        owner_approval = (owner_approved_answers.get(question["id"])
+                          if isinstance(owner_approved_answers, dict) else None)
+        owner_approved = (
+            isinstance(owner_approval, dict)
+            and owner_approval.get("question") == question["label"]
+            and isinstance(owner_approval.get("answer_id"), str)
+            and mapping is not None
+            and owner_approval["answer_id"] in mapping["answer_ids"]
+            and owner_approval["answer_id"] in answer_ids
+            and question["required"]
+            and (question_class in {"SENSITIVE", "UNKNOWN"} or legal_path is not None)
+        )
         expected_review_requested = (
             expected_answer_review_fingerprints is not None
             and mapping is not None and bool(mapping["answer_ids"])
@@ -262,7 +275,10 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
         reviewed_ids = (
             preflight_reviewed_answer_ids(
                 reviewed_answers,
-                {"answers": review_answers if isinstance(review_answers, (list, tuple)) else []},
+                {
+                    "answers": review_answers if isinstance(review_answers, (list, tuple)) else [],
+                    "preferences": profile.get("preferences", {}),
+                },
                 application_id=application_id,
                 route=route,
                 form_fingerprint=form_fp_for_review,
@@ -272,6 +288,8 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             )
             if mapping is not None and mapping["answer_ids"] else set()
         )
+        if owner_approved:
+            reviewed_ids.add(owner_approval["answer_id"])
         unreviewed_mapped_ids = mapped_eligible_ids - reviewed_ids
         if (mapped_question_answer_ids or held_question or incomplete_mapped_review
                 or expected_review_requested
@@ -301,7 +319,9 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             )
             matched_ids = {match["answer_id"] for match in assessment["matches"]}
             missing_mapped_match = bool(mapped_question_answer_ids - matched_ids)
-            if incomplete_mapped_review:
+            if owner_approved:
+                review_reason = None
+            elif incomplete_mapped_review:
                 review_reason = "UNKNOWN_ANSWER"
             elif assessment["reason"] is not None and not legacy_unreviewed:
                 review_reason = assessment["reason"]
@@ -340,7 +360,9 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
                         "question_id": question["id"], "question": question["label"],
                     }]
                     return blocked
-        if (question["required"] and _is_unexpected_sensitive_question(question)
+        if (not owner_approved and question_class != "REVIEWED_ORDINARY"
+                and question["required"]
+                and _is_unexpected_sensitive_question(question)
                 and legal_path is None):
             sensitive = _unknown(profile, route, questionnaire, document_kinds,
                                  "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
@@ -351,7 +373,7 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
                 sensitive["answer_review"] = result["answer_review"]
             return sensitive
         profile_mapping = mapping is not None and bool(mapping["profile_paths"])
-        if (mapping is not None and legal_path is None
+        if (not owner_approved and mapping is not None and legal_path is None
                 and ((profile_mapping and is_review_sensitive_question(question["label"]))
                      or any(path in _LEGAL_PROFILE_PATHS
                             for path in mapping["profile_paths"]))):
@@ -371,7 +393,8 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
         result["mappings"].append(row)
         if not question["required"]:
             continue
-        if legal_path is not None and not _legal_profile_value(profile, legal_path):
+        if (not owner_approved and legal_path is not None
+                and not _legal_profile_value(profile, legal_path)):
             unavailable = _unknown(profile, route, questionnaire, document_kinds,
                                    "LEGAL_PROFILE_VALUE_UNAVAILABLE")
             unavailable["missing"] = [{

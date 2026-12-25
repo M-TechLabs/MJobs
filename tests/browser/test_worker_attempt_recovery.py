@@ -22,7 +22,10 @@ from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.verified_company_fixture import verify_discovered_jobs
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from workers.operations import recover_expired, request_cancel, retry_dead_letter, OperationActionError
 from workers.tasks import execute_operation
@@ -38,7 +41,7 @@ class WorkerBrowserRecoveryTests(unittest.TestCase):
         self.origin = self.fixture_context.__enter__()
         self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
         self.store.migrate(); self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(dict(PROFILE))
+        self.store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
         discover(self.store, self.origin, "fixture")
         verify_discovered_jobs(self.store)
         self.app_id = prepare(self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)

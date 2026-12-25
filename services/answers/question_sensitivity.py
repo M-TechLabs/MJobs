@@ -4,9 +4,11 @@ from __future__ import annotations
 import re
 
 from services.answers.legal_question_patterns import (
+    ALWAYS_HELD_QUESTION_PATTERNS,
     ORDINARY_QUESTION_PATTERNS,
     SENSITIVE_TERMS,
     matches_legal_question_wording,
+    legal_question_classes,
 )
 from services.documents.sensitive_answer_policy import classify_sensitive_category
 
@@ -94,6 +96,14 @@ def is_sensitive_question(question: object) -> bool:
     )
 
 
+def is_always_held_question(question: object) -> bool:
+    """Return True for legal, eligibility, attestation and related hard holds."""
+    return isinstance(question, str) and bool(
+        legal_question_classes(question)
+        or any(pattern.search(question) for pattern in ALWAYS_HELD_QUESTION_PATTERNS)
+    )
+
+
 def classify_question(question: object, reviewed_ordinary_questions=()) -> str:
     """Classify question reuse fail-closed; reviewed phrases are exact only.
 
@@ -105,12 +115,14 @@ def classify_question(question: object, reviewed_ordinary_questions=()) -> str:
             or any(not character.isprintable() and not character.isspace()
                    for character in question)):
         return "UNKNOWN"
-    if is_sensitive_question(question):
+    if is_always_held_question(question):
         return "SENSITIVE"
     if (isinstance(reviewed_ordinary_questions, (list, tuple, set, frozenset))
             and any(type(item) is str and item == question
                     for item in reviewed_ordinary_questions)):
         return "REVIEWED_ORDINARY"
+    if is_sensitive_question(question):
+        return "SENSITIVE"
     if any(pattern.search(question) for pattern in ORDINARY_QUESTION_PATTERNS):
         return "ORDINARY"
     return "UNKNOWN"

@@ -640,7 +640,8 @@ def _stop_for_answer_policy(store, application, preflight, reason):
 
 
 def _preflight(store, application, route, profile, document_kinds, client,
-               answer_bindings=None, reviewed_fingerprint=None, request_id=None):
+               answer_bindings=None, reviewed_fingerprint=None, request_id=None,
+               owner_approval=None, expected_profile_answers=None):
     questionnaire = _read_questionnaire(client, route)
     form_analysis = analyze_questionnaire(questionnaire)
     # Persist only the analyzer's allowlisted, value-free metadata projection.
@@ -668,6 +669,41 @@ def _preflight(store, application, route, profile, document_kinds, client,
             metadata_fingerprint = questionnaire_fingerprint(questionnaire)
         except (TypeError, ValueError):
             metadata_fingerprint = None
+    owner_approved_answers = {}
+    if owner_approval is not None:
+        from services.applications.owner_answer_approval import OneUseOwnerAnswerApproval
+        scope = getattr(owner_approval, "scope", None)
+        if (not isinstance(owner_approval, OneUseOwnerAnswerApproval)
+                or scope is None
+                or scope.profile_id != application.get("profile_id")
+                or scope.application_id != application.get("id")
+                or scope.route_id != route.get("id")
+                or scope.profile_version != profile.get("version")
+                or scope.form_fingerprint != metadata_fingerprint
+                or MOCK_ANSWER_SLOTS.get(scope.question_id) != scope.question
+                or not owner_approval.matches(
+                    profile_id=scope.profile_id,
+                    application_id=scope.application_id,
+                    route_id=scope.route_id,
+                    profile_version=scope.profile_version,
+                    form_fingerprint=metadata_fingerprint,
+                    question_id=scope.question_id,
+                    question=scope.question,
+                )):
+            result = build_preflight_result(
+                preflight_profile, route, None, document_kinds,
+                application_id=application["id"],
+            )
+            result.update({"result": "UNKNOWN", "reason": "OWNER_APPROVAL_VOID"})
+            result["document_version"] = application["document_version"]
+            persist_preflight(store, application["id"], result)
+            store.transition(application["id"], [application["state"]], "REVIEW_REQUIRED",
+                             "OWNER_APPROVAL_VOID")
+            return result
+        owner_approved_answers[scope.question_id] = {
+            "question": scope.question,
+            "answer_id": scope.question_id,
+        }
     reviewed_answers = active_application_answer_reviews(
         store,
         application["profile_id"],
@@ -688,6 +724,7 @@ def _preflight(store, application, route, profile, document_kinds, client,
             review_profile_answers=profile.get("answers", []),
             reviewed_answers=reviewed_answers,
             review_form_fingerprint=metadata_fingerprint,
+            owner_approved_answers=owner_approved_answers,
         )
     if metadata_fingerprint is not None:
         result["metadata_fingerprint"] = metadata_fingerprint
@@ -726,7 +763,9 @@ def _preflight(store, application, route, profile, document_kinds, client,
                          "QUESTION_PREFLIGHT_STALE")
         return stale
     policy_problem = _answer_policy_problem(
-        store, application["profile_id"], policy, profile.get("answers", []),
+        store, application["profile_id"], policy,
+        profile.get("answers", []) if expected_profile_answers is None
+        else expected_profile_answers,
     )
     if policy_problem is not None:
         return _stop_for_answer_policy(store, application, result, policy_problem)
@@ -1040,7 +1079,7 @@ def open_mock_authentication(store, application_id, attempt_id, mock_origin,
 
 def apply_mock(store, application_id, mock_origin, output_dir, submit=False, check=None,
                debug_capture=False, request_id=None, expected_fingerprint=None, *,
-               fixture_browser_session=None):
+               fixture_browser_session=None, owner_approval=None):
     check = check or (lambda: None)
     if type(submit) is not bool:
         raise ValueError("Mock submission selection must be explicit boolean")
@@ -1099,6 +1138,30 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             return store.application(application_id)
         check()
         profile = store.profile(application["profile_id"], application["profile_version"])
+        if owner_approval is not None:
+            from services.applications.owner_answer_approval import OneUseOwnerAnswerApproval
+            scope = getattr(owner_approval, "scope", None)
+            if (not isinstance(owner_approval, OneUseOwnerAnswerApproval)
+                    or scope is None
+                    or scope.application_id != application_id
+                    or scope.profile_id != application["profile_id"]
+                    or scope.profile_version != profile.get("version")
+                    or not owner_approval.answer.strip()):
+                raise ValueError("OWNER_APPROVAL_VOID")
+            # Override only this local profile snapshot. The answer is never
+            # written to profile storage or copied into a queued operation.
+            ephemeral = {
+                "id": scope.question_id,
+                "text": owner_approval.answer,
+                "source": "Owner-confirmed for this application only",
+                "verified": True,
+                "user_approved": True,
+                "confidence": 100,
+            }
+            profile = {**profile, "answers": [
+                row for row in profile.get("answers", [])
+                if not isinstance(row, dict) or row.get("id") != scope.question_id
+            ] + [ephemeral]}
         current_profile = store.profile(application["profile_id"])
         job = store.job(application["job_id"], application["profile_id"])
         if not _source_autofill_allowed(store, application, route, current_profile, native): return store.application(application_id)
@@ -1204,6 +1267,11 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 answer_bindings,
                 reviewed_fingerprint=resume_fingerprint(store, request_id) if native else None,
                 request_id=request_id,
+                owner_approval=owner_approval,
+                expected_profile_answers=(
+                    current_profile.get("answers", [])
+                    if owner_approval is not None else None
+                ),
             )
         except OwnedATSFixtureError as error:
             if native is None or str(error) not in {
@@ -1361,13 +1429,19 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         try:
             policy_problem = _answer_policy_problem(
                 store, application["profile_id"], preflight["_answer_confidence_policy"],
-                profile.get("answers", []),
+                (current_profile.get("answers", []) if owner_approval is not None
+                 else profile.get("answers", [])),
             )
             if policy_problem is not None:
                 _stop_for_answer_policy(store, application, preflight, policy_problem)
                 return store.application(application_id)
             if unreviewed_answer_slots(
-                    store, application, route, profile, preflight, answer_bindings):
+                    store, application, route, profile, preflight, answer_bindings,
+                    owner_approved_slots=(
+                        {owner_approval.scope.question_id}
+                        if owner_approval is not None and preflight.get("result") == "PASS"
+                        else set()
+                    )):
                 _stop_for_answer_policy(
                     store, application, preflight, "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED",
                 )

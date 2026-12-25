@@ -31,7 +31,10 @@ from services.applications.run_requests import _reject_ashby_submit
 from services.applications.upload_integrity import snapshot_bytes
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -164,7 +167,7 @@ def ashby_application(tmp_path):
         store = Store(f"sqlite:///{(tmp_path / 'ashby.db').as_posix()}")
         store.migrate()
         store.bind_workspace_mode("FIXTURE")
-        profile = deepcopy(PROFILE)
+        profile = profile_with_exact_country_marked_ordinary(PROFILE)
         for row in profile["answers"]:
             row["question"] = MOCK_ANSWER_SLOTS[row["id"]]
         store.save_profile(profile)
@@ -231,7 +234,7 @@ def run_ashby_dry_run(case, request_id):
 
 def save_answers_and_reprepare(case, answers):
     current_profile = case["store"].profile("fixture")
-    profile = deepcopy(PROFILE)
+    profile = profile_with_exact_country_marked_ordinary(PROFILE)
     profile.update(
         name=current_profile["name"],
         email=current_profile["email"],

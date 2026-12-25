@@ -1,4 +1,5 @@
 """cli.mock_e2e reviews its saved answers for the application before it submits."""
+from copy import deepcopy
 import os
 from pathlib import Path
 import tempfile
@@ -72,8 +73,19 @@ class MockE2EApplicationReviewTests(unittest.TestCase):
             return connection.execute(select(m.audit.c.payload).where(
                 m.audit.c.action == ACTION)).scalars().all()
 
+    def run_with_explicit_country_ordinary_mark(self):
+        # Preserve this worker-flow test's original per-application review
+        # assertions by modeling the owner's exact-wording ordinary decision.
+        # Other tests exercise Country's default held state and one-use path.
+        profile = deepcopy(mock_e2e.PROFILE)
+        preferences = dict(profile.get("preferences") or {})
+        preferences["reviewed_ordinary_questions"] = ["Country"]
+        profile["preferences"] = preferences
+        with patch.object(mock_e2e, "PROFILE", profile):
+            return mock_e2e.run(self.origin)
+
     def test_saved_answers_are_reviewed_for_this_application_before_submit(self):
-        evidence = mock_e2e.run(self.origin)
+        evidence = self.run_with_explicit_country_ordinary_mark()
         self.assertEqual(evidence["result"], "PASS")
         reviews = self.reviews()
         self.assertEqual({row["question_id"] for row in reviews},
@@ -85,7 +97,7 @@ class MockE2EApplicationReviewTests(unittest.TestCase):
         with patch("services.applications.answer_review_gate.record_application_answer_review",
                    return_value={}), \
                 self.assertRaisesRegex(RuntimeError, "Operation failed: REVIEW_REQUIRED"):
-            mock_e2e.run(self.origin)
+            self.run_with_explicit_country_ordinary_mark()
         self.assertEqual(self.reviews(), [])
         with self.store.engine.connect() as connection:
             self.assertEqual(connection.execute(select(m.attempts.c.id)).all(), [])

@@ -12,7 +12,10 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from sqlalchemy import select, update
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -25,7 +28,7 @@ class ApplicationSupportingDocumentTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'supporting-docs.db').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(dict(PROFILE))
+        self.store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
         self.store.save_profile({**PROFILE, "id": "other", "email": "other@example.invalid"})
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")

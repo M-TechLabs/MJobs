@@ -27,7 +27,10 @@ from services.applications.attempt_history import read_attempt_history
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.verified_company_fixture import verify_discovered_jobs
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
@@ -102,11 +105,22 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                  "source": "User-reviewed fixture", "verified": True,
                  "user_approved": True, "confidence": 95},
             ]
+            profile = profile_with_exact_country_marked_ordinary(profile)
             store.save_profile(profile)
             other_profile = deepcopy(PROFILE)
             other_profile.update(id="other-profile", name="Other synthetic applicant",
                                  email="other@example.invalid", answers=[])
             store.save_profile(other_profile)
+            review_profile = profile_with_exact_country_marked_ordinary(PROFILE)
+            review_profile.update(
+                id="ordinary-review", name="Ordinary review applicant",
+                email="ordinary-review@example.invalid",
+                answers=[row for row in PROFILE["answers"]
+                         if row["id"] in {"country", "remote"}],
+            )
+            self.assertFalse(any(row.get("question") == QUESTION
+                                 for row in review_profile["answers"]))
+            store.save_profile(review_profile)
 
             # The fixture server is loopback-only and serves synthetic postings; the
             # browser below blocks every origin other than its isolated local API.
@@ -115,18 +129,26 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
             self.addCleanup(fixture_context.__exit__, None, None, None)
             discover(store, fixture, "fixture")
             discover(store, fixture, "other-profile")
+            discover(store, fixture, "ordinary-review")
             verify_discovered_jobs(store)
             job = next(row for row in store.jobs("fixture") if row["requisition"] == "B")
             other_job = next(row for row in store.jobs("other-profile")
                              if row["requisition"] == "B")
+            review_job = next(row for row in store.jobs("ordinary-review")
+                              if row["requisition"] == "B")
             self.assertEqual(job["id"], other_job["id"])
+            self.assertEqual(job["id"], review_job["id"])
             application_ids = {
-                "fixture": prepare(store, job["id"], "fixture", root,
-                                    tailor_resume=True, include_resume_contact=True,
-                                    cover_letter_style="warm", cover_letter_length="detailed"),
+                "ordinary-review": prepare(
+                    store, review_job["id"], "ordinary-review", root,
+                    tailor_resume=True, include_resume_contact=True,
+                    cover_letter_style="warm", cover_letter_length="detailed"),
                 "other-profile": prepare(store, other_job["id"], "other-profile", root,
                                           tailor_resume=True, include_resume_contact=True,
                                           cover_letter_style="warm", cover_letter_length="detailed"),
+                "fixture": prepare(store, job["id"], "fixture", root,
+                                    tailor_resume=True, include_resume_contact=True,
+                                    cover_letter_style="warm", cover_letter_length="detailed"),
             }
             # A later verified employer route must not silently retarget a saved
             # application when Resume reuses its DEFAULT preparation settings.
@@ -188,13 +210,17 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                              store.application(application_ids["fixture"])["document_version"])
             old_preflight = latest_preflight(store, application_ids["fixture"])
             self.assertEqual(old_preflight["result"], "PASS")
-            old_application = store.application(application_ids["fixture"])
-            persist_preflight(store, application_ids["fixture"], {
+            self.assertTrue(any(
+                mapping.get("answer_ids") == ["synthetic-fixture-answer"]
+                for mapping in old_preflight["mappings"]
+            ), "The separate fixture profile must retain automatic saved-answer reuse")
+            review_application = store.application(application_ids["ordinary-review"])
+            persist_preflight(store, application_ids["ordinary-review"], {
                 "result": "FAIL", "reason": "UNRESOLVED_REQUIRED_QUESTIONS",
                 "observed_at": "2026-10-18T00:01:00Z",
-                "profile_version": old_application["profile_version"],
-                "document_version": old_application["document_version"],
-                "route_id": old_application["route_id"], "provider": "mock-ats",
+                "profile_version": review_application["profile_version"],
+                "document_version": review_application["document_version"],
+                "route_id": review_application["route_id"], "provider": "mock-ats",
                 "tenant": "example", "requisition": "B",
                 "metadata_fingerprint": old_preflight["metadata_fingerprint"],
                 "mappings": [], "missing": [
@@ -261,10 +287,10 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
 
                     page.on("request", record_write)
                     page.goto(origin, wait_until="domcontentloaded")
-                    page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
+                    page.evaluate("localStorage.setItem('mjobs-profile', 'ordinary-review')")
                     page.reload(wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value(
-                        "fixture")
+                        "ordinary-review")
                     page.get_by_role("navigation", name="Main navigation").get_by_role(
                         "button", name="Review Queue", exact=False).click()
                     queue = page.get_by_role("region", name="Application review queue")
@@ -293,12 +319,12 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     expect(bank_button).to_be_disabled()
 
                     # Editing and reviewing text remains local until the explicit save.
-                    profile_before_typing = deepcopy(store.profile("fixture"))
+                    profile_before_typing = deepcopy(store.profile("ordinary-review"))
                     answer.fill(MANUAL_ANSWER)
                     editor.get_by_label("I reviewed this exact answer for this job", exact=True).check()
                     self.assertEqual(writes, [],
                                      "Typing and review acknowledgement must not persist")
-                    self.assertEqual(store.profile("fixture"), profile_before_typing)
+                    self.assertEqual(store.profile("ordinary-review"), profile_before_typing)
                     expect(bank_button).to_be_enabled()
                     bank_button.click()
                     confirmation = editor.locator('[aria-label="Answer Bank confirmation for question 1"]')
@@ -315,7 +341,7 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     def concurrent_profile_change(route):
                         if (route.request.method == "PUT"
                                 and urlsplit(route.request.url).path == "/profiles"):
-                            current = store.profile("fixture")
+                            current = store.profile("ordinary-review")
                             store.save_profile({**current, "answers": [
                                 *current["answers"], {
                                     "id": CONCURRENT_ANSWER_ID,
@@ -337,13 +363,13 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     self.assertEqual(stale_save.value.status, 409)
                     expect(page.locator('main > .alert[role="alert"]')).to_contain_text(
                         "Profile changed while this answer was being saved")
-                    answers_after_rejection = store.profile("fixture")["answers"]
+                    answers_after_rejection = store.profile("ordinary-review")["answers"]
                     question_answers = [item for item in answers_after_rejection
                                         if item.get("question") == QUESTION]
                     self.assertEqual(
                         [item["id"] for item in question_answers],
-                        ["synthetic-fixture-answer"],
-                        "The rejected save must not replace the durable answer identity",
+                        [],
+                        "The rejected save must not create an answer-bank entry",
                     )
                     expect(confirmation).to_be_visible()
                     context.unroute("**/profiles", concurrent_profile_change)
@@ -366,17 +392,19 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                         "Run a local dry run to create a fresh ATS question preflight")
                     with ThreadPoolExecutor(max_workers=1) as executor:
                         refreshed_run = executor.submit(
-                            apply_mock, store, application_ids["fixture"], fixture, root,
+                            apply_mock, store, application_ids["ordinary-review"], fixture, root,
                             request_id="resume-stale-preflight",
                         ).result(timeout=45)
-                    self.assertEqual(refreshed_run["state"], "DRY_RUN_COMPLETE")
+                    self.assertEqual(refreshed_run["state"], "REVIEW_REQUIRED")
+                    self.assertEqual(latest_preflight(
+                        store, application_ids["ordinary-review"])["result"], "FAIL")
                     resumed_preflight = latest_preflight(
-                        store, application_ids["fixture"])
-                    resumed_application = store.application(application_ids["fixture"])
+                        store, application_ids["ordinary-review"])
+                    resumed_application = store.application(application_ids["ordinary-review"])
                     # Bind the real required fixture question to the resumed pins
                     # after the current dry run so only current unresolved
                     # metadata can reopen question review.
-                    persist_preflight(store, application_ids["fixture"], {
+                    persist_preflight(store, application_ids["ordinary-review"], {
                         "result": "FAIL", "reason": "UNRESOLVED_REQUIRED_QUESTIONS",
                         "observed_at": "2026-10-18T00:02:00Z",
                         "profile_version": resumed_application["profile_version"],
@@ -420,21 +448,21 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                             and urlsplit(response.url).path == "/profiles") as saved_response:
                         with page.expect_response(lambda response:
                                 response.request.method == "GET"
-                                and urlsplit(response.url).path == "/profiles/fixture"
+                                and urlsplit(response.url).path == "/profiles/ordinary-review"
                                 and MANUAL_ANSWER in response.text()) as saved_readback:
                             confirm_save.click()
                     self.assertEqual(saved_response.value.status, 200)
                     payload = saved_response.value.json()
-                    self.assertEqual(payload["id"], "fixture")
+                    self.assertEqual(payload["id"], "ordinary-review")
                     self.assertTrue(payload["version"])
                     saved_answer_profile = saved_readback.value.json()
-                    self.assertEqual(saved_answer_profile["id"], "fixture")
+                    self.assertEqual(saved_answer_profile["id"], "ordinary-review")
                     persisted_response = next(item for item in saved_answer_profile["answers"]
                                               if item.get("question") == QUESTION)
                     self.assertEqual(persisted_response["text"], MANUAL_ANSWER)
                     self.assertTrue(persisted_response["verified"])
                     self.assertTrue(persisted_response["user_approved"])
-                    saved_profile = store.profile("fixture")
+                    saved_profile = store.profile("ordinary-review")
                     persisted = next(item for item in saved_profile["answers"]
                                      if item.get("question") == QUESTION)
                     self.assertEqual(persisted["text"], MANUAL_ANSWER)
@@ -464,14 +492,14 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     with store.engine.begin() as connection:
                         connection.execute(m.operations.insert().values(
                             id="queued-review-resume-prepare", kind="PREPARE",
-                            entity_id="fixture",
+                            entity_id="ordinary-review",
                             params={"job_id": job["id"],
                                     "profile_version": saved_profile["version"],
                                     "request_id": "queued-review-resume-prepare"},
                             state="QUEUED", updated_at="2026-10-18T00:00:00Z",
                         ))
                     old_document_version = store.application(
-                        application_ids["fixture"])["document_version"]
+                        application_ids["ordinary-review"])["document_version"]
                     with page.expect_response(lambda response:
                             response.request.method == "POST"
                             and urlsplit(response.url).path.endswith("/reprepare")) as blocked:
@@ -480,7 +508,7 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     self.assertEqual(blocked.value.status, 409, blocked.value.text())
                     expect(page.get_by_role("alert").filter(
                         has_text="An application action is still in progress")).to_be_visible()
-                    self.assertEqual(store.application(application_ids["fixture"])["document_version"],
+                    self.assertEqual(store.application(application_ids["ordinary-review"])["document_version"],
                                      old_document_version)
                     with store.engine.begin() as connection:
                         connection.execute(m.operations.update().where(
@@ -493,7 +521,7 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                             "button", name="Resume and prepare current revision").click()
                     self.assertEqual(reprepare.value.status, 200, reprepare.value.text())
                     prepared = reprepare.value.json()
-                    self.assertEqual(prepared["id"], application_ids["fixture"])
+                    self.assertEqual(prepared["id"], application_ids["ordinary-review"])
                     self.assertEqual(prepared["route_id"], applications_before[0]["route_id"])
                     self.assertEqual(prepared["profile_version"], saved_profile["version"])
                     self.assertEqual(prepared["document_version"],
@@ -501,8 +529,8 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     expect(page.locator("main > .notice[role=status]").filter(has_text="Current application documents are revision")).to_contain_text(
                         "Run a local dry run to create a fresh ATS question preflight")
                     refreshed_documents = page.request.get(
-                        f"{origin}/profiles/fixture/applications/"
-                        f"{application_ids['fixture']}/documents")
+                        f"{origin}/profiles/ordinary-review/applications/"
+                        f"{application_ids['ordinary-review']}/documents")
                     self.assertEqual(refreshed_documents.status, 200)
                     revisions = refreshed_documents.json()["documents"]
                     self.assertTrue(any(row["version"] == applications_before[0]["document_version"]
@@ -520,12 +548,12 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     self.assertIn("contact_header", revised_resume["generation_context"])
                     self.assertEqual(revised_letter["generation_context"]["style"], "warm")
                     self.assertEqual(revised_letter["generation_context"]["length"], "detailed")
-                    durable = store.application(application_ids["fixture"])
+                    durable = store.application(application_ids["ordinary-review"])
                     self.assertEqual(durable["document_version"], prepared["document_version"])
                     self.assertEqual(durable["profile_version"], saved_profile["version"])
                     with store.engine.connect() as connection:
                         audit_rows = list(connection.execute(select(m.audit).where(
-                            m.audit.c.entity_id == application_ids["fixture"],
+                            m.audit.c.entity_id == application_ids["ordinary-review"],
                             m.audit.c.action == "DOCUMENTS_PREPARED",
                         ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc())).mappings())
                     reprepare_event = next(row for row in audit_rows
@@ -545,8 +573,8 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     # The profile-scoped read route proves the exact approved text
                     # survived the durable save independently of React state.
                     readback = page.request.get(
-                        f"{origin}/profiles/fixture/applications/"
-                        f"{application_ids['fixture']}/answers")
+                        f"{origin}/profiles/ordinary-review/applications/"
+                        f"{application_ids['ordinary-review']}/answers")
                     self.assertEqual(readback.status, 200)
                     readback_answers = readback.json()["answers"]
                     self.assertTrue(any(
@@ -567,16 +595,16 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     # refuse resume until a real dry run checks the new revision.
                     expect(resume_button).to_be_disabled()
                     expect(resume_validation).to_contain_text("fresh ATS question preflight")
-                    self.assertFalse(latest_preflight(store, application_ids["fixture"])["is_current"])
+                    self.assertFalse(latest_preflight(store, application_ids["ordinary-review"])["is_current"])
                     self.assertFalse(any(path.endswith("/answer-review-resumes") for _, path in writes))
-                    record_mock_slot_reviews(store, application_ids["fixture"], fixture)
+                    record_mock_slot_reviews(store, application_ids["ordinary-review"], fixture)
                     with ThreadPoolExecutor(max_workers=1) as executor:
                         fresh_run = executor.submit(
-                            apply_mock, store, application_ids["fixture"], fixture, root,
+                            apply_mock, store, application_ids["ordinary-review"], fixture, root,
                             request_id="fresh-current-revision-before-answer-resume",
                         ).result(timeout=45)
                     self.assertEqual(fresh_run["state"], "DRY_RUN_COMPLETE")
-                    fresh_preflight = latest_preflight(store, application_ids["fixture"])
+                    fresh_preflight = latest_preflight(store, application_ids["ordinary-review"])
                     self.assertTrue(fresh_preflight["is_current"])
                     self.assertEqual(fresh_preflight["result"], "PASS")
                     self.assertEqual(fresh_preflight["document_version"], prepared["document_version"])
@@ -609,8 +637,8 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                         "Fresh application validation passed")).to_be_visible(timeout=15000)
                     self.assertIn(("POST", urlsplit(admitted.value.url).path), writes)
                     completed = page.request.get(
-                        f"{origin}/profiles/fixture/applications/"
-                        f"{application_ids['fixture']}")
+                        f"{origin}/profiles/ordinary-review/applications/"
+                        f"{application_ids['ordinary-review']}")
                     self.assertEqual(completed.status, 200)
                     completed_app = completed.json()
                     self.assertEqual(completed_app["state"], "DRY_RUN_COMPLETE")
@@ -622,16 +650,19 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                                      saved_profile["version"])
                     self.assertFalse(completed_app["question_preflight"]["missing"])
                     history_response = page.request.get(
-                        f"{origin}/profiles/fixture/applications/"
-                        f"{application_ids['fixture']}/attempt-history")
+                        f"{origin}/profiles/ordinary-review/applications/"
+                        f"{application_ids['ordinary-review']}/attempt-history")
                     self.assertEqual(history_response.status, 200)
                     history = history_response.json()
                     self.assertFalse(history["external_submission_enabled"])
-                    self.assertEqual(len(history["attempts"]), 4)
+                    self.assertEqual(len(history["attempts"]), 2)
+                    fixture_history = read_attempt_history(
+                        store, "fixture", application_ids["fixture"])
                     self.assertTrue(any(
-                        row["document_version"] == applications_before[0]["document_version"]
+                        row["attempt_id"] == old_attempt["attempt_id"]
+                        and row["document_version"] == applications_before[2]["document_version"]
                         and row["state"] == "DRY_RUN_COMPLETE"
-                        for row in history["attempts"]))
+                        for row in fixture_history["attempts"]))
                     self.assertTrue(any(
                         row["document_version"] == prepared["document_version"]
                         and row["profile_version"] == saved_profile["version"]
@@ -713,21 +744,21 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
 
                     self.assertEqual(writes, [
                         ("PUT", "/profiles"),
-                        ("POST", f"/profiles/fixture/applications/{application_ids['fixture']}/reprepare"),
+                        ("POST", f"/profiles/ordinary-review/applications/{application_ids['ordinary-review']}/reprepare"),
                         ("PUT", "/profiles"),
-                        ("POST", f"/profiles/fixture/applications/{application_ids['fixture']}/reprepare"),
-                        ("POST", f"/profiles/fixture/applications/{application_ids['fixture']}/reprepare"),
-                        ("POST", f"/profiles/fixture/applications/{application_ids['fixture']}/answer-review-resumes"),
+                        ("POST", f"/profiles/ordinary-review/applications/{application_ids['ordinary-review']}/reprepare"),
+                        ("POST", f"/profiles/ordinary-review/applications/{application_ids['ordinary-review']}/reprepare"),
+                        ("POST", f"/profiles/ordinary-review/applications/{application_ids['ordinary-review']}/answer-review-resumes"),
                     ])
                     self.assertEqual(len(request_bodies), 6)
-                    for profile_id in ("fixture", "other-profile"):
+                    for profile_id in ("fixture", "ordinary-review", "other-profile"):
                         self.assertFalse(any(
                             item.get("text") == "Synthetic application-only answer"
                             for item in store.profile(profile_id)["answers"]))
                     self.assertTrue(any(item.get("id") == CONCURRENT_ANSWER_ID
                                         for item in request_bodies[2]["answers"]))
                     for body in (request_bodies[0], request_bodies[2]):
-                        self.assertEqual(body["id"], "fixture")
+                        self.assertEqual(body["id"], "ordinary-review")
                         self.assertTrue(body["expected_version"])
                         self.assertFalse(any(
                             item.get("text") == "Synthetic application-only answer"
@@ -752,7 +783,7 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                     self.assertEqual(request_bodies[5]["expected_profile_version"],
                                      saved_profile["version"])
                     self.assertGreater(store.count("documents"), documents_before)
-                    self.assertEqual(store.count("application_attempts"), attempts_before + 3)
+                    self.assertEqual(store.count("application_attempts"), attempts_before + 2)
                     self.assertEqual(store.application(applications_before[0]["id"])["state"],
                                      "DRY_RUN_COMPLETE")
                     self.assertEqual(store.application(applications_before[0]["id"])["document_version"],

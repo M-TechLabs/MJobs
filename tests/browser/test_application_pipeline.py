@@ -20,7 +20,10 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.applications.mock_adapter import apply_mock
 from tests.integration.verified_company_fixture import verify_discovered_jobs
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 
 
@@ -37,7 +40,7 @@ class ApplicationPipelineBrowserTests(unittest.TestCase):
             store = Store(f"sqlite:///{database.as_posix()}")
             store.migrate()
             store.bind_workspace_mode("FIXTURE")
-            store.save_profile(dict(PROFILE))
+            store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
             with fixture_server() as fixture:
                 discover(store, fixture, "fixture")
                 verify_discovered_jobs(store)
@@ -148,7 +151,7 @@ class ApplicationPipelineBrowserTests(unittest.TestCase):
             store = Store(f"sqlite:///{(root / 'browser.db').as_posix()}")
             store.migrate()
             store.bind_workspace_mode("FIXTURE")
-            store.save_profile(dict(PROFILE))
+            store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
             with fixture_server() as fixture:
                 discover(store, fixture, "fixture")
             job = store.jobs("fixture")[0]
@@ -335,7 +338,7 @@ class ApplicationPipelineBrowserTests(unittest.TestCase):
             store = Store(f"sqlite:///{(root / 'browser.db').as_posix()}")
             store.migrate()
             store.bind_workspace_mode("FIXTURE")
-            store.save_profile(dict(PROFILE))
+            store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
             with fixture_server() as fixture:
                 discover(store, fixture, "fixture")
             job = store.jobs("fixture")[0]
@@ -485,7 +488,7 @@ class ApplicationPipelineBrowserTests(unittest.TestCase):
             store = Store(f"sqlite:///{(root / 'browser.db').as_posix()}")
             store.migrate()
             store.bind_workspace_mode("FIXTURE")
-            store.save_profile(dict(PROFILE))
+            store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
             with fixture_server() as fixture:
                 discover(store, fixture, "fixture")
             jobs = store.jobs("fixture")
@@ -618,7 +621,7 @@ class ApplicationPipelineBrowserTests(unittest.TestCase):
             store = Store(f"sqlite:///{(root / 'browser.db').as_posix()}")
             store.migrate()
             store.bind_workspace_mode("FIXTURE")
-            store.save_profile(dict(PROFILE))
+            store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
             with fixture_server() as fixture:
                 discover(store, fixture, "fixture")
             job = store.jobs("fixture")[0]

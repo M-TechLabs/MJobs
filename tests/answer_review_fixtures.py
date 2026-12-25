@@ -6,6 +6,8 @@ weaken production gates or auto-approve sensitive questions.
 """
 from __future__ import annotations
 
+from copy import deepcopy
+
 from sqlalchemy import select
 
 from packages.persistence import models as m
@@ -18,6 +20,18 @@ from services.applications.mock_answer_bindings import (
     bind_mock_answer_slots,
 )
 from services.applications.preflight import questionnaire_fingerprint
+
+
+def profile_with_exact_country_marked_ordinary(profile):
+    """Model the owner's exact-wording ordinary mark for unrelated workflows."""
+    result = deepcopy(profile)
+    preferences = dict(result.get("preferences") or {})
+    reviewed = list(preferences.get("reviewed_ordinary_questions", []))
+    if "Country" not in reviewed:
+        reviewed.append("Country")
+    preferences["reviewed_ordinary_questions"] = reviewed
+    result["preferences"] = preferences
+    return result
 
 
 def build_preflight_reviews(profile, application_id, route, questionnaire,
@@ -115,3 +129,61 @@ def record_mock_slot_reviews(store, application_id, origin, *, route=None,
                     form_fingerprint=form_fingerprint, route=route,
                 ))
     return records
+
+
+def record_ordinary_mock_slot_reviews(store, application_id, origin, **kwargs):
+    """Review the ordinary mock slots and deliberately leave Country held."""
+    slots = {slot_id: label for slot_id, label in MOCK_ANSWER_SLOTS.items()
+             if slot_id != "country"}
+    return record_mock_slot_reviews(
+        store, application_id, origin, slots=slots, **kwargs,
+    )
+
+
+def approve_held_mock_question_from_owner_screen(
+        store, application_id, origin, output_dir, *, question_id="country",
+        answer="United States", submit=False):
+    """Drive the owner-screen challenge and confirmation endpoints in fixtures."""
+    from fastapi.testclient import TestClient
+    from apps.api.main import create_app
+    from services.applications.preflight import latest_preflight
+
+    preflight = latest_preflight(store, application_id)
+    if not preflight or preflight.get("is_current") is not True:
+        from services.applications.mock_adapter import apply_mock
+        apply_mock(store, application_id, origin, output_dir, submit=False)
+        preflight = latest_preflight(store, application_id)
+    question_rows = [row for row in (preflight or {}).get("missing", [])
+                     if row.get("question_id") == question_id]
+    if len(question_rows) != 1:
+        raise AssertionError("The held question was not present in the current preflight.")
+    application = store.application(application_id)
+    profile = store.profile(application["profile_id"])
+    headers = {
+        "Origin": "http://testserver",
+        "Sec-Fetch-Site": "same-origin",
+        "X-MJobs-Owner-Screen-Action": "confirm-held-answer",
+    }
+    path = (f"/profiles/{application['profile_id']}/applications/{application_id}"
+            f"/owner-answer-challenges")
+    with TestClient(create_app(
+            store, origin, output_dir, "redis://127.0.0.1:1/0",
+            operation_mode="FIXTURE")) as client:
+        challenge = client.post(path, headers=headers, json={
+            "question_id": question_id,
+            "question": question_rows[0]["question"],
+            "form_fingerprint": preflight["metadata_fingerprint"],
+            "expected_profile_version": profile["version"],
+            "answer": answer,
+        })
+        if challenge.status_code != 201:
+            raise AssertionError(challenge.text)
+        response = client.post(
+            path.removesuffix("owner-answer-challenges") + "owner-answer-approvals",
+            headers=headers,
+            json={"challenge_id": challenge.json()["challenge_id"],
+                  "answer": answer, "submit": submit},
+        )
+        if response.status_code != 200:
+            raise AssertionError(response.text)
+        return response.json()

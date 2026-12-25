@@ -14,7 +14,10 @@ from services.applications.preflight import latest_preflight
 from services.discovery.pipeline import discover, MockClient
 from services.documents.generate import prepare
 from tests.integration.verified_company_fixture import verify_discovered_jobs
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 
 
@@ -25,7 +28,7 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(PROFILE)
+        self.store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
 
     def tearDown(self):
         self.store.engine.dispose()
@@ -33,7 +36,7 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
 
     def prepared(self, origin, profile=None):
         if profile is not None:
-            self.store.save_profile(profile)
+            self.store.save_profile(profile_with_exact_country_marked_ordinary(profile))
         discover(self.store, origin, "fixture")
         verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs() if row["requisition"] == "B")
@@ -142,7 +145,8 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
             *PROFILE["answers"][1:],
         ]
         with fixture_server() as origin:
-            self.store.save_profile(dict(PROFILE, answers=wrong_question))
+            self.store.save_profile(profile_with_exact_country_marked_ordinary(
+                dict(PROFILE, answers=wrong_question)))
             reviewed = self.store.profile("fixture")
             reviewed["answers"][0]["verified"] = True
             reviewed["answers"][0]["user_approved"] = True

@@ -21,7 +21,10 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.applications.browser_profile_metadata import read_browser_profile_metadata
 from services.applications.browser_profiles import browser_profile_path
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
@@ -47,7 +50,7 @@ class AuthenticationMidFlowResumeTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{self.database.as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(dict(PROFILE))
+        self.store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
         self.fixture = fixture_server()
         self.origin = self.fixture.__enter__()
         self.addCleanup(self.fixture.__exit__, None, None, None)

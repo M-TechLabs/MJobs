@@ -19,7 +19,10 @@ from services.applications.mock_adapter import MOCK_FORM_MATCH_SELECTORS, apply_
 from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    approve_held_mock_question_from_owner_screen,
+    record_ordinary_mock_slot_reviews,
+)
 from tests.integration.mock_admission_review_fixture import _CONFIRMATION, _PRE_REVIEW
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -34,6 +37,15 @@ _MOCK_FORM_LABELS = {
     "application_id": "Application ID", "answer": "Approved fixture answer",
     "confirmed": "Confirm fictional test submission",
 }
+
+# This submission fixture exercises the owner-approved Country question, so
+# its rendered main form must include the Country control present in the mock
+# ATS. The shared admission fixture intentionally remains ordinary-only.
+_OWNER_APPROVED_PRE_REVIEW = [
+    *_PRE_REVIEW,
+    {"name": "country", "tag": "select", "input_type": "select-one", "required": True,
+     "multiple": False},
+]
 
 
 def _adapter_fields_for(name):
@@ -186,7 +198,7 @@ class _FakePage:
         self.stage = "pre_review"
 
     def current_rows(self):
-        return _PRE_REVIEW if self.stage == "pre_review" else _CONFIRMATION
+        return _OWNER_APPROVED_PRE_REVIEW if self.stage == "pre_review" else _CONFIRMATION
 
     def structural_controls(self):
         return _structural_controls(self.current_rows())
@@ -265,7 +277,7 @@ class AmbiguousSubmission145Tests(unittest.TestCase):
         verify_discovered_jobs(self.store)
         self.job = next(job for job in self.store.jobs("fixture") if job["requisition"] == "B")
         self.app_id = prepare(self.store, self.job["id"], "fixture", self.root)
-        record_mock_slot_reviews(self.store, self.app_id, self.origin)
+        record_ordinary_mock_slot_reviews(self.store, self.app_id, self.origin)
 
     def tearDown(self):
         self.fixture.__exit__(None, None, None)
@@ -276,8 +288,10 @@ class AmbiguousSubmission145Tests(unittest.TestCase):
         page = _FakePage()
         with patch("services.applications.mock_adapter.sync_playwright", return_value=_FakePlaywright(page)):
             with self.assertRaisesRegex(RuntimeError, "Target page, context or browser has been closed"):
-                apply_mock(self.store, self.app_id, self.origin, self.root,
-                           submit=True, request_id="ambiguous-submit-1")
+                approve_held_mock_question_from_owner_screen(
+                    self.store, self.app_id, self.origin, self.root,
+                    submit=True,
+                )
 
         self.assertTrue(page.submit_clicked)
         application = self.store.application(self.app_id)
@@ -360,8 +374,10 @@ class AmbiguousSubmission145Tests(unittest.TestCase):
         with patch("services.applications.mock_adapter.sync_playwright", return_value=_FakePlaywright(page)), \
                 patch("services.applications.mock_adapter._receipt", return_value=None):
             with self.assertRaisesRegex(RuntimeError, "Target page, context or browser has been closed"):
-                apply_mock(self.store, self.app_id, self.origin, self.root,
-                           submit=True, request_id="ambiguous-submit-2")
+                approve_held_mock_question_from_owner_screen(
+                    self.store, self.app_id, self.origin, self.root,
+                    submit=True,
+                )
 
         self.assertEqual(self.store.application(self.app_id)["state"], "SUBMISSION_UNCONFIRMED")
         original_history = read_attempt_history(self.store, "fixture", self.app_id)

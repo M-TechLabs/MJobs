@@ -33,6 +33,15 @@ _PATTERNS = {
 _FALLBACK_SENSITIVE_SIGNALS = tuple(
     _compile_rule(pattern) for pattern in _RULES.get("fallback_sensitive_signals", {}).values()
 )
+_ALWAYS_HELD_FALLBACK_KEYS = {
+    "employment_eligibility", "criminal_or_background", "minimum_age",
+    "conflict_of_interest", "legal_attestation", "restrictive_covenant",
+}
+ALWAYS_HELD_QUESTION_PATTERNS = tuple(
+    _compile_rule(pattern)
+    for name, pattern in _RULES.get("fallback_sensitive_signals", {}).items()
+    if name in _ALWAYS_HELD_FALLBACK_KEYS
+)
 ORDINARY_QUESTION_PATTERNS = tuple(
     _compile_rule(pattern) for pattern in _RULES.get("ordinary_signals", {}).values()
 )

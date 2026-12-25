@@ -38,7 +38,11 @@ from services.applications.preflight import (
 from services.applications.rehearsal_store import acknowledge_application_rehearsal
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    approve_held_mock_question_from_owner_screen,
+    record_ordinary_mock_slot_reviews,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
@@ -103,10 +107,10 @@ class AnswerNoAutoFillTests(unittest.TestCase):
         questionnaire = {
             "provider": "mock-ats", "tenant": "example", "requisition": "B", "revision": 1,
             "questions": [
-                {"id": "country", "label": "Country", "required": True,
-                 "requirements": {"answer_ids": ["country"]}},
                 {"id": "weekends", "label": "Can you work weekends?", "required": True,
                  "requirements": {"answer_ids": ["weekends"]}},
+                {"id": "country", "label": "Country", "required": True,
+                 "requirements": {"answer_ids": ["country"]}},
             ],
         }
         result = build_preflight_result(
@@ -114,10 +118,12 @@ class AnswerNoAutoFillTests(unittest.TestCase):
             application_id=self.application_id,
         )
         self.assertEqual(result["result"], "UNKNOWN")
-        self.assertEqual(result["reason"], "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED")
+        self.assertEqual(result["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
         self.assertEqual({row["question_id"] for row in result["answer_review"]}, {"country", "weekends"})
         self.assertTrue(all(row["review_required"] is True for row in result["answer_review"]))
-        self.assertTrue(all(row["reason"] == "APPLICATION_REVIEW_REQUIRED" for row in result["answer_review"]))
+        review_by_id = {row["question_id"]: row for row in result["answer_review"]}
+        self.assertEqual(review_by_id["weekends"]["reason"], "APPLICATION_REVIEW_REQUIRED")
+        self.assertEqual(review_by_id["country"]["reason"], "SENSITIVE_QUESTION")
         self.assertNotIn("United States", str(result))
         self.assertNotIn("Yes, by prior arrangement.", str(result))
 
@@ -125,19 +131,14 @@ class AnswerNoAutoFillTests(unittest.TestCase):
         questionnaire = {
             "provider": "mock-ats", "tenant": "example", "requisition": "B", "revision": 1,
             "questions": [
-                {"id": "country", "label": "Country", "required": True,
-                 "requirements": {"answer_ids": ["country"]}},
                 {"id": "weekends", "label": "Can you work weekends?", "required": True,
                  "requirements": {"answer_ids": ["weekends"]}},
+                {"id": "country", "label": "Country", "required": True,
+                 "requirements": {"answer_ids": ["country"]}},
             ],
         }
         fp = questionnaire_fingerprint(questionnaire)
         reviews = [
-            build_review_record(
-                profile_id="fixture", application_id=self.application_id, route=self.route,
-                form_fingerprint=fp, question_id="country", question="Country",
-                answer=next(row for row in self.profile["answers"] if row["id"] == "country"),
-            ),
             build_review_record(
                 profile_id="fixture", application_id=self.application_id, route=self.route,
                 form_fingerprint=fp, question_id="weekends", question="Can you work weekends?",
@@ -148,8 +149,9 @@ class AnswerNoAutoFillTests(unittest.TestCase):
             self.profile, self.route, questionnaire, {"resume", "cover-letter"},
             application_id=self.application_id, reviewed_answers=reviews,
         )
-        self.assertEqual(result["result"], "PASS")
-        self.assertIsNone(result["reason"])
+        self.assertEqual(result["result"], "UNKNOWN")
+        self.assertEqual(result["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
+        self.assertEqual(result["missing"][0]["question"], "Country")
 
     def test_review_mismatch_on_any_of_six_bound_fields_is_rejected(self):
         answer = next(row for row in self.profile["answers"] if row["id"] == "weekends")
@@ -238,18 +240,19 @@ class AnswerNoAutoFillTests(unittest.TestCase):
                     paused = apply_mock(store, app_id, origin, root, submit=False)
                     self.assertEqual(paused["state"], "REVIEW_REQUIRED")
                     preflight = latest_preflight(store, app_id)
-                    self.assertEqual(
-                        preflight["reason"],
-                        "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED",
-                    )
+                    self.assertEqual(preflight["reason"],
+                                     "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
                     # Nothing was opened or filled: no attempt exists and the trace
                     # never reached the browser.
                     self.assertEqual(self._attempts(store, app_id), 0)
                     self.assertNotIn("NAVIGATE", paused.get("trace") or [])
 
-                    record_mock_slot_reviews(store, app_id, origin)
-                    dry_run = apply_mock(store, app_id, origin, root, submit=False)
-                    self.assertEqual(dry_run["state"], "DRY_RUN_COMPLETE")
+                    record_ordinary_mock_slot_reviews(store, app_id, origin)
+                    approved = approve_held_mock_question_from_owner_screen(
+                        store, app_id, origin, root, submit=False,
+                    )
+                    self.assertEqual(approved["state"], "DRY_RUN_COMPLETE",
+                                     latest_preflight(store, app_id))
                     self.assertEqual(latest_preflight(store, app_id)["result"], "PASS")
                     self.assertEqual(self._attempts(store, app_id), 1)
             finally:
@@ -261,12 +264,15 @@ class AnswerNoAutoFillTests(unittest.TestCase):
                 path = self.route["url"].split("/ats/", 1)[1]
                 connection.execute(update(m.routes).where(
                     m.routes.c.id == self.route["id"]).values(url=f"{origin}/ats/{path}"))
-            record_mock_slot_reviews(self.store, self.application_id, origin)
+            record_ordinary_mock_slot_reviews(self.store, self.application_id, origin)
+            held = apply_mock(self.store, self.application_id, origin, self.root,
+                              submit=False)
+            self.assertEqual(held["state"], "REVIEW_REQUIRED")
             original = mock_adapter._preflight
 
             def preflight_then_lose_reviews(*args, **kwargs):
                 result = original(*args, **kwargs)
-                self.assertEqual(result["result"], "PASS")
+                self.assertEqual(result["result"], "PASS", result)
                 with self.store.engine.begin() as connection:
                     connection.execute(delete(m.audit).where(m.audit.c.action == ACTION))
                 return result
@@ -274,8 +280,9 @@ class AnswerNoAutoFillTests(unittest.TestCase):
             with patch.object(mock_adapter, "_preflight", preflight_then_lose_reviews), \
                     patch.object(mock_adapter, "sync_playwright",
                                  side_effect=AssertionError("browser must not open")):
-                stopped = apply_mock(
-                    self.store, self.application_id, origin, self.root, submit=False)
+                stopped = approve_held_mock_question_from_owner_screen(
+                    self.store, self.application_id, origin, self.root, submit=False,
+                )
         self.assertEqual(stopped["state"], "REVIEW_REQUIRED")
         self.assertEqual(latest_preflight(self.store, self.application_id)["reason"],
                          "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED")

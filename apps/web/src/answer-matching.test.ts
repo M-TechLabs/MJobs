@@ -10,6 +10,11 @@ describe('application answer question matching',()=>{
     expect(matchAnswerQuestion('Tell us more about yourself','Tell us more about yourself',['Tell us more about yourself'])?.method).toBe('EXACT_NORMALIZATION');
     expect(matchAnswerQuestion('Tell us more about yourself?','Tell us more about yourself',['Tell us more about yourself'])).toBeNull();
     expect(classifyAnswerQuestion('Are you authorized to work?',['Are you authorized to work?'])).toBe('SENSITIVE');
+    expect(classifyAnswerQuestion('Country')).toBe('SENSITIVE');
+    expect(classifyAnswerQuestion('Country',['Country'])).toBe('REVIEWED_ORDINARY');
+    expect(matchAnswerQuestion('Country','Country',['Country'])?.method).toBe('EXACT_NORMALIZATION');
+    expect(classifyAnswerQuestion('Please confirm the information in your profile is current',
+      ['Please confirm the information in your profile is current'])).toBe('SENSITIVE');
   });
   it('normalizes punctuation and case without upgrading the match method',()=>{
     expect(matchAnswerQuestion('How many years of experience?','HOW MANY YEARS OF EXPERIENCE!'))
@@ -498,6 +503,10 @@ describe('application answer question matching',()=>{
     for(const question of ['Application ID','What is the application ID?','Enter the application ID']){
       expect(classifyAnswerQuestion(question),question).toBe('ORDINARY');
     }
+  });
+
+  it('recognizes the exact synthetic fixture answer label as ordinary',()=>{
+    expect(classifyAnswerQuestion('Approved fixture answer')).toBe('ORDINARY');
   });
 
   it('suggests only eligible answers and ranks exact matches before weaker matches',()=>{

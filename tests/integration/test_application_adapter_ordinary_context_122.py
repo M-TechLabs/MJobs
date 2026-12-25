@@ -20,13 +20,21 @@ from workers.tasks import execute_operation
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
+def _profile_with_exact_country_ordinary_mark():
+    preferences = dict(PROFILE.get("preferences") or {})
+    preferences["reviewed_ordinary_questions"] = ["Country"]
+    return {**PROFILE, "preferences": preferences}
+
+
 def test_mounted_ordinary_mock_dry_run_uses_the_shared_application_context():
     with tempfile.TemporaryDirectory(prefix="mjobs-context-122-ordinary-") as temporary:
         root = Path(temporary)
         store = Store(f"sqlite:///{(root / 'ordinary.db').as_posix()}")
         store.migrate()
         store.bind_workspace_mode("FIXTURE")
-        store.save_profile(dict(PROFILE))
+        # This flow tests ordinary queue behavior after the owner marked the
+        # exact Country wording ordinary; the default hold is tested elsewhere.
+        store.save_profile(_profile_with_exact_country_ordinary_mark())
         try:
             with fixture_server() as origin:
                 discover(store, origin, "fixture")
@@ -140,7 +148,7 @@ def test_mounted_ordinary_mock_explicit_fixture_submit_uses_context_and_reopens_
         store = Store(f"sqlite:///{(root / 'ordinary-submit.db').as_posix()}")
         store.migrate()
         store.bind_workspace_mode("FIXTURE")
-        store.save_profile(dict(PROFILE))
+        store.save_profile(_profile_with_exact_country_ordinary_mark())
         try:
             with fixture_server() as origin:
                 discover(store, origin, "fixture")

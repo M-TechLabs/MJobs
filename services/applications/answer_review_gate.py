@@ -150,8 +150,10 @@ def _eligible_answer(profile, question_id, question, answer_id):
             or not math.isfinite(confidence)
             or not 0 <= confidence <= 100):
         return None
-    if classify_question(answer.get("question"), reviewed_ordinary_questions) not in {
-            "ORDINARY", "REVIEWED_ORDINARY"}:
+    saved_question = answer.get("question")
+    if (saved_question is not None
+            and classify_question(saved_question, reviewed_ordinary_questions) not in {
+                "ORDINARY", "REVIEWED_ORDINARY"}):
         return None
     if not _answer_matches_question(answer, question, reviewed_ordinary_questions):
         return None
@@ -425,7 +427,8 @@ def preflight_reviewed_answer_ids(reviews, profile, *, application_id, route,
     }
 
 
-def unreviewed_answer_slots(store, application, route, profile, preflight, bindings) -> list[str]:
+def unreviewed_answer_slots(store, application, route, profile, preflight, bindings, *,
+                            owner_approved_slots=()) -> list[str]:
     """Return slots whose bound answer has no current review for this exact application.
 
     Reviews are re-read here, immediately before a fill, so a preflight result
@@ -439,9 +442,11 @@ def unreviewed_answer_slots(store, application, route, profile, preflight, bindi
     )
     labels = {row.get("question_id"): row.get("question")
               for row in preflight.get("mappings") or () if isinstance(row, dict)}
+    owner_approved_slots = set(owner_approved_slots or ())
     return [
         slot_id for slot_id, fact in bindings.items()
-        if fact.id not in preflight_reviewed_answer_ids(
+        if slot_id not in owner_approved_slots
+        and fact.id not in preflight_reviewed_answer_ids(
             reviews, profile, application_id=application["id"], route=route,
             form_fingerprint=form_fingerprint, question_id=slot_id,
             question_label=labels.get(slot_id) or MOCK_ANSWER_SLOTS.get(slot_id),

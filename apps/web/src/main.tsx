@@ -56,6 +56,7 @@ import { JobDetailActivity, type JobDetailActivityClient } from './job-detail-ac
 import { JobSourceFilter } from './job-source-filter';
 import { classifyAnswerQuestion, isSensitiveAnswerQuestion, suggestAnswers } from './answer-matching';
 import { ApplicationAnswerMatching } from './application-answer-matching';
+import { confirmHeldAnswerOnce } from './owner-answer-approval';
 import {
   createApplicationAnswerResumeClient,
   hasBoundReviewScope,
@@ -2277,6 +2278,42 @@ function App() {
     await refresh(selectedProfile);
     setNotice('Fresh application validation passed for the exact approved answer and current form. The paused mock application resumed locally. Nothing was submitted.');
   }
+  async function confirmHeldAnswerForApplication(index:number) {
+    const draft=answerDrafts[index];
+    if(!draft||!selectedApp||!profileId||!draft.resumeReview||!draft.reviewed||!draft.text.trim())
+      throw new Error('Review the exact held question and enter your answer before confirming it once.');
+    if(selectedApp.target!=='MOCK'||selectedApp.profile_id!==profileId)
+      throw new Error('One-use owner confirmation is available only for this local mock application.');
+    if(selectedApp.question_preflight?.is_current!==true)
+      throw new Error('Run a local dry run to create a current question preflight before confirming this answer.');
+    const selectedProfile=profileId;const selectedApplication=selectedApp.id;const selectionSequence=appSequence.current;
+    const review=await api<ApplicationAnswerReview>(
+      `/profiles/${encodeURIComponent(selectedProfile)}/applications/${encodeURIComponent(selectedApplication)}/answer-review-resumes/questions/${encodeURIComponent(draft.resumeReview.question.question_id)}`,
+    );
+    if(!hasBoundReviewScope(review,selectedProfile,selectedApplication,draft.resumeReview.question.question_id)
+        ||review.profile_version!==selectedApp.profile_version
+        ||review.form_fingerprint!==draft.resumeReview.form_fingerprint
+        ||review.question.fingerprint!==draft.resumeReview.question.fingerprint
+        ||review.question.text!==draft.question)
+      throw new Error('The application, question, or form changed. Reload the held question before confirming it.');
+    const activeDraft=answerDraftsRef.current[index];
+    if(profileRef.current!==selectedProfile||appSequence.current!==selectionSequence
+        ||selectedAppRef.current?.id!==selectedApplication
+        ||activeDraft?.question!==draft.question||activeDraft?.text!==draft.text
+        ||activeDraft?.reviewed!==true)
+      throw new Error('The selected application or answer changed. Review it again before confirming.');
+    const result=await confirmHeldAnswerOnce(
+      fetch,selectedProfile,selectedApplication,review,draft.text,true,
+    );
+    if(profileRef.current!==selectedProfile||appSequence.current!==selectionSequence
+        ||selectedAppRef.current?.id!==selectedApplication)return;
+    setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index
+      ?{...row,text:'',answer_id:undefined,resumeReview:undefined,savedReadback:undefined,reviewed:false}
+      :row));
+    await showApp(selectedApplication,undefined,false);
+    await refresh(selectedProfile);
+    setNotice(`One-use owner approval was consumed for ${review.question.text}. Application state: ${result.state}. The answer was not saved to the Answer Bank; another use requires a new screen confirmation.`);
+  }
   async function saveAnswerConfidencePolicy() {
     if(!profileId||answerConfidencePolicyProfileId!==profileId)throw new Error('Load the active profile confidence settings before saving.');
     const selected=profileId;
@@ -3529,6 +3566,7 @@ function App() {
               </div>}
               <label>Answer<textarea maxLength={10000} value={draft.text} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,text:e.target.value,answer_id:undefined,savedReadback:undefined,reviewed:false,bankConsent:false}:row))}/></label>
               <label className="consent"><input type="checkbox" checked={draft.reviewed} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,reviewed:e.target.checked,bankConsent:e.target.checked?row.bankConsent:false}:row))}/> I reviewed this exact answer for this job</label>
+              {held&&draft.resumeReview&&<div className="provenance" aria-label={`One-use owner approval for question ${index+1}`}><p>This question stays held until you confirm the exact wording and answer here. Confirmation runs one current local mock submission for this application only; it does not save the answer to the Answer Bank, and another use needs another confirmation.</p><button type="button" className="primary" disabled={!!busy||!draft.reviewed||!draft.text.trim()||selectedApp.target!=='MOCK'||operationMode!=='FIXTURE'||selectedApp.question_preflight?.is_current!==true} onClick={()=>void action('Confirming held answer once for this application',()=>confirmHeldAnswerForApplication(index))}>Confirm and continue this mock application once</button></div>}
               {!held&&<><button type="button" disabled={!!busy||!draft.reviewed||!draft.question.trim()||!draft.text.trim()} onClick={()=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConfidence:80,bankConsent:false}:row))}>Save to Answer Bank</button>{draft.bankConfidence!==undefined&&<div className="provenance" aria-label={`Answer Bank confirmation for question ${index+1}`}><p>This is a separate profile-level save. Confirm the answer is accurate and suitable for future reuse. It will remain subject to per-application review.</p><label>Answer bank confidence (%)<input aria-label="Answer bank confidence (%)" type="number" min={0} max={100} step={1} value={draft.bankConfidence} disabled={!!busy} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConfidence:Number(e.target.value)}:row))}/></label><label className="consent"><input aria-label="I confirm this answer is accurate and may be reused" type="checkbox" checked={!!draft.bankConsent} disabled={!!busy} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConsent:e.target.checked}:row))}/> I confirm this answer is accurate and may be reused</label><button type="button" disabled={!!busy||!draft.reviewed||!draft.text.trim()||!draft.question.trim()||!draft.bankConsent||!Number.isInteger(draft.bankConfidence)||draft.bankConfidence<0||draft.bankConfidence>100} onClick={()=>void action('Saving reviewed answer to Answer Bank',()=>saveReviewedAnswerToBank(index))}>Confirm and save to Answer Bank</button></div>}</>}
               {draft.resumeReview&&draft.savedReadback&&<div className="provenance" aria-label={`Resume validation for question ${index+1}`}><p>The exact approved answer was read back from the Answer Bank. Continue runs a fresh local form preflight and must match this application, question, answer, and form before the page continues.</p><button type="button" className="primary" disabled={!!busy||selectedApp.profile_version!==draft.savedReadback.profile_version||selectedApp.question_preflight?.is_current!==true} onClick={()=>void action('Resuming application with fresh validation',()=>resumeReviewedAnswer(index))}>Continue</button>{selectedApp.profile_version!==draft.savedReadback.profile_version&&<p role="status">Prepare the current saved profile revision before continuing.</p>}{selectedApp.question_preflight?.is_current!==true&&<p role="status">Run a local dry run to create a fresh ATS question preflight before continuing.</p>}</div>}
               <button type="button" className="quiet" onClick={()=>setAnswerDrafts(rows=>rows.filter((_,i)=>i!==index))}>Remove question</button>

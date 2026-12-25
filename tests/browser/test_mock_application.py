@@ -19,7 +19,11 @@ from services.applications.preflight import build_preflight_result
 from services.discovery.pipeline import discover, MockClient
 from services.documents.generate import prepare
 from tests.integration.verified_company_fixture import verify_discovered_jobs
-from tests.answer_review_fixtures import build_preflight_reviews, record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    build_preflight_reviews,
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 
 
@@ -30,7 +34,7 @@ class MockApplicationTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(PROFILE)
+        self.store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
 
     def tearDown(self):
         self.store.engine.dispose()
@@ -38,7 +42,7 @@ class MockApplicationTests(unittest.TestCase):
 
     def prepared(self, origin, profile=None):
         if profile is not None:
-            self.store.save_profile(profile)
+            self.store.save_profile(profile_with_exact_country_marked_ordinary(profile))
         discover(self.store, origin, "fixture")
         verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs() if row["requisition"] == "B")
@@ -248,11 +252,15 @@ class MockApplicationTests(unittest.TestCase):
                 questionnaire = response.json()
                 optional = next(row for row in questionnaire["questions"]
                                 if row["id"] == "optional_note")
-                optional["options"] = {"malformed": True}
-                legal_preflight_results.append(build_preflight_result(
+                # This optional wording is intentionally unfamiliar, so the
+                # answer gate holds it even before malformed options are added.
+                unfamiliar_result = build_preflight_result(
                     profile, route, questionnaire, {"resume", "cover-letter"},
                     application_id=app_id, reviewed_answers=build_preflight_reviews(
-                        profile, app_id, route, questionnaire))["result"])
+                        profile, app_id, route, questionnaire),
+                )
+                legal_preflight_results.append(unfamiliar_result["result"])
+                optional["options"] = {"malformed": True}
                 return httpx.Response(response.status_code, json=questionnaire,
                                       request=response.request)
 
@@ -263,7 +271,7 @@ class MockApplicationTests(unittest.TestCase):
                     result = apply_mock(self.store, app_id, origin, self.root)
                     browser_start.assert_not_called()
 
-            self.assertEqual(legal_preflight_results, ["PASS"])
+            self.assertEqual(legal_preflight_results, ["UNKNOWN"])
             self.assertEqual(result["state"], "REVIEW_REQUIRED")
             with self.store.engine.connect() as connection:
                 attempts = connection.execute(select(m.attempts.c.id).where(

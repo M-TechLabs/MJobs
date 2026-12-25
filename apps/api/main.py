@@ -1291,7 +1291,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     from apps.api.answer_question_review import create_ordinary_question_review_router
     app.include_router(create_ordinary_question_review_router(store))
     from apps.api.application_answer_resume import create_application_answer_resume_router
-    app.include_router(create_application_answer_resume_router(store, operation_mode))
+    app.include_router(create_application_answer_resume_router(
+        store, operation_mode, mock_origin=mock_origin, output_dir=output_dir,
+    ))
     from apps.api.scoring_profiles import create_scoring_profiles_router
     app.include_router(create_scoring_profiles_router(store))
     from apps.api.matching_explanations import create_matching_explanations_router

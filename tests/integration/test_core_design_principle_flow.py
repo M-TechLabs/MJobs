@@ -32,7 +32,10 @@ from services.discovery.pipeline import discover
 from services.discovery.search_history import list_search_history
 from services.discovery.search_profiles import get_search_profile, save_search_profile
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_lever_form_review_flow import _disposable_postgres_url
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
@@ -102,7 +105,7 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
         self.store = self._new_store()
         self.store.bind_workspace_mode("FIXTURE")
         for profile_id in PROFILE_IDS:
-            profile = deepcopy(PROFILE)
+            profile = profile_with_exact_country_marked_ordinary(PROFILE)
             profile.update({
                 "id": profile_id,
                 "name": f"Alex {profile_id.title()}",
@@ -397,7 +400,7 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
                          json.dumps(attempt_audits_after, sort_keys=True))
 
     def test_owned_mock_submission_receipt_survives_reopen(self):
-        profile = deepcopy(PROFILE)
+        profile = profile_with_exact_country_marked_ordinary(PROFILE)
         profile.update({
             "id": "submitted",
             "name": "Alex Submitted",

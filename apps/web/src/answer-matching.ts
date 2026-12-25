@@ -36,6 +36,12 @@ const sharedLegalQuestionPatterns = [
     .filter(([name]) => name !== 'sensitive_terms')
     .map(([, pattern]) => pattern),
 ].map(compileQuestionPattern);
+const alwaysHeldQuestionPatterns = [
+  ...Object.values(legalQuestionClassifier.legal_classes),
+  ...Object.entries(legalQuestionClassifier.fallback_sensitive_signals ?? {})
+    .filter(([name])=>!['demographic_country','demographic_faith'].includes(name))
+    .map(([,pattern])=>pattern),
+].map(compileQuestionPattern);
 // Browser active-question gates keep medical wording conservative; the saved
 // prompt policy applies the professional-software exception separately.
 const medicalQuestion = /\b(?:medical(?!\s+software\b)\w*|health(?:care)?\s+(?:condition|status|history)|(?:your|my)\s+(?:own\s+)?blood\s+pressure|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
@@ -47,8 +53,9 @@ export const isSensitiveAnswerQuestion = (value:string) => sharedSensitiveQuesti
 export type AnswerQuestionClassification='SENSITIVE'|'ORDINARY'|'REVIEWED_ORDINARY'|'UNKNOWN';
 export function classifyAnswerQuestion(value:string,reviewedOrdinaryQuestions:readonly string[]=[]):AnswerQuestionClassification {
   if(typeof value!=='string'||!value.trim()||value.length>2000||/[\u0000-\u0008\u000e-\u001f\u007f-\u009f]/u.test(value))return 'UNKNOWN';
-  if(isSensitiveAnswerQuestion(value))return 'SENSITIVE';
+  if(alwaysHeldQuestionPatterns.some(pattern=>pattern.test(value)))return 'SENSITIVE';
   if(reviewedOrdinaryQuestions.some(question=>question===value))return 'REVIEWED_ORDINARY';
+  if(isSensitiveAnswerQuestion(value))return 'SENSITIVE';
   if(sharedOrdinaryQuestionPatterns.some(pattern=>pattern.test(value)))return 'ORDINARY';
   return 'UNKNOWN';
 }

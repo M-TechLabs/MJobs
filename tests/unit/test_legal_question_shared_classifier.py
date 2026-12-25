@@ -39,6 +39,9 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
             dockerfile,
         )
 
+    def test_exact_mock_fixture_answer_label_is_ordinary(self):
+        self.assertEqual(classify_question("Approved fixture answer"), "ORDINARY")
+
     def test_shared_sensitivity_table_matches_python_answer_gates(self):
         for label in sensitive_questions():
             with self.subTest(label=label):
@@ -191,6 +194,24 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
         self.assertIsNone(match_answer_question(
             sensitive, sensitive, reviewed_ordinary_questions=[sensitive],
         ))
+
+    def test_exact_country_mark_can_be_ordinary_but_hard_holds_cannot(self):
+        country = "Country"
+        self.assertEqual(classify_question(country), "SENSITIVE")
+        self.assertEqual(classify_question(country, [country]), "REVIEWED_ORDINARY")
+        self.assertEqual(match_answer_question(
+            country, country, reviewed_ordinary_questions=[country],
+        ), {"method": "EXACT_NORMALIZATION", "score": 1.0})
+        for question in (
+            "Are you legally authorized to work?",
+            "Have you ever been convicted of a crime?",
+            "Please confirm the information in your profile is current",
+        ):
+            with self.subTest(question=question):
+                self.assertEqual(classify_question(question, [question]), "SENSITIVE")
+                self.assertIsNone(match_answer_question(
+                    question, question, reviewed_ordinary_questions=[question],
+                ))
 
     def test_preflight_legal_and_salary_classes_are_always_sensitive(self):
         for path, labels in FIXTURE["preflight_classes"].items():
