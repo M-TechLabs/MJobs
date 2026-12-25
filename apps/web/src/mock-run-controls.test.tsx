@@ -1,6 +1,6 @@
 import {describe,expect,it} from 'vitest';
 import {renderToStaticMarkup} from 'react-dom/server';
-import {MockRunControlsView} from './mock-run-controls';
+import {MockRunControls,MockRunControlsView} from './mock-run-controls';
 import type {MockRunIntent,MockRunReceipt} from './mock-run-client';
 const intent:MockRunIntent={version:1,requestId:'reviewed-run-1',submit:false};
 const receipt:MockRunReceipt={operation_id:'operation-1',state:'QUEUED',error_code:null,replayed:false,
@@ -10,6 +10,12 @@ const base={intent:null,receipt:null,busy:false,disabled:false,canStart:true,can
 const render=(change:Partial<Parameters<typeof MockRunControlsView>[0]>={})=>renderToStaticMarkup(<MockRunControlsView {...base} {...change}/>);
 
 describe('reviewed run recovery controls',()=>{
+  it('shows the durable per-application pause control in the MOCK application panel',()=>{
+    const html=renderToStaticMarkup(<MockRunControls profileId="profile-1" applicationId="application-1"
+      applicationState="PREPARED" onRefresh={()=>{}}/>);
+    expect(html).toContain('Application automation pause');
+    expect(html).toContain('Checking application automation state');
+  });
   it('explains route contention without treating restart or replay as new approval',()=>{
     const html=render({intent,receipt:{...receipt,state:'BLOCKED',error_code:'APPLICATION_ROUTE_IN_PROGRESS'}});
     expect(html).toContain('Another application run owns this route');

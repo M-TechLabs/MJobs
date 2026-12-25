@@ -513,6 +513,18 @@ class AutoSubmitRuleApiTests(unittest.TestCase):
             self.assertEqual(response.status_code, 404)
             self.assertEqual(response.json()["detail"]["code"], "APPLICATION_NOT_FOUND")
 
+    def test_missing_route_marks_duplicate_application_unknown(self):
+        from services.applications.auto_submit_facts import _already_applied
+        application = self._application()
+        with self.store.engine.connect() as c:
+            value, basis = _already_applied(c, application, None)
+        self.assertIsNone(value)
+        self.assertEqual(basis, "ROUTE_NOT_FOUND")
+        with self.store.engine.connect() as c:
+            value, basis = _already_applied(c, application, {})
+        self.assertIsNone(value)
+        self.assertEqual(basis, "ROUTE_IDENTITY_UNAVAILABLE")
+
     def test_read_leaves_no_database_lock(self):
         # Two events: the first already proves a duplicate, one is left unread.
         self._track("APPLIED", "lock-applied")

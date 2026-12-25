@@ -82,4 +82,23 @@ describe('company discovery requests', () => {
     expect(html).toContain('No reason recorded');
     expect(html).not.toContain('Verified');
   });
+
+  it('renders Highest observed match in the canonical MJ-REQ-112 format instead of a bare percentage', () => {
+    const html = renderToStaticMarkup(<CompanyDiscoveryRequests rows={[row]} busy={false} onReview={vi.fn()} onDismiss={vi.fn()} />);
+    expect(html).toContain('<strong>Highest observed match:</strong> 91/100 — Excellent Match');
+    expect(html).not.toContain('91%');
+
+    const zeroHtml = renderToStaticMarkup(<CompanyDiscoveryRequests rows={[{...row, highest_match_score: 0}]} busy={false} onReview={vi.fn()} onDismiss={vi.fn()} />);
+    expect(zeroHtml).toContain('<strong>Highest observed match:</strong> 0/100 — Poor Match');
+  });
+
+  it('renders Unscored with an honest reason when highest_match_score is null or invalid', () => {
+    const nullHtml = renderToStaticMarkup(<CompanyDiscoveryRequests rows={[{...row, highest_match_score: null}]} busy={false} onReview={vi.fn()} onDismiss={vi.fn()} />);
+    expect(nullHtml).toContain('<strong>Highest observed match:</strong> Unscored — no match score recorded for this request.');
+    expect(nullHtml).not.toMatch(/\d(%|\/100)/);
+
+    const invalidHtml = renderToStaticMarkup(<CompanyDiscoveryRequests rows={[{...row, highest_match_score: 150}]} busy={false} onReview={vi.fn()} onDismiss={vi.fn()} />);
+    expect(invalidHtml).toContain('<strong>Highest observed match:</strong> Unscored — recorded match score is invalid.');
+    expect(invalidHtml).not.toMatch(/150(%|\/100)/);
+  });
 });

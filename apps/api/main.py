@@ -3227,12 +3227,42 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                         ).order_by(m.applications.c.created_at, m.applications.c.id)
                     ).mappings()
                 ]
-            planned_target = plan_preparation_application(
-                value.job_id, value.profile_id, selected_routes[0],
-                existing_applications,
-                {route["id"]: route for route in routes},
-                channel_policy,
-            )
+            channel_fanout_routes = []
+            if (value.route_mode == "ALL_DISTINCT"
+                    and channel_policy == "SEPARATE_APPLICATIONS"
+                    and len(selected_routes) > 1):
+                seen_channel_proofs = set()
+                for route in selected_routes:
+                    proof = route_channel_proof(route)
+                    if proof is None:
+                        raise ValueError("APPLICATION_CHANNEL_EVIDENCE_REQUIRED")
+                    if proof not in seen_channel_proofs:
+                        seen_channel_proofs.add(proof)
+                        channel_fanout_routes.append(route)
+                if len(channel_fanout_routes) < 2:
+                    channel_fanout_routes = []
+            else:
+                channel_fanout_routes = []
+
+            planned_targets = []
+            planning_applications = list(existing_applications)
+            planning_routes = {route["id"]: route for route in routes}
+            targets = channel_fanout_routes or selected_routes[:1]
+            for target_route in targets:
+                planned = plan_preparation_application(
+                    value.job_id, value.profile_id, target_route,
+                    planning_applications, planning_routes, channel_policy,
+                )
+                planned_targets.append(planned)
+                if planned["existing"] is None:
+                    planning_applications.append({
+                        "id": planned["application_id"],
+                        "job_id": value.job_id,
+                        "profile_id": value.profile_id,
+                        "route_id": target_route["id"],
+                        "created_at": "",
+                    })
+            planned_target = planned_targets[0]
         except ValueError as error:
             code = str(error)
             status = 409 if code in {
@@ -3264,6 +3294,10 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                if value.campaign_id is not None else {}),
             **({'ai_evaluation_run_id': value.ai_evaluation_run_id} if value.ai_evaluation_run_id else {}),
             "route_mode": value.route_mode, "route_id": value.route_id,
+            **({"application_channel_fanout": True,
+                "application_channel_route_ids": [
+                    route["id"] for route in channel_fanout_routes
+                ]} if channel_fanout_routes else {}),
             "tailor_resume": value.tailor_resume,
             "include_resume_contact": value.include_resume_contact,
             "cover_letter_length": value.cover_letter_length,
@@ -3284,6 +3318,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         }, connection=operation_connection, preparation_priority=priority,
             reuse_saved_tailor_resume="tailor_resume" not in value.model_fields_set)
         return {**operation, "application_id": planned_target["application_id"],
+                **({"application_ids": [
+                    item["application_id"] for item in planned_targets
+                ]} if channel_fanout_routes else {}),
                 "route_mode": route_plan["mode"], "route_ids": [route["id"] for route in selected_routes],
                 "application_channel_mode": planned_target["mode"]}
 
