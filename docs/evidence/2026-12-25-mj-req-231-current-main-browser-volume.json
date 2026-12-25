@@ -2,9 +2,9 @@
   "requirement_id": "MJ-REQ-231",
   "issue": 232,
   "status": "PARTIAL",
-  "recorded_at_utc": "2026-12-25T19:19:33Z",
+  "recorded_at_utc": "2026-12-25T19:59:18Z",
   "base_origin_main": "91416fb6bd434e9f61965d99a6305c989b5866d5",
-  "tested_source_commit": "9fb20431be8eebbc027885c6b54f6536f93371a6",
+  "tested_source_commit": "91c91742643a1da54dd9abf2cbe2130b866de22f",
   "scope": "Headless synthetic browser verification of company-source pagination and browser memory on current origin/main.",
   "checks": [
     {
@@ -17,7 +17,7 @@
       "name": "headless_company_source_browser_memory",
       "command": "$env:MJOBS_RUN_COMPANY_SOURCE_PAGINATION_232='1'; python -m pytest -q -s --tb=short tests/browser/test_company_source_view_pagination_232.py",
       "result": "PASS",
-      "summary": "1 passed in 38.02s using headless Chromium and a synthetic SQLite-backed fixture on the rebased current-main branch.",
+      "summary": "1 passed in 32.38s using headless Chromium and a synthetic SQLite-backed fixture on the rebased current-main branch.",
       "observations": {
         "synthetic_company_sources": 2000,
         "page_size": 40,
@@ -25,11 +25,16 @@
         "final_dom_rows": 40,
         "distinct_source_rows_seen_across_two_pages": 80,
         "api_page_requests": 8,
-        "js_heap_before_bytes": 15867660,
-        "js_heap_after_bytes": 22820980,
-        "minimum_observed_free_host_memory_gb": 6.5
+        "js_heap_before_bytes": 18368900,
+        "js_heap_after_bytes": 22064132,
+        "page_navigation_growth_bytes": 3695232,
+        "page_navigation_growth_limit_bytes": 16777216,
+        "forced_heap_after_bytes": 54223564,
+        "forced_growth_bytes": 32159432,
+        "forced_growth_rejected": true,
+        "minimum_observed_free_host_memory_gb": 8.82
       },
-      "acceptance_observed": "Every company-source API response was requested with limit=40 and returned no more than 40 rows; two visited pages exposed 80 distinct source IDs out of 2,000, and the mounted source table remained at 40 rows."
+      "acceptance_observed": "Every company-source API response was requested with limit=40 and returned no more than 40 rows; two visited pages exposed 80 distinct source IDs out of 2,000, and the mounted source table remained at 40 rows. Ordinary navigation grew JS heap by 3,695,232 bytes under the 16 MiB bound; an intentionally retained 32,159,432-byte allocation was rejected by the same assertion."
     },
     {
       "name": "stated_posting_job_application_database_volumes",
@@ -47,7 +52,7 @@
       "reason": "Full suites, sustained multi-user load, 250,000-plus postings, and multi-profile latency targets are outside this bounded headless run."
     }
   ],
-  "development_note": "An initial browser attempt failed because the synthetic schedule row was selected from all rows after index 39. The fixture selection was narrowed to the three page-boundary tie rows; the final exact-source run passed.",
+  "development_note": "A prior 4,000,000-entry negative-control allocation grew the measured heap by 16,139,320 bytes, just below the 16 MiB bound. The control was increased to 8,000,000 entries and the final run demonstrated rejection. Two intervening browser attempts were stopped when free host memory fell below 4 GB, followed by the requested 10-minute waits and rechecks.",
   "limitations": [
     "The browser result proves the 2,000-source listing path only; database-backed posting, canonical-job and application scale remains NOT_RUN in this task.",
     "The JS heap values are single-run observations, not a memory SLA or sustained-load measurement.",
