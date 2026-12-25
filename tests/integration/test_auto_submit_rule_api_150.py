@@ -18,6 +18,7 @@ from packages.persistence import models as m
 from packages.persistence.resume_outcomes import bindings as resume_outcome_bindings
 from packages.persistence.store import Store, identity, now
 from services.applications import adapter_confidence, auto_submit_facts
+from services.applications.mock_adapter import _stop_for_detected_barrier
 from services.applications.preflight import build_preflight_result
 from services.data_export import export_profile_backup
 from services.discovery import pipeline
@@ -156,6 +157,97 @@ class AutoSubmitRuleApiTests(unittest.TestCase):
         self.assertEqual(criterion["reason"], "RULE_FACT_UNKNOWN")
         self.assertEqual(
             criterion["basis"], "STALE_OR_INVALID_CAPTCHA_OBSERVATION")
+
+    def test_detected_captcha_barrier_records_observation_and_persists_fail_closed(self):
+        before = self._application()
+        completed = _stop_for_detected_barrier(
+            self.store, self.application_id, "CAPTCHA",
+            current_state=before["state"])
+        self.assertEqual(completed["state"], "USER_INTERVENTION_REQUIRED")
+        self.assertEqual(completed["trace"][-1], "CAPTCHA_REQUIRED")
+
+        with self.store.engine.connect() as c:
+            rows = c.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == "APPLICATION_CAPTCHA_OBSERVATION",
+            )).scalars().all()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0], {
+            "schema_version": 1,
+            "captcha_detected": True,
+            "profile_version": before["profile_version"],
+            "document_version": before["document_version"],
+            "route_id": before["route_id"],
+        })
+
+        stopped = self._get()[1]["captcha"]
+        self.assertIs(stopped["value"], True)
+        self.assertIs(stopped["passed"], False)
+        self.assertEqual(stopped["reason"], "RULE_FAILED")
+        self.assertEqual(stopped["basis"], "RECORDED_CAPTCHA_STOP")
+
+        # Even if state later leaves USER_INTERVENTION_REQUIRED without a
+        # version change, the persisted observation keeps the rule failing.
+        self._set(state="PREPARED", trace=["PREPARED"])
+        persisted = self._get()[1]["captcha"]
+        self.assertIs(persisted["value"], True)
+        self.assertIs(persisted["passed"], False)
+        self.assertEqual(persisted["reason"], "RULE_FAILED")
+        self.assertEqual(persisted["basis"], "CURRENT_CAPTCHA_OBSERVATION")
+
+    def test_uncertain_or_auth_barrier_does_not_clear_captcha_fact(self):
+        for barrier in ("INTERVENTION", "AUTH"):
+            with self.subTest(barrier=barrier):
+                self._set(state="PREPARED", trace=["PREPARED"])
+                with self.store.engine.begin() as c:
+                    c.execute(m.audit.delete().where(
+                        m.audit.c.entity_id == self.application_id,
+                        m.audit.c.action == "APPLICATION_CAPTCHA_OBSERVATION",
+                    ))
+                _stop_for_detected_barrier(
+                    self.store, self.application_id, barrier,
+                    current_state="PREPARED")
+                with self.store.engine.connect() as c:
+                    count = c.execute(select(func.count()).select_from(m.audit).where(
+                        m.audit.c.entity_id == self.application_id,
+                        m.audit.c.action == "APPLICATION_CAPTCHA_OBSERVATION",
+                    )).scalar_one()
+                self.assertEqual(count, 0)
+                criterion = self._get()[1]["captcha"]
+                self.assertIsNone(criterion["value"])
+                self.assertIs(criterion["passed"], False)
+                self.assertEqual(criterion["reason"], "RULE_FACT_UNKNOWN")
+                self.assertEqual(criterion["basis"], "NO_CAPTCHA_OBSERVATION")
+
+    def test_stale_profile_captcha_barrier_stops_without_recording_stale_observation(self):
+        self.store.save_profile({**PROFILE, "name": "Alex Changed"})
+        before = self._application()
+        completed = _stop_for_detected_barrier(
+            self.store, self.application_id, "CAPTCHA",
+            current_state=before["state"])
+        self.assertEqual(completed["state"], "USER_INTERVENTION_REQUIRED")
+        self.assertEqual(completed["trace"][-1], "CAPTCHA_REQUIRED")
+        with self.store.engine.connect() as c:
+            count = c.execute(select(func.count()).select_from(m.audit).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == "APPLICATION_CAPTCHA_OBSERVATION",
+            )).scalar_one()
+        self.assertEqual(count, 0)
+        criterion = self._get()[1]["captcha"]
+        self.assertIs(criterion["value"], True)
+        self.assertIs(criterion["passed"], False)
+        self.assertEqual(criterion["basis"], "RECORDED_CAPTCHA_STOP")
+
+    def test_unexpected_captcha_observation_error_propagates(self):
+        before = self._application()
+        with patch(
+            "services.applications.mock_adapter.record_captcha_observation",
+            side_effect=ValueError("UNEXPECTED_ERROR"),
+        ):
+            with self.assertRaisesRegex(ValueError, "UNEXPECTED_ERROR"):
+                _stop_for_detected_barrier(
+                    self.store, self.application_id, "CAPTCHA",
+                    current_state=before["state"])
 
     def test_route_adapter_confidence_uses_derived_verified_score(self):
         self._set_route_provider("greenhouse")
