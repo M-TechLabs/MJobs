@@ -55,6 +55,7 @@ def test_contact_proposal_api_paths_do_not_expose_outbound_operations():
     paths = {route.path for route in create_contact_proposals_router(object()).routes}
     assert paths == {
         "/profiles/{profile_id}/contact-proposals",
+        "/profiles/{profile_id}/contact-proposals/public-sources",
         "/profiles/{profile_id}/contact-proposals/{proposal_id}",
         "/profiles/{profile_id}/contact-proposals/{proposal_id}/review",
         "/profiles/{profile_id}/contact-proposals/{proposal_id}/dismiss",

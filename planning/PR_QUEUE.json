@@ -1920,6 +1920,20 @@
           "validation": [
             "docs/evidence/2026-12-14-mj-req-140-native-confidence-threshold.json"
           ]
+        },
+        {
+          "issue_number": 141,
+          "requirement_id": "MJ-REQ-140",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "branch": "MulattoTech/adapter-confidence",
+          "publication_state": "DRAFT_PR_OPEN",
+          "pr_number": 2061,
+          "source_commit": "fa59c3c11eebf40cc57db41ebaa8d1b8f9490dfe",
+          "base_main": "754ee233da0a2d488998aff7064b097348d48b6d",
+          "scope": "Fixed 0-100 adapter confidence derived from declared fixture-tested capabilities with revision-bound records; unknown/partial/stale records fail closed at 0 or 79; native owned adapter admission consumes the score; MJ-REQ-150 evaluator aligned to 96 on the 0-100 scale. Synthetic mock-ats and REAL paths remain open; external submission OFF and automatic final submit not built.",
+          "evidence_path": "docs/evidence/2026-12-24-mj-req-140-adapter-confidence.md",
+          "validation": "New unit 12 passed/31 subtests plus updated rule unit 12 passed/79 subtests; cited adapter contract unit 88 passed/177 subtests; native confidence and public mock submit integration 4 passed; MJ-REQ-140 submission admission 3 passed/3 subtests; py_compile/diff-check PASS; full/browser/PostgreSQL/hosted NOT_RUN; independent review pending.",
+          "issue_state": "OPEN/PARTIAL"
         }
       ]
     },
@@ -3562,6 +3576,17 @@
           "limitations": [
             "Merge-group rerun is pending; other gaps remain as recorded in the previous slice and evidence file.",
             "No migration was added; the PostgreSQL test covers the existing 20261222au01 audit-index migration only."
+          ]
+        },
+        {
+          "issue_number": 235,
+          "requirement_id": "MJ-REQ-234",
+          "status": "VERIFIED_LOCAL_SLICE",
+          "pr_number": 2035,
+          "source_commit": "a7a68e6ce310d60a527e27c70f7a221c9c6e0140",
+          "scope": "Remaining adapter-owned rate schedulers (Arbeitnow, RemoteOK, We Work Remotely, USAJobs, YubHub, BrowserCollection) use the shared RateGate. Draft PR; hosted checks pending. Company-discovery transport, caching and retry gaps remain; MJ-REQ-234 stays PARTIAL.",
+          "validation": [
+            "Focused shared HTTP and adapter unit/integration suites listed in PR #2035, rerun on a7a68e6c: 800 passed, 2 skipped (live-source opt-outs), 603 subtests passed."
           ]
         }
       ]

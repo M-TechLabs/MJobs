@@ -493,6 +493,19 @@ class OwnedWorker:
                 return worker
         return None
 
+    def idle_after_startup_maintenance(self):
+        """Return the worker only once its first RQ maintenance cycle finished.
+
+        RQ holds ``rq:clean_registries:<queue>`` for 899 seconds while cleaning
+        registries, and only marks the worker idle after releasing that lock.
+        Hard-killing an owned worker inside cleanup strands the lock and makes
+        the next worker skip startup maintenance.
+        """
+        worker = self.registered()
+        if worker is None:
+            return None
+        return worker if worker.get_state() == "idle" else None
+
     def capture_horse(self, job):
         worker = self.registered()
         if not worker:

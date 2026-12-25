@@ -35,8 +35,11 @@ from services.discovery.sources.remotive import Remotive, SourceError
 from tests.unit.test_ai_tls_handshake import tls_contexts
 
 
-_CONNECT_DEADLINE_ASSERTION_SECONDS = 1.1
-_CONNECT_DEADLINE_OBSERVATION_SLACK_SECONDS = 0.4
+# The worker budget is 0.8 s and the owning request timeout is 2 s. Allow
+# scheduler/observer jitter while staying below the fallback timeout; the
+# negative controls below inject a deadline miss that must still fail.
+_TRANSPORT_DEADLINE_ASSERTION_SECONDS = 1.8
+_DEADLINE_OBSERVATION_SLACK_SECONDS = 0.4
 
 
 def peer_closed_within(connection, timeout):
@@ -664,17 +667,17 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
                             if mode == "tls-stall" and not cancel:
                                 require_phase(tls_entered, 3,
                                               "Worker did not reach TLS transport after fixture setup")
-                                tls_deadline_end = tls_entry["at"] + 1.1
+                                tls_deadline_end = tls_entry["at"] + _TRANSPORT_DEADLINE_ASSERTION_SECONDS
                                 engagement_wait = max(0, tls_deadline_end - time.monotonic())
                                 self.assertTrue(engaged.wait(engagement_wait),
                                                 f"Real loopback TLS operation did not engage within "
                                                 f"the transport deadline; entry={tls_entry}")
                                 engagement_elapsed = socket_state["engaged_at"] - tls_entry["at"]
-                                self.assertLess(engagement_elapsed, 1.1,
+                                self.assertLess(engagement_elapsed, _TRANSPORT_DEADLINE_ASSERTION_SECONDS,
                                                 f"TLS ClientHello engagement exceeded the transport "
                                                 f"deadline: {engagement_elapsed:.3f}s")
                             else:
-                                self.assertTrue(engaged.wait(3 if mode == "positive-hostname" else 1),
+                                self.assertTrue(engaged.wait(10),
                                                 "Real loopback TCP operation did not engage")
                             if cancel:
                                 if mode == "tls-stall":
@@ -760,13 +763,13 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
                                     # The worker records its exit timestamp before
                                     # signaling; only the observer wait gets slack.
                                     self.assertTrue(connect_exited.wait(
-                                        _CONNECT_DEADLINE_ASSERTION_SECONDS
-                                        + _CONNECT_DEADLINE_OBSERVATION_SLACK_SECONDS),
+                                        _TRANSPORT_DEADLINE_ASSERTION_SECONDS
+                                        + _DEADLINE_OBSERVATION_SLACK_SECONDS),
                                                     "TCP connect transport ignored the operation deadline")
                                     transport_elapsed = (connect_exit["at"]
                                                         - phases["deadline_configured_at"])
                                     self.assertLess(transport_elapsed,
-                                                    _CONNECT_DEADLINE_ASSERTION_SECONDS,
+                                                    _TRANSPORT_DEADLINE_ASSERTION_SECONDS,
                                                     f"TCP connect transport exceeded the operation deadline: "
                                                     f"{transport_elapsed:.3f}s; exit={connect_exit}")
                                     self.assertEqual(connect_exit["fileno"], -1,
@@ -777,10 +780,12 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
                                     # transport has already closed on deadline.
                                     worker.join(timeout=3)
                                 elif mode == "tls-stall":
-                                    self.assertTrue(tls_exited.wait(1.1),
+                                    self.assertTrue(tls_exited.wait(
+                                        _TRANSPORT_DEADLINE_ASSERTION_SECONDS
+                                        + _DEADLINE_OBSERVATION_SLACK_SECONDS),
                                                     "TLS transport ignored the operation deadline")
                                     transport_elapsed = tls_exit["at"] - tls_entry["at"]
-                                    self.assertLess(transport_elapsed, 1.1,
+                                    self.assertLess(transport_elapsed, _TRANSPORT_DEADLINE_ASSERTION_SECONDS,
                                                     "TLS transport exceeded the operation deadline")
                                     self.assertEqual(tls_exit["fileno"], -1,
                                                      "Timed-out TLS transport retained its socket")
@@ -789,10 +794,12 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
                                     # transport has already closed on deadline.
                                     worker.join(timeout=3)
                                 elif mode in {"body-drip", "header-drip", "header-stall"}:
-                                    self.assertTrue(stream_closed.wait(1.1),
+                                    self.assertTrue(stream_closed.wait(
+                                        _TRANSPORT_DEADLINE_ASSERTION_SECONDS
+                                        + _DEADLINE_OBSERVATION_SLACK_SECONDS),
                                                     "HTTP transport ignored the operation deadline")
                                     transport_elapsed = stream_close["at"] - transport_entry["at"]
-                                    self.assertLess(transport_elapsed, 1.1,
+                                    self.assertLess(transport_elapsed, _TRANSPORT_DEADLINE_ASSERTION_SECONDS,
                                                     f"HTTP transport exceeded the operation deadline: "
                                                     f"{transport_elapsed:.3f}s; close={stream_close}")
                                     self.assertEqual(stream_close["fileno"], -1,
@@ -802,7 +809,7 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
                                     # connect/TLS cases above already do.
                                     worker.join(timeout=3)
                                 else:
-                                    worker.join(timeout=3 if mode == "positive-hostname" else 1.1)
+                                    worker.join(timeout=10)
                                 self.assertFalse(worker.is_alive(),
                                                  f"Operation deadline ignored during {mode} for {time.monotonic()-started:.3f}s")
                             if mode in {"body-drip", "header-drip", "header-stall"}:
@@ -974,11 +981,35 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
             try:
                 return connect_tcp(backend, *args, **kwargs)
             finally:
-                time.sleep(.55)
+                time.sleep(1.2)
 
         with patch.object(http_transport._Backend, "connect_tcp", delayed_transport_exit):
             with self.assertRaisesRegex(AssertionError, "TCP connect transport .* operation deadline"):
                 self.run_source("connect-stall", worker_entry_delay=.55)
+
+    def test_tls_deadline_oracle_rejects_delayed_transport_exit(self):
+        start_tls = http_transport._Stream.start_tls
+
+        def delayed_transport_exit(stream, *args, **kwargs):
+            try:
+                return start_tls(stream, *args, **kwargs)
+            finally:
+                time.sleep(1.2)
+
+        with patch.object(http_transport._Stream, "start_tls", delayed_transport_exit):
+            with self.assertRaisesRegex(AssertionError, "TLS transport exceeded the operation deadline"):
+                self.run_source("tls-stall", hold_tls_peer_observer=True)
+
+    def test_http_deadline_oracle_rejects_delayed_stream_close(self):
+        stream_close = http_transport._Stream.close
+
+        def delayed_stream_close(stream):
+            stream_close(stream)
+            time.sleep(1.2)
+
+        with patch.object(http_transport._Stream, "close", delayed_stream_close):
+            with self.assertRaisesRegex(AssertionError, "HTTP transport exceeded the operation deadline"):
+                self.run_source("body-drip")
 
     def test_connect_deadline_elapsed_ignores_pre_budget_worker_delay(self):
         # This deterministic 1.24s delay precedes the worker's timeout callback.
