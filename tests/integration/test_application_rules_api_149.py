@@ -7,12 +7,13 @@ from copy import deepcopy
 from pathlib import Path
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import rule_gate as rg
+from services.applications import rule_receipts as rr
 from tests.integration.test_spine import PROFILE
 
 ISSUE_RULES = [
@@ -89,6 +90,140 @@ class ApplicationRulesApiTests(unittest.TestCase):
         return {key: deepcopy(profile[key]) for key in (
             "id", "name", "email", "contact", "preferences", "answers",
         )} | {"facts": facts, "expected_version": profile["version"]}
+
+    def _seed_application(self, application_id, profile_id=None, target="MOCK"):
+        profile_id = profile_id or self.profile_id
+        with self.store.engine.connect() as connection:
+            connection.exec_driver_sql("PRAGMA foreign_keys=OFF")
+            connection.commit()
+            with connection.begin():
+                connection.execute(m.applications.insert().values(
+                    id=application_id, job_id=f"job-{application_id}",
+                    route_id=f"route-{application_id}", profile_id=profile_id,
+                    profile_version="a" * 64, state="READY_TO_SUBMIT", target=target,
+                    fact_ids=[], trace=[], document_version=1,
+                    created_at="2026-12-24T00:00:00Z"))
+            connection.exec_driver_sql("PRAGMA foreign_keys=ON")
+            connection.commit()
+
+    def _seed_receipt(self, application_id, profile_id=None, *, decision=None,
+                      source="PROFILE", target="MOCK",
+                      timestamp="2026-12-24T00:00:00Z", rule_id="ok",
+                      profile_version="v1"):
+        profile_id = profile_id or self.profile_id
+        if decision is None:
+            decision = rr.DECISION_ALLOWED
+        if decision == rr.DECISION_ALLOWED:
+            outcomes = [{"rule_id": rule_id, "layer": "PROFILE",
+                         "passed": True, "reason": None}]
+            reason_codes = []
+        else:
+            outcomes = [{"rule_id": rule_id, "layer": "PROFILE",
+                         "passed": False, "reason": "RULE_FAILED"}]
+            reason_codes = [rg.RULES_DENIED,
+                            f"APPLICATION_RULE_{rule_id}_RULE_FAILED"]
+        context = {"profile_id": profile_id, "application_id": application_id,
+                   "target": target, "job_id": f"job-{application_id}"}
+        receipt = {"profile_version": profile_version, "source": source,
+                   "decision": decision, "outcomes": outcomes,
+                   "reason_codes": reason_codes}
+        with self.store.engine.begin() as connection:
+            receipt_id = rr.write_receipt(connection, context, receipt)
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == receipt_id).values(timestamp=timestamp))
+        return receipt_id
+
+    def _rule_receipts(self, profile_id=None, **params):
+        return self.client.get(
+            f"/profiles/{profile_id or self.profile_id}/application-rules/receipts",
+            params=params,
+        )
+
+    def test_rule_receipts_default_empty_and_unknown_profile(self):
+        response = self._rule_receipts()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json(), {
+            "profile_id": self.profile_id,
+            "application_id": None,
+            "receipts": [],
+            "external_submission_enabled": False,
+        })
+        missing = self._rule_receipts("missing-profile")
+        self.assertEqual(missing.status_code, 404)
+        self.assertEqual(missing.json()["detail"]["code"], "PROFILE_NOT_FOUND")
+
+    def test_rule_receipts_are_profile_scoped_filtered_and_ordered(self):
+        other_profile = "application-rules-other-profile"
+        self.store.save_profile(deepcopy(PROFILE) | {"id": other_profile})
+        self._seed_application("app-1")
+        self._seed_application("app-1b")
+        self._seed_application("app-2", profile_id=other_profile)
+        self._seed_receipt("app-1", timestamp="2026-12-24T01:00:00Z")
+        self._seed_receipt("app-1", decision=rr.DECISION_DENIED,
+                           timestamp="2026-12-24T02:00:00Z", rule_id="never")
+        self._seed_receipt("app-1b", timestamp="2026-12-24T03:00:00Z", rule_id="ok2")
+        self._seed_receipt("app-2", profile_id=other_profile,
+                           timestamp="2026-12-24T04:00:00Z", rule_id="other")
+        response = self._rule_receipts()
+        self.assertEqual(response.status_code, 200, response.text)
+        data = response.json()
+        self.assertEqual(data["profile_id"], self.profile_id)
+        self.assertIsNone(data["application_id"])
+        self.assertIs(data["external_submission_enabled"], False)
+        self.assertEqual(
+            [(row["application_id"], row["decision"], row["timestamp"])
+             for row in data["receipts"]],
+            [("app-1b", "ALLOWED", "2026-12-24T03:00:00Z"),
+             ("app-1", "DENIED", "2026-12-24T02:00:00Z"),
+             ("app-1", "ALLOWED", "2026-12-24T01:00:00Z")])
+        latest = data["receipts"][1]
+        self.assertEqual(latest["outcomes"], [{
+            "rule_id": "never", "layer": "PROFILE", "passed": False,
+            "reason": "RULE_FAILED",
+        }])
+        self.assertEqual(latest["reason_codes"], [
+            rg.RULES_DENIED, "APPLICATION_RULE_never_RULE_FAILED"])
+        self.assertEqual(set(data["receipts"][0]), {
+            "id", "timestamp", "profile_id", "application_id", "job_id",
+            "profile_version", "source", "decision", "outcomes",
+            "reason_codes", "external_submission_enabled"})
+        filtered = self._rule_receipts(application_id="app-1").json()
+        self.assertEqual(filtered["application_id"], "app-1")
+        self.assertEqual([row["timestamp"] for row in filtered["receipts"]],
+                         ["2026-12-24T02:00:00Z", "2026-12-24T01:00:00Z"])
+        limited = self._rule_receipts(limit=1).json()
+        self.assertEqual([row["application_id"] for row in limited["receipts"]],
+                         ["app-1b"])
+        other = self._rule_receipts(other_profile).json()
+        self.assertEqual([row["application_id"] for row in other["receipts"]],
+                         ["app-2"])
+        for bad in ("missing-app", "app-2"):
+            rejected = self._rule_receipts(application_id=bad)
+            self.assertEqual(rejected.status_code, 404)
+            self.assertEqual(rejected.json()["detail"]["code"],
+                             "APPLICATION_NOT_FOUND")
+        self.assertEqual(self._rule_receipts(limit=0).status_code, 422)
+        self.assertEqual(self._rule_receipts(limit=101).status_code, 422)
+        self.assertEqual(self._rule_receipts(limit=100).status_code, 200)
+
+    def test_rule_receipts_skip_malformed_rows_and_extra_fields(self):
+        self._seed_application("app-1")
+        good_id = self._seed_receipt(
+            "app-1", timestamp="2026-12-24T01:00:00Z")
+        with self.store.engine.begin() as connection:
+            for index, payload in enumerate((
+                {"decision": "ALLOWED", "secret": "do-not-leak"},
+                {"profile_id": self.profile_id, "application_id": "app-1"},
+                {},
+            )):
+                connection.execute(m.audit.insert().values(
+                    id=f"malformed-{index}", entity_id="app-1", action=rr.ACTION,
+                    payload=payload, timestamp="2026-12-24T05:00:00Z"))
+        response = self._rule_receipts()
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual([row["id"] for row in response.json()["receipts"]],
+                         [good_id])
+        self.assertNotIn("do-not-leak", response.text)
 
     def test_default_readback_save_and_profile_isolation(self):
         initial = self._read()

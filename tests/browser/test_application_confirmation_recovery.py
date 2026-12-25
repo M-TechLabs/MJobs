@@ -20,6 +20,8 @@ from services.applications.attempt_history import read_attempt_history
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -34,8 +36,10 @@ class ConfirmationRecoveryBrowserTests(unittest.TestCase):
             store = Store(url)
             store.migrate(); store.bind_workspace_mode("FIXTURE"); store.save_profile(dict(PROFILE))
             discover(store, fixture, "fixture")
+            verify_discovered_jobs(store)
             job = store.jobs("fixture")[0]
             app_id = prepare(store, job["id"], "fixture", root)
+            record_mock_slot_reviews(store, app_id, fixture)
             # The fictional provider receives one submission; the caller cannot
             # verify its response and must preserve uncertainty across restart.
             with patch("services.applications.mock_adapter._receipt", return_value=None):

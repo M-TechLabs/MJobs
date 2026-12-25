@@ -197,6 +197,9 @@ class SkillOrderIntegrationTests(unittest.TestCase):
             app=prepare(self.store,self.store.jobs()[0]['id'],'fixture',self.root,tailor_resume=True)
         before=application_documents(self.store,app)
         config=Config('alembic.ini');config.set_main_option('sqlalchemy.url',self.store.url.replace('%','%%'))
+        # Newer company confirmations refuse their own lossy downgrade first.
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_name_confirmations.delete())
         with patch.dict(os.environ,{'MJOBS_DATABASE_URL':self.store.url}):
             with self.assertRaisesRegex(RuntimeError,'Refusing to discard document skill-order context'):
                 command.downgrade(config,'be3105f82a74')

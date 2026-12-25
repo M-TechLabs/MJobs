@@ -22,6 +22,7 @@ from services.documents.generate import prepare
 from services.documents.errors import PreparationError
 from services.audit_history import list_audit_history
 from fixtures.mock_server import fixture_server
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.operations import claim, request_cancel, recover_expired, check_cancelled, OperationCancelled
@@ -645,6 +646,7 @@ print(json.dumps(tasks.execute_operation(operation_id)), flush=True)
             discover(self.store, origin, "fixture")
             verify_discovered_jobs(self.store)
             application = prepare(self.store, self.store.jobs()[0]["id"], "fixture", self.root)
+            record_mock_slot_reviews(self.store, application, origin)
             operation = enqueue_operation(self.store, "APPLY_MOCK", application, {"submit": True})
             def cancel_in_form(store, identifier, attempt_count=None, local_cancellation=None):
                 if store.application(application)["state"] == "FILLING":

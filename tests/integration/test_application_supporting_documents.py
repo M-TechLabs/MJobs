@@ -12,6 +12,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from sqlalchemy import select, update
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -146,6 +147,7 @@ class ApplicationSupportingDocumentTests(unittest.TestCase):
                 connection.execute(update(m.routes).where(
                     m.routes.c.id == route_id,
                 ).values(url=f"{origin}/ats/apply/{route['requisition']}"))
+            record_mock_slot_reviews(self.store, self.application_id, origin)
 
             result = apply_mock(
                 self.store, self.application_id, origin, self.root, submit=False,
@@ -202,6 +204,39 @@ class ApplicationSupportingDocumentTests(unittest.TestCase):
                     m.routes.c.id == route_id,
                 ).values(url=f"{origin}/ats/apply/{route['requisition']}"))
             with self.assertRaisesRegex(ValueError, "SUPPORTING_DOCUMENT_UNAVAILABLE"):
+                apply_mock(self.store, self.application_id, origin, self.root, submit=False)
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
+        self.assertEqual(self.store.application(self.application_id)["state"], "REVIEW_REQUIRED")
+
+    def test_tampered_selection_job_scope_is_rejected_before_mock_network(self):
+        from services.applications.mock_adapter import apply_mock
+
+        uploaded = self._upload()
+        revision_id = uploaded.json()["revision_id"]
+        self.assertEqual(self.client.put(self.url, json={
+            "revision_ids": [revision_id], "request_id": "job-scope-selection",
+        }).status_code, 200)
+        with self.store.engine.begin() as connection:
+            event = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == "APPLICATION_SUPPORTING_DOCUMENTS_SELECTED",
+            )).mappings().one()
+            payload = {**event["payload"], "job_id": "another-synthetic-job"}
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == event["id"],
+            ).values(payload=payload))
+
+        with fixture_server() as origin:
+            with self.store.engine.begin() as connection:
+                route_id = self.store.application(self.application_id)["route_id"]
+                route = connection.execute(select(m.routes).where(
+                    m.routes.c.id == route_id,
+                )).mappings().one()
+                connection.execute(update(m.routes).where(
+                    m.routes.c.id == route_id,
+                ).values(url=f"{origin}/ats/apply/{route['requisition']}"))
+            with self.assertRaisesRegex(ValueError, "SUPPORTING_DOCUMENT_SCOPE_MISMATCH"):
                 apply_mock(self.store, self.application_id, origin, self.root, submit=False)
             self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
                              {"review": 0, "submit": 0})

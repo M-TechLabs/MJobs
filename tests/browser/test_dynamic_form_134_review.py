@@ -6,6 +6,7 @@ boundary so it can run without Chromium; no employer POST, review POST or submit
 POST is made.
 """
 import hashlib
+import inspect
 import os
 import time
 import copy
@@ -38,6 +39,8 @@ from services.applications.preflight import (
 from services.applications.rehearsal_store import RehearsalStoreError
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import build_preflight_reviews, record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.browser import test_mock_run_controls as flow
 
@@ -94,25 +97,69 @@ def _thread_error_enum(error):
     return _THREAD_ERROR_CLASS_ENUMS.get((kind.__module__, kind.__qualname__), "OTHER")
 
 
-_THREAD_ERROR_STAGE_RANGES = (
-    (650, 930, "PRE_CONTEXT"),
-    (931, 949, "PROFILE_LAUNCH"),
-    (950, 962, "CONTEXT_SETUP"),
-    (963, 969, "NAVIGATE"),
-    (970, 989, "DETECT_FORM"),
-    (990, 1007, "UPLOAD_DOCUMENTS"),
-    (1008, 1014, "FILL_CONTACT"),
-    (1015, 1094, "FORM_DYNAMIC"),
-    (1095, 1107, "ANSWER_STANDARD"),
-    (1108, 1120, "UPLOAD_RECHECK"),
-    (1121, 1129, "REVIEW_FORM"),
-    (1130, 1136, "ANSWER_CUSTOM"),
-    (1137, 1170, "VALIDATE"),
-    (1171, 1179, "SUBMIT"),
-    (1180, 1194, "VERIFY_CONFIRMATION"),
-    (1195, 1197, "FAILURE_HANDLING"),
-    (1198, 1213, "TERMINAL_CLOSE"),
-)
+
+# Ranges are located by source text inside apply_mock, so that edits elsewhere in
+# the adapter cannot shift them. A missing anchor fails at import.
+_APPLY_MOCK_SOURCE, _APPLY_MOCK_FIRST_LINE = inspect.getsourcelines(apply_mock)
+
+
+def _apply_mock_line(anchor, after=0):
+    """Return the file line of the first apply_mock line past `after` holding anchor."""
+    for lineno, text in enumerate(_APPLY_MOCK_SOURCE, _APPLY_MOCK_FIRST_LINE):
+        if lineno > after and anchor in text:
+            return lineno
+    raise LookupError("apply_mock anchor not found: " + anchor)
+
+
+def _stage_ranges():
+    starts, after = [], 0
+    # (stage, anchor, offset from the anchor line to the first line of the stage)
+    for stage, anchor, offset in (
+        ("PRE_CONTEXT", "def apply_mock(", 0),
+        ("PROFILE_LAUNCH", "with sync_playwright() as playwright:", 0),
+        ("CONTEXT_SETUP", "services.applications.browser_profile_metadata import", -2),
+        ("NAVIGATE", 'start_step("NAVIGATE")', 0),
+        ("DETECT_FORM", 'start_step("DETECT_FORM")', 0),
+        ("UPLOAD_DOCUMENTS", 'start_step("UPLOAD_RESUME")', 0),
+        ("FILL_CONTACT", 'start_step("FILL_CONTACT")', 0),
+        ("FORM_DYNAMIC", 'start_step("FILL_LOCATION")', 0),
+        ("ANSWER_STANDARD", 'start_step("ANSWER_STANDARD")', 0),
+        ("UPLOAD_RECHECK", "# Recheck after every autofill event", -1),
+        ("REVIEW_FORM", "# Capture only the bounded, visible, enabled structural", 0),
+        ("ANSWER_CUSTOM", 'start_step("ANSWER_CUSTOM")', 0),
+        ("VALIDATE", 'start_step("VALIDATE")', 0),
+        ("SUBMIT", "# The operation deadline may expire", 0),
+        ("VERIFY_CONFIRMATION", 'start_step("VERIFY_CONFIRMATION")', 0),
+        ("FAILURE_HANDLING", "handle_browser_failure(error)", -1),
+        ("TERMINAL_CLOSE", "finally:", 0),
+    ):
+        after = _apply_mock_line(anchor, after)
+        starts.append((after + offset, stage))
+    ends = [first - 1 for first, _ in starts[1:]]
+    ends.append(_APPLY_MOCK_FIRST_LINE + len(_APPLY_MOCK_SOURCE) - 1)
+    return tuple((first, last, stage) for (first, stage), last in zip(starts, ends))
+
+
+_THREAD_ERROR_STAGE_RANGES = _stage_ranges()
+
+
+def _site_ranges():
+    record_first = _apply_mock_line("services.applications.browser_profile_metadata import") - 1
+    record_last = _apply_mock_line("record_execution_context_opened(", record_first)
+    route = _apply_mock_line("context.route(", record_last)
+    new_page = _apply_mock_line("context.new_page()", route)
+    subscribe = _apply_mock_line("subscribe_debug_events(", new_page)
+    timeout = _apply_mock_line("page.set_default_timeout(", subscribe)
+    return (
+        (record_first, record_last, "RECORD_CONTEXT"),
+        (route, route, "ROUTE_REGISTRATION"),
+        (new_page, new_page, "NEW_PAGE"),
+        (timeout, timeout, "DEFAULT_TIMEOUT"),
+    )
+
+
+_THREAD_ERROR_SITE_RANGES = _site_ranges()
+
 
 _THREAD_ERROR_STAGE_ENUMS = (
     "PRE_CONTEXT", "PROFILE_LAUNCH", "CONTEXT_SETUP", "NAVIGATE", "DETECT_FORM",
@@ -143,12 +190,6 @@ def _thread_error_stage(error):
     return _thread_error_stage_from_frames(frames)
 
 
-_THREAD_ERROR_SITE_RANGES = (
-    (951, 957, "RECORD_CONTEXT"),
-    (958, 958, "ROUTE_REGISTRATION"),
-    (959, 959, "NEW_PAGE"),
-    (962, 962, "DEFAULT_TIMEOUT"),
-)
 
 _THREAD_ERROR_SITE_ENUMS = (
     "RECORD_CONTEXT", "ROUTE_REGISTRATION", "NEW_PAGE", "DEFAULT_TIMEOUT", "OTHER",
@@ -419,10 +460,13 @@ class DynamicForm134FixtureTests(unittest.TestCase):
             country = next(row for row in questions["questions"] if row["id"] == "country")
             self.assertEqual(country["tag"], "select")
             self.assertEqual(country["options"], ["United States", "Canada"])
+            route = {"provider": "mock-ats", "tenant": "example", "requisition": "B",
+                     "url": origin + "/ats/apply/B"}
             result = build_preflight_result(
-                PROFILE, {"provider": "mock-ats", "tenant": "example", "requisition": "B",
-                          "url": origin + "/ats/apply/B"}, questions,
+                PROFILE, route, questions,
                 {"resume", "cover-letter"}, application_id="synthetic-134-late",
+                reviewed_answers=build_preflight_reviews(
+                    PROFILE, "synthetic-134-late", route, questions),
             )
             self.assertEqual(result["result"], "PASS")
             html = httpx.get(origin + "/ats/apply/B?dynamic=late").text
@@ -453,8 +497,11 @@ class DynamicForm134WorkflowTests(unittest.TestCase):
 
     def _prepared(self, origin):
         discover(self.store, origin, "fixture")
+        verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs() if row["requisition"] == "B")
-        return prepare(self.store, job["id"], "fixture", self.root)
+        application_id = prepare(self.store, job["id"], "fixture", self.root)
+        record_mock_slot_reviews(self.store, application_id, origin)
+        return application_id
 
     def test_normal_mock_preflight_requires_review_without_browser_or_posts(self):
         with fixture_server(scenario="dynamic-134") as origin:
@@ -590,6 +637,7 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
                 m.routes.c.id == application["route_id"])).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == route["id"]).values(
                 url=f"{dynamic}/ats/apply/{route['requisition']}"))
+        record_mock_slot_reviews(self.store, self.app_id, dynamic)
 
         fixture_html = httpx.get(
             f"{dynamic}/ats/apply/{self.job['requisition']}", trust_env=False)
@@ -717,6 +765,7 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
                 m.routes.c.id == app["route_id"])).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == app["route_id"]).values(
                 url=f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known"))
+        record_mock_slot_reviews(self.store, self.app_id, dynamic)
         fixture_url = f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known"
 
         @contextmanager

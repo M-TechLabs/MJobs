@@ -19,7 +19,7 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.company_discovery.company_context import review_company_context, save_company_context
-from services.company_discovery.domains import record_company_domain
+from services.company_discovery.domains import confirm_company_name, record_company_domain
 from services.company_discovery.sources import upsert_company_job_source
 from services.discovery.pipeline import discover
 from tests.browser.visit_oracle import VisitOracle
@@ -81,7 +81,10 @@ class CoverLetterPreviewBrowserTests(unittest.TestCase):
         record_company_domain(
             self.store, self.job["company_id"], domain,
             "VERIFIED_EXISTING_DOMAIN", ["synthetic local browser fixture"],
-            confirmed_company_name=self.job["company"],
+        )
+        confirm_company_name(
+            self.store, self.job["company_id"], self.job["company"],
+            profile_id="fixture", job_id=self.job["id"],
         )
         with self.store.engine.begin() as connection:
             posting = connection.execute(select(m.postings).where(
@@ -273,8 +276,9 @@ class CoverLetterPreviewBrowserTests(unittest.TestCase):
                 self.assertEqual(self._error_code(stale_profile_result),
                                  "COVER_LETTER_PREVIEW_PROFILE_STALE")
                 self.assertNotIn("preview_text", stale_profile_result.json())
-                expect(page.get_by_role("alert").first).to_contain_text(
-                    "selected profile or job changed")
+                # The job decision brief can raise its own alert for the same change.
+                expect(page.get_by_role("alert").filter(
+                    has_text="selected profile or job changed")).to_be_visible()
 
                 # Refresh the profile in the actual UI; a fresh bound preview
                 # should work before the next independent stale-job case.
@@ -309,8 +313,9 @@ class CoverLetterPreviewBrowserTests(unittest.TestCase):
                 self.assertEqual(self._error_code(stale_job_result),
                                  "COVER_LETTER_PREVIEW_JOB_STALE")
                 self.assertNotIn("preview_text", stale_job_result.json())
-                expect(page.get_by_role("alert").first).to_contain_text(
-                    "selected profile or job changed")
+                # The job decision brief can raise its own alert for the same change.
+                expect(page.get_by_role("alert").filter(
+                    has_text="selected profile or job changed")).to_be_visible()
 
                 page.reload(wait_until="domcontentloaded")
                 page.get_by_role("navigation", name="Main navigation").get_by_role(

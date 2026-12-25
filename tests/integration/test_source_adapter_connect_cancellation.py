@@ -8,6 +8,7 @@ Synthetic loopback stores only.
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import ExitStack, contextmanager
 import asyncio
+import gc
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
 import json
 import os
@@ -471,10 +472,14 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
                 state["collection_entered_at"] = time.monotonic()
                 phases["collector_entered_at"] = state["collection_entered_at"]
                 collection_ready.set()
-                if transport_setup_delay:
+                if transport_setup_delay and mode != "deadline":
                     # Model a loaded shard scheduling the real provider setup
                     # after collector entry. Cancellation latency starts only
-                    # after the owned pending socket is observed below.
+                    # after the owned pending socket is observed below. In the
+                    # finite-deadline connect case this fixture delay is applied
+                    # before the guarded deadline instead: sleeping inside the
+                    # real deadline window would consume the budget needed to
+                    # enter the owned pending connect before it expires.
                     time.sleep(transport_setup_delay)
                 try:
                     return original_collect_source(*args, **kwargs)
@@ -664,6 +669,10 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
                         endpoints.enter_context(patch(
                             "services.discovery.sources.greenhouse.ThreadPoolExecutor",
                             new=request_threads.executor))
+                    # Drain deferred cycles from earlier tests before starting
+                    # any strict timing window. Keep automatic GC enabled; a
+                    # background collection must not be charged to the worker.
+                    gc.collect()
                     started = time.monotonic()
                     worker.start()
                     try:
@@ -678,6 +687,16 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
                                 f"{phase_diagnostic()}")
                             if coordinator_delay:
                                 time.sleep(coordinator_delay)
+                            if mode == "deadline" and transport_setup_delay:
+                                # Fixture/runner scheduling delay is not provider
+                                # work. Keep it outside the strict real deadline
+                                # window so the injected delay cannot expire the
+                                # budget before the owned pending connect begins.
+                                time.sleep(transport_setup_delay)
+                            # Worker profile preparation may have allocated after
+                            # the fixture-level collection; drain it before the
+                            # operation clock starts rather than inside budget.
+                            gc.collect()
                             phases["deadline_guard_release_signaled_at"] = time.monotonic()
                             deadline_guard_release.set()
                             self.assertTrue(deadline_guard_released.wait(3),
@@ -820,6 +839,9 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
                             self.assertGreaterEqual(connection.fileno(), 0)
                             self.assertFalse(socket_select.select([], [connection], [], 0)[1],
                                              "Connect must still be pending at public cancellation")
+                            # Start the cancellation clock without deferred GC
+                            # pauses from fixture state; automatic GC stays on.
+                            gc.collect()
                             started = time.monotonic()
                             if hold_cancel_write_lock:
                                 from sqlalchemy import event as sqlalchemy_event

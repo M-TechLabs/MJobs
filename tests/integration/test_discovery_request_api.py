@@ -323,11 +323,15 @@ class DiscoveryRequestApiTests(unittest.TestCase):
         self.assertEqual(request["domain_evidence"][0]["confirmed_company_name"], "Employer")
         self.assertEqual(self.store.count("company_domains"), 1)
         with self.store.engine.connect() as connection:
-            verified_name = connection.execute(select(m.company_aliases.c.alias).where(
-                m.company_aliases.c.company_id == "company",
-                m.company_aliases.c.alias_type == "VERIFIED_NAME",
-            )).scalar_one_or_none()
-        self.assertEqual(verified_name, "Employer")
+            aliases = connection.execute(select(m.company_aliases.c.id)).all()
+            confirmations = connection.execute(select(
+                m.company_name_confirmations.c.profile_id,
+                m.company_name_confirmations.c.company_id,
+                m.company_name_confirmations.c.company_name)).all()
+        # The review confirmation is profile-scoped and writes no global alias.
+        self.assertEqual(aliases, [])
+        self.assertEqual([tuple(row) for row in confirmations],
+                         [("fixture", "company", "Employer")])
 
 
 if __name__ == "__main__":

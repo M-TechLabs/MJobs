@@ -335,6 +335,16 @@ company_aliases = table("company_aliases", Column("company_id", ForeignKey("comp
                         Column("verified", Boolean, nullable=False), Column("source", String(200), nullable=False),
                         Column("evidence", JSON, nullable=False), Column("created_at", String(64), nullable=False),
                         constraints=(UniqueConstraint("company_id", "normalized_alias"),))
+company_name_confirmations = table(
+    "company_name_confirmations",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("company_id", ForeignKey("companies.id"), nullable=False),
+    Column("company_name", String(200), nullable=False),
+    Column("job_id", String(128), nullable=False),
+    Column("created_at", String(64), nullable=False),
+    constraints=(UniqueConstraint("profile_id", "company_id",
+                                  name="uq_company_name_confirmation_scope"),),
+)
 company_domains = table("company_domains", Column("company_id", ForeignKey("companies.id"), nullable=False),
                         Column("domain", String(253), nullable=False), Column("confidence", Float, nullable=False),
                         Column("verified", Boolean, nullable=False), Column("verification_method", String(64), nullable=False),
@@ -817,6 +827,7 @@ job_sources = table("job_sources", Column("provider", String(32), nullable=False
                     Column("last_attempt", String(64)), Column("last_success", String(64)), Column("backoff_until", String(64)),
                     Column("consecutive_failures", Integer, nullable=False, server_default="0"),
                     Column("health_status", String(64), nullable=False), Column("last_error", String(200)),
+                    Column("last_failure_kind", String(16)),
                     Column("jobs_seen", Integer, nullable=False, server_default="0"),
                     Column("last_collection_at", String(64)),
                     Column("last_collection_new_postings", Integer),
@@ -850,6 +861,8 @@ job_sources = table("job_sources", Column("provider", String(32), nullable=False
                                         name="ck_job_source_collection_duration_nonnegative"),
                         CheckConstraint("last_collection_duration_ms IS NULL OR last_collection_at IS NOT NULL",
                                         name="ck_job_source_collection_duration_with_snapshot"),
+                        CheckConstraint("last_failure_kind IS NULL OR last_failure_kind IN ('STRUCTURAL', 'RETRYABLE')",
+                                        name="ck_job_source_last_failure_kind"),
                     ))
 search_profiles = table("search_profiles", Column("profile_id", ForeignKey("career_profiles.id"), nullable=False),
                         Column("name", String(200), nullable=False), Column("enabled", Boolean, nullable=False),
@@ -940,7 +953,9 @@ applications = table("applications", Column("job_id", ForeignKey("canonical_jobs
                      Column("fact_ids", JSON, nullable=False), Column("trace", JSON, nullable=False),
                      Column("document_version", Integer, nullable=False, server_default="1"),
                      Column("confirmation", JSON), Column("created_at", String(64), nullable=False), Column("submitted_at", String(64)),
-                     constraints=(UniqueConstraint("job_id", "profile_id"),
+                     constraints=(UniqueConstraint(
+                                      "job_id", "profile_id", "route_id",
+                                      name="uq_applications_job_profile_route"),
                                   CheckConstraint(APPLICATION_STATE_CHECK,
                                                   name="ck_applications_state_valid")))
 Index("ix_applications_profile_created_id", applications.c.profile_id,
@@ -972,6 +987,26 @@ Index("ix_app_automation_mode_scope_revision",
       application_automation_mode_changes.c.profile_id,
       application_automation_mode_changes.c.application_id,
       application_automation_mode_changes.c.revision)
+application_kit_manifests = table(
+    "application_kit_manifests",
+    Column("application_id", ForeignKey("applications.id", ondelete="CASCADE"), nullable=False),
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("manifest_version", Integer, nullable=False),
+    Column("manifest_id", String(64), nullable=False),
+    Column("profile_version", String(64), nullable=False),
+    Column("job_id", ForeignKey("canonical_jobs.id"), nullable=False),
+    Column("job_fingerprint", String(64), nullable=False),
+    Column("manifest", JSON, nullable=False),
+    Column("created_at", String(64), nullable=False),
+    constraints=(
+        UniqueConstraint("application_id", "manifest_version",
+                         name="uq_application_kit_manifest_version"),
+        CheckConstraint("manifest_version >= 1",
+                        name="ck_application_kit_manifest_version_positive"),
+        CheckConstraint("length(manifest_id) = 64",
+                        name="ck_application_kit_manifest_identity_length"),
+    ),
+)
 contact_proposals = table(
     "contact_proposals",
     Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE",

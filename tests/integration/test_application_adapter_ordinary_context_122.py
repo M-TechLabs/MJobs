@@ -14,6 +14,7 @@ from packages.persistence.store import Store
 from services.applications import mock_adapter
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -33,6 +34,7 @@ def test_mounted_ordinary_mock_dry_run_uses_the_shared_application_context():
                 job = next(row for row in store.jobs("fixture")
                            if row["requisition"] == "B")
                 application_id = prepare(store, job["id"], "fixture", root)
+                record_mock_slot_reviews(store, application_id, origin)
                 with TestClient(create_app(
                         store, origin, root, operation_mode="FIXTURE")) as client:
                     response = client.post(
@@ -146,6 +148,7 @@ def test_mounted_ordinary_mock_explicit_fixture_submit_uses_context_and_reopens_
                 job = next(row for row in store.jobs("fixture")
                            if row["requisition"] == "B")
                 application_id = prepare(store, job["id"], "fixture", root)
+                record_mock_slot_reviews(store, application_id, origin)
                 with TestClient(create_app(
                         store, origin, root, operation_mode="FIXTURE")) as client:
                     response = client.post(

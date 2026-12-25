@@ -250,6 +250,48 @@ def test_contact_proposal_expiry_and_input_label_bounds(tmp_path, monkeypatch):
     store.engine.dispose()
 
 
+def test_contact_proposal_rejects_credential_url_when_observed_at_is_omitted(
+        tmp_path, monkeypatch):
+    url = f"sqlite:///{(tmp_path / 'contact-proposal-credential-url.db').as_posix()}"
+    monkeypatch.setenv("MJOBS_DATABASE_URL", url)
+    store = Store(url)
+    store.migrate()
+    with store.engine.begin() as connection:
+        connection.execute(m.workspace_identity.insert(), {
+            "id": "workspace", "operation_mode": "FIXTURE", "bound_at": now(),
+        })
+    store.save_profile(dict(PROFILE))
+    app = create_app(store, "http://127.0.0.1:1", tmp_path, "redis://127.0.0.1:1/0",
+                     operation_mode="FIXTURE")
+    owner = "/profiles/fixture/contact-proposals"
+    body = {
+        "company_id": "company-synthetic",
+        "company_purpose": "Synthetic company",
+        "job_id": "job-synthetic",
+        "job_role": "Reliability Engineer",
+        "evidence": [{
+            "profile_id": "fixture",
+            "company_id": "company-synthetic",
+            "company_purpose": "Synthetic company",
+            "job_id": "job-synthetic",
+            "job_role": "Reliability Engineer",
+            "source_reference": "https://synthetic-user:synthetic-password@careers.example.test/role",
+            "attributed_name": "Riley Example",
+            "role_excerpt": "Hiring manager for reliability.",
+        }],
+        "request_id": "credential-url-without-observation-time",
+    }
+    with TestClient(app) as client:
+        response = client.post(owner, json=body)
+        assert response.status_code == 422
+        assert "synthetic-user" not in response.text
+        assert "synthetic-password" not in response.text
+    with store.engine.connect() as connection:
+        rows = list(connection.execute(m.contact_proposals.select()).mappings())
+    assert rows == []
+    store.engine.dispose()
+
+
 def test_contact_proposal_migration_downgrade_refuses_evidence_loss(tmp_path, monkeypatch):
     url = f"sqlite:///{(tmp_path / 'contact-proposal-migration.db').as_posix()}"
     monkeypatch.setenv("MJOBS_DATABASE_URL", url)

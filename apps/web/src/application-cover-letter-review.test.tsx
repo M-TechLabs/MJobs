@@ -42,6 +42,7 @@ function harness(selectedTarget: typeof target = target, factId = 'linux') {
     job: {...copy(job), id: selectedTarget.jobId}, documents: [] as DocumentRow[],
     omittedDocuments: [] as Array<{kind: string; code: string; reason: string}>,
     loseApproval: false, losePrepare: false, badApprovalResponse: false, badDocumentReadback: false,
+    rejectCompanyNameConfirmation: false, rejectPreviewUnverified: false,
   };
   const api = vi.fn(async (path: string, init: RequestInit): Promise<unknown> => {
     const method = init.method || 'GET';
@@ -55,9 +56,24 @@ function harness(selectedTarget: typeof target = target, factId = 'linux') {
       if (path.startsWith('/jobs/')) return copy(state.job);
       if (path.endsWith(`/applications/${selectedTarget.applicationId}`)) return copy(state.application);
     }
-    if (method === 'POST' && path.endsWith('/cover-letter-preview')) return {...preview(),
-      profile_id: selectedTarget.profileId, job_id: selectedTarget.jobId, fact_ids: [factId],
-      matched_terms: {[factId]: ['linux', 'infrastructure']}};
+    if (method === 'POST' && path.endsWith('/cover-letter-preview')) {
+      if (state.rejectPreviewUnverified) {
+        throw Object.assign(new Error('blocked'), {status: 422, code: 'COVER_LETTER_COMPANY_UNVERIFIED'});
+      }
+      return {...preview(),
+        profile_id: selectedTarget.profileId, job_id: selectedTarget.jobId, fact_ids: [factId],
+        matched_terms: {[factId]: ['linux', 'infrastructure']}};
+    }
+    if (method === 'POST' && path.endsWith('/company-name-confirmation')) {
+      const body = JSON.parse(init.body as string);
+      if (state.rejectCompanyNameConfirmation) {
+        throw Object.assign(new Error('Company name confirmation required'),
+          {status: 409, code: 'COMPANY_NAME_CONFIRMATION_REQUIRED'});
+      }
+      return {profile_id: selectedTarget.profileId, job_id: selectedTarget.jobId,
+        company_id: 'company-a', company_name: state.job.company,
+        confirmed_company_name: body.confirmed_company_name, verified: true};
+    }
     if (method === 'POST' && path.endsWith('/cover-letter-reviews')) {
       const body = JSON.parse(init.body as string);
       const row: DocumentRow = {id: documentId, application_id: selectedTarget.applicationId, profile_id: selectedTarget.profileId,
@@ -424,5 +440,55 @@ describe('mounted cover-letter omission reason after a prepared package', () => 
     expect(container.querySelector('[data-testid="cover-letter-omitted"]')).toBeNull();
     expect(queryByText(container, unverifiedReason)).toBeNull();
     expect(getByRole(container, 'button', {name: 'Preview letter for this application'})).toBeTruthy();
+  });
+
+  it('asks for the exact current company name and unlocks letter review after confirmation', async () => {
+    const h = harness();
+    h.state.omittedDocuments = [{kind: 'cover-letter', code: 'COVER_LETTER_COMPANY_UNVERIFIED', reason: unverifiedReason}];
+    await render({...target, api: h.api});
+    await click('Load cover letter review');
+    expect(container.textContent).toContain('Confirm the current company name');
+    const confirmButton = getByRole(container, 'button', {name: 'Confirm company name'}) as HTMLButtonElement;
+    expect(confirmButton.disabled).toBe(true);
+    await act(async () => {
+      (getByLabelText(container, `I confirm the current company name is ${job.company}`, {exact: true}) as HTMLInputElement).click();
+    });
+    expect(confirmButton.disabled).toBe(false);
+    await click('Confirm company name');
+    const confirmation = h.writes('/company-name-confirmation');
+    expect(confirmation).toHaveLength(1);
+    expect(confirmation[0][0]).toBe(`/profiles/${encodeURIComponent(target.profileId)}/jobs/${encodeURIComponent(target.jobId)}/company-name-confirmation`);
+    expect(JSON.parse(confirmation[0][1].body as string)).toEqual({confirmed_company_name: job.company});
+    expect(container.textContent).toContain('Company name confirmed.');
+    expect(getByRole(container, 'button', {name: 'Preview letter for this application'})).toBeTruthy();
+  });
+
+  it('keeps the prompt retryable after a failed confirmation and reopens it after a blocked preview', async () => {
+    const h = harness();
+    h.state.omittedDocuments = [{kind: 'cover-letter', code: 'COVER_LETTER_COMPANY_UNVERIFIED', reason: unverifiedReason}];
+    h.state.rejectCompanyNameConfirmation = true;
+    await render({...target, api: h.api});
+    await click('Load cover letter review');
+    await act(async () => {
+      (getByLabelText(container, `I confirm the current company name is ${job.company}`, {exact: true}) as HTMLInputElement).click();
+    });
+    await click('Confirm company name');
+    await waitFor(() => expect(
+      container.querySelector('.company-name-confirmation [role="alert"]')?.textContent,
+    ).toContain('Confirm the exact current company name shown'));
+    expect(container.textContent).toContain('Confirm the current company name');
+    const retry = getByRole(container, 'button', {name: 'Confirm company name'}) as HTMLButtonElement;
+    expect(retry.disabled).toBe(false);
+    expect((getByLabelText(container, `I confirm the current company name is ${job.company}`,
+      {exact: true}) as HTMLInputElement).checked).toBe(true);
+
+    h.state.rejectCompanyNameConfirmation = false;
+    await click('Confirm company name');
+    await waitFor(() => expect(getByRole(container, 'button', {name: 'Preview letter for this application'})).toBeTruthy());
+    h.state.rejectPreviewUnverified = true;
+    await click('Preview letter for this application');
+    await waitFor(() => expect(container.textContent).toContain('Cover letters are blocked'));
+    expect(container.textContent).toContain('Confirm the current company name');
+    expect(getByRole(container, 'button', {name: 'Confirm company name'})).toBeTruthy();
   });
 });

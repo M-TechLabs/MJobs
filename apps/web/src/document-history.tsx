@@ -2,6 +2,7 @@ import React from 'react';
 import {useEffect,useRef,useState} from 'react';
 import {api} from './api';
 import {ResumeComparison} from './resume-comparison';
+import {SavedLetterClaimSources} from './company-claim-sources';
 
 export type SavedResumeQualityAudit = {
   schema_version:1;
@@ -35,6 +36,7 @@ export type SavedResumeRegenerationAudit = {
 };
 
 export type GeneratedDocument = {
+  company_claims?:unknown;
   id:string;application_id?:string;job_id?:string;profile_id:string;kind:string;version:number;profile_version:string;fact_ids:string[];
   files:Record<string,string>;sha256:Record<string,string>;template:string;
   preview_text?:string|null;preview_error?:string|null;avoid_list_error?:string|null;
@@ -256,7 +258,7 @@ function SavedResumeRegenerationCheck({document}:{document:GeneratedDocument}) {
   </section>;
 }
 
-type CoverLetterPreview = Pick<GeneratedDocument,'id'|'application_id'|'profile_id'|'kind'|'version'|'preview_text'|'preview_error'|'avoid_list_error'>;
+type CoverLetterPreview = Pick<GeneratedDocument,'id'|'application_id'|'profile_id'|'kind'|'version'|'preview_text'|'preview_error'|'avoid_list_error'|'generation_context'|'company_claims'>;
 export type CoverLetterLineChange={kind:'Added'|'Removed';line:string};
 
 export function coverLetterLineDiff(beforeText:string,afterText:string):CoverLetterLineChange[] {
@@ -333,8 +335,8 @@ function CoverLetterComparison({documents}:{documents:GeneratedDocument[]}) {
     <button type="button" disabled={busy||earlier.id===later.id} onClick={()=>void compare()}>{busy?'Loading validated previews…':'Compare selected cover letters'}</button>
     {error&&<p role="alert">Cover-letter comparison unavailable: {error}</p>}
     {result&&<section aria-label="Cover-letter comparison result"><p>Version {result.earlier.version} and version {result.later.version} are immutable saved revisions. Text below comes from the validated application history previews.</p><section aria-label="Cover-letter changes"><h4>Changed lines</h4>{changes.length?<ul>{changes.map((change,index)=><li key={`${change.kind}-${index}`}><strong>{change.kind}</strong><pre>{change.line}</pre></li>)}</ul>:<p>No text changes between these revisions.</p>}</section><div className="resume-comparison-texts">
-      <section><h4>Cover letter · v{result.earlier.version}</h4><pre>{result.earlier.preview_text}</pre></section>
-      <section><h4>Cover letter · v{result.later.version}</h4><pre>{result.later.preview_text}</pre></section>
+      <section><h4>Cover letter · v{result.earlier.version}</h4><pre>{result.earlier.preview_text}</pre><SavedLetterClaimSources letter={result.earlier}/></section>
+      <section><h4>Cover letter · v{result.later.version}</h4><pre>{result.later.preview_text}</pre><SavedLetterClaimSources letter={result.later}/></section>
     </div></section>}
   </section>;
 }
@@ -357,7 +359,7 @@ export function DocumentHistory({documents}:{documents:GeneratedDocument[]}) {
     {document.kind==='cover-letter'&&document.preview_error&&<p role="alert" className="safety">{document.preview_error} Downloads are disabled until a valid version is prepared.</p>}
     {document.kind==='resume'&&document.preview_error&&<p role="alert" className="safety">{document.preview_error} Downloads are disabled until a valid version is prepared.</p>}
     {document.avoid_list_error&&<p role="alert" className="safety">{document.avoid_list_error}. Downloads are disabled until you prepare content that follows the current avoid list.</p>}
-    {document.kind==='cover-letter'&&document.preview_text&&<details><summary>Preview validated cover letter</summary><pre className="description" style={{whiteSpace:'pre-wrap',fontFamily:'inherit'}}>{document.preview_text}</pre></details>}
+    {document.kind==='cover-letter'&&document.preview_text&&<details><summary>Preview validated cover letter</summary><pre className="description" style={{whiteSpace:'pre-wrap',fontFamily:'inherit'}}>{document.preview_text}</pre><SavedLetterClaimSources letter={document}/></details>}
     {document.kind==='resume'&&document.preview_text&&<details><summary>Preview validated resume</summary><pre className="description" style={{whiteSpace:'pre-wrap',fontFamily:'inherit'}}>{document.preview_text}</pre></details>}
     {document.kind==='resume'&&<SavedResumeKeywordCheck document={document}/>}
     {document.kind==='resume'&&<SavedResumeRegenerationCheck document={document}/>}

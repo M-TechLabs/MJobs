@@ -17,6 +17,7 @@ from playwright.sync_api import sync_playwright
 from sqlalchemy import select
 
 from packages.persistence import models as m
+from services.applications.adapter_confidence import derive_adapter_confidence
 from services.applications.adapters.ashby import AshbyApplicationAdapter
 from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
 from services.applications.adapters.lever import LeverApplicationAdapter
@@ -31,6 +32,7 @@ from services.applications.application_adapter import (
     ApplicationContext,
     bind_application_adapter,
 )
+from services.applications.answer_review_gate import unreviewed_answer_slots
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
     bind_mock_answer_slots,
@@ -400,7 +402,11 @@ def execute_native(*, store, application, route, client, root, profile, document
     forwarding = _forwarding(native, client.origin, application["id"], request_id, submit=submit)
     frozen_forwarding = freeze_forwarding(**forwarding)
     adapter = bind_application_adapter(_adapter(native), context, native["provider"])
+    adapter_confidence = derive_adapter_confidence(adapter)
     reviewed_profile, reviewed_fields = _review_profile(profile, context.answer_bank)
+    if unreviewed_answer_slots(
+            store, application, route, profile, preflight, context.answer_bank):
+        raise OwnedATSFixtureError("OWNED_ATS_FIELD_REVIEW_REQUIRED")
 
     def current_check():
         check()
@@ -537,8 +543,12 @@ def execute_native(*, store, application, route, client, root, profile, document
                 }, {once: true})""", {"application_id": application["id"], "request_id": request_id,
                                       "contract_sha256": questionnaire["contract_sha256"],
                                       "review_sha256": payload["review_sha256"]}, timeout=_timeout(facade))
+                # Final admission uses the fixed, fixture-tested adapter score
+                # (MJ-REQ-140) on the existing 0-100 confidence scale. The
+                # caller-supplied scalar stays accepted for compatibility but
+                # never substitutes for the evidence-backed adapter score.
                 decision = _authorize(
-                    store, application["id"], confidence,
+                    store, application["id"], adapter_confidence.score,
                     policy=context.automation_policy.resolve_for_submission(), check=facade,
                     active_attempt_id=attempt_id)
                 if not decision.allowed:

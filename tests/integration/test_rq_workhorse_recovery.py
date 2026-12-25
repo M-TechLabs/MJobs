@@ -45,6 +45,7 @@ from packages.persistence.store import Store
 from services.applications.attempt_history import read_attempt_history
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 from workers.dispatch import dispatch_pending
@@ -492,6 +493,23 @@ class WorkhorseFixtureAdmissionTests(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, "workhorse|ancestry/session"):
                         fixture.capture_horse(job)
 
+    def test_control_worker_must_finish_startup_maintenance_before_teardown(self):
+        fixture = OwnedWorker(None, Mock(), "redis://127.0.0.1:6379/0",
+                              "http://127.0.0.1:1", Path("."), "idle")
+        fixture.process = SimpleNamespace(pid=100, poll=lambda: None)
+        worker = SimpleNamespace(get_state=Mock(side_effect=["started", "started", "idle"]))
+        with patch.object(fixture, "registered", return_value=worker):
+            settled = until(fixture.idle_after_startup_maintenance,
+                            "control worker did not settle", seconds=.5)
+        self.assertIs(settled, worker)
+        self.assertEqual(worker.get_state.call_count, 3)
+
+        worker.get_state = Mock(return_value="started")
+        with patch.object(fixture, "registered", return_value=worker):
+            with self.assertRaisesRegex(AssertionError, "control worker did not settle"):
+                until(fixture.idle_after_startup_maintenance,
+                      "control worker did not settle", seconds=.1)
+
     def test_busy_worker_failure_before_horse_capture_stops_all_owned_processes(self):
         self.cleanup_scenario()
 
@@ -598,6 +616,8 @@ class WorkhorseFixtureAdmissionTests(unittest.TestCase):
 @unittest.skipUnless(sys.platform == "linux", "NOT_RUN: real forking RQ worker requires Linux")
 @unittest.skipUnless(os.environ.get("MJOBS_REDIS_URL"), "NOT_RUN: explicit disposable CI Redis absent")
 class RqWorkhorseRecoveryTests(unittest.TestCase):
+    WORKER_ADMISSION_SECONDS = 90
+
     def setUp(self):
         self.redis_url = admit_redis(os.environ["MJOBS_REDIS_URL"])
         self.redis = Redis.from_url(self.redis_url, socket_connect_timeout=2, socket_timeout=2)
@@ -795,8 +815,10 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
                 self.assertEqual(job.func_name, "workers.tasks.execute_operation")
                 self.assertEqual(job.args, (identifier,))
                 with self.worker(origin, "first") as first:
-                    until(entered.is_set, "Production workhorse never reached the loopback source")
-                    execution = until(lambda: first.capture_horse(job), "Workhorse identity was not established")
+                    until(entered.is_set, "Production workhorse never reached the loopback source",
+                          seconds=self.WORKER_ADMISSION_SECONDS)
+                    execution = until(lambda: first.capture_horse(job), "Workhorse identity was not established",
+                                      seconds=self.WORKER_ADMISSION_SECONDS)
                     original = self.read(identifier)
                     self.assertEqual((original["state"], original["attempt_count"]), ("RUNNING", 1))
                     first_binding = workhorse_fixture.rq_job_binding(job, [execution])
@@ -834,7 +856,13 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
                     # A second actual worker must not turn a live started job
                     # into a second delivery, claim or source request.
                     with self.worker(origin, "live-control") as live:
-                        until(live.registered, "Live-owner control worker did not register")
+                        until(live.registered, "Live-owner control worker did not register",
+                              seconds=self.WORKER_ADMISSION_SECONDS)
+                        # Never SIGKILL this worker while RQ's 899s queue
+                        # maintenance lock can be held during startup cleanup.
+                        until(live.idle_after_startup_maintenance,
+                              "Live-owner control worker did not finish startup maintenance",
+                              seconds=self.WORKER_ADMISSION_SECONDS)
                         self.assertEqual(dispatch_pending(self.store, self.redis_url)["count"], 0)
                         self.assertEqual(self.read(identifier)["attempt_count"], 1)
                         self.assertEqual(job.get_status(refresh=True), "started")
@@ -857,7 +885,8 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
                           "RQ execution did not naturally expire", seconds=65)
 
                     with self.worker(origin, "replacement") as replacement:
-                        until(replacement.registered, "Replacement worker never registered")
+                        until(replacement.registered, "Replacement worker never registered",
+                              seconds=self.WORKER_ADMISSION_SECONDS)
 
                         def capture_replacement_execution(deadline):
                             try:
@@ -1104,6 +1133,7 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
             verify_discovered_jobs(self.store)
             application = prepare(self.store, self.store.jobs(PROFILE["id"])[0]["id"],
                                   PROFILE["id"], self.root)
+            record_mock_slot_reviews(self.store, application, origin)
             endpoint = f"/profiles/{PROFILE['id']}/applications/{application}/mock-run"
             # Dispatch reads this process's environment; the worker's own 30s
             # environment alone does not set the enqueued RQ Job.timeout.
@@ -1127,7 +1157,8 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
                              log_level="INFO" if hard_monitor else "WARNING") as worker:
                 try:
                     try:
-                        until(entered.is_set, "Production browser did not reach loopback ATS", seconds=25)
+                        until(entered.is_set, "Production browser did not reach loopback ATS",
+                              seconds=self.WORKER_ADMISSION_SECONDS)
                         with gate_lock:
                             self.assertEqual(gate["state"], "HELD", "Browser response gate unavailable")
                             gate_deadline = gate["deadline"]
@@ -1429,6 +1460,7 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
             verify_discovered_jobs(self.store)
             application = prepare(self.store, self.store.jobs(PROFILE["id"])[0]["id"],
                                   PROFILE["id"], self.root)
+            record_mock_slot_reviews(self.store, application, origin)
             endpoint = f"/profiles/{PROFILE['id']}/applications/{application}"
             request_id = uuid4().hex
             with self.client(self.store, origin) as client:
@@ -1443,8 +1475,10 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
                 self.assertEqual(job.func_name, "workers.tasks.execute_operation")
                 self.assertEqual(job.args, (identifier,))
                 with self.worker(origin, "submit-first", queue="mjobs-application") as first:
-                    until(accepted.is_set, "Real fixture browser never submitted to the loopback ATS", seconds=25)
-                    execution = until(lambda: first.capture_horse(job), "Submission horse identity not established")
+                    until(accepted.is_set, "Real fixture browser never submitted to the loopback ATS",
+                          seconds=self.WORKER_ADMISSION_SECONDS)
+                    execution = until(lambda: first.capture_horse(job), "Submission horse identity not established",
+                                      seconds=self.WORKER_ADMISSION_SECONDS)
                     self.capture_execution(identifier, execution)
                     receipts = json.loads(receipt_file.read_text())
                     self.assertEqual(receipts[application]["submission_count"], 1)
@@ -1467,7 +1501,8 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
                     until(lambda: time.time() > max(lease, score) + 1,
                           "Submission execution did not naturally expire", seconds=100)
                     with self.worker(origin, "submit-replacement", queue="mjobs-application") as replacement:
-                        until(replacement.registered, "Submission replacement worker did not register")
+                        until(replacement.registered, "Submission replacement worker did not register",
+                              seconds=self.WORKER_ADMISSION_SECONDS)
 
                         def capture_replacement_execution(deadline):
                             replacement_execution = until(

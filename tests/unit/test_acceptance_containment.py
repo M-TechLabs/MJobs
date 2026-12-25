@@ -1840,8 +1840,9 @@ def test_stripe_guard_reconciles_admission_without_redispatch(monkeypatch, admis
 
         def _request_json(self, method, path, **kwargs):
             assert method == "GET" and path == "/company-sources/view"
-            assert kwargs == {"params": {"profile_id": profile_id}}
-            return 200, {"company_sources": [domain_readback]}
+            assert kwargs == {"params": {"profile_id": profile_id, "limit": 100}}
+            return 200, {"company_sources": [domain_readback], "total_count": 1,
+                         "limit": 100, "has_more": False, "next_cursor": None}
 
     guard = Guard()
 

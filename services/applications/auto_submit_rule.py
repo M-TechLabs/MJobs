@@ -4,12 +4,15 @@ Evaluates the declarative criteria from the requirement against caller-supplied
 facts:
 
     match_score >= 92
-    application_adapter_confidence >= 0.96
+    application_adapter_confidence >= 96
     required_questions_resolved == true
     sensitive_review_required == false
     captcha == false
     duplicate_application == false
     source_autosubmit_enabled == true
+
+``application_adapter_confidence`` uses the existing 0-100 confidence scale;
+the MJ-REQ-150 example value ``0.96`` means 96 on that scale.
 
 All criteria are AND-combined and none allow unknown facts. Missing facts are
 ``RULE_FACT_UNKNOWN``; wrong types, booleans in numeric fields, non-finite
@@ -36,13 +39,13 @@ from services.applications.rule_engine import (
 
 AUTO_SUBMIT_RULE_DENIED = "AUTO_SUBMIT_RULE_DENIED"
 MINIMUM_MATCH_SCORE = 92
-MINIMUM_APPLICATION_ADAPTER_CONFIDENCE = 0.96
+MINIMUM_APPLICATION_ADAPTER_CONFIDENCE = 96
 
 # Ordered exactly as the MJ-REQ-150 example. Kinds are "score" (0..100),
-# "ratio" (0..1) or "bool".
+# or "bool". Both numeric criteria use the existing 0-100 scale.
 _CRITERIA = (
     ("match_score", "score", MINIMUM_MATCH_SCORE),
-    ("application_adapter_confidence", "ratio",
+    ("application_adapter_confidence", "score",
      MINIMUM_APPLICATION_ADAPTER_CONFIDENCE),
     ("required_questions_resolved", "bool", True),
     ("sensitive_review_required", "bool", False),

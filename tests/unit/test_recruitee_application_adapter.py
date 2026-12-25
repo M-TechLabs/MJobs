@@ -62,21 +62,46 @@ class RecruiteeApplicationAdapterTests(unittest.TestCase):
             "provider": "recruitee", "url": url, "requisition": "different-job",
         }))
 
-    def test_capabilities_do_not_claim_upload_interaction_or_submission(self):
+    def test_capabilities_advertise_only_owned_fixture_upload_not_public_interaction(self):
         self.assertEqual(self.adapter.capabilities(), {
             "route_normalization": True,
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
-            "mock_fixture_upload": False,
+            "mock_fixture_upload": True,
             "document_upload": False,
             "live_form_interaction": False,
             "submission": False,
         })
 
-    def test_fixture_upload_is_unavailable_even_on_the_inherited_interface(self):
+    def test_fixture_upload_rejects_non_fixture_pages_before_inspection(self):
+        class PublicPage:
+            url = "https://example.recruitee.com/o/software-engineer"
+
+            def locator(self, _selector):
+                raise AssertionError("public Recruitee page must not be inspected")
+
         with self.assertRaisesRegex(
-                ValueError, "^RECRUITEE_DOCUMENT_UPLOAD_UNSUPPORTED$"):
+                ValueError, "^RECRUITEE_OWNED_FIXTURE_REQUIRED$"):
+            self.adapter.upload_mock_fixture_documents(PublicPage(), None, None)
+        with self.assertRaisesRegex(
+                ValueError, "^RECRUITEE_OWNED_FIXTURE_REQUIRED$"):
             self.adapter.upload_mock_fixture_documents(None, None, None)
+
+    def test_fixture_upload_rejects_stale_review_before_any_document_is_selected(self):
+        class OwnedPage:
+            url = "http://127.0.0.1:8766/ats/native/recruitee/B"
+
+            def locator(self, _selector):
+                raise AssertionError("stale review must not reach file controls")
+
+        reviewed = {"status": "PASS", "fields": [{"tag": "input", "input_type": "file"}]}
+        with patch.object(self.adapter, "analyze_page",
+                          return_value={"status": "PASS", "fields": []}):
+            with self.assertRaisesRegex(
+                    ValueError, "^RECRUITEE_FORM_REQUIRES_HUMAN_REVIEW$"):
+                self.adapter.upload_mock_fixture_documents(
+                    OwnedPage(), reviewed, [], check=lambda: None,
+                )
 
     def test_known_standard_contact_fields_pass_review_gate(self):
         analysis = {"status": "PASS", "fields": [

@@ -19,6 +19,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
 from services.ai.providers import AIProviderError, ProviderCapabilities
 from services.documents import ai_resume, tailor
+from services.company_discovery.domains import confirm_company_name
 from services.documents.errors import PreparationError
 from services.documents.generate import prepare
 from services.documents.history import application_documents
@@ -87,7 +88,10 @@ class AIResumeTests(unittest.TestCase):
                 "tenant": "ai-resume", "requisition": "AI-RESUME",
                 "url": "https://jobs.example.test/ai-resume",
             })
-        verify_job_company(self.store, self.store.job("ai-resume-job"))
+        job = self.store.job("ai-resume-job")
+        verify_job_company(self.store, job)
+        confirm_company_name(self.store, job["company_id"], job["company"],
+                             profile_id="fixture", job_id=job["id"])
         self.provider = FixtureProvider()
         self.request_number = 0
 

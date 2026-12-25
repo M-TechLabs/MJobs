@@ -18,6 +18,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from cli import ui_e2e
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -174,6 +175,7 @@ class MockWorkerProcessReuseTests(unittest.TestCase):
                 connection.execute(update(m.routes).where(
                     m.routes.c.id == application["route_id"],
                 ).values(url=f"{origin}/ats/apply/{job['requisition']}"))
+            record_mock_slot_reviews(self.store, self.application_id, origin)
 
             app = create_app(self.store, origin, self.root, operation_mode="FIXTURE")
             endpoint = f"/profiles/fixture/applications/{self.application_id}/mock-run"
@@ -256,6 +258,8 @@ class MockWorkerProcessReuseTests(unittest.TestCase):
                 self.assertEqual(
                     self.store.application(self.application_id)["document_version"], 6
                 )
+                # The answers changed, so the current ones are reviewed for this application.
+                record_mock_slot_reviews(self.store, self.application_id, origin)
                 self.assertEqual(client.get(endpoint + "s/before-answer-review").json()["state"],
                                  "BLOCKED")
                 self.assertEqual(client.get("/operations/" + initial_operation_id).json()["state"],

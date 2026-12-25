@@ -1521,6 +1521,29 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
             "job_id": scoped_job_id,
         }, operation
 
+    def record_mock_slot_reviews(target_profile_id, target_application_id, form_fingerprint):
+        current_profile = request("/profiles/" + target_profile_id)
+        for slot_id, label in (
+            ("country", "Country"),
+            ("remote", "Remote role"),
+            ("fixture_question", "Approved fixture answer"),
+        ):
+            answer = next(
+                row for row in current_profile["answers"]
+                if row.get("question") == label
+                or (row.get("question") is None and row.get("id") == slot_id)
+            )
+            response = context.request.post(
+                base_url + f"/profiles/{target_profile_id}/applications/{target_application_id}/answers/review",
+                data={
+                    "question_id": slot_id,
+                    "question": label,
+                    "answer_id": answer["id"],
+                    "form_fingerprint": form_fingerprint,
+                },
+            )
+            assert response.status == 201, (slot_id, response.status, response.text())
+
     class CheckpointActions(list):
         def append(self, value):
             if value.get("result") == "PASS":
@@ -2159,7 +2182,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 profile = request("/profiles/" + profile_id)
                 python_fact_id, sql_fact_id = "python", "sql"
             select_data_job()
-            expect(page.locator(".big-score")).to_have_text("100% · Exceptional")
+            expect(page.locator(".big-score")).to_have_text("100/100 — Exceptional Match")
             if acceptance_run_id is not None and onboarding:
                 matching = request("/jobs?profile_id=" + profile_id).get("jobs", [])
                 data_job = next(row for row in matching
@@ -2216,7 +2239,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 else:
                     assert current_fact == previous_fact
             select_data_job()
-            expect(page.locator(".big-score")).to_have_text("50% · Weak")
+            expect(page.locator(".big-score")).to_have_text("50/100 — Weak Match")
             # Preparation tailors the resume by default; this flow's first versions are the
             # untailored base resumes, and tailoring is opted into explicitly further below.
             page.get_by_label('Order approved skills for this job',exact=True).uncheck()
@@ -2416,7 +2439,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
             fact_editor("SQL").get_by_label("I approve its use in documents", exact=True).check()
             save_profile()
             select_data_job()
-            expect(page.locator(".big-score")).to_have_text("100% · Exceptional")
+            expect(page.locator(".big-score")).to_have_text("100/100 — Exceptional Match")
             page.get_by_label('Order approved skills for this job',exact=True).uncheck()
             prepare()
             revised = request("/profiles/" + profile_id + "/applications/" + identifier)
@@ -2944,6 +2967,25 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 actions.append({"action": "Explicit new reviewed run clears only the prior terminal browser intent; blocked operation and stale preflight remain readable", "result": "PASS", "boundary": "Connected React UI → public run receipt/operation APIs"})
 
             dry_run_lineage = None
+            if onboarding:
+                record_mock_slot_reviews(
+                    profile_id,
+                    identifier,
+                    paused_application["question_preflight"]["metadata_fingerprint"],
+                )
+            else:
+                page.get_by_role("button", name="Run dry-run", exact=True).click()
+                expect(page.get_by_role("status", name="Application state", exact=True)).to_have_text(
+                    "REVIEW_REQUIRED", timeout=30000)
+                paused_default = request("/profiles/" + profile_id + "/applications/" + identifier)
+                default_preflight = paused_default.get("question_preflight") or {}
+                assert default_preflight.get("reason") == "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED", default_preflight
+                record_mock_slot_reviews(
+                    profile_id,
+                    identifier,
+                    default_preflight["metadata_fingerprint"],
+                )
+                page.get_by_role("button", name="Start a new reviewed run", exact=True).click()
             if acceptance_run_id is not None and onboarding:
                 with page.expect_response(lambda response:
                         response.request.method == "POST"

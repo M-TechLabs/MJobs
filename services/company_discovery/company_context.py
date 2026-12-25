@@ -15,7 +15,9 @@ from sqlalchemy import func, select
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now, upsert
-from services.company_discovery.domains import VERIFIED_METHODS, normalize_domain
+from services.company_discovery.domains import (
+    VERIFIED_METHODS, exact_company_name_key, normalize_domain,
+)
 
 
 _REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,63}$")
@@ -250,46 +252,35 @@ def _connection(store_or_connection):
     return nullcontext(store_or_connection)
 
 
-def company_identity_verified(connection, job_id, company_id):
-    """True only when the job's single company-feed source has a verified identity.
+def company_identity_verified(connection, job_id, company_id, profile_id=None,
+                              company_name=None):
+    """True only when this profile confirmed the exact current name of the job's company.
 
-    Cover letters require this proof; a posting-listed or user-entered company
-    name is never enough on its own.
+    The confirmation is bound to the active profile, the company identity currently
+    attached to the job, and its exact displayed name. A changed company name or a
+    job reassigned to another employer invalidates it. Other profiles' confirmations
+    and global company aliases are never used. Letter writers pass the
+    ``company_name`` they are about to print so a name read before a concurrent
+    rename cannot be written under the new confirmation.
     """
-    if not job_id or not company_id:
+    if (not job_id or not company_id or not isinstance(profile_id, str)
+            or not profile_id):
         return False
-    posting_sources = set(connection.execute(select(m.postings.c.source).where(
-        m.postings.c.job_id == job_id,
-        m.postings.c.source.like("company-feed:%"))).scalars())
-    source_ids = {value.removeprefix("company-feed:") for value in posting_sources
-                  if value.startswith("company-feed:") and value.removeprefix("company-feed:")}
-    if len(source_ids) != 1:
+    job_company_id = connection.execute(select(m.jobs.c.company_id).where(
+        m.jobs.c.id == job_id)).scalar_one_or_none()
+    if job_company_id != company_id:
         return False
-    source_id = next(iter(source_ids))
-    source = connection.execute(select(m.company_sources.c.id).where(
-        m.company_sources.c.id == source_id,
-        m.company_sources.c.company_id == company_id)).scalar_one_or_none()
-    if source is None:
-        return False
-    if _verified_source_identity(connection, source_id, company_id) is None:
-        return False
-    return company_name_verified(connection, company_id)
-
-
-def company_name_verified(connection, company_id):
-    """True only when the current name was confirmed through domain verification."""
-    from services.normalization.jobs import normalize_company_name
-    current = connection.execute(select(m.companies.c.name).where(
+    current_name = connection.execute(select(m.companies.c.name).where(
         m.companies.c.id == company_id)).scalar_one_or_none()
-    normalized = normalize_company_name(current)
-    if not normalized:
+    current_key = exact_company_name_key(current_name)
+    if not current_key or (company_name is not None and company_name != current_key):
         return False
-    verified = set(connection.execute(select(m.company_aliases.c.normalized_alias).where(
-        m.company_aliases.c.company_id == company_id,
-        m.company_aliases.c.alias_type == "VERIFIED_NAME",
-        m.company_aliases.c.source == "USER_CONFIRMED_VERIFIED_DOMAIN",
-        m.company_aliases.c.verified.is_(True))).scalars())
-    return normalized in verified
+    confirmed_name = connection.execute(select(
+        m.company_name_confirmations.c.company_name).where(
+        m.company_name_confirmations.c.profile_id == profile_id,
+        m.company_name_confirmations.c.company_id == company_id,
+    )).scalar_one_or_none()
+    return isinstance(confirmed_name, str) and confirmed_name == current_key
 
 
 def approved_company_context_for_job(store_or_connection, job_id, company_id,

@@ -1,6 +1,8 @@
 """Controlled real browser flow for the explicit local mock ATS provider."""
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
+from email.parser import BytesParser
+from email.policy import default as email_policy
 import hashlib
 import math
 from pathlib import Path
@@ -9,7 +11,7 @@ from urllib.parse import parse_qs, urlsplit
 from uuid import uuid4
 import httpx
 
-from playwright.sync_api import sync_playwright
+from playwright.sync_api import Error as PlaywrightError, sync_playwright
 from sqlalchemy import select, update
 
 from packages.domain.safety import Fact, select_verified_facts
@@ -24,10 +26,21 @@ from services.applications.preflight import (
 )
 from services.applications.submission_admission import authorize_submission
 from services.applications.form_analysis import analyze_questionnaire
+from services.applications.form_matching_wiring import (
+    FormMatchEvidenceError,
+    extract_form_match_controls,
+    form_matching_audit_payload,
+    match_form_fields,
+    matched_control_locator,
+)
 from services.applications.form_classification_receipts import (
     analyze_rendered_stages,
     analyze_visible_questionnaire,
     record_form_classification_receipt,
+)
+from services.applications.answer_review_gate import (
+    active_application_answer_reviews,
+    unreviewed_answer_slots,
 )
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
@@ -48,9 +61,8 @@ from services.applications.debug_capture import (
 from services.documents.errors import PreparationError
 from services.applications.errors import ApplicationValidationError
 from services.documents.validation import (
-    validate_stored_cover_letter,
+    VALIDATOR, validate_document_job_binding, validate_stored_cover_letter,
     validate_stored_resume,
-    VALIDATOR,
 )
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.answers import get_answer_confidence_policy, validate_answer_confidence_policy
@@ -59,6 +71,261 @@ from services.documents.answers import get_answer_confidence_policy, validate_an
 _DYNAMIC_QUESTION_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 MAX_DYNAMIC_REQUIRED_FIELDS = 20
 FIXTURE_MOCK_SESSION_MAX_AGE = timedelta(minutes=2)
+_AUTH_BARRIER_SELECTOR = "[data-auth-required]"
+_CAPTCHA_BARRIER_SELECTORS = (
+    '[data-intervention="CAPTCHA"]',
+    "[data-sitekey]",
+    'iframe[src*="captcha" i]',
+    'iframe[src*="turnstile" i]',
+    'iframe[src*="challenges.cloudflare.com" i]',
+    '[class*="captcha" i]',
+    '[id*="captcha" i]',
+    "[data-cf-chl]",
+)
+_INTERVENTION_BARRIER_SELECTORS = (
+    "[data-intervention]",
+    '[class*="challenge" i]',
+    '[id*="challenge" i]',
+)
+
+
+def _page_barrier(page):
+    """Classify a recognized access barrier on any mock form stage."""
+    if page.locator(_AUTH_BARRIER_SELECTOR).count() > 0:
+        return "AUTH"
+    for selector in _CAPTCHA_BARRIER_SELECTORS:
+        if page.locator(selector).count() > 0:
+            return "CAPTCHA"
+    for selector in _INTERVENTION_BARRIER_SELECTORS:
+        if page.locator(selector).count() > 0:
+            return "INTERVENTION"
+    return None
+
+
+def _is_rq_timeout_error(error):
+    """Recognize RQ's one-shot death-penalty timeout without swallowing it."""
+    try:
+        from rq.timeouts import BaseTimeoutException
+    except ImportError:
+        BaseTimeoutException = ()
+    return isinstance(error, BaseTimeoutException)
+
+
+def _failure_page_barrier(page, error):
+    """Inspect only a responsive Playwright failure, never a frozen browser."""
+    if (page is None or not isinstance(error, PlaywrightError)
+            or _is_rq_timeout_error(error)):
+        return None
+    try:
+        barrier = page.locator("body").evaluate(
+            """() => {
+              if (document.querySelector('[data-auth-required]')) return 'AUTH';
+              for (const selector of [
+                '[data-intervention="CAPTCHA"]', '[data-sitekey]',
+                'iframe[src*="captcha" i]', 'iframe[src*="turnstile" i]',
+                'iframe[src*="challenges.cloudflare.com" i]',
+                '[class*="captcha" i]', '[id*="captcha" i]', '[data-cf-chl]'
+              ]) {
+                if (document.querySelector(selector)) return 'CAPTCHA';
+              }
+              for (const selector of [
+                '[data-intervention]', '[class*="challenge" i]',
+                '[id*="challenge" i]'
+              ]) {
+                if (document.querySelector(selector)) return 'INTERVENTION';
+              }
+              return null;
+            }""",
+            timeout=1000,
+        )
+        return barrier if barrier in {"AUTH", "CAPTCHA", "INTERVENTION"} else None
+    except PlaywrightError:
+        # Preserve RQ death-penalty exceptions by catching only Playwright errors.
+        return None
+
+
+def _stop_for_detected_barrier(store, application_id, barrier, *, current_state="FILLING",
+                               profile_use=None):
+    if barrier == "AUTH":
+        store.transition(application_id, [current_state], "AUTH_REQUIRED", "AUTH_REQUIRED")
+        # Written with the use record, after the owned browser session ends.
+        if profile_use is not None:
+            profile_use.auth_required = True
+    else:
+        store.transition(application_id, [current_state], "USER_INTERVENTION_REQUIRED",
+                         "CHALLENGE_DETECTED")
+        if barrier == "CAPTCHA":
+            store.transition(application_id, ["USER_INTERVENTION_REQUIRED"],
+                             "USER_INTERVENTION_REQUIRED", "CAPTCHA_REQUIRED")
+    return store.application(application_id)
+
+
+_MAX_REVIEW_REQUEST_BYTES = 32 * 1024 * 1024
+
+
+def _multipart_fields(request):
+    """Parse bounded browser multipart form data into field-value lists."""
+    content_type = request.headers.get("content-type", "")
+    body = request.post_data_buffer
+    if (not isinstance(content_type, str)
+            or content_type.split(";", 1)[0].strip().lower() != "multipart/form-data"
+            or not isinstance(body, (bytes, bytearray))
+            or not body or len(body) > _MAX_REVIEW_REQUEST_BYTES):
+        return None
+    raw = (f"Content-Type: {content_type}\r\nMIME-Version: 1.0\r\n\r\n").encode(
+        "utf-8") + bytes(body)
+    try:
+        message = BytesParser(policy=email_policy).parsebytes(raw)
+    except Exception:
+        return None
+    if not message.is_multipart():
+        return None
+    fields = {}
+    for part in message.iter_parts():
+        name = part.get_param("name", header="content-disposition")
+        if not isinstance(name, str) or not name:
+            return None
+        payload = part.get_payload(decode=True)
+        if not isinstance(payload, bytes):
+            return None
+        filename = part.get_filename()
+        if filename is not None:
+            value = {"filename": filename, "content": payload}
+        else:
+            try:
+                value = payload.decode(part.get_content_charset() or "utf-8")
+            except (LookupError, UnicodeDecodeError):
+                return None
+        if name in fields:
+            existing = fields[name]
+            fields[name] = [*existing, value] if isinstance(existing, list) else [existing, value]
+        else:
+            fields[name] = value
+    return fields
+
+
+def _review_payload_matches(request, profile, answer, upload_snapshots):
+    """Verify the actual review-bound payload, including submit-time mutations."""
+    fields = _multipart_fields(request)
+    if fields is None:
+        return False
+    expected_text = {
+        "name": profile.get("name"),
+        "email": profile.get("email"),
+        "country": answer.get("country"),
+        "remote": answer.get("remote"),
+    }
+    if (any(not isinstance(value, str) or fields.get(key) != value
+            for key, value in expected_text.items())
+            or not isinstance(fields.get("reviewed"), str)
+            or not fields["reviewed"]):
+        return False
+    for field_name, kind in (("resume", "resume"), ("cover", "cover-letter")):
+        uploaded = fields.get(field_name)
+        snapshot = upload_snapshots.get(kind)
+        if (not isinstance(uploaded, dict) or snapshot is None
+                or not isinstance(uploaded.get("content"), bytes)):
+            return False
+        content = uploaded["content"]
+        if (len(content) != len(snapshot.content)
+                or hashlib.sha256(content).hexdigest() != snapshot.sha256):
+            return False
+    return True
+
+
+_MAX_SUBMIT_REQUEST_BYTES = 64 * 1024
+
+
+def _submit_payload_matches(request, application_id, answer):
+    """Verify the actual confirmation-submit payload before server delivery."""
+    content_type = request.headers.get("content-type", "")
+    body = request.post_data_buffer
+    if (not isinstance(content_type, str)
+            or content_type.split(";", 1)[0].strip().lower()
+            != "application/x-www-form-urlencoded"
+            or not isinstance(body, (bytes, bytearray))
+            or not body or len(body) > _MAX_SUBMIT_REQUEST_BYTES):
+        return False
+    try:
+        fields = parse_qs(
+            body.decode("utf-8"), keep_blank_values=True,
+            strict_parsing=True, max_num_fields=10)
+    except (UnicodeDecodeError, ValueError):
+        return False
+    expected = {
+        "application_id": application_id,
+        "answer": answer.get("fixture_question"),
+    }
+    if (set(fields) != {"application_id", "answer", "confirmed"}
+            or any(not isinstance(value, str) or fields.get(key) != [value]
+                   for key, value in expected.items())
+            or not isinstance(fields.get("confirmed"), list)
+            or len(fields["confirmed"]) != 1
+            or not fields["confirmed"][0]):
+        return False
+    return True
+
+
+def _prepared_identity_matches(page, profile, matched_controls):
+    """Read back rendered identity/contact values against the prepared snapshot."""
+    try:
+        name = _matched_locator(page, matched_controls, "name").input_value()
+        email = _matched_locator(page, matched_controls, "email").input_value()
+    except Exception:
+        return False
+    return (isinstance(profile.get("name"), str)
+            and isinstance(profile.get("email"), str)
+            and name == profile["name"] and email == profile["email"])
+
+
+_RECEIPT_TIMESTAMP = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"
+    r"(?:\.\d+)?(?:Z|z|(?P<sign>[+-])(?P<offset_hour>\d{2}):(?P<offset_minute>\d{2}))$"
+)
+_MOCK_CONFIRMATION_REFERENCE = re.compile(r"^MOCK-[A-Za-z0-9_-]{1,80}$")
+_MOCK_CONFIRMATION_PREFIXES = (
+    "thank you for applying. application received. application reference: ",
+    "thank you for applying. ",
+    "thank you for applying: ",
+    "application received: ",
+    "we've received your application: ",
+    "confirmation id: ",
+    "application reference: ",
+)
+_APOSTROPHE_TRANSLATION = str.maketrans({
+    "\u2018": "'", "\u2019": "'", "\u02bc": "'",
+    "\uff07": "'", "\u2032": "'",
+})
+MOCK_FORM_MATCH_SELECTORS = {
+    "name": 'input[name="name"]',
+    "email": 'input[name="email"]',
+    "resume": 'input[name="resume"]',
+    "cover-letter": 'input[name="cover"]',
+    "supporting_documents": 'input[name="supporting"]',
+    "country": 'select[name="country"]',
+    "remote": 'input[name="remote"]',
+    "reviewed": 'input[name="reviewed"]',
+    "application-id": 'input[name="application_id"]',
+    "fixture_question": 'textarea[name="answer"]',
+    "confirmed": 'input[name="confirmed"]',
+}
+MOCK_FORM_MATCH_FIELDS = {
+    "main": (
+        {"field_id": "name", "question_id": "name"},
+        {"field_id": "email", "question_id": "email"},
+        {"field_id": "resume", "question_id": "resume"},
+        {"field_id": "cover-letter", "question_id": "cover-letter"},
+        {"field_id": "supporting_documents", "label": "Supporting documents"},
+        {"field_id": "country", "question_id": "country"},
+        {"field_id": "remote", "question_id": "remote"},
+        {"field_id": "reviewed", "label": "Documents reviewed"},
+    ),
+    "review": (
+        {"field_id": "application-id", "question_id": "application-id"},
+        {"field_id": "fixture_question", "question_id": "fixture_question"},
+        {"field_id": "confirmed", "label": "Confirm fictional test submission"},
+    ),
+}
 
 
 @dataclass(frozen=True, slots=True)
@@ -271,15 +538,29 @@ def _receipt(client, application, requisition, *, observed_url=None,
             or not isinstance(captured_at, str)):
         return None
     try:
-        timestamp = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+        timestamp_match = _RECEIPT_TIMESTAMP.fullmatch(captured_at)
+        if timestamp_match is None:
+            return None
+        offset_hour = timestamp_match.group("offset_hour")
+        offset_minute = timestamp_match.group("offset_minute")
+        if offset_hour is not None and (int(offset_hour) > 23 or int(offset_minute) > 59):
+            return None
+        if captured_at.endswith(("Z", "z")):
+            captured_at = captured_at[:-1] + "+00:00"
+        timestamp = datetime.fromisoformat(captured_at)
     except ValueError:
         return None
     if timestamp.tzinfo is None:
         return None
-    normalized_text = " ".join(confirmation_text.split()).casefold()
-    if not any(phrase in normalized_text for phrase in (
-            "thank you for applying", "application received",
-            "we've received your application", "confirmation id", "application reference")):
+    normalized_text = " ".join(
+        confirmation_text.translate(_APOSTROPHE_TRANSLATION).split()
+    ).casefold()
+    if not _MOCK_CONFIRMATION_REFERENCE.fullmatch(reference):
+        return None
+    if not any(
+        normalized_text == prefix + reference.casefold()
+        for prefix in _MOCK_CONFIRMATION_PREFIXES
+    ):
         return None
     if reference.casefold() not in normalized_text:
         return None
@@ -364,6 +645,21 @@ def _preflight(store, application, route, profile, document_kinds, client,
             get_answer_confidence_policy(store, application["profile_id"]))
     except Exception:
         policy = None
+    metadata_fingerprint = None
+    if isinstance(questionnaire, dict):
+        try:
+            metadata_fingerprint = questionnaire_fingerprint(questionnaire)
+        except (TypeError, ValueError):
+            metadata_fingerprint = None
+    reviewed_answers = active_application_answer_reviews(
+        store,
+        application["profile_id"],
+        application["id"],
+        profile=profile,
+        application=application,
+        route=route,
+        form_fingerprint=metadata_fingerprint,
+    )
     if policy is None:
         result = build_preflight_result(preflight_profile, route, None, document_kinds,
                                         application_id=application["id"])
@@ -373,12 +669,11 @@ def _preflight(store, application, route, profile, document_kinds, client,
             preflight_profile, route, preflight_questionnaire, document_kinds,
             application_id=application["id"], answer_confidence_policy=policy,
             review_profile_answers=profile.get("answers", []),
+            reviewed_answers=reviewed_answers,
+            review_form_fingerprint=metadata_fingerprint,
         )
-    if isinstance(questionnaire, dict):
-        try:
-            result["metadata_fingerprint"] = questionnaire_fingerprint(questionnaire)
-        except (TypeError, ValueError):
-            pass
+    if metadata_fingerprint is not None:
+        result["metadata_fingerprint"] = metadata_fingerprint
     _include_question_shape(result, questionnaire, form_analysis)
     if result["result"] == "PASS" and (
             form_analysis["status"] != "PASS"
@@ -634,6 +929,81 @@ def _record_dynamic_review(store, application_id, preflight, problem):
     return store.application(application_id)
 
 
+def _form_match_field_specs(preflight, page_name):
+    plan = MOCK_FORM_MATCH_FIELDS.get(page_name)
+    if not isinstance(plan, tuple):
+        raise FormMatchEvidenceError("FORM_MATCH_PLAN_UNAVAILABLE")
+    labels = {}
+    mappings = preflight.get("mappings") if isinstance(preflight, dict) else None
+    if isinstance(mappings, list):
+        for row in mappings:
+            if (isinstance(row, dict) and isinstance(row.get("question_id"), str)
+                    and row.get("question_id") not in labels):
+                labels[row["question_id"]] = row.get("question")
+    specs = []
+    for entry in plan:
+        if "question_id" in entry:
+            label = labels.get(entry["question_id"])
+        else:
+            label = entry.get("label")
+        specs.append({"field_id": entry.get("field_id"), "label": label})
+    return specs
+
+
+def _match_form_page(store, application_id, preflight, page, page_name, check):
+    try:
+        specs = _form_match_field_specs(preflight, page_name)
+        controls = extract_form_match_controls(
+            page, selector_contract=MOCK_FORM_MATCH_SELECTORS, check=check,
+        )
+        result = match_form_fields(specs, controls)
+    except FormMatchEvidenceError:
+        result = {
+            "status": "REVIEW_REQUIRED",
+            "reason": "INVALID_MATCH_EVIDENCE",
+            "fields": [],
+            "controls": {},
+        }
+    payload = form_matching_audit_payload(page_name, result)
+    with store.engine.begin() as connection:
+        store._audit(connection, application_id, "APPLICATION_FORM_MATCHING", payload)
+    return result
+
+
+def _matched_controls(result):
+    controls = result.get("controls") if isinstance(result, dict) else None
+    if not isinstance(controls, dict):
+        return {}
+    matched = {}
+    for row in result.get("fields", []):
+        if (isinstance(row, dict) and row.get("status") == "MATCHED"
+                and isinstance(row.get("control_id"), str)
+                and isinstance(controls.get(row["control_id"]), dict)
+                and isinstance(row.get("field_id"), str)):
+            matched.setdefault(row["field_id"], controls[row["control_id"]])
+    return matched
+
+
+def _matched_locator(page, matched_controls, field_id):
+    control = matched_controls.get(field_id)
+    if not isinstance(control, dict):
+        raise FormMatchEvidenceError("MATCHED_CONTROL_UNAVAILABLE")
+    return matched_control_locator(page, control)
+
+
+def _record_form_matching_review(store, application_id, preflight, result):
+    reason = result.get("reason") if isinstance(result, dict) else None
+    if not isinstance(reason, str) or not reason:
+        reason = "MANUAL_REVIEW_REQUIRED"
+    code = reason if reason.startswith("FORM_MATCHING_") else "FORM_MATCHING_" + reason
+    report = dict(preflight)
+    report.update({"result": "UNKNOWN", "reason": code})
+    persist_preflight(store, application_id, report)
+    current = store.application(application_id)["state"]
+    store.transition(application_id, [current], "REVIEW_REQUIRED", code)
+    return store.application(application_id)
+
+
 def open_mock_authentication(store, application_id, attempt_id, mock_origin,
                              output_dir, check=None, on_process=None,
                              challenge_intervention=False):
@@ -684,7 +1054,6 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             store.assert_workspace_mode("FIXTURE")
             if native["provider"] == "ashby" and submit is True:
                 raise AttemptConflict("OWNED_ATS_ASHBY_SUBMISSION_UNSUPPORTED")
-
         def read_receipt():
             receipt = _receipt(client, application, route["requisition"])
             return (validate_native_receipt(store, application, route, client.origin, receipt)
@@ -714,6 +1083,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         check()
         profile = store.profile(application["profile_id"], application["profile_version"])
         current_profile = store.profile(application["profile_id"])
+        job = store.job(application["job_id"], application["profile_id"])
+        if not _source_autofill_allowed(store, application, route, current_profile, native): return store.application(application_id)
         from services.applications.supporting_documents import (
             SupportingDocumentError, read_selected_files,
         )
@@ -734,7 +1105,18 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 if not path.is_relative_to(root) or hashlib.sha256(path.read_bytes()).hexdigest() != document["sha256"][extension]:
                     raise ValueError("Prepared document integrity failed")
                 files[(document["kind"], extension)] = path
-        if {document["kind"] for document in documents} != {"resume", "cover-letter"}:
+        document_kinds = {document["kind"] for document in documents}
+        if document_kinds == {"resume"}:
+            from services.documents.generate import COVER_LETTER_COMPANY_UNVERIFIED_CODE
+            from services.documents.history import application_omitted_documents
+            omitted = application_omitted_documents(store, application_id)
+            code = next((item["code"] for item in omitted
+                         if item.get("kind") == "cover-letter"
+                         and item.get("code") == COVER_LETTER_COMPANY_UNVERIFIED_CODE), None)
+            store.transition(application_id, [application["state"]], "REVIEW_REQUIRED",
+                             code or "PREPARED_DOCUMENT_SET_INCOMPLETE")
+            return store.application(application_id)
+        if document_kinds != {"resume", "cover-letter"}:
             raise ValueError("Prepared document set incomplete")
         try:
             for document in documents:
@@ -747,7 +1129,14 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             store.transition(application_id, [application['state']], 'REVIEW_REQUIRED', error.code)
             raise
         resume = next(document for document in documents if document['kind']=='resume')
+        letter = next(document for document in documents if document['kind']=='cover-letter')
         try:
+            validate_document_job_binding(resume, job)
+            from services.documents.cover_letter_preview import approved_company_context_job
+            validation_job, _ = approved_company_context_job(
+                store, job, application['profile_id'])
+            validate_document_job_binding(
+                letter, validation_job, profile_id=profile.get('id'))
             resume_context = resume.get('generation_context') or {}
             resume_stories = []
             if resume_context.get('story_refs'):
@@ -764,37 +1153,31 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 profile, resume['fact_ids'], resume['template'], resume['generation_model'],
                 generation_context=resume_context, selected_stories=resume_stories,
             )
+            letter_context = letter.get('generation_context') or {}
+            letter_stories = []
+            if letter_context.get('story_refs'):
+                from services.career_profile.story_selection import StorySelectionError, resolve_story_revisions
+                try:
+                    letter_stories = resolve_story_revisions(
+                        store, application['profile_id'], letter_context['story_refs'],
+                        letter['profile_version'], 'COVER_LETTER',
+                    )
+                except StorySelectionError as error:
+                    raise PreparationError(error.code, str(error)) from error
+            validate_stored_cover_letter(
+                {ext:path for (kind,ext),path in files.items() if kind=='cover-letter'},
+                profile, letter['fact_ids'], letter['template'], letter['generation_model'],
+                generation_context=letter_context, selected_stories=letter_stories,
+                job_title=validation_job['title'], job=validation_job,
+            )
         except PreparationError as error:
             store.transition(application_id, [application['state']], 'REVIEW_REQUIRED', error.code)
             raise
         with store.engine.begin() as connection:
             store._audit(connection, application_id, 'RESUME_VALIDATED_BEFORE_USE',
                          {'validator': VALIDATOR, 'document_id': resume['id'], 'sha256': resume['sha256']})
-        cover_letter = next(document for document in documents if document['kind']=='cover-letter')
-        try:
-            cover_context = cover_letter.get('generation_context') or {}
-            cover_stories = []
-            if cover_context.get('story_refs'):
-                from services.career_profile.story_selection import StorySelectionError, resolve_story_revisions
-                try:
-                    cover_stories = resolve_story_revisions(
-                        store, application['profile_id'], cover_context['story_refs'],
-                        cover_letter['profile_version'], 'COVER_LETTER',
-                    )
-                except StorySelectionError as error:
-                    raise PreparationError(error.code, str(error)) from error
-            validate_stored_cover_letter(
-                {ext:path for (kind,ext),path in files.items() if kind=='cover-letter'},
-                profile, cover_letter['fact_ids'], cover_letter['template'],
-                generation_context=cover_context, selected_stories=cover_stories,
-            )
-        except PreparationError as error:
-            store.transition(application_id, [application['state']], 'REVIEW_REQUIRED', error.code)
-            raise
-        with store.engine.begin() as connection:
             store._audit(connection, application_id, 'COVER_LETTER_VALIDATED_BEFORE_USE',
-                         {'validator': VALIDATOR, 'document_id': cover_letter['id'],
-                          'sha256': cover_letter['sha256']})
+                         {'validator': VALIDATOR, 'document_id': letter['id'], 'sha256': letter['sha256']})
         answer_bindings = bind_mock_answer_slots(profile.get("answers", []))
         preflight = _preflight(store, application, route, profile,
                                {document["kind"] for document in documents}, client,
@@ -836,6 +1219,11 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         attempt_error = None
         page = None
         browser = None
+        browser_profile = None
+        profile_use = None
+        review_payload_error = None
+        submit_payload_error = None
+        unexpected_post_error = None
         browser_events = []
         browser_failure_handled = False
         active_step = None
@@ -878,6 +1266,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
 
         def handle_browser_failure(error):
             nonlocal browser_failure_handled
+            barrier_stopped = False
             current = store.application(application_id)["state"]
             trace = store.application(application_id).get("trace") or []
             # The in-flight phase identifies where this attempt actually
@@ -892,20 +1281,34 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     record_mock_application_submitted(store, application_id)
                 store.transition(application_id, ["SUBMITTING"], "CONFIRMED" if receipt else "SUBMISSION_UNCONFIRMED",
                                  "RECONCILE_CONFIRMATION", receipt)
-            elif current in ("FILLING", "READY_TO_SUBMIT"):
-                store.transition(application_id, [current], "REVIEW_REQUIRED", "FORM_OR_DOCUMENT_ERROR")
-            if debug_capture:
+            elif current == "FILLING":
+                barrier = _failure_page_barrier(page, error)
+                if barrier is not None:
+                    _stop_for_detected_barrier(
+                        store, application_id, barrier, current_state=current,
+                        profile_use=profile_use)
+                    barrier_stopped = True
+                else:
+                    store.transition(application_id, [current], "REVIEW_REQUIRED",
+                                     "FORM_OR_DOCUMENT_ERROR")
+            elif current == "READY_TO_SUBMIT":
+                store.transition(application_id, [current], "REVIEW_REQUIRED",
+                                 "FORM_OR_DOCUMENT_ERROR")
+            if debug_capture and not _is_rq_timeout_error(error):
                 try:
                     capture_browser_failure(
                         page, root / "debug-captures", attempt_id=attempt_id,
                         step=failed_step, configured_url=route.get("url"),
                         error=error, events=browser_events, check=check,
                     )
-                except Exception:
+                except Exception as capture_error:
+                    if _is_rq_timeout_error(capture_error):
+                        raise
                     # Diagnostics must never alter application state or shadow
                     # the original browser failure.
                     pass
             browser_failure_handled = True
+            return barrier_stopped
 
         try:
             policy_problem = _answer_policy_problem(
@@ -914,6 +1317,12 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             )
             if policy_problem is not None:
                 _stop_for_answer_policy(store, application, preflight, policy_problem)
+                return store.application(application_id)
+            if unreviewed_answer_slots(
+                    store, application, route, profile, preflight, answer_bindings):
+                _stop_for_answer_policy(
+                    store, application, preflight, "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED",
+                )
                 return store.application(application_id)
             native_operation_id = request_id or attempt_id
             browser_profile_binding = (
@@ -931,7 +1340,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 application=application,
                 operation_id=native_operation_id,
                 profile=profile,
-                job=store.job(application["job_id"], application["profile_id"]),
+                job=job,
                 route=route,
                 documents=documents,
                 answer_bank=answer_bindings,
@@ -958,8 +1367,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     start_step=start_step, finish_step=finish_step,
                 )
             with sync_playwright() as playwright:
-                browser_profile = None
                 owned_session = None
+                profile_use = None
                 if application_context.browser_profile.scope == "OPERATION_EPHEMERAL_FIXTURE":
                     browser = playwright.chromium.launch(
                         headless=True, args=["--disable-gpu"],
@@ -987,12 +1396,47 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                 try:
                     if browser_profile is not None:
                         from services.applications.browser_profile_metadata import (
-                            record_browser_profile_auth_required, record_browser_profile_use,
+                            DeferredProfileUse,
                         )
-                        record_browser_profile_use(
+                        profile_use = DeferredProfileUse(
                             root, browser_profile, provider=route["provider"], site=client.origin)
                     record_execution_context_opened(store, attempt_id, application_id)
-                    context.route("**/*", lambda route: route.continue_() if client.allowed(route.request.url) else route.abort())
+
+                    def guarded_route(browser_route):
+                        nonlocal review_payload_error, submit_payload_error, unexpected_post_error
+                        request = browser_route.request
+                        if not client.allowed(request.url):
+                            browser_route.abort()
+                            return
+                        if request.method == "POST":
+                            request_path = urlsplit(request.url).path
+                            if request_path == f"/ats/review/{route['requisition']}":
+                                if not _review_payload_matches(
+                                        request, profile, answer, upload_snapshots):
+                                    review_payload_error = (
+                                        "Mock submitted payload validation failed")
+                                    browser_route.fulfill(
+                                        status=400, content_type="text/html",
+                                        body='<p role="alert">Validation failed</p>')
+                                    return
+                            elif request_path == f"/ats/submit/{route['requisition']}":
+                                if not _submit_payload_matches(
+                                        request, application_id, answer):
+                                    submit_payload_error = (
+                                        "Mock submitted payload validation failed")
+                                    browser_route.fulfill(
+                                        status=400, content_type="text/html",
+                                        body='<p role="alert">Validation failed</p>')
+                                    return
+                            else:
+                                unexpected_post_error = "Mock unrecognized POST blocked"
+                                browser_route.fulfill(
+                                    status=400, content_type="text/html",
+                                    body='<p role="alert">Validation failed</p>')
+                                return
+                        browser_route.continue_()
+
+                    context.route("**/*", guarded_route)
                     page = context.new_page()
                     if debug_capture:
                         subscribe_debug_events(page, browser_events)
@@ -1005,37 +1449,33 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     finish_step("COMPLETED")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     start_step("DETECT_FORM")
-                    auth_required_detected = page.locator("[data-auth-required]").count() > 0
-                    intervention_detected = page.locator("[data-intervention]").count() > 0
-                    captcha_detected = page.locator('[data-intervention="CAPTCHA"]').count() > 0
+                    barrier = _page_barrier(page)
                     finish_step("COMPLETED")
-                    if auth_required_detected:
-                        store.transition(application_id, ["FILLING"], "AUTH_REQUIRED",
-                                         "AUTH_REQUIRED")
-                        if browser_profile is not None:
-                            record_browser_profile_auth_required(
-                                root, browser_profile, provider=route["provider"], site=client.origin)
-                        return store.application(application_id)
-                    if intervention_detected:
-                        store.transition(application_id, ["FILLING"], "USER_INTERVENTION_REQUIRED", "CHALLENGE_DETECTED")
-                        if captcha_detected:
-                            store.transition(application_id, ["USER_INTERVENTION_REQUIRED"],
-                                             "USER_INTERVENTION_REQUIRED", "CAPTCHA_REQUIRED")
-                        return store.application(application_id)
+                    if barrier is not None:
+                        return _stop_for_detected_barrier(
+                            store, application_id, barrier,
+                            profile_use=profile_use)
                     store.transition(application_id, ["FILLING"], "FILLING", "DETECT_FORM")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
+                    main_match_result = _match_form_page(
+                        store, application_id, preflight, page, "main", check)
+                    if main_match_result["status"] != "PASS":
+                        return _record_form_matching_review(
+                            store, application_id, preflight, main_match_result)
+                    main_controls = _matched_controls(main_match_result)
                     start_step("UPLOAD_RESUME")
-                    attach_verified_files(page.get_by_label("Resume", exact=True),
+                    attach_verified_files(_matched_locator(page, main_controls, "resume"),
                                           [upload_snapshots["resume"]], check=check)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    attach_verified_files(page.get_by_label("Cover letter", exact=True),
+                    attach_verified_files(_matched_locator(page, main_controls, "cover-letter"),
                                           [upload_snapshots["cover-letter"]], check=check)
                     finish_step("COMPLETED")
                     store.transition(application_id, ["FILLING"], "FILLING", "UPLOAD_RESUME")
                     if supporting_documents:
                         start_step("UPLOAD_SUPPORTING_DOCUMENTS")
                         page.set_default_timeout(_playwright_action_timeout_ms(check))
-                        attach_verified_files(page.get_by_label("Supporting documents", exact=True),
+                        attach_verified_files(_matched_locator(
+                            page, main_controls, "supporting_documents"),
                                               supporting_snapshots, check=check)
                         finish_step("COMPLETED")
                         store.transition(application_id, ["FILLING"], "FILLING",
@@ -1043,9 +1483,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     check()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     start_step("FILL_CONTACT")
-                    page.get_by_label("Name", exact=True).fill(profile["name"])
+                    _matched_locator(page, main_controls, "name").fill(profile["name"])
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    page.get_by_label("Email", exact=True).fill(profile["email"])
+                    _matched_locator(page, main_controls, "email").fill(profile["email"])
                     finish_step("COMPLETED")
                     store.transition(application_id, ["FILLING"], "FILLING", "FILL_CONTACT")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
@@ -1056,7 +1496,7 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                             "reason": "DYNAMIC_FORM_STATE_UNAVAILABLE",
                             "question_id": "dynamic-form",
                         })
-                    page.get_by_role("combobox", name="Country", exact=True).select_option(label=answer["country"])
+                    _matched_locator(page, main_controls, "country").select_option(label=answer["country"])
                     dynamic_result = _inspect_dynamic_controls(page, initial_controls, preflight)
                     if dynamic_result is None:
                         return _record_dynamic_review(store, application_id, preflight, {
@@ -1133,26 +1573,29 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     if answer["remote"] != "yes":
                         raise ValueError("Unresolved mandatory remote answer")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    page.get_by_label("Remote role").check()
+                    _matched_locator(page, main_controls, "remote").check()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    page.get_by_label("Documents reviewed").check()
+                    _matched_locator(page, main_controls, "reviewed").check()
                     finish_step("COMPLETED")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     pre_review_form_valid = page.locator("form").evaluate(
                         "form => form.checkValidity()") is True
                     if not pre_review_form_valid:
                         raise ApplicationValidationError("Mock form validation failed")
+                    if not _prepared_identity_matches(page, profile, main_controls):
+                        raise ApplicationValidationError(
+                            "Mock identity or contact validation failed")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     # Recheck after every autofill event, immediately before the
                     # review POST. Page scripts may have replaced selected Files.
                     upload_manifest = []
-                    for label, snapshots in [("Resume", [upload_snapshots["resume"]]),
-                                             ("Cover letter", [upload_snapshots["cover-letter"]]),
-                                             *([("Supporting documents", supporting_snapshots)]
+                    for field_id, snapshots in [("resume", [upload_snapshots["resume"]]),
+                                             ("cover-letter", [upload_snapshots["cover-letter"]]),
+                                             *([("supporting_documents", supporting_snapshots)]
                                                if supporting_snapshots else [])]:
                         page.set_default_timeout(_playwright_action_timeout_ms(check))
                         upload_manifest.extend(verify_file_selection(
-                            page.get_by_label(label, exact=True), snapshots, check=check))
+                            _matched_locator(page, main_controls, field_id), snapshots, check=check))
                     record_verified_uploads(store, application_id, attempt_id, upload_manifest)
                     check()
                     # Capture only the bounded, visible, enabled structural
@@ -1161,15 +1604,52 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     pre_review_questionnaire_sha256 = preflight.get("metadata_fingerprint")
                     page.get_by_role("button", name="Review application", exact=True).click()
                     check()
+                    if review_payload_error is not None:
+                        raise ApplicationValidationError(review_payload_error)
+                    if unexpected_post_error is not None:
+                        raise ApplicationValidationError(unexpected_post_error)
+                    barrier = _page_barrier(page)
+                    if barrier is not None:
+                        return _stop_for_detected_barrier(
+                            store, application_id, barrier,
+                            profile_use=profile_use)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    page.locator('[data-validated="true"]').wait_for()
+                    # A login can expire after the form work but before review.
+                    # Detect that explicit boundary instead of misreporting it as
+                    # a validation/document failure; keep all completed phases.
+                    page.locator('[data-validated="true"], [data-auth-required]').first.wait_for()
+                    check()
+                    if page.locator("[data-auth-required]").count() > 0:
+                        store.transition(application_id, ["FILLING"], "AUTH_REQUIRED",
+                                         "AUTH_REQUIRED")
+                        # Written with the use record, after the browser is gone.
+                        if profile_use is not None:
+                            profile_use.auth_required = True
+                        return store.application(application_id)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
+                    barrier = _page_barrier(page)
+                    if barrier is not None:
+                        return _stop_for_detected_barrier(
+                            store, application_id, barrier,
+                            profile_use=profile_use)
+                    review_match_result = _match_form_page(
+                        store, application_id, preflight, page, "review", check)
+                    if review_match_result["status"] != "PASS":
+                        return _record_form_matching_review(
+                            store, application_id, preflight, review_match_result)
+                    review_controls = _matched_controls(review_match_result)
                     start_step("ANSWER_CUSTOM")
-                    page.get_by_label("Application ID", exact=True).fill(application_id)
+                    _matched_locator(page, review_controls, "application-id").fill(application_id)
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    page.get_by_label("Approved fixture answer", exact=True).fill(answer["fixture_question"])
+                    _matched_locator(page, review_controls, "fixture_question").fill(answer["fixture_question"])
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
-                    page.get_by_label("Confirm fictional test submission").check()
+                    barrier = _page_barrier(page)
+                    if barrier is not None:
+                        finish_step("FAILED")
+                        return _stop_for_detected_barrier(
+                            store, application_id, barrier,
+                            profile_use=profile_use)
+                    _matched_locator(page, review_controls, "confirmed").check()
                     finish_step("COMPLETED")
                     start_step("VALIDATE")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
@@ -1178,6 +1658,12 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     if not confirmation_form_valid:
                         raise ApplicationValidationError("Mock review validation failed")
                     confirmation_controls = _visible_form_controls(page)
+                    barrier = _page_barrier(page)
+                    if barrier is not None:
+                        finish_step("FAILED")
+                        return _stop_for_detected_barrier(
+                            store, application_id, barrier,
+                            profile_use=profile_use)
                     finish_step("COMPLETED")
                     store.transition(application_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
                     if not submit:
@@ -1212,6 +1698,11 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     check()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     page.get_by_role("button", name="Submit mock application", exact=True).click()
+                    check()
+                    if submit_payload_error is not None:
+                        raise ApplicationValidationError(submit_payload_error)
+                    if unexpected_post_error is not None:
+                        raise ApplicationValidationError(unexpected_post_error)
                     record_mock_application_submitted(store, application_id)
                     finish_step("COMPLETED")
                     start_step("VERIFY_CONFIRMATION")
@@ -1230,7 +1721,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     finish_step("COMPLETED")
                     return store.application(application_id)
                 except Exception as error:
-                    handle_browser_failure(error)
+                    if handle_browser_failure(error):
+                        return store.application(application_id)
                     raise
                 finally:
                     try:
@@ -1242,7 +1734,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                                 raise
                             # The persistent context has exited. End the session:
                             # remove only ACEs absent from the pre-launch baseline.
-                            owned_session.end()
+                            session_ended = owned_session.end()
+                            if profile_use is not None:
+                                profile_use.write_after(session_ended)
                         else:
                             context.close()
                     finally:
@@ -1258,3 +1752,14 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             finish_attempt(store, attempt_id, completed, error=attempt_error)
     finally:
         client.close()
+
+
+def _source_autofill_allowed(store, application, route, profile, native=None):
+    from services.applications.source_policy_gate import evaluate_source_autofill
+    provider = native.get("provider") if isinstance(native, dict) else route.get("provider")
+    decision = evaluate_source_autofill(profile, provider)
+    if decision.allowed:
+        return True
+    store.transition(application["id"], [application["state"]], "REVIEW_REQUIRED",
+                     decision.reasons[0])
+    return False

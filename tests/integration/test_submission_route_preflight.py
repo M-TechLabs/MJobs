@@ -40,7 +40,13 @@ class SubmissionRoutePreflightTests(unittest.TestCase):
         self.store = self._new_store()
         self.addCleanup(self.store.engine.dispose)
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(dict(PROFILE))
+        self.store.save_profile(dict(PROFILE) | {"preferences": {
+            "automation_switches": {"auto_submit_enabled": True},
+            "source_submission_policy": {
+                "sources": {},
+                "unknown": {"autofill": True, "autosubmit": True},
+            },
+        }})
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
             verify_discovered_jobs(self.store)

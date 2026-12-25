@@ -1,6 +1,7 @@
 """Controlled SQLite integration proof for #145 / MJ-REQ-144 ambiguous submission."""
 import base64
 import hashlib
+import re
 from pathlib import Path
 import tempfile
 import unittest
@@ -14,17 +15,36 @@ from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
 from services.applications.attempt_history import AttemptConflict, read_attempt_history
-from services.applications.mock_adapter import apply_mock
+from services.applications.mock_adapter import MOCK_FORM_MATCH_SELECTORS, apply_mock
 from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.mock_admission_review_fixture import _CONFIRMATION, _PRE_REVIEW
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
+# Visible labels the mock ATS form renders for each fixture control name
+# (see fixtures/mock_server.py). The ordered form matcher reads these labels.
+_MOCK_FORM_LABELS = {
+    "name": "Name", "email": "Email", "resume": "Resume", "cover": "Cover letter",
+    "supporting": "Supporting documents", "country": "Country",
+    "remote": "Remote role", "reviewed": "Documents reviewed",
+    "application_id": "Application ID", "answer": "Approved fixture answer",
+    "confirmed": "Confirm fictional test submission",
+}
+
+
+def _adapter_fields_for(name):
+    """Fields whose adapter-bound selector matches this control name."""
+    marker = '[name="%s"]' % name
+    return [field_id for field_id, selector in MOCK_FORM_MATCH_SELECTORS.items()
+            if selector.endswith(marker)]
+
+
 def _structural_controls(rows):
-    """Full bounded control metadata, shaped as mock_adapter._visible_form_controls returns it.
+    """Bounded control metadata, shaped as mock_adapter._visible_form_controls returns it.
 
     The structural rows are the same synthetic contract used by the current
     MOCK admission fixture, so the product's own classifier records the PASS
@@ -39,11 +59,44 @@ def _structural_controls(rows):
     } for row in rows]
 
 
+def _matcher_controls(rows):
+    """Controls shaped as the ordered form matcher's extraction script returns them.
+
+    Each control carries the same label and adapter-selector evidence the real
+    mock form exposes; the matcher's own validation and resolver decide the rest.
+    """
+    controls = []
+    for index, row in enumerate(rows):
+        name = row["name"]
+        controls.append({
+            "control_id": "control-%d" % index, "control_index": index,
+            "tag": row["tag"], "input_type": row["input_type"],
+            "name": name, "id": row.get("id"), "role": None,
+            "labels": [_MOCK_FORM_LABELS[name]] if name in _MOCK_FORM_LABELS else [],
+            "adapter_fields": _adapter_fields_for(name),
+        })
+    return controls
+
+
 class _FakeLocator:
     def __init__(self, page, kind, target):
         self._page = page
         self._kind = kind
         self._target = target
+
+    def _control_name(self):
+        """Control name for label or ``[name=...]`` locators; None otherwise."""
+        if self._kind == "label":
+            return self._target
+        match = re.search(r'\[name="([^"]+)"\]', self._target) if self._kind == "selector" else None
+        return match.group(1) if match else None
+
+    def _control(self):
+        name = self._control_name()
+        for row in self._page.current_rows():
+            if row["name"] == name:
+                return row
+        return None
 
     @property
     def first(self):
@@ -52,7 +105,19 @@ class _FakeLocator:
     def count(self):
         return 0 if self._kind == "selector" and self._target in (
             "[data-auth-required]", "[data-intervention]", '[data-intervention="CAPTCHA"]',
+            "[data-sitekey]", 'iframe[src*="captcha" i]', 'iframe[src*="turnstile" i]',
+            'iframe[src*="challenges.cloudflare.com" i]', '[class*="captcha" i]',
+            '[id*="captcha" i]', "[data-cf-chl]", '[class*="challenge" i]',
+            '[id*="challenge" i]',
         ) else 1
+
+    def input_value(self):
+        control_name = self._control_name()
+        if control_name == "name":
+            return PROFILE["name"]
+        if control_name == "email":
+            return PROFILE["email"]
+        return ""
 
     def wait_for(self, timeout=None):
         if self._kind == "selector" and self._target == "[data-confirmation]":
@@ -60,8 +125,9 @@ class _FakeLocator:
         return None
 
     def set_input_files(self, files):
-        if self._kind == "label":
-            self._page.uploaded[self._target] = list(files)
+        name = self._control_name()
+        if name is not None:
+            self._page.uploaded[name] = list(files)
 
     def fill(self, value):
         return None
@@ -83,11 +149,22 @@ class _FakeLocator:
 
     def evaluate(self, script, *args, **kwargs):
         if self._kind == "selector" and self._target == "form":
+            if "contract" in script:
+                return _matcher_controls(self._page.current_rows())
             if "querySelectorAll" in script:
                 return self._page.structural_controls()
             return True
-        if self._kind == "label" and "input.files" in script:
-            files = self._page.uploaded.get(self._target, [])
+        if self._kind in ("label", "selector") and "getClientRects" in script:
+            row = self._control()
+            if row is None:
+                return None
+            return {
+                "tag": row["tag"], "input_type": row["input_type"], "name": row["name"],
+                "id": row.get("id"), "visible": True,
+            }
+        if self._kind in ("label", "selector") and "input.files" in script:
+            name = self._control_name()
+            files = self._page.uploaded.get(name, [])
             return [
                 {
                     "name": item["name"],
@@ -108,9 +185,11 @@ class _FakePage:
         self.on_submit = on_submit
         self.stage = "pre_review"
 
+    def current_rows(self):
+        return _PRE_REVIEW if self.stage == "pre_review" else _CONFIRMATION
+
     def structural_controls(self):
-        rows = _PRE_REVIEW if self.stage == "pre_review" else _CONFIRMATION
-        return _structural_controls(rows)
+        return _structural_controls(self.current_rows())
 
     def set_default_timeout(self, timeout_ms):
         return None
@@ -186,6 +265,7 @@ class AmbiguousSubmission145Tests(unittest.TestCase):
         verify_discovered_jobs(self.store)
         self.job = next(job for job in self.store.jobs("fixture") if job["requisition"] == "B")
         self.app_id = prepare(self.store, self.job["id"], "fixture", self.root)
+        record_mock_slot_reviews(self.store, self.app_id, self.origin)
 
     def tearDown(self):
         self.fixture.__exit__(None, None, None)

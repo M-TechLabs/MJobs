@@ -423,6 +423,7 @@ def _application_events(connection, profile_id, apps_by_id, start, end):
     bindings = connection.execute(
         select(resume_outcome_bindings.c.id, resume_outcome_bindings.c.application_id).where(
             resume_outcome_bindings.c.profile_id == profile_id,
+            resume_outcome_bindings.c.retracted_at.is_(None),
         )
     ).mappings().all()
     binding_to_application = {
@@ -439,7 +440,8 @@ def _application_events(connection, profile_id, apps_by_id, start, end):
                 resume_outcome_events.c.binding_id,
                 resume_outcome_events.c.kind,
                 resume_outcome_events.c.observed_at,
-            ).where(resume_outcome_events.c.binding_id.in_(chunk))
+            ).where(resume_outcome_events.c.binding_id.in_(chunk),
+                    resume_outcome_events.c.retracted_at.is_(None))
         ).mappings():
             stage = _OUTCOME_STAGES.get(row["kind"])
             if stage is None:

@@ -287,6 +287,18 @@ def exercise(report, root, timeout):
                     passed(active, "isolated Playwright Chromium launched; production worker heartbeat is not covered")
 
                     active = "Dry-run mode functional"
+                    # A saved answer fills only after it is reviewed for this
+                    # application, so record that review for each form question.
+                    from services.applications.mock_answer_bindings import (
+                        MOCK_ANSWER_SLOTS, bind_mock_answer_slots)
+                    from services.applications.preflight import questionnaire_fingerprint
+                    questionnaire = fixture.get(origin + "/ats/questions/B").json()
+                    reviewed_slots = bind_mock_answer_slots(store.profile(profile["id"])["answers"])
+                    for slot_id, label in MOCK_ANSWER_SLOTS.items():
+                        call("POST", app_path + "/answers/review", json={
+                            "question_id": slot_id, "question": label,
+                            "answer_id": reviewed_slots[slot_id].id,
+                            "form_fingerprint": questionnaire_fingerprint(questionnaire)})
                     dry = call("POST", app_path + "/mock-run", json={"submit": False})
                     execute(dry)
                     dry_result = call("GET", app_path)

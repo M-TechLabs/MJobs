@@ -8,6 +8,8 @@ from services.applications.form_analysis import (
     MAX_OPTIONS,
     analyze_controls,
 )
+from services.applications.adapters.greenhouse import GreenhouseApplicationAdapter
+from services.applications.form_review import analyze_form_html
 
 
 class ApplicationFormAnalysisTests(unittest.TestCase):
@@ -113,6 +115,69 @@ class ApplicationFormAnalysisTests(unittest.TestCase):
             with self.subTest(result=result):
                 self.assertEqual(result["status"], "UNKNOWN")
                 self.assertEqual(result["fields"], [])
+
+    def test_identifier_spelling_and_credential_precedence_drive_review_flags(self):
+        sensitive_ids = (
+            "work_authorization", "workAuthorization", "socialSecurityNumber",
+            "social_security_number", "dateOfBirth", "candidate_gender",
+            "candidateSSN", "salaryExpectations",
+        )
+        credential_ids = (
+            "password_confirmation", "passwordConfirmation", "refresh_token",
+            "refreshToken", "user_api_key",
+        )
+        expected = (
+            [(identifier, "SENSITIVE") for identifier in sensitive_ids]
+            + [(identifier, "CREDENTIAL") for identifier in credential_ids]
+        )
+        route_url = "https://boards.greenhouse.io/example/jobs/1234"
+        for identifier, classification in expected:
+            with self.subTest(identifier=identifier):
+                analysis = analyze_controls([{
+                    "tag": "input", "name": identifier, "id": identifier,
+                    "input_type": "text",
+                }])
+                self.assertEqual(analysis["status"], "PASS")
+                self.assertEqual(analysis["fields"][0]["sensitivity"], classification)
+                self.assertTrue(GreenhouseApplicationAdapter.requires_human_review(analysis))
+
+                html = (f'<form><input id="{identifier}" name="{identifier}" '
+                        'type="text"></form>')
+                report = analyze_form_html("greenhouse", html, route_url=route_url)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                self.assertEqual(report["fields"][0]["review_reason"],
+                                 f"{classification}_FIELD")
+                self.assertEqual(report["fields"][0]["id"], identifier)
+
+        for identifier in ("homepage", "packageVersion", "contact_email"):
+            with self.subTest(benign=identifier):
+                analysis = analyze_controls([{
+                    "tag": "input", "name": identifier, "id": identifier,
+                    "input_type": "text",
+                }])
+                self.assertEqual(analysis["status"], "PASS")
+                self.assertEqual(analysis["fields"][0]["sensitivity"], "STANDARD")
+                self.assertFalse(GreenhouseApplicationAdapter.requires_human_review(analysis))
+
+    def test_conflicting_context_alias_cannot_demote_sensitive_taxonomy_field(self):
+        cases = (
+            {"labels": ["Willing to travel"], "nearby_text": "Contact email"},
+            {"labels": ["Willing to relocate"], "section_heading": "Contact email"},
+            {"labels": ["Upload resume"], "fieldset_legend": "Contact email"},
+            {"labels": ["Contact email"], "nearby_text": "Willing to travel"},
+        )
+        for metadata in cases:
+            with self.subTest(metadata=metadata):
+                analysis = analyze_controls([{
+                    "tag": "input", "id": "q1", "name": "q1",
+                    "input_type": "text", **metadata,
+                }])
+                self.assertEqual(analysis["status"], "PASS")
+                field = analysis["fields"][0]
+                self.assertEqual(field["sensitivity"], "SENSITIVE")
+                self.assertFalse(field["offline_eligible"])
+                self.assertTrue(GreenhouseApplicationAdapter.requires_human_review(analysis))
 
 
 if __name__ == "__main__":

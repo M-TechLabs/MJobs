@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 import hashlib
+import json
 from urllib.parse import urlsplit
 
 from sqlalchemy import select
@@ -21,6 +22,7 @@ FIRST_PARTY_PROVIDERS = {
     "ashby",
     "workday",
     "workable",
+    "recruitee",
     "smartrecruiters",
     "jobvite",
     "icims",
@@ -490,6 +492,171 @@ def source_provenance_inventory(postings):
         }
         for row in postings
     ]
+
+
+CHANNEL_POLICIES = frozenset({"SINGLE_APPLICATION", "SEPARATE_APPLICATIONS"})
+
+
+def validate_application_channel_policy(value):
+    if value is None:
+        return "SINGLE_APPLICATION"
+    if not isinstance(value, str) or value.upper() not in CHANNEL_POLICIES:
+        raise ValueError("APPLICATION_CHANNEL_POLICY_INVALID")
+    return value.upper()
+
+
+def application_channel_policy(profile):
+    preferences = (profile or {}).get("preferences") or {}
+    return validate_application_channel_policy(
+        preferences.get("application_channel_policy")
+    )
+
+
+def route_channel_proof(route):
+    """Return an evidence-backed distinct submission channel key, or None.
+
+    Only qualified verified ATS or verified employer routes prove a distinct
+    submission system. Aggregator redirects, trusted boards and unknown routes
+    remain planning aliases and never justify a separate application.
+    """
+    if not isinstance(route, Mapping):
+        return None
+    authority = str(route.get("authority") or "").upper()
+    if authority not in {"VERIFIED_ATS", "VERIFIED_EMPLOYER"}:
+        return None
+    company_id = route.get("company_id")
+    if (not isinstance(company_id, str) or not company_id.strip()
+            or len(company_id) > 128):
+        return None
+    if authority == "VERIFIED_ATS":
+        normalized = canonical_ats_identity(route)
+        if normalized is not None:
+            payload = [
+                normalized["company_id"],
+                str(normalized["provider"]).casefold(),
+                str(normalized["tenant"]).casefold(),
+                str(normalized["requisition"]).casefold(),
+            ]
+            return "ats:" + json.dumps(payload, separators=(",", ":"), ensure_ascii=True)
+        provider = route.get("provider")
+        tenant = route.get("tenant")
+        requisition = route.get("requisition")
+        if (not isinstance(provider, str) or not provider
+                or len(provider) > 64
+                or provider.casefold() not in FIRST_PARTY_PROVIDERS
+                or not isinstance(tenant, str) or not tenant.strip()
+                or len(tenant) > 128
+                or not isinstance(requisition, str) or not requisition.strip()
+                or len(requisition) > 128
+                or requisition.casefold().startswith("redirect-")
+                or any(ord(character) < 32 or character.isspace()
+                       for character in provider + tenant + requisition)):
+            return None
+        payload = [
+            company_id,
+            provider.casefold(),
+            tenant.casefold(),
+            requisition.casefold(),
+        ]
+        return "ats:" + json.dumps(payload, separators=(",", ":"), ensure_ascii=True)
+    canonical = canonical_application_url(route.get("url"))
+    if not isinstance(canonical, str) or not canonical or len(canonical) > 2000:
+        return None
+    return "employer:" + json.dumps(
+        [company_id, canonical], separators=(",", ":"), ensure_ascii=True,
+    )
+
+
+def same_application_channel(route_a, route_b):
+    """Return whether two routes resolve to the same application channel."""
+    proof_a = route_channel_proof(route_a)
+    proof_b = route_channel_proof(route_b)
+    if proof_a is not None and proof_b is not None:
+        return proof_a == proof_b
+    try:
+        return route_underlying_key(route_a) == route_underlying_key(route_b)
+    except (TypeError, ValueError, AttributeError):
+        return False
+
+
+def distinct_proven_channels(route_a, route_b):
+    """True only when both routes prove genuinely different submission systems."""
+    proof_a = route_channel_proof(route_a)
+    proof_b = route_channel_proof(route_b)
+    return proof_a is not None and proof_b is not None and proof_a != proof_b
+
+
+def application_channel_id(job_id, profile_id, route):
+    proof = route_channel_proof(route)
+    if proof is None:
+        raise ValueError("APPLICATION_CHANNEL_EVIDENCE_REQUIRED")
+    return identity("application-channel", job_id, profile_id, proof)
+
+
+def plan_preparation_application(
+        job_id, profile_id, target_route, existing_applications,
+        routes_by_id, policy="SINGLE_APPLICATION"):
+    """Choose the existing or new application representing the target channel.
+
+    The legacy deterministic application ID remains the first application for a
+    job/profile. Additional separate channel applications receive a channel
+    scoped deterministic ID only when the user policy allows separate
+    applications and the persisted evidence proves a different system.
+    """
+    policy = validate_application_channel_policy(policy)
+    ordered = sorted(
+        (dict(application) for application in existing_applications),
+        key=lambda application: (
+            str(application.get("created_at") or ""), str(application.get("id") or ""),
+        ),
+    )
+    if not ordered:
+        return {
+            "application_id": identity(job_id, profile_id),
+            "existing": None,
+            "mode": "NEW_PRIMARY",
+            "channel_key": route_channel_proof(target_route),
+        }
+    matches = []
+    for application in ordered:
+        existing_route = routes_by_id.get(application.get("route_id"))
+        if (application.get("route_id") == target_route.get("id")
+                or (existing_route is not None
+                    and same_application_channel(existing_route, target_route))):
+            matches.append(application)
+    if len(matches) > 1:
+        exact = [
+            application for application in matches
+            if application.get("route_id") == target_route.get("id")
+        ]
+        if len(exact) != 1:
+            raise ValueError("APPLICATION_CHANNEL_AMBIGUOUS")
+        matches = exact
+    if matches:
+        return {
+            "application_id": matches[0]["id"],
+            "existing": matches[0],
+            "mode": "SAME_CHANNEL",
+            "channel_key": route_channel_proof(target_route),
+        }
+    if policy == "SEPARATE_APPLICATIONS":
+        for application in ordered:
+            existing_route = routes_by_id.get(application.get("route_id"))
+            if (existing_route is None
+                    or not distinct_proven_channels(existing_route, target_route)):
+                raise ValueError("APPLICATION_CHANNEL_EVIDENCE_REQUIRED")
+        return {
+            "application_id": application_channel_id(job_id, profile_id, target_route),
+            "existing": None,
+            "mode": "NEW_SEPARATE_CHANNEL",
+            "channel_key": route_channel_proof(target_route),
+        }
+    return {
+        "application_id": ordered[0]["id"],
+        "existing": ordered[0],
+        "mode": "SAME_APPLICATION_ROUTE_CHANGE",
+        "channel_key": route_channel_proof(target_route),
+    }
 
 
 def canonical_ats_identity(route):

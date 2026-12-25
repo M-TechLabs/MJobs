@@ -486,7 +486,7 @@ def _binding_aliases(connection, company_id):
     return tuple(connection.execute(select(m.company_aliases.c.alias).where(
         m.company_aliases.c.company_id == company_id,
         m.company_aliases.c.verified.is_(True),
-        m.company_aliases.c.alias_type != "VERIFIED_NAME",
+        m.company_aliases.c.alias_type != "FORMER",
     )).scalars())
 
 
@@ -508,7 +508,7 @@ def _company_name_bound(connection, row):
     if not isinstance(current, str) or not current.strip():
         return False
     # Only the current name and explicit verified aliases count. A former name
-    # recorded as VERIFIED_NAME does not make a summary about it current again.
+    # does not make a summary about it current again.
     allowed = {normalize_company_name(current)}
     allowed.update(normalize_company_name(value)
                    for value in _binding_aliases(connection, row["company_id"]))

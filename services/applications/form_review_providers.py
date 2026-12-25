@@ -21,8 +21,9 @@ _SAFE_TYPES = {
 _SAFE_REASON = re.compile(r"[A-Z][A-Z0-9_]{0,63}\Z")
 _ASCII_ROUTE_PROVIDERS = frozenset({
     "smartrecruiters", "workable", "teamtailor", "bamboohr",
-    "greenhouse", "lever", "ashby", "breezy", "icims", "generic_html",
-    "workday", "recruitee",
+    "greenhouse", "lever", "ashby", "breezy", "icims", "oracle_taleo",
+    "generic_html", "dayforce", "workday", "recruitee", "jobvite",
+    "successfactors",
 })
 # Built-ins whose saved-page review never yields fields. Their inspection needs a
 # live DOM (or, for BambooHR, is not implemented), so the durable review reports
@@ -288,9 +289,15 @@ def analyze_application_form(provider, html, *, route_url, registry=None) -> dic
             return adapter.analyze_form(html, route_url=route["url"])
         if normalized_provider == "icims":
             return adapter.analyze_form(html, route_url=route["url"])
+        if normalized_provider == "oracle_taleo":
+            return adapter.analyze_form(html, route_url=route["url"])
+        if normalized_provider == "jobvite":
+            return adapter.analyze_form(html, route_url=route["url"])
         if normalized_provider == "workday":
             return _workday_report(analyze_workday_form_html(html))
         if normalized_provider == "breezy":
+            return adapter.analyze_form(html, route_url=route["url"])
+        if normalized_provider == "dayforce":
             return adapter.analyze_form(html, route_url=route["url"])
         if normalized_provider in _DOM_ONLY_PROVIDERS:
             # These adapters require computed DOM visibility/interactivity and
@@ -299,6 +306,8 @@ def analyze_application_form(provider, html, *, route_url, registry=None) -> dic
         if normalized_provider == "bamboohr":
             report = adapter.analyze_form(html)
             return {"status": "REVIEW_REQUIRED", "reason": report["reason"], "fields": []}
+        if normalized_provider == "successfactors":
+            return adapter.analyze_form(html, route_url=route["url"])
         if normalized_provider == "generic_html":
             # Generic controls are metadata-only and remain human-reviewed.
             return adapter.analyze_form(html)

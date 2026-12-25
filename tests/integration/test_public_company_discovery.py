@@ -1187,7 +1187,8 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
 
     def test_stale_fixture_operation_remains_blocked_in_personal_mode(self):
         with patch.dict(os.environ,self.env):
-            queued=queue_company_discovery(self.store,self.candidate,'USER_ADDED_COMPANY')
+            queued=queue_company_discovery(self.store,self.candidate,'USER_ADDED_COMPANY',
+                                           profile_id='fixture')
             with patch.object(PublicCompanyClient,'get',side_effect=AssertionError('No egress allowed')):
                 result=execute_operation(queued['operation_id'])
         self.assertEqual(result['error_category'],'FIXTURE_OPERATION_DISABLED')
@@ -1239,7 +1240,8 @@ class PublicCompanyDiscoveryTests(unittest.TestCase):
         def deny(client,url,deadline):
             return httpx.Response(200,text='User-agent: *\nDisallow: /',request=httpx.Request('GET',url))
         with patch.dict(os.environ,self.env),patch.object(PublicCompanyClient,'_request_once',deny):
-            queued=queue_company_discovery(self.store,self.candidate,'USER_ADDED_COMPANY',public=True)
+            queued=queue_company_discovery(self.store,self.candidate,'USER_ADDED_COMPANY',
+                                           profile_id='fixture',public=True)
             result=execute_operation(queued['operation_id'])
             self.assertEqual(result['status'],'BLOCKED')
             self.assertEqual(result['error_category'],'ROBOTS_DENIED')

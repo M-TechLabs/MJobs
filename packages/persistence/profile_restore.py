@@ -7,8 +7,8 @@ from pathlib import Path
 import re
 import stat
 import tempfile
+from datetime import date, datetime, timedelta, timezone
 from typing import Any
-from datetime import datetime, timedelta, timezone
 
 from sqlalchemy import select, text
 
@@ -34,6 +34,7 @@ from services.documents.private_storage import (
     PrivateStorageError, create_private_directory, require_private_directory,
     require_private_file_descriptor, require_private_file_path,
 )
+from services.company_discovery.domains import exact_company_name_key
 from services.documents.uploads import validate_resume
 from services.tracking.applications import (
     EXTERNAL_REPORT_SOURCES,
@@ -55,6 +56,14 @@ _TRACKING_STATUS_FIELDS = _TRACKING_COMMON_FIELDS | {"status", "attribution"}
 _TRACKING_EXTERNAL_FIELDS = _TRACKING_COMMON_FIELDS | {
     "source", "applied_at", "application_url",
 }
+
+
+def _valid_applied_on(value: str) -> bool:
+    try:
+        parsed = date.fromisoformat(value)
+    except ValueError:
+        return False
+    return parsed <= (datetime.now(timezone.utc) + timedelta(days=1)).date()
 
 
 class ProfileRestoreError(ValueError):
@@ -106,6 +115,7 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
     preferences["company_discovery"]["company_search_approval"] = None
     preferences["company_discovery"]["employer_verification"] = disabled_preference()
     preferences["application_route_preference"] = "USER_CHOICE"
+    preferences["application_channel_policy"] = "SINGLE_APPLICATION"
     preferences["automation_switches"]["auto_submit_enabled"] = False
     sensitive_categories = (
         "RACE_ETHNICITY", "RELIGION", "SEX_GENDER", "DISABILITY",
@@ -234,6 +244,7 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
     normalized_history = {}
     history_limits = {
         "companies": 10_000, "jobs": 10_000, "application_routes": 10_000,
+        "confirmed_company_names": 10_000,
         "job_matches": 10_000, "applications": 10_000,
         "application_tracking": 10_000,
         "application_route_choices": 10_000, "documents": 10_000, "attempts": 10_000,
@@ -282,6 +293,18 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
             raise ProfileRestoreInvalidPlan("Restore route linkage is invalid")
         if not all(isinstance(row.get(key), str) for key in ("provider", "tenant", "requisition", "url")):
             raise ProfileRestoreInvalidPlan("Restore route is invalid")
+    company_names = {row["id"]: row.get("name") for row in normalized_history["companies"]}
+    confirmed_company_ids = set()
+    for row in normalized_history["confirmed_company_names"]:
+        company_id = row.get("company_id")
+        if (company_id not in company_ids or company_id in confirmed_company_ids
+                or not exact_company_name_key(row.get("company_name"))
+                or row["company_name"] != company_names[company_id]
+                or not isinstance(row.get("job_id"), str)
+                or not isinstance(row.get("created_at"), str)
+                or len(row["created_at"]) > 64):
+            raise ProfileRestoreInvalidPlan("Restore company confirmation is invalid")
+        confirmed_company_ids.add(company_id)
     for row in normalized_history["applications"]:
         if (row.get("job_id") not in job_ids or row.get("route_id") not in route_ids
                 or not isinstance(row.get("state"), str) or not isinstance(row.get("target"), str)
@@ -378,10 +401,13 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
             or len(binding_ids) != len(normalized_history["resume_outcome_bindings"])):
         raise ProfileRestoreInvalidPlan("Restore outcome history identity is invalid")
     binding_fields = {"id", "application_id", "document_id", "document_version",
-                      "document_sha256", "variant_id", "reported_at", "created_at"}
+                      "document_sha256", "variant_id", "reported_at", "applied_on",
+                      "created_at"}
     documents_by_id = {row.get("id"): row for row in normalized_history["documents"]}
     seen_binding_applications = set()
+    normalized_bindings = []
     for row in normalized_history["resume_outcome_bindings"]:
+        row = dict(row)
         if (set(row) - binding_fields
                 or row.get("application_id") not in application_ids
                 or not isinstance(row.get("document_id"), str)
@@ -395,6 +421,19 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
                 or not isinstance(row.get("reported_at"), str)
                 or not isinstance(row.get("created_at"), str)):
             raise ProfileRestoreInvalidPlan("Restore outcome binding is invalid")
+        if "applied_on" in row:
+            applied_on = row.get("applied_on")
+        elif source_schema_version == 2:
+            # Schema-2 backups exported before applied_on existed stay
+            # restorable; derive the UTC day like the migration backfill.
+            applied_on = row["reported_at"][:10]
+        else:
+            applied_on = None
+        if (not isinstance(applied_on, str)
+                or not re.fullmatch(r"\d{4}-\d{2}-\d{2}", applied_on)
+                or not _valid_applied_on(applied_on)):
+            raise ProfileRestoreInvalidPlan("Restore outcome binding is invalid")
+        row["applied_on"] = applied_on
         source_document = documents_by_id.get(row["document_id"])
         if (source_document is not None
                 and (source_document.get("application_id") != row["application_id"]
@@ -405,6 +444,8 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
         if row["application_id"] in seen_binding_applications:
             raise ProfileRestoreInvalidPlan("Restore outcome binding is duplicated")
         seen_binding_applications.add(row["application_id"])
+        normalized_bindings.append(row)
+    normalized_history["resume_outcome_bindings"] = normalized_bindings
     event_fields = {"id", "binding_id", "kind", "observed_at", "created_at"}
     for row in normalized_history["resume_outcome_events"]:
         if (set(row) - event_fields
@@ -775,8 +816,18 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                            for row in history["companies"]}
             route_ids = {row["id"]: identity("restored-route", profile["id"], fingerprint, row["id"])
                          for row in history["application_routes"]}
-            app_ids = {row["id"]: identity(job_ids[row["job_id"]], profile["id"])
-                       for row in history["applications"]}
+            app_ids = {}
+            primary_jobs = set()
+            for row in list(history["applications"]):
+                target_job_id = job_ids[row["job_id"]]
+                if row["job_id"] not in primary_jobs:
+                    primary_jobs.add(row["job_id"])
+                    app_ids[row["id"]] = identity(target_job_id, profile["id"])
+                else:
+                    app_ids[row["id"]] = identity(
+                        "restored-application-channel",
+                        target_job_id, profile["id"], row["id"],
+                    )
             doc_ids = {row["id"]: identity("restored-document", profile["id"], fingerprint, row["id"])
                        for row in history["documents"]}
             for row in history["companies"]:
@@ -796,6 +847,20 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                     requisition=row["requisition"], title=row["title"],
                     description=row["description"], skills=row["skills"],
                     location=row["location"], remote_type=row["remote_type"], attributes={},
+                ))
+            # The user's own exact-name confirmations follow the recreated
+            # companies, scoped to the new profile only.
+            for row in history["confirmed_company_names"]:
+                restored_company_id = company_ids[row["company_id"]]
+                restored_job_id = job_ids.get(row["job_id"]) or next(
+                    job_ids[route["job_id"]] for route in history["application_routes"]
+                    if route["company_id"] == row["company_id"])
+                connection.execute(m.company_name_confirmations.insert().values(
+                    id=identity("company-name-confirmation", profile["id"],
+                                restored_company_id),
+                    profile_id=profile["id"], company_id=restored_company_id,
+                    company_name=row["company_name"], job_id=restored_job_id,
+                    created_at=row["created_at"],
                 ))
             archived_discovery = []
             for row in history["company_discovery_history"]:
@@ -950,6 +1015,7 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                     variant_id=resume_variant_id(
                         profile["id"], target_binding_id, row["document_sha256"]),
                     reported_at=row["reported_at"], request_id=target_binding_id,
+                    applied_on=row["applied_on"],
                     created_at=row["created_at"],
                 ))
             for row in history["resume_outcome_events"]:

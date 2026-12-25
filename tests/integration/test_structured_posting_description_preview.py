@@ -128,7 +128,7 @@ class StructuredPostingDescriptionPreviewTests(unittest.TestCase):
         profile = self.store.profile("fixture")
         with self.store.engine.connect() as connection:
             verified_identity = company_identity_verified(
-                connection, saved_job["id"], saved_job["company_id"])
+                connection, saved_job["id"], saved_job["company_id"], "fixture")
         self.assertTrue(verified_identity)
         preview = build_cover_letter_preview(
             profile,

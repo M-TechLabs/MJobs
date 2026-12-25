@@ -53,7 +53,7 @@ Without independent employer-domain evidence, the request waits for website revi
 
 No failed operation is automatically reopened. Explicit review can retry terminal failures with a new revision. Fresh intake after a changed source can renew a non-running request while auditing previous authorization and preserving the old operation. Dismissals remain dismissed. Migration fabricates no historical requests and refuses a populated downgrade.
 
-MJ-REQ-054/056/060 remain PARTIAL: Configured intake, rescoring, explicit preferred-company decisions, saved companies, supported broken-feed triggers and reviewed route-save `NEW_ATS_TENANT` intents are wired. Blocked application redirects expose review-only `NEW_ATS_TENANT` hints for all structurally tenant-qualified providers (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Jobvite and Workday) without fetching the denied destination or granting authority. Structurally qualified resolver providers beyond Greenhouse/Lever (Ashby, Workable, SmartRecruiters, Jobvite, Workday) persist exact route/tenant provenance and refuse unknown, ambiguous or unverified inputs; approval and collection remain limited to the Greenhouse/Lever bounded collectors, and cross-provider repeated-aggregator triggers remain open. A preferred decision from job detail binds the selected posting to the employer, commits preference and discovery intent together, and reuses coalesced requests, policy caps, verified-origin admission and website review. When an explicit preference omits job context, the service selects one deterministic source-backed job for that company: highest current-profile match score first (job-id tie-break), with stale/unmatched-profile source-backed jobs eligible as NULL-score fallbacks ordered after matched jobs; fictional fixture jobs are excluded and the candidate must belong to that job's posting and company source. Ordered rows are scanned in bounded pages (64 rows, one ownership lookup per page) without a pre-eligibility cap, or the preference keeps an explicit nonqueued outcome when no eligible job exists. Replays never create another operation; manual/source-less jobs preserve the preference with an explicit nonqueued outcome. Automatic official-domain acquisition is not implemented, so typical shared-board jobs require review. Supported company-feed scheduling revalidates authorization before egress and import. Source monitoring indicators do not certify current employer identity. Save company uses the exact active profile and selected job, posting and candidate. The saved decision and discovery intent commit together under the existing origin and policy gates. Removing a saved company leaves job tracking and preferences independent.
+MJ-REQ-054/056/060 remain PARTIAL: Configured intake, rescoring, explicit preferred-company decisions, saved companies, supported broken-feed and first-party collector failure triggers and reviewed route-save `NEW_ATS_TENANT` intents are wired. Blocked application redirects expose review-only `NEW_ATS_TENANT` hints for all structurally tenant-qualified providers (Greenhouse, Lever, Ashby, Workable, SmartRecruiters, Jobvite, Recruitee and Workday) without fetching the denied destination or granting authority. Structurally qualified resolver providers beyond Greenhouse/Lever (Ashby, Workable, SmartRecruiters, Jobvite, Recruitee and Workday) persist exact route/tenant provenance and refuse unknown, ambiguous or unverified inputs. Workable is a bounded collector provider, so reviewed `NEW_ATS_TENANT` approval queues one bounded `COMPANY_DISCOVER` operation after employer-origin verification. Collector-less providers (Ashby, SmartRecruiters, Jobvite, Workday and Recruitee) keep `NEW_ATS_TENANT` intents in `NEEDS_ORIGIN_REVIEW` with no queued operation, and approval refuses with `VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED` until bounded collectors/enrollment exist; this remains a PARTIAL gap for MJ-REQ-056 because the trigger text says to queue discovery when an application redirect exposes a new ATS tenant without qualifying provider support. Approval and collection remain limited to the Greenhouse/Lever/Workable bounded collectors, while repeated-aggregator triggers use transitive clusters of verified alias/domain links and refuse unverified name-only links. A preferred decision from job detail binds the selected posting to the employer, commits preference and discovery intent together, and reuses coalesced requests, policy caps, verified-origin admission and website review. When an explicit preference omits job context, the service selects one deterministic source-backed job for that company: highest current-profile match score first (job-id tie-break), with stale/unmatched-profile source-backed jobs eligible as NULL-score fallbacks ordered after matched jobs; fictional fixture jobs are excluded and the candidate must belong to that job's posting and company source. Ordered rows are scanned in bounded pages (64 rows, one ownership lookup per page) without a pre-eligibility cap, or the preference keeps an explicit nonqueued outcome when no eligible job exists. Replays never create another operation; manual/source-less jobs preserve the preference with an explicit nonqueued outcome. Automatic official-domain acquisition is not implemented, so typical shared-board jobs require review. Configured first-party Greenhouse/Lever API collectors that are enabled and bound to exactly one enabled, automatically discovered company source with a verified employer origin queue one bounded, profile-scoped `KNOWN_SOURCE_BROKEN` rediscovery after a structural break or three consecutive retryable failures; the worker revalidates the exact source binding, verified employer origin, profile policy, persisted failure category, and current broken state before egress or enrollment, and only the exact running operation may pass its own backoff/cooldown, `COLLECTING`, and post-success recovered transitions. Supported company-feed scheduling revalidates authorization before egress and import. Source monitoring indicators do not certify current employer identity. Save company uses the exact active profile and selected job, posting and candidate. The saved decision and discovery intent commit together under the existing origin and policy gates. Removing a saved company leaves job tracking and preferences independent.
 
 ## Reviewed recurring public-feed monitoring
 
@@ -67,8 +67,52 @@ Use the intended local `MJOBS_DATABASE_URL` with `python -m cli.company_source_m
 
 Migration backfills no monitoring grants and refuses a populated downgrade. Sources exposes review, interval, run-now, status, last attempt and effective next check. The explicit Verify action uses the selected profile, source version and monitor revision to queue a bounded endpoint check. Its durable, profile-scoped result can report an available, changed or unavailable endpoint. Verification leaves job imports, source authority and monitoring health unchanged.
 
+A cross-origin career redirect denied by the bounded public client records review-only `COMPANY_ATS_DETECTION_REVIEW` evidence when the denied Location is a canonical public ATS URL. Detection uses only the supplied redirect evidence; the destination is never fetched, raw Location, query and body data are not persisted, and the prior source, jobs and history remain unchanged. Replacement enrollment stays review-gated; unsupported Workday replacement still requires a separately approved collector.
+
 ## Sampled application-link observations
 
 PUBLIC_HTTPS feed refreshes use the same robots-aware, origin-bound client for up to five distinct accepted posting identities. A UTC-day/hash ordering rotates samples without new clients, retry or submission. Exactly one bounded JSON-LD JobPosting must agree with the imported external identifier, title and full requested/final URL before declaring a match. HTTP 404/410 are observed negative link results; blocked, missing, conflicting and unsupported identity remains UNKNOWN. This proves declared identity only, not employer authority, a usable application form or current job availability.
 
 Reports are revalidated against the raw SHA-256, exact URL, endpoint and time before insertion beside their immutable candidate and source-quality batch. Successful import, source last-success and observations commit together; failures retain their own collection observation. No backfill or route replacement is performed. The API/UI shows sampled/conclusive/unknown counts and accepted feed rows (which can repeat identities). Quality uses only conclusive checks; UNKNOWN is never zero accuracy. Other ATS origins need independently authorized provider scope; periodic collection is supported for reviewed same-origin feeds, while full MJ-REQ-083 acceptance remains open.
+
+## Exact company-name confirmation and non-English limitation
+
+Cover letters require a profile-scoped exact company-name confirmation in
+`company_name_confirmations`: the active profile confirmed the exact current
+displayed name of the company currently attached to the job. The comparison applies
+no Unicode compatibility folding, case folding, whitespace collapsing or punctuation
+removal; punctuation/emoji-only names are rejected. Confirmation is bound to the
+profile, company identity and current job employer: another profile or company is
+never authorized, and a renamed company or reassigned job invalidates it until the
+user confirms the new exact current name. A confirmation writes only that profile's
+row: it never records a company alias or domain, so company resolution and other
+profiles are unaffected, and global aliases never count as a confirmation. Profile
+backups carry current confirmations in `confirmed_company_names` (the export
+sanitizer drops keys containing "confirmation"); restore recreates them for the new
+profile only, for recovered companies whose name matches exactly.
+
+The gate applies to new generation, preview and approval. Letters saved before it
+existed are not re-gated, and job evidence quoted from a posting is not scanned for
+other organization names.
+
+`POST /profiles/{profile_id}/jobs/{job_id}/company-name-confirmation` is the
+production path for every job source, including Greenhouse/Lever collector postings
+and manual jobs without verified domain evidence. It authorizes the active profile
+and a job that is a current match or owned application, requires the exact current
+company name, records only the profile/company confirmation, and verifies the same
+cover-letter identity gate inside the transaction before reporting success; it never
+creates or upgrades domain evidence. A confirmation for the same profile and company
+counts for all of that company's jobs regardless of posting source. The job and
+application cover-letter review surfaces show a small explicit confirmation prompt
+when a letter is blocked with `COVER_LETTER_COMPANY_UNVERIFIED`; failed confirmations
+keep the prompt visible and retryable. The separate fixture identity route remains
+FIXTURE-only and also records the profile-scoped confirmation.
+
+Known limitation: generated company-context refresh still uses the ASCII
+`normalize_company_name` helper for employer-statement extraction/attribution and
+generated-context binding. Wholly non-Latin names (and mixed names whose Latin
+portion normalizes to empty) therefore still cannot refresh company details. Full
+non-English normalization support is not implemented; those names instead always
+require exact explicit user confirmation before cover-letter use, and the profile
+confirmation route/prompt lets the user confirm so letters are not permanently
+blocked.

@@ -1,5 +1,6 @@
 import React from 'react';
 import { AutomationGlobalSwitches } from './automation-global-switches';
+import { SourceSubmissionPolicyEditor } from './source-submission-policy';
 import { Icon } from './icons';
 import type { AutomationScreenProps as BaseAutomationScreenProps } from './navigation';
 import {
@@ -21,6 +22,12 @@ import './automation-screen.css';
 export type AutomationScreenProps = BaseAutomationScreenProps & {
   /** Human-readable active profile name displayed instead of the raw profile ID. */
   profileName?: string;
+  /** Optional company schedule IDs whose company-wide automation is paused. */
+  pausedCompanyIds?: ReadonlySet<string> | ReadonlyArray<string>;
+  /** Optional callback to pause or resume all automation for a company. */
+  onToggleCompanyPause?: (scheduleId: string, paused: boolean) => void;
+  /** Company schedule ID currently updating its pause state. */
+  pausingCompanyId?: string | null;
 };
 
 function scheduleInterval(seconds: number | null): string {
@@ -64,8 +71,15 @@ export function AutomationScreen({
   savedSearchSchedules,
   companySchedules,
   companySchedulesPagination,
+  pausedCompanyIds,
+  onToggleCompanyPause,
+  pausingCompanyId = null,
   onRefresh,
 }: AutomationScreenProps) {
+  const pausedCompanySet = React.useMemo(
+    () => (pausedCompanyIds ? new Set(pausedCompanyIds) : new Set<string>()),
+    [pausedCompanyIds],
+  );
   const schedulerLabel = schedulerReady === null
     ? 'Scheduler state unavailable'
     : schedulerReady
@@ -244,6 +258,12 @@ export function AutomationScreen({
         </div>
       </div>
 
+      <SourceSubmissionPolicyEditor
+        profileId={profileId}
+        profileName={profileName}
+        disabled={busy}
+      />
+
       <LedgerSection
         title="Source schedule"
         description="Polling intervals for global sources and reusable saved searches."
@@ -368,23 +388,33 @@ export function AutomationScreen({
         ) : (
           <div className="automation-table-wrap automation-table-companies">
             <RecordTable label="Company discovery schedule">
-              <RecordHeader columns={['Company', 'Status', 'State', 'Cadence', 'Next check']} />
-              {companySchedules.map(schedule => (
+              <RecordHeader
+                columns={onToggleCompanyPause
+                  ? ['Company', 'Status', 'State', 'Cadence', 'Next check', 'Action']
+                  : ['Company', 'Status', 'State', 'Cadence', 'Next check']}
+              />
+              {companySchedules.map(schedule => {
+                const companyPaused = pausedCompanySet.has(schedule.id);
+                return (
                 <RecordRow key={schedule.id}>
                   <RecordCell className="is-primary">{schedule.companyName}</RecordCell>
                   <RecordCell>
                     <span className="automation-cell-label">Status</span>
                     <StatusChip
-                      variant={schedule.enabled ? 'current' : 'stale'}
-                      icon={schedule.enabled ? 'check' : 'clock'}
+                      variant={schedule.enabled && !companyPaused ? 'current' : 'stale'}
+                      icon={schedule.enabled && !companyPaused ? 'check' : 'clock'}
                     >
-                      {schedule.enabled ? 'Enabled' : 'Paused'}
+                      {companyPaused
+                        ? 'Company paused'
+                        : schedule.enabled
+                          ? 'Enabled'
+                          : 'Paused'}
                     </StatusChip>
                   </RecordCell>
                   <RecordCell>
                     <span className="automation-cell-label">State</span>
-                    <StatusChip variant={healthVariant(schedule.status)}>
-                      {schedule.status}
+                    <StatusChip variant={healthVariant(companyPaused ? 'PAUSED' : schedule.status)}>
+                      {companyPaused ? 'PAUSED' : schedule.status}
                     </StatusChip>
                   </RecordCell>
                   <RecordCell>
@@ -399,8 +429,25 @@ export function AutomationScreen({
                       {nextDueLabel(schedule.nextDue)}
                     </span>
                   </RecordCell>
+                  {onToggleCompanyPause && (
+                    <RecordCell>
+                      <span className="automation-cell-label">Action</span>
+                      <Button
+                        variant="secondary"
+                        size="small"
+                        disabled={busy || pausingCompanyId === schedule.id}
+                        aria-label={companyPaused
+                          ? `Resume all automation for ${schedule.companyName}`
+                          : `Pause all automation for ${schedule.companyName}`}
+                        onClick={() => onToggleCompanyPause(schedule.id, !companyPaused)}
+                      >
+                        {companyPaused ? 'Resume company' : 'Pause company'}
+                      </Button>
+                    </RecordCell>
+                  )}
                 </RecordRow>
-              ))}
+                );
+              })}
             </RecordTable>
           </div>
         )}

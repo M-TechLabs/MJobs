@@ -18,7 +18,8 @@ from services.company_discovery.company_context_refresh import (
     refresh_company_context,
     review_generated_company_context,
 )
-from services.company_discovery.domains import record_company_domain
+from services.company_discovery.company_context import company_identity_verified
+from services.company_discovery.domains import confirm_company_name, record_company_domain
 from services.company_discovery.aliases import record_company_alias
 from services.company_discovery.sources import upsert_company_job_source
 from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
@@ -87,6 +88,24 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
     def _write_counts(self):
         return tuple(self._table_count(table) for table in (m.applications, m.documents, m.audit))
 
+    def _rename_company(self, company_name):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == self.job["company_id"]).values(name=company_name))
+        self.job = next(row for row in self.store.jobs("fixture")
+                        if row["id"] == self.job["id"])
+
+    def _identity_verified(self, company_id):
+        with self.store.engine.connect() as connection:
+            return company_identity_verified(
+                connection, self.job["id"], company_id, "fixture")
+
+    def _confirm_profile_name(self, company_name):
+        return confirm_company_name(
+            self.store, self.job["company_id"], company_name,
+            profile_id="fixture", job_id=self.job["id"],
+        )
+
     def _reviewed_feed_context(self, content, request_id):
         domain = "fixture-company.example"
         career_url = f"https://careers.{domain}/jobs"
@@ -99,7 +118,6 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         record_company_domain(
             self.store, self.job["company_id"], domain,
             "VERIFIED_EXISTING_DOMAIN", ["synthetic local preview fixture"],
-            confirmed_company_name=self.job["company"],
         )
         with self.store.engine.begin() as connection:
             posting = connection.execute(select(m.postings).where(
@@ -136,7 +154,6 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         record_company_domain(
             self.store, self.job["company_id"], domain,
             "VERIFIED_EXISTING_DOMAIN", ["synthetic local generated preview fixture"],
-            confirmed_company_name=self.job["company"],
         )
         with self.store.engine.begin() as connection:
             posting = connection.execute(select(m.postings).where(
@@ -279,6 +296,140 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         )
         self.assertEqual(approval.status_code, 422, approval.text)
         self.assertEqual(approval.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
+
+    def test_suffix_only_rename_does_not_keep_verified_name(self):
+        company_id = self.job["company_id"]
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(m.companies.c.id == company_id)
+                               .values(name="Example Systems LLC"))
+        self.job = next(row for row in self.store.jobs("fixture")
+                        if row["id"] == self.job["id"])
+        self.assertFalse(self._identity_verified(company_id))
+        preview = self._request()
+        self.assertEqual(preview.status_code, 422, preview.text)
+        self.assertEqual(preview.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
+        application_id = prepare(self.store, self.job["id"], "fixture", self.root / "documents")
+        with self.store.engine.connect() as connection:
+            kinds = set(connection.execute(select(m.documents.c.kind).where(
+                m.documents.c.application_id == application_id)).scalars())
+        self.assertEqual(kinds, {"resume"})
+
+    def test_unicode_suffix_rename_does_not_keep_verified_name(self):
+        company_id = self.job["company_id"]
+        renamed = "Example Systems Inc. 株式会社"
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(m.companies.c.id == company_id)
+                               .values(name=renamed))
+        self.job = next(row for row in self.store.jobs("fixture")
+                        if row["id"] == self.job["id"])
+        self.assertFalse(self._identity_verified(company_id))
+        preview = self._request()
+        self.assertEqual(preview.status_code, 422, preview.text)
+        self.assertEqual(preview.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
+        application_id = prepare(self.store, self.job["id"], "fixture", self.root / "documents")
+        with self.store.engine.connect() as connection:
+            kinds = set(connection.execute(select(m.documents.c.kind).where(
+                m.documents.c.application_id == application_id)).scalars())
+        self.assertEqual(kinds, {"resume"})
+
+    def test_wholly_non_latin_company_name_can_be_confirmed_and_previewed(self):
+        company_id = self.job["company_id"]
+        company_name = "株式会社テスト"
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(m.companies.c.id == company_id)
+                               .values(name=company_name))
+        self._confirm_profile_name(company_name)
+        self.job = next(row for row in self.store.jobs("fixture")
+                        if row["id"] == self.job["id"])
+        self.assertTrue(self._identity_verified(company_id))
+        preview = self._request()
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertIn(company_name, preview.json()["preview_text"])
+
+    def test_wholly_non_latin_old_confirmation_is_not_reused_for_a_renamed_variant(self):
+        company_id = self.job["company_id"]
+        confirmed_name = "株式会社テスト"
+        self._rename_company(confirmed_name)
+        self._confirm_profile_name(confirmed_name)
+        self.assertTrue(self._identity_verified(company_id))
+
+        # Half-width katakana is NFKC-equivalent to the old confirmed name but
+        # is a different spelling; the old confirmation must not unlock it.
+        renamed = "ｶﾌﾞｼｷｶﾞｲｼｬﾃｽﾄ"
+        self._rename_company(renamed)
+        self.assertFalse(self._identity_verified(company_id))
+        blocked = self._request()
+        self.assertEqual(blocked.status_code, 422, blocked.text)
+        self.assertEqual(blocked.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
+
+        self._confirm_profile_name(renamed)
+        self.assertTrue(self._identity_verified(company_id))
+        preview = self._request()
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertIn(renamed, preview.json()["preview_text"])
+
+    def test_mixed_name_old_confirmation_is_not_reused_for_a_renamed_variant(self):
+        company_id = self.job["company_id"]
+        confirmed_name = "Example Systems Inc. 株式会社"
+        self._rename_company(confirmed_name)
+        self._confirm_profile_name(confirmed_name)
+        self.assertTrue(self._identity_verified(company_id))
+
+        # Full-width Latin characters are NFKC-equivalent to the old confirmed
+        # name but are a different spelling and must require fresh confirmation.
+        renamed = "Ｅｘａｍｐｌｅ Ｓｙｓｔｅｍｓ Ｉｎｃ． 株式会社"
+        self._rename_company(renamed)
+        self.assertFalse(self._identity_verified(company_id))
+        blocked = self._request()
+        self.assertEqual(blocked.status_code, 422, blocked.text)
+        self.assertEqual(blocked.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
+
+        self._confirm_profile_name(renamed)
+        self.assertTrue(self._identity_verified(company_id))
+        preview = self._request()
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertIn(renamed, preview.json()["preview_text"])
+
+    def test_previously_confirmed_old_name_requires_fresh_confirmation(self):
+        company_id = self.job["company_id"]
+        self.assertEqual(self.job["company"], "Example Systems Inc.")
+        renamed = "Example Systems Inc"
+        self._rename_company(renamed)
+        self.assertFalse(self._identity_verified(company_id))
+        blocked = self._request()
+        self.assertEqual(blocked.status_code, 422, blocked.text)
+        self.assertEqual(blocked.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
+        application_id = prepare(self.store, self.job["id"], "fixture", self.root / "documents")
+        with self.store.engine.connect() as connection:
+            kinds = set(connection.execute(select(m.documents.c.kind).where(
+                m.documents.c.application_id == application_id)).scalars())
+        self.assertEqual(kinds, {"resume"})
+
+        self._confirm_profile_name(renamed)
+        self.assertTrue(self._identity_verified(company_id))
+        preview = self._request()
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertIn(renamed, preview.json()["preview_text"])
+
+    def test_new_confirmation_retires_an_old_confirmed_name(self):
+        company_id = self.job["company_id"]
+        old_name = self.job["company"]
+        new_name = "Northwind Systems GmbH"
+        self._rename_company(new_name)
+        self._confirm_profile_name(new_name)
+        self.assertTrue(self._identity_verified(company_id))
+        # Reverting to the old spelling must not silently reuse the retired
+        # confirmation; the user has to confirm the current name again.
+        self._rename_company(old_name)
+        self.assertFalse(self._identity_verified(company_id))
+        blocked = self._request()
+        self.assertEqual(blocked.status_code, 422, blocked.text)
+        self.assertEqual(blocked.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
+        self._confirm_profile_name(old_name)
+        self.assertTrue(self._identity_verified(company_id))
+        preview = self._request()
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertIn(old_name, preview.json()["preview_text"])
 
     def test_stale_profile_or_job_snapshot_is_rejected_with_stable_conflict(self):
         before = self._write_counts()
@@ -485,6 +636,10 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
         other["name"] = "Other Fixture"
         other["email"] = "other@example.test"
         self.store.save_profile(other)
+        confirm_company_name(
+            self.store, self.job["company_id"], self.job["company"],
+            profile_id="other", job_id=self.job["id"],
+        )
         before_other = self._write_counts()
         other_job = self.client.get(
             f"/jobs/{self.job['id']}", params={"profile_id": "other"},

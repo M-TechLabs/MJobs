@@ -28,18 +28,26 @@ from tests.unit.test_application_adapter_contract import (
 STATIC_FORM_PROVIDERS = frozenset({
     "ashby",
     "breezy",
+    "dayforce",
     "greenhouse",
     "icims",
+    "jobvite",
     "lever",
+    "oracle_taleo",
     "recruitee",
+    "successfactors",
     "workday",
 })
 DOM_ONLY_FORM_PROVIDERS = frozenset({"smartrecruiters", "teamtailor", "workable"})
 ROUTE_ONLY_PROVIDERS = frozenset({"bamboohr"})
 # generic_html is metadata-only for static HTML since PR #1544 (issue #123, MJ-REQ-122.A10).
 GENERIC_METADATA_PROVIDERS = frozenset({"generic_html"})
-MOCK_UPLOAD_PROVIDERS = frozenset({"ashby", "greenhouse", "lever"})
-DOM_VALIDATE_PROVIDERS = frozenset({"ashby", "greenhouse", "lever", "recruitee", "workday"})
+MOCK_UPLOAD_PROVIDERS = frozenset({
+    "ashby", "breezy", "greenhouse", "lever", "recruitee", "smartrecruiters", "workable",
+})
+DOM_VALIDATE_PROVIDERS = frozenset({
+    "ashby", "breezy", "greenhouse", "lever", "recruitee", "smartrecruiters", "workable", "workday",
+})
 
 
 def test_detector_and_application_registry_provider_parity():

@@ -15,18 +15,24 @@ ROUTES = {
     "ashby": "https://jobs.ashbyhq.com/example/engineering-123",
     "bamboohr": "https://acme.bamboohr.com/careers/12345",
     "breezy": "https://acme.breezy.hr/p/123e4567-e89b-12d3-a456-426614174000-software-engineer",
+    "dayforce": "https://us.dayforcehcm.com/CandidatePortal/en-US/acme",
     "generic_html": "https://careers.example/jobs/42",
     "greenhouse": "https://job-boards.greenhouse.io/example/jobs/1234",
     "icims": "https://careers-example.icims.com/jobs/6534/hr-it--project-manager/job",
+    "jobvite": "https://jobs.jobvite.com/example/job/oJxQhfwh",
     "lever": "https://jobs.lever.co/example/123e4567-e89b-12d3-a456-426614174000",
+    "oracle_taleo": "https://acme.taleo.net/careersection/ex/jobdetail.ftl?job=12345",
     "recruitee": "https://example.recruitee.com/o/software-engineer",
     "smartrecruiters": "https://jobs.smartrecruiters.com/acmesoft/743999123456789-Engineer",
+    "successfactors": "https://career4.successfactors.com/career?company=Acme&career_job_req_id=12345",
     "teamtailor": "https://acme.teamtailor.com/jobs/Senior-Engineer",
     "workable": "https://apply.workable.com/ExampleCo/j/ABC123DEF/",
     "workday": "https://example.wd5.myworkdayjobs.com/en-US/Careers/job/Engineer_R123",
 }
 EXPECTED_PROVIDERS = frozenset(ROUTES)
-MOCK_UPLOAD_PROVIDERS = frozenset({"ashby", "greenhouse", "lever"})
+MOCK_UPLOAD_PROVIDERS = frozenset({
+    "ashby", "breezy", "greenhouse", "lever", "recruitee", "smartrecruiters", "workable",
+})
 FIELDS_HTML = """
 <form>
   <label for="full-name">Full name</label>

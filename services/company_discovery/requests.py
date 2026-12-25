@@ -236,8 +236,9 @@ def _source_snapshot_digest(request):
 def _confirmation_record(request, website, confirmed_company_name):
     record = dict(method='USER_CONFIRMED_DOMAIN', company_id=request['company_id'],
         request_id=request['id'], reviewed_revision=request['revision'], website=website,
-        confirmed_company_name=confirmed_company_name,
         domain=normalize_domain(website), source_snapshot_sha256=_source_snapshot_digest(request))
+    if confirmed_company_name is not None:
+        record['confirmed_company_name'] = confirmed_company_name
     record['sha256'] = hashlib.sha256(json.dumps(record, sort_keys=True,
         ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
     return record
@@ -1363,11 +1364,12 @@ def approve_discovery_request(store, request_id, website, revision, confirm_comp
                     or confirmed_company_name != current_name):
                 raise ValueError('DISCOVERY_IDENTITY_NAME_CONFIRMATION_REQUIRED')
             evidence = [_confirmation_record(row, website, confirmed_company_name)]
-            if any(domain_row['company_id'] == row['company_id'] and domain_row['verified']
-                   and domain_row['verification_method'] in VERIFIED_METHODS and domain_row['evidence']
-                   for domain_row in confirmation_rows):
-                from services.company_discovery.domains import _record_verified_company_name
-                _record_verified_company_name(connection, row['company_id'], now(), confirmed_company_name)
+            if row.get('profile_id') and row.get('trigger_job_id'):
+                from services.company_discovery.domains import record_company_name_confirmation
+                record_company_name_confirmation(
+                    connection, row['profile_id'], row['company_id'],
+                    confirmed_company_name, row['trigger_job_id'], now(),
+                )
             return _queue(connection, row, website, 'USER_CONFIRMED_DOMAIN', evidence,
                 audit_details=dict(reviewed_revision=row['revision'],
                     confirmation='USER_ASSERTED_COMPANY_DOMAIN', independent_verification=False,

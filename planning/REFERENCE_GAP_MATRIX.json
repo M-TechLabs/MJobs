@@ -373,12 +373,18 @@
       "note": "Profile-scoped contact create/edit, company/job/application links, conservative duplicate review, interaction history, export, isolation and deletion are verified by mounted API/contract and connected browser evidence. Prerequisites MJ-REQ-054, MJ-REQ-121, MJ-REQ-170 and MJ-REQ-239 are reconciled in the dated record; no live provider, deployment or PostgreSQL claim is made."
     },
     "MJ-REF-046": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-25-mj-ref-046-public-sources-browser.json"
+      ],
+      "note": "Public-source proposal UI controls (already on origin/main via b05eb1030) and backend workflow (PR #2114 merged) are verified locally on dc8866e634862dbe87460805baaa6e09abd8f876 (tree 605a71b691323833eecd6b63d23b28271be11b9c) with Vitest (28 passed), web build PASS, and a fixture-backed headless Chromium browser test (1 passed, zero live fetches or outbound actions). On branch MulattoTech/s-457d (based on 91696e782), public-source uncertainty is aligned with the #457 owner decision so any present role evidence is LOW uncertainty without requiring a recruiter/hiring-manager label, while missing role evidence stays HIGH (ROLE_EVIDENCE_MISSING) and conflicting identities stay REVIEW_REQUIRED/HIGH (IDENTITY_CONFLICT); targeted contact-proposal unit/integration pytest passed (50 passed, 7 subtests passed). Stays PARTIAL because live employer fetching, PostgreSQL tests, hosted CI, and independent review are NOT_RUN."
     },
     "MJ-REF-047": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PARTIAL",
+      "evidence": [
+        "docs/evidence/2026-12-24-mj-ref-047-per-job-tasks-reminders.json"
+      ],
+      "note": "All three acceptance criteria are locally verified on merged origin/main b46cc934d137abbe1f9a6c3603146296a8ab1add (PRs #1776/#1930/#2048) with targeted Python, Vitest, web build and headless Chromium checks; overall remains PARTIAL because prerequisite MJ-REQ-153 is PARTIAL with issue #154 open (workspace/queue/company/application pause-resume controls unverified) and queue foundations MJ-PR-034/042/055/073 are not complete. Hosted CI, independent review and PostgreSQL/live acceptance are not claimed."
     },
     "MJ-REF-048": {
       "result": "PARTIAL",

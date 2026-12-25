@@ -22,8 +22,37 @@ const offlineStatus = byId('offline-status');
 const draftReviewButton = byId('draft-review-button');
 const draftReviewStatus = byId('draft-review-status');
 const draftReviewResult = byId('draft-review-result');
+const resumeEditLoadButton = byId('resume-edit-load-button');
+const resumeEditStatus = byId('resume-edit-status');
+const resumeEditFields = byId('resume-edit-fields');
+const resumeTemplateSelect = byId('resume-template-select');
+const resumeSectionsContainer = byId('resume-sections');
+const resumePreviewButton = byId('resume-preview-button');
+const resumePreviewStatus = byId('resume-preview-status');
+const resumePreviewResult = byId('resume-preview-result');
+const resumeEditReviewed = byId('resume-edit-reviewed');
+const resumeSaveButton = byId('resume-save-button');
+const resumeSaveStatus = byId('resume-save-status');
+const coverPreviewButton = byId('cover-preview-button');
+const coverStatus = byId('cover-status');
+const coverResult = byId('cover-result');
+const coverEditor = byId('cover-editor');
+const coverEditPreviewButton = byId('cover-edit-preview-button');
+const coverEditStatus = byId('cover-edit-status');
 const MAX_RESCANS = 2;
 const RESCAN_DELAY_MS = 250;
+
+const RESUME_SECTION_GROUPS = [
+  { id: 'summary', label: 'Summary', kinds: ['summary'] },
+  { id: 'experience', label: 'Experience', kinds: ['experience', 'responsibility', 'accomplishment', 'technology_experience'] },
+  { id: 'skill', label: 'Skills', kinds: ['skill'] },
+  { id: 'education', label: 'Education', kinds: ['education'] },
+  { id: 'certification', label: 'Certifications', kinds: ['certification'] },
+  { id: 'project', label: 'Projects', kinds: ['project'] },
+];
+const RESUME_SECTION_LABELS = Object.fromEntries(RESUME_SECTION_GROUPS.map(group => [group.id, group.label]));
+const COVER_STYLES = ['professional', 'warm', 'technical', 'direct', 'conversational', 'formal'];
+const COVER_LENGTHS = ['very short', 'concise', 'normal', 'detailed'];
 
 const CONTACT_FIELD_CONTROLS = [
   { token: 'name', input: 'profile-name', check: 'use-name', limit: 200 },
@@ -56,6 +85,9 @@ let loadedContactValues = null;
 let offlineRevision = 0;
 let profileListLoaded = false;
 let rememberedProfileId = '';
+let coverPreviewState = null;
+let coverSaveUi = null;
+let resumeEditState = null;
 
 function sharedTaxonomy() {
   return window.MJobsSemanticTaxonomy;
@@ -393,18 +425,152 @@ function readCaptureForm() {
   };
 }
 
+function updateDraftButtons() {
+  const ready = matchState === 'MATCH' && matchedJob && typeof matchedJob.id === 'string'
+    && selectedProfileId() && backendOrigin;
+  draftReviewButton.disabled = !ready;
+  coverPreviewButton.disabled = !ready;
+  resumeEditLoadButton.disabled = !ready;
+}
+
 function resetDraftReview(message = 'Match this page to a saved job to enable review.') {
   draftReviewResult.hidden = true;
   for (const id of ['draft-review-before', 'draft-review-after', 'draft-review-diff', 'draft-review-facts']) byId(id).textContent = '';
-  draftReviewButton.disabled = !(matchState === 'MATCH' && matchedJob && selectedProfileId());
   draftReviewStatus.textContent = message;
+  updateDraftButtons();
+}
+
+function ensureCoverSaveUi() {
+  if (coverSaveUi) return coverSaveUi;
+  const container = document.createElement('div');
+  container.id = 'cover-save-controls';
+  const heading = document.createElement('h3');
+  heading.textContent = 'Approve and save for an application';
+  const note = document.createElement('p');
+  note.className = 'hint';
+  note.textContent = 'Optional. Load an eligible existing MJobs application for this job, confirm you reviewed this exact preview, and save it as the next immutable document revision. Nothing is submitted.';
+  const loadAppsButton = document.createElement('button');
+  loadAppsButton.type = 'button';
+  loadAppsButton.id = 'cover-load-apps-button';
+  loadAppsButton.textContent = 'Load existing application to save';
+  const fields = document.createElement('div');
+  fields.id = 'cover-approval-fields';
+  fields.hidden = true;
+  const appLabel = document.createElement('label');
+  appLabel.setAttribute('for', 'cover-application-select');
+  appLabel.textContent = 'Target application';
+  const appSelect = document.createElement('select');
+  appSelect.id = 'cover-application-select';
+  const reviewLabel = document.createElement('label');
+  reviewLabel.className = 'field-use';
+  reviewLabel.setAttribute('for', 'cover-reviewed');
+  const reviewedCheck = document.createElement('input');
+  reviewedCheck.type = 'checkbox';
+  reviewedCheck.id = 'cover-reviewed';
+  reviewedCheck.disabled = true;
+  const reviewText = document.createElement('span');
+  reviewText.textContent = 'I reviewed this exact cover letter preview and want to approve and save it for this application';
+  reviewLabel.append(reviewedCheck);
+  reviewLabel.append(reviewText);
+  const saveCoverButton = document.createElement('button');
+  saveCoverButton.type = 'button';
+  saveCoverButton.id = 'cover-save-button';
+  saveCoverButton.className = 'primary';
+  saveCoverButton.textContent = 'Approve and save reviewed cover letter';
+  saveCoverButton.disabled = true;
+  fields.append(appLabel);
+  fields.append(appSelect);
+  fields.append(reviewLabel);
+  fields.append(saveCoverButton);
+  const saveStatus = document.createElement('p');
+  saveStatus.id = 'cover-save-status';
+  saveStatus.className = 'hint';
+  saveStatus.setAttribute('role', 'status');
+  saveStatus.setAttribute('aria-live', 'polite');
+  container.append(heading);
+  container.append(note);
+  container.append(loadAppsButton);
+  container.append(fields);
+  container.append(saveStatus);
+  coverResult.append(container);
+
+  loadAppsButton.addEventListener('click', () => { void loadCoverLetterApplications(); });
+  appSelect.addEventListener('change', () => {
+    const state = coverPreviewState;
+    if (!state || state.busy) return;
+    state.selectedApplicationId = appSelect.value || '';
+    reviewedCheck.checked = false;
+    reviewedCheck.disabled = !state.selectedApplicationId || state.saved === true;
+    saveCoverButton.disabled = true;
+  });
+  reviewedCheck.addEventListener('change', () => {
+    const state = coverPreviewState;
+    saveCoverButton.disabled = !(state && !state.busy && !state.saved
+      && state.selectedApplicationId && reviewedCheck.checked);
+  });
+  saveCoverButton.addEventListener('click', () => { void saveReviewedCoverLetter(); });
+
+  coverSaveUi = { container, loadAppsButton, fields, appSelect, reviewedCheck, saveCoverButton, saveStatus };
+  return coverSaveUi;
+}
+
+function resetCoverSaveControls() {
+  if (!coverSaveUi) return;
+  coverSaveUi.fields.hidden = true;
+  coverSaveUi.appSelect.replaceChildren();
+  coverSaveUi.appSelect.value = '';
+  coverSaveUi.appSelect.disabled = false;
+  coverSaveUi.loadAppsButton.disabled = false;
+  coverSaveUi.reviewedCheck.checked = false;
+  coverSaveUi.reviewedCheck.disabled = true;
+  coverSaveUi.saveCoverButton.disabled = true;
+  coverSaveUi.saveStatus.textContent = '';
+}
+
+function resetCoverPreview(message = 'Match this page to a saved job to enable a cover letter preview.') {
+  coverPreviewState = null;
+  coverResult.hidden = true;
+  coverEditor.value = '';
+  coverEditor.disabled = true;
+  coverEditPreviewButton.disabled = true;
+  coverEditStatus.textContent = 'Load and verify a draft before editing.';
+  resetCoverSaveControls();
+  for (const id of ['cover-before', 'cover-after', 'cover-diff', 'cover-facts', 'cover-claims', 'cover-baseline-note']) {
+    byId(id).textContent = '';
+  }
+  coverStatus.textContent = message;
+  updateDraftButtons();
+}
+
+function resetResumeEdit(message = 'Match this page to a saved job to enable editing.') {
+  resumeEditState = null;
+  resumeEditFields.hidden = true;
+  resumeSectionsContainer.replaceChildren();
+  resumeTemplateSelect.replaceChildren();
+  resumeTemplateSelect.value = '';
+  resumePreviewResult.hidden = true;
+  resumeEditReviewed.checked = false;
+  resumeEditReviewed.disabled = true;
+  resumeSaveButton.disabled = true;
+  resumePreviewButton.disabled = true;
+  for (const id of ['resume-preview-before', 'resume-preview-after', 'resume-preview-diff',
+    'resume-preview-facts', 'resume-save-status']) byId(id).textContent = '';
+  resumeEditStatus.textContent = message;
+  resumePreviewStatus.textContent = 'Adjust the layout, then preview before saving.';
+  updateDraftButtons();
+}
+
+function resetTailoringState() {
+  resetDraftReview();
+  resetCoverPreview();
+  resetResumeEdit();
 }
 
 function invalidateMatch() {
   captureRevision += 1;
   matchState = 'NOT_CHECKED';
   matchedJob = null;
-  resetDraftReview();
+  resetTailoringState();
   matchButton.disabled = false;
   saveButton.disabled = true;
   saveButton.textContent = 'Save reviewed capture to MJobs';
@@ -1023,7 +1189,7 @@ async function findExistingJob() {
     const resolved = core.resolveCanonicalJob(current, result.jobs);
     matchState = resolved.status;
     matchedJob = resolved.status === 'MATCH' ? resolved.job : null;
-    resetDraftReview();
+    resetTailoringState();
     if (resolved.status === 'MATCH') {
       resolution.textContent = `Exact canonical match: ${resolved.job.title} · ${resolved.job.company || resolved.job.company_name} · ID ${resolved.job.id}. Use this existing MJobs job; no duplicate was saved.`;
     } else if (resolved.status === 'AMBIGUOUS') {
@@ -1040,7 +1206,7 @@ async function findExistingJob() {
     if (!captureScopeIsCurrent(scope)) return;
     matchState = 'ERROR';
     matchedJob = null;
-    resetDraftReview();
+    resetTailoringState();
     matchButton.disabled = false;
     saveButton.disabled = true;
     resolution.textContent = 'Could not check for an existing job. The capture was not saved.';
@@ -1136,6 +1302,877 @@ async function reviewSavedDraft() {
   }
 }
 
+function approvedFactRows(profile) {
+  if (!profile || !Array.isArray(profile.facts)) return [];
+  const seen = new Set();
+  const rows = [];
+  for (const row of profile.facts) {
+    if (!row || row.verified !== true || row.user_approved !== true
+        || typeof row.confidence !== 'number' || !Number.isFinite(row.confidence) || row.confidence < 80
+        || typeof row.source !== 'string' || !row.source.trim()
+        || typeof row.text !== 'string' || !row.text.trim()) continue;
+    const factId = row.fact_id || row.id;
+    if (typeof factId !== 'string' || !/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(factId)
+        || seen.has(factId)) continue;
+    seen.add(factId);
+    rows.push({
+      factId,
+      kind: typeof row.kind === 'string' ? row.kind : '',
+      text: row.text.slice(0, 200),
+      source: row.source.slice(0, 200),
+    });
+  }
+  return rows;
+}
+
+function renderResumeEditor() {
+  const state = resumeEditState;
+  if (!state) return;
+  const busy = state.busy === true;
+  resumeTemplateSelect.replaceChildren();
+  for (const template of state.templates) {
+    const option = document.createElement('option');
+    option.value = template.template_id;
+    option.textContent = `${template.display_name} (${template.template_id})`;
+    resumeTemplateSelect.append(option);
+  }
+  resumeTemplateSelect.value = state.templateId;
+  resumeTemplateSelect.disabled = busy;
+  resumeSectionsContainer.replaceChildren();
+  const visibleCount = state.sections.filter(section => section.visible).length;
+  state.sections.forEach((section, index) => {
+    const row = document.createElement('div');
+    row.className = 'resume-section';
+    const label = document.createElement('label');
+    label.className = 'field-use';
+    const visibleInput = document.createElement('input');
+    visibleInput.type = 'checkbox';
+    visibleInput.id = `resume-section-visible-${section.section_id}`;
+    visibleInput.checked = section.visible;
+    visibleInput.disabled = busy || (section.visible && visibleCount <= 1);
+    visibleInput.addEventListener('change', () => {
+      if (resumeEditState !== state || state.busy) return;
+      if (!visibleInput.checked && state.sections.filter(item => item.visible).length <= 1) {
+        visibleInput.checked = true;
+        resumePreviewStatus.textContent = 'At least one resume section must stay visible.';
+        return;
+      }
+      section.visible = visibleInput.checked;
+      invalidateResumePreview();
+      renderResumeEditor();
+    });
+    label.append(visibleInput);
+    const title = document.createElement('span');
+    title.textContent = RESUME_SECTION_LABELS[section.section_id] || section.section_id;
+    label.append(title);
+    row.append(label);
+    const up = document.createElement('button');
+    up.type = 'button';
+    up.id = `resume-section-up-${section.section_id}`;
+    up.textContent = 'Move up';
+    up.disabled = busy || index === 0;
+    up.setAttribute('aria-label', `Move ${RESUME_SECTION_LABELS[section.section_id] || section.section_id} up`);
+    up.addEventListener('click', () => {
+      if (resumeEditState !== state || state.busy) return;
+      moveResumeSection(index, -1);
+    });
+    row.append(up);
+    const down = document.createElement('button');
+    down.type = 'button';
+    down.id = `resume-section-down-${section.section_id}`;
+    down.textContent = 'Move down';
+    down.disabled = busy || index === state.sections.length - 1;
+    down.setAttribute('aria-label', `Move ${RESUME_SECTION_LABELS[section.section_id] || section.section_id} down`);
+    down.addEventListener('click', () => {
+      if (resumeEditState !== state || state.busy) return;
+      moveResumeSection(index, 1);
+    });
+    row.append(down);
+    const factsBox = document.createElement('div');
+    factsBox.className = 'resume-facts';
+    const group = RESUME_SECTION_GROUPS.find(item => item.id === section.section_id);
+    const eligible = state.approvedUi.filter(fact =>
+      (group && group.kinds.includes(fact.kind)) || section.fact_ids.includes(fact.factId));
+    for (const fact of eligible) {
+      const factLabel = document.createElement('label');
+      factLabel.className = 'field-use';
+      const box = document.createElement('input');
+      box.type = 'checkbox';
+      box.id = `resume-fact-${section.section_id}-${fact.factId}`;
+      box.checked = section.fact_ids.includes(fact.factId);
+      box.disabled = busy;
+      box.addEventListener('change', () => {
+        if (resumeEditState !== state || state.busy) return;
+        if (box.checked) {
+          if (!section.fact_ids.includes(fact.factId)) section.fact_ids.push(fact.factId);
+        } else {
+          if (section.fact_ids.length <= 1) {
+            box.checked = true;
+            resumePreviewStatus.textContent = 'Each resume section needs at least one approved fact.';
+            return;
+          }
+          section.fact_ids = section.fact_ids.filter(id => id !== fact.factId);
+        }
+        invalidateResumePreview();
+      });
+      factLabel.append(box);
+      const text = document.createElement('span');
+      text.textContent = `${fact.factId}: ${fact.text}`;
+      factLabel.append(text);
+      factsBox.append(factLabel);
+    }
+    row.append(factsBox);
+    resumeSectionsContainer.append(row);
+  });
+  resumePreviewButton.disabled = busy;
+}
+
+function moveResumeSection(index, offset) {
+  const state = resumeEditState;
+  if (!state) return;
+  const target = index + offset;
+  if (target < 0 || target >= state.sections.length) return;
+  const rows = [...state.sections];
+  [rows[index], rows[target]] = [rows[target], rows[index]];
+  state.sections = rows.map((section, position) => ({ ...section, position }));
+  invalidateResumePreview();
+  renderResumeEditor();
+}
+
+function invalidateResumePreview() {
+  const state = resumeEditState;
+  if (!state) return;
+  state.preview = null;
+  resumePreviewResult.hidden = true;
+  for (const id of ['resume-preview-before', 'resume-preview-after', 'resume-preview-diff',
+    'resume-preview-facts', 'resume-save-status']) byId(id).textContent = '';
+  resumeEditReviewed.checked = false;
+  resumeEditReviewed.disabled = true;
+  resumeSaveButton.disabled = true;
+  resumePreviewStatus.textContent = 'Layout changed. Preview again before saving.';
+}
+
+async function loadResumeDraftEditor() {
+  const adapter = window.MJobsCompanionDraftReview;
+  if (!adapter || !capture || !backendOrigin || matchState !== 'MATCH' || !matchedJob
+      || typeof matchedJob.id !== 'string' || !selectedProfileId()) {
+    resetResumeEdit('Match this page to a saved job before editing a resume draft.');
+    return;
+  }
+  const scope = currentCaptureScope();
+  const job = matchedJob;
+  const base = `/profiles/${encodeURIComponent(scope.profileId)}/jobs/${encodeURIComponent(job.id)}`;
+  resumeEditLoadButton.disabled = true;
+  resumeEditStatus.textContent = 'Loading the saved resume workspace and approved facts…';
+  resumeEditFields.hidden = true;
+  resumePreviewResult.hidden = true;
+  resumeSaveStatus.textContent = '';
+  const stop = message => {
+    if (!captureScopeIsCurrent(scope)) return;
+    resumeEditState = null;
+    resumeEditFields.hidden = true;
+    resumeSectionsContainer.replaceChildren();
+    resumeTemplateSelect.replaceChildren();
+    resumePreviewButton.disabled = true;
+    resumePreviewResult.hidden = true;
+    resumeEditReviewed.checked = false;
+    resumeEditReviewed.disabled = true;
+    resumeSaveButton.disabled = true;
+    resumeEditLoadButton.disabled = false;
+    resumeEditStatus.textContent = message;
+  };
+  try {
+    const [profile, jobData, templatesResponse, workspace] = await Promise.all([
+      apiRequest(`/profiles/${encodeURIComponent(scope.profileId)}`),
+      apiRequest(`/jobs/${encodeURIComponent(job.id)}?profile_id=${encodeURIComponent(scope.profileId)}`),
+      apiRequest('/resume-workspace/templates'),
+      apiRequest(`${base}/resume-workspace`),
+    ]);
+    if (!captureScopeIsCurrent(scope)) return;
+    if (!profile || profile.id !== scope.profileId || typeof profile.version !== 'string'
+        || !Array.isArray(profile.facts)) throw new Error('profile');
+    if (!jobData || jobData.id !== job.id || typeof jobData.alignment_fingerprint !== 'string'
+        || !/^[0-9a-f]{64}$/.test(jobData.alignment_fingerprint)) throw new Error('job');
+    const templates = (Array.isArray(templatesResponse && templatesResponse.templates)
+      ? templatesResponse.templates : [])
+      .filter(row => row && typeof row.template_id === 'string' && typeof row.version === 'string'
+        && row.layout && Array.isArray(row.layout.section_order)
+        && row.layout.section_order.every(id => typeof id === 'string' && RESUME_SECTION_LABELS[id]))
+      .map(row => ({
+        template_id: row.template_id,
+        version: row.version,
+        display_name: typeof row.display_name === 'string' ? row.display_name : row.template_id,
+        section_order: [...row.layout.section_order],
+      }));
+    if (!templates.length) throw new Error('templates');
+    if (!workspace || workspace.profile_id !== scope.profileId || workspace.job_id !== job.id) {
+      throw new Error('workspace');
+    }
+    const approvedUi = approvedFactRows(profile);
+    const approvedIds = new Set(approvedUi.map(row => row.factId));
+    if (!approvedUi.length) {
+      stop('Approve at least one profile fact in MJobs before preparing a resume draft.');
+      return;
+    }
+    let templateId;
+    let sections;
+    let currentVersion = null;
+    let beforePreview = null;
+    if (workspace.current) {
+      const current = workspace.current;
+      if (!current || !Number.isSafeInteger(current.version) || current.version < 1
+          || (current.profile_id !== undefined && current.profile_id !== scope.profileId)
+          || (current.job_id !== undefined && current.job_id !== job.id)
+          || current.profile_version !== profile.version
+          || current.job_fingerprint !== jobData.alignment_fingerprint
+          || typeof current.template_id !== 'string') {
+        stop('The saved resume workspace is stale for the current profile or job. Review it in MJobs first.');
+        return;
+      }
+      const template = templates.find(row => row.template_id === current.template_id);
+      if (!template) {
+        stop('The saved resume template is not available. Review it in MJobs first.');
+        return;
+      }
+      templateId = template.template_id;
+      if (!Array.isArray(current.sections) || !current.sections.length) {
+        stop('The saved resume workspace layout is invalid. Review it in MJobs first.');
+        return;
+      }
+      sections = [];
+      for (let position = 0; position < current.sections.length; position += 1) {
+        const item = current.sections[position];
+        if (!item || typeof item.section_id !== 'string' || !RESUME_SECTION_LABELS[item.section_id]
+            || !template.section_order.includes(item.section_id)
+            || typeof item.visible !== 'boolean' || item.position !== position
+            || !Array.isArray(item.fact_ids) || !item.fact_ids.length
+            || item.fact_ids.some(id => !approvedIds.has(id))) {
+          stop('The saved resume draft references facts or layout that are not currently editable. Review it in MJobs first.');
+          return;
+        }
+        sections.push({
+          section_id: item.section_id, visible: item.visible,
+          position, fact_ids: [...new Set(item.fact_ids)],
+        });
+      }
+      if (!sections.some(section => section.visible)) {
+        stop('The saved resume workspace has no visible section. Review it in MJobs first.');
+        return;
+      }
+      currentVersion = current.version;
+      const revisionPreview = await apiRequest(`${base}/resume-workspace/revision-preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspace_version: current.version,
+          expected_profile_version: profile.version,
+          expected_job_fingerprint: current.job_fingerprint,
+          expected_template_version: template.version,
+        }),
+      });
+      if (!captureScopeIsCurrent(scope)) return;
+      beforePreview = revisionPreview;
+    } else {
+      const template = templates.find(row => row.template_id === 'verified-headings-v1') || templates[0];
+      templateId = template.template_id;
+      const groups = [];
+      for (const group of RESUME_SECTION_GROUPS) {
+        if (!template.section_order.includes(group.id)) continue;
+        const factIds = approvedUi
+          .filter(row => group.kinds.includes(row.kind))
+          .map(row => row.factId);
+        if (factIds.length) {
+          groups.push({ section_id: group.id, visible: true, position: groups.length, fact_ids: [...new Set(factIds)] });
+        }
+      }
+      if (!groups.length) {
+        stop('Approve at least one profile fact that belongs to a supported resume section.');
+        return;
+      }
+      sections = groups;
+    }
+    resumeEditState = {
+      scopeProfileId: scope.profileId, jobId: job.id, profileVersion: profile.version,
+      jobFingerprint: jobData.alignment_fingerprint,
+      captureRequestId, captureRevision: scope.revision,
+      connectionRevision: scope.connection, backendOrigin: scope.origin,
+      templates, templateId, sections, currentVersion, beforePreview, approvedUi,
+      preview: null, pendingSave: null, busy: false,
+    };
+    resumeEditFields.hidden = false;
+    renderResumeEditor();
+    resumeEditLoadButton.disabled = false;
+    resumeEditStatus.textContent = currentVersion === null
+      ? 'Building a first resume revision from approved facts. Adjust it, preview, then review before saving.'
+      : `Loaded saved resume revision ${currentVersion}. Adjust it, preview, then review before saving.`;
+    resumePreviewStatus.textContent = 'Adjust the layout, then preview before saving.';
+  } catch {
+    if (!captureScopeIsCurrent(scope)) return;
+    stop('Could not load the resume draft for editing. Nothing was changed.');
+  }
+}
+
+async function previewEditedResume() {
+  const adapter = window.MJobsCompanionDraftReview;
+  const state = resumeEditState;
+  if (!adapter || !state || state.busy || !capture || !backendOrigin || matchState !== 'MATCH'
+      || !matchedJob || matchedJob.id !== state.jobId || !selectedProfileId()) {
+    resetResumeEdit('Match this page to a saved job before editing a resume draft.');
+    return;
+  }
+  const scope = currentCaptureScope();
+  const job = matchedJob;
+  const template = state.templates.find(row => row.template_id === state.templateId);
+  if (!template) {
+    resumePreviewStatus.textContent = 'The selected template is unavailable. Reload the resume draft.';
+    return;
+  }
+  const sections = state.sections.map((section, position) => ({
+    section_id: section.section_id, visible: section.visible,
+    position, fact_ids: [...section.fact_ids],
+  }));
+  const stop = message => {
+    if (!captureScopeIsCurrent(scope) || resumeEditState !== state) return;
+    state.busy = false;
+    resumePreviewButton.disabled = false;
+    renderResumeEditor();
+    resumePreviewStatus.textContent = message;
+  };
+  state.busy = true;
+  state.preview = null;
+  resumeEditReviewed.checked = false;
+  resumeEditReviewed.disabled = true;
+  resumeSaveButton.disabled = true;
+  resumePreviewResult.hidden = true;
+  resumeSaveStatus.textContent = '';
+  resumePreviewStatus.textContent = 'Rendering and verifying the edited resume preview…';
+  renderResumeEditor();
+  try {
+    const body = {
+      template_id: state.templateId, sections,
+      expected_profile_version: state.profileVersion,
+      expected_job_fingerprint: state.jobFingerprint,
+      expected_template_version: template.version,
+    };
+    if (state.currentVersion !== null) body.expected_workspace_version = state.currentVersion;
+    const response = await apiRequest(
+      `/profiles/${encodeURIComponent(scope.profileId)}/jobs/${encodeURIComponent(job.id)}/resume-workspace/preview`,
+      { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(body) });
+    if (!captureScopeIsCurrent(scope) || resumeEditState !== state) return;
+    const profile = await apiRequest(`/profiles/${encodeURIComponent(scope.profileId)}`);
+    if (!captureScopeIsCurrent(scope) || resumeEditState !== state) return;
+    if (!profile || profile.id !== scope.profileId || profile.version !== state.profileVersion) {
+      stop('Profile facts changed; reload the resume draft before previewing again.');
+      return;
+    }
+    const approvedFacts = await adapter.buildApprovedFacts(
+      profile, adapter.issuedFingerprints(response, state.beforePreview || {}));
+    if (!captureScopeIsCurrent(scope) || resumeEditState !== state) return;
+    const identity = {
+      canonicalJobId: job.id, profileId: scope.profileId, profileVersion: state.profileVersion,
+      jobFingerprint: state.jobFingerprint, templateId: state.templateId,
+      templateVersion: template.version, workspaceVersion: state.currentVersion,
+      captureRequestId, captureRevision: scope.revision,
+      connectionRevision: scope.connection, backendOrigin: scope.origin,
+    };
+    const reviewed = await adapter.adaptResumeDraftEdit({
+      action: 'PREVIEW_RESUME_EDIT',
+      response,
+      context: {
+        capture: { status: 'MATCH', canonicalJobId: job.id, requestId: captureRequestId, revision: scope.revision },
+        profileId: scope.profileId, profileVersion: state.profileVersion,
+        jobFingerprint: state.jobFingerprint, templateId: state.templateId,
+        templateVersion: template.version, workspaceVersion: state.currentVersion,
+        sections, connectionRevision: scope.connection, backendOrigin: scope.origin,
+      },
+      authority: { status: 'CHECKED_LOCAL_API', identity, beforePreview: state.beforePreview, approvedFacts },
+    });
+    if (!captureScopeIsCurrent(scope) || resumeEditState !== state) return;
+    if (reviewed.status !== 'READY_FOR_REVIEW') {
+      stop('The edited resume preview could not be verified against your approved facts. Nothing was saved.');
+      return;
+    }
+    state.preview = reviewed;
+    state.busy = false;
+    byId('resume-preview-before').textContent = reviewed.beforeText === null
+      ? 'No previously saved resume revision.' : reviewed.beforeText;
+    byId('resume-preview-after').textContent = reviewed.afterText;
+    byId('resume-preview-diff').textContent = adapter.textDiff(
+      reviewed.beforeText === null ? '' : reviewed.beforeText, reviewed.afterText);
+    byId('resume-preview-facts').textContent = `${reviewed.factEvidence.length} approved fact${reviewed.factEvidence.length === 1 ? '' : 's'} verified for ${reviewed.beforeText === null ? 'new revision 1' : `saved revision ${state.currentVersion}`}. Saving creates ${reviewed.beforeText === null ? 'revision 1' : `revision ${state.currentVersion + 1}`} only after you review and confirm.`;
+    resumePreviewResult.hidden = false;
+    resumeEditReviewed.disabled = false;
+    resumeEditReviewed.checked = false;
+    resumeSaveButton.disabled = true;
+    resumePreviewButton.disabled = false;
+    renderResumeEditor();
+    resumePreviewStatus.textContent = 'Preview verified against your approved facts. Review the text and changes before saving.';
+    resumeEditStatus.textContent = 'Adjusted resume preview ready for your review. Nothing was saved yet.';
+  } catch {
+    stop('Could not render a verified resume preview. Nothing was saved.');
+  }
+}
+
+async function saveEditedResume() {
+  const adapter = window.MJobsCompanionDraftReview;
+  const state = resumeEditState;
+  if (!adapter || !state || !state.preview || !resumeEditReviewed.checked
+      || state.busy || !capture || !backendOrigin || matchState !== 'MATCH'
+      || !matchedJob || matchedJob.id !== state.jobId || !selectedProfileId()) return;
+  const scope = currentCaptureScope();
+  const job = matchedJob;
+  const reviewed = state.preview;
+  const expectedSections = reviewed.sections;
+  const previewFingerprint = reviewed.previewFingerprint;
+  const payloadKey = JSON.stringify({
+    profileId: scope.profileId, jobId: job.id, expectedVersion: state.currentVersion,
+    profileVersion: state.profileVersion, jobFingerprint: state.jobFingerprint,
+    templateId: state.templateId, sections: expectedSections, previewFingerprint,
+  });
+  if (!state.pendingSave || state.pendingSave.key !== payloadKey) {
+    state.pendingSave = { key: payloadKey, requestId: crypto.randomUUID() };
+  }
+  const requestId = state.pendingSave.requestId;
+  state.busy = true;
+  resumeSaveButton.disabled = true;
+  resumeEditReviewed.disabled = true;
+  renderResumeEditor();
+  resumeSaveStatus.textContent = 'Saving and reading back the reviewed resume revision…';
+  try {
+    const path = `/profiles/${encodeURIComponent(scope.profileId)}/jobs/${encodeURIComponent(job.id)}/resume-workspace`;
+    const receipt = await apiRequest(path, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      body: JSON.stringify({
+        expected_version: state.currentVersion,
+        profile_version: state.profileVersion,
+        job_fingerprint: state.jobFingerprint,
+        template_id: state.templateId,
+        sections: expectedSections,
+        preview_fingerprint: previewFingerprint,
+        reviewed: true,
+        request_id: requestId,
+      }),
+    });
+    if (!captureScopeIsCurrent(scope) || resumeEditState !== state) return;
+    const saved = adapter.validateResumeSaveReceipt({
+      receipt,
+      expected: {
+        profileId: scope.profileId, jobId: job.id, expectedVersion: state.currentVersion,
+        profileVersion: state.profileVersion, jobFingerprint: state.jobFingerprint,
+        templateId: state.templateId, sections: expectedSections,
+        previewFingerprint, requestId,
+      },
+    });
+    if (!saved) throw new Error('receipt');
+    const history = await apiRequest(path);
+    if (!captureScopeIsCurrent(scope) || resumeEditState !== state) return;
+    const durable = history && Array.isArray(history.versions)
+      ? history.versions.find(row => row && row.id === saved.id) : null;
+    if (!history || history.profile_id !== scope.profileId || history.job_id !== job.id
+        || !durable || durable.version !== saved.version
+        || durable.preview_fingerprint !== previewFingerprint
+        || durable.template_id !== state.templateId
+        || durable.profile_version !== state.profileVersion
+        || durable.job_fingerprint !== state.jobFingerprint
+        || !adapter.sameResumeSections(durable.sections, expectedSections)) throw new Error('readback');
+    state.currentVersion = saved.version;
+    state.pendingSave = null;
+    const template = state.templates.find(row => row.template_id === state.templateId);
+    try {
+      const baseline = await apiRequest(`${path}/revision-preview`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          workspace_version: saved.version,
+          expected_profile_version: state.profileVersion,
+          expected_job_fingerprint: state.jobFingerprint,
+          expected_template_version: template.version,
+        }),
+      });
+      if (!captureScopeIsCurrent(scope) || resumeEditState !== state) return;
+      state.beforePreview = baseline;
+    } catch {
+      if (!captureScopeIsCurrent(scope) || resumeEditState !== state) return;
+      state.beforePreview = null;
+    }
+    state.preview = null;
+    state.busy = false;
+    resumeEditReviewed.checked = false;
+    resumeEditReviewed.disabled = true;
+    resumeSaveButton.disabled = true;
+    resumePreviewButton.disabled = false;
+    renderResumeEditor();
+    resumeSaveStatus.textContent = `Saved reviewed resume revision ${saved.version}${saved.replayed ? ' (already saved)' : ''} for job ${job.id}. The revision was read back from MJobs. Nothing was submitted or sent to the employer.`;
+    resumePreviewStatus.textContent = 'Saved. Preview again after further edits to create another revision.';
+    resumeEditStatus.textContent = `Saved reviewed resume revision ${saved.version}.`;
+  } catch {
+    if (!captureScopeIsCurrent(scope) || resumeEditState !== state) return;
+    state.busy = false;
+    renderResumeEditor();
+    resumeEditReviewed.disabled = false;
+    resumeSaveButton.disabled = !resumeEditReviewed.checked;
+    resumeSaveStatus.textContent = 'Save could not be confirmed by durable readback. Nothing was confirmed as saved; reload and review before retrying.';
+  }
+}
+
+async function previewCoverLetter() {
+  const adapter = window.MJobsCompanionDraftReview;
+  if (!adapter || !capture || !backendOrigin || matchState !== 'MATCH' || !matchedJob
+      || typeof matchedJob.id !== 'string' || !selectedProfileId()) {
+    resetCoverPreview('Match this page to a saved job before previewing a cover letter.');
+    return;
+  }
+  const scope = currentCaptureScope();
+  const job = matchedJob;
+  const style = byId('cover-style').value;
+  const length = byId('cover-length').value;
+  if (!COVER_STYLES.includes(style) || !COVER_LENGTHS.includes(length)) {
+    coverStatus.textContent = 'Choose a supported cover letter style and length.';
+    return;
+  }
+  coverPreviewButton.disabled = true;
+  coverResult.hidden = true;
+  coverStatus.textContent = 'Preparing and verifying a read-only cover letter preview…';
+  const stop = message => {
+    if (!captureScopeIsCurrent(scope)) return;
+    coverPreviewButton.disabled = false;
+    coverStatus.textContent = message;
+  };
+  try {
+    const profile = await apiRequest(`/profiles/${encodeURIComponent(scope.profileId)}`);
+    if (!captureScopeIsCurrent(scope)) return;
+    if (!profile || profile.id !== scope.profileId || typeof profile.version !== 'string'
+        || !Array.isArray(profile.facts)) throw new Error('profile');
+    const jobData = await apiRequest(
+      `/jobs/${encodeURIComponent(job.id)}?profile_id=${encodeURIComponent(scope.profileId)}`);
+    if (!captureScopeIsCurrent(scope)) return;
+    if (!jobData || jobData.id !== job.id
+        || typeof jobData.cover_letter_preview_fingerprint !== 'string'
+        || !/^[0-9a-f]{64}$/.test(jobData.cover_letter_preview_fingerprint)) throw new Error('job');
+    const jobFingerprint = jobData.cover_letter_preview_fingerprint;
+    const response = await apiRequest(
+      `/profiles/${encodeURIComponent(scope.profileId)}/jobs/${encodeURIComponent(job.id)}/cover-letter-preview`,
+      {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          expected_profile_version: profile.version,
+          expected_job_fingerprint: jobFingerprint,
+          style, length,
+        }),
+      });
+    if (!captureScopeIsCurrent(scope)) return;
+    const identity = {
+      canonicalJobId: job.id, profileId: scope.profileId, profileVersion: profile.version,
+      jobFingerprint, style, length,
+      captureRequestId, captureRevision: scope.revision,
+      connectionRevision: scope.connection, backendOrigin: scope.origin,
+    };
+    const approvedFacts = await adapter.buildApprovedFacts(
+      profile, adapter.coverIssuedFingerprints(response));
+    if (!captureScopeIsCurrent(scope)) return;
+    let previousPreview = null;
+    if (coverPreviewState && coverPreviewState.identity) {
+      const previous = coverPreviewState.identity;
+      if (previous.canonicalJobId === identity.canonicalJobId
+          && previous.profileId === identity.profileId
+          && previous.profileVersion === identity.profileVersion
+          && previous.jobFingerprint === identity.jobFingerprint
+          && previous.captureRequestId === identity.captureRequestId
+          && previous.captureRevision === identity.captureRevision
+          && previous.connectionRevision === identity.connectionRevision
+          && previous.backendOrigin === identity.backendOrigin) {
+        previousPreview = { identity: previous, previewText: coverPreviewState.previewText };
+      }
+    }
+    const reviewed = adapter.adaptCoverLetterPreview({
+      action: 'REVIEW_COVER_LETTER',
+      response,
+      context: {
+        capture: { status: 'MATCH', canonicalJobId: job.id, requestId: captureRequestId, revision: scope.revision },
+        profileId: scope.profileId, profileVersion: profile.version,
+        jobFingerprint, style, length,
+        connectionRevision: scope.connection, backendOrigin: scope.origin,
+      },
+      authority: { status: 'CHECKED_LOCAL_API', identity, approvedFacts, previousPreview },
+    });
+    if (!captureScopeIsCurrent(scope)) return;
+    if (reviewed.status !== 'READY_FOR_USER_REVIEW') {
+      stop('The cover letter preview could not be verified against your approved facts, so it is not shown. Nothing was saved or submitted.');
+      return;
+    }
+    coverPreviewState = {
+      identity: reviewed.identity,
+      previewText: reviewed.previewText,
+      reviewedPreview: reviewed,
+      editedReview: null,
+      applications: [],
+      selectedApplicationId: '',
+      saved: false,
+      busy: false,
+    };
+    coverEditor.value = reviewed.previewText;
+    coverEditor.disabled = !reviewed.companyClaimsHaveSources;
+    coverEditPreviewButton.disabled = !reviewed.companyClaimsHaveSources;
+    coverEditStatus.textContent = reviewed.companyClaimsHaveSources
+      ? 'Edit the draft, then preview your exact changes before saving.'
+      : 'Editing is blocked because the company claim has no source sentence to preserve.';
+    byId('cover-before').textContent = reviewed.beforeText === null ? '' : reviewed.beforeText;
+    byId('cover-after').textContent = reviewed.previewText;
+    byId('cover-claims').textContent = reviewed.companyClaimsText
+      || 'This letter includes no company information.';
+    byId('cover-diff').textContent = reviewed.beforeText === null
+      ? 'No earlier preview to compare.' : adapter.textDiff(reviewed.beforeText, reviewed.previewText);
+    byId('cover-baseline-note').textContent = reviewed.beforeText === null
+      ? 'First verified preview for this job. Edit the text and preview before saving.'
+      : `Compared with your previous verified preview (${reviewed.beforeStyle}, ${reviewed.beforeLength}). Edit and preview your changes before saving.`;
+    byId('cover-facts').textContent = reviewed.factEvidence.map(fact =>
+      `${fact.factId} — ${fact.source} (${fact.kind})${fact.matchedTerms.length ? ` · matched: ${fact.matchedTerms.join(', ')}` : ''}`).join('\n')
+      + `\n${reviewed.factEvidence.length} approved fact${reviewed.factEvidence.length === 1 ? '' : 's'} verified for the current profile revision. Preview only: no document was saved and nothing was submitted.`;
+    ensureCoverSaveUi();
+    resetCoverSaveControls();
+    coverResult.hidden = false;
+    coverPreviewButton.disabled = false;
+    coverStatus.textContent = 'Cover letter preview ready for your review.';
+  } catch {
+    stop('Could not prepare a verified cover letter preview. Nothing was saved or submitted.');
+  }
+}
+
+function previewEditedCoverLetter() {
+  const adapter = window.MJobsCompanionDraftReview;
+  const state = coverPreviewState;
+  if (!adapter || !state || state.busy || !capture || !backendOrigin || matchState !== 'MATCH'
+      || !matchedJob || matchedJob.id !== state.identity.canonicalJobId
+      || selectedProfileId() !== state.identity.profileId) {
+    resetCoverPreview('Match this page to a saved job before editing a cover letter.');
+    return;
+  }
+  const editedText = coverEditor.value.replace(/\n+$/, '');
+  const reviewed = adapter.adaptCoverLetterEdit({ reviewed: state.reviewedPreview, text: editedText });
+  state.editedReview = null;
+  resetCoverSaveControls();
+  if (reviewed.status !== 'READY_FOR_REVIEW') {
+    coverEditStatus.textContent = 'The edited draft could not be verified. Keep every source-grounded company claim unchanged and review a nonempty draft within the size limit.';
+    return;
+  }
+  state.editedReview = reviewed;
+  coverEditor.value = reviewed.afterText;
+  state.previewText = reviewed.afterText;
+  byId('cover-before').textContent = reviewed.beforeText;
+  byId('cover-after').textContent = reviewed.afterText;
+  byId('cover-diff').textContent = adapter.textDiff(reviewed.beforeText, reviewed.afterText);
+  byId('cover-facts').textContent = reviewed.factEvidence.map(fact =>
+    `${fact.factId} — ${fact.source} (${fact.kind})`).join('\n')
+    + `\n${reviewed.factEvidence.length} approved fact${reviewed.factEvidence.length === 1 ? '' : 's'} verified for the current profile revision. Company claim source sentences remain visible above.`;
+  coverEditStatus.textContent = 'Edited draft preview ready. MJobs will check every added or changed sentence against approved facts and company source sentences before saving.';
+}
+
+async function loadCoverLetterApplications() {
+  const adapter = window.MJobsCompanionDraftReview;
+  const state = coverPreviewState;
+  const ui = ensureCoverSaveUi();
+  if (!adapter || !state || !state.editedReview || state.busy || !capture || !backendOrigin || matchState !== 'MATCH'
+      || !matchedJob || matchedJob.id !== state.identity.canonicalJobId
+      || selectedProfileId() !== state.identity.profileId) {
+    resetCoverPreview('Match this page to a saved job before approving a cover letter.');
+    return;
+  }
+  const scope = currentCaptureScope();
+  const job = matchedJob;
+  state.busy = true;
+  state.applications = [];
+  state.selectedApplicationId = '';
+  ui.loadAppsButton.disabled = true;
+  ui.fields.hidden = true;
+  ui.appSelect.replaceChildren();
+  ui.reviewedCheck.checked = false;
+  ui.reviewedCheck.disabled = true;
+  ui.saveCoverButton.disabled = true;
+  ui.saveStatus.textContent = 'Loading eligible applications for this job…';
+  try {
+    const result = await apiRequest(`/applications?profile_id=${encodeURIComponent(scope.profileId)}`);
+    if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+    const rows = result && Array.isArray(result.applications) ? result.applications : [];
+    const eligible = [];
+    for (const row of rows) {
+      const valid = adapter.validateCoverLetterApplication(row, { profileId: scope.profileId, jobId: job.id });
+      if (valid) eligible.push(valid);
+    }
+    state.busy = false;
+    ui.loadAppsButton.disabled = false;
+    if (!eligible.length) {
+      ui.saveStatus.textContent = 'No eligible existing application for this job was found in MJobs. Create or prepare one in MJobs first.';
+      return;
+    }
+    state.applications = eligible;
+    for (const app of eligible) {
+      const option = document.createElement('option');
+      option.value = app.applicationId;
+      option.textContent = `${app.state} · document v${app.baseDocumentVersion} · ${app.applicationId.slice(0, 12)}`;
+      ui.appSelect.append(option);
+    }
+    state.selectedApplicationId = eligible[0].applicationId;
+    ui.appSelect.value = state.selectedApplicationId;
+    ui.fields.hidden = false;
+    ui.reviewedCheck.checked = false;
+    ui.reviewedCheck.disabled = false;
+    ui.saveCoverButton.disabled = true;
+    ui.saveStatus.textContent = `Found ${eligible.length} eligible application${eligible.length === 1 ? '' : 's'}. Review this exact preview before approving and saving.`;
+  } catch {
+    if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+    state.busy = false;
+    ui.loadAppsButton.disabled = false;
+    ui.saveStatus.textContent = 'Could not load applications from MJobs. Nothing was saved.';
+  }
+}
+
+async function saveReviewedCoverLetter() {
+  const adapter = window.MJobsCompanionDraftReview;
+  const state = coverPreviewState;
+  const ui = coverSaveUi;
+  if (!adapter || !state || !ui || state.busy || state.saved || !ui.reviewedCheck.checked
+      || !state.selectedApplicationId || !capture || !backendOrigin || matchState !== 'MATCH'
+      || !matchedJob || matchedJob.id !== state.identity.canonicalJobId
+      || selectedProfileId() !== state.identity.profileId) return;
+  const app = state.applications.find(item => item.applicationId === state.selectedApplicationId);
+  if (!app) return;
+  const scope = currentCaptureScope();
+  const identity = state.identity;
+  const appPath = `/profiles/${encodeURIComponent(scope.profileId)}/applications/${encodeURIComponent(app.applicationId)}`;
+  state.busy = true;
+  ui.loadAppsButton.disabled = true;
+  ui.appSelect.disabled = true;
+  ui.reviewedCheck.disabled = true;
+  ui.saveCoverButton.disabled = true;
+  ui.saveStatus.textContent = 'Approving, saving, and reading back the reviewed cover letter…';
+  try {
+    const reviewedText = state.editedReview.afterText;
+    const previewSha256 = await adapter.sha256Hex(reviewedText);
+    if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+    const requestDigest = await adapter.sha256Hex(JSON.stringify([
+      scope.profileId, app.applicationId, identity.canonicalJobId, app.baseDocumentVersion,
+      identity.profileVersion, identity.jobFingerprint,
+      identity.style, identity.length, previewSha256,
+    ]));
+    if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+    const requestId = `cover-letter-review:${requestDigest}`;
+    const [freshAppRaw, freshDocsRaw] = await Promise.all([
+      apiRequest(appPath),
+      apiRequest(`${appPath}/documents`),
+    ]);
+    if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+    const freshApp = adapter.validateCoverLetterApplication(freshAppRaw, {
+      profileId: scope.profileId, jobId: identity.canonicalJobId,
+    });
+    if (!freshApp || freshApp.applicationId !== app.applicationId
+        || freshApp.baseDocumentVersion !== app.baseDocumentVersion
+        || freshApp.profileVersion !== app.profileVersion
+        || freshApp.state !== app.state) {
+      state.busy = false;
+      ui.loadAppsButton.disabled = false;
+      ui.appSelect.disabled = false;
+      ui.reviewedCheck.checked = false;
+      ui.reviewedCheck.disabled = false;
+      ui.saveCoverButton.disabled = true;
+      ui.saveStatus.textContent = 'The application changed in MJobs. Reload the application and preview again before saving.';
+      return;
+    }
+    const existingDocs = freshDocsRaw && Array.isArray(freshDocsRaw.documents) ? freshDocsRaw.documents : null;
+    if (!existingDocs) throw new Error('documents');
+    const targetVersion = app.baseDocumentVersion + 1;
+    const occupied = existingDocs.some(row => row && row.kind === 'cover-letter' && row.version === targetVersion);
+    let saved = null;
+    let replayed = false;
+    if (occupied) {
+      saved = await adapter.validateReviewedCoverLetterReadback({
+        documents: existingDocs,
+        expected: {
+          applicationId: app.applicationId, profileId: scope.profileId,
+          jobId: identity.canonicalJobId, profileVersion: identity.profileVersion,
+          jobFingerprint: identity.jobFingerprint, baseDocumentVersion: app.baseDocumentVersion,
+          previewSha256, requestId, style: identity.style, length: identity.length,
+        },
+      });
+      if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+      if (!saved) {
+        state.busy = false;
+        ui.loadAppsButton.disabled = false;
+        ui.appSelect.disabled = false;
+        ui.reviewedCheck.checked = false;
+        ui.reviewedCheck.disabled = false;
+        ui.saveCoverButton.disabled = true;
+        ui.saveStatus.textContent = 'A different approved cover letter already exists for the next revision. Review document history in MJobs.';
+        return;
+      }
+      replayed = true;
+    } else {
+      const receipt = await apiRequest(`${appPath}/cover-letter-reviews`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({
+          expected_profile_version: identity.profileVersion,
+          expected_job_fingerprint: identity.jobFingerprint,
+          expected_base_document_version: app.baseDocumentVersion,
+          style: identity.style,
+          length: identity.length,
+          preview_sha256: previewSha256,
+          reviewed_text: reviewedText,
+          request_id: requestId,
+        }),
+      });
+      if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+      const validated = adapter.validateCoverLetterSaveReceipt({
+        receipt,
+        expected: {
+          applicationId: app.applicationId,
+          baseDocumentVersion: app.baseDocumentVersion,
+          previewSha256,
+        },
+      });
+      if (!validated) throw new Error('receipt');
+      const afterDocsRaw = await apiRequest(`${appPath}/documents`);
+      if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+      saved = await adapter.validateReviewedCoverLetterReadback({
+        documents: afterDocsRaw && Array.isArray(afterDocsRaw.documents) ? afterDocsRaw.documents : null,
+        expected: {
+          documentId: validated.documentId,
+          applicationId: app.applicationId,
+          profileId: scope.profileId,
+          jobId: identity.canonicalJobId,
+          profileVersion: identity.profileVersion,
+          jobFingerprint: identity.jobFingerprint,
+          baseDocumentVersion: app.baseDocumentVersion,
+          previewSha256,
+          requestId,
+          style: identity.style,
+          length: identity.length,
+          sha256: validated.sha256,
+        },
+      });
+      if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+      if (!saved) throw new Error('readback');
+      replayed = validated.replayed;
+    }
+    state.busy = false;
+    state.saved = true;
+    ui.loadAppsButton.disabled = false;
+    ui.appSelect.disabled = true;
+    ui.reviewedCheck.disabled = true;
+    ui.saveCoverButton.disabled = true;
+    ui.saveStatus.textContent = `Approved and saved reviewed cover letter revision ${saved.version}${replayed ? ' (already saved)' : ''} for application ${app.applicationId}. The revision was read back from MJobs. Nothing was submitted or sent to the employer.`;
+  } catch {
+    if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
+    state.busy = false;
+    ui.loadAppsButton.disabled = false;
+    ui.appSelect.disabled = false;
+    ui.reviewedCheck.disabled = false;
+    ui.saveCoverButton.disabled = !ui.reviewedCheck.checked;
+    ui.saveStatus.textContent = 'Save could not be confirmed by durable readback. Nothing was confirmed as saved; reload and review before retrying.';
+  }
+}
+
 async function saveCapture() {
   if (!capture || !backendOrigin || matchState !== 'NONE') return;
   const scope = currentCaptureScope();
@@ -1193,6 +2230,34 @@ byId('capture-button').addEventListener('click', () => { void captureCurrentPage
 matchButton.addEventListener('click', () => { void findExistingJob(); });
 saveButton.addEventListener('click', () => { void saveCapture(); });
 draftReviewButton.addEventListener('click', () => { void reviewSavedDraft(); });
+resumeEditLoadButton.addEventListener('click', () => { void loadResumeDraftEditor(); });
+resumePreviewButton.addEventListener('click', () => { void previewEditedResume(); });
+resumeSaveButton.addEventListener('click', () => { void saveEditedResume(); });
+resumeEditReviewed.addEventListener('change', () => {
+  const state = resumeEditState;
+  resumeSaveButton.disabled = !(state && state.preview && resumeEditReviewed.checked && !state.busy);
+});
+resumeTemplateSelect.addEventListener('change', () => {
+  const state = resumeEditState;
+  if (!state || state.busy) return;
+  const template = state.templates.find(row => row.template_id === resumeTemplateSelect.value);
+  if (!template) return;
+  state.templateId = template.template_id;
+  state.sections = [...state.sections]
+    .sort((left, right) => template.section_order.indexOf(left.section_id)
+      - template.section_order.indexOf(right.section_id))
+    .map((section, position) => ({ ...section, position }));
+  invalidateResumePreview();
+  renderResumeEditor();
+});
+coverPreviewButton.addEventListener('click', () => { void previewCoverLetter(); });
+coverEditPreviewButton.addEventListener('click', previewEditedCoverLetter);
+coverEditor.addEventListener('input', () => {
+  if (!coverPreviewState) return;
+  coverPreviewState.editedReview = null;
+  resetCoverSaveControls();
+  coverEditStatus.textContent = 'Draft changed. Preview your exact edits before saving.';
+});
 profileSelect.addEventListener('change', () => {
   void chrome.storage.local.set({ profileId: selectedProfileId() });
   rememberedProfileId = selectedProfileId();

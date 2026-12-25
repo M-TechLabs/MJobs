@@ -16,6 +16,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.documents.history import application_documents
 from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
@@ -42,6 +43,9 @@ class FixtureCompanyIdentityTests(unittest.TestCase):
                     m.company_sources.c.company_id == job_b["company_id"],
                     m.company_sources.c.provider == "mock-ats",
                 )).mappings().one())
+                original_counts = (
+                    len(connection.execute(select(m.company_sources.c.id)).all()),
+                    len(connection.execute(select(m.company_domains.c.id)).all()))
                 original_postings = {
                     row["id"]: (row["source"], row["source_url"])
                     for row in connection.execute(select(m.postings).where(
@@ -79,9 +83,14 @@ class FixtureCompanyIdentityTests(unittest.TestCase):
                 })
                 self.assertEqual(confirmed.status_code, 200, confirmed.text)
                 self.assertTrue(confirmed.json()["verified"])
+            # Confirmation writes the profile's own row and nothing else.
+            with self.store.engine.connect() as connection:
+                self.assertEqual((
+                    len(connection.execute(select(m.company_sources.c.id)).all()),
+                    len(connection.execute(select(m.company_domains.c.id)).all())),
+                    original_counts)
 
-            # A later fixture re-discovery must not conflict with the extra
-            # company-feed copy or mutate the original enrolled source.
+            # A later fixture re-discovery must keep the confirmation.
             discover(self.store, origin, "fixture")
             application_id = prepare(self.store, job_b["id"], "fixture", self.root)
             kinds = {row["kind"] for row in application_documents(
@@ -99,12 +108,9 @@ class FixtureCompanyIdentityTests(unittest.TestCase):
             self.assertEqual(source["career_url"], original_source["career_url"])
             for posting_id, identity in original_postings.items():
                 self.assertEqual(postings[posting_id], identity)
-            self.assertTrue(any(
-                row["alias_type"] == "VERIFIED_NAME" and row["verified"]
-                and row["source"] == "USER_CONFIRMED_VERIFIED_DOMAIN"
-                for row in aliases))
-            self.assertEqual(
-                sum(value[0].startswith("company-feed:") for value in postings.values()), 1)
+            self.assertEqual(aliases, [])
+            self.assertFalse(any(value[0].startswith("company-feed:")
+                                 for value in postings.values()))
 
     def test_fixture_identity_requires_fixture_mode_and_known_job(self):
         with fixture_server() as origin:
@@ -165,6 +171,7 @@ class FixtureCompanyIdentityTests(unittest.TestCase):
                     result = execute_operation(prepared.json()["operation_id"])
                 self.assertEqual(result["status"], "COMPLETED", result)
                 application_id = prepared.json()["application_id"]
+                record_mock_slot_reviews(self.store, application_id, origin)
                 queued = client.post(
                     f"/profiles/fixture/applications/{application_id}/mock-run",
                     json={"submit": True},

@@ -112,11 +112,14 @@ def _approved_company_context(job, profile_id=None):
         "OFFICIAL_CAREER_REDIRECT", "OFFICIAL_STRUCTURED_METADATA",
     }:
         return None
+    source_url = context.get("source_url")
+    if not isinstance(source_url, str) or not source_url.strip():
+        return None
     try:
-        parsed = urlsplit(context["source_url"])
+        parsed = urlsplit(source_url)
         host = (parsed.hostname or "").casefold().rstrip(".").removeprefix("www.")
         port = parsed.port
-    except (TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError):
         return None
     domain = str(context["verified_domain"]).casefold().rstrip(".").removeprefix("www.")
     if (parsed.scheme.casefold() not in {"http", "https"} or not host or not domain

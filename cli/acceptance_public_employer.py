@@ -11,6 +11,7 @@ import json
 import re
 from urllib.parse import parse_qs, quote, urlsplit
 
+from cli.company_source_pages import read_company_source_pages
 from cli.acceptance_public_source import (
     FINGERPRINT_FIELDS, SAFE_ID, _digest, _require, validate_child_source_cleanup,
     _observe_domain_proofs, _timestamp,
@@ -52,12 +53,15 @@ def _id(value):
 
 
 def _sources(read, profile_id):
-    value = read('GET', '/company-sources/view', params={'profile_id': profile_id})
-    _require(isinstance(value, dict) and isinstance(value.get('company_sources'), list),
-        'EMPLOYER_SOURCE_VIEW_INVALID')
-    rows = value['company_sources']
-    _require(len(rows) <= MAX_SOURCE_ROWS and all(isinstance(row, dict) for row in rows)
-        and len({_id(row.get('id')) for row in rows}) == len(rows), 'EMPLOYER_SOURCE_VIEW_INVALID')
+    def fetch(params):
+        return read('GET', '/company-sources/view', params=params)
+
+    rows = read_company_source_pages(
+        fetch, profile_id, fail=lambda code: _require(False, code),
+        error_code='EMPLOYER_SOURCE_VIEW_INVALID', max_rows=MAX_SOURCE_ROWS,
+    )
+    for row in rows:
+        _id(row.get('id'))
     return rows
 
 
