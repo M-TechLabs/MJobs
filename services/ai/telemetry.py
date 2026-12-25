@@ -1423,13 +1423,42 @@ def _default_shared_admission():
     return SQLAlchemySharedAdmissionAuthority(store.engine)
 
 
+def _optional_provider_int_map(name: str) -> dict[str, int]:
+    import json
+    import os
+    raw = os.environ.get(name)
+    if raw is None or not raw.strip():
+        return {}
+    try:
+        value = json.loads(raw)
+        if not isinstance(value, dict):
+            raise ValueError
+        result: dict[str, int] = {}
+        for key, item in value.items():
+            if not isinstance(key, str) or not key.strip():
+                raise ValueError
+            if isinstance(item, bool) or not isinstance(item, int) or item < 1:
+                raise ValueError
+            result[key.casefold().strip()] = item
+        return result
+    except (ValueError, TypeError):
+        raise ValueError(f"Invalid AI telemetry setting: {name}") from None
+
+
 def get_default_telemetry_engine() -> LLMTelemetryEngine:
     global _DEFAULT_ENGINE
     if _DEFAULT_ENGINE is None:
         with _DEFAULT_ENGINE_LOCK:
             if _DEFAULT_ENGINE is None:
+                global_concurrency = _optional_positive_int("MJOBS_AI_CONCURRENCY_GLOBAL")
+                provider_concurrency = _optional_provider_int_map(
+                    "MJOBS_AI_PROVIDER_CONCURRENCY_LIMITS"
+                )
                 provider_limits = {}
                 for env_name, provider_name in (
+                    ("MJOBS_AI_RATE_LIMIT_OLLAMA", "ollama"),
+                    ("MJOBS_AI_RATE_LIMIT_OPENAI", "openai"),
+                    ("MJOBS_AI_RATE_LIMIT_LOCAL", "local"),
                     ("MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE", "openai-compatible"),
                     ("MJOBS_AI_RATE_LIMIT_AZURE_OPENAI", "azure-openai"),
                 ):
@@ -1455,6 +1484,8 @@ def get_default_telemetry_engine() -> LLMTelemetryEngine:
                 if shared_required:
                     shared_admission = _default_shared_admission()
                 _DEFAULT_ENGINE = LLMTelemetryEngine(
+                    global_concurrency_limit=global_concurrency if global_concurrency is not None else 8,
+                    provider_concurrency_limits=provider_concurrency,
                     budget_ceiling_usd=None,
                     global_request_rate_limit=_optional_positive_int("MJOBS_AI_RATE_LIMIT_GLOBAL"),
                     provider_request_rate_limits=provider_limits,

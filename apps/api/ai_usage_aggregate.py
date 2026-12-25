@@ -100,6 +100,90 @@ def aggregate_completed_usage(store, profile_id: str, limit: int = 100) -> dict:
     }
 
 
+def project_telemetry_summary() -> dict:
+    """Return non-PII live telemetry totals, concurrency, and budget warnings."""
+    try:
+        engine = ai_telemetry.get_default_telemetry_engine()
+        summary = engine.get_summary()
+        gates = engine.get_budget_gates(
+            allowed_tasks=AI_TASKS,
+            allowed_providers=_KNOWN_AI_PROVIDERS,
+        )
+    except ValueError:
+        return {
+            "status": "UNAVAILABLE",
+            "enforcement_scope": "UNAVAILABLE",
+            "shared_admission_enabled": False,
+            "total_calls": 0,
+            "successful_calls": 0,
+            "failed_calls": 0,
+            "active_concurrency": 0,
+            "global_concurrency_limit": 0,
+            "total_prompt_tokens": 0,
+            "total_completion_tokens": 0,
+            "total_tokens": 0,
+            "total_cost_usd": 0.0,
+            "actual_billed_cost_usd": None,
+            "actual_billed_cost_provenance": "UNAVAILABLE",
+            "unknown_usage_calls": 0,
+            "unknown_cost_calls": 0,
+            "budget_ceiling_usd": None,
+            "budget_remaining_usd": None,
+            "budget_warning_triggered": False,
+            "by_provider": {},
+            "by_task": {},
+            "recent_attempts": [],
+        }
+
+    recent = [
+        {
+            "attempt_id": row["attempt_id"],
+            "task": row["task"],
+            "provider": row["provider"],
+            "model": row["model"],
+            "latency_ms": row["latency_ms"],
+            "status": row["status"],
+            "prompt_tokens": row["prompt_tokens"],
+            "completion_tokens": row["completion_tokens"],
+            "total_tokens": row["total_tokens"],
+            "estimated_cost": row["estimated_cost"],
+            "actual_billed_cost_usd": row.get("actual_billed_cost_usd"),
+            "actual_billed_cost_provenance": row.get("actual_billed_cost_provenance"),
+            "usage_provenance": row.get("usage_provenance"),
+            "cost_provenance": row.get("cost_provenance"),
+            "request_sent": row.get("request_sent"),
+            "fallback_reason": row.get("fallback_reason"),
+            "error_code": row.get("error_code"),
+            "timestamp_utc": row["timestamp_utc"],
+        }
+        for row in summary.get("recent_attempts", [])
+    ]
+    return {
+        "status": "AVAILABLE",
+        "enforcement_scope": gates["enforcement_scope"],
+        "shared_admission_enabled": gates["shared_admission_enabled"],
+        "total_calls": summary["total_calls"],
+        "successful_calls": summary["successful_calls"],
+        "failed_calls": summary["failed_calls"],
+        "active_concurrency": summary["active_concurrency"],
+        "global_concurrency_limit": summary["global_concurrency_limit"],
+        "total_prompt_tokens": summary["total_prompt_tokens"],
+        "total_completion_tokens": summary["total_completion_tokens"],
+        "total_tokens": summary["total_tokens"],
+        "total_cost_usd": summary["total_cost_usd"],
+        "actual_billed_cost_usd": summary.get("actual_billed_cost_usd"),
+        "actual_billed_cost_provenance": summary.get("actual_billed_cost_provenance"),
+        "unknown_usage_calls": summary["unknown_usage_calls"],
+        "unknown_cost_calls": summary["unknown_cost_calls"],
+        "budget_ceiling_usd": summary["budget_ceiling_usd"],
+        "budget_remaining_usd": summary["budget_remaining_usd"],
+        "budget_warning_triggered": summary["budget_warning_triggered"],
+        "by_provider": summary["by_provider"],
+        "by_task": summary["by_task"],
+        "recent_attempts": recent,
+    }
+
+
 def create_ai_usage_aggregate_router(store) -> APIRouter:
     router = APIRouter()
 
@@ -109,5 +193,9 @@ def create_ai_usage_aggregate_router(store) -> APIRouter:
             return aggregate_completed_usage(store, profile_id, limit)
         except NoResultFound:
             raise HTTPException(404, {"code": "PROFILE_NOT_FOUND"}) from None
+
+    @router.get("/ai-telemetry/summary")
+    def ai_telemetry_summary():
+        return project_telemetry_summary()
 
     return router

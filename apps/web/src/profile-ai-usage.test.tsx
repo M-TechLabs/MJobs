@@ -226,4 +226,28 @@ describe('profile AI usage aggregate', () => {
     expect(getByRole(container, 'region', { name: 'Configured AI budget warning gates' }).textContent)
       .toContain('Budget warning gates: unavailable.');
   });
+
+  it('displays actual billed cost with USD provenance and fails closed when unavailable', async () => {
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-a', {
+      run_count: 1,
+      attempt_count: 1,
+      sent_attempt_count: 1,
+      actual_billed_cost_usd: 0.012345,
+      actual_billed_cost_provenance: 'PROVIDER_REPORTED_USAGE_COST',
+    }));
+    await render('profile-a');
+    expect(getByRole(container, 'region', { name: 'Profile AI evaluation usage' }).textContent)
+      .toContain('Actual billed cost: $0.012345 (USD provider-reported)');
+
+    apiMock.mockResolvedValueOnce(emptyUsage('profile-a', {
+      run_count: 1,
+      attempt_count: 1,
+      sent_attempt_count: 1,
+      actual_billed_cost_usd: null,
+      actual_billed_cost_provenance: 'UNAVAILABLE',
+    }));
+    await render('profile-a', 1);
+    expect(getByRole(container, 'region', { name: 'Profile AI evaluation usage' }).textContent)
+      .toContain('Actual billed cost: unavailable (USD only; non-USD not converted)');
+  });
 });

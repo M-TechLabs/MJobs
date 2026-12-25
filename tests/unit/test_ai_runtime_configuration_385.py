@@ -25,20 +25,30 @@ RUNTIME_SERVICES = (
     "document-worker",
 )
 INTERPOLATED_DEFAULTS = {
+    "MJOBS_AI_CONCURRENCY_GLOBAL": "${MJOBS_AI_CONCURRENCY_GLOBAL:-}",
+    "MJOBS_AI_PROVIDER_CONCURRENCY_LIMITS": "${MJOBS_AI_PROVIDER_CONCURRENCY_LIMITS:-}",
     "MJOBS_AI_TASK_BUDGETS_USD": "${MJOBS_AI_TASK_BUDGETS_USD:-}",
     "MJOBS_AI_PROVIDER_BUDGETS_USD": "${MJOBS_AI_PROVIDER_BUDGETS_USD:-}",
     "MJOBS_AI_BUDGET_WARNING_THRESHOLD": "${MJOBS_AI_BUDGET_WARNING_THRESHOLD:-0.8}",
     "MJOBS_AI_RATE_LIMIT_GLOBAL": "${MJOBS_AI_RATE_LIMIT_GLOBAL:-}",
+    "MJOBS_AI_RATE_LIMIT_OLLAMA": "${MJOBS_AI_RATE_LIMIT_OLLAMA:-}",
+    "MJOBS_AI_RATE_LIMIT_OPENAI": "${MJOBS_AI_RATE_LIMIT_OPENAI:-}",
+    "MJOBS_AI_RATE_LIMIT_LOCAL": "${MJOBS_AI_RATE_LIMIT_LOCAL:-}",
     "MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE": "${MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE:-}",
     "MJOBS_AI_RATE_LIMIT_AZURE_OPENAI": "${MJOBS_AI_RATE_LIMIT_AZURE_OPENAI:-}",
     "MJOBS_AI_RATE_WINDOW_SECONDS": "${MJOBS_AI_RATE_WINDOW_SECONDS:-60}",
     "MJOBS_AI_SHARED_ADMISSION_REQUIRED": "${MJOBS_AI_SHARED_ADMISSION_REQUIRED:-false}",
 }
 SAFE_RENDERED_DEFAULTS = {
+    "MJOBS_AI_CONCURRENCY_GLOBAL": "",
+    "MJOBS_AI_PROVIDER_CONCURRENCY_LIMITS": "",
     "MJOBS_AI_TASK_BUDGETS_USD": "",
     "MJOBS_AI_PROVIDER_BUDGETS_USD": "",
     "MJOBS_AI_BUDGET_WARNING_THRESHOLD": "0.8",
     "MJOBS_AI_RATE_LIMIT_GLOBAL": "",
+    "MJOBS_AI_RATE_LIMIT_OLLAMA": "",
+    "MJOBS_AI_RATE_LIMIT_OPENAI": "",
+    "MJOBS_AI_RATE_LIMIT_LOCAL": "",
     "MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE": "",
     "MJOBS_AI_RATE_LIMIT_AZURE_OPENAI": "",
     "MJOBS_AI_RATE_WINDOW_SECONDS": "60",
@@ -83,6 +93,8 @@ def _safe_defaults_engine(environment: dict[str, str]):
 def _engine_state(engine) -> dict[str, object]:
     gates = engine.get_budget_gates()
     return {
+        "global_concurrency_limit": engine.global_concurrency_limit,
+        "provider_concurrency_limits": engine.provider_concurrency_limits,
         "global_request_rate_limit": engine.global_request_rate_limit,
         "provider_request_rate_limits": engine.provider_request_rate_limits,
         "rate_window_seconds": engine.rate_window_seconds,
@@ -158,6 +170,8 @@ def test_rendered_compose_defaults_match_unset_engine_behavior(tmp_path):
         assert _engine_state(from_compose) == baseline_state
         assert _engine_state(from_env_example) == baseline_state
         assert baseline_state == {
+            "global_concurrency_limit": 8,
+            "provider_concurrency_limits": {},
             "global_request_rate_limit": None,
             "provider_request_rate_limits": {},
             "rate_window_seconds": 60.0,
@@ -185,10 +199,15 @@ def test_compose_overrides_flow_to_api_and_ai_worker(tmp_path):
     if docker is None:
         pytest.skip("Docker Compose CLI is unavailable")
     overrides = {
+        "MJOBS_AI_CONCURRENCY_GLOBAL": "4",
+        "MJOBS_AI_PROVIDER_CONCURRENCY_LIMITS": '{"openai-compatible": 2, "ollama": 1}',
         "MJOBS_AI_TASK_BUDGETS_USD": '{"job_scoring": 5.0}',
         "MJOBS_AI_PROVIDER_BUDGETS_USD": '{"openai-compatible": 10.0}',
         "MJOBS_AI_BUDGET_WARNING_THRESHOLD": "0.6",
         "MJOBS_AI_RATE_LIMIT_GLOBAL": "3",
+        "MJOBS_AI_RATE_LIMIT_OLLAMA": "4",
+        "MJOBS_AI_RATE_LIMIT_OPENAI": "5",
+        "MJOBS_AI_RATE_LIMIT_LOCAL": "6",
         "MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE": "2",
         "MJOBS_AI_RATE_LIMIT_AZURE_OPENAI": "1",
         "MJOBS_AI_RATE_WINDOW_SECONDS": "30",
@@ -208,8 +227,16 @@ def test_compose_overrides_flow_to_api_and_ai_worker(tmp_path):
     assert not set(overrides).intersection(migrate_environment)
 
     engine = _safe_defaults_engine(overrides)
+    assert engine.global_concurrency_limit == 4
+    assert engine.provider_concurrency_limits == {
+        "openai-compatible": 2,
+        "ollama": 1,
+    }
     assert engine.global_request_rate_limit == 3
     assert engine.provider_request_rate_limits == {
+        "ollama": 4,
+        "openai": 5,
+        "local": 6,
         "openai-compatible": 2,
         "azure-openai": 1,
     }
@@ -236,3 +263,23 @@ def test_shared_admission_opt_in_reaches_telemetry_engine(tmp_path):
     finally:
         if engine.shared_admission is not None:
             engine.shared_admission.engine.dispose()
+
+
+def test_concurrency_and_provider_rate_env_vars_and_invalid_values():
+    valid = _safe_defaults_engine({
+        "MJOBS_AI_CONCURRENCY_GLOBAL": "5",
+        "MJOBS_AI_PROVIDER_CONCURRENCY_LIMITS": '{"ollama": 1, "openai": 2, "local": 3}',
+        "MJOBS_AI_RATE_LIMIT_OLLAMA": "10",
+        "MJOBS_AI_RATE_LIMIT_OPENAI": "11",
+        "MJOBS_AI_RATE_LIMIT_LOCAL": "12",
+    })
+    assert valid.global_concurrency_limit == 5
+    assert valid.provider_concurrency_limits == {"ollama": 1, "openai": 2, "local": 3}
+    assert valid.provider_request_rate_limits == {"ollama": 10, "openai": 11, "local": 12}
+
+    for bad_value in ("not-json", '["ollama"]', '{"ollama": 0}', '{"ollama": true}'):
+        with pytest.raises(ValueError, match="MJOBS_AI_PROVIDER_CONCURRENCY_LIMITS"):
+            _safe_defaults_engine({"MJOBS_AI_PROVIDER_CONCURRENCY_LIMITS": bad_value})
+
+    with pytest.raises(ValueError, match="MJOBS_AI_CONCURRENCY_GLOBAL"):
+        _safe_defaults_engine({"MJOBS_AI_CONCURRENCY_GLOBAL": "0"})

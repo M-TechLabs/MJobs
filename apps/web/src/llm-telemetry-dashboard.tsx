@@ -1,4 +1,5 @@
-import React, { useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
+import { api } from './api';
 
 export type ProviderTelemetry = {
   provider: string;
@@ -54,6 +55,9 @@ export type LLMTelemetryDashboardProps = {
   totalCompletionTokens?: number;
   totalTokens?: number;
   totalCostUsd?: number;
+  actualBilledCostUsd?: number | null;
+  actualBilledCostProvenance?: string | null;
+  enforcementScope?: string | null;
   unknownUsageCalls?: number;
   unknownCostCalls?: number;
   budgetCeilingUsd?: number | null;
@@ -74,6 +78,9 @@ export function LLMTelemetryDashboard({
   totalCompletionTokens = 0,
   totalTokens = 0,
   totalCostUsd = 0.0,
+  actualBilledCostUsd = null,
+  actualBilledCostProvenance = null,
+  enforcementScope = null,
   unknownUsageCalls = 0,
   unknownCostCalls = 0,
   budgetCeilingUsd = 10.0,
@@ -125,6 +132,20 @@ export function LLMTelemetryDashboard({
       <p className="description">
         Recorded AI attempts show provider, model, latency, known token use, and estimated cost.
         Unknown usage or pricing is labeled below. Prompt text and candidate PII are not stored here.
+        {actualBilledCostProvenance && (
+          <>
+            {' '}Actual billed cost:{' '}
+            {actualBilledCostProvenance === 'PROVIDER_REPORTED_USAGE_COST' && typeof actualBilledCostUsd === 'number' && Number.isFinite(actualBilledCostUsd)
+              ? `$${actualBilledCostUsd.toFixed(6)} (USD provider-reported)`
+              : actualBilledCostProvenance === 'NO_RECORDED_PROVIDER_ATTEMPT'
+                ? 'none recorded'
+                : 'unavailable (USD only; non-USD not converted)'}
+            .
+          </>
+        )}
+        {enforcementScope && (
+          <> Scope: {enforcementScope}.</>
+        )}
       </p>
 
       {/* KPI Cards */}
@@ -426,5 +447,104 @@ export function LLMTelemetryDashboard({
         🔒 <strong>Privacy Assured:</strong> Telemetry metrics record only token counts, latencies, error codes, and cost estimations. Prompt content, personal information, and user facts are never stored in telemetry records.
       </div>
     </section>
+  );
+}
+
+export type TelemetrySummaryResponse = {
+  status: string;
+  enforcement_scope: string;
+  shared_admission_enabled: boolean;
+  total_calls: number;
+  successful_calls: number;
+  failed_calls: number;
+  active_concurrency: number;
+  global_concurrency_limit: number;
+  total_prompt_tokens: number;
+  total_completion_tokens: number;
+  total_tokens: number;
+  total_cost_usd: number;
+  actual_billed_cost_usd?: number | null;
+  actual_billed_cost_provenance?: string | null;
+  unknown_usage_calls: number;
+  unknown_cost_calls: number;
+  budget_ceiling_usd: number | null;
+  budget_remaining_usd: number | null;
+  budget_warning_triggered: boolean;
+  by_provider: Record<string, ProviderTelemetry>;
+  by_task: Record<string, TaskUsage>;
+  recent_attempts: AttemptRecord[];
+};
+
+export function ConnectedLLMTelemetryDashboard({ refreshToken = 0 }: { refreshToken?: number }) {
+  const [summary, setSummary] = useState<TelemetrySummaryResponse | null>(null);
+  const [loading, setLoading] = useState(false);
+  const [error, setError] = useState(false);
+  const requestSequence = useRef(0);
+
+  useEffect(() => {
+    const sequence = ++requestSequence.current;
+    let active = true;
+    const controller = new AbortController();
+    setLoading(true);
+    setError(false);
+    void api<TelemetrySummaryResponse>('/ai-telemetry/summary', {
+      signal: controller.signal,
+    })
+      .then(value => {
+        if (!active || sequence !== requestSequence.current) return;
+        if (value && value.status === 'AVAILABLE') {
+          setSummary(value);
+        } else {
+          setSummary(null);
+          setError(true);
+        }
+      })
+      .catch(() => {
+        if (active && !controller.signal.aborted && sequence === requestSequence.current) {
+          setSummary(null);
+          setError(true);
+        }
+      })
+      .finally(() => {
+        if (active && sequence === requestSequence.current) {
+          setLoading(false);
+        }
+      });
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [refreshToken]);
+
+  if (loading && !summary) {
+    return <p role="status" className="muted">Loading LLM telemetry…</p>;
+  }
+  if (error || !summary) {
+    return <p role="alert" className="muted">LLM telemetry summary is unavailable.</p>;
+  }
+
+  return (
+    <LLMTelemetryDashboard
+      totalCalls={summary.total_calls}
+      successfulCalls={summary.successful_calls}
+      failedCalls={summary.failed_calls}
+      activeConcurrency={summary.active_concurrency}
+      globalConcurrencyLimit={summary.global_concurrency_limit}
+      totalPromptTokens={summary.total_prompt_tokens}
+      totalCompletionTokens={summary.total_completion_tokens}
+      totalTokens={summary.total_tokens}
+      totalCostUsd={summary.total_cost_usd}
+      actualBilledCostUsd={summary.actual_billed_cost_usd ?? null}
+      actualBilledCostProvenance={summary.actual_billed_cost_provenance ?? null}
+      enforcementScope={summary.enforcement_scope}
+      unknownUsageCalls={summary.unknown_usage_calls}
+      unknownCostCalls={summary.unknown_cost_calls}
+      budgetCeilingUsd={summary.budget_ceiling_usd}
+      budgetRemainingUsd={summary.budget_remaining_usd}
+      budgetWarningTriggered={summary.budget_warning_triggered}
+      byProvider={summary.by_provider}
+      byTask={summary.by_task}
+      recentAttempts={summary.recent_attempts}
+    />
   );
 }
