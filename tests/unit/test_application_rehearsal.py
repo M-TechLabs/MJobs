@@ -17,7 +17,6 @@ from packages.persistence.store import Store, identity, now
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
-from services.applications.answer_review_gate import record_application_answer_review
 from services.applications.rehearsal import RehearsalError, build_rehearsal
 from workers.application_form_review import handle_form_review
 
@@ -165,14 +164,6 @@ class ApplicationRehearsalTests(unittest.TestCase):
             self.field("resume_upload", "file"),
             self.field("custom_question"),
         ])
-        initial = build_rehearsal(self.store, "fixture", self.application_id)
-        record_application_answer_review(
-            self.store, "fixture", self.application_id,
-            question_id="weekend_availability",
-            question="Can you work weekends?",
-            answer_id="weekends",
-            form_fingerprint=initial["fingerprint"],
-        )
         with self.store.engine.connect() as connection:
             audit_before = connection.execute(func.count(m.audit.c.id)).scalar_one()
 

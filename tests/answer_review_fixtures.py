@@ -71,6 +71,7 @@ def record_mock_slot_reviews(store, application_id, origin, *, route=None,
                 m.routes.c.id == application["route_id"],
             )).mappings().one()
             route = dict(row)
+    extra = []
     if form_fingerprint is None:
         if questionnaire is None:
             from services.applications.mock_adapter import _read_questionnaire
@@ -82,6 +83,11 @@ def record_mock_slot_reviews(store, application_id, origin, *, route=None,
             finally:
                 client.close()
         form_fingerprint = questionnaire_fingerprint(questionnaire)
+        if slots is None:
+            # A form may ask for a saved answer again under another question id;
+            # each such question needs its own review.
+            extra = [question for question in questionnaire["questions"]
+                     if question.get("required") and question.get("id") not in MOCK_ANSWER_SLOTS]
     bindings = bind_mock_answer_slots(profile.get("answers", []))
     target_slots = MOCK_ANSWER_SLOTS if slots is None else slots
     records = []
@@ -99,4 +105,13 @@ def record_mock_slot_reviews(store, application_id, origin, *, route=None,
             form_fingerprint=form_fingerprint,
             route=route,
         ))
+    for question in extra:
+        for slot_id in (question.get("requirements") or {}).get("answer_ids") or ():
+            if bindings.get(slot_id) is not None:
+                records.append(record_application_answer_review(
+                    store, profile_id, application_id,
+                    question_id=question["id"], question=question["label"],
+                    answer_id=bindings[slot_id].id,
+                    form_fingerprint=form_fingerprint, route=route,
+                ))
     return records

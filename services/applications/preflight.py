@@ -353,11 +353,9 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
                 review_reason = "UNKNOWN_ANSWER"
             elif unreviewed_mapped_ids:
                 review_reason = "APPLICATION_REVIEW_REQUIRED"
-            elif mapped_eligible_ids - reviewed_ids:
-                review_reason = "APPLICATION_REVIEW_REQUIRED"
             else:
                 review_reason = None
-            review_required = (review_reason is not None)
+            review_required = review_reason is not None
             gate = {
                 "question_id": question["id"],
                 "fingerprint": assessment["fingerprint"],

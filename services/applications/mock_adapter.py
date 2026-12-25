@@ -40,7 +40,7 @@ from services.applications.form_classification_receipts import (
 )
 from services.applications.answer_review_gate import (
     active_application_answer_reviews,
-    preflight_reviewed_answer_ids,
+    unreviewed_answer_slots,
 )
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
@@ -1318,28 +1318,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             if policy_problem is not None:
                 _stop_for_answer_policy(store, application, preflight, policy_problem)
                 return store.application(application_id)
-            fresh_reviews = active_application_answer_reviews(
-                store,
-                application["profile_id"],
-                application["id"],
-                profile=profile,
-                application=application,
-                route=route,
-                form_fingerprint=preflight.get("metadata_fingerprint"),
-            )
-            if any(
-                answer_bindings[slot_id].id not in preflight_reviewed_answer_ids(
-                    fresh_reviews,
-                    profile,
-                    application_id=application["id"],
-                    route=route,
-                    form_fingerprint=preflight.get("metadata_fingerprint"),
-                    question_id=slot_id,
-                    question_label=expected_label,
-                    mapping_ids=[answer_bindings[slot_id].id],
-                )
-                for slot_id, expected_label in MOCK_ANSWER_SLOTS.items()
-            ):
+            if unreviewed_answer_slots(
+                    store, application, route, profile, preflight, answer_bindings):
                 _stop_for_answer_policy(
                     store, application, preflight, "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED",
                 )

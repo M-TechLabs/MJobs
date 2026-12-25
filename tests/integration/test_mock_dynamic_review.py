@@ -16,7 +16,6 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import mock_adapter, mock_dynamic_review
-from services.applications.answer_review_gate import record_application_answer_review
 from services.applications.form_analysis import analyze_questionnaire
 from services.applications.mock_adapter import apply_mock
 from services.applications.preflight import build_preflight_result, persist_preflight, questionnaire_fingerprint
@@ -74,11 +73,6 @@ class MockDynamicReviewTests(unittest.TestCase):
         record_mock_slot_reviews(
             self.store, self.application_id, self.origin,
             route=route, form_fingerprint=form_fp,
-        )
-        record_application_answer_review(
-            self.store, "fixture", self.application_id,
-            question_id="region", question="State or province",
-            answer_id="state", form_fingerprint=form_fp, route=route,
         )
         self.assertEqual(self.run_application()["state"], "REVIEW_REQUIRED")
         response = self.client.get(self.path)

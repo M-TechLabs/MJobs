@@ -14,10 +14,6 @@ from collections.abc import Mapping
 from sqlalchemy import select
 
 from packages.persistence import models as m
-from services.applications.answer_review_gate import (
-    active_application_answer_reviews,
-    review_matches_question,
-)
 from services.applications.form_review_providers import normalize_application_route
 from services.documents.answers import match_answer_question
 
@@ -94,8 +90,6 @@ def _profile_and_application(store, profile_id, application_id):
             m.applications.c.profile_id,
             m.applications.c.route_id,
             m.routes.c.provider,
-            m.routes.c.tenant,
-            m.routes.c.requisition,
             m.routes.c.url,
         ).select_from(m.applications.join(
             m.routes, m.applications.c.route_id == m.routes.c.id,
@@ -253,8 +247,7 @@ def _contact_value(profile, key, field_type):
     return value
 
 
-def _approved_answer(profile, key, *, application_id=None, route=None,
-                     form_fingerprint=None, reviewed_answers=()):
+def _approved_answer(profile, key):
     question = _ANSWER_QUESTIONS.get(key)
     if question is None:
         return None, "UNKNOWN_FIELD"
@@ -270,20 +263,6 @@ def _approved_answer(profile, key, *, application_id=None, route=None,
         return None, "ANSWER_NOT_VERIFIED"
     if match_answer_question(question, answer.get("question"), minimum_confidence=1.0) is None:
         return None, "ANSWER_NOT_VERIFIED"
-    if not any(
-        review_matches_question(
-            review,
-            profile,
-            application_id=application_id,
-            route=route,
-            form_fingerprint=form_fingerprint,
-            question_id=key,
-            question_label=question,
-            mapping_ids=[answer.get("id")],
-        )
-        for review in (reviewed_answers or ())
-    ):
-        return None, "APPLICATION_REVIEW_REQUIRED"
     value = answer.get("text")
     if not isinstance(value, str) or not value.strip() or len(value) > _MAX_VALUE_LENGTH:
         return None, "ANSWER_NOT_VERIFIED"
@@ -388,30 +367,6 @@ def build_rehearsal(store, profile_id, application_id, *, _controlled=None) -> d
     elif not analysis["fields"]:
         blockers.append("FORM_HAS_NO_REVIEWABLE_FIELDS")
     docs, selected = _documents(store, application, profile["version"], _controlled_fixture=_controlled is not None)
-    fingerprint = _fingerprint(profile["version"], application, analysis, docs, selected)
-    if _controlled is not None:
-        fingerprint = hashlib.sha256(json.dumps({
-            "base": fingerprint, "template_sha256": _controlled["template_sha256"],
-            "context": "CONTROLLED_FIXTURE",
-            "document_ids": sorted(row["id"] for row in docs.values()),
-        }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
-    route_dict = {
-        "id": application["route_id"],
-        "provider": application["provider"],
-        "tenant": application.get("tenant"),
-        "requisition": application.get("requisition"),
-        "url": application["url"],
-    }
-    reviewed_answers = active_application_answer_reviews(
-        store,
-        profile_id,
-        application_id,
-        profile=profile,
-        application={"id": application_id, "profile_id": profile_id,
-                     "route_id": application["route_id"]},
-        route=route_dict,
-        form_fingerprint=fingerprint,
-    )
     preview_fields = []
     for field in analysis["fields"]:
         key = field["name"] or field["id"] or "unidentified_field"
@@ -440,13 +395,7 @@ def build_rehearsal(store, profile_id, application_id, *, _controlled=None) -> d
             if value is not None:
                 source = "CONTACT"
             else:
-                value, reason_code = _approved_answer(
-                    profile, key,
-                    application_id=application_id,
-                    route=route_dict,
-                    form_fingerprint=fingerprint,
-                    reviewed_answers=reviewed_answers,
-                )
+                value, reason_code = _approved_answer(profile, key)
                 if value is not None:
                     source = "VERIFIED_ANSWER"
 
@@ -461,6 +410,13 @@ def build_rehearsal(store, profile_id, application_id, *, _controlled=None) -> d
                 blockers.append("REQUIRED_FIELD_UNRESOLVED")
 
     blockers = list(dict.fromkeys(blockers))
+    fingerprint = _fingerprint(profile["version"], application, analysis, docs, selected)
+    if _controlled is not None:
+        fingerprint = hashlib.sha256(json.dumps({
+            "base": fingerprint, "template_sha256": _controlled["template_sha256"],
+            "context": "CONTROLLED_FIXTURE",
+            "document_ids": sorted(row["id"] for row in docs.values()),
+        }, sort_keys=True, separators=(",", ":")).encode()).hexdigest()
     ready = not blockers and all(
         not field["required"] or field["source"] != "UNRESOLVED"
         for field in preview_fields

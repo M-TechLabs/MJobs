@@ -10,9 +10,10 @@ import copy
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import delete, func, select, update
 
 from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
@@ -25,17 +26,21 @@ from services.applications.answer_review_gate import (
     record_application_answer_review,
     review_matches_question,
 )
+from services.applications import controlled_dry_run, mock_adapter
+from services.applications.answer_resume import admit_resume, read_review
 from services.applications.mock_adapter import apply_mock
 from services.applications.preflight import (
     build_preflight_result,
     latest_preflight,
+    persist_preflight,
     questionnaire_fingerprint,
 )
-from services.applications.rehearsal import build_rehearsal
+from services.applications.rehearsal_store import acknowledge_application_rehearsal
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class AnswerNoAutoFillTests(unittest.TestCase):
@@ -60,6 +65,7 @@ class AnswerNoAutoFillTests(unittest.TestCase):
         with fixture_server() as origin:
             self.origin = origin
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             job_b = next(row for row in self.store.jobs("fixture") if row["requisition"] == "B")
             self.application_id = prepare(self.store, job_b["id"], "fixture", self.root)
         self.application = self.store.application(self.application_id)
@@ -72,6 +78,12 @@ class AnswerNoAutoFillTests(unittest.TestCase):
     def tearDown(self):
         self.store.engine.dispose()
         self.directory.cleanup()
+
+    @staticmethod
+    def _attempts(store, application_id):
+        with store.engine.connect() as connection:
+            return connection.execute(select(func.count()).select_from(m.attempts).where(
+                m.attempts.c.application_id == application_id)).scalar_one()
 
     def _base_review(self, **overrides):
         answer = next(row for row in self.profile["answers"] if row["id"] == "weekends")
@@ -220,6 +232,7 @@ class AnswerNoAutoFillTests(unittest.TestCase):
                 store.save_profile(self.profile)
                 with fixture_server() as origin:
                     discover(store, origin, "fixture")
+                    verify_discovered_jobs(store)
                     job_b = next(row for row in store.jobs("fixture") if row["requisition"] == "B")
                     app_id = prepare(store, job_b["id"], "fixture", root)
                     paused = apply_mock(store, app_id, origin, root, submit=False)
@@ -229,15 +242,74 @@ class AnswerNoAutoFillTests(unittest.TestCase):
                         preflight["reason"],
                         "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED",
                     )
-                    self.assertNotIn("FILL_LOCATION", paused.get("trace") or [])
-                    self.assertNotIn("ANSWER_STANDARD", paused.get("trace") or [])
+                    # Nothing was opened or filled: no attempt exists and the trace
+                    # never reached the browser.
+                    self.assertEqual(self._attempts(store, app_id), 0)
+                    self.assertNotIn("NAVIGATE", paused.get("trace") or [])
 
                     record_mock_slot_reviews(store, app_id, origin)
                     dry_run = apply_mock(store, app_id, origin, root, submit=False)
                     self.assertEqual(dry_run["state"], "DRY_RUN_COMPLETE")
                     self.assertEqual(latest_preflight(store, app_id)["result"], "PASS")
+                    self.assertEqual(self._attempts(store, app_id), 1)
             finally:
                 store.engine.dispose()
+
+    def test_review_removed_after_preflight_still_stops_before_the_browser(self):
+        with fixture_server() as origin:
+            with self.store.engine.begin() as connection:
+                path = self.route["url"].split("/ats/", 1)[1]
+                connection.execute(update(m.routes).where(
+                    m.routes.c.id == self.route["id"]).values(url=f"{origin}/ats/{path}"))
+            record_mock_slot_reviews(self.store, self.application_id, origin)
+            original = mock_adapter._preflight
+
+            def preflight_then_lose_reviews(*args, **kwargs):
+                result = original(*args, **kwargs)
+                self.assertEqual(result["result"], "PASS")
+                with self.store.engine.begin() as connection:
+                    connection.execute(delete(m.audit).where(m.audit.c.action == ACTION))
+                return result
+
+            with patch.object(mock_adapter, "_preflight", preflight_then_lose_reviews), \
+                    patch.object(mock_adapter, "sync_playwright",
+                                 side_effect=AssertionError("browser must not open")):
+                stopped = apply_mock(
+                    self.store, self.application_id, origin, self.root, submit=False)
+        self.assertEqual(stopped["state"], "REVIEW_REQUIRED")
+        self.assertEqual(latest_preflight(self.store, self.application_id)["reason"],
+                         "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED")
+
+    def test_continuing_a_reviewed_question_records_exactly_that_review(self):
+        persist_preflight(self.store, self.application_id, {
+            "result": "UNKNOWN", "reason": "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED",
+            "observed_at": "2026-12-25T00:00:00Z",
+            "profile_version": self.application["profile_version"],
+            "document_version": self.application["document_version"],
+            "route_id": self.application["route_id"],
+            "metadata_fingerprint": self.form_fingerprint, "mappings": [],
+            "missing": [{"question_id": "weekends", "question": "Can you work weekends?"}],
+        })
+        review = read_review(self.store, "fixture", self.application_id, "weekends")
+        self.assertEqual(active_application_answer_reviews(
+            self.store, "fixture", self.application_id,
+            form_fingerprint=self.form_fingerprint), [])
+        value = {
+            "request_id": "continue-1", "question_id": "weekends",
+            "question_fingerprint": review["question"]["fingerprint"],
+            "form_fingerprint": review["form_fingerprint"], "answer_id": "weekends",
+            "expected_profile_version": review["profile_version"],
+        }
+        admit_resume(self.store, "fixture", self.application_id, value)
+        admit_resume(self.store, "fixture", self.application_id, value)
+        recorded = active_application_answer_reviews(
+            self.store, "fixture", self.application_id,
+            form_fingerprint=self.form_fingerprint)
+        self.assertEqual([(row["application_id"], row["route_id"], row["form_fingerprint"],
+                           row["question_id"], row["question"], row["answer_id"])
+                          for row in recorded],
+                         [(self.application_id, self.route["id"], self.form_fingerprint,
+                           "weekends", "Can you work weekends?", "weekends")])
 
     def test_review_api_is_value_free_rejects_sensitive_and_scopes_to_profile(self):
         client = TestClient(create_app(
@@ -287,49 +359,33 @@ class AnswerNoAutoFillTests(unittest.TestCase):
         finally:
             client.close()
 
-    def test_rehearsal_requires_per_application_review_for_saved_answers(self):
+    def test_practice_run_shows_the_saved_answer_but_cannot_fill_until_reviewed(self):
         with self.store.engine.begin() as connection:
             connection.execute(update(m.routes).where(
                 m.routes.c.id == self.application["route_id"],
             ).values(provider="greenhouse", tenant="example", requisition="12345",
                      url="https://boards.greenhouse.io/example/jobs/12345"))
-            connection.execute(m.audit.insert().values(
-                id="rehearsal-review-test",
-                entity_id=self.application_id,
-                action="APPLICATION_FORM_REVIEW",
-                payload={
-                    "operation_id": "synthetic-rehearsal-op",
-                    "request_id": "synthetic-rehearsal-req",
-                    "input_fingerprint": "c" * 64,
-                    "profile_id": "fixture",
-                    "route_id": self.application["route_id"],
-                    "provider": "greenhouse",
-                    "analysis": {"status": "ANALYZED", "reason": None, "fields": [
-                        {"id": "weekend_availability", "name": "weekend_availability",
-                         "type": "text", "required": True, "review_reason": None},
-                    ]},
-                },
-                timestamp="2026-12-25T00:00:00+00:00",
-            ))
+        preview = controlled_dry_run.reviewed_preview(self.store, "fixture", self.application_id)
+        shown = next(field for field in preview["fields"]
+                     if field["key"] == "weekend_availability")
+        self.assertEqual(shown["value"], "Yes, by prior arrangement.")
+        self.assertIsNone(preview["latest_review"])
+        with self.assertRaises(controlled_dry_run.ControlledDryRunError) as refused:
+            controlled_dry_run.queue(self.store, "fixture", self.application_id,
+                                     "unreviewed-practice-run", preview["fingerprint"])
+        self.assertEqual(refused.exception.code, "CONTROLLED_DRY_RUN_REVIEW_REQUIRED")
+        self.assertEqual(self._attempts(self.store, self.application_id), 0)
 
-        unreviewed = build_rehearsal(self.store, "fixture", self.application_id)
-        field = unreviewed["fields"][0]
-        self.assertIsNone(field["value"])
-        self.assertEqual(field["source"], "UNRESOLVED")
-        self.assertEqual(field["reason_code"], "APPLICATION_REVIEW_REQUIRED")
-        self.assertIn("REQUIRED_FIELD_UNRESOLVED", unreviewed["blockers"])
-
-        record_application_answer_review(
-            self.store, "fixture", self.application_id,
-            question_id="weekend_availability",
-            question="Can you work weekends?",
-            answer_id="weekends",
-            form_fingerprint=unreviewed["fingerprint"],
-        )
-        reviewed = build_rehearsal(self.store, "fixture", self.application_id)
-        self.assertEqual(reviewed["fields"][0]["value"], "Yes, by prior arrangement.")
-        self.assertEqual(reviewed["fields"][0]["source"], "VERIFIED_ANSWER")
-        self.assertIsNone(reviewed["fields"][0]["reason_code"])
+        # An existing review stops applying as soon as the saved answer changes.
+        acknowledge_application_rehearsal(
+            self.store, "fixture", self.application_id, "practice-review",
+            preview["fingerprint"], True, preview_builder=controlled_dry_run.preview)
+        changed = copy.deepcopy(self.profile)
+        next(row for row in changed["answers"] if row["id"] == "weekends")["text"] = "No."
+        self.store.save_profile(changed)
+        self.assertNotEqual(
+            controlled_dry_run.preview(self.store, "fixture", self.application_id)["fingerprint"],
+            preview["fingerprint"])
 
     def test_stored_review_is_invalidated_when_route_url_changes(self):
         record_application_answer_review(

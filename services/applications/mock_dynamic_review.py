@@ -10,10 +10,6 @@ import re
 from sqlalchemy import select
 
 from packages.persistence import models as m
-from services.applications.answer_review_gate import (
-    active_application_answer_reviews,
-    review_matches_question,
-)
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS, _eligible_fact, bind_mock_answer_slots, same_mock_question,
 )
@@ -543,16 +539,6 @@ def preview(store, profile_id, application_id):
     else:
         shapes = observation.get("shapes")
         observations = shapes if isinstance(shapes, list) else []
-        with store.engine.connect() as connection:
-            route_row = connection.execute(select(m.routes).where(
-                m.routes.c.id == application["route_id"],
-            )).mappings().one_or_none()
-            current_route = dict(route_row) if route_row is not None else None
-        reviewed_answers = active_application_answer_reviews(
-            store, profile_id, application_id,
-            profile=profile, application=dict(application),
-            route=current_route, form_fingerprint=current_metadata_fingerprint,
-        )
         for field in observation["fields"]:
             answers = [row for row in profile.get("answers", []) if row.get("id") == field["answer_id"]]
             answer = answers[0] if len(answers) == 1 else {}
@@ -561,20 +547,6 @@ def preview(store, profile_id, application_id):
                     or not same_mock_question(answer["question"], field["label"])
                     or fact.text not in [item["label"] for item in field["options"]]):
                 blockers.append("MOCK_DYNAMIC_APPROVED_ANSWER_REQUIRED")
-                value = None
-            elif not any(
-                review_matches_question(
-                    review, profile,
-                    application_id=application_id,
-                    route=current_route,
-                    form_fingerprint=current_metadata_fingerprint,
-                    question_id=field["question_id"],
-                    question_label=field["label"],
-                    mapping_ids=[field["answer_id"]],
-                )
-                for review in reviewed_answers
-            ):
-                blockers.append("APPLICATION_REVIEW_REQUIRED")
                 value = None
             else:
                 value = fact.text

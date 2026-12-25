@@ -20,6 +20,7 @@ from services.applications.attempt_history import read_attempt_history
 from services.company_discovery.monitoring import source_version
 from services.discovery.scheduler import scheduler_tick
 from services.runtime_health import SCHEDULER_HEARTBEAT_KEY
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_job_company
 from workers.tasks import execute_operation
@@ -228,6 +229,7 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
                 assert "Kubernetes" not in downloaded.text
 
             run_payload = {"submit": False, "request_id": "product-outcome-dry-run"}
+            record_mock_slot_reviews(store, application_id, origin)
             run_path = f"/profiles/fixture/applications/{application_id}/mock-run"
             first_run = _json(client.post(run_path, json=run_payload), 202)
             duplicate_run = _json(client.post(run_path, json=run_payload), 202)

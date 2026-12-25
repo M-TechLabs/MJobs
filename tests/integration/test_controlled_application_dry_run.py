@@ -10,7 +10,6 @@ from sqlalchemy import select, update
 from packages.persistence import models as m
 from tests.integration import test_application_form_review_flow as base_flow
 from services.documents.generate import prepare
-from services.applications.answer_review_gate import record_application_answer_review
 from workers.tasks import execute_operation
 from services.applications import controlled_dry_run as service
 
@@ -46,20 +45,6 @@ class ControlledApplicationDryRunTests(unittest.TestCase):
         response = self.client.get(self.path())
         self.assertEqual(response.status_code, 200, response.text)
         preview = response.json()
-        if not preview["ready"] and any(
-            field.get("reason_code") == "APPLICATION_REVIEW_REQUIRED"
-            for field in preview.get("fields", [])
-        ):
-            record_application_answer_review(
-                self.store, "fixture", self.application_id,
-                question_id="weekend_availability",
-                question="Can you work weekends?",
-                answer_id="weekends",
-                form_fingerprint=preview["fingerprint"],
-            )
-            response = self.client.get(self.path())
-            self.assertEqual(response.status_code, 200, response.text)
-            preview = response.json()
         self.assertTrue(preview["ready"], preview)
         self.assertFalse(preview["submission_enabled"])
         self.assertEqual(preview["context"], "CONTROLLED_FIXTURE")

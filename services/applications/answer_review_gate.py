@@ -105,15 +105,14 @@ def answer_digest(answer) -> str | None:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def _answer_matches_question(answer, question_id, question) -> bool:
+def _answer_matches_question(answer, question) -> bool:
     saved_question = answer.get("question")
     if isinstance(saved_question, str) and saved_question.strip():
         return (normalized(saved_question) == normalized(question)
                 or match_answer_question(question, saved_question) is not None)
-    return (saved_question is None
-            and answer.get("id") == question_id
-            and (answer.get("id") in MOCK_ANSWER_SLOTS or bool(_ID.fullmatch(question_id)))
-            and bool(normalized(question)))
+    # Older saved answers carry no question. The review itself then names the
+    # exact question, and the form must still map that question to this answer.
+    return saved_question is None
 
 
 def _eligible_answer(profile, question_id, question, answer_id):
@@ -145,7 +144,7 @@ def _eligible_answer(profile, question_id, question, answer_id):
         return None
     if is_review_sensitive_question(answer.get("question")):
         return None
-    if not _answer_matches_question(answer, question_id, question):
+    if not _answer_matches_question(answer, question):
         return None
     return answer
 
@@ -406,6 +405,31 @@ def preflight_reviewed_answer_ids(reviews, profile, *, application_id, route,
             mapping_ids=mapping_ids,
         )
     }
+
+
+def unreviewed_answer_slots(store, application, route, profile, preflight, bindings) -> list[str]:
+    """Return slots whose bound answer has no current review for this exact application.
+
+    Reviews are re-read here, immediately before a fill, so a preflight result
+    computed earlier never authorizes one. The question compared is the form's
+    own label, as recorded in the preflight, because that is what was reviewed.
+    """
+    form_fingerprint = preflight.get("metadata_fingerprint")
+    reviews = active_application_answer_reviews(
+        store, application["profile_id"], application["id"], profile=profile,
+        application=application, route=route, form_fingerprint=form_fingerprint,
+    )
+    labels = {row.get("question_id"): row.get("question")
+              for row in preflight.get("mappings") or () if isinstance(row, dict)}
+    return [
+        slot_id for slot_id, fact in bindings.items()
+        if fact.id not in preflight_reviewed_answer_ids(
+            reviews, profile, application_id=application["id"], route=route,
+            form_fingerprint=form_fingerprint, question_id=slot_id,
+            question_label=labels.get(slot_id) or MOCK_ANSWER_SLOTS.get(slot_id),
+            mapping_ids=[fact.id],
+        )
+    ]
 
 
 def list_application_answer_reviews(store, profile_id, application_id, *,
