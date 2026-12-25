@@ -40,6 +40,20 @@ TOTAL_SOURCES = COMPANIES * SOURCES_PER_COMPANY
 FIRST_PAGE_COMPANIES = range(8)
 EVENTS_PER_SOURCE = 25
 ENROLLMENTS_PER_COMPANY = 8
+SCALE_COMPANIES = 100
+SCALE_JOBS = 10_000
+SCALE_POSTINGS = 100_000
+SCALE_APPLICATIONS = 2_000
+SCALE_PAGE_SIZE = 40
+
+
+def _is_profile_company(statement):
+    lower = statement.lower()
+    return (
+        "from audit_events" in lower
+        and "distinct" in lower
+        and "row_number() over" not in lower
+    )
 
 
 def _seed(store, company_numbers):
@@ -229,6 +243,16 @@ class CompanySourceViewScalePostgreSQLTests(unittest.TestCase):
         self.assertIn("ix_audit_events_action_entity_timestamp", history_plan)
         self.assertNotIn("Seq Scan on audit_events", history_plan)
 
+        profile_company_queries = [
+            (statement, parameters, rows) for statement, parameters, rows in large_measured
+            if _is_profile_company(statement)
+        ]
+        profile_company_plan = None
+        if profile_company_queries:
+            pc_statement, pc_parameters, pc_rows = profile_company_queries[0]
+            self.assertLessEqual(pc_rows, PAGE_SIZE)
+            profile_company_plan = self._plan(pc_statement, pc_parameters).splitlines()
+
         statuses = {row["id"]: row["status"] for row in large_body["company_sources"]}
         for company in range(PAGE_SIZE // SOURCES_PER_COMPANY):
             for slot, (_observations, expected) in enumerate(AVAILABILITY_RULES[:SOURCES_PER_COMPANY]):
@@ -254,6 +278,168 @@ class CompanySourceViewScalePostgreSQLTests(unittest.TestCase):
             "small_median_s": round(sorted(small_times)[1], 4),
             "large_median_s": round(sorted(large_times)[1], 4),
             "history_plan": history_plan.splitlines(),
+            "profile_company_plan": profile_company_plan,
+        }))
+
+    def test_stated_scale_volumes_paginate_bounded_on_postgresql(self):
+        profile_version = self.store.profile("fixture")["version"]
+        seed_started = time.perf_counter()
+        with self.store.engine.begin() as connection:
+            connection.execute(
+                text(
+                    "INSERT INTO companies (id, name, domain) "
+                    "SELECT 'scale-co-' || lpad(g::text, 4, '0'), "
+                    "       'Scale Employer ' || lpad(g::text, 4, '0'), "
+                    "       'scale-' || g::text || '.example.invalid' "
+                    "FROM generate_series(0, :companies_last) AS g"
+                ),
+                {"companies_last": SCALE_COMPANIES - 1},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO canonical_jobs "
+                    "(id, company_id, requisition, title, description, skills, location, remote_type, attributes) "
+                    "SELECT 'scale-job-' || lpad(g::text, 6, '0'), "
+                    "       'scale-co-' || lpad((g % :companies)::text, 4, '0'), "
+                    "       'scale-req-' || lpad(g::text, 6, '0'), "
+                    "       'Synthetic Scale Role ' || lpad(g::text, 6, '0'), "
+                    "       'Synthetic fixture posting for MJ-REQ-231 scale check.', "
+                    "       '[]'::json, 'Remote', 'REMOTE', '{}'::json "
+                    "FROM generate_series(0, :jobs_last) AS g"
+                ),
+                {"companies": SCALE_COMPANIES, "jobs_last": SCALE_JOBS - 1},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO application_routes "
+                    "(id, job_id, company_id, provider, tenant, requisition, url) "
+                    "SELECT 'scale-route-' || lpad(g::text, 6, '0'), "
+                    "       'scale-job-' || lpad(g::text, 6, '0'), "
+                    "       'scale-co-' || lpad((g % :companies)::text, 4, '0'), "
+                    "       'fixture', 'scale-fixture', "
+                    "       'scale-req-' || lpad(g::text, 6, '0'), "
+                    "       'http://127.0.0.1:1/apply/' || g::text "
+                    "FROM generate_series(0, :jobs_last) AS g"
+                ),
+                {"companies": SCALE_COMPANIES, "jobs_last": SCALE_JOBS - 1},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO job_postings "
+                    "(id, job_id, source, source_job_id, source_url, application_url, raw, fetched_at) "
+                    "SELECT 'scale-post-' || lpad(g::text, 7, '0'), "
+                    "       'scale-job-' || lpad((g % :jobs)::text, 6, '0'), "
+                    "       'synthetic-scale', "
+                    "       'src-' || g::text, "
+                    "       'https://scale.example.invalid/jobs/' || g::text, "
+                    "       'http://127.0.0.1:1/apply/' || (g % :jobs)::text, "
+                    "       '{}'::json, "
+                    "       '2026-12-01T00:00:00+00:00' "
+                    "FROM generate_series(0, :postings_last) AS g"
+                ),
+                {"jobs": SCALE_JOBS, "postings_last": SCALE_POSTINGS - 1},
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO applications "
+                    "(id, job_id, route_id, profile_id, profile_version, state, target, "
+                    " fact_ids, trace, document_version, created_at) "
+                    "SELECT 'scale-app-' || lpad(g::text, 5, '0'), "
+                    "       'scale-job-' || lpad(g::text, 6, '0'), "
+                    "       'scale-route-' || lpad(g::text, 6, '0'), "
+                    "       'fixture', :profile_version, 'PREPARED', 'MOCK', "
+                    "       '[]'::json, '[]'::json, 1, "
+                    "       to_char(timestamptz '2026-01-01T00:00:00Z' + (g / 5) * interval '1 day', "
+                    "               'YYYY-MM-DD\"T\"HH24:MI:SS\"+00:00\"') "
+                    "FROM generate_series(0, :apps_last) AS g"
+                ),
+                {"profile_version": profile_version, "apps_last": SCALE_APPLICATIONS - 1},
+            )
+            for table in (
+                m.companies, m.jobs, m.routes, m.postings, m.applications,
+            ):
+                connection.exec_driver_sql("ANALYZE " + table.name)
+        seed_elapsed = time.perf_counter() - seed_started
+
+        with self.store.engine.connect() as connection:
+            counts = {
+                "companies": connection.execute(text("SELECT COUNT(*) FROM companies")).scalar_one(),
+                "jobs": connection.execute(text("SELECT COUNT(*) FROM canonical_jobs")).scalar_one(),
+                "postings": connection.execute(text("SELECT COUNT(*) FROM job_postings")).scalar_one(),
+                "applications": connection.execute(text("SELECT COUNT(*) FROM applications")).scalar_one(),
+            }
+        self.assertEqual(counts["companies"], SCALE_COMPANIES)
+        self.assertEqual(counts["jobs"], SCALE_JOBS)
+        self.assertEqual(counts["postings"], SCALE_POSTINGS)
+        self.assertEqual(counts["applications"], SCALE_APPLICATIONS)
+
+        jobs_started = time.perf_counter()
+        jobs_p1 = self.client.get("/jobs", params={"profile_id": "fixture", "limit": SCALE_PAGE_SIZE})
+        jobs_p1_elapsed = time.perf_counter() - jobs_started
+        self.assertEqual(jobs_p1.status_code, 200, jobs_p1.text)
+        jobs_p1_body = jobs_p1.json()
+        self.assertEqual(len(jobs_p1_body["jobs"]), SCALE_PAGE_SIZE)
+        self.assertTrue(jobs_p1_body["has_more"])
+        self.assertIsInstance(jobs_p1_body["next_cursor"], str)
+
+        jobs_p2 = self.client.get(
+            "/jobs",
+            params={"profile_id": "fixture", "limit": SCALE_PAGE_SIZE, "cursor": jobs_p1_body["next_cursor"]},
+        )
+        self.assertEqual(jobs_p2.status_code, 200, jobs_p2.text)
+        jobs_p2_body = jobs_p2.json()
+        self.assertEqual(len(jobs_p2_body["jobs"]), SCALE_PAGE_SIZE)
+        p1_job_ids = {row["id"] for row in jobs_p1_body["jobs"]}
+        p2_job_ids = {row["id"] for row in jobs_p2_body["jobs"]}
+        self.assertFalse(p1_job_ids & p2_job_ids)
+
+        apps_started = time.perf_counter()
+        apps_p1 = self.client.get(
+            "/applications",
+            params={"profile_id": "fixture", "view": "history", "limit": SCALE_PAGE_SIZE},
+        )
+        apps_p1_elapsed = time.perf_counter() - apps_started
+        self.assertEqual(apps_p1.status_code, 200, apps_p1.text)
+        apps_p1_body = apps_p1.json()
+        self.assertEqual(apps_p1_body["total_count"], SCALE_APPLICATIONS)
+        self.assertEqual(len(apps_p1_body["applications"]), SCALE_PAGE_SIZE)
+        self.assertTrue(apps_p1_body["has_more"])
+        self.assertIsInstance(apps_p1_body["next_cursor"], str)
+
+        apps_p2 = self.client.get(
+            "/applications",
+            params={
+                "profile_id": "fixture",
+                "view": "history",
+                "limit": SCALE_PAGE_SIZE,
+                "cursor": apps_p1_body["next_cursor"],
+            },
+        )
+        self.assertEqual(apps_p2.status_code, 200, apps_p2.text)
+        apps_p2_body = apps_p2.json()
+        self.assertEqual(len(apps_p2_body["applications"]), SCALE_PAGE_SIZE)
+        p1_app_ids = {row["id"] for row in apps_p1_body["applications"]}
+        p2_app_ids = {row["id"] for row in apps_p2_body["applications"]}
+        self.assertFalse(p1_app_ids & p2_app_ids)
+
+        legacy_apps = self.client.get("/applications", params={"profile_id": "fixture"})
+        self.assertEqual(legacy_apps.status_code, 200, legacy_apps.text)
+        legacy_apps_body = legacy_apps.json()
+        self.assertEqual(legacy_apps_body["pending_count"], SCALE_APPLICATIONS)
+        self.assertEqual(len(legacy_apps_body["applications"]), 200)
+
+        print("MJREQ231_SCALE_TARGETS_POSTGRES_RESULT " + repr({
+            "counts": counts,
+            "page_size": SCALE_PAGE_SIZE,
+            "seed_s": round(seed_elapsed, 4),
+            "jobs_page1_s": round(jobs_p1_elapsed, 4),
+            "applications_history_page1_s": round(apps_p1_elapsed, 4),
+            "jobs_page1_count": len(jobs_p1_body["jobs"]),
+            "jobs_page2_count": len(jobs_p2_body["jobs"]),
+            "applications_history_page1_count": len(apps_p1_body["applications"]),
+            "applications_history_page2_count": len(apps_p2_body["applications"]),
+            "applications_legacy_count": len(legacy_apps_body["applications"]),
+            "applications_pending_count": legacy_apps_body["pending_count"],
         }))
 
 
