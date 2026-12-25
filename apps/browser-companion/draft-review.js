@@ -9,6 +9,9 @@
   const MAX_FACTS = 1_000;
   const COVER_STYLES = ['professional', 'warm', 'technical', 'direct', 'conversational', 'formal'];
   const COVER_LENGTHS = ['very short', 'concise', 'normal', 'detailed'];
+  const COVER_APP_STATES = ['PREPARED', 'DRY_RUN_COMPLETE', 'REVIEW_REQUIRED'];
+  const COVER_FORMATS = ['docx', 'pdf', 'txt'];
+  const MAX_DOC_VERSION = 2147483647;
 
   function unavailable() {
     return { status: 'UNAVAILABLE', reason: 'A checked before snapshot and approved fact authority are required.' };
@@ -308,6 +311,105 @@
           || !/^https?:\/\//i.test(context.source_url)) return false;
     }
     return true;
+  }
+
+  function validateCoverLetterApplication(application, expected) {
+    if (!application || typeof application !== 'object' || Array.isArray(application)
+        || !expected || !validId(expected.profileId) || !validId(expected.jobId)) return null;
+    if (!validSha256(application.id)
+        || application.profile_id !== expected.profileId
+        || application.job_id !== expected.jobId
+        || !validSha256(application.profile_version)
+        || !Number.isSafeInteger(application.document_version)
+        || application.document_version < 1
+        || application.document_version >= MAX_DOC_VERSION
+        || !COVER_APP_STATES.includes(application.state)) return null;
+    return {
+      applicationId: application.id,
+      profileId: application.profile_id,
+      jobId: application.job_id,
+      profileVersion: application.profile_version,
+      baseDocumentVersion: application.document_version,
+      state: application.state,
+    };
+  }
+
+  function validateCoverLetterSaveReceipt({ receipt, expected }) {
+    if (!receipt || typeof receipt !== 'object' || Array.isArray(receipt)
+        || !expected || typeof receipt.replayed !== 'boolean') return null;
+    if (receipt.application_id !== expected.applicationId
+        || !validSha256(receipt.document_id)
+        || receipt.base_document_version !== expected.baseDocumentVersion
+        || receipt.version !== expected.baseDocumentVersion + 1
+        || receipt.preview_sha256 !== expected.previewSha256
+        || !receipt.sha256 || typeof receipt.sha256 !== 'object' || Array.isArray(receipt.sha256)
+        || COVER_FORMATS.some(format => !validSha256(receipt.sha256[format]))) return null;
+    return {
+      applicationId: receipt.application_id,
+      documentId: receipt.document_id,
+      baseDocumentVersion: receipt.base_document_version,
+      version: receipt.version,
+      previewSha256: receipt.preview_sha256,
+      sha256: {
+        docx: receipt.sha256.docx,
+        pdf: receipt.sha256.pdf,
+        txt: receipt.sha256.txt,
+      },
+      replayed: receipt.replayed,
+    };
+  }
+
+  async function validateReviewedCoverLetterReadback({ documents, expected }) {
+    if (!Array.isArray(documents) || !expected) return null;
+    const targetVersion = expected.baseDocumentVersion + 1;
+    const candidates = documents.filter(row => row && typeof row === 'object' && !Array.isArray(row)
+      && row.kind === 'cover-letter' && row.version === targetVersion);
+    if (candidates.length !== 1) return null;
+    const row = candidates[0];
+    const saved = row.generation_context;
+    if (!saved || typeof saved !== 'object' || Array.isArray(saved)
+        || !validSha256(row.id)
+        || (expected.documentId !== undefined && row.id !== expected.documentId)
+        || row.application_id !== expected.applicationId
+        || row.profile_id !== expected.profileId
+        || row.job_id !== expected.jobId
+        || row.profile_version !== expected.profileVersion
+        || saved.review_status !== 'APPROVED'
+        || saved.base_document_version !== expected.baseDocumentVersion
+        || saved.profile_id !== expected.profileId
+        || saved.profile_version !== expected.profileVersion
+        || saved.job_id !== expected.jobId
+        || saved.job_fingerprint !== expected.jobFingerprint
+        || saved.reviewed_preview_sha256 !== expected.previewSha256
+        || saved.approval_request_id !== expected.requestId
+        || saved.style !== expected.style
+        || saved.length !== expected.length
+        || !row.files || typeof row.files !== 'object' || Array.isArray(row.files)
+        || !row.sha256 || typeof row.sha256 !== 'object' || Array.isArray(row.sha256)
+        || COVER_FORMATS.some(format => typeof row.files[format] !== 'string' || !row.files[format]
+          || !validSha256(row.sha256[format])
+          || (expected.sha256 && row.sha256[format] !== expected.sha256[format]))
+        || row.preview_error !== null || row.avoid_list_error != null
+        || !validText(row.preview_text, MAX_COVER_TEXT) || !row.preview_text.trim()
+        || !Array.isArray(row.missing_fact_ids) || row.missing_fact_ids.length !== 0) return null;
+    const txtHash = await sha256Hex(`${row.preview_text}\n`);
+    if (txtHash !== row.sha256.txt) return null;
+    return {
+      documentId: row.id,
+      applicationId: row.application_id,
+      baseDocumentVersion: expected.baseDocumentVersion,
+      version: targetVersion,
+      previewSha256: saved.reviewed_preview_sha256,
+      requestId: saved.approval_request_id,
+      style: saved.style,
+      length: saved.length,
+      sha256: {
+        docx: row.sha256.docx,
+        pdf: row.sha256.pdf,
+        txt: row.sha256.txt,
+      },
+      text: row.preview_text,
+    };
   }
 
   function coverIssuedFingerprints(preview) {
@@ -663,7 +765,9 @@
 
   const api = {
     adaptResumeDraftReview, adaptCoverLetterPreview, adaptResumeDraftEdit,
-    validateResumeSaveReceipt, coverIssuedFingerprints, resumePreviewFingerprint,
+    validateResumeSaveReceipt, validateCoverLetterApplication,
+    validateCoverLetterSaveReceipt, validateReviewedCoverLetterReadback,
+    coverIssuedFingerprints, resumePreviewFingerprint, sha256Hex,
     canonicalJson, sameResumeSections, buildApprovedFacts, issuedFingerprints, factFingerprints, textDiff,
   };
   if (typeof module !== 'undefined' && module.exports) module.exports = api;
