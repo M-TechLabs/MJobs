@@ -285,12 +285,13 @@ def company_name_verified(connection, company_id):
     current_key = exact_company_name_key(current)
     if not current_key:
         return False
-    verified = set(connection.execute(select(m.company_aliases.c.alias).where(
+    aliases = set(connection.execute(select(m.company_aliases.c.alias).where(
         m.company_aliases.c.company_id == company_id,
         m.company_aliases.c.alias_type == "VERIFIED_NAME",
         m.company_aliases.c.source == "USER_CONFIRMED_VERIFIED_DOMAIN",
         m.company_aliases.c.verified.is_(True))).scalars())
-    return current_key in {exact_company_name_key(alias) for alias in verified}
+    verified = {key for alias in aliases if (key := exact_company_name_key(alias))}
+    return current_key in verified
 
 
 def approved_company_context_for_job(store_or_connection, job_id, company_id,

@@ -1,6 +1,7 @@
 """Verified company identity gates new cover letters (MJ-REQ-100 owner decision)."""
 import unittest
 
+from services.company_discovery.domains import exact_company_name_key
 from services.documents.cover_letter import build_cover_letter, require_verified_company
 from services.documents.errors import PreparationError
 from tests.integration.test_spine import PROFILE
@@ -32,6 +33,14 @@ class CoverLetterCompanyGateTests(unittest.TestCase):
         paragraphs, context = build_cover_letter(PROFILE, job, [fact])
         self.assertEqual(context["fact_ids"], ["fact-1"])
         self.assertTrue(paragraphs)
+
+    def test_exact_company_name_key_preserves_unicode_suffixes_marks_and_rejects_empty(self):
+        self.assertEqual(exact_company_name_key("ＡＣＭＥ　ＩＮＣ．"), "acme inc")
+        self.assertNotEqual(exact_company_name_key("Example Systems Inc. 株式会社"),
+                            exact_company_name_key("Example Systems Inc."))
+        self.assertEqual(exact_company_name_key("株式会社"), "株式会社")
+        self.assertEqual(exact_company_name_key("q\u0301"), "q\u0301")
+        self.assertEqual(exact_company_name_key("  !!!  "), "")
 
 
 if __name__ == "__main__":

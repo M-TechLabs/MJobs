@@ -6,6 +6,7 @@ from datetime import datetime, timezone
 import hashlib
 import ipaddress
 import re
+import unicodedata
 from urllib.parse import urlsplit
 
 from sqlalchemy import select, text
@@ -74,9 +75,15 @@ VERIFIED_NAME_CONFIRMATION_EVIDENCE = ["EXACT_CURRENT_COMPANY_NAME_CONFIRMED"]
 
 
 def exact_company_name_key(value):
-    """Compare exact company names without stripping legal suffixes."""
-    text = " ".join(str(value or "").split())[:200].casefold()
-    return re.sub(r"[^a-z0-9]+", " ", text).strip()
+    """Compare exact company names without stripping legal suffixes or non-Latin text."""
+    folded = unicodedata.normalize("NFKC", str(value or ""))
+    folded = unicodedata.normalize("NFKC", folded.casefold())
+    folded = " ".join(folded.split())[:200]
+    kept = []
+    for char in folded:
+        category = unicodedata.category(char)
+        kept.append(char if category[0] in {"L", "N"} or category.startswith("M") else " ")
+    return " ".join("".join(kept).split())
 
 
 def normalize_domain(value):
@@ -349,7 +356,8 @@ def _record_verified_company_name(connection, company_id, timestamp, confirmed_c
     if not isinstance(name, str) or not name or confirmed_company_name != name:
         return
     display_name = " ".join(str(name).split())[:200]
-    normalized = normalize_company_name(name)
+    key = exact_company_name_key(name)
+    normalized = (normalize_company_name(name) or key)[:200]
     if not normalized:
         return
     existing = connection.execute(select(m.company_aliases.c.id).where(

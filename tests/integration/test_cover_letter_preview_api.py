@@ -299,6 +299,52 @@ class CoverLetterPreviewApiTests(unittest.TestCase):
                 m.documents.c.application_id == application_id)).scalars())
         self.assertEqual(kinds, {"resume"})
 
+    def test_unicode_suffix_rename_does_not_keep_verified_name(self):
+        company_id = self.job["company_id"]
+        renamed = "Example Systems Inc. 株式会社"
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(m.companies.c.id == company_id)
+                               .values(name=renamed))
+        self.job = next(row for row in self.store.jobs("fixture")
+                        if row["id"] == self.job["id"])
+        from services.company_discovery.company_context import company_name_verified
+        with self.store.engine.connect() as connection:
+            self.assertFalse(company_name_verified(connection, company_id))
+        preview = self._request()
+        self.assertEqual(preview.status_code, 422, preview.text)
+        self.assertEqual(preview.json()["detail"]["code"], "COVER_LETTER_COMPANY_UNVERIFIED")
+        application_id = prepare(self.store, self.job["id"], "fixture", self.root / "documents")
+        with self.store.engine.connect() as connection:
+            kinds = set(connection.execute(select(m.documents.c.kind).where(
+                m.documents.c.application_id == application_id)).scalars())
+        self.assertEqual(kinds, {"resume"})
+
+    def test_wholly_non_latin_company_name_can_be_confirmed_and_previewed(self):
+        company_id = self.job["company_id"]
+        company_name = "株式会社テスト"
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(m.companies.c.id == company_id)
+                               .values(name=company_name))
+        record_company_domain(
+            self.store, company_id, "fixture-company.example",
+            "VERIFIED_EXISTING_DOMAIN", ["synthetic unicode identity confirmation"],
+            confirmed_company_name=company_name,
+        )
+        self.job = next(row for row in self.store.jobs("fixture")
+                        if row["id"] == self.job["id"])
+        from services.company_discovery.company_context import company_name_verified
+        with self.store.engine.connect() as connection:
+            self.assertTrue(company_name_verified(connection, company_id))
+            normalized_alias = connection.execute(select(m.company_aliases.c.normalized_alias).where(
+                m.company_aliases.c.company_id == company_id,
+                m.company_aliases.c.alias_type == "VERIFIED_NAME",
+                m.company_aliases.c.alias == company_name,
+            )).scalar_one()
+        self.assertTrue(normalized_alias)
+        preview = self._request()
+        self.assertEqual(preview.status_code, 200, preview.text)
+        self.assertIn(company_name, preview.json()["preview_text"])
+
     def test_stale_profile_or_job_snapshot_is_rejected_with_stable_conflict(self):
         before = self._write_counts()
         stale_profile = self._request(expected_profile_version="a" * 64)
