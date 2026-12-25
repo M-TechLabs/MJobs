@@ -1,4 +1,5 @@
 """MJ-REQ-150: read-only rule explanation from persisted, current evidence."""
+from dataclasses import replace
 import sqlite3
 import tempfile
 import unittest
@@ -12,9 +13,11 @@ from sqlalchemy import func, select, update
 
 from apps.api.main import create_app
 from fixtures.mock_server import create_mock_app
+from packages.domain.safety import Policy
 from packages.persistence import models as m
 from packages.persistence.resume_outcomes import bindings as resume_outcome_bindings
-from packages.persistence.store import Store, now
+from packages.persistence.store import Store, identity, now
+from services.applications import adapter_confidence
 from services.applications.preflight import build_preflight_result
 from services.data_export import export_profile_backup
 from services.discovery import pipeline
@@ -62,6 +65,19 @@ class AutoSubmitRuleApiTests(unittest.TestCase):
             c.execute(update(m.applications).where(
                 m.applications.c.id == self.application_id).values(**values))
 
+    def _set_route_provider(self, provider):
+        route_id = self._application()["route_id"]
+        with self.store.engine.begin() as c:
+            c.execute(update(m.routes).where(
+                m.routes.c.id == route_id).values(provider=provider))
+
+    def _save_preferences(self, **updates):
+        current = self.store.profile("fixture")
+        preferences = {**(current.get("preferences") or {}), **updates}
+        version = self.store.save_profile({**PROFILE, "preferences": preferences})
+        self._set(profile_version=version)
+        return version
+
     def _preflight(self, **overrides):
         application = self._application()
         payload = {
@@ -89,11 +105,148 @@ class AutoSubmitRuleApiTests(unittest.TestCase):
         self.assertFalse(body["rule_passed"])
         self.assertEqual(len(criteria), 7)
         for name in ("application_adapter_confidence", "required_questions_resolved",
-                     "sensitive_review_required", "captcha", "source_autosubmit_enabled"):
+                     "sensitive_review_required", "captcha"):
             self.assertIsNone(criteria[name]["value"], name)
             self.assertEqual(criteria[name]["reason"], "RULE_FACT_UNKNOWN", name)
+        self.assertEqual(criteria["application_adapter_confidence"]["basis"],
+                         "NO_REGISTERED_ADAPTER")
+        source = criteria["source_autosubmit_enabled"]
+        self.assertIs(source["value"], False)
+        self.assertIs(source["passed"], False)
+        self.assertEqual(source["reason"], "RULE_FAILED")
+        self.assertEqual(source["basis"], "SOURCE_AUTOSUBMIT_DISABLED")
         self.assertEqual(criteria["match_score"]["basis"], "CURRENT_MATCH")
         self.assertIs(criteria["duplicate_application"]["value"], False)
+
+    def test_route_adapter_confidence_uses_derived_verified_score(self):
+        self._set_route_provider("greenhouse")
+        body, criteria = self._get()
+        criterion = criteria["application_adapter_confidence"]
+        self.assertEqual(criterion["value"], 80)
+        self.assertIs(criterion["passed"], False)
+        self.assertEqual(criterion["reason"], "RULE_FAILED")
+        self.assertEqual(criterion["basis"], "ADAPTER_CONFIDENCE_VERIFIED")
+        self.assertFalse(body["rule_passed"])
+
+    def test_registered_adapter_without_record_stays_unknown(self):
+        self._set_route_provider("workable")
+        _, criteria = self._get()
+        criterion = criteria["application_adapter_confidence"]
+        self.assertIsNone(criterion["value"])
+        self.assertIs(criterion["passed"], False)
+        self.assertEqual(criterion["reason"], "RULE_FACT_UNKNOWN")
+        self.assertEqual(criterion["basis"], "ADAPTER_CONFIDENCE_RECORD_UNKNOWN")
+
+    def test_stale_and_partial_adapter_records_never_pass_threshold(self):
+        self._set_route_provider("greenhouse")
+        record = adapter_confidence.FIXTURE_CAPABILITY_RECORDS["greenhouse"]
+        stale = replace(record, adapter_revision="0" * 64)
+        with patch.object(adapter_confidence, "FIXTURE_CAPABILITY_RECORDS",
+                          {"greenhouse": stale}):
+            _, criteria = self._get()
+        criterion = criteria["application_adapter_confidence"]
+        self.assertIsNone(criterion["value"])
+        self.assertIs(criterion["passed"], False)
+        self.assertEqual(criterion["reason"], "RULE_FACT_UNKNOWN")
+        self.assertEqual(criterion["basis"], "ADAPTER_CONFIDENCE_RECORD_STALE")
+
+        fixture_tests = dict(record.fixture_tests)
+        fixture_tests.pop("submission")
+        partial = replace(record, fixture_tests=fixture_tests)
+        with patch.object(adapter_confidence, "FIXTURE_CAPABILITY_RECORDS",
+                          {"greenhouse": partial}):
+            _, criteria = self._get()
+        criterion = criteria["application_adapter_confidence"]
+        self.assertEqual(criterion["value"], 79)
+        self.assertIs(criterion["passed"], False)
+        self.assertEqual(criterion["reason"], "RULE_FAILED")
+        self.assertEqual(criterion["basis"], "ADAPTER_CONFIDENCE_RECORD_PARTIAL")
+
+    def test_source_autosubmit_requires_row_and_both_global_gates(self):
+        self._set_route_provider("greenhouse")
+        _, criteria = self._get()
+        criterion = criteria["source_autosubmit_enabled"]
+        self.assertIs(criterion["value"], False)
+        self.assertIs(criterion["passed"], False)
+        self.assertEqual(criterion["reason"], "RULE_FAILED")
+        self.assertEqual(criterion["basis"], "SOURCE_AUTOSUBMIT_NOT_AUTHORIZED")
+
+        self._save_preferences(automation_switches={"auto_submit_enabled": True})
+        _, criteria = self._get()
+        self.assertIs(criteria["source_autosubmit_enabled"]["value"], False)
+        self.assertEqual(criteria["source_autosubmit_enabled"]["basis"],
+                         "SOURCE_AUTOSUBMIT_NOT_AUTHORIZED")
+
+        with patch(
+            "services.automation.source_submission_policy."
+            "configured_submission_policy",
+            return_value=Policy(external_submissions_enabled=True),
+        ):
+            body, criteria = self._get()
+            criterion = criteria["source_autosubmit_enabled"]
+            self.assertIs(criterion["value"], True)
+            self.assertIs(criterion["passed"], True)
+            self.assertIsNone(criterion["reason"])
+            self.assertEqual(criterion["basis"], "SOURCE_AUTOSUBMIT_AUTHORIZED")
+            # The other criteria still deny; adapter confidence is 80 < 96.
+            self.assertFalse(body["rule_passed"])
+
+            self._save_preferences(
+                automation_switches={"auto_submit_enabled": False})
+            _, criteria = self._get()
+            self.assertIs(criteria["source_autosubmit_enabled"]["value"], False)
+            self.assertEqual(criteria["source_autosubmit_enabled"]["basis"],
+                             "SOURCE_AUTOSUBMIT_NOT_AUTHORIZED")
+
+            self._save_preferences(
+                automation_switches={"auto_submit_enabled": True},
+                source_submission_policy={
+                    "sources": {
+                        "greenhouse": {"autofill": True, "autosubmit": False},
+                    },
+                    "unknown": {"autofill": True, "autosubmit": False},
+                },
+            )
+            _, criteria = self._get()
+            criterion = criteria["source_autosubmit_enabled"]
+            self.assertIs(criterion["value"], False)
+            self.assertEqual(criterion["reason"], "RULE_FAILED")
+            self.assertEqual(criterion["basis"], "SOURCE_AUTOSUBMIT_DISABLED")
+
+    def test_invalid_persisted_source_policy_stays_unknown(self):
+        self._set_route_provider("greenhouse")
+        application = self._application()
+        key = identity(application["profile_id"], application["profile_version"])
+        with self.store.engine.begin() as c:
+            contact = dict(c.execute(select(m.profile_versions.c.contact).where(
+                m.profile_versions.c.id == key)).scalar_one())
+            preferences = dict(contact["preferences"])
+            preferences["source_submission_policy"] = {
+                "sources": {
+                    "greenhouse": {"autofill": True, "autosubmit": True},
+                },
+                "unknown": {"autofill": True, "autosubmit": False},
+                "unexpected": True,
+            }
+            contact["preferences"] = preferences
+            c.execute(update(m.profile_versions).where(
+                m.profile_versions.c.id == key).values(contact=contact))
+        _, criteria = self._get()
+        criterion = criteria["source_autosubmit_enabled"]
+        self.assertIsNone(criterion["value"])
+        self.assertIs(criterion["passed"], False)
+        self.assertEqual(criterion["reason"], "RULE_FACT_UNKNOWN")
+        self.assertEqual(criterion["basis"], "SOURCE_SUBMISSION_POLICY_INVALID")
+        with self.store.engine.begin() as c:
+            contact["preferences"] = ["malformed"]
+            c.execute(update(m.profile_versions).where(
+                m.profile_versions.c.id == key).values(contact=contact))
+        _, criteria = self._get()
+        criterion = criteria["source_autosubmit_enabled"]
+        self.assertIsNone(criterion["value"])
+        self.assertEqual(criterion["reason"], "RULE_FACT_UNKNOWN")
+        self.assertEqual(criterion["basis"],
+                         "SOURCE_SUBMISSION_POLICY_UNAVAILABLE")
 
     def test_current_preflight_supplies_question_facts(self):
         self._preflight()
@@ -133,7 +286,7 @@ class AutoSubmitRuleApiTests(unittest.TestCase):
         self.store.save_profile({**PROFILE, "name": "Alex Changed"})
         _, criteria = self._get()
         for name in ("match_score", "required_questions_resolved",
-                     "sensitive_review_required"):
+                     "sensitive_review_required", "source_autosubmit_enabled"):
             self.assertIsNone(criteria[name]["value"], name)
             self.assertEqual(criteria[name]["basis"], "STALE_PROFILE_VERSION", name)
 

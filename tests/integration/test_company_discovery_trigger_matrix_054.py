@@ -28,6 +28,9 @@ from tests.integration.test_spine import PROFILE
 #   PREVIOUSLY_UNSEEN_COMPANY, HIGH_MATCH_JOB: record_discovery_request (automatic intake)
 #   USER_SAVED_COMPANY, USER_PREFERRED_COMPANY: record_discovery_request(explicit_reason=...)
 #   USER_ADDED_COMPANY: queue_company_discovery public add (API POST /companies/discovery)
+#   NEW_ATS_TENANT: verified route-save review intents and blocked-redirect review
+#     requests; collector-less tenants remain review-only and never enqueue an
+#     operation (see test_route_save_discovery_providers_57.py).
 #   KNOWN_SOURCE_BROKEN: monitoring rediscovery (through the same queue entry point here)
 WIRED_REASONS = (
     "PREVIOUSLY_UNSEEN_COMPANY",
@@ -35,15 +38,14 @@ WIRED_REASONS = (
     "USER_SAVED_COMPANY",
     "USER_PREFERRED_COMPANY",
     "USER_ADDED_COMPANY",
+    "NEW_ATS_TENANT",
     "KNOWN_SOURCE_BROKEN",
 )
 # Also accepted as a caller-asserted reason through the queue entry point. Its
 # automatic producer is record_discovery_request (services/company_discovery/
 # repeated_aggregator.py), exercised end to end by test_repeated_aggregator_trigger_57.py.
 EXPLICIT_ONLY_REASONS = ("REPEATED_AGGREGATOR_APPEARANCE",)
-AUTOMATIC_PRODUCER_REASONS = ("REPEATED_AGGREGATOR_APPEARANCE",)
-# Owned by the unpushed #57 candidate (ATS redirect) and not exercised here.
-OWNED_BY_57_REASONS = ("NEW_ATS_TENANT",)
+AUTOMATIC_PRODUCER_REASONS = ("REPEATED_AGGREGATOR_APPEARANCE", "NEW_ATS_TENANT")
 
 
 class CompanyDiscoveryTriggerMatrix054Tests(unittest.TestCase):
@@ -186,8 +188,20 @@ class CompanyDiscoveryTriggerMatrix054Tests(unittest.TestCase):
         self.assertIn("REPEATED_AGGREGATOR_APPEARANCE", AUTOMATIC_PRODUCER_REASONS)
         self.assertIn("REPEATED_AGGREGATOR_APPEARANCE", inspect.getsource(intake.record_discovery_request))
 
+    def test_new_ats_tenant_has_an_automatic_producer_and_collectorless_review_gate(self):
+        import inspect
+        from services.company_discovery import verified_route_intents
+        source = inspect.getsource(verified_route_intents)
+        self.assertIn("NEW_ATS_TENANT", AUTOMATIC_PRODUCER_REASONS)
+        self.assertIn("NEW_ATS_TENANT", source)
+        self.assertIn("VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED", source)
+        collectorless = verified_route_intents.DISCOVERY_PROVIDERS - verified_route_intents.COLLECTOR_PROVIDERS
+        self.assertEqual(collectorless, {
+            "ashby", "workable", "smartrecruiters", "jobvite", "workday",
+        })
+
     def test_every_spec_reason_is_classified(self):
-        classified = set(WIRED_REASONS) | set(EXPLICIT_ONLY_REASONS) | set(OWNED_BY_57_REASONS)
+        classified = set(WIRED_REASONS) | set(EXPLICIT_ONLY_REASONS)
         self.assertEqual(classified, TRIGGERS)
 
 
