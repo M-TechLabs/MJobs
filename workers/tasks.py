@@ -2,6 +2,7 @@
 import json
 import os
 from pathlib import Path
+import re
 import time
 
 from sqlalchemy import and_, or_, select, update
@@ -412,8 +413,11 @@ def _record_supported_collection_candidates(store, operation_id, source_id, prof
                 )
 
 
+_PROFILE_VERSION_PATTERN = re.compile(r"^[0-9a-f]{64}$")
+
+
 def _load_saved_search_for_discovery(store, source_id, profile_id, search_profile_id,
-                                    campaign_snapshot=None):
+                                    campaign_snapshot=None, profile_version=None):
     from services.discovery.search_profiles import get_search_profile
     from services.discovery.campaign_configuration import validate_campaign_configuration
 
@@ -466,7 +470,6 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
                     source_ids=search_profile["source_ids"],
                 )
         except (TypeError, ValueError):
-            from services.discovery.search_profiles import FixtureSearchUnavailable
             failure = FixtureSearchUnavailable(
                 "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
                 "Configured campaign snapshot is invalid or stale",
@@ -476,11 +479,30 @@ def _load_saved_search_for_discovery(store, source_id, profile_id, search_profil
         # updated_at alone changes on pause/resume edits; the campaign policy is unchanged.
         if current_configured and {k: v for k, v in campaign_snapshot.items() if k != "updated_at"} != {
                 k: v for k, v in current_snapshot.items() if k != "updated_at"}:
-            from services.discovery.search_profiles import FixtureSearchUnavailable
             raise FixtureSearchUnavailable(
                 "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
                 "Configured campaign snapshot is stale",
             )
+        if current_configured or snapshot_configured:
+            if (not isinstance(profile_version, str)
+                    or not _PROFILE_VERSION_PATTERN.fullmatch(profile_version)):
+                raise FixtureSearchUnavailable(
+                    "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
+                    "Configured campaign has no exact profile snapshot",
+                )
+            with store.engine.connect() as connection:
+                current_profile_version = connection.execute(select(m.profiles.c.version).where(
+                    m.profiles.c.id == profile_id,
+                )).scalar_one_or_none()
+                profile_snapshot_exists = connection.execute(select(m.profile_versions.c.id).where(
+                    m.profile_versions.c.profile_id == profile_id,
+                    m.profile_versions.c.version == profile_version,
+                )).first() is not None
+            if current_profile_version != profile_version or not profile_snapshot_exists:
+                raise FixtureSearchUnavailable(
+                    "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID",
+                    "Configured campaign profile snapshot is stale",
+                )
     if search_profile["source_ids"] and source_id not in search_profile["source_ids"]:
         raise ValueError("DISCOVER_SEARCH_PROFILE_SOURCE_MISMATCH")
     return search_profile
@@ -758,6 +780,7 @@ def execute_operation(operation_id, *, registry_module=None,
                         _load_saved_search_for_discovery(
                             store, params["source_id"], primary, params["search_profile_id"],
                             campaign_snapshot=params.get("campaign_snapshot"),
+                            profile_version=params.get("profile_version"),
                         )
                         if "search_profile_id" in params else None
                     )
@@ -823,6 +846,7 @@ def execute_operation(operation_id, *, registry_module=None,
                                 store, params["source_id"], primary,
                                 params["search_profile_id"],
                                 campaign_snapshot=params["campaign_snapshot"],
+                                profile_version=params.get("profile_version"),
                             )
                         collection_result = collect_source(
                             store, params["source_id"], primary, check=check,

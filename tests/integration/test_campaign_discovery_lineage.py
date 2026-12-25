@@ -123,6 +123,10 @@ class CampaignDiscoveryLineageTests(unittest.TestCase):
         self.assertEqual(len(scheduled["scheduled"]), 1)
         params = self.operation_params(scheduled["scheduled"][0]["operation_id"])
         saved = get_search_profile(self.store, "campaign-search")
+        self.assertEqual(
+            params["profile_version"],
+            self.store.profile("fixture")["version"],
+        )
         self.assertEqual(set(params["campaign_snapshot"]), {
             "id", "name", "criteria", "source_ids", "updated_at",
         })
@@ -318,6 +322,7 @@ class CampaignDiscoveryLineageTests(unittest.TestCase):
     def test_matching_snapshot_reaches_only_mocked_collection(self):
         scheduled = schedule_due_search_profiles(self.store, self.at)
         operation_id = scheduled["scheduled"][0]["operation_id"]
+        pinned_profile_version = self.store.profile("fixture")["version"]
         environment = {
             "MJOBS_DATABASE_URL": self.store.url,
             "MJOBS_OPERATION_MODE": "FIXTURE",
@@ -338,6 +343,101 @@ class CampaignDiscoveryLineageTests(unittest.TestCase):
 
         self.assertEqual(result["status"], "COMPLETED")
         collect.assert_called_once()
+        with self.store.engine.connect() as connection:
+            completed = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == "fixture",
+                m.audit.c.action == "SEARCH_RUN_COMPLETED",
+            )).scalars().all()
+        completed_run, = [row for row in completed
+                          if row.get("run_id", "").startswith(operation_id + ":")]
+        self.assertEqual(completed_run["profile_version"], pinned_profile_version)
+        self.assertEqual(completed_run["campaign_id"], "campaign-search")
+
+    def test_profile_edit_after_enqueue_blocks_before_egress_and_retains_pinned_lineage(self):
+        initial_version = self.store.profile("fixture")["version"]
+        scheduled = schedule_due_search_profiles(self.store, self.at)
+        self.assertEqual(len(scheduled["scheduled"]), 1)
+        operation_id = scheduled["scheduled"][0]["operation_id"]
+        queued_params = self.operation_params(operation_id)
+        self.assertEqual(queued_params["profile_version"], initial_version)
+        self.assertEqual(
+            self.store.profile("fixture", initial_version)["version"],
+            initial_version,
+        )
+
+        self.store.save_profile({**PROFILE, "name": "Edited synthetic profile"})
+        edited_version = self.store.profile("fixture")["version"]
+        self.assertNotEqual(edited_version, initial_version)
+        environment = {
+            "MJOBS_DATABASE_URL": self.store.url,
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_OUTPUT_DIR": str(self.root),
+            "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:8090",
+        }
+        with patch.dict("os.environ", environment), \
+                patch("workers.tasks.revalidate_browser_discovery_admission") as browser, \
+                patch("workers.tasks.record_running_operation_progress") as progress, \
+                patch("workers.tasks.collect_source") as collect:
+            result = execute_operation(operation_id)
+
+        self.assertEqual(result["status"], "BLOCKED")
+        self.assertEqual(result["error_category"], "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID")
+        browser.assert_not_called()
+        progress.assert_not_called()
+        collect.assert_not_called()
+        self.assertEqual(self.operation_params(operation_id)["profile_version"], initial_version)
+        with self.store.engine.connect() as connection:
+            failed = [row["payload"] for row in connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == "fixture",
+                m.audit.c.action == "SEARCH_RUN_FAILED",
+            )).mappings()]
+        failed_run, = [row for row in failed
+                       if row.get("run_id", "").startswith(operation_id + ":")]
+        self.assertEqual(failed_run["profile_version"], initial_version)
+        self.assertEqual(failed_run["campaign_snapshot"], queued_params["campaign_snapshot"])
+
+    def test_missing_malformed_or_stale_profile_snapshot_blocks_before_egress(self):
+        from services.discovery.search_profiles import FixtureSearchUnavailable
+        from workers.tasks import _load_saved_search_for_discovery
+
+        scheduled = schedule_due_search_profiles(self.store, self.at)
+        operation_id = scheduled["scheduled"][0]["operation_id"]
+        params = self.operation_params(operation_id)
+        snapshot = params["campaign_snapshot"]
+        valid_version = params["profile_version"]
+        for version in (None, "", "not-a-profile-version", "0" * 64):
+            with self.subTest(version=version):
+                with self.assertRaises(FixtureSearchUnavailable) as caught:
+                    _load_saved_search_for_discovery(
+                        self.store, self.source_id, "fixture", "campaign-search",
+                        campaign_snapshot=snapshot, profile_version=version,
+                    )
+                self.assertEqual(caught.exception.code, "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID")
+        loaded = _load_saved_search_for_discovery(
+            self.store, self.source_id, "fixture", "campaign-search",
+            campaign_snapshot=snapshot, profile_version=valid_version,
+        )
+        self.assertEqual(loaded["id"], "campaign-search")
+
+    def test_missing_profile_snapshot_row_skips_campaign_without_enqueueing(self):
+        self.store.save_profile({**PROFILE, "name": "Second synthetic profile version"})
+        current_version = self.store.profile("fixture")["version"]
+        with self.store.engine.begin() as connection:
+            connection.execute(m.profile_versions.delete().where(
+                m.profile_versions.c.profile_id == "fixture",
+                m.profile_versions.c.version == current_version,
+            ))
+        result = schedule_due_search_profiles(self.store, self.at)
+        self.assertEqual(result["scheduled"], [])
+        self.assertIn(
+            ("campaign-search", "CAMPAIGN_PROFILE_SNAPSHOT_UNAVAILABLE"),
+            {(row["search_profile_id"], row["reason"]) for row in result["skipped"]},
+        )
+        with self.store.engine.connect() as connection:
+            operations = connection.execute(select(m.operations.c.id).where(
+                m.operations.c.kind == "DISCOVER",
+            )).all()
+        self.assertEqual(operations, [])
 
     def test_unversioned_legacy_saved_search_work_remains_valid(self):
         self.save_search(allow_scheduled_discovery=False)
