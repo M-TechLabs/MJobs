@@ -159,3 +159,185 @@ export function ApplicationConfirmationRecovery({profileId, applicationId, state
     {visible && <ConfirmationCheckResult result={visible}/>}
   </section>;
 }
+
+export type UserConfirmationRecord = {
+  confirmation_id: string;
+  profile_id: string;
+  application_id: string;
+  request_id: string;
+  attribution: 'USER_REPORTED';
+  source: 'USER_REPORTED';
+  detected: false;
+  provider_receipt_verified: false;
+  confirmed_at: string;
+  confirmation_url: string;
+  confirmation_text: string;
+  reference_number: string;
+  recorded_at: string;
+  replayed: boolean;
+};
+
+export type UserConfirmationInput = {
+  request_id: string;
+  confirmed_at: string;
+  confirmation_url: string;
+  confirmation_text: string;
+  reference_number: string;
+};
+
+function isUserConfirmationRecord(value: unknown, profileId: string, applicationId: string): value is UserConfirmationRecord {
+  if (typeof value !== 'object' || value === null) return false;
+  const record = value as Record<string, unknown>;
+  return record.profile_id === profileId &&
+    record.application_id === applicationId &&
+    record.attribution === 'USER_REPORTED' &&
+    record.source === 'USER_REPORTED' &&
+    record.detected === false &&
+    record.provider_receipt_verified === false &&
+    typeof record.confirmation_id === 'string' &&
+    typeof record.confirmed_at === 'string' &&
+    typeof record.confirmation_url === 'string' &&
+    typeof record.confirmation_text === 'string' &&
+    typeof record.reference_number === 'string' &&
+    typeof record.recorded_at === 'string';
+}
+
+export async function loadLatestUserConfirmation(
+  profileId: string,
+  applicationId: string,
+  fetcher: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<UserConfirmationRecord | null> {
+  return withRequestDeadline(async fetcher => {
+    const response = await fetcher(
+      `/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}/user-confirmation/latest`,
+      { method: 'GET', signal, cache: 'no-store', credentials: 'same-origin' },
+    );
+    if (!response.ok) throw new Error('Saved user-reported confirmation could not be loaded.');
+    const body: unknown = await response.json();
+    if (typeof body !== 'object' || body === null || !('result' in body)) {
+      throw new Error('Saved user-reported confirmation could not be loaded.');
+    }
+    const result = (body as {result: unknown}).result;
+    if (result === null) return null;
+    if (!isUserConfirmationRecord(result, profileId, applicationId)) {
+      throw new Error('Saved user-reported confirmation was invalid.');
+    }
+    return result;
+  }, fetcher, { signal, timeoutMessage: 'Saved user-reported confirmation could not be loaded in time.' });
+}
+
+export async function recordUserConfirmation(
+  profileId: string,
+  applicationId: string,
+  input: UserConfirmationInput,
+  fetcher: typeof fetch = fetch,
+  signal?: AbortSignal,
+): Promise<UserConfirmationRecord> {
+  return withRequestDeadline(async fetcher => {
+    const response = await fetcher(
+      `/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}/user-confirmation`,
+      {
+        method: 'POST',
+        signal,
+        cache: 'no-store',
+        credentials: 'same-origin',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify(input),
+      },
+    );
+    let body: unknown = null;
+    try { body = await response.json(); } catch { /* handled below */ }
+    if (!response.ok) {
+      throw new Error('Could not save user-reported confirmation. Check the time, web address, message, and reference number.');
+    }
+    if (!isUserConfirmationRecord(body, profileId, applicationId)) {
+      throw new Error('The saved user-reported confirmation response was invalid.');
+    }
+    return body;
+  }, fetcher, { signal, timeoutMessage: 'Saving the user-reported confirmation timed out.' });
+}
+
+export function UserConfirmationSummary({record}: {record: UserConfirmationRecord}) {
+  return <div role="status" aria-label="User-reported confirmation">
+    <p><strong>User-reported confirmation</strong> (not automatically detected and not provider-verified).</p>
+    <dl>
+      <dt>Confirmed time</dt><dd><time>{record.confirmed_at}</time></dd>
+      <dt>Confirmation web address</dt><dd><code>{record.confirmation_url}</code></dd>
+      <dt>Confirmation message</dt><dd>{record.confirmation_text}</dd>
+      <dt>Reference number</dt><dd><code>{record.reference_number}</code></dd>
+    </dl>
+    <p>Recorded <time>{record.recorded_at}</time>{record.replayed ? ' (saved record replayed)' : ''}.</p>
+  </div>;
+}
+
+export function UserReportedConfirmation({profileId, applicationId, onRecorded}: {
+  profileId: string; applicationId: string; onRecorded?: (record: UserConfirmationRecord) => void;
+}) {
+  const [record, setRecord] = useState<UserConfirmationRecord | null>(null);
+  const [confirmedAt, setConfirmedAt] = useState('');
+  const [confirmationUrl, setConfirmationUrl] = useState('');
+  const [confirmationText, setConfirmationText] = useState('');
+  const [referenceNumber, setReferenceNumber] = useState('');
+  const [busy, setBusy] = useState(false);
+  const [error, setError] = useState('');
+  const requestIdRef = useRef<string | null>(null);
+
+  useEffect(() => {
+    const controller = new AbortController();
+    setRecord(null); setError(''); requestIdRef.current = null;
+    void loadLatestUserConfirmation(profileId, applicationId, fetch, controller.signal)
+      .then(value => { if (!controller.signal.aborted) setRecord(value); })
+      .catch(problem => {
+        if (!controller.signal.aborted) {
+          setError(problem instanceof Error ? problem.message : 'Saved user-reported confirmation could not be loaded.');
+        }
+      });
+    return () => controller.abort();
+  }, [profileId, applicationId]);
+
+  async function save(event: React.FormEvent) {
+    event.preventDefault();
+    if (busy) return;
+    setBusy(true); setError('');
+    if (!requestIdRef.current) requestIdRef.current = crypto.randomUUID();
+    try {
+      const saved = await recordUserConfirmation(profileId, applicationId, {
+        request_id: requestIdRef.current,
+        confirmed_at: confirmedAt.trim(),
+        confirmation_url: confirmationUrl.trim(),
+        confirmation_text: confirmationText.trim(),
+        reference_number: referenceNumber.trim(),
+      });
+      setRecord(saved);
+      requestIdRef.current = null;
+      onRecorded?.(saved);
+    } catch (problem) {
+      setError(problem instanceof Error ? problem.message : 'Could not save user-reported confirmation.');
+    } finally {
+      setBusy(false);
+    }
+  }
+
+  return <section className="panel" aria-label="Record user-reported confirmation">
+    <h3>Record user-reported confirmation</h3>
+    <p>Confirm that this application was received. MJobs never guesses from page wording; saved entries are marked as user-reported, not detected.</p>
+    {record && <UserConfirmationSummary record={record}/>}
+    <form onSubmit={event => void save(event)}>
+      <label>Confirmation time (ISO-8601 with timezone)
+        <input type="text" value={confirmedAt} onChange={e => setConfirmedAt(e.target.value)} placeholder="2026-12-25T12:00:00Z" required/>
+      </label>
+      <label>Confirmation web address
+        <input type="url" value={confirmationUrl} onChange={e => setConfirmationUrl(e.target.value)} placeholder="https://example.com/applied/confirm" required/>
+      </label>
+      <label>Confirmation message
+        <textarea value={confirmationText} onChange={e => setConfirmationText(e.target.value)} required/>
+      </label>
+      <label>Reference number
+        <input type="text" value={referenceNumber} onChange={e => setReferenceNumber(e.target.value)} required/>
+      </label>
+      <button type="submit" disabled={busy}>Record user-reported confirmation</button>
+    </form>
+    {error && <p role="alert">{error}</p>}
+  </section>;
+}

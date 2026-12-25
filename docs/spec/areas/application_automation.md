@@ -513,6 +513,19 @@ Allow user to authenticate manually and resume.
 
 # 143. APPLICATION CONFIRMATION
 
+> **Owner decision (2026-12-25 — narrower safe 1.0 scope):**
+> - The app **never** guesses application confirmation from page wording.
+> - Existing mock receipt behavior remains unchanged.
+> - For user-confirmed applications, the user confirms an application was received and the app records:
+>   - `confirmed_at` (timezone-aware timestamp)
+>   - `confirmation_url` (credential-free confirmation web address)
+>   - `confirmation_text` (confirmation message)
+>   - `reference_number` (reference number)
+> - A user confirmation is stored and displayed explicitly as **user-reported** (`attribution: USER_REPORTED`, `detected: false`, `provider_receipt_verified: false`), never as automatically detected or provider-verified.
+> - **Deferred to after 1.0 (not marked met):** automatic confirmation detection on real employer/ATS sites from page wording (tracked in follow-up issue `#2153`).
+
+Original source requirement text (retained for traceability; automatic detection on real sites deferred to after 1.0):
+
 Detect:
 
 ```text

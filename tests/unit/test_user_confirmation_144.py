@@ -1,0 +1,71 @@
+"""Unit tests for user-reported application confirmation validation (#144)."""
+from __future__ import annotations
+
+import pytest
+
+from services.applications.user_confirmation import (
+    UserConfirmationValidationError,
+    _validate_confirmation_text,
+    _validate_confirmation_url,
+    _validate_confirmed_at,
+    _validate_reference_number,
+    _validate_request_id,
+)
+
+
+def test_valid_fields():
+    assert _validate_request_id("user-confirm-1") == "user-confirm-1"
+    assert _validate_confirmed_at("2026-12-25T12:00:00Z") == "2026-12-25T12:00:00Z"
+    assert _validate_confirmed_at("2026-12-25T06:00:00-06:00") == "2026-12-25T06:00:00-06:00"
+    assert _validate_confirmation_url("https://jobs.example.com/applied/123") == "https://jobs.example.com/applied/123"
+    assert _validate_confirmation_text("  Your application was received.  ") == "Your application was received."
+    assert _validate_reference_number("  REF-2026-0042  ") == "REF-2026-0042"
+
+
+@pytest.mark.parametrize("bad_id", ["", " ", "-bad", "has space", "a" * 129, 123, None])
+def test_rejects_invalid_request_id(bad_id):
+    with pytest.raises(UserConfirmationValidationError, match="USER_CONFIRMATION_REQUEST_INVALID"):
+        _validate_request_id(bad_id)
+
+
+@pytest.mark.parametrize(
+    "bad_ts",
+    ["", "   ", "2026-12-25T12:00:00", "2026-12-25", "not-a-date", "2026-12-25T12:00:00Z" + " " * 60, None, 123],
+)
+def test_rejects_invalid_or_naive_timestamp(bad_ts):
+    with pytest.raises(UserConfirmationValidationError, match="USER_CONFIRMATION_TIMESTAMP_INVALID"):
+        _validate_confirmed_at(bad_ts)
+
+
+@pytest.mark.parametrize(
+    "bad_url",
+    [
+        "",
+        "   ",
+        "ftp://example.com/confirm",
+        "javascript:alert(1)",
+        "https://user:pass@example.com/confirm",
+        "https://example.com/has space",
+        "https://example.com/back\\slash",
+        "https://example.com/ctrl\nline",
+        "https:///missing-host",
+        "https://example.com/" + "a" * 2040,
+        None,
+        42,
+    ],
+)
+def test_rejects_invalid_confirmation_url(bad_url):
+    with pytest.raises(UserConfirmationValidationError, match="USER_CONFIRMATION_URL_INVALID"):
+        _validate_confirmation_url(bad_url)
+
+
+@pytest.mark.parametrize("bad_text", ["", "   ", "a\x00b", "x" * 2001, None, 99])
+def test_rejects_invalid_confirmation_text(bad_text):
+    with pytest.raises(UserConfirmationValidationError, match="USER_CONFIRMATION_TEXT_INVALID"):
+        _validate_confirmation_text(bad_text)
+
+
+@pytest.mark.parametrize("bad_ref", ["", "   ", "REF\n1", "REF\x001", "R" * 129, None, 7])
+def test_rejects_invalid_reference_number(bad_ref):
+    with pytest.raises(UserConfirmationValidationError, match="USER_CONFIRMATION_REFERENCE_INVALID"):
+        _validate_reference_number(bad_ref)

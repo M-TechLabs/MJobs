@@ -40,4 +40,58 @@ def create_application_confirmation_recovery_router(store, mock_origin, operatio
         except (ValueError, TimeoutError):
             raise HTTPException(503, {"code": "CONFIRMATION_CHECK_UNAVAILABLE"}) from None
 
+    @router.get("/profiles/{profile_id}/applications/{application_id}/user-confirmation/latest")
+    def read_user_confirmation(profile_id: str, application_id: str):
+        from services.applications.user_confirmation import (
+            UserConfirmationConflict,
+            latest_user_confirmation,
+        )
+
+        try:
+            return {"result": latest_user_confirmation(store, profile_id, application_id)}
+        except NoResultFound:
+            raise HTTPException(404, {"code": "APPLICATION_NOT_FOUND"}) from None
+        except UserConfirmationConflict as error:
+            raise HTTPException(409, {"code": str(error)}) from None
+
+    @router.get("/profiles/{profile_id}/applications/{application_id}/user-confirmation",
+                include_in_schema=False)
+    def reject_get_user_confirmation(profile_id: str, application_id: str):
+        raise HTTPException(405, {"code": "METHOD_NOT_ALLOWED"}, headers={"Allow": "POST"})
+
+    @router.post("/profiles/{profile_id}/applications/{application_id}/user-confirmation")
+    def save_user_confirmation(profile_id: str, application_id: str, payload: object = Body(...)):
+        from services.applications.user_confirmation import (
+            UserConfirmationConflict,
+            UserConfirmationValidationError,
+            record_user_confirmation,
+        )
+
+        required_keys = {
+            "request_id",
+            "confirmed_at",
+            "confirmation_url",
+            "confirmation_text",
+            "reference_number",
+        }
+        if not isinstance(payload, dict) or set(payload) != required_keys:
+            raise HTTPException(422, {"code": "USER_CONFIRMATION_REQUEST_INVALID"})
+        try:
+            return record_user_confirmation(
+                store,
+                profile_id,
+                application_id,
+                request_id=payload["request_id"],
+                confirmed_at=payload["confirmed_at"],
+                confirmation_url=payload["confirmation_url"],
+                confirmation_text=payload["confirmation_text"],
+                reference_number=payload["reference_number"],
+            )
+        except NoResultFound:
+            raise HTTPException(404, {"code": "APPLICATION_NOT_FOUND"}) from None
+        except UserConfirmationValidationError as error:
+            raise HTTPException(422, {"code": str(error)}) from None
+        except UserConfirmationConflict as error:
+            raise HTTPException(409, {"code": str(error)}) from None
+
     return router

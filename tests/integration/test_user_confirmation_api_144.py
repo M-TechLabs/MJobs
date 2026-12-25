@@ -1,0 +1,134 @@
+"""Headless API integration tests for user-reported confirmation (#144)."""
+from __future__ import annotations
+
+from pathlib import Path
+import tempfile
+import unittest
+
+from fastapi import FastAPI
+from fastapi.testclient import TestClient
+
+from apps.api.application_confirmation_recovery import create_application_confirmation_recovery_router
+from fixtures.mock_server import fixture_server
+from packages.persistence.store import Store
+from services.discovery.pipeline import discover
+from services.documents.generate import prepare
+from tests.integration.test_spine import PROFILE
+
+
+class UserConfirmationApiTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="mjobs-user-confirm-")
+        self.root = Path(self.temp.name)
+        self.db_url = f"sqlite:///{(self.root / 'test.db').as_posix()}"
+        self.store = Store(self.db_url)
+        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
+        self.store.save_profile(dict(PROFILE))
+        self.fixture = fixture_server()
+        self.origin = self.fixture.__enter__()
+        discover(self.store, self.origin, "fixture")
+        self.app_id = prepare(self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
+        self.store.transition(self.app_id, ["PREPARED"], "FILLING", "NAVIGATE")
+        self.store.transition(self.app_id, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
+        self.store.transition(self.app_id, ["READY_TO_SUBMIT"], "SUBMITTING")
+        self.store.transition(self.app_id, ["SUBMITTING"], "SUBMISSION_UNCONFIRMED")
+
+        app = FastAPI()
+        app.include_router(create_application_confirmation_recovery_router(self.store, self.origin, "FIXTURE"))
+        self.client = TestClient(app)
+        self.path = f"/profiles/fixture/applications/{self.app_id}/user-confirmation"
+
+    def tearDown(self):
+        self.client.close()
+        self.fixture.__exit__(None, None, None)
+        self.store.engine.dispose()
+        self.temp.cleanup()
+
+    def _payload(self, **overrides):
+        data = {
+            "request_id": "confirm-req-1",
+            "confirmed_at": "2026-12-25T12:30:00Z",
+            "confirmation_url": "https://careers.example.com/applied/confirm",
+            "confirmation_text": "Saw confirmation page after submitting manually.",
+            "reference_number": "EXT-REF-1001",
+        }
+        data.update(overrides)
+        return data
+
+    def test_record_readback_reopen_and_preserves_mock_state(self):
+        initial = self.client.get(f"{self.path}/latest")
+        self.assertEqual(initial.status_code, 200)
+        self.assertEqual(initial.json(), {"result": None})
+
+        get_post = self.client.get(self.path)
+        self.assertEqual(get_post.status_code, 405)
+
+        created = self.client.post(self.path, json=self._payload())
+        self.assertEqual(created.status_code, 200)
+        body = created.json()
+        self.assertEqual(body["attribution"], "USER_REPORTED")
+        self.assertEqual(body["source"], "USER_REPORTED")
+        self.assertFalse(body["detected"])
+        self.assertFalse(body["provider_receipt_verified"])
+        self.assertFalse(body["replayed"])
+        self.assertEqual(body["confirmed_at"], "2026-12-25T12:30:00Z")
+        self.assertEqual(body["confirmation_url"], "https://careers.example.com/applied/confirm")
+        self.assertEqual(body["confirmation_text"], "Saw confirmation page after submitting manually.")
+        self.assertEqual(body["reference_number"], "EXT-REF-1001")
+
+        # Existing application state and mock confirmation column stay untouched.
+        app_row = self.store.application(self.app_id)
+        self.assertEqual(app_row["state"], "SUBMISSION_UNCONFIRMED")
+        self.assertIsNone(app_row["confirmation"])
+
+        # Idempotent replay returns same confirmation_id with replayed=True.
+        replay = self.client.post(self.path, json=self._payload())
+        self.assertEqual(replay.status_code, 200)
+        replay_body = replay.json()
+        self.assertTrue(replay_body["replayed"])
+        self.assertEqual(replay_body["confirmation_id"], body["confirmation_id"])
+
+        # Conflicting replay with same request_id returns 409.
+        conflict = self.client.post(self.path, json=self._payload(reference_number="DIFFERENT-REF"))
+        self.assertEqual(conflict.status_code, 409)
+        self.assertEqual(conflict.json()["detail"]["code"], "USER_CONFIRMATION_REQUEST_CONFLICT")
+
+        # Reopen SQLite store and verify durable readback.
+        reopened = Store(self.db_url)
+        try:
+            app2 = FastAPI()
+            app2.include_router(create_application_confirmation_recovery_router(reopened, self.origin, "FIXTURE"))
+            with TestClient(app2) as client2:
+                latest = client2.get(f"{self.path}/latest")
+                self.assertEqual(latest.status_code, 200)
+                latest_record = latest.json()["result"]
+                self.assertEqual(latest_record["confirmation_id"], body["confirmation_id"])
+                self.assertEqual(latest_record["attribution"], "USER_REPORTED")
+                self.assertFalse(latest_record["detected"])
+                self.assertFalse(latest_record["provider_receipt_verified"])
+                self.assertTrue(latest_record["replayed"])
+        finally:
+            reopened.engine.dispose()
+
+    def test_validation_and_missing_application(self):
+        missing = self.client.post(
+            "/profiles/fixture/applications/does-not-exist/user-confirmation",
+            json=self._payload(),
+        )
+        self.assertEqual(missing.status_code, 404)
+
+        wrong_keys = self.client.post(self.path, json={"request_id": "x"})
+        self.assertEqual(wrong_keys.status_code, 422)
+
+        naive_ts = self.client.post(self.path, json=self._payload(confirmed_at="2026-12-25T12:30:00"))
+        self.assertEqual(naive_ts.status_code, 422)
+        self.assertEqual(naive_ts.json()["detail"]["code"], "USER_CONFIRMATION_TIMESTAMP_INVALID")
+
+        bad_url = self.client.post(self.path, json=self._payload(confirmation_url="https://user:pw@example.com"))
+        self.assertEqual(bad_url.status_code, 422)
+        self.assertEqual(bad_url.json()["detail"]["code"], "USER_CONFIRMATION_URL_INVALID")
+
+
+if __name__ == "__main__":
+    unittest.main()

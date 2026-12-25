@@ -3,9 +3,13 @@ import {renderToStaticMarkup} from 'react-dom/server';
 import {
   checkApplicationConfirmation,
   loadLatestApplicationConfirmation,
+  loadLatestUserConfirmation,
+  recordUserConfirmation,
   shouldLoadConfirmationRecovery,
   ConfirmationCheckResult,
+  UserConfirmationSummary,
   type ConfirmationCheck,
+  type UserConfirmationRecord,
 } from './application-confirmation-recovery';
 
 const result: ConfirmationCheck = {
@@ -146,6 +150,69 @@ describe('explicit confirmation reconciliation', () => {
       const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(invalid));
       await expect(checkApplicationConfirmation('fixture', 'app', 'stable-check-4', fetcher))
         .rejects.toThrow('The receipt check returned an unexpected result. Reload the application before proceeding.');
+    }
+  });
+});
+
+describe('user-reported confirmation', () => {
+  const userRecord: UserConfirmationRecord = {
+    confirmation_id: 'uc-1',
+    profile_id: 'fixture',
+    application_id: 'app',
+    request_id: 'req-1',
+    attribution: 'USER_REPORTED',
+    source: 'USER_REPORTED',
+    detected: false,
+    provider_receipt_verified: false,
+    confirmed_at: '2026-12-25T12:00:00Z',
+    confirmation_url: 'https://example.com/applied/confirm',
+    confirmation_text: 'Saved confirmation note',
+    reference_number: 'REF-1001',
+    recorded_at: '2026-12-25T12:01:00Z',
+    replayed: false,
+  };
+
+  it('renders user-reported confirmation clearly as not detected and not provider-verified', () => {
+    const html = renderToStaticMarkup(<UserConfirmationSummary record={userRecord}/>);
+    expect(html).toContain('User-reported confirmation');
+    expect(html).toContain('not automatically detected');
+    expect(html).toContain('not provider-verified');
+    expect(html).toContain('2026-12-25T12:00:00Z');
+    expect(html).toContain('https://example.com/applied/confirm');
+    expect(html).toContain('Saved confirmation note');
+    expect(html).toContain('REF-1001');
+  });
+
+  it('loads and saves user-reported confirmation using scoped endpoints', async () => {
+    const fetcher = vi.fn<typeof fetch>()
+      .mockResolvedValueOnce(Response.json({result: userRecord}))
+      .mockResolvedValueOnce(Response.json(userRecord));
+
+    await expect(loadLatestUserConfirmation('fixture', 'app', fetcher))
+      .resolves.toMatchObject({attribution: 'USER_REPORTED', detected: false, provider_receipt_verified: false});
+    await expect(recordUserConfirmation('fixture', 'app', {
+      request_id: 'req-1',
+      confirmed_at: '2026-12-25T12:00:00Z',
+      confirmation_url: 'https://example.com/applied/confirm',
+      confirmation_text: 'Saved confirmation note',
+      reference_number: 'REF-1001',
+    }, fetcher)).resolves.toMatchObject({reference_number: 'REF-1001', attribution: 'USER_REPORTED'});
+
+    expect(fetcher.mock.calls.map(([url, options]) => [url, options?.method])).toEqual([
+      ['/profiles/fixture/applications/app/user-confirmation/latest', 'GET'],
+      ['/profiles/fixture/applications/app/user-confirmation', 'POST'],
+    ]);
+  });
+
+  it('rejects responses that claim automatic detection or provider verification', async () => {
+    for (const bad of [
+      {...userRecord, detected: true},
+      {...userRecord, provider_receipt_verified: true},
+      {...userRecord, attribution: 'DETECTED'},
+    ]) {
+      const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json({result: bad}));
+      await expect(loadLatestUserConfirmation('fixture', 'app', fetcher))
+        .rejects.toThrow('Saved user-reported confirmation was invalid.');
     }
   });
 });
