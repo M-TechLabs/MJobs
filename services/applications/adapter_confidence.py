@@ -488,14 +488,14 @@ def _record(provider: str, revision: str) -> FixtureCapabilityRecord:
 FIXTURE_CAPABILITY_RECORDS: Mapping[str, FixtureCapabilityRecord] = MappingProxyType({
     "ashby": _record(
         "ashby",
-        "43780e4c24fb2ecb2bcb90801187dac7cad2aeecf61314f2c47d50adb9a6f38f",
+        "dc17d17d37d27c298b8f7cbe07ceac968c50ba7a3041e01fc71d1fca5f2e7dd0",
     ),
     "greenhouse": _record(
         "greenhouse",
-        "129cfe7bd74a4b0d2f8716433e315a46f35b792c8e837eb8f682fdc658360c1c",
+        "6ca21e0f88a7945ebb2dc358f783edf005abf4ce16f3b78cc03716290f26eb0d",
     ),
     "lever": _record(
         "lever",
-        "7b71c95d16745731c295eb166a3e15c2bde0d94c2b71e85db4b956178b032b23",
+        "9f471ad84708d2a82883fdbb00681f49cb7476b117a86ba7e38e2f92ff789414",
     ),
 })

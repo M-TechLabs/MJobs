@@ -52,6 +52,15 @@ class TaskWriteInput(_TaskInput):
     timezone: str = Field(min_length=1, max_length=128)
     # Selects the earlier (0) or later (1) instant of a repeated local hour.
     fold: int | None = Field(default=None, ge=0, le=1)
+    # Optional explicit link to an application owned by this profile and job.
+    application_id: str | None = Field(default=None, min_length=1, max_length=200)
+
+    @model_validator(mode="after")
+    def bounded_application_id(self):
+        if (self.application_id is not None
+                and self.application_id != self.application_id.strip()):
+            raise ValueError("Application identifier cannot have surrounding whitespace")
+        return self
 
 
 class TaskSnoozeInput(_TaskInput):
@@ -107,8 +116,26 @@ def profile_job_authority(connection, profile_id: str, job_id: str | None) -> bo
         m.applications.c.job_id == job_id).limit(1)).first() is not None
 
 
-def _with_job_labels(connection, reminders: list[dict]) -> list[dict]:
-    """Name each reminder's job so a profile-wide list is readable."""
+def profile_job_application_authority(connection, profile_id: str, job_id: str,
+                                      application_id: str) -> bool:
+    """Allow an explicit application link only for an application owned by the profile on this job."""
+    version = connection.execute(select(m.profiles.c.version).where(
+        m.profiles.c.id == profile_id).with_for_update()).scalar_one_or_none()
+    if version is None:
+        return False
+    return connection.execute(select(m.applications.c.id).where(
+        m.applications.c.id == application_id,
+        m.applications.c.profile_id == profile_id,
+        m.applications.c.job_id == job_id).limit(1)).first() is not None
+
+
+def _deny_application_authority(connection, profile_id: str, job_id: str,
+                                application_id: str) -> bool:
+    return False
+
+
+def _with_job_labels(connection, profile_id: str, reminders: list[dict]) -> list[dict]:
+    """Name each reminder's job and explicit application link so a profile-wide list is readable."""
     if not reminders:
         return []
     rows = connection.execute(select(
@@ -116,9 +143,31 @@ def _with_job_labels(connection, reminders: list[dict]) -> list[dict]:
     ).join(m.companies, m.companies.c.id == m.jobs.c.company_id).where(
         m.jobs.c.id.in_({item["job_id"] for item in reminders})))
     labels = {job_id: (title, company) for job_id, title, company in rows}
-    return [{**item, "job_title": labels.get(item["job_id"], (None, None))[0],
-             "company": labels.get(item["job_id"], (None, None))[1]}
-            for item in reminders]
+    application_ids = {item["application_id"] for item in reminders
+                       if item.get("application_id") is not None}
+    applications = {}
+    if application_ids:
+        application_rows = connection.execute(select(
+            m.applications.c.id, m.applications.c.job_id,
+            m.applications.c.state, m.applications.c.target,
+        ).where(
+            m.applications.c.profile_id == profile_id,
+            m.applications.c.id.in_(application_ids),
+            m.applications.c.job_id.in_({item["job_id"] for item in reminders}),
+        ))
+        applications = {(app_id, job_id): (state, target)
+                        for app_id, job_id, state, target in application_rows}
+    enriched = []
+    for item in reminders:
+        result = {**item, "job_title": labels.get(item["job_id"], (None, None))[0],
+                  "company": labels.get(item["job_id"], (None, None))[1]}
+        if item.get("application_id") is not None:
+            state, target = applications.get(
+                (item["application_id"], item["job_id"]), (None, None))
+            result["application_state"] = state
+            result["application_target"] = target
+        enriched.append(result)
+    return enriched
 
 
 def _reminder_list(connection, profile_id: str, reminders: list[dict],
@@ -127,28 +176,42 @@ def _reminder_list(connection, profile_id: str, reminders: list[dict],
     warnings = [{"unavailable": True, "reminder_id": f"unavailable:{job_id}",
                  "profile_id": profile_id, "job_id": job_id}
                 for job_id in sorted(unreadable, key=str)]
-    return _with_job_labels(connection, reminders + warnings)
+    return _with_job_labels(connection, profile_id, reminders + warnings)
 
 
 def create_job_tasks_router(
         store,
         quiet_hours_resolver: Callable[[str], QuietHoursPolicy] | None = None,
         job_authority: Callable[[object, str, str | None], bool] | None = None,
+        application_authority: Callable[[object, str, str, str], bool] | None =
+        profile_job_application_authority,
 ) -> APIRouter:
     """Build local-only routes.
 
     The authority callback receives the active connection, profile ID and optional job
     ID. It must lock/read current profile state and allow a job only for a current
-    match or an application owned by that profile.
+    match or an application owned by that profile. An explicit application ID is
+    additionally checked by ``application_authority``, which fails closed when absent.
     """
     router = APIRouter()
+    effective_application_authority = (
+        application_authority if callable(application_authority)
+        else _deny_application_authority)
 
-    def authorize(connection, profile_id: str, job_id: str | None) -> None:
+    def authorize(connection, profile_id: str, job_id: str | None,
+                  application_id: str | None = None) -> None:
         if not callable(job_authority):
             raise HTTPException(status_code=503,
                                 detail="Job task authority is unavailable") from None
         if job_authority(connection, profile_id, job_id) is not True:
             _not_found()
+        if application_id is not None:
+            if not callable(application_authority):
+                raise HTTPException(status_code=503,
+                                    detail="Job task authority is unavailable") from None
+            if application_authority(
+                    connection, profile_id, job_id, application_id) is not True:
+                _not_found()
 
     def begin_immediate(connection) -> None:
         if connection.dialect.name == "sqlite":
@@ -222,12 +285,12 @@ def create_job_tasks_router(
                                 detail="Reminder could not be acknowledged") from None
         return {"acknowledged": True, "reminder_id": reminder_id}
 
-    def write(profile_id: str, job_id: str, operation):
+    def write(profile_id: str, job_id: str, operation, application_id: str | None = None):
         """Authorize first (404 without side effects), then write under the same authority."""
         try:
             with store.engine.begin() as connection:
                 begin_immediate(connection)
-                authorize(connection, profile_id, job_id)
+                authorize(connection, profile_id, job_id, application_id)
             return operation()
         except (NoResultFound, PermissionError, LookupError):
             _not_found()
@@ -239,33 +302,49 @@ def create_job_tasks_router(
 
     @router.post(base)
     def job_task_create(profile_id: str, job_id: str, value: TaskWriteInput):
-        return write(profile_id, job_id, lambda: create_job_task(
-            store, profile_id, job_id, value.title, value.due_local, value.timezone,
-            value.request_id, fold=value.fold, authorize=job_authority))
+        return write(
+            profile_id, job_id,
+            lambda: create_job_task(
+                store, profile_id, job_id, value.title, value.due_local, value.timezone,
+                value.request_id, fold=value.fold, authorize=job_authority,
+                application_id=value.application_id,
+                authorize_application=effective_application_authority),
+            value.application_id)
 
     @router.post(base + "/{task_id}/edit")
     def job_task_edit(profile_id: str, job_id: str, task_id: str, value: TaskWriteInput):
-        return write(profile_id, job_id, lambda: edit_job_task(
-            store, profile_id, job_id, task_id, value.request_id, title=value.title,
-            due_local=value.due_local, timezone_name=value.timezone,
-            fold=value.fold, authorize=job_authority))
+        def operation():
+            options = {"title": value.title, "due_local": value.due_local,
+                       "timezone_name": value.timezone, "fold": value.fold,
+                       "authorize": job_authority,
+                       "authorize_application": effective_application_authority}
+            if "application_id" in value.model_fields_set:
+                options["application_id"] = value.application_id
+            return edit_job_task(store, profile_id, job_id, task_id,
+                                 value.request_id, **options)
+        explicit_application = (value.application_id
+                                if "application_id" in value.model_fields_set else None)
+        return write(profile_id, job_id, operation, explicit_application)
 
     @router.post(base + "/{task_id}/snooze")
     def job_task_snooze(profile_id: str, job_id: str, task_id: str, value: TaskSnoozeInput):
         return write(profile_id, job_id, lambda: snooze_job_task(
             store, profile_id, job_id, task_id, value.until_local, value.timezone,
-            value.request_id, fold=value.fold, authorize=job_authority))
+            value.request_id, fold=value.fold, authorize=job_authority,
+            authorize_application=effective_application_authority))
 
     @router.post(base + "/{task_id}/cancel")
     def job_task_cancel(profile_id: str, job_id: str, task_id: str, value: _TaskInput):
         return write(profile_id, job_id, lambda: cancel_job_task(
             store, profile_id, job_id, task_id, value.request_id,
-            authorize=job_authority))
+            authorize=job_authority,
+            authorize_application=effective_application_authority))
 
     @router.post(base + "/{task_id}/complete")
     def job_task_complete(profile_id: str, job_id: str, task_id: str, value: _TaskInput):
         return write(profile_id, job_id, lambda: complete_job_task(
             store, profile_id, job_id, task_id, value.request_id,
-            authorize=job_authority))
+            authorize=job_authority,
+            authorize_application=effective_application_authority))
 
     return router
