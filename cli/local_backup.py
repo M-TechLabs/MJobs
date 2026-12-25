@@ -335,6 +335,86 @@ def _require_private_configuration_archive(path: Path, *, complete: bool = False
         raise BackupError("Opted-in retention configuration requires a private owned archive") from None
 
 
+def _open_private_binary(path: Path):
+    """Create a new binary artifact file with owner-only POSIX mode (0o600)."""
+    flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
+    flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
+    descriptor = os.open(path, flags, 0o600)
+    try:
+        if os.name == "posix" and callable(getattr(os, "fchmod", None)):
+            os.fchmod(descriptor, 0o600)
+        return os.fdopen(descriptor, "wb")
+    except BaseException:
+        os.close(descriptor)
+        raise
+
+
+def _restrict_private_artifact_tree(root: Path) -> None:
+    """Enforce owner-only modes (0o700 dirs, 0o600 files) on backup/restore artifacts.
+
+    Refuses symlinks, reparse points, multi-link regular files, and special
+    filesystem nodes. On non-POSIX platforms only link/type safety is enforced;
+    full NTFS DACLs are separately enforced by require_private_archive.
+    """
+    error = "Backup artifact permissions could not be restricted"
+    if _has_link_ancestor(root) or not root.is_dir():
+        raise BackupError(error)
+    if os.name != "posix":
+        for directory, children, names in os.walk(root, topdown=True, followlinks=False,
+                                                onerror=_inventory_error):
+            for name in children + names:
+                path = Path(directory) / name
+                if _is_reparse_point(path) or (not path.is_file() and not path.is_dir()):
+                    raise BackupError(error)
+        return
+    if (os.open not in getattr(os, "supports_dir_fd", ())
+            or os.listdir not in getattr(os, "supports_fd", ())
+            or not callable(getattr(os, "fchmod", None))
+            or not callable(getattr(os, "fstat", None))
+            or any(not getattr(os, flag, 0)
+                   for flag in ("O_NOFOLLOW", "O_NONBLOCK", "O_DIRECTORY"))):
+        raise BackupError(error)
+    flags = os.O_RDONLY | os.O_NOFOLLOW | os.O_NONBLOCK | getattr(os, "O_CLOEXEC", 0)
+
+    def visit(directory_fd: int) -> None:
+        metadata = os.fstat(directory_fd)
+        if not stat.S_ISDIR(metadata.st_mode):
+            raise BackupError(error)
+        for name in sorted(os.listdir(directory_fd)):
+            if name in ("", ".", "..") or any(character in name for character in ("/", "\\", ":")):
+                raise BackupError(error)
+            child = os.open(name, flags, dir_fd=directory_fd)
+            try:
+                child_meta = os.fstat(child)
+                if stat.S_ISDIR(child_meta.st_mode):
+                    visit(child)
+                elif stat.S_ISREG(child_meta.st_mode) and child_meta.st_nlink == 1:
+                    os.fchmod(child, 0o600)
+                    checked = os.fstat(child)
+                    if (not stat.S_ISREG(checked.st_mode) or checked.st_nlink != 1
+                            or stat.S_IMODE(checked.st_mode) != 0o600):
+                        raise BackupError(error)
+                else:
+                    raise BackupError(error)
+            finally:
+                os.close(child)
+        os.fchmod(directory_fd, 0o700)
+        checked = os.fstat(directory_fd)
+        if not stat.S_ISDIR(checked.st_mode) or stat.S_IMODE(checked.st_mode) != 0o700:
+            raise BackupError(error)
+
+    try:
+        root_fd = os.open(root, flags | os.O_DIRECTORY)
+        try:
+            visit(root_fd)
+        finally:
+            os.close(root_fd)
+    except BackupError:
+        raise
+    except (OSError, ValueError, TypeError, AttributeError, NotImplementedError, RecursionError):
+        raise BackupError(error) from None
+
+
 def _is_reparse_point(path: Path) -> bool:
     return path.is_symlink() or (hasattr(path, "is_junction") and path.is_junction())
 
@@ -608,13 +688,13 @@ def create_backup(project: str, archive: Path, *, include_retention_config: bool
             raise BackupError("Private retention configuration is missing or invalid")
     stage = Path(tempfile.mkdtemp(prefix=".mjobs-backup-", dir=parent))
     try:
-        with (stage / "database.dump").open("wb") as stream:
+        with _open_private_binary(stage / "database.dump") as stream:
             _compose(project, "exec", "-T", "postgres", "pg_dump", "-U", "mjobs", "-d", "mjobs",
                      "-Fc", "--no-owner", "--no-acl", environment=environment,
                      stdout=stream, timeout=600, action="Dump PostgreSQL")
         _require_quiescent(_service_states(project, environment), mode)
         documents = stage / "documents"
-        documents.mkdir()
+        documents.mkdir(mode=0o700)
         _run(["docker", "cp", container + ":/data/documents/.", str(documents)],
              action="Copy project documents", timeout=600)
         _require_quiescent(_service_states(project, environment), mode)
@@ -644,7 +724,7 @@ def create_backup(project: str, archive: Path, *, include_retention_config: bool
         if compose_source.stat().st_size > MAX_COMPOSE_SNAPSHOT_BYTES:
             raise BackupError("Public Compose source exceeds the snapshot size limit")
         configuration = stage / "configuration"
-        configuration.mkdir()
+        configuration.mkdir(mode=0o700)
         shutil.copyfile(compose_source, configuration / "compose.yml")
         runtime_configuration = _runtime_configuration_snapshot(container, mode)
         (configuration / "runtime.json").write_text(
@@ -658,7 +738,7 @@ def create_backup(project: str, archive: Path, *, include_retention_config: bool
         if mode == "FIXTURE":
             required = _required_receipt_ids(project, environment)
             receipt_directory = stage / "mock"
-            receipt_directory.mkdir()
+            receipt_directory.mkdir(mode=0o700)
             mock = _container(project, "mock", environment)
             _run(["docker", "cp", mock + ":/data/.", str(receipt_directory)],
                  action="Copy fixture provider receipts", timeout=120)
@@ -687,6 +767,7 @@ def create_backup(project: str, archive: Path, *, include_retention_config: bool
             "files": files,
         }
         (stage / "manifest.json").write_text(json.dumps(manifest, indent=2) + "\n", encoding="utf-8")
+        _restrict_private_artifact_tree(stage)
         verify_backup(stage)
         _require_quiescent(_service_states(project, environment), mode)
         if archive.exists() or archive.is_symlink():
@@ -781,6 +862,7 @@ def restore_backup(archive: Path, project: str, port: int,
                     raise BackupError("Backup checksum mismatch while preparing restore snapshot")
             # Pin validated metadata as well; never reread a replaced manifest.
             (snapshot / "manifest.json").write_text(json.dumps(manifest), encoding="utf-8")
+            _restrict_private_artifact_tree(snapshot)
             if verify_backup(snapshot) != manifest:
                 raise BackupError("Backup metadata changed while preparing restore snapshot")
         except OSError:
@@ -852,6 +934,9 @@ def _restore_verified_snapshot(archive: Path, manifest: dict, project: str, port
         _compose(project, "run", "--rm", "--no-deps", "--user", "root", "mock", "chown",
                  "10001:10001", "/data/receipts.json", environment=environment,
                  action="Restore fixture receipt ownership")
+        _compose(project, "run", "--rm", "--no-deps", "--user", "10001:10001", "mock", "chmod",
+                 "600", "/data/receipts.json", environment=environment,
+                 action="Protect fixture receipt permissions")
     if start_application:
         _compose(project, "up", "-d", "--no-build", "--wait", "--wait-timeout", "180",
                  environment=environment, timeout=240, action="Start restored application")

@@ -60,6 +60,52 @@ def _worker_log_level():
     return level
 
 
+class _RQLogSanitizer(logging.Filter):
+    """Strip sensitive payloads from RQ worker log records at every level."""
+
+    _REDACTED_PATTERNS = (
+        ("result: %r", "Worker %s: result: <redacted>", 1),
+        ("received message: %s", "Worker %s: received message: <redacted>", 1),
+        ("exception raised while executing (%s)",
+         "Worker %s: job %s: exception raised while executing (%s) <redacted>", 3),
+        ("failed (%s)", "Worker %s: job %s failed (<redacted>)", 2),
+    )
+
+    def filter(self, record: logging.LogRecord) -> bool:
+        message = record.msg
+        if isinstance(message, str):
+            args = record.args if isinstance(record.args, tuple) else ()
+            for marker, template, keep in self._REDACTED_PATTERNS:
+                if marker in message:
+                    if len(args) >= keep:
+                        record.msg = template
+                        record.args = args[:keep]
+                    else:
+                        record.msg = "Worker: <redacted>"
+                        record.args = ()
+                    break
+        # Never allow raw exception tracebacks/values through RQ error logs.
+        if record.exc_info:
+            exc_type = record.exc_info[0]
+            type_name = exc_type.__name__ if isinstance(exc_type, type) else "Exception"
+            record.exc_info = None
+            record.exc_text = None
+            if isinstance(record.msg, str):
+                record.msg = f"{record.msg} (exception={type_name})"
+        return True
+
+
+def _install_rq_log_sanitizer(worker=None):
+    """Attach the idempotent sanitizer to the worker logger and rq.worker."""
+    loggers = [logging.getLogger("rq.worker")]
+    worker_logger = getattr(worker, "log", None)
+    if isinstance(worker_logger, logging.Logger) and worker_logger not in loggers:
+        loggers.append(worker_logger)
+    for logger in loggers:
+        if not any(isinstance(existing, _RQLogSanitizer) for existing in logger.filters):
+            logger.addFilter(_RQLogSanitizer())
+
+
 def main():
     configured_submission_policy()
     from services.applications.browser_profiles import configured_browser_profile
@@ -116,7 +162,8 @@ def _run_with_store(store, operation_mode, log_level):
         thread.start()
         thread_started = True
         redis = Redis.from_url(redis_url, socket_connect_timeout=5, socket_timeout=10)
-        worker = Worker([queue], connection=redis)
+        worker = Worker([queue], connection=redis, log_job_description=False)
+        _install_rq_log_sanitizer(worker)
         _serialize_work_horse_fork(worker, DISPATCH_DATABASE_LOCK)
         worker.work(logging_level=log_level)
     finally:
