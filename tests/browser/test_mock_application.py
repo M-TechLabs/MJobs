@@ -573,6 +573,7 @@ class MockApplicationTests(unittest.TestCase):
                     ).status_code, 409)
                     page.get_by_role("button", name="Complete fictional challenge",
                                      exact=True).click()
+                    page.locator("form").wait_for(state="visible")
                     self.assertFalse(page.locator('[data-intervention="CAPTCHA"]').count())
                     self.assertTrue(page.locator("form").is_visible())
                     self.assertTrue(any(cookie["name"] == "mock_challenge_session"
