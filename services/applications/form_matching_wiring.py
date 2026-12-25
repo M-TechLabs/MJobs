@@ -24,6 +24,7 @@ from services.applications.form_matching_order import (
     MAX_CONTROL_ID_LENGTH,
     MINIMUM_FUZZY_SCORE,
     FormMatchDecision,
+    normalize_aria_role,
     resolve_form_match,
 )
 from services.applications.semantic_fields import map_semantic_field
@@ -251,11 +252,13 @@ def _field_evidence(spec, controls):
         control["control_id"] for control in controls
         if any(_normalize(label) == label_norm for label in control.get("labels", []))
     ]
-    aria_roles = [
-        control["control_id"] for control in controls
-        if _normalize(control.get("aria_label")) in {label_norm, field_id_norm}
-        and _normalize(control.get("aria_label"))
-    ]
+    aria_roles = []
+    for control in controls:
+        if normalize_aria_role(control.get("role")) is None:
+            continue
+        aria_label_norm = _normalize(control.get("aria_label"))
+        if aria_label_norm and aria_label_norm in {label_norm, field_id_norm}:
+            aria_roles.append(control["control_id"])
     semantic_dom = []
     for control in controls:
         name_norm = _normalize(control.get("name"))

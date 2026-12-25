@@ -45,12 +45,12 @@ class WorkableApplicationAdapterTests(unittest.TestCase):
             "provider": "workable", "url": url, "requisition": "other",
         }))
 
-    def test_capabilities_declare_only_review_boundary(self):
+    def test_capabilities_declare_review_boundary_and_owned_fixture_upload(self):
         self.assertEqual(self.adapter.capabilities(), {
             "route_normalization": True,
             "form_metadata_extraction": True,
             "human_review_for_uncertainty": True,
-            "mock_fixture_upload": False,
+            "mock_fixture_upload": True,
             "document_upload": False,
             "live_form_interaction": False,
             "submission": False,

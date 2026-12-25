@@ -101,6 +101,22 @@ def test_each_required_indicator_preserves_all_four_observed_capture_fields(
     assert result["requisition"] == "fixture-role-143"
 
 
+def test_canonical_mock_confirmation_page_format_is_accepted(receipt_client):
+    client, reply = receipt_client
+    text = f"Thank you for applying. Application received. Application reference: {REFERENCE}"
+    reply["payload"] = valid_receipt(text)
+
+    result = _receipt(
+        client, APPLICATION, REQUISITION,
+        observed_url=CONFIRMATION_URL,
+        observed_text=text,
+        observed_reference=REFERENCE,
+    )
+
+    assert result is not None
+    assert result["confirmation_text"] == text
+
+
 def test_case_and_whitespace_matching_preserves_original_text_and_timestamp(
     receipt_client,
 ):
@@ -121,6 +137,57 @@ def test_case_and_whitespace_matching_preserves_original_text_and_timestamp(
     assert result["timestamp"] == "2026-11-09T15:00:00Z"
     assert result["confirmation_url"] == CONFIRMATION_URL
     assert result["reference_number"] == REFERENCE
+
+
+@pytest.mark.parametrize(
+    "apostrophe",
+    [
+        pytest.param("'", id="ascii-apostrophe"),
+        pytest.param("\u2019", id="right-single-quotation-mark"),
+        pytest.param("\u2018", id="left-single-quotation-mark"),
+        pytest.param("\u02bc", id="modifier-letter-apostrophe"),
+        pytest.param("\uff07", id="fullwidth-apostrophe"),
+        pytest.param("\u2032", id="prime"),
+    ],
+)
+def test_typographic_apostrophes_detect_received_application_and_preserve_text(
+    receipt_client, apostrophe,
+):
+    client, reply = receipt_client
+    text = f"We{apostrophe}ve received your application: {REFERENCE}"
+    reply["payload"] = valid_receipt(text)
+
+    result = _receipt(
+        client, APPLICATION, REQUISITION,
+        observed_url=CONFIRMATION_URL,
+        observed_text=text,
+        observed_reference=REFERENCE,
+    )
+
+    assert result is not None
+    assert result["timestamp"] == TIMESTAMP
+    assert result["confirmation_url"] == CONFIRMATION_URL
+    assert result["confirmation_text"] == text
+    assert result["reference_number"] == REFERENCE
+
+
+def test_lowercase_utc_timestamp_designator_is_accepted_and_preserved(receipt_client):
+    client, reply = receipt_client
+    reply["payload"] = valid_receipt()
+    reply["payload"]["timestamp"] = "2026-11-09T15:00:00z"
+
+    result = _receipt(
+        client, APPLICATION, REQUISITION,
+        observed_url=CONFIRMATION_URL,
+        observed_text=reply["payload"]["confirmation_text"],
+        observed_reference=REFERENCE,
+    )
+
+    assert result is not None
+    assert result["timestamp"] == "2026-11-09T15:00:00z"
+    assert datetime.fromisoformat(
+        result["timestamp"][:-1] + "+00:00"
+    ).utcoffset() == timedelta(0)
 
 
 @pytest.mark.parametrize(
@@ -146,6 +213,12 @@ def test_missing_required_capture_field_cannot_be_a_verified_receipt(
         pytest.param({"timestamp": 143}, id="non-string-timestamp"),
         pytest.param({"timestamp": "not-a-timestamp"}, id="invalid-timestamp"),
         pytest.param({"timestamp": "2026-11-09T15:00:00"}, id="timezone-free-timestamp"),
+        pytest.param({"timestamp": "2026-11-09T15:00:00zz"}, id="repeated-utc-designator"),
+        pytest.param({"timestamp": "2026-11-09T15:00:00zzz"}, id="triple-utc-designator"),
+        pytest.param({"timestamp": "2026-11-09T15:00:00+00:00z"}, id="utc-designator-after-offset"),
+        pytest.param({"timestamp": "2026-11-09T15:00:00+00:60"}, id="invalid-offset-minute"),
+        pytest.param({"timestamp": " 2026-11-09T15:00:00Z"}, id="leading-timestamp-whitespace"),
+        pytest.param({"timestamp": "2026-11-09T15:00:00Z "}, id="trailing-timestamp-whitespace"),
         pytest.param(
             {"confirmation_url": "https://confirmation.example.invalid/thanks"},
             id="foreign-confirmation-origin",
@@ -172,6 +245,42 @@ def test_missing_required_capture_field_cannot_be_a_verified_receipt(
         pytest.param(
             {"confirmation_text": f"Your application is still being processed. {REFERENCE}"},
             id="unrecognized-confirmation-text",
+        ),
+        pytest.param(
+            {"confirmation_text": f"No application received: {REFERENCE}"},
+            id="application-received-negated",
+        ),
+        pytest.param(
+            {"confirmation_text": f"Confirmation ID not found: {REFERENCE}"},
+            id="confirmation-id-not-found",
+        ),
+        pytest.param(
+            {"confirmation_text": f"We have not received your application. {REFERENCE}"},
+            id="application-receipt-negated",
+        ),
+        pytest.param(
+            {"confirmation_text": f"Application received, but submission failed: {REFERENCE}"},
+            id="confirmation-followed-by-submission-failure",
+        ),
+        pytest.param(
+            {"confirmation_text": f"Confirmation ID unavailable: {REFERENCE}"},
+            id="confirmation-id-unavailable",
+        ),
+        pytest.param(
+            {"confirmation_text": f"We cannot confirm your application: {REFERENCE}"},
+            id="cannot-confirm-application",
+        ),
+        pytest.param(
+            {"confirmation_text": f"Submission unsuccessful: {REFERENCE}"},
+            id="submission-unsuccessful",
+        ),
+        pytest.param(
+            {"confirmation_text": f"Status: Application received: {REFERENCE}"},
+            id="extra-prefix-is-not-accepted",
+        ),
+        pytest.param(
+            {"confirmation_text": f"Application received: {REFERENCE}. More text"},
+            id="extra-suffix-is-not-accepted",
         ),
         pytest.param(
             {"confirmation_text": "Thank you for applying."},

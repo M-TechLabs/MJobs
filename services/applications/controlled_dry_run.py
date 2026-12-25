@@ -31,6 +31,8 @@ from services.applications.debug_capture import capture_browser_failure, subscri
 from services.applications.automation_mode_gate import (
     ASSISTED_SUBMIT_BLOCKED, MANUAL_BLOCKED, automation_mode_blocker,
 )
+from services.documents.errors import PreparationError
+from services.documents.validation import validate_document_job_binding
 from workers.dispatch import enqueue_operation
 from workers.operations import OperationCancelled, OperationTimedOut
 
@@ -270,6 +272,15 @@ def read_run(store, profile_id, application_id, request_id=None):
 
 def _snapshots(store, output_dir, current):
     profile_id, application_id = current["profile_id"], current["application_id"]
+    application = store.application(application_id)
+    if application["profile_id"] != profile_id:
+        raise ControlledDryRunError("CONTROLLED_DRY_RUN_STALE")
+    job = store.job(application["job_id"], profile_id)
+    from services.documents.cover_letter_preview import approved_company_context_job
+    try:
+        validation_job, _ = approved_company_context_job(store, job, profile_id)
+    except PreparationError:
+        raise ControlledDryRunError("CONTROLLED_DRY_RUN_DOCUMENT_CHANGED") from None
     root = Path(output_dir).resolve()
     application_root = (root / application_id).resolve()
     if not application_root.is_relative_to(root):
@@ -288,6 +299,10 @@ def _snapshots(store, output_dir, current):
             )).mappings().one_or_none()
             if row is None or not isinstance(row["files"], dict) or not isinstance(row["files"].get("pdf"), str):
                 raise ControlledDryRunError("CONTROLLED_DRY_RUN_DOCUMENT_CHANGED")
+            try:
+                validate_document_job_binding(dict(row), validation_job, profile_id=profile_id)
+            except PreparationError:
+                raise ControlledDryRunError("CONTROLLED_DRY_RUN_DOCUMENT_CHANGED") from None
             path = (application_root / row["files"]["pdf"]).resolve()
             if not path.is_relative_to(application_root):
                 raise ControlledDryRunError("CONTROLLED_DRY_RUN_DOCUMENT_CHANGED")

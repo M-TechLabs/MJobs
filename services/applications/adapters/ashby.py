@@ -146,6 +146,10 @@ class AshbyApplicationAdapter(GreenhouseApplicationAdapter):
 
     provider = "ashby"
 
+    # Owned-fixture actions this adapter claims; kept out of capabilities() so the
+    # frozen seven-key confidence contract (adapter_confidence.py) stays unchanged.
+    owned_fixture_actions = frozenset({"field_fill", "confirmation"})
+
     def capabilities(self) -> dict[str, bool]:
         """Declare route, review, and owned-fixture behavior implemented by this adapter."""
         return {

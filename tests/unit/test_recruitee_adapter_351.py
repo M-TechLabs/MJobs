@@ -37,7 +37,7 @@ EXPECTED_CAPABILITIES = {
     "route_normalization": True,
     "form_metadata_extraction": True,
     "human_review_for_uncertainty": True,
-    "mock_fixture_upload": False,
+    "mock_fixture_upload": True,
     "document_upload": False,
     "live_form_interaction": False,
     "submission": False,
@@ -356,20 +356,22 @@ class RecruiteeAdapter351ContractTests(unittest.TestCase):
             )
         self.assertFalse(page.form_inspected)
 
-    def test_upload_fixture_documents_is_unavailable_and_side_effect_free(self):
-        class Poison:
-            def __getattribute__(self, name):
-                raise AssertionError("unsupported fixture input was inspected")
+    def test_upload_rejects_public_origin_before_inspection(self):
+        class PublicOriginPage:
+            url = "https://example.recruitee.com/o/software-engineer"
 
-        calls = []
+            def __getattr__(self, name):
+                raise AssertionError(f"page.{name} inspected before origin rejection")
+
         with self.assertRaisesRegex(
-            ValueError, "^RECRUITEE_DOCUMENT_UPLOAD_UNSUPPORTED$",
+            ValueError, "^RECRUITEE_OWNED_FIXTURE_REQUIRED$",
         ):
             self.adapter.upload_mock_fixture_documents(
-                Poison(), Poison(), Poison(),
-                check=lambda: calls.append("check"),
-            )
-        self.assertEqual(calls, ["check"])
+                PublicOriginPage(), object(), object())
+
+        class Poison:
+            def __getattribute__(self, name):
+                raise AssertionError("fixture input inspected after check")
 
         cancelled = OperationCancelled("synthetic cancellation")
         def check():

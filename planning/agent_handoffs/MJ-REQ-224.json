@@ -1,0 +1,43 @@
+{
+  "schema_version": 1,
+  "task_id": "MJ-REQ-224",
+  "objective": "Continue controlled application-adapter journey acceptance for issue #225 without closing unsupported stages",
+  "owner": "luna-225 Claude",
+  "branch": "MulattoTech/finish-225-impl",
+  "head_sha": "4167f3e68d51ad14bf4808ad7b839f33c3150d81",
+  "routing_state": "REVIEW",
+  "next_action": "Review commit 4167f3e68 (fixes the review of f3b4a16d4): the frozen seven-key capabilities contract is restored and owned-fixture actions are carried as owned_fixture_actions; Recruitee and SmartRecruiters require live visibility on file controls; confirmation requires a /confirmation receipt path on Recruitee, SmartRecruiters, Workable and Breezy. Then run the Chromium owned-fixture journeys on the pushed head through CI, and do not claim PASS for #225 until the remaining stages are proven.",
+  "created_at": "2026-12-22T21:23:02.728139+00:00",
+  "requirements": [
+    "MJ-REQ-224"
+  ],
+  "tests": [
+    {
+      "command": "pytest tests/unit targeted set (adapter, confidence, owned-fixture, fleet, auto-submit families) on 4167f3e68: 1435 passed, 2007 subtests",
+      "result": "PASS"
+    },
+    {
+      "command": "pytest tests/integration owned-fixture set (Recruitee, SmartRecruiters, Workable, Breezy, Ashby dry run, contract gap, knowledge handoff) headless Chromium on 4167f3e68: 37 passed",
+      "result": "PASS"
+    },
+    {
+      "command": "git diff --check on 4167f3e68",
+      "result": "PASS"
+    },
+    {
+      "command": "gitleaks via Docker or CI secret-scan job on the pushed head",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "Full tests/unit, PostgreSQL/Redis shards, Compose, web build",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": [
+    "Pending CI and independent non-author review on the pushed head; no acceptance is claimed from this handoff.",
+    "Ashby and Lever declare owned_fixture_actions field_fill, but neither defines fill_mock_fixture_fields; Greenhouse has no fill method either. The claim is carried unchanged from the previous head and needs review.",
+    "Greenhouse detect_mock_fixture_confirmation still accepts the /submit page path; only Recruitee, SmartRecruiters, Workable and Breezy were restricted to a /confirmation receipt path.",
+    "Ashby receipt recognition is proven only on a synthetic page because the Ashby fixture rejects submission.",
+    "Recruitee now has a live visibility gate but still lacks a fixture-upload journey proof in CI; BambooHR, Generic HTML, iCIMS, Teamtailor, Workday and others lack the owned-fixture stages. #225 stays PARTIAL."
+  ]
+}

@@ -1,13 +1,21 @@
-"""Read-only profile-scoped job decision brief over persisted source revisions."""
+"""Profile-scoped job decision brief readback with immutable version retention."""
 from __future__ import annotations
 
 from fastapi import APIRouter, HTTPException
 from sqlalchemy.exc import NoResultFound
 
 from services.matching.job_decision_brief import JobDecisionBriefInputError
+from services.matching.job_decision_brief_match import (
+    build_persisted_job_decision_brief_complete,
+)
 from services.matching.job_decision_brief_projection import (
     JobDecisionBriefSourceError,
-    build_persisted_job_decision_brief,
+)
+from services.matching.job_decision_brief_versions import (
+    JobDecisionBriefVersionError,
+    list_job_decision_brief_versions,
+    read_job_decision_brief_version,
+    record_job_decision_brief_version,
 )
 
 
@@ -16,7 +24,7 @@ def _error(status_code: int, code: str):
 
 
 def create_job_decision_brief_router(store) -> APIRouter:
-    """Build a read-only endpoint that never mutates persisted rows."""
+    """Build a read endpoint whose only write is an append-only brief version."""
     router = APIRouter()
 
     @router.get("/profiles/{profile_id}/jobs/{job_id}/decision-brief")
@@ -27,12 +35,46 @@ def create_job_decision_brief_router(store) -> APIRouter:
             except NoResultFound:
                 _error(404, "JOB_DECISION_BRIEF_PROFILE_NOT_FOUND")
             try:
-                return build_persisted_job_decision_brief(
+                brief = build_persisted_job_decision_brief_complete(
                     connection, profile, job_id,
                 )
             except JobDecisionBriefSourceError as error:
                 _error(error.status_code, error.code)
             except JobDecisionBriefInputError as error:
                 _error(409, error.code)
+        try:
+            record_job_decision_brief_version(store, brief)
+        except JobDecisionBriefVersionError as error:
+            _error(error.status_code, error.code)
+        return brief
+
+    @router.get("/profiles/{profile_id}/jobs/{job_id}/decision-brief/versions")
+    def read_job_decision_brief_versions(profile_id: str, job_id: str):
+        try:
+            store.profile(profile_id)
+        except NoResultFound:
+            _error(404, "JOB_DECISION_BRIEF_PROFILE_NOT_FOUND")
+        try:
+            items = list_job_decision_brief_versions(store, profile_id, job_id)
+        except JobDecisionBriefVersionError as error:
+            _error(error.status_code, error.code)
+        return {
+            "profile_id": profile_id,
+            "job_id": job_id,
+            "count": len(items),
+            "versions": items,
+        }
+
+    @router.get("/profiles/{profile_id}/jobs/{job_id}/decision-brief/versions/{sequence}")
+    def read_job_decision_brief_version_route(profile_id: str, job_id: str, sequence: int):
+        try:
+            store.profile(profile_id)
+        except NoResultFound:
+            _error(404, "JOB_DECISION_BRIEF_PROFILE_NOT_FOUND")
+        try:
+            version = read_job_decision_brief_version(store, profile_id, job_id, sequence)
+        except JobDecisionBriefVersionError as error:
+            _error(error.status_code, error.code)
+        return {"profile_id": profile_id, "job_id": job_id, **version}
 
     return router
