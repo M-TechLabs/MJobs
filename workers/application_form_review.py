@@ -20,6 +20,10 @@ from services.applications.form_ocr import (
     local_form_ocr_capability,
     validate_form_ocr_result,
 )
+from services.applications.form_rendered_observer import (
+    AVAILABLE_ABSENT,
+    validate_rendered_form_observation,
+)
 from services.applications.form_source_precedence import (
     MANUAL_REVIEW_REQUIRED,
     OCR_FALLBACK_ELIGIBLE,
@@ -38,10 +42,12 @@ from workers.operations import (
 _KIND = "APPLICATION_FORM_REVIEW"
 _AUDIT_ACTION = "APPLICATION_FORM_REVIEW"
 _MAX_HTML_BYTES = 2 * 1024 * 1024
-# Static HTML review observes form metadata only. Rendered DOM and
-# accessibility trees have no trusted observer here. Local OCR capability is
-# attested only when the Linux image provides Tesseract, and OCR never runs
-# unless every structured source is explicitly observed absent.
+# Static HTML review observes form metadata only. Module defaults stay None
+# (unobserved / fail-closed); callers supply a trusted rendered observer via
+# `observe_rendered_form` to record real DOM and accessibility-tree
+# availability. Local OCR capability is attested only when the Linux image
+# provides Tesseract, and OCR never runs unless every structured source is
+# explicitly observed absent.
 _DOM_SOURCE_AVAILABLE = None
 _ACCESSIBILITY_TREE_AVAILABLE = None
 _TRUSTED_SERVER_OCR_CAPABILITY = local_form_ocr_capability()
@@ -306,7 +312,7 @@ def _validate_application(connection, operation, params, *, registry=None):
 
 
 def handle_form_review(store, operation, *, fetch_html, check, registry=None,
-                       ocr_image=None):
+                       ocr_image=None, observe_rendered_form=None):
     """Analyze one frozen supported application route and persist a safe report.
 
     `fetch_html` must be the caller's bounded, read-only public request function.
@@ -315,6 +321,10 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None,
     `ocr_image` is an optional trusted server-rendered form image. Local OCR
     runs only when source precedence is OCR_FALLBACK_ELIGIBLE; otherwise the
     image is ignored without decoding or invoking any OCR tool.
+    `observe_rendered_form` is an optional trusted offline renderer returning a
+    validated RenderedFormObservation. It is consulted only when static metadata
+    yields no fields and no block reason, so structured sources never launch a
+    browser or OCR.
     """
     params = _params(operation)
     operation_id = operation.get("id") if isinstance(operation, Mapping) else None
@@ -367,28 +377,63 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None,
         raise FormReviewError("FORM_REVIEW_ANALYSIS_FAILED") from None
     check()
 
+    dom_available = _DOM_SOURCE_AVAILABLE
+    accessibility_available = _ACCESSIBILITY_TREE_AVAILABLE
+    candidate_ocr_image = ocr_image
+    if (observe_rendered_form is not None
+            and not analysis["fields"]
+            and analysis["status"] == "ANALYZED"
+            and analysis["reason"] is None
+            and dom_available is None
+            and accessibility_available is None):
+        observation = None
+        try:
+            observation = observe_rendered_form(
+                html,
+                capture_screenshot=(
+                    candidate_ocr_image is None
+                    and _TRUSTED_SERVER_OCR_CAPABILITY is True
+                ),
+                check=check,
+            )
+        except (OperationCancelled, OperationControlUnavailable,
+                OperationTimedOut, ControlledDryRunError):
+            raise
+        except Exception:
+            observation = None
+        check()
+        validated_observation = validate_rendered_form_observation(observation)
+        if validated_observation is not None:
+            dom_available = validated_observation.dom_available
+            accessibility_available = validated_observation.accessibility_available
+            if (candidate_ocr_image is None
+                    and dom_available == AVAILABLE_ABSENT
+                    and accessibility_available == AVAILABLE_ABSENT
+                    and validated_observation.screenshot_png is not None):
+                candidate_ocr_image = validated_observation.screenshot_png
+
     source_precedence = derive_form_source_precedence(
         analysis,
         provider_id=params["provider"],
         form_id=application_id,
         observation_id=operation_id or params["input_fingerprint"],
-        dom_available=_DOM_SOURCE_AVAILABLE,
-        accessibility_available=_ACCESSIBILITY_TREE_AVAILABLE,
+        dom_available=dom_available,
+        accessibility_available=accessibility_available,
         trusted_server_ocr_capability=_TRUSTED_SERVER_OCR_CAPABILITY,
     )
     if source_precedence not in _SOURCE_PRECEDENCE_CODES:
         source_precedence = MANUAL_REVIEW_REQUIRED
     ocr = None
-    if source_precedence == OCR_FALLBACK_ELIGIBLE and ocr_image is not None:
+    if source_precedence == OCR_FALLBACK_ELIGIBLE and candidate_ocr_image is not None:
         try:
             ocr = execute_form_ocr(
-                ocr_image,
+                candidate_ocr_image,
                 analysis=analysis,
                 provider_id=params["provider"],
                 form_id=application_id,
                 observation_id=operation_id or params["input_fingerprint"],
-                dom_available=_DOM_SOURCE_AVAILABLE,
-                accessibility_available=_ACCESSIBILITY_TREE_AVAILABLE,
+                dom_available=dom_available,
+                accessibility_available=accessibility_available,
                 trusted_server_ocr_capability=_TRUSTED_SERVER_OCR_CAPABILITY,
                 check=check,
             )
