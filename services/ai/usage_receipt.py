@@ -14,7 +14,6 @@ _MAX_INVOICE_LINES = 200
 _MAX_LINE_REQUEST_IDS = 64
 _MAX_REQUEST_IDS = 256
 _MAX_INVOICE_USD = 1_000_000_000.0
-_MAX_EXCHANGE_RATE = Decimal("1000000000")
 _MICRO_USD = Decimal("0.000001")
 _INVOICE_TOLERANCE = Decimal("0.000001")
 INVOICE_ACTUAL_COST_PROVENANCE = "PROVIDER_INVOICE_TOTAL"
@@ -173,18 +172,6 @@ def _invoice_decimal(value):
     return amount
 
 
-def _invoice_rate(value):
-    if isinstance(value, bool) or not isinstance(value, (int, float)):
-        return None
-    try:
-        rate = Decimal(str(value))
-    except (InvalidOperation, ValueError):
-        return None
-    if not rate.is_finite() or rate <= 0 or rate > _MAX_EXCHANGE_RATE:
-        return None
-    return rate
-
-
 def _round_usd(value):
     return value.quantize(_MICRO_USD, rounding=ROUND_HALF_UP)
 
@@ -329,11 +316,12 @@ def _reconcile_invoice_usage(
 
 
 def reconcile_provider_invoice(invoice, attempts, *, tolerance_usd=0.000001):
-    """Reconcile one provider invoice against recorded usage without inventing FX/tax policy.
+    """Reconcile one provider invoice against recorded usage, reporting USD only.
 
-    Amounts are reported in USD. USD invoices are native; other currencies require
-    an explicit positive ``exchange_rate_to_usd`` and are converted at micro-USD
-    precision with ``EXPLICIT_EXCHANGE_RATE`` provenance. ``credits`` are a
+    USD invoices are native with ``USD_NATIVE`` provenance. Charges billed in
+    another currency, including their tax and credits, are marked
+    ``NOT_CONVERTED`` with no USD amounts and are never converted or summed into
+    USD totals; any supplied exchange rate is ignored. ``credits`` are a
     nonnegative deduction and the invoice must satisfy ``subtotal + tax - credits
     == total``. Tax and credits stay separate from usage subtotal reconciliation
     and are never allocated to individual attempts or budget scopes.
@@ -430,26 +418,18 @@ def reconcile_provider_invoice(invoice, attempts, *, tolerance_usd=0.000001):
     if abs((subtotal + tax - credits) - total) > _INVOICE_TOLERANCE:
         return _invalid_invoice(report, "TOTAL_MISMATCH")
 
-    if report["currency"] == "USD":
-        conversion = Decimal("1")
-        report["currency_provenance"] = "USD_NATIVE"
-        report["exchange_rate_to_usd"] = None
-    else:
-        raw_rate = invoice.get("exchange_rate_to_usd")
-        if raw_rate is None:
-            report["status"] = "CURRENCY_CONVERSION_REQUIRED"
-            report["reason_code"] = "EXCHANGE_RATE_REQUIRED"
-            return report
-        conversion = _invoice_rate(raw_rate)
-        if conversion is None:
-            return _invalid_invoice(report, "INVALID_EXCHANGE_RATE")
-        report["currency_provenance"] = "EXPLICIT_EXCHANGE_RATE"
-        report["exchange_rate_to_usd"] = float(conversion)
+    if report["currency"] != "USD":
+        report["status"] = "NOT_CONVERTED"
+        report["reason_code"] = "NON_USD_NOT_CONVERTED"
+        report["currency_provenance"] = "NOT_CONVERTED"
+        return report
+    report["currency_provenance"] = "USD_NATIVE"
+    report["exchange_rate_to_usd"] = None
 
-    subtotal_usd = _round_usd(subtotal * conversion)
-    tax_usd = _round_usd(tax * conversion)
-    credits_usd = _round_usd(credits * conversion)
-    total_usd = _round_usd(total * conversion)
+    subtotal_usd = _round_usd(subtotal)
+    tax_usd = _round_usd(tax)
+    credits_usd = _round_usd(credits)
+    total_usd = _round_usd(total)
     report.update({
         "subtotal_usd": _usd_float(subtotal_usd),
         "tax_usd": _usd_float(tax_usd),
@@ -514,6 +494,7 @@ def reconcile_provider_invoices(invoices, attempts, *, tolerance_usd=0.000001):
             "status": "NO_INVOICES",
             "reason_code": "NO_INVOICES",
             "invoice_count": 0,
+            "not_converted_invoice_count": 0,
             "actual_cost_usd": None,
             "actual_cost_provenance": "NO_RECORDED_PROVIDER_INVOICE",
             "subtotal_usd": None,
@@ -525,30 +506,40 @@ def reconcile_provider_invoices(invoices, attempts, *, tolerance_usd=0.000001):
             "invoices": [],
         }
 
+    not_converted_count = sum(
+        1 for row in reports if row["status"] == "NOT_CONVERTED"
+    )
+    # Non-USD charges are marked not converted and excluded from USD totals.
+    usd_reports = [row for row in reports if row["status"] != "NOT_CONVERTED"]
     actual_keys = ("subtotal_usd", "tax_usd", "credits_usd", "total_usd", "actual_cost_usd")
-    all_actual_known = all(row["actual_cost_usd"] is not None for row in reports)
-    sums = _sum_usd_columns(reports, actual_keys) if all_actual_known else {
+    all_actual_known = bool(usd_reports) and all(
+        row["actual_cost_usd"] is not None for row in usd_reports
+    )
+    sums = _sum_usd_columns(usd_reports, actual_keys) if all_actual_known else {
         key: None for key in (*actual_keys, "reported_usage_cost_usd", "reconciliation_variance_usd")
     }
     if all_actual_known:
         usage_sums = _sum_usd_columns(
-            reports, ("reported_usage_cost_usd", "reconciliation_variance_usd")
+            usd_reports, ("reported_usage_cost_usd", "reconciliation_variance_usd")
         )
         sums.update(usage_sums)
-    all_usage_known = all(
+    all_usage_known = bool(usd_reports) and all(
         row["reported_usage_cost_usd"] is not None
         and row["reconciliation_variance_usd"] is not None
-        for row in reports
+        for row in usd_reports
     )
-    incomplete = (
+    usd_incomplete = bool(usd_reports) and (
         not all_actual_known
         or not all_usage_known
-        or any(row["status"] not in {"RECONCILED", "VARIANCE"} for row in reports)
+        or any(row["status"] not in {"RECONCILED", "VARIANCE"} for row in usd_reports)
     )
-    if incomplete:
+    if usd_incomplete:
         status = "INCOMPLETE"
         reason_code = "INVOICE_RECONCILIATION_INCOMPLETE"
-    elif any(row["status"] == "VARIANCE" for row in reports):
+    elif not_converted_count:
+        status = "INCOMPLETE"
+        reason_code = "NON_USD_NOT_CONVERTED"
+    elif any(row["status"] == "VARIANCE" for row in usd_reports):
         status = "VARIANCE"
         reason_code = "USAGE_SUBTOTAL_VARIANCE"
     else:
@@ -558,6 +549,7 @@ def reconcile_provider_invoices(invoices, attempts, *, tolerance_usd=0.000001):
         "status": status,
         "reason_code": reason_code,
         "invoice_count": len(reports),
+        "not_converted_invoice_count": not_converted_count,
         "actual_cost_usd": sums["actual_cost_usd"],
         "actual_cost_provenance": (
             INVOICE_ACTUAL_COST_PROVENANCE if all_actual_known else "UNAVAILABLE"
