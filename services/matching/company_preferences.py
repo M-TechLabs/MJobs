@@ -274,8 +274,15 @@ def set_company_preference(store, profile_id: str, company_id: str,
                 discovery_id = record_discovery_request(
                     connection, discovery_job_id, profile,
                     explicit_reason='USER_PREFERRED_COMPANY')
-            stored['discovery'] = {'request_id': discovery_id, 'status': 'NOT_QUEUED',
-                'reason': 'POLICY_OR_SOURCE_NOT_ELIGIBLE' if discovery_id is None else None}
+            if discovery_id is None:
+                from services.company_discovery.requests import queue_source_less_discovery
+                source_less = queue_source_less_discovery(
+                    connection, discovery_job_id, profile, 'USER_PREFERRED_COMPANY',
+                    company_id=company_id, request_token=request_id)
+                stored['discovery'] = {'request_id': None, **source_less}
+            else:
+                stored['discovery'] = {'request_id': discovery_id, 'status': 'NOT_QUEUED',
+                    'reason': None}
             connection.execute(m.audit.update().where(m.audit.c.id == event_id).values(payload=stored))
         discovery = _discovery_readback(connection, stored)
     # Ranking is advisory: a committed preference must remain successful even

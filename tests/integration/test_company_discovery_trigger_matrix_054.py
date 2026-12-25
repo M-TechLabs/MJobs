@@ -15,11 +15,15 @@ import httpx
 from sqlalchemy import select, update
 
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from services.company_discovery.domains import record_company_domain
+from services.matching.company_preferences import set_company_preference
 from services.company_discovery.public_client import PublicFetchError
-from services.company_discovery.requests import record_discovery_request
+from services.company_discovery.requests import (
+    authorize_source_less_discovery, record_discovery_request, record_discovery_requests,
+)
 from services.company_discovery.triggers import TRIGGERS, queue_company_discovery
+from services.company_discovery.flywheel import discover_company_source
 from services.discovery.sources.collect import collect_source, configure_source
 from tests.integration.test_greenhouse import RAW
 from tests.integration.test_spine import PROFILE
@@ -182,6 +186,108 @@ class CompanyDiscoveryTriggerMatrix054Tests(unittest.TestCase):
         operations = self._company_operations()
         self.assertEqual(len(operations), 1)
         self.assertEqual(state["operation_id"], operations[0]["id"])
+
+    def _source_less_job(self, company_id, job_id):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.companies.insert().values(
+                id=company_id, name="Synthetic Source-less Employer", domain=""))
+            connection.execute(m.jobs.insert().values(
+                id=job_id, company_id=company_id, requisition=job_id, title="Platform Engineer",
+                description="Synthetic fixture", skills=[], location="Remote", remote_type="REMOTE",
+                attributes={"application_url": "https://shared-board.example/jobs/1"}))
+
+    def test_source_less_high_match_uses_only_unique_verified_employer_domain(self):
+        company_id = "matrix-source-less-high-match"
+        job_id = "matrix-source-less-high-match-job"
+        self._source_less_job(company_id, job_id)
+        profile = self.store.profile("fixture")
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.insert().values(
+                id=identity("matrix-source-less-match", job_id, profile["id"]),
+                job_id=job_id, profile_id=profile["id"], profile_version=profile["version"],
+                score=95, missing=[], components={}))
+            record_discovery_requests(connection, [job_id], profile)
+        self.assertEqual(self._company_operations(), [])
+        record_company_domain(self.store, company_id, "source-less-employer.example",
+                              "VERIFIED_EXISTING_DOMAIN", ["synthetic explicit verification"])
+        with self.store.engine.begin() as connection:
+            record_discovery_requests(connection, [job_id], profile)
+        operations = self._company_operations()
+        self.assertEqual(len(operations), 1)
+        params = operations[0]["params"]
+        self.assertEqual(params["trigger_reason"], "HIGH_MATCH_JOB")
+        self.assertEqual(params["source_binding"]["method"], "VERIFIED_COMPANY_DOMAIN")
+        self.assertEqual(params["candidate"]["company_website"],
+                         "https://source-less-employer.example/")
+        self.assertNotIn("application_url", params["candidate"])
+        self.assertEqual(authorize_source_less_discovery(self.store, operations[0])["company_id"],
+                         company_id)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_domains).where(
+                m.company_domains.c.company_id == company_id,
+                m.company_domains.c.domain == "source-less-employer.example",
+            ).values(verified=False))
+        with self.assertRaisesRegex(ValueError, "DISCOVERY_DOMAIN_AUTHORIZATION_CHANGED"):
+            authorize_source_less_discovery(self.store, operations[0])
+        class NoNetworkClient:
+            fixture_only = False
+
+            def get(self, *args, **kwargs):
+                raise AssertionError("revoked source-less proof reached public egress")
+
+        with self.assertRaisesRegex(ValueError, "DISCOVERY_DOMAIN_AUTHORIZATION_CHANGED"):
+            discover_company_source(self.store, params["candidate"], NoNetworkClient(),
+                profile_id="fixture", profile_version=profile["version"],
+                operation_id=operations[0]["id"])
+
+    def test_source_less_preferred_company_queues_with_verified_domain(self):
+        company_id = "matrix-source-less-preferred"
+        job_id = "matrix-source-less-preferred-job"
+        self._source_less_job(company_id, job_id)
+        with self.store.engine.begin() as connection:
+            record_company_domain(self.store, company_id, "preferred-employer.example",
+                                  "VERIFIED_EXISTING_DOMAIN", ["synthetic explicit verification"])
+        result = set_company_preference(self.store, "fixture", company_id, "PREFERRED",
+                                        "source-less-preference", job_id)
+        self.assertEqual(result["discovery"]["status"], "QUEUED")
+        self.assertEqual(result["discovery"]["reason"], "USER_PREFERRED_COMPANY")
+        operation = self._company_operations()[0]
+        self.assertEqual(operation["params"]["candidate"]["company_website"],
+                         "https://preferred-employer.example/")
+        self.assertNotIn("application_url", operation["params"]["candidate"])
+        self.assertEqual(authorize_source_less_discovery(self.store, operation)["company_id"],
+                         company_id)
+        set_company_preference(self.store, "fixture", company_id, "NEUTRAL",
+                               "source-less-preference-revoked")
+        with self.assertRaisesRegex(ValueError, "DISCOVERY_PREFERENCE_CHANGED"):
+            authorize_source_less_discovery(self.store, operation)
+
+    def test_high_match_collector_without_verified_company_source_binding_uses_verified_domain(self):
+        def response(request):
+            if request.url.path.endswith("/jobs"):
+                return httpx.Response(200, json={"jobs": [RAW]})
+            return httpx.Response(200, json={"name": "Synthetic Employer"})
+
+        collect_source(self.store, self.source_id, "fixture", transport=httpx.MockTransport(response))
+        with self.store.engine.begin() as connection:
+            request = dict(connection.execute(select(m.company_discovery_requests)).mappings().one())
+            connection.execute(update(m.matches).where(
+                m.matches.c.job_id == request["trigger_job_id"],
+                m.matches.c.profile_id == "fixture",
+            ).values(score=92))
+            connection.execute(update(m.company_sources).where(
+                m.company_sources.c.id == request["company_source_id"],
+            ).values(collector_source_id=None))
+        record_company_domain(self.store, request["company_id"], "matrix-employer.example",
+                              "VERIFIED_EXISTING_DOMAIN", ["synthetic explicit verification"])
+        profile = self.store.profile("fixture")
+        with self.store.engine.begin() as connection:
+            record_discovery_requests(connection, [request["trigger_job_id"]], profile)
+        operations = self._company_operations()
+        self.assertEqual(len(operations), 1)
+        self.assertEqual(operations[0]["params"]["trigger_reason"], "HIGH_MATCH_JOB")
+        self.assertEqual(operations[0]["params"]["source_binding"]["domain"],
+                         "matrix-employer.example")
 
     def test_repeated_aggregator_has_an_automatic_producer_in_intake(self):
         import inspect
