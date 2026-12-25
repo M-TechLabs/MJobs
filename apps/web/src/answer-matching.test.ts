@@ -489,6 +489,11 @@ describe('application answer question matching',()=>{
     }])).toEqual([]);
   });
 
+  it('recognizes descriptive professional experience wording as ordinary',()=>{
+    expect(classifyAnswerQuestion('Describe your experience managing Azure subscriptions.'))
+      .toBe('ORDINARY');
+  });
+
   it('suggests only eligible answers and ranks exact matches before weaker matches',()=>{
     const bank=[
       {id:'fuzzy',question:'How many years of professional experience have you had, please?',text:'seven years',source:'synthetic profile',confidence:91,verified:true,user_approved:true},
