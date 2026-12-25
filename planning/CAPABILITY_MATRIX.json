@@ -1993,9 +1993,10 @@
       "requirement_id": "MJ-REQ-148",
       "result": "PARTIAL",
       "evidence": [
-        "docs/evidence/2026-09-29-mock-spine.md"
+        "docs/evidence/2026-09-29-mock-spine.md",
+        "docs/evidence/2026-12-25-mj-req-148-post-merge.md"
       ],
-      "note": "Initial scoped behavior only; full requirement remains open",
+      "note": "PR #1966 merged opt-in separate applications for proven distinct channels. Open: ALL_DISTINCT bulk fan-out of separate applications, web policy control, PostgreSQL migration over existing data and downgrade, channel browser E2E, live providers.",
       "priority": "P4",
       "area": "application_automation",
       "category": "major-feature"
