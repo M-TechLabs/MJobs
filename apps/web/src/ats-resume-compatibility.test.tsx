@@ -69,7 +69,23 @@ function evaluation(
     status: 'AVAILABLE',
     reason: 'EVIDENCE_BOUND_OBSERVATIONS',
     provider: null,
-    profile: {version: '1.0.0', effective_from: '2026-01-01', expires_on: '2027-12-31'},
+    profile: {
+      version: '1.0.0',
+      effective_from: '2026-01-01',
+      expires_on: '2027-12-31',
+      evidence: [
+        {
+          id: 'local-parser-contract',
+          source: 'canonical://mjobs/local-parser-contract/v1',
+          sha256: 'b'.repeat(64),
+        },
+        {
+          id: 'provider-evidence',
+          source: 'canonical://mjobs/unverified-provider-rule-note/v1',
+          sha256: 'c'.repeat(64),
+        },
+      ],
+    },
     owner_profile_id: 'profile-1',
     ats_profile_id: 'generic-v1',
     requested_ats_provider: null,
@@ -197,6 +213,11 @@ describe('ATS resume compatibility panel', () => {
     expect(container.textContent).toContain('UNKNOWN_PROVIDER_APPLICABILITY');
     expect(container.textContent).toContain('No verified provider rule is available.');
     expect(container.textContent).toContain('local-parser-contract');
+    expect(container.textContent).toContain('Evidence provenance');
+    expect(container.querySelector('[aria-label="Evaluation evidence provenance"]')?.textContent)
+      .toContain('canonical://mjobs/local-parser-contract/v1');
+    expect(container.querySelector('[aria-label="Evaluation evidence provenance"]')?.textContent)
+      .toContain('b'.repeat(64));
     expect(container.textContent).toContain('confidence 1');
     expect(container.textContent).toContain('not an employer hiring score');
     expect(container.textContent).toContain('Local format and parse compatibility: 50%');
@@ -366,6 +387,30 @@ describe('ATS resume compatibility panel', () => {
     expect(container.textContent).toContain('No compatibility score is reported for this result.');
     expect(container.textContent).not.toContain('did not match the selected');
     expect(container.textContent).not.toContain('Local format and parse compatibility:');
+  });
+
+  it('rejects malformed evidence provenance in an evaluation readback', async () => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.endsWith('/ats-resume-compatibility/profiles')) return profilesResponse;
+      return evaluation({
+        profile: {
+          version: '1.0.0',
+          effective_from: '2026-01-01',
+          expires_on: '2027-12-31',
+          evidence: [{id: 'local-parser-contract', source: 'canonical://x', sha256: 'not-a-sha'}],
+        },
+      });
+    });
+    await renderConnected();
+    await selectOptions();
+    await act(async () => fireEvent.click(
+      getByRole(container, 'button', {name: 'Check ATS compatibility'}),
+    ));
+    await settle();
+    expect(container.textContent).toContain(
+      'ATS compatibility readback did not match the selected profile and unchanged document.',
+    );
+    expect(container.textContent).not.toContain('Compatibility observations:');
   });
 
   it('rejects a mismatched document hash readback and shows no result', async () => {

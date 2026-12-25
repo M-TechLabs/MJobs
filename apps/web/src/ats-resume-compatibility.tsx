@@ -61,7 +61,12 @@ export type AtsCompatibilityEvaluation = {
   status: 'AVAILABLE' | 'UNKNOWN';
   reason: string;
   provider: string | null;
-  profile?: {version: string; effective_from: string; expires_on: string} | null;
+  profile?: {
+    version: string;
+    effective_from: string;
+    expires_on: string;
+    evidence?: AtsCompatibilityEvidence[];
+  } | null;
   owner_profile_id: string;
   ats_profile_id: string | null;
   requested_ats_provider: string | null;
@@ -124,10 +129,28 @@ function isValidProfile(value: unknown): value is AtsCompatibilityProfile {
     && Array.isArray(profile.limitations);
 }
 
+function isValidEvidence(value: unknown): value is AtsCompatibilityEvidence {
+  if (!value || typeof value !== 'object') return false;
+  const evidence = value as Partial<AtsCompatibilityEvidence>;
+  return typeof evidence.id === 'string' && evidence.id.length > 0
+    && typeof evidence.source === 'string' && evidence.source.length > 0
+    && typeof evidence.sha256 === 'string' && /^[0-9a-f]{64}$/.test(evidence.sha256);
+}
+
 function isValidEvaluation(value: unknown): value is AtsCompatibilityEvaluation {
   if (!value || typeof value !== 'object') return false;
   const result = value as Partial<AtsCompatibilityEvaluation>;
-  return (result.status === 'AVAILABLE' || result.status === 'UNKNOWN')
+  const validProfileMeta = result.profile === undefined || result.profile === null || (
+    typeof result.profile === 'object'
+    && typeof result.profile.version === 'string'
+    && typeof result.profile.effective_from === 'string'
+    && typeof result.profile.expires_on === 'string'
+    && (result.profile.evidence === undefined
+      || (Array.isArray(result.profile.evidence)
+        && result.profile.evidence.every(isValidEvidence)))
+  );
+  return validProfileMeta
+    && (result.status === 'AVAILABLE' || result.status === 'UNKNOWN')
     && typeof result.reason === 'string'
     && (result.provider === null || typeof result.provider === 'string')
     && typeof result.owner_profile_id === 'string'
@@ -491,6 +514,15 @@ export function AtsResumeCompatibility(props: {
             <p>Evidence refs: <code>{signal.evidence_refs.join(', ') || 'none'}</code></p>
           </li>)}
         </ol> : <p>No evaluable compatibility signals are available; the result remains UNKNOWN.</p>}
+        {evaluation.profile?.evidence && evaluation.profile.evidence.length > 0 && <>
+          <h4>Evidence provenance</h4>
+          <ul aria-label="Evaluation evidence provenance">
+            {evaluation.profile.evidence.map(evidence => <li key={evidence.id}>
+              <code>{evidence.id}</code> · {evidence.source} · SHA-256{' '}
+              <code className="documents-hash">{evidence.sha256}</code>
+            </li>)}
+          </ul>
+        </>}
         <h4>Limitations</h4>
         <ul aria-label="Compatibility limitations">
           {evaluation.limitations.map((limitation, index) => <li key={`${index}-${limitation}`}>
