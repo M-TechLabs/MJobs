@@ -28,6 +28,7 @@ from urllib.parse import urlsplit
 from uuid import uuid4
 
 from cli import compose_recovery as recovery
+from cli.company_source_pages import read_company_source_pages
 
 ROOT = Path(__file__).resolve().parents[1]
 OVERRIDE = ROOT / 'infra/compose.monitoring-recovery.yml'
@@ -45,6 +46,16 @@ ALLOWED_PATHS = {'/', '/robots.txt', '/careers', '/jobs.json', '/jobs/one', '/jo
 
 class FixtureError(RuntimeError):
     """A fixture cannot establish its safety or acceptance oracle."""
+
+
+def fetch_company_source_view(request, profile_id):
+    def fail(code):
+        raise FixtureError(code)
+
+    return read_company_source_pages(
+        lambda params: request('GET', '/company-sources/view', params=params),
+        profile_id, fail=fail, error_code='STK01_SOURCE_VIEW_INVALID',
+    )
 
 
 def remaining(deadline, *, now=None, reserve=30, ceiling=90):
@@ -532,8 +543,11 @@ def run_stack(artifacts):
                 return row if row['state'] == 'COMPLETED' else False
             wait(lambda: completed(queued['operation_id']))
             def view():
-                rows = request('GET', '/company-sources/view', params={'profile_id': profile_id})['company_sources']
-                return next(row for row in rows if row['company_id'] == queued['company_id'])
+                rows = fetch_company_source_view(request, profile_id)
+                matches = [row for row in rows if row['company_id'] == queued['company_id']]
+                if len(matches) != 1:
+                    raise FixtureError('STK01_PUBLIC_SOURCE_NOT_DISCOVERED')
+                return matches[0]
             source = view()
             if source['collection_strategy'] != 'PUBLIC_JSON' or source['provider'] != 'json_feed':
                 raise FixtureError('STK01_PUBLIC_SOURCE_NOT_DISCOVERED')

@@ -15,9 +15,12 @@ This module only evaluates caller-supplied, value-free candidate evidence for
 one current form observation. It does not read a page, invoke OCR or any visual
 subsystem, fill a control, or submit a form. Callers must bind the
 ``adapter_selectors`` evidence to the active adapter's stable selector contract
-before calling this resolver. Tiers are evaluated in the fixed order above;
-the first tier with usable evidence decides the result and later tiers
-(including OCR eligibility) are not consulted.
+before calling this resolver. The ``aria_roles`` evidence must come from
+controls exposing a recognized ARIA form-control role and a matching
+accessible name; callers normalize the extracted ``role`` attribute through
+``normalize_aria_role`` before reporting that tier. Tiers are evaluated in the
+fixed order above; the first tier with usable evidence decides the result and
+later tiers (including OCR eligibility) are not consulted.
 
 A tier is usable only when it yields exactly one distinct control identifier.
 An ambiguous tier (more than one distinct control), malformed evidence, or an
@@ -64,6 +67,19 @@ MAX_CONTROL_ID_LENGTH = 200
 MINIMUM_FUZZY_SCORE = 0.85
 MINIMUM_FUZZY_MARGIN = 0.10
 
+ARIA_FORM_ROLES = frozenset({
+    "button",
+    "checkbox",
+    "combobox",
+    "listbox",
+    "radio",
+    "searchbox",
+    "slider",
+    "spinbutton",
+    "switch",
+    "textbox",
+})
+
 _SIMPLE_TIERS = (
     STABLE_ADAPTER_SELECTORS,
     LABELS,
@@ -95,6 +111,17 @@ def _valid_control_id(value):
         and value.strip() == value
         and not any(ord(char) < 32 or ord(char) == 127 for char in value)
     )
+
+
+def normalize_aria_role(value):
+    """Return the first recognized ARIA form-control role token, or ``None``."""
+    if type(value) is not str:
+        return None
+    for token in value.split():
+        folded = token.casefold()
+        if folded in ARIA_FORM_ROLES:
+            return folded
+    return None
 
 
 def _unique_control_id(evidence):

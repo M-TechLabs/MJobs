@@ -23,6 +23,7 @@ COMPANIES = 500
 SOURCES_PER_COMPANY = 6
 TOTAL_SOURCES = COMPANIES * SOURCES_PER_COMPANY
 PAGE_SIZE = 40
+LEGACY_PAGE_SIZE = 100
 # Companies 0..6 hold the whole first page (6 * 7 = 42 >= 40).
 FIRST_PAGE_COMPANIES = range(7)
 EVENTS_PER_SOURCE = 25
@@ -170,20 +171,20 @@ class CompanySourceViewScaleTests(unittest.TestCase):
         assert response.status_code == 200, response.text
         return response.json(), measured
 
-    def _assert_row_and_query_limits(self, measured):
+    def _assert_row_and_query_limits(self, measured, page_size=PAGE_SIZE):
         history = [item for item in measured if _is_history(item[0])]
         availability = [item for item in measured if _is_latest_availability(item[0])]
         self.assertEqual(len(history), 1)
         self.assertEqual(len(availability), 1)
         self.assertIn("LIMIT", history[0][0].upper())
-        self.assertIn(PAGE_SIZE * HISTORY_CAP, history[0][1])
-        self.assertEqual(history[0][2], PAGE_SIZE * HISTORY_CAP)
+        self.assertIn(page_size * HISTORY_CAP, history[0][1])
+        self.assertEqual(history[0][2], page_size * HISTORY_CAP)
         self.assertIn("LIMIT", availability[0][0].upper())
-        self.assertIn(PAGE_SIZE, availability[0][1])
-        self.assertLessEqual(availability[0][2], PAGE_SIZE)
+        self.assertIn(page_size, availability[0][1])
+        self.assertLessEqual(availability[0][2], page_size)
         for statement, _parameters, returned in measured:
             if not _is_history(statement):
-                self.assertLessEqual(returned, PAGE_SIZE, statement)
+                self.assertLessEqual(returned, page_size, statement)
 
     def test_thousands_of_sources_do_not_change_first_page_work(self):
         self.assertEqual(self.small_body["total_count"], len(FIRST_PAGE_COMPANIES) * SOURCES_PER_COMPANY)
@@ -207,6 +208,45 @@ class CompanySourceViewScaleTests(unittest.TestCase):
                 self.assertEqual(len(page["company_sources"]), PAGE_SIZE)
                 self.assertEqual(page["total_count"], TOTAL_SOURCES)
                 self._assert_row_and_query_limits(measured)
+
+    def test_legacy_request_without_params_is_bounded_to_one_page(self):
+        response, measured = _measure(self.store, lambda: self.client.get(
+            "/company-sources/view", params={"profile_id": "fixture"}))
+        self.assertEqual(response.status_code, 200)
+        body = response.json()
+        self.assertEqual(body["total_count"], TOTAL_SOURCES)
+        self.assertEqual(body["limit"], LEGACY_PAGE_SIZE)
+        self.assertEqual(len(body["company_sources"]), LEGACY_PAGE_SIZE)
+        self.assertTrue(body["has_more"])
+        self.assertIsInstance(body["next_cursor"], str)
+        explicit = self.client.get(
+            "/company-sources/view",
+            params={"profile_id": "fixture", "limit": LEGACY_PAGE_SIZE},
+        )
+        self.assertEqual(explicit.status_code, 200)
+        explicit_body = explicit.json()
+
+        def without_quality(rows):
+            return [{key: value for key, value in row.items() if key != "quality"} for row in rows]
+
+        for key in ("total_count", "limit", "has_more", "next_cursor"):
+            self.assertEqual(body[key], explicit_body[key])
+        self.assertEqual(
+            without_quality(body["company_sources"]),
+            without_quality(explicit_body["company_sources"]),
+        )
+        self._assert_row_and_query_limits(measured, page_size=LEGACY_PAGE_SIZE)
+
+        follow_up = self.client.get(
+            "/company-sources/view",
+            params={"profile_id": "fixture", "limit": 1, "cursor": body["next_cursor"]},
+        )
+        self.assertEqual(follow_up.status_code, 200)
+        self.assertEqual(
+            follow_up.json()["company_sources"][0]["id"],
+            sources.list_company_source_view_page(
+                self.store, "fixture", limit=1, offset=LEGACY_PAGE_SIZE)["company_sources"][0]["id"],
+        )
 
     def test_each_source_returns_its_own_latest_twenty_events(self):
         for row in self.body["company_sources"]:

@@ -22,7 +22,8 @@ _SAFE_REASON = re.compile(r"[A-Z][A-Z0-9_]{0,63}\Z")
 _ASCII_ROUTE_PROVIDERS = frozenset({
     "smartrecruiters", "workable", "teamtailor", "bamboohr",
     "greenhouse", "lever", "ashby", "breezy", "icims", "oracle_taleo",
-    "generic_html", "dayforce", "workday", "recruitee", "successfactors",
+    "generic_html", "dayforce", "workday", "recruitee", "jobvite",
+    "successfactors",
 })
 # Built-ins whose saved-page review never yields fields. Their inspection needs a
 # live DOM (or, for BambooHR, is not implemented), so the durable review reports
@@ -289,6 +290,8 @@ def analyze_application_form(provider, html, *, route_url, registry=None) -> dic
         if normalized_provider == "icims":
             return adapter.analyze_form(html, route_url=route["url"])
         if normalized_provider == "oracle_taleo":
+            return adapter.analyze_form(html, route_url=route["url"])
+        if normalized_provider == "jobvite":
             return adapter.analyze_form(html, route_url=route["url"])
         if normalized_provider == "workday":
             return _workday_report(analyze_workday_form_html(html))

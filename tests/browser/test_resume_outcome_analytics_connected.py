@@ -135,7 +135,7 @@ class ResumeOutcomeAnalyticsBrowserTests(unittest.TestCase):
                         headers:{'content-type':'application/json'}, body:JSON.stringify(body)});
                       const value=await response.json();
                       return {status:response.status, document_version:value.document_version,
-                        attribution:value.attribution};
+                        applied_on:value.applied_on, attribution:value.attribution};
                     }""", [base + "/binding", {
                         "document_id": resume["id"],
                         "reported_at": "2026-11-01T10:00:00+00:00",
@@ -143,6 +143,7 @@ class ResumeOutcomeAnalyticsBrowserTests(unittest.TestCase):
                     }])
                     self.assertEqual(binding["status"], 200)
                     self.assertEqual(binding["document_version"], resume["version"])
+                    self.assertEqual(binding["applied_on"], "2026-11-01")
                     self.assertEqual(binding["attribution"], "USER_REPORTED")
 
                     observed = page.evaluate("""async ([path, body]) => {
@@ -198,7 +199,7 @@ class ResumeOutcomeAnalyticsBrowserTests(unittest.TestCase):
                     expect(analytics).to_contain_text("1 application in this sample.")
                     table = analytics.get_by_role("table")
                     version_row = table.get_by_role("row").filter(
-                        has_text="Matching resume text")
+                        has_text="Resume variant")
                     expect(version_row).to_be_visible()
                     expect(table.get_by_role("columnheader")).to_have_count(9)
                     expect(table).to_contain_text("Offers")
@@ -236,7 +237,7 @@ class ResumeOutcomeAnalyticsBrowserTests(unittest.TestCase):
                         "region", name="Resume version outcome analytics", exact=True)
                     expect(restored).to_contain_text("1 application in this sample.")
                     restored_row = restored.get_by_role("table").get_by_role("row").filter(
-                        has_text="Matching resume text")
+                        has_text="Resume variant")
                     expect(restored_row.get_by_role("cell").nth(0)).to_have_text(
                         str(resume["version"]))
                     self.assertEqual(unexpected_requests, [])

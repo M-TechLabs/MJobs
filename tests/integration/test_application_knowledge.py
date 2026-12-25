@@ -143,10 +143,13 @@ class ApplicationKnowledgeTests(unittest.TestCase):
         self.assertIsNone(result["adapter_capabilities"])
 
     def test_extension_adapter_with_autofill_true_is_not_advertised(self):
+        from services.ats_detection.detector import KNOWN_ATS_PROVIDERS
         from services.applications.provider_registry import ApplicationAdapterRegistry
 
+        provider = "fictional_extension_ats"
+
         class AutofillAdapter:
-            provider = "jobvite"
+            provider = "fictional_extension_ats"
 
             def capabilities(self):
                 return {
@@ -159,23 +162,31 @@ class ApplicationKnowledgeTests(unittest.TestCase):
                 }
 
             def normalize_route(self, route):
-                return {"provider": "jobvite", "url": route.get("url")}
+                return {
+                    "provider": "fictional_extension_ats",
+                    "url": route.get("url"),
+                }
 
-        self.tenant(provider="jobvite")
+        self.tenant(provider=provider)
         with self.store.engine.begin() as c:
             c.execute(update(m.routes).values(
-                provider="jobvite",
+                provider=provider,
                 tenant="acme",
-                url="https://jobs.jobvite.com/acme/job/1",
+                url="https://fixture.example.test/job/1",
             ))
-        registry = ApplicationAdapterRegistry([("jobvite", lambda: AutofillAdapter())])
+        registry = ApplicationAdapterRegistry([
+            (provider, lambda: AutofillAdapter()),
+        ])
         from services.applications.knowledge import application_adapter_knowledge
-        with self.store.engine.connect() as c:
+        with patch(
+            "services.applications.knowledge.KNOWN_ATS_PROVIDERS",
+            frozenset(KNOWN_ATS_PROVIDERS | {provider}),
+        ), self.store.engine.connect() as c:
             result = application_adapter_knowledge(
                 c, "route", operation_mode="PERSONAL", registry=registry,
             )
         self.assertEqual(result["basis"], "ROUTE_AND_DISCOVERY")
-        self.assertEqual(result["provider"], "jobvite")
+        self.assertEqual(result["provider"], provider)
         self.assertEqual(result["adapter_status"], "UNSUPPORTED")
         self.assertIsNone(result["adapter_key"])
         self.assertIsNone(result["adapter_capabilities"])
@@ -343,7 +354,7 @@ class ApplicationKnowledgeTests(unittest.TestCase):
         self.assertIsNone(result["adapter_capabilities"])
 
         class AutofillAdapter:
-            provider = "jobvite"
+            provider = "jazzhr"
 
             def capabilities(self):
                 return {
@@ -357,27 +368,27 @@ class ApplicationKnowledgeTests(unittest.TestCase):
 
             def normalize_route(self, route):
                 return {
-                    "provider": "jobvite",
+                    "provider": "jazzhr",
                     "tenant": "acme",
                     "url": route.get("url"),
                 }
 
         with self.store.engine.begin() as c:
             c.execute(m.company_ats_tenants.delete())
-        self.tenant(provider="jobvite", tenant="acme")
+        self.tenant(provider="jazzhr", tenant="acme")
         with self.store.engine.begin() as c:
             c.execute(update(m.routes).values(
                 provider="rss",
                 tenant="board",
-                url="https://jobs.jobvite.com/acme/job/1",
+                url="https://acme.applytojob.com/apply/1",
             ))
-        registry = ApplicationAdapterRegistry([("jobvite", lambda: AutofillAdapter())])
+        registry = ApplicationAdapterRegistry([("jazzhr", lambda: AutofillAdapter())])
         with self.store.engine.connect() as c:
             result = application_adapter_knowledge(
                 c, "route", operation_mode="PERSONAL", registry=registry,
             )
         self.assertEqual(result["basis"], "COMPANY_DISCOVERY")
-        self.assertEqual(result["provider"], "jobvite")
+        self.assertEqual(result["provider"], "jazzhr")
         self.assertEqual(result["adapter_status"], "UNSUPPORTED")
         self.assertIsNone(result["adapter_key"])
         self.assertIsNone(result["adapter_capabilities"])

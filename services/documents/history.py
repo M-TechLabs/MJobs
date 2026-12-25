@@ -15,7 +15,9 @@ from services.documents.private_storage import (
     PrivateStorageError,
     read_private_file_bytes,
 )
-from services.documents.validation import validate_assertions, validate_formats
+from services.documents.validation import (
+    cover_letter_has_job_identity, validate_assertions, validate_formats,
+)
 
 
 # API input permits 100 items of up to 2,000 question and 10,000 answer
@@ -186,8 +188,10 @@ def application_documents(store, application_id, output_dir=None):
             row['profile_id'] = application['profile_id']
             if row['kind'] == 'application-answer-export':
                 row['story_citations'] = story_citations.get(row['id'], [])
-            row['legacy_job_context_missing'] = bool(row['kind'] == 'cover-letter'
-                and row['template'] == 'verified-facts-v1' and not row.get('generation_context'))
+            row['legacy_job_context_missing'] = bool(
+                row['kind'] == 'cover-letter'
+                and not cover_letter_has_job_identity(row.get('generation_context'))
+            )
             row['facts_used'] = [facts[(row['profile_version'], identifier)] for identifier in row['fact_ids']
                                  if (row['profile_version'], identifier) in facts]
             row['missing_fact_ids'] = [identifier for identifier in row['fact_ids']

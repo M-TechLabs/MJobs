@@ -80,11 +80,52 @@ def test_label_tier_resolves_one_control():
 def test_aria_role_tier_resolves_one_control():
     result = _match(
         "contact", "Contact Email",
-        [_control(aria_label="Contact Email", name="other")],
+        [_control(aria_label="Contact Email", role="textbox", name="other")],
     )
     assert result["status"] == "PASS"
     assert result["fields"][0]["tier"] == ARIA_ROLES
     assert result["fields"][0]["control_id"] == "control-0"
+
+
+@pytest.mark.parametrize("role", [None, "", "presentation", "none", "generic"])
+def test_aria_role_tier_requires_a_recognized_extracted_role(role):
+    result = _match(
+        "contact", "Contact Email",
+        [_control(aria_label="Contact Email", role=role, name="contact")],
+    )
+    assert result["status"] == "PASS"
+    assert result["fields"][0]["tier"] == SEMANTIC_DOM
+    assert result["fields"][0]["control_id"] == "control-0"
+
+
+def test_aria_role_tier_uses_extracted_role_to_filter_matching_controls():
+    result = _match(
+        "contact", "Contact Email",
+        [
+            _control("control-presentation",
+                     aria_label="Contact Email", role="presentation"),
+            _control("control-combobox",
+                     aria_label="Contact Email", role="combobox"),
+        ],
+    )
+    assert result["status"] == "PASS"
+    assert result["fields"][0]["tier"] == ARIA_ROLES
+    assert result["fields"][0]["control_id"] == "control-combobox"
+
+
+def test_aria_role_tier_still_fails_closed_when_matching_roles_are_ambiguous():
+    result = _match(
+        "contact", "Contact Email",
+        [
+            _control("control-a", aria_label="Contact Email", role="textbox"),
+            _control("control-b", aria_label="Contact Email", role="searchbox"),
+            _control("control-lower", name="contact"),
+        ],
+    )
+    assert result["status"] == "REVIEW_REQUIRED"
+    assert result["reason"] == REASON_AMBIGUOUS_MATCH
+    assert result["fields"][0]["tier"] == ARIA_ROLES
+    assert result["fields"][0]["control_id"] is None
 
 
 def test_semantic_dom_tier_resolves_one_control():
