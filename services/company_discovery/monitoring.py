@@ -18,7 +18,8 @@ from services.company_discovery.monitoring_policy import MonitoringPolicy, next_
 from services.company_discovery.source_learning import source_schedule_learning
 from services.company_discovery.domains import VERIFIED_METHODS
 from services.company_discovery.endpoints import (
-    machine_readable_job_endpoints, parse_public_job_feed, parse_structured_html_jobs,
+    documented_feed_admission, machine_readable_job_endpoints, parse_public_job_feed,
+    parse_structured_html_jobs,
 )
 from services.company_discovery.public_client import PublicCompanyClient, PublicFetchError, HTTPStatusError
 from services.company_discovery.public_resolution import resolve_public_company
@@ -1365,6 +1366,50 @@ def _previous_verify_failure_count(connection, source_id, spec):
     return 1 if row['result'] == 'ENDPOINT_UNAVAILABLE' else 0
 
 
+def _valid_feed_declaration_receipt(declaration):
+    """Validate bounded documented-feed verification provenance in a receipt."""
+    if not isinstance(declaration, dict):
+        return False
+    expected_keys = {
+        'page_url', 'media_type', 'basis',
+        'endpoint_documentation_verified', 'verification',
+    }
+    if set(declaration) != expected_keys:
+        return False
+    if type(declaration.get('endpoint_documentation_verified')) is not bool:
+        return False
+    for key, limit in (('page_url', 2000), ('media_type', 128), ('basis', 64)):
+        value = declaration.get(key)
+        if value is not None and (not isinstance(value, str) or len(value) > limit):
+            return False
+    verification = declaration.get('verification')
+    if not isinstance(verification, dict):
+        return False
+    vkeys = set(verification)
+    required_vkeys = {
+        'status', 'basis', 'precedence_tier', 'precedence_order',
+        'observed_media_type', 'reasons',
+    }
+    if not required_vkeys.issubset(vkeys) or not vkeys - required_vkeys <= {'observed_format'}:
+        return False
+    if verification.get('status') not in {'VERIFIED', 'UNVERIFIED'}:
+        return False
+    if (verification.get('status') == 'VERIFIED') != declaration['endpoint_documentation_verified']:
+        return False
+    if type(verification.get('precedence_order')) is not int:
+        return False
+    if not isinstance(verification.get('reasons'), list) or any(
+            not isinstance(reason, str) or len(reason) > 64 for reason in verification['reasons']):
+        return False
+    if (not isinstance(verification.get('basis'), str)
+            or not isinstance(verification.get('precedence_tier'), str)
+            or not isinstance(verification.get('observed_media_type'), str)):
+        return False
+    if 'observed_format' in verification and not isinstance(verification['observed_format'], str):
+        return False
+    return True
+
+
 def _read_verify_receipt(connection, operation, spec):
     row = connection.execute(select(m.audit).where(
         m.audit.c.id == _verify_result_id(operation['entity_id'], spec['profile_id'], spec['request_id']),
@@ -1390,7 +1435,7 @@ def _read_verify_receipt(connection, operation, spec):
             or not set(payload) - keys <= {
                 'ats_observation', 'ats_endpoint_observation',
                 'ats_endpoint_redirected', 'consecutive_verification_failures',
-                'failure_reason',
+                'failure_reason', 'feed_declaration',
             }
             or type(payload.get('version')) is not int
             or type(payload.get('monitoring_revision')) is not int
@@ -1411,6 +1456,9 @@ def _read_verify_receipt(connection, operation, spec):
                 and (type(payload['ats_endpoint_redirected']) is not bool
                      or payload['ats_endpoint_redirected'] is not True
                      or payload['result'] != 'ENDPOINT_AVAILABLE'))
+            or ('feed_declaration' in payload
+                and (payload['result'] != 'ENDPOINT_AVAILABLE'
+                     or not _valid_feed_declaration_receipt(payload.get('feed_declaration'))))
             or ('consecutive_verification_failures' in payload
                 and (type(payload['consecutive_verification_failures']) is not int
                      or not 0 <= payload['consecutive_verification_failures'] <= 2
@@ -1580,6 +1628,7 @@ def _verify_company_source(store, operation, check):
         ats_observation = None
         ats_endpoint_observation = None
         ats_endpoint_redirected = False
+        verify_feed_declaration = None
         failure_reason = None
         try:
             with closing(PublicCompanyClient(source['career_url'], check=authorized,
@@ -1624,9 +1673,15 @@ def _verify_company_source(store, operation, check):
                         parse_structured_html_jobs(careers.text, str(careers.url), company_name)
                         available, outcome = True, 'ENDPOINT_AVAILABLE'
                 elif careers_valid and outcome == 'ENDPOINT_UNAVAILABLE':
-                    feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
-                    if not any(_url(feed['url'], 'ENDPOINT') == source['endpoint']
-                               and feed['strategy'] == source['collection_strategy'] for feed in feeds):
+                    feeds = machine_readable_job_endpoints(
+                        str(careers.url), careers.text, include_provenance=True)
+                    matched_feed = next(
+                        (feed for feed in feeds
+                         if _url(feed['url'], 'ENDPOINT') == source['endpoint']
+                         and feed['strategy'] == source['collection_strategy']),
+                        None,
+                    )
+                    if matched_feed is None:
                         outcome, code = 'ENDPOINT_UNAVAILABLE', 'ENDPOINT_UNAVAILABLE'
                         failure_reason = 'MONITOR_FEED_CHANGED'
                     else:
@@ -1643,6 +1698,7 @@ def _verify_company_source(store, operation, check):
                             raise PublicFetchError('REDIRECT_BLOCKED')
                         ats_endpoint_redirected = final_endpoint != source['endpoint']
                         parse_public_job_feed(response.text, source['collection_strategy'])
+                        verify_feed_declaration = _feed_declaration_admission(matched_feed, response)
                         available, outcome = True, 'ENDPOINT_AVAILABLE'
                         ats_endpoint_observation = _verify_endpoint_ats_observation(
                             detected, response, source, operation, spec)
@@ -1681,6 +1737,7 @@ def _verify_company_source(store, operation, check):
                 ats_observation = None
                 ats_endpoint_observation = None
                 ats_endpoint_redirected = False
+                verify_feed_declaration = None
             payload = dict(version=1, company_source_id=source_id, operation_id=operation['id'],
                 profile_id=spec['profile_id'], request_id=spec['request_id'],
                 source_version=spec['source_version'], monitoring_revision=spec['monitoring_revision'],
@@ -1693,6 +1750,8 @@ def _verify_company_source(store, operation, check):
                 payload['failure_reason'] = failure_reason
             if ats_endpoint_redirected:
                 payload['ats_endpoint_redirected'] = True
+            if verify_feed_declaration is not None:
+                payload['feed_declaration'] = verify_feed_declaration
             response = dict(source_id=source_id, operation_id=operation['id'],
                 profile_id=spec['profile_id'], request_id=spec['request_id'],
                 status=outcome, error_code=code)
@@ -1721,6 +1780,32 @@ def _verify_company_source(store, operation, check):
         raise PublicFetchError(str(failure) if str(failure).isidentifier() else 'MONITOR_VERIFY_INVALID') from None
 
 
+def _feed_declaration_admission(feed, response):
+    """Verify one declared employer feed against its bounded HTTP response."""
+    if not isinstance(feed, dict) or "declaration" not in feed:
+        return None
+    headers = getattr(response, "headers", None)
+    response_media_type = None
+    try:
+        if headers is not None:
+            response_media_type = headers.get("content-type")
+            if response_media_type is None:
+                for key, value in headers.items():
+                    if str(key).casefold() == "content-type":
+                        response_media_type = value
+                        break
+    except (AttributeError, TypeError):
+        response_media_type = None
+    admission = documented_feed_admission(
+        feed,
+        body=response.text,
+        response_media_type=response_media_type,
+        final_url=str(getattr(response, "url", "") or "") or None,
+    )
+    declaration = admission["feed"].get("declaration")
+    return declaration if isinstance(declaration, dict) else None
+
+
 def refresh_company_source(store, operation, check=None):
     check = check or (lambda: None)
     if not isinstance(operation.get('params'), dict):
@@ -1744,6 +1829,7 @@ def refresh_company_source(store, operation, check=None):
     available = None
     career_detection = None
     endpoint_response = None
+    refresh_feed_declaration = None
     authorization_rejected = False
     client = None
     def authorized():
@@ -1813,9 +1899,15 @@ def refresh_company_source(store, operation, check=None):
                 available = True
                 reports = None
             else:
-                feeds = machine_readable_job_endpoints(str(careers.url), careers.text)
-                if not any(_url(feed['url'], 'ENDPOINT') == source['endpoint'] and
-                           feed['strategy'] == source['collection_strategy'] for feed in feeds):
+                feeds = machine_readable_job_endpoints(
+                    str(careers.url), careers.text, include_provenance=True)
+                matched_feed = next(
+                    (feed for feed in feeds
+                     if _url(feed['url'], 'ENDPOINT') == source['endpoint']
+                     and feed['strategy'] == source['collection_strategy']),
+                    None,
+                )
+                if matched_feed is None:
                     raise PublicFetchError(_lost_feed_code(careers))
                 feed_attempted = True
                 response = client.get(source['endpoint'])
@@ -1823,6 +1915,7 @@ def refresh_company_source(store, operation, check=None):
                 if _url(str(response.url), 'ENDPOINT') != source['endpoint']:
                     raise PublicFetchError('MONITOR_FEED_CHANGED')
                 items = parse_public_job_feed(response.text, source['collection_strategy'])
+                refresh_feed_declaration = _feed_declaration_admission(matched_feed, response)
                 endpoint_response = response
                 from services.company_discovery.application_links import sample_feed_links
                 reports = sample_feed_links(items, source['collection_strategy'], source['endpoint'], client, check=authorized)
@@ -1929,6 +2022,8 @@ def refresh_company_source(store, operation, check=None):
                 new_postings=new_postings, duplicates=duplicates)
             if refresh_observation is not None:
                 refresh_payload['ats_endpoint_observation'] = refresh_observation
+            if refresh_feed_declaration is not None:
+                refresh_payload['feed_declaration'] = refresh_feed_declaration
             store._audit(connection, source_id, 'COMPANY_SOURCE_REFRESHED', refresh_payload)
         from services.discovery.company_feed import import_company_feed_jobs
         import_attempted = True
