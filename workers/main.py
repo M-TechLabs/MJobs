@@ -63,12 +63,24 @@ def _worker_log_level():
 class _RQLogSanitizer(logging.Filter):
     """Strip sensitive payloads from RQ worker log records at every level."""
 
+    _LOGGERS = (
+        "rq.worker", "rq.job", "rq.registry", "rq.queue", "rq.webhook", "rq.scripts",
+    )
     _REDACTED_PATTERNS = (
-        ("result: %r", "Worker %s: result: <redacted>", 1),
-        ("received message: %s", "Worker %s: received message: <redacted>", 1),
+        ("result: %r", "Worker %s: result: <redacted>", (0,)),
+        ("received message: %s", "Worker %s: received message: <redacted>", (0,)),
         ("exception raised while executing (%s)",
-         "Worker %s: job %s: exception raised while executing (%s) <redacted>", 3),
-        ("failed (%s)", "Worker %s: job %s failed (<redacted>)", 2),
+         "Worker %s: job %s: exception raised while executing (%s) <redacted>", (0, 1, 2)),
+        ("failed (%s)", "Worker %s: job %s failed (<redacted>)", (0, 1)),
+        ("could not connect to Redis instance: %s",
+         "Worker %s: could not connect to Redis instance: <redacted> retrying...", (0,)),
+        ("pubsub thread exiting on %s",
+         "Worker %s: pubsub thread exiting on <redacted>", (0,)),
+        ("handling failure: %s", "Job %s: handling failure: <redacted>", (0,)),
+        ("sending %s webhook to %s", "Job %s: sending %s webhook to <redacted>", (0, 1)),
+        ("Failed to send webhook to %s for job %s",
+         "Failed to send webhook to <redacted> for job %s", (1,)),
+        ("%s cleanup: %s %s", "%s cleanup: %s <redacted>", (0, 1)),
     )
 
     def filter(self, record: logging.LogRecord) -> bool:
@@ -77,27 +89,32 @@ class _RQLogSanitizer(logging.Filter):
             args = record.args if isinstance(record.args, tuple) else ()
             for marker, template, keep in self._REDACTED_PATTERNS:
                 if marker in message:
-                    if len(args) >= keep:
+                    if all(index < len(args) for index in keep):
                         record.msg = template
-                        record.args = args[:keep]
+                        record.args = tuple(args[index] for index in keep)
                     else:
                         record.msg = "Worker: <redacted>"
                         record.args = ()
                     break
+        # RQ attaches raw job arguments/kwargs as LogRecord extras on exception
+        # logs, and cached formatting can retain traceback text. Drop all of it.
+        record.exc_text = None
+        for attribute in ("arguments", "kwargs"):
+            if hasattr(record, attribute):
+                delattr(record, attribute)
         # Never allow raw exception tracebacks/values through RQ error logs.
         if record.exc_info:
             exc_type = record.exc_info[0]
             type_name = exc_type.__name__ if isinstance(exc_type, type) else "Exception"
             record.exc_info = None
-            record.exc_text = None
             if isinstance(record.msg, str):
                 record.msg = f"{record.msg} (exception={type_name})"
         return True
 
 
 def _install_rq_log_sanitizer(worker=None):
-    """Attach the idempotent sanitizer to the worker logger and rq.worker."""
-    loggers = [logging.getLogger("rq.worker")]
+    """Attach the idempotent sanitizer to RQ loggers and the worker logger."""
+    loggers = [logging.getLogger(name) for name in _RQLogSanitizer._LOGGERS]
     worker_logger = getattr(worker, "log", None)
     if isinstance(worker_logger, logging.Logger) and worker_logger not in loggers:
         loggers.append(worker_logger)

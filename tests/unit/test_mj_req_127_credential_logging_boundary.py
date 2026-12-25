@@ -42,8 +42,14 @@ def credential_api():
 
 
 def test_successful_credential_save_is_persisted_and_absent_from_all_logs(caplog, credential_api):
+    from apps.api import main as api_main
+
     caplog.set_level(logging.DEBUG)
     caplog.clear()
+    assert any(
+        isinstance(existing, api_main._SuppressHttpAccessLog)
+        for existing in logging.getLogger("uvicorn.access").filters
+    )
     saved = credential_api.client.put(
         "/profiles/fixture/provider-credentials/openai", json={"secret": CANARY},
     )
@@ -168,3 +174,27 @@ def test_failed_provider_diagnostic_keeps_upstream_error_out_of_response_and_log
     assert CANARY not in response.text
     assert CANARY not in _formatted_records(caplog)
     _assert_request_log(caplog, "POST", path + "/test", "200 OK")
+
+
+def test_provider_probe_http_logs_contain_no_synthetic_credential(caplog):
+    import httpx
+
+    from services.credentials.connection import test_provider_connection
+
+    seen = []
+
+    def handler(request):
+        seen.append(request.headers.get("authorization"))
+        return httpx.Response(200, json={"data": []})
+
+    def client_factory(**kwargs):
+        return httpx.Client(transport=httpx.MockTransport(handler), **kwargs)
+
+    caplog.set_level(logging.DEBUG)
+    caplog.clear()
+    result = test_provider_connection("openai", CANARY, client_factory=client_factory)
+
+    assert result == {"status": "CONNECTED", "code": None}
+    assert seen == ["Bearer " + CANARY]
+    assert any(record.name == "httpx" for record in caplog.records)
+    assert CANARY not in _formatted_records(caplog)
