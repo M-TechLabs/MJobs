@@ -23,13 +23,14 @@ class ProfileAICredentialTests(unittest.TestCase):
         self.case.setUp()
         self.addCleanup(self.case.doCleanups)
         self.store, self.client = self.case.store, self.case.client
-        # Credential rotation writes and request-watcher control reads can run
-        # concurrently here. WAL on this owned temporary database lets that
-        # reader keep its intentional rollback-journal lock refusal gate.
-        with self.store.engine.connect() as connection:
-            mode = connection.exec_driver_sql("PRAGMA journal_mode=WAL").scalar_one()
-            connection.commit()
-        self.assertEqual(mode.lower(), "wal")
+        if self.store.engine.dialect.name == "sqlite":
+            # Credential rotation writes and request-watcher control reads can
+            # run concurrently here. WAL on this owned temporary database lets
+            # that reader keep its intentional rollback-journal lock refusal gate.
+            with self.store.engine.connect() as connection:
+                mode = connection.exec_driver_sql("PRAGMA journal_mode=WAL").scalar_one()
+                connection.commit()
+            self.assertEqual(mode.lower(), "wal")
         self.key = base64.urlsafe_b64encode(b'c' * 32).decode()
         self.secret = 'synthetic-profile-credential-only'
         self.environment_secret = 'synthetic-environment-must-not-win'
@@ -127,6 +128,10 @@ class ProfileAICredentialTests(unittest.TestCase):
             self.assertNotIn(secret, public + metadata)
             if self.store.engine.dialect.name == 'sqlite':
                 self.assertNotIn(secret.encode(), (self.case.root / 'test.db').read_bytes())
+                for name in ('test.db-wal', 'test.db-journal'):
+                    path = self.case.root / name
+                    if path.exists():
+                        self.assertNotIn(secret.encode(), path.read_bytes())
 
     def test_rotation_before_worker_blocks_without_fallback_or_call(self):
         operation = self.queue()
