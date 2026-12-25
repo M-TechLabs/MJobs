@@ -134,7 +134,8 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
         }
     if answer_export is not None:
         artifacts["draft_answers"] = _draft_answers_artifact(
-            answer_export, profile_id=profile_id, job_id=application["job_id"])
+            answer_export, profile=profile, profile_id=profile_id,
+            job_id=application["job_id"])
     follow_up = _follow_up_artifact(
         store, profile_id, application, job, profile_version=profile["version"],
         job_fingerprint=job_fingerprint, catalog=catalog)
@@ -266,7 +267,7 @@ def get_application_kit_manifest_version(store, profile_id: str, application_id:
             connection, profile_id, application_id, manifest_version))
 
 
-def _draft_answers_artifact(document, *, profile_id: str, job_id: str) -> dict:
+def _draft_answers_artifact(document, *, profile: dict, profile_id: str, job_id: str) -> dict:
     """Describe the latest reviewed answer export without copying its answer text.
 
     The export records each question's reuse provenance in ``generation_context``;

@@ -209,8 +209,8 @@ describe('saved answer prompt boundaries', () => {
     }));
   });
 
-  it('retains the existing active-question gate independently of the saved-question exception', async () => {
-    const scope = { ...ordinaryScope, question: 'Which medical software have you used?' };
+  it('retains the private-health active-question gate independently of the saved-question exception', async () => {
+    const scope = { ...ordinaryScope, question: 'Which medical software have you used to track your own medical condition?' };
     const fetcher = vi.fn<typeof fetch>();
 
     await expect(matchApplicationAnswers(scope, () => scope, fetcher))

@@ -158,7 +158,8 @@ describe('persisted application blockers', () => {
       application({ id: 'historical-challenge', title: 'Resolved challenge role', trace: ['CAPTCHA_REQUIRED', 'DRY_RUN_COMPLETE'], state: 'DRY_RUN_COMPLETE' }),
     ]} onReview={vi.fn()} />);
     expect(queue().textContent).toContain('3 known blockers');
-    expect(getAllByRole(queue(), 'button')).toHaveLength(3);
+    expect(getAllByRole(queue(), 'button')).toHaveLength(4);
+    expect(getByRole(queue(), 'button', { name: 'Review exact wording' })).toBeTruthy();
     expect(queue().textContent).toContain('Login required');
     expect(queue().textContent).toContain('Persisted preflight is missing answers: lab-answer.');
     expect(queue().textContent).toContain('Metadata not supported.');

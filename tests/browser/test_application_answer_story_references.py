@@ -165,7 +165,7 @@ class ApplicationAnswerStoryReferenceBrowserTests(unittest.TestCase):
                     page.reload(wait_until="domcontentloaded")
                     self.open_application(page)
 
-                    question_text = "How did you support synthetic Linux services?"
+                    question_text = "Have you used Linux services?"
                     answer_box = self.add_question(page, question_text)
                     expect(answer_box).to_have_value("")
 

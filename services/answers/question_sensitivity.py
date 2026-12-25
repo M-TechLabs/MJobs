@@ -101,7 +101,9 @@ def classify_question(question: object, reviewed_ordinary_questions=()) -> str:
     wording remains UNKNOWN until the user marks that exact question ordinary.
     """
     if (not isinstance(question, str) or not question.strip()
-            or len(question) > 2000 or not question.isprintable()):
+            or len(question) > 2000
+            or any(not character.isprintable() and not character.isspace()
+                   for character in question)):
         return "UNKNOWN"
     if is_sensitive_question(question):
         return "SENSITIVE"

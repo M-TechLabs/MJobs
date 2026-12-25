@@ -60,7 +60,7 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                     "method": "EXACT_NORMALIZATION", "score": 1.0,
                 })
         for attestation in attestations:
-            self.assertEqual(classify_question(attestation), "UNKNOWN")
+            self.assertEqual(classify_question(attestation), "SENSITIVE")
             self.assertIsNone(match_answer_question(attestation, attestation))
 
     def test_synthetic_paraphrase_corpus_measures_fail_closed_recall_and_false_holds(self):

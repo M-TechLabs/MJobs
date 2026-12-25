@@ -161,7 +161,6 @@ class LegalCategoryTests(unittest.TestCase):
             "Do you have over 18 years of experience?",
             "Do you have 18+ years of Python experience?",
             "Do you have 18 years or more of experience?",
-            "Please confirm the information in your profile is current",
             "How did you maintain 18 servers during the migration?",
             "Can you work weekends?",
             "Are you able to work weekends?",
@@ -172,6 +171,13 @@ class LegalCategoryTests(unittest.TestCase):
                 result = run({}, question(label, "email", f"ordinary-legal-control-{index}"))
                 self.assertEqual(result["result"], "PASS", result)
                 self.assertEqual(result["mappings"][0]["profile_paths"], ["email"])
+
+    def test_profile_current_confirmation_is_held_as_attestation(self):
+        label = "Please confirm the information in your profile is current"
+        result = run({}, question(label, "email", "profile-current-attestation"))
+        self.assertEqual(result["result"], "UNKNOWN", result)
+        self.assertEqual(result["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
+        self.assertEqual(result["mappings"], [])
 
     def test_extra_legal_paraphrases_fail_closed_even_when_not_supported(self):
         labels = (

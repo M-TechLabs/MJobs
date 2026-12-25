@@ -119,7 +119,11 @@ class AnswerMatchingTests(unittest.TestCase):
         self.assertIsNone(match(" *", "*"))
         self.assertIsNone(match(" -", "-"))
         self.assertIsNone(match("* ?", "?"))
-        self.assertEqual(match("* ?", "*"), {"method": "EXACT_NORMALIZATION", "score": 1.0})
+        self.assertEqual(answers.normalize_question("* ?"), answers.normalize_question("*"))
+        self.assertIsNone(match("* ?", "*"))
+        self.assertEqual(match("Have you used C++?", "Have you used C++?"), {
+            "method": "EXACT_NORMALIZATION", "score": 1.0,
+        })
 
     def test_inserting_any_kept_character_changes_the_key(self):
         whitespace = set("\t\n\v\f\r \x85\xa0\u1680\u2028\u2029\u202f\u205f\u3000")

@@ -46,7 +46,7 @@ const fuzzyFillerWords=new Set(['a','an','the','please']);
 export const isSensitiveAnswerQuestion = (value:string) => sharedSensitiveQuestion.test(value)||medicalQuestion.test(value)||sharedLegalQuestionPatterns.some(pattern=>pattern.test(value));
 export type AnswerQuestionClassification='SENSITIVE'|'ORDINARY'|'REVIEWED_ORDINARY'|'UNKNOWN';
 export function classifyAnswerQuestion(value:string,reviewedOrdinaryQuestions:readonly string[]=[]):AnswerQuestionClassification {
-  if(typeof value!=='string'||!value.trim()||value.length>2000||/[\u0000-\u001f\u007f-\u009f]/u.test(value))return 'UNKNOWN';
+  if(typeof value!=='string'||!value.trim()||value.length>2000||/[\u0000-\u0008\u000e-\u001f\u007f-\u009f]/u.test(value))return 'UNKNOWN';
   if(isSensitiveAnswerQuestion(value))return 'SENSITIVE';
   if(reviewedOrdinaryQuestions.some(question=>question===value))return 'REVIEWED_ORDINARY';
   if(sharedOrdinaryQuestionPatterns.some(pattern=>pattern.test(value)))return 'ORDINARY';

@@ -226,14 +226,15 @@ class LegalQuestionPreflightTests(unittest.TestCase):
                                  ["preferences.sponsorship_needs"])
                 self.assertNotIn("NOT_REQUIRED", str(result))
 
-    def test_non_legal_question_shape_metadata_is_not_broadened(self):
+    def test_demographic_question_stays_held_even_with_select_metadata(self):
         result = self.evaluate(PROFILE, {
             "id": "country-select", "label": "Country of residence", "required": True,
             "requirements": {"answer_ids": ["country"]},
             "tag": "select", "input_type": "select-one",
             "options": ["Synthetic A", "Synthetic B"],
         })
-        self.assertEqual(result["result"], "PASS")
+        self.assertEqual(result["result"], "UNKNOWN")
+        self.assertEqual(result["missing"][0]["question_id"], "country-select")
 
     def test_salary_expectations_mapping_fails_closed_for_unsupported_or_unusable_values(self):
         prompt = "What are your salary expectations?"
@@ -422,9 +423,17 @@ class LegalQuestionPreflightTests(unittest.TestCase):
                 store.engine.dispose()
 
     def test_ordinary_question_mapping_still_works(self):
-        result = self.evaluate(PROFILE, {
-            "id": "country", "label": "Country of residence", "required": True,
-            "requirements": {"answer_ids": ["country"]},
+        ordinary_question = "Have you used Linux services?"
+        profile = {
+            **PROFILE,
+            "answers": [
+                {**answer, "question": ordinary_question} if answer["id"] == "remote" else answer
+                for answer in PROFILE["answers"]
+            ],
+        }
+        result = self.evaluate(profile, {
+            "id": "remote", "label": ordinary_question, "required": True,
+            "requirements": {"answer_ids": ["remote"]},
         })
         self.assertEqual(result["result"], "PASS")
 

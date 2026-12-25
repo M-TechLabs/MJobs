@@ -251,7 +251,7 @@ class ApplicationAnswerMatchingReviewFlowBrowserTests(unittest.TestCase):
                     self.assertEqual(store.count("documents"), initial_documents)
 
                     # Editing the question makes the old response unusable.
-                    changed_question = "Describe a fictional dessert you like."
+                    changed_question = "How many years of Java experience have you had?"
                     question_group.locator("#application-answer-question-0").fill(
                         changed_question)
                     expect(candidates.get_by_role("listitem", name="Answer match 1")).to_have_count(0)

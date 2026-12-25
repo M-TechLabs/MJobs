@@ -481,7 +481,7 @@ describe('application answer question matching',()=>{
 
   it('holds current-profile confirmation wording as an attestation',()=>{
     const question='Please confirm the information in your profile is current';
-    expect(classifyAnswerQuestion(question)).toBe('UNKNOWN');
+    expect(classifyAnswerQuestion(question)).toBe('SENSITIVE');
     expect(matchAnswerQuestion(question,question)).toBeNull();
     expect(suggestAnswers(question,[{
       id:'attestation',question,text:'Synthetic answer',source:'Synthetic fixture',

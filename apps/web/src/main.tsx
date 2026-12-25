@@ -3447,14 +3447,17 @@ function App() {
           {answerDrafts.map((draft,index)=>{
             const sensitive=isSensitiveAnswerQuestion(draft.question);
             const reviewedOrdinaryQuestions=profiles.find(profile=>profile.id===profileId)?.preferences?.reviewed_ordinary_questions||[];
-            const suggestions=sensitive||answerConfidencePolicyProfileId!==profileId?[]:suggestAnswers(draft.question,selectedApp.answer_bank||[],answerConfidencePolicy,reviewedOrdinaryQuestions).filter(({answer,match})=>answer.confidence>=answerConfidencePolicy.minimum_saved_answer_confidence&&match.score>=answerConfidencePolicy.minimum_question_match_confidence);
+            const classification=classifyAnswerQuestion(draft.question,reviewedOrdinaryQuestions);
+            const held=!['ORDINARY','REVIEWED_ORDINARY'].includes(classification);
+            const suggestions=held||answerConfidencePolicyProfileId!==profileId?[]:suggestAnswers(draft.question,selectedApp.answer_bank||[],answerConfidencePolicy,reviewedOrdinaryQuestions).filter(({answer,match})=>answer.confidence>=answerConfidencePolicy.minimum_saved_answer_confidence&&match.score>=answerConfidencePolicy.minimum_question_match_confidence);
             const selected=suggestions.find(item=>item.answer.id===draft.answer_id);
             const sensitiveSuggestion=draft.sensitivePolicySuggestion;
             return <fieldset className="fact" key={index}>
               <legend>Question {index+1}</legend>
               <label>Employer question<textarea id={`application-answer-question-${index}`} maxLength={2000} value={draft.question} onChange={e=>editAnswerQuestion(index,e.target.value)}/></label>
               {sensitive&&<p className="safety">Sensitive or legal question: enter your answer for this application. Reusable answers are not suggested.</p>}
-              {!sensitive&&<ApplicationAnswerMatching
+              {!sensitive&&classification==='UNKNOWN'&&<p className="safety">Review this exact question before using saved answers or story references.</p>}
+              {!held&&<ApplicationAnswerMatching
                 profileId={profileId}
                 applicationId={selectedApp.id}
                 question={draft.question}
@@ -3468,7 +3471,7 @@ function App() {
                 onRetry={draft.matchRetryable?()=>void findApplicationAnswerMatches(index):undefined}
                 onSelectDraft={suggestion=>applyApplicationAnswerSuggestion(index,suggestion)}
               />}
-              <ApplicationStoryReferenceWorkspace
+              {!held&&<ApplicationStoryReferenceWorkspace
                 key={`${profileId}:${selectedApp.id}:${draft.question}`}
                 profile_id={profileId}
                 application_id={selectedApp.id}
@@ -3502,7 +3505,7 @@ function App() {
                     citation.question!==row.question)return row;
                   return {...row,storyCitation:citation};
                 }))}
-              />
+              />}
               {draft.storyCitation&&<p className="muted">The reviewed story and fact references will be retained with this answer’s export. They do not change answer text or enter the TXT file.</p>}
               {sensitive&&sensitiveSuggestion?.source==='PROFILE_CONFIGURATION'&&sensitiveSuggestion.category&&!!sensitiveSuggestion.response&&<div className="provenance" aria-label={`Profile preference suggestion for question ${index+1}`}>
                 <p>Profile preference · {sensitiveSuggestion.mode==='PREFER_NOT_TO_ANSWER'?'Prefer not to answer':'Configured response'}</p>
@@ -3516,7 +3519,7 @@ function App() {
                 <p>Saved question: {selected.answer.question} · Provenance: {selected.answer.source}</p>
                 <p>Selected draft only. Review this exact answer for the application before export.</p>
               </div>}
-              {!sensitive&&!draft.answer_id&&suggestions.length>0&&<div className="provenance" aria-label={`Reusable answer suggestions for question ${index+1}`}>
+              {!held&&!draft.answer_id&&suggestions.length>0&&<div className="provenance" aria-label={`Reusable answer suggestions for question ${index+1}`}>
                 <p>Suggested saved answers. These scores compare question text with exact normalization, bounded edit distance, or a small local synonym list; they do not judge answer meaning.</p>
                 {suggestions.map(({answer,match})=><div key={answer.id}>
                   <p>{answerMatchLabel(match.method)} · match score {Math.round(match.score*100)}% · saved-answer confidence {answer.confidence}%</p>
@@ -3526,7 +3529,7 @@ function App() {
               </div>}
               <label>Answer<textarea maxLength={10000} value={draft.text} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,text:e.target.value,answer_id:undefined,savedReadback:undefined,reviewed:false,bankConsent:false}:row))}/></label>
               <label className="consent"><input type="checkbox" checked={draft.reviewed} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,reviewed:e.target.checked,bankConsent:e.target.checked?row.bankConsent:false}:row))}/> I reviewed this exact answer for this job</label>
-              {!sensitive&&<><button type="button" disabled={!!busy||!draft.reviewed||!draft.question.trim()||!draft.text.trim()} onClick={()=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConfidence:80,bankConsent:false}:row))}>Save to Answer Bank</button>{draft.bankConfidence!==undefined&&<div className="provenance" aria-label={`Answer Bank confirmation for question ${index+1}`}><p>This is a separate profile-level save. Confirm the answer is accurate and suitable for future reuse. It will remain subject to per-application review.</p><label>Answer bank confidence (%)<input aria-label="Answer bank confidence (%)" type="number" min={0} max={100} step={1} value={draft.bankConfidence} disabled={!!busy} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConfidence:Number(e.target.value)}:row))}/></label><label className="consent"><input aria-label="I confirm this answer is accurate and may be reused" type="checkbox" checked={!!draft.bankConsent} disabled={!!busy} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConsent:e.target.checked}:row))}/> I confirm this answer is accurate and may be reused</label><button type="button" disabled={!!busy||!draft.reviewed||!draft.text.trim()||!draft.question.trim()||!draft.bankConsent||!Number.isInteger(draft.bankConfidence)||draft.bankConfidence<0||draft.bankConfidence>100} onClick={()=>void action('Saving reviewed answer to Answer Bank',()=>saveReviewedAnswerToBank(index))}>Confirm and save to Answer Bank</button></div>}</>}
+              {!held&&<><button type="button" disabled={!!busy||!draft.reviewed||!draft.question.trim()||!draft.text.trim()} onClick={()=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConfidence:80,bankConsent:false}:row))}>Save to Answer Bank</button>{draft.bankConfidence!==undefined&&<div className="provenance" aria-label={`Answer Bank confirmation for question ${index+1}`}><p>This is a separate profile-level save. Confirm the answer is accurate and suitable for future reuse. It will remain subject to per-application review.</p><label>Answer bank confidence (%)<input aria-label="Answer bank confidence (%)" type="number" min={0} max={100} step={1} value={draft.bankConfidence} disabled={!!busy} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConfidence:Number(e.target.value)}:row))}/></label><label className="consent"><input aria-label="I confirm this answer is accurate and may be reused" type="checkbox" checked={!!draft.bankConsent} disabled={!!busy} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConsent:e.target.checked}:row))}/> I confirm this answer is accurate and may be reused</label><button type="button" disabled={!!busy||!draft.reviewed||!draft.text.trim()||!draft.question.trim()||!draft.bankConsent||!Number.isInteger(draft.bankConfidence)||draft.bankConfidence<0||draft.bankConfidence>100} onClick={()=>void action('Saving reviewed answer to Answer Bank',()=>saveReviewedAnswerToBank(index))}>Confirm and save to Answer Bank</button></div>}</>}
               {draft.resumeReview&&draft.savedReadback&&<div className="provenance" aria-label={`Resume validation for question ${index+1}`}><p>The exact approved answer was read back from the Answer Bank. Continue runs a fresh local form preflight and must match this application, question, answer, and form before the page continues.</p><button type="button" className="primary" disabled={!!busy||selectedApp.profile_version!==draft.savedReadback.profile_version||selectedApp.question_preflight?.is_current!==true} onClick={()=>void action('Resuming application with fresh validation',()=>resumeReviewedAnswer(index))}>Continue</button>{selectedApp.profile_version!==draft.savedReadback.profile_version&&<p role="status">Prepare the current saved profile revision before continuing.</p>}{selectedApp.question_preflight?.is_current!==true&&<p role="status">Run a local dry run to create a fresh ATS question preflight before continuing.</p>}</div>}
               <button type="button" className="quiet" onClick={()=>setAnswerDrafts(rows=>rows.filter((_,i)=>i!==index))}>Remove question</button>
             </fieldset>;
