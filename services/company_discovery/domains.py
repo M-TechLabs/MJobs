@@ -75,15 +75,19 @@ VERIFIED_NAME_CONFIRMATION_EVIDENCE = ["EXACT_CURRENT_COMPANY_NAME_CONFIRMED"]
 
 
 def exact_company_name_key(value):
-    """Compare exact company names without stripping legal suffixes or non-Latin text."""
-    folded = unicodedata.normalize("NFKC", str(value or ""))
-    folded = unicodedata.normalize("NFKC", folded.casefold())
-    folded = " ".join(folded.split())[:200]
-    kept = []
-    for char in folded:
-        category = unicodedata.category(char)
-        kept.append(char if category[0] in {"L", "N"} or category.startswith("M") else " ")
-    return " ".join("".join(kept).split())
+    """Return the exact displayed company name a user must confirm.
+
+    No Unicode compatibility folding, case folding, punctuation removal or legal
+    suffix stripping is applied. A confirmation covers only the spelling the
+    user restated, so a renamed company must be confirmed again instead of
+    silently reusing an earlier confirmation.
+    """
+    if not isinstance(value, str):
+        return ""
+    exact = value[:200]
+    if not any(unicodedata.category(char)[0] in {"L", "N"} for char in exact):
+        return ""
+    return exact
 
 
 def normalize_domain(value):
@@ -355,11 +359,21 @@ def _record_verified_company_name(connection, company_id, timestamp, confirmed_c
         m.companies.c.id == company_id)).scalar_one_or_none()
     if not isinstance(name, str) or not name or confirmed_company_name != name:
         return
-    display_name = " ".join(str(name).split())[:200]
     key = exact_company_name_key(name)
+    if not key:
+        return
+    display_name = key
     normalized = (normalize_company_name(name) or key)[:200]
     if not normalized:
         return
+    # A fresh confirmation supersedes every earlier confirmed name for this
+    # company. Keeping old VERIFIED_NAME rows active would silently accept an
+    # old confirmation again if the company later reverted to that spelling.
+    connection.execute(m.company_aliases.update().where(
+        m.company_aliases.c.company_id == company_id,
+        m.company_aliases.c.alias_type == "VERIFIED_NAME",
+        m.company_aliases.c.normalized_alias != normalized,
+    ).values(alias_type="FORMER", verified=False))
     existing = connection.execute(select(m.company_aliases.c.id).where(
         m.company_aliases.c.company_id == company_id,
         m.company_aliases.c.normalized_alias == normalized)).scalar_one_or_none()

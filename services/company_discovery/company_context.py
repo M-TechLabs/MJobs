@@ -279,7 +279,12 @@ def company_identity_verified(connection, job_id, company_id):
 
 
 def company_name_verified(connection, company_id):
-    """True only when the current name was confirmed through domain verification."""
+    """True only when the exact current name was explicitly confirmed.
+
+    The comparison is exact over the displayed spelling: Unicode compatibility
+    forms, whitespace, case differences and punctuation changes are not folded,
+    so an old confirmation cannot silently verify a renamed company.
+    """
     current = connection.execute(select(m.companies.c.name).where(
         m.companies.c.id == company_id)).scalar_one_or_none()
     current_key = exact_company_name_key(current)

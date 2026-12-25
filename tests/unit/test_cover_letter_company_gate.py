@@ -34,12 +34,26 @@ class CoverLetterCompanyGateTests(unittest.TestCase):
         self.assertEqual(context["fact_ids"], ["fact-1"])
         self.assertTrue(paragraphs)
 
-    def test_exact_company_name_key_preserves_unicode_suffixes_marks_and_rejects_empty(self):
-        self.assertEqual(exact_company_name_key("ＡＣＭＥ　ＩＮＣ．"), "acme inc")
+    def test_exact_company_name_key_preserves_exact_spelling_and_rejects_empty(self):
+        # Confirmation identity never folds case, width or punctuation: any
+        # rename away from the confirmed spelling must ask the user again.
+        self.assertEqual(exact_company_name_key("ＡＣＭＥ　ＩＮＣ．"), "ＡＣＭＥ　ＩＮＣ．")
+        self.assertNotEqual(exact_company_name_key("ＡＣＭＥ　ＩＮＣ．"),
+                            exact_company_name_key("ACME INC."))
+        self.assertNotEqual(exact_company_name_key("Acme Inc."),
+                            exact_company_name_key("Acme Inc"))
+        self.assertNotEqual(exact_company_name_key("Acme  Inc."),
+                            exact_company_name_key("Acme Inc."))
+        self.assertNotEqual(exact_company_name_key("Acme Inc"),
+                            exact_company_name_key("acme inc"))
         self.assertNotEqual(exact_company_name_key("Example Systems Inc. 株式会社"),
                             exact_company_name_key("Example Systems Inc."))
+        self.assertNotEqual(exact_company_name_key("Example Systems Inc.株式会社"),
+                            exact_company_name_key("Example Systems Inc. 株式会社"))
         self.assertEqual(exact_company_name_key("株式会社"), "株式会社")
         self.assertEqual(exact_company_name_key("q\u0301"), "q\u0301")
+        self.assertNotEqual(exact_company_name_key("e\u0301"),
+                            exact_company_name_key("\u00e9"))
         self.assertEqual(exact_company_name_key("  !!!  "), "")
 
 
