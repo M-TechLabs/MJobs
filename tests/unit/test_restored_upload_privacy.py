@@ -106,10 +106,11 @@ class RestoredUploadPrivacyTests(unittest.TestCase):
         finally:
             os.umask(previous_umask)
             self.assertEqual(self.tree_state(archive), before)
-        # The host snapshot is byte-only and can broaden modes. The new target
-        # must explicitly normalize policy after copy/chown, including Windows copies.
-        self.assertEqual(observed["snapshot_upload_mode"], 0o755)
-        self.assertEqual(observed["snapshot_original_mode"], 0o644)
+        # The POSIX host snapshot is restricted to owner-only modes (0o700/0o600).
+        # The copy step (and Windows copies) can still broaden target modes, so the
+        # new target must explicitly normalize policy after copy/chown.
+        self.assertEqual(observed["snapshot_upload_mode"], 0o700)
+        self.assertEqual(observed["snapshot_original_mode"], 0o600)
         self.assertEqual(events, ["copy", "chown", "prepare", "verify", "start", "ready"])
         self.assertFalse(observed["snapshot"].exists())
         self.assertEqual(stat.S_IMODE((target / "documents").stat().st_mode), 0o755)

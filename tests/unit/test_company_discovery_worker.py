@@ -25,7 +25,9 @@ class CompanyDiscoveryWorkerTests(unittest.TestCase):
             main()
             self.assertEqual(os.environ["MJOBS_WORKER_QUEUE"], "mjobs-application")
 
-        worker_type.assert_called_once_with([company_queue], connection=redis_from_url.return_value)
+        worker_type.assert_called_once_with(
+            [company_queue], connection=redis_from_url.return_value, log_job_description=False
+        )
         store_type.return_value.bind_workspace_mode.assert_called_once_with("PERSONAL")
         redis_from_url.return_value.close.assert_called_once_with()
         store_type.return_value.engine.dispose.assert_called_once_with()
