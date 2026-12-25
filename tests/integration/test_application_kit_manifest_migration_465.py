@@ -130,6 +130,7 @@ class ApplicationKitManifestMigrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             url = f"sqlite:///{(Path(directory) / 'kit-preserve.db').as_posix()}"
             config = self._config(url)
+            head = ScriptDirectory.from_config(config).get_current_head()
             engine = self._engine(url)
             try:
                 head = ScriptDirectory.from_config(config).get_heads()[0]

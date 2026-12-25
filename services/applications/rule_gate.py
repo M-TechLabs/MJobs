@@ -13,6 +13,10 @@ the deployment rules.
 
 Facts come only from already-persisted job, match and company-preference rows;
 nothing is fetched or inferred.
+
+When rules are active, each decision on a persisted application is recorded as
+an append-only audit receipt (``services.applications.rule_receipts``). A
+receipt write failure denies fail-closed; disabled rules write nothing.
 """
 from __future__ import annotations
 
@@ -28,6 +32,13 @@ from packages.domain.application_rules import (
 from packages.domain.safety import Decision
 from packages.persistence import models as m
 from services.applications.rule_engine import EXPERIENCE_LEVELS, evaluate_rules
+from services.applications.rule_receipts import (
+    DECISION_ALLOWED,
+    DECISION_DENIED,
+    DECISION_UNAVAILABLE,
+    receipt_context,
+    write_receipt,
+)
 from services.matching.company_preferences import _ACTION, _latest_by_company
 
 ENABLED_SETTING_NAME = "MJOBS_APPLICATION_RULES_ENABLED"
@@ -85,20 +96,30 @@ def _deployment_rules(environ):
     return validate_rules(parsed)
 
 
+def _resolve_labeled_rules(environ=None, profile=None):
+    """Return ``((layer_source, rules), ...), source``; raises on bad config."""
+    deployment = _deployment_rules(environ)
+    saved = _profile_rules(profile)
+    layers = []
+    if deployment is not None:
+        layers.append((SOURCE_DEPLOYMENT, deployment))
+    if saved is not None:
+        layers.append((SOURCE_PROFILE, saved))
+    if deployment is not None:
+        source = SOURCE_DEPLOYMENT if saved is None else SOURCE_BOTH
+    else:
+        source = SOURCE_NONE if saved is None else SOURCE_PROFILE
+    return tuple(layers), source
+
+
 def resolve_rules(environ=None, profile=None):
     """Return ``(layers, source)``; every layer must pass. Raises on bad config.
 
     Layers stay separate (deployment first) because rule ids are only unique
     within one layer, and so that neither layer can override the other.
     """
-    deployment = _deployment_rules(environ)
-    saved = _profile_rules(profile)
-    layers = tuple(rules for rules in (deployment, saved) if rules is not None)
-    if deployment is not None:
-        source = SOURCE_DEPLOYMENT if saved is None else SOURCE_BOTH
-    else:
-        source = SOURCE_NONE if saved is None else SOURCE_PROFILE
-    return layers, source
+    labeled, source = _resolve_labeled_rules(environ, profile)
+    return tuple(rules for _layer, rules in labeled), source
 
 
 def load_rules(environ=None, profile=None):
@@ -172,18 +193,75 @@ def build_job_rule_facts(connection, profile_id: str, job: dict, match: dict) ->
     }
 
 
-def _profile_rule_input(connection, profile_id):
-    """Load only the persisted preference snapshot that gates rules."""
+def _profile_snapshot(connection, profile_id):
+    """Return ``(version, profile_input)``; raises on an unreadable snapshot."""
     version = connection.execute(select(m.profiles.c.version).where(
         m.profiles.c.id == profile_id)).scalar_one_or_none()
     if version is None:
-        return None
+        return None, None
     contact = connection.execute(select(m.profile_versions.c.contact).where(
         m.profile_versions.c.profile_id == profile_id,
         m.profile_versions.c.version == version)).scalar_one_or_none()
     if not isinstance(contact, dict) or not isinstance(contact.get("preferences"), dict):
         raise RuleConfigurationError("APPLICATION_RULES_PROFILE_INVALID")
-    return {"preferences": contact["preferences"]}
+    return version, {"preferences": contact["preferences"]}
+
+
+def _unavailable_receipt(source, profile_version):
+    return {
+        "profile_version": profile_version,
+        "source": source,
+        "decision": DECISION_UNAVAILABLE,
+        "outcomes": [],
+        "reason_codes": [RULES_UNAVAILABLE],
+    }
+
+
+def _evaluate_job_rules_detail(connection, profile_id, job, match, environ):
+    """Return ``(decision_or_none, receipt_or_none)`` for one candidate."""
+    try:
+        profile_version, profile_input = _profile_snapshot(connection, profile_id)
+        layers, source = _resolve_labeled_rules(environ, profile_input)
+    except Exception:
+        return (Decision(False, (RULES_UNAVAILABLE,)),
+                _unavailable_receipt(SOURCE_INVALID, None))
+    if not layers:
+        return None, None
+    outcomes = []
+    failed = []
+    try:
+        facts = build_job_rule_facts(connection, profile_id, job, match)
+        for layer_source, rules in layers:
+            result = evaluate_rules(rules, facts)
+            for outcome in result.outcomes:
+                outcomes.append({
+                    "rule_id": outcome.rule_id,
+                    "layer": layer_source,
+                    "passed": outcome.passed,
+                    "reason": outcome.reason,
+                })
+            failed.extend(result.failed)
+    except Exception:  # fail closed on any configuration, fact-source or engine error
+        return (Decision(False, (RULES_UNAVAILABLE,)),
+                _unavailable_receipt(source, profile_version))
+    if not failed:
+        return Decision(True, ()), {
+            "profile_version": profile_version,
+            "source": source,
+            "decision": DECISION_ALLOWED,
+            "outcomes": outcomes,
+            "reason_codes": [],
+        }
+    # Both layers may hold the same rule id; report each reason code once.
+    reason_codes = [RULES_DENIED, *dict.fromkeys(
+        f"APPLICATION_RULE_{o.rule_id}_{o.reason}" for o in failed)]
+    return Decision(False, tuple(reason_codes)), {
+        "profile_version": profile_version,
+        "source": source,
+        "decision": DECISION_DENIED,
+        "outcomes": outcomes,
+        "reason_codes": reason_codes,
+    }
 
 
 def evaluate_application_rules(connection, application: dict, job: dict, match: dict,
@@ -191,11 +269,24 @@ def evaluate_application_rules(connection, application: dict, job: dict, match: 
     """``None`` when disabled; otherwise ``Decision(False, ...)`` or ``Decision(True, ())``.
 
     An allowed result means only that the rules passed; the caller must keep
-    applying every other submission gate.
+    applying every other submission gate. Active rules on a persisted
+    application write an audit receipt; if that receipt cannot be persisted the
+    result fails closed as ``APPLICATION_RULES_UNAVAILABLE``.
     """
-    # Preserve the application entry point's fail-closed behavior for bad inputs.
     try:
-        return evaluate_job_rules(connection, application["profile_id"], job, match, environ)
+        if not isinstance(application, dict):
+            return Decision(False, (RULES_UNAVAILABLE,))
+        decision, receipt = _evaluate_job_rules_detail(
+            connection, application["profile_id"], job, match, environ)
+        if decision is None:
+            return None
+        context = receipt_context(application, job)
+        if context is not None:
+            try:
+                write_receipt(connection, context, receipt)
+            except Exception:
+                return Decision(False, (RULES_UNAVAILABLE,))
+        return decision
     except Exception:
         return Decision(False, (RULES_UNAVAILABLE,))
 
@@ -204,16 +295,8 @@ def evaluate_job_rules(connection, profile_id: str, job: dict, match: dict,
                        environ=None) -> Decision | None:
     """Evaluate a review-only candidate before an application exists."""
     try:
-        layers = load_rules(environ, profile=_profile_rule_input(connection, profile_id))
-        if layers is None:
-            return None
-        facts = build_job_rule_facts(connection, profile_id, job, match)
-        failed = [outcome for rules in layers
-                  for outcome in evaluate_rules(rules, facts).failed]
-    except Exception:  # fail closed on any configuration, fact-source or engine error
+        decision, _receipt = _evaluate_job_rules_detail(
+            connection, profile_id, job, match, environ)
+        return decision
+    except Exception:
         return Decision(False, (RULES_UNAVAILABLE,))
-    if not failed:
-        return Decision(True, ())
-    # Both layers may hold the same rule id; report each reason code once.
-    return Decision(False, (RULES_DENIED, *dict.fromkeys(
-        f"APPLICATION_RULE_{o.rule_id}_{o.reason}" for o in failed)))

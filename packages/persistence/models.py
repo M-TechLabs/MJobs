@@ -829,6 +829,7 @@ job_sources = table("job_sources", Column("provider", String(32), nullable=False
                     Column("last_attempt", String(64)), Column("last_success", String(64)), Column("backoff_until", String(64)),
                     Column("consecutive_failures", Integer, nullable=False, server_default="0"),
                     Column("health_status", String(64), nullable=False), Column("last_error", String(200)),
+                    Column("last_failure_kind", String(16)),
                     Column("jobs_seen", Integer, nullable=False, server_default="0"),
                     Column("last_collection_at", String(64)),
                     Column("last_collection_new_postings", Integer),
@@ -862,6 +863,8 @@ job_sources = table("job_sources", Column("provider", String(32), nullable=False
                                         name="ck_job_source_collection_duration_nonnegative"),
                         CheckConstraint("last_collection_duration_ms IS NULL OR last_collection_at IS NOT NULL",
                                         name="ck_job_source_collection_duration_with_snapshot"),
+                        CheckConstraint("last_failure_kind IS NULL OR last_failure_kind IN ('STRUCTURAL', 'RETRYABLE')",
+                                        name="ck_job_source_last_failure_kind"),
                     ))
 search_profiles = table("search_profiles", Column("profile_id", ForeignKey("career_profiles.id"), nullable=False),
                         Column("name", String(200), nullable=False), Column("enabled", Boolean, nullable=False),

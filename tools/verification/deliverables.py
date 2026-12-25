@@ -1,11 +1,12 @@
 """Read-only MJ-REQ-294 deliverable map check; never acceptance or merge authority.
 
 The reviewed manifest maps each numbered deliverable to canonical requirements,
-source paths, tests and known open gaps. Dispositions are derived from the
-canonical capability matrix on every run. A deliverable is PASS only when every
-mapped requirement is PASS with a tracked evidence file, at least one test is
-mapped and no open gap is recorded. Every non-PASS requirement must be mapped or
-excluded with a reason. Tests and evidence are located, not executed or read.
+source paths, tests, known open gaps and owning issues. Dispositions are derived
+from the canonical capability matrix on every run. A deliverable is PASS only
+when every mapped requirement is PASS with a tracked evidence file, at least one
+test is mapped and no open gap is recorded. Every non-PASS deliverable names its
+owning issues, and every non-PASS requirement must be mapped or excluded with a
+reason. Tests and evidence are located, not executed or read.
 """
 from __future__ import annotations
 
@@ -21,7 +22,8 @@ MATRIX = "planning/CAPABILITY_MATRIX.json"
 SPEC = "docs/spec/source/MJobs_Startup_Prompt.original.md"
 UMBRELLA = "MJ-REQ-294"
 RESULTS = ("PASS", "PARTIAL", "NOT_RUN")
-FIELDS = {"number", "title", "requirements", "paths", "tests", "open_gaps"}
+FIELDS = {"number", "title", "requirements", "paths", "tests", "open_gaps",
+          "owning_issues"}
 
 
 def required_titles(spec: str) -> list[str]:
@@ -37,6 +39,13 @@ def required_titles(spec: str) -> list[str]:
 
 def _strings(value: object) -> bool:
     return (isinstance(value, list) and all(isinstance(item, str) and item for item in value)
+            and len(value) == len(set(value)))
+
+
+def _issues(value: object) -> bool:
+    return (isinstance(value, list)
+            and all(isinstance(item, int) and not isinstance(item, bool) and item > 0
+                    for item in value)
             and len(value) == len(set(value)))
 
 
@@ -88,11 +97,11 @@ def assess(root: Path, manifest: dict, titles: list[str], matrix: dict) -> dict:
         if row["number"] != number or row["title"] != title:
             errors.append(f"{label}: number or title differs from the specification")
         requirements, paths, tests = row["requirements"], row["paths"], row["tests"]
-        gaps = row["open_gaps"]
+        gaps, owning_issues = row["open_gaps"], row["owning_issues"]
         if not (_strings(requirements) and requirements and _strings(paths) and paths
-                and _strings(tests) and _strings(gaps)):
+                and _strings(tests) and _strings(gaps) and _issues(owning_issues)):
             errors.append(f"{label}: requirements, paths, tests and open_gaps "
-                          "must be unique strings")
+                          "must be unique strings and owning_issues positive integers")
             continue
         mapped.update(requirements)
         unknown = [item for item in requirements if item not in results or item == UMBRELLA]
@@ -124,9 +133,14 @@ def assess(root: Path, manifest: dict, titles: list[str], matrix: dict) -> dict:
             disposition = "NOT_RUN"
         else:
             disposition = "PARTIAL"
+        if disposition == "PASS" and owning_issues:
+            errors.append(f"{label}: PASS must not name owning issues")
+        if disposition != "PASS" and not owning_issues:
+            errors.append(f"{label}: non-PASS must name at least one owning issue")
         deliverables.append({
             "number": number, "title": title, "disposition": disposition,
             "blocking": blocking, "open_gaps": gaps, "has_tests": bool(tests),
+            "owning_issues": owning_issues,
         })
     for item, reason in excluded.items():
         if item not in results or item in mapped or not (isinstance(reason, str) and reason.strip()):
@@ -174,8 +188,10 @@ def main(argv: list[str] | None = None, root: Path = ROOT) -> int:
         print(f"MJ-REQ-294 deliverables: {counts} (tests not executed)")
         for item in report["deliverables"]:
             if item["disposition"] != "PASS":
+                owners = ", ".join(f"#{number}" for number in item["owning_issues"])
                 print(f"  {item['number']:>2} {item['disposition']:<7} {item['title']}: "
-                      f"{', '.join(item['blocking'] + item['open_gaps'])}")
+                      f"{', '.join(item['blocking'] + item['open_gaps'])} "
+                      f"(owning issues: {owners})")
         for error in report["errors"]:
             print(f"ERROR {error}")
     if not report["valid"]:

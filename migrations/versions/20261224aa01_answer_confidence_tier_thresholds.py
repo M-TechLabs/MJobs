@@ -1,14 +1,14 @@
 """Add per-tier answer confidence thresholds and exact answer approvals.
 
 Revision ID: 20261224aa01
-Revises: 20261223ak01
+Revises: 20261222sf01
 """
 from alembic import op
 import sqlalchemy as sa
 
 
 revision = "20261224aa01"
-down_revision = "20261223ak01"
+down_revision = "20261222sf01"
 branch_labels = None
 depends_on = None
 

@@ -419,8 +419,14 @@ def configure_source(store, tenant, provider="greenhouse", enabled=True, poll_in
     if provider == "greenhouse":
         tenant = tenant_identifier(tenant)
     elif provider == "lever":
-        from services.discovery.sources.lever import tenant_identity
-        tenant = tenant_identity(tenant)
+        from services.discovery.sources.lever import tenant_identity as lever_tenant_identity
+        tenant = lever_tenant_identity(tenant)
+    elif provider == "recruitee":
+        from services.discovery.sources.recruitee import tenant_identity as recruitee_tenant_identity
+        tenant = recruitee_tenant_identity(tenant)
+    elif provider == "workable":
+        from services.discovery.sources.workable import tenant_identifier as workable_tenant_identifier
+        tenant = workable_tenant_identifier(tenant)
     else:
         tenant = str(tenant or "default").strip().casefold()
     values = (poll_interval, concurrency, request_timeout, rate_limit, jitter_seconds)
@@ -764,7 +770,8 @@ def _collection_parent_lineage(connection, source_id, profile, operation_id, att
 
 
 def _configured_company_source_disabled(connection, source, source_id):
-    if source["provider"] not in {"greenhouse", "lever"}:
+    from services.company_discovery.ats_provider_contracts import public_ats_provider_contract
+    if public_ats_provider_contract(source.get("provider")) is None:
         return False
     return connection.execute(select(m.company_sources.c.id).where(
         m.company_sources.c.collector_source_id == source_id,
@@ -818,10 +825,13 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 raise SourceError("COMPANY_SOURCE_DISABLED")
             if not source["enabled"]:
                 raise SourceError("SOURCE_DISABLED")
-            if source["backoff_until"] and source["backoff_until"] > timestamp:
-                raise SourceError("SOURCE_BACKOFF")
-            if source["last_attempt"] and datetime.fromisoformat(source["last_attempt"]) + timedelta(seconds=source["poll_interval"]) > datetime.now(timezone.utc):
-                raise SourceError("SOURCE_COOLDOWN")
+            # Only the exact broken collector named by a validated rediscovery
+            # skips its own backoff; every other source keeps its policy.
+            if getattr(import_guard, "source_broken_collector_id", None) != source_id:
+                if source["backoff_until"] and source["backoff_until"] > timestamp:
+                    raise SourceError("SOURCE_BACKOFF")
+                if source["last_attempt"] and datetime.fromisoformat(source["last_attempt"]) + timedelta(seconds=source["poll_interval"]) > datetime.now(timezone.utc):
+                    raise SourceError("SOURCE_COOLDOWN")
             adapter = source_adapter(
                 source, transport=transport, check=check, registry=registry,
             )
@@ -830,6 +840,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 adapter.set_authoritative_tenant_binding(bound is not None)
             if native_posting_id is not None and (
                     type(native_posting_id) is not int or native_posting_id <= 0
+                    or source["provider"] != "greenhouse"
                     or not isinstance(adapter, Greenhouse) or bound is not None
                     or parent_operation_id is None or profile is None):
                 raise SourceError("SOURCE_CHANGED")
@@ -872,7 +883,8 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 parsed = adapter.normalize(item.raw)
                 # Greenhouse retains its explicit metadata-only inventory contract.
                 # Direct normalizers retain their sparse-description behavior.
-                if source["provider"] in {"lever", "remotive", "remoteok", "wwr"}:
+                if source["provider"] in {
+                        "lever", "recruitee", "remotive", "remoteok", "workable", "wwr"}:
                     description = parsed.get("description")
                     if not isinstance(description, str) or not description.strip():
                         raise SourceError("SOURCE_INVALID_JOB")
@@ -884,7 +896,9 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
         # profile-relevant metadata-only rows. Revalidate the same live
         # bootstrap lease and source binding before each bounded detail phase;
         # ordinary Greenhouse polling keeps its original request behavior.
-        if (collection_operation is not None and isinstance(adapter, Greenhouse)
+        if (collection_operation is not None
+                and source["provider"] == "greenhouse"
+                and isinstance(adapter, Greenhouse)
                 and bound is not None and complete_inventory and not rejected):
             detail_candidates = _greenhouse_detail_candidates(normalized, profile)
             if detail_candidates:
@@ -941,6 +955,19 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 if source['provider']=='lever':
                     from services.discovery.sources.lever import listing_url
                     valid = listing_url(source['tenant'],url,identifier=job['requisition']) is not None
+                elif source['provider'] == 'workable':
+                    parsed = urlsplit(url) if url else None
+                    valid = not url or (
+                        parsed.scheme == 'https' and parsed.hostname == 'apply.workable.com'
+                        and parsed.path == f"/{source['tenant']}/j/{job['requisition']}"
+                        and parsed.query == '' and parsed.fragment == '')
+                elif source['provider'] == 'recruitee':
+                    parsed = urlsplit(url) if url else None
+                    valid = not url or (
+                        parsed.scheme == 'https'
+                        and parsed.hostname == f"{source['tenant']}.recruitee.com"
+                        and parsed.path == f"/o/{job['requisition']}"
+                        and parsed.query == '' and parsed.fragment == '')
                 else:
                     valid = not url or urlsplit(url).path.split('/')[:2] == ['',source['tenant']]
                 if not valid:
@@ -1001,7 +1028,8 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 authority_rejected = True
                 raise
             bound = fresh_bound
-            first_party_ats = source["provider"] in {"greenhouse", "lever"}
+            from services.company_discovery.ats_provider_contracts import public_ats_provider_contract
+            first_party_ats = public_ats_provider_contract(source.get("provider")) is not None
             aggregator_identity = not bound and source["provider"] in {
                 "wwr", "remoteok", "remotive", "arbeitnow", "usajobs", "yubhub",
             }
@@ -1155,6 +1183,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
             success_values = {
                 **({"name": batch.source_company.name} if batch.source_company else {}),
                 "last_success": timestamp, "consecutive_failures": 0, "last_error": None,
+                "last_failure_kind": None,
                 "backoff_until": None, "health_status": "PARTIAL" if rejected else "HEALTHY",
                 "jobs_seen": len(normalized),
             }
@@ -1247,11 +1276,14 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 } if collection_result is not None else None)}
     except Exception as failure:
         from workers.operations import OperationCancelled, OperationControlUnavailable, OperationTimedOut
+        from services.company_discovery.source_failure import SourceBrokenAuthorizationError
         if isinstance(failure, AgentToolError) and failure.code == "PAGE_BUDGET_EXHAUSTED":
             failure = SourceCollectionContractError(failure.code)
+        # Other public-fetch failures stay on the provider-failure path below.
         if authority_rejected or isinstance(
                 failure, (DiscoveryPaused, OperationCancelled, OperationControlUnavailable,
-                          OperationTimedOut, SourceCollectionContractError)):
+                          OperationTimedOut, SourceCollectionContractError,
+                          SourceBrokenAuthorizationError)):
             # A local authority revocation or budget stop is not a provider failure.
             # Restore the last observed health and failure metadata instead of
             # poisoning source availability or imposing provider backoff.
@@ -1264,6 +1296,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     health_status=source["health_status"],
                     consecutive_failures=source["consecutive_failures"],
                     last_error=source["last_error"],
+                    last_failure_kind=source.get("last_failure_kind"),
                     backoff_until=source["backoff_until"],
                     last_attempt=source["last_attempt"],
                 ))
@@ -1308,6 +1341,8 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
             backoff = datetime.now(timezone.utc) + timedelta(seconds=seconds)
         except OverflowError:
             backoff = datetime.max.replace(tzinfo=timezone.utc)
+        from services.company_discovery.source_failure import classify_collection_failure
+        failure_kind = classify_collection_failure(failure, operation_category)
         with store.engine.begin() as connection:
             record_observation(connection, configured_source_id=source_id, observed_at=now(),
                 source_endpoint=observed_endpoint,
@@ -1318,6 +1353,7 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                 consecutive_failures=m.job_sources.c.consecutive_failures + 1,
                 health_status="RATE_LIMITED" if operation_category == "RATE_LIMITED" else "FAILED",
                 last_error=source_health_error,
+                last_failure_kind=failure_kind,
                 backoff_until=backoff.isoformat(),
                 **({"enabled": False} if disabled else {})))
             if operation_category is not None:
@@ -1325,6 +1361,21 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     "error_category": operation_category,
                     "provider": source["provider"],
                 })
+        if (bound is not None and profile_id is not None
+                and source["provider"] in {"greenhouse", "lever"}):
+            from services.company_discovery.source_failure import queue_broken_source_rediscovery
+            if failure_kind is not None:
+                try:
+                    queue_broken_source_rediscovery(
+                        store, source_id, profile_id, failure_kind,
+                    )
+                except Exception as trigger_failure:
+                    # The configured-source failure remains authoritative even
+                    # if the bounded trigger could not be persisted.
+                    _LOGGER.warning(
+                        "company_source_broken_trigger_failed:%s",
+                        f"{type(trigger_failure).__module__}.{type(trigger_failure).__name__}",
+                    )
         if public_failure is failure:
             raise
         deferred_public_failure = public_failure

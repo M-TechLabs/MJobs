@@ -21,6 +21,7 @@ FIRST_PARTY_PROVIDERS = {
     "ashby",
     "workday",
     "workable",
+    "recruitee",
     "smartrecruiters",
     "jobvite",
     "icims",

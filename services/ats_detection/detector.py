@@ -9,7 +9,9 @@ from typing import Literal
 from urllib.parse import urljoin, urlsplit
 
 from bs4 import BeautifulSoup
-from services.ats_detection.board_links import greenhouse_board_tenants, lever_board_tenants
+from services.ats_detection.board_links import (
+    BOARD_TENANT_PARSERS, greenhouse_board_tenants, lever_board_tenants,
+)
 from services.ats_detection.providers.adp_recruiting import ADP_RECRUITING_ADAPTER
 from services.ats_detection.providers.applicantpro import APPLICANTPRO_ADAPTER
 from services.ats_detection.providers.ashby import ASHBY_ADAPTER
@@ -315,8 +317,7 @@ def _network_endpoint_providers(soup: BeautifulSoup, visible_host: str,
             # competing provider candidate. A non-board resource path may still
             # remain advisory evidence; this never grants enrollment authority.
             single_frame = '<iframe src="' + html_escape(str(iframe_src), quote=True) + '"></iframe>'
-            for provider, parser in (("greenhouse", greenhouse_board_tenants),
-                                     ("lever", lever_board_tenants)):
+            for provider, parser in BOARD_TENANT_PARSERS.items():
                 if provider not in candidates:
                     continue
                 try:
@@ -347,8 +348,7 @@ def _exact_tenants(visible_url: str, html: str) -> dict[str, str]:
     conflicting markup yields no tenant so enrollment stays review-gated.
     """
     tenants: dict[str, str] = {}
-    for provider, parser in (("greenhouse", greenhouse_board_tenants),
-                             ("lever", lever_board_tenants)):
+    for provider, parser in BOARD_TENANT_PARSERS.items():
         try:
             found = parser(visible_url, html)
         except ValueError:
@@ -395,7 +395,7 @@ def detect_ats(visible_careers_url: str, html: str = "", *,
         add(provider, "NETWORK_ENDPOINT")
     exact_tenants = _exact_tenants(current_url, html)
 
-    for provider, parser in (('greenhouse', greenhouse_board_tenants), ('lever', lever_board_tenants)):
+    for provider, parser in BOARD_TENANT_PARSERS.items():
         try:
             if len(parser(current_url, html, tags=('a', 'iframe'))) == 1:
                 add(provider, 'BOARD_LINK')
