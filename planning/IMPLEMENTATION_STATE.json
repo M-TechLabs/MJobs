@@ -11,7 +11,7 @@
     "current_verified_github_state": "Source PR #875 merged at 07eab582 and pypdf security PR #876 at 25e3f259 after exact proposed-merge gates. Protected acceptance PR #877 records 43 new P1 acceptances and 92/116; its final gates and merge are pending.",
     "current_verified_at": "2026-11-01T06:31:43.869016+00:00"
   },
-  "current_milestone": "20261220-mj-req-108-local-acceptance",
+  "current_milestone": "20261223-mj-req-234-rate-gate-slice",
   "current_objective": "Complete and publish the locally testable MJ-REQ-108 AI provider abstraction for issue #109 with exact-source synthetic evidence; keep live-only observations NOT_RUN and nonblocking.",
   "status": "PARTIAL",
   "current_task": {
@@ -4369,6 +4369,55 @@
       }
     },
     {
+      "milestone_id": "20261223-mj-req-234-rate-gate-slice",
+      "timestamp": "2026-12-24T04:13:53Z",
+      "current_phase": "MJ_REQ_234_SLICE_VERIFIED_LOCAL",
+      "requirements": [
+        "MJ-REQ-234"
+      ],
+      "acceptance": "PARTIAL. Draft PR #2035 (Refs #235) child slice only; requirement and issue stay open.",
+      "source_commit": "a7a68e6ce310d60a527e27c70f7a221c9c6e0140",
+      "evidence_paths": [
+        "tests/unit/test_source_http_rate_gate_234.py"
+      ],
+      "completed_steps": [
+        "Routed Arbeitnow, RemoteOK, We Work Remotely, USAJobs, YubHub and BrowserCollection pacing through the shared RateGate (draft PR #2035)."
+      ],
+      "files_added": [
+        "tests/unit/test_source_http_rate_gate_234.py"
+      ],
+      "files_modified": [
+        "services/discovery/sources/arbeitnow.py",
+        "services/discovery/sources/browser.py",
+        "services/discovery/sources/http_client.py",
+        "services/discovery/sources/remoteok.py",
+        "services/discovery/sources/usajobs.py",
+        "services/discovery/sources/wwr.py",
+        "services/discovery/sources/yubhub.py",
+        "tests/unit/test_browser_discovery_page_crash_retry.py",
+        "planning/IMPLEMENTATION_STATE.json",
+        "planning/PR_QUEUE.json"
+      ],
+      "tests_completed": [
+        "Focused shared HTTP and adapter unit/integration suites listed in PR #2035, rerun on a7a68e6c: 800 passed, 2 skipped (live-source opt-outs), 603 subtests passed."
+      ],
+      "tests_remaining": [
+        "Hosted CI / required on the published head.",
+        "Full unit suite, PostgreSQL/Redis, Compose, browser/E2E, frontend build and live provider checks are NOT_RUN."
+      ],
+      "migrations_applied": [],
+      "live_integrations_tested": [],
+      "known_errors": [],
+      "known_limitations": [
+        "Company-discovery public-page fetches and the TestedRecruits production path still use the separate PublicCompanyClient transport.",
+        "Response caching and durable retry semantics are unchanged; MJ-REQ-234 stays PARTIAL."
+      ],
+      "last_safe_checkpoint": {
+        "git_commit": "a7a68e6ce310d60a527e27c70f7a221c9c6e0140",
+        "evidence_path": "tests/unit/test_source_http_rate_gate_234.py"
+      }
+    },
+    {
       "milestone_id": "20261224-mj-req-148-channel-review-fixes",
       "timestamp": "2026-12-24T21:17:53Z",
       "current_phase": "MJ_REQ_148_CHANNEL_REVIEW_FIXES_VERIFIED_PARTIAL",
@@ -6625,7 +6674,8 @@
     "Issue #248 / MJ-REQ-247 exact integrated source 85a73d268a1fa6b6d281d707a8fd8058e1a3bc40: monitoring/preservation integration 8 PASS, connected Chromium source workflow 1 PASS, py_compile/diff/coordination validation PASS. Evidence docs/evidence/2026-10-09-failed-source-preservation.json; PostgreSQL/full suite/live providers/hosted NOT_RUN; external submission OFF.",
     "Issue #244 / MJ-REQ-243 exact integrated source 88b781bfc45c44363cd024e61af4b9a8d01866e4: 23 focused Python unit/API/pipeline/worker tests, 2 connected Chromium tests and 4 web tests PASS; TypeScript/Vite, py_compile, diff and lane validation PASS. Evidence docs/evidence/2026-10-09-company-source-cheap-prefilter.json. PostgreSQL/full suite/live providers/hosted NOT_RUN; external submission OFF.",
     "Issue #517 local integration-task source e7553f04e82b3b551feb74fbe3d374cf680241d4 integrated at 9c5ac464a574a1101eb3910b0a0a796c36138106; evidence docs/evidence/2026-10-09-source-candidate-local-integration-task.json; 11 API/service/connected Chromium, 12 focused web, TypeScript/Vite build and local validators PASS. Broader #517 remains PARTIAL; PostgreSQL/full suite/live/hosted NOT_RUN; collection and external submission OFF.",
-    "2026-11-02 current verified source/deployment: 2e0f3df8f6952088b39fc494f9cd38838b020af4; P0 12/26, P1 99/116. The entries above remain historical. Exact protected/source/native/production evidence: docs/evidence/2026-11-02-pro-ops-delivery.json"
+    "2026-11-02 current verified source/deployment: 2e0f3df8f6952088b39fc494f9cd38838b020af4; P0 12/26, P1 99/116. The entries above remain historical. Exact protected/source/native/production evidence: docs/evidence/2026-11-02-pro-ops-delivery.json",
+    "2026-12-24 MJ-REQ-140 slice on source fa59c3c11eebf40cc57db41ebaa8d1b8f9490dfe (draft PR #2061): fixed 0-100 adapter confidence from revision-bound declared fixture-tested capabilities; unknown/partial/stale records fail closed; native owned adapter admission consumes the score and MJ-REQ-150 evaluator uses threshold 96 on the 0-100 scale. Evidence docs/evidence/2026-12-24-mj-req-140-adapter-confidence.md; focused tests pass; full/browser/PostgreSQL/hosted and independent review pending; MJ-REQ-140 remains PARTIAL and MJ-REQ-150 open; external submission OFF."
   ],
   "ownership": {
     "integration_owner": "ChatGPT-Web Pro boundaries sprint 2026-11-02",

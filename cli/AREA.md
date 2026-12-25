@@ -35,6 +35,24 @@ the existing configuration. Importing this module has no filesystem effect.
 Synthetic failure, concurrency, private-file and stdout-redaction tests live in
 `tests/unit/test_init_env.py`.
 
+## Shared AI budget hold disposition (MJ-REF-015)
+
+`python -m cli.ai_budget_disposition {list,settle,acknowledge}` is the explicit
+operator workflow for `uncertain` and `over_liability` holds in the shared AI
+budget ledger. It reads the database only from `MJOBS_DATABASE_URL`; no
+credential is accepted on the command line, no provider is called, and no
+prompt or response is read. `list` reports scope totals and blocked attempt
+owner tokens as sanitized JSON. `settle` requires `--verified-cost-usd` with at
+most six decimal places and atomically finalizes every hold row of that
+attempt; a cost above reserved liability keeps the scope blocked as
+`over_liability`. `acknowledge` clears an already-booked `over_liability` hold
+without changing settled spend. Every mutation requires the matching
+`--workspace-id`, `--provider`, and (when task-scoped holds exist) `--task`;
+wrong scope, state, or a repeated disposition returns a stable error code and
+changes nothing. Tests live in
+`tests/unit/test_llm_shared_budget_disposition_385.py` and use temporary
+SQLite files only.
+
 Requirements touched: MJ-REQ-013, MJ-REQ-014, MJ-REQ-167, MJ-REQ-168. Related
 areas: `packages/persistence`, `services/documents`, and `workers`. Tests live
 in `tests/unit/test_local_backup.py`; the isolated Compose recovery evidence is

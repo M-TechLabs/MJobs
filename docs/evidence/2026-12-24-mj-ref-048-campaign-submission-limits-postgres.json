@@ -1,0 +1,76 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REF-048",
+  "github_issue": 459,
+  "status": "PARTIAL",
+  "scope": "Enforce the campaign hourly and daily caps together with the company cap at the existing application submission admission gate, fail closed on invalid or changed campaign policy, and prove concurrent campaign admission serialization on a disposable PostgreSQL fixture that was disposed of.",
+  "base_commit": "1a57f8da4a7b5c549ab5e2e80bbd54f07783edb3",
+  "tested_commit": "3e8c4e8f3213d2cf26a835af5ceabb97f857f87b",
+  "tested_tree": "f2711b7edb4a7f62bfc7cd200360a129f0669e2a",
+  "implemented": [
+    "effective_submission_policy now intersects campaign hourly, daily, and company limits with the current global submission policy; a campaign can only restrict and never raise a global cap.",
+    "Invalid, partially typed, zero (out-of-range campaign limit), oversized, or unknown campaign limits fail closed with APPLICATION_CAMPAIGN_POLICY_INVALID.",
+    "Campaign-linked applications use the existing durable rolling hourly/daily submission counters and the existing transactional application/profile locks at admission; a changed or disabled campaign denies without claiming or probing a route.",
+    "Added SQLite and inherited PostgreSQL concurrency tests for campaign hourly and daily admission serialization, sequential second-admission denial, global-precedence intersection, changed/disabled policy denial, and malformed persisted limits denial.",
+    "Added an explicit campaign hourly scheduler admission test alongside the existing campaign daily scheduler tests."
+  ],
+  "files_changed": [
+    "services/applications/campaign_policy.py",
+    "tests/unit/test_campaign_policy.py",
+    "tests/integration/test_configured_submission_limits.py",
+    "tests/integration/test_campaign_daily_limit_scheduler.py"
+  ],
+  "validation": {
+    "utc": "2026-12-24T10:46:41Z",
+    "runs": [
+      {
+        "command": "python -m pytest -q tests/unit/test_campaign_policy.py tests/unit/test_campaign_configuration.py",
+        "result": "23 passed, 31 subtests passed"
+      },
+      {
+        "command": "python -m pytest -q tests/unit/test_campaign_policy.py tests/unit/test_campaign_configuration.py tests/integration/test_campaign_daily_limit_scheduler.py tests/integration/test_campaign_policy_consumers.py tests/integration/test_campaign_configuration_snapshot.py",
+        "result": "45 passed, 56 subtests passed"
+      },
+      {
+        "command": "python -m pytest -q tests/integration/test_configured_submission_limits.py -k \"campaign or configured_hourly or configured_daily or configured_company or configured_caps_use_rolling\" tests/integration/test_submission_route_preflight.py::SubmissionRoutePreflightTests::test_campaign_company_cap_intersects_global_limit_before_route_probe",
+        "result": "12 passed, 11 skipped (PostgreSQL subclass on SQLite), 52 deselected, 3 subtests passed"
+      },
+      {
+        "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 15 --max-fixtures 2 -- python -m pytest -q tests/integration/test_campaign_daily_limit_scheduler_postgres.py tests/integration/test_configured_submission_limits.py -k \"campaign or row_fenced or no_global_cap or scheduler_postgres or blocker\"",
+        "result": "18 passed, 10 subtests passed, 60 deselected in 20.06s; container f2cf77420e09cf17dc84b164ee4c2e4902f1458098e1971c565817e52f61f0d2 disposed by the guard as mjobs-fixture-cc620fa90cc5; no fixture container remained"
+      }
+    ],
+    "postgres_fixture": {
+      "guard_profile": "postgres",
+      "image": "postgres:17@sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f",
+      "container_id": "f2cf77420e09cf17dc84b164ee4c2e4902f1458098e1971c565817e52f61f0d2",
+      "project": "mjobs-fixture-cc620fa90cc5",
+      "disposed": true,
+      "ttl_minutes": 15
+    },
+    "checks": {
+      "compileall_changed_files": "PASS",
+      "git_diff_check": "PASS",
+      "commit_provenance": "PASS for tested_commit; four AI-authored source files"
+    }
+  },
+  "not_run": [
+    "gitleaks secret scan: NOT_RUN locally; hosted CI secret-scan job remains the scan path.",
+    "Hosted CI, independent DeepSeek exact-head review, draft PR publication, and ready/auto-merge actions: pending hosted budget check and publication.",
+    "Browser UI workflow: NOT_RUN; no web UI was changed.",
+    "Real external submissions and live providers: NOT_RUN and remain OFF."
+  ],
+  "remaining_gaps": [
+    "Issue #459 and MJ-REF-048 remain PARTIAL; canonical acceptance matrices and shared planning files were not changed.",
+    "Campaign hourly/daily submission caps are applied to the existing profile-scoped rolling submission counters for campaign-linked applications; no separate per-campaign submission ledger was added.",
+    "Prerequisite acceptance evidence and full campaign browser workflow remain open for #459; #460 campaign analytics is outside this slice.",
+    "Hosted CI and fresh independent exact-head review remain required after publication."
+  ],
+  "publication": {
+    "branch": "MulattoTech/caps-459",
+    "base_head": "1a57f8da4a7b5c549ab5e2e80bbd54f07783edb3",
+    "rebase_performed": false,
+    "pr": "draft PR pending hosted run-capacity check"
+  },
+  "recorded_at_utc": "2026-12-24T10:46:41Z"
+}

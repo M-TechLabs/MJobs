@@ -4,10 +4,10 @@ Detection signatures remain advisory. Only providers registered here can be
 enrolled as public ATS inventories, and each contract names the existing
 tenant evidence, endpoint builder, parser adapter, and collector key.
 
-The current local contract scope is Greenhouse board links and region-qualified
-Lever board links because both have explicit tenant parsers and bounded source
-adapters. This registry records code support only; it contains no observed
-employer tenant or live-provider qualification.
+The current local contract scope is Greenhouse, region-qualified Lever,
+Recruitee and Workable board links because each has an explicit tenant parser
+and bounded source adapter. This registry records code support only; it
+contains no observed employer tenant or live-provider qualification.
 """
 from __future__ import annotations
 
@@ -119,6 +119,20 @@ PUBLIC_ATS_PROVIDER_REGISTRY = PublicATSProviderRegistry((
         endpoint_builder="services.company_discovery.ats_enrollment._lever_endpoint",
         parser_adapter="services.discovery.sources.lever.Lever",
         collector_key="lever",
+    ),
+    PublicATSProviderContract(
+        provider_id="recruitee",
+        tenant_evidence="services.ats_detection.board_links.recruitee_board_tenants",
+        endpoint_builder="services.company_discovery.ats_enrollment._recruitee_endpoint",
+        parser_adapter="services.discovery.sources.recruitee.Recruitee",
+        collector_key="recruitee",
+    ),
+    PublicATSProviderContract(
+        provider_id="workable",
+        tenant_evidence="services.ats_detection.board_links.workable_board_tenants",
+        endpoint_builder="services.company_discovery.ats_enrollment._workable_endpoint",
+        parser_adapter="services.discovery.sources.workable.Workable",
+        collector_key="workable",
     ),
 ))
 

@@ -31,6 +31,7 @@ _BUILTINS = (
     ("oracle_taleo", _factory("services.applications.adapters.taleo", "TaleoApplicationAdapter")),
     ("recruitee", _factory("services.applications.adapters.recruitee", "RecruiteeApplicationAdapter")),
     ("smartrecruiters", _factory("services.applications.adapters.smartrecruiters", "SmartRecruitersApplicationAdapter")),
+    ("successfactors", _factory("services.applications.adapters.successfactors", "SuccessFactorsApplicationAdapter")),
     ("teamtailor", _factory("services.applications.adapters.teamtailor", "TeamtailorApplicationAdapter")),
     ("workable", _factory("services.applications.adapters.workable", "WorkableApplicationAdapter")),
     ("workday", _factory("services.applications.adapters.workday", "WorkdayApplicationAdapter")),

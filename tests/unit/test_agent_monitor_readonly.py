@@ -27,6 +27,10 @@ class LiveMonitorTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.sessions = self.root / "synthetic-sessions"
         subprocess.run(["git", "init"], cwd=self.root, check=True, capture_output=True)
+        # Detached auto gc/maintenance spawned by fixture commits can write .git
+        # (maintenance.lock, logs/HEAD) while the read-only snapshot is compared.
+        for key, value in (("gc.auto", "0"), ("gc.autoDetach", "false"), ("maintenance.auto", "false")):
+            subprocess.run(["git", "config", key, value], cwd=self.root, check=True, capture_output=True)
         (self.root / "AGENTS.md").write_text("# Test project\n", encoding="utf-8")
         self._commit("docs: baseline")
         self.session = {

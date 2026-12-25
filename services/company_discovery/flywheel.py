@@ -13,7 +13,7 @@ import httpx
 from sqlalchemy import select, update
 
 from packages.persistence import models as m
-from packages.persistence.store import now, upsert
+from packages.persistence.store import identity, now, upsert
 from services.company_discovery.career_pages import (
     common_career_routes, internal_career_links, parse_sitemap, sitemap_locations,
 )
@@ -33,6 +33,10 @@ from services.company_discovery.ats_provider_contracts import public_ats_provide
 from services.company_discovery.search import search_company_careers
 from services.company_discovery.sources import register_ats_tenant, upsert_company_job_source
 from services.ats_detection.detector import detect_ats
+from services.ats_detection.observations import (
+    ROLE_DISCOVERY_JOB_FEED, endpoint_url_provider,
+    produce_endpoint_observation, validate_endpoint_observation,
+)
 
 
 _LEGAL_NAME_WORDS = {"inc", "incorporated", "corp", "corporation", "llc", "ltd", "limited", "company", "co"}
@@ -40,6 +44,7 @@ _MAX_SITEMAP_FETCHES = 5
 _MAX_CHILD_SITEMAPS = 3
 _MAX_SITEMAP_CAREER_PAGES = 10
 _MAX_LINKED_CAREER_PAGES = 5
+_DISCOVERY_ENDPOINT_BINDING_ACTION = "COMPANY_SOURCE_ENDPOINT_BOUND"
 _MONITORED_FEED_TYPES = {
     "RSS": {"application/rss+xml", "application/atom+xml"},
     "PUBLIC_JSON": {"application/feed+json", "application/json"},
@@ -330,7 +335,8 @@ def _search_provenance(candidate, provider, selected, rejected, attempted=False)
 
 def discover_company_source(store, candidate, client, check=None, search_provider=None,
                             profile_id=None, profile_version=None, preserve_source_id=None, enrollment_guard=None,
-                            monitored_operation: MonitoredOperationContext | None = None):
+                            monitored_operation: MonitoredOperationContext | None = None,
+                            operation_id=None):
     """Resolve one employer, prove its careers/ATS source, enroll, and enumerate immediately."""
     check = check or (lambda: None)
     observation_profile_version = profile_version
@@ -622,7 +628,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             # out of the generic public-feed enrollment branch, even when the
             # same page advertises a feed or a different board.
             if (detected.status != "MATCH"
-                    or detected.provider not in {"greenhouse", "lever"}):
+                    or public_ats_provider_contract(detected.provider) is None):
                 raise PublicFetchError("VERIFIED_ROUTE_DISCOVERY_TENANT_CHANGED")
             from services.company_discovery.ats_enrollment import enroll_public_ats
             return enroll_public_ats(store, candidate, resolved, str(careers.url), careers.text,
@@ -934,6 +940,37 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                     source_record = upsert_company_job_source(connection, **source_values)
                 if preserve_source_id and source_record['id'] != preserve_source_id:
                     raise PublicFetchError('COMPANY_SOURCE_MIGRATION_REVIEW_REQUIRED')
+            endpoint_observation = None
+            observation_operation_id = None
+            observation_revision = None
+            if not feed.get("_inline") and detected.status == "MATCH" and isinstance(source_record, dict):
+                from services.company_discovery.monitoring import source_version
+                observation_operation_id = (monitored_operation.operation_id
+                    if monitored_operation is not None else operation_id)
+                observation_revision = (monitored_operation.monitoring_revision
+                    if monitored_operation is not None else None)
+                candidate_observation = produce_endpoint_observation(
+                    role=ROLE_DISCOVERY_JOB_FEED,
+                    page_detection=detected,
+                    response=feed_response,
+                    authorized_url=feed["url"],
+                    source_id=source_record["id"],
+                    company_id=resolved["company_id"],
+                    profile_id=profile_id,
+                    operation_id=observation_operation_id,
+                    source_version=source_version(source_record),
+                    monitoring_revision=observation_revision,
+                )
+                if (candidate_observation is not None and validate_endpoint_observation(
+                        candidate_observation,
+                        expected_role=ROLE_DISCOVERY_JOB_FEED,
+                        source_id=source_record["id"],
+                        company_id=resolved["company_id"],
+                        profile_id=profile_id,
+                        operation_id=observation_operation_id,
+                        source_version=source_version(source_record),
+                        monitoring_revision=observation_revision)):
+                    endpoint_observation = candidate_observation
             from services.discovery.company_feed import import_company_feed_jobs
             from services.company_discovery.application_links import sample_feed_links
             try:
@@ -984,6 +1021,9 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             }
             if "declaration" in feed:
                 source_audit["feed_declaration"] = feed["declaration"]
+            if endpoint_observation is not None:
+                source_audit["operation_id"] = observation_operation_id
+                source_audit["ats_endpoint_observation"] = endpoint_observation
             search_origin = _web_search_origin(search_context, homepage.url)
             if search_origin is not None:
                 source_audit["web_search_origin"] = search_origin
@@ -1076,6 +1116,10 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                     if verified_domain_authorization:
                         check()
                     store._audit(connection, resolved["company_id"], "COMPANY_SOURCE_DISCOVERED", source_audit)
+                    if endpoint_observation is not None:
+                        _record_discovery_endpoint_binding(
+                            connection, observation_operation_id, source_audit,
+                            resolved["company_id"])
             result = {
                 "company": resolved, "company_source_id": source_record["id"],
                 "provider": source_provider, "tenant": source_tenant,
@@ -1108,7 +1152,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         if (detected.status != "MATCH" or not detected.provider) and not native_provider:
             raise (ValueError if fixture else PublicFetchError)("COMPANY_ATS_REVIEW_REQUIRED")
         enrollment_provider = native_provider or detected.provider
-        if not fixture and enrollment_provider in {'greenhouse','lever'}:
+        if not fixture and public_ats_provider_contract(enrollment_provider) is not None:
             from services.company_discovery.ats_enrollment import enroll_public_ats
             return enroll_public_ats(store, candidate, resolved, str(careers.url), careers.text,
                 profile_id=profile_id, profile_version=profile_version, check=check,
@@ -1174,6 +1218,155 @@ def discover_company_source(store, candidate, client, check=None, search_provide
     }
 
 
+def _endpoint_binding_digest(payload):
+    return hashlib.sha256(json.dumps(
+        payload, sort_keys=True, ensure_ascii=False, separators=(',', ':'),
+        allow_nan=False).encode('utf-8')).hexdigest()
+
+
+def _record_discovery_endpoint_binding(connection, operation_id, source_audit, company_id):
+    """Append the operation-owned immutable link to one discovery receipt."""
+    observation = source_audit.get("ats_endpoint_observation")
+    if not isinstance(observation, dict):
+        return
+    receipt_sha256 = _endpoint_binding_digest(source_audit)
+    source_id = source_audit.get("company_source_id")
+    profile_id = observation.get("profile_id")
+    link_id = identity(
+        "company-source-endpoint-bound-v1", source_id, operation_id, receipt_sha256)
+    if connection.execute(select(m.audit.c.id).where(
+            m.audit.c.id == link_id)).scalar_one_or_none() is not None:
+        return
+    connection.execute(m.audit.insert().values(
+        id=link_id,
+        entity_id=operation_id,
+        action=_DISCOVERY_ENDPOINT_BINDING_ACTION,
+        payload={
+            "version": 1,
+            "operation_id": operation_id,
+            "company_source_id": source_id,
+            "company_id": company_id,
+            "profile_id": profile_id,
+            "receipt_sha256": receipt_sha256,
+        },
+        timestamp=now(),
+    ))
+
+
+def read_discovery_endpoint_observation(store, company_source_id):
+    """Read and strictly validate one discovery receipt's endpoint observation."""
+    def valid_identifier(value, limit=512):
+        return (isinstance(value, str) and 0 < len(value) <= limit
+                and value == value.strip()
+                and not any(ord(ch) < 32 or ord(ch) == 127 for ch in value))
+
+    if not valid_identifier(company_source_id):
+        raise ValueError('COMPANY_SOURCE_NOT_FOUND')
+    with store.engine.connect() as connection:
+        source = connection.execute(select(m.company_sources).where(
+            m.company_sources.c.id == company_source_id)).mappings().one_or_none()
+        if source is None:
+            raise ValueError('COMPANY_SOURCE_NOT_FOUND')
+        source = dict(source)
+        event = connection.execute(select(
+            m.audit.c.entity_id, m.audit.c.payload, m.audit.c.timestamp).where(
+            m.audit.c.action == 'COMPANY_SOURCE_DISCOVERED',
+            m.audit.c.payload['company_source_id'].as_string() == company_source_id,
+        ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).mappings().one_or_none()
+        if (event is None or event['entity_id'] != source['company_id']
+                or not isinstance(event['payload'], dict)):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_RECEIPT_INVALID')
+        payload = event['payload']
+        if 'ats_endpoint_observation' not in payload:
+            if 'operation_id' in payload:
+                raise ValueError('COMPANY_SOURCE_DISCOVERY_RECEIPT_INVALID')
+            return None
+        observation = payload.get('ats_endpoint_observation')
+        if not isinstance(observation, dict):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        operation_id = observation.get('operation_id')
+        if (not valid_identifier(operation_id)
+                or not isinstance(payload.get('operation_id'), str)
+                or payload.get('operation_id') != operation_id
+                or payload.get('company_source_id') != company_source_id):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        operation = connection.execute(select(m.operations).where(
+            m.operations.c.id == operation_id)).mappings().one_or_none()
+        if operation is None:
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        operation = dict(operation)
+        params = operation.get('params')
+        if (operation.get('kind') != 'COMPANY_DISCOVER'
+                or operation.get('entity_id') != source['company_id']
+                or not isinstance(params, dict)
+                or params.get('profile_id') != observation.get('profile_id')):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        candidate = params.get('candidate')
+        if (not isinstance(candidate, dict)
+                or not isinstance(candidate.get('company_name'), str)
+                or not candidate.get('company_name').strip()):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        candidate_website = (candidate.get('company_website')
+            or candidate.get('website_url') or '')
+        if (candidate_website and not _same_origin(candidate_website, source['career_url'])):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        if 'monitoring_source_id' in params:
+            if params.get('monitoring_source_id') != source['id']:
+                raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+            expected_revision = params.get('monitoring_revision')
+        else:
+            expected_revision = None
+        if 'discovery_request_id' in params:
+            request_id = params.get('discovery_request_id')
+            if not valid_identifier(request_id, 128):
+                raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+            request = connection.execute(select(
+                m.company_discovery_requests.c.company_id,
+                m.company_discovery_requests.c.operation_id,
+                m.company_discovery_requests.c.profile_id,
+            ).where(m.company_discovery_requests.c.id == request_id)).mappings().one_or_none()
+            if (request is None
+                    or request['company_id'] != source['company_id']
+                    or request['operation_id'] != operation_id
+                    or request['profile_id'] != observation.get('profile_id')):
+                raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        receipt_sha256 = _endpoint_binding_digest(payload)
+        link_id = identity(
+            "company-source-endpoint-bound-v1", source['id'], operation_id, receipt_sha256)
+        links = connection.execute(select(m.audit.c.id, m.audit.c.entity_id, m.audit.c.payload).where(
+            m.audit.c.id == link_id,
+            m.audit.c.entity_id == operation_id,
+            m.audit.c.action == _DISCOVERY_ENDPOINT_BINDING_ACTION,
+        )).mappings().all()
+        link_payload = links[0]['payload'] if len(links) == 1 else None
+        if (not isinstance(link_payload, dict)
+                or set(link_payload) != {
+                    'version', 'operation_id', 'company_source_id',
+                    'company_id', 'profile_id', 'receipt_sha256',
+                }
+                or type(link_payload.get('version')) is not int
+                or link_payload.get('version') != 1
+                or link_payload.get('operation_id') != operation_id
+                or link_payload.get('company_source_id') != source['id']
+                or link_payload.get('company_id') != source['company_id']
+                or link_payload.get('profile_id') != observation.get('profile_id')
+                or link_payload.get('receipt_sha256') != receipt_sha256):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        from services.company_discovery.monitoring import source_version
+        if (endpoint_url_provider(source['endpoint']) != observation.get('provider')
+                or not validate_endpoint_observation(
+                    observation,
+                    expected_role=ROLE_DISCOVERY_JOB_FEED,
+                    source_id=source['id'],
+                    company_id=source['company_id'],
+                    profile_id=observation.get('profile_id'),
+                    operation_id=operation_id,
+                    source_version=source_version(source),
+                    monitoring_revision=expected_revision)):
+            raise ValueError('COMPANY_SOURCE_DISCOVERY_OBSERVATION_INVALID')
+        return dict(observation)
+
+
 def directly_monitored(store, company_id, *, public=False, connection=None):
     with (nullcontext(connection) if connection is not None else store.engine.connect()) as connection:
         query = select(m.company_sources).where(m.company_sources.c.company_id == company_id)
@@ -1189,7 +1382,7 @@ def directly_monitored(store, company_id, *, public=False, connection=None):
             for source in connection.execute(query).mappings().all():
                 if source['collector_source_id']:
                     collector = connection.execute(select(m.job_sources).where(m.job_sources.c.id == source['collector_source_id'])).mappings().one()
-                    if collector['provider'] not in {'greenhouse', 'lever'}:
+                    if public_ats_provider_contract(collector['provider']) is None:
                         continue  # An aggregator is not an employer's directly monitored inventory.
                     from services.company_discovery.ats_enrollment import bound_company_source
                     from services.discovery.sources.errors import SourceError

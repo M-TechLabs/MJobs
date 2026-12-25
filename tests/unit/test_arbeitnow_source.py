@@ -620,7 +620,7 @@ def test_rate_wait_respects_schedule_and_cancellation_without_wall_clock_sleep()
             raise stop
 
     adapter = Arbeitnow(rate_limit=600, check=check)
-    with patch.object(arbeitnow, "time", SimpleNamespace(monotonic=lambda: instant[0], sleep=sleep)):
+    with patch.object(http_client, "time", SimpleNamespace(monotonic=lambda: instant[0], sleep=sleep)):
         adapter._wait_for_rate_limit()
         adapter._wait_for_rate_limit()
         assert instant[0] == pytest.approx(0.1)
