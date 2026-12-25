@@ -115,11 +115,15 @@ def build_contact_proposals(*, profile_id, company_id, company_purpose, job_id, 
         item_scope = {key: item.get(key) for key in scope}
         foreign_scope = any(value != scope[key] for key, value in item_scope.items())
 
+        # Validate every supplied URL before it can enter the raw evidence_json
+        # record, including review-only evidence that omits observed_at.
+        supplied_source = item.get("source_reference")
+        validated_source = _source_reference(supplied_source) if supplied_source else None
         # Incomplete provenance is reviewable but never promotion-eligible.
-        provenance_missing = not item.get("source_reference") or not item.get("observed_at")
+        provenance_missing = not supplied_source or not item.get("observed_at")
         source_reference = observed_at = None
         if not provenance_missing:
-            source_reference = _source_reference(item["source_reference"])
+            source_reference = validated_source
             observed_at = _timestamp(item["observed_at"])
 
         name = item.get("attributed_name")

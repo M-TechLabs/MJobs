@@ -407,10 +407,11 @@
       "summary": "Owns company identity resolution, trigger policy, official career-source discovery, automatic source enrollment, and immediate employer enumeration.",
       "requirements": [
         "MJ-REQ-054",
+        "MJ-REQ-056",
         "MJ-REQ-077",
         "MJ-REQ-083"
       ],
-      "sha256": "3c39d695cc187131cf67100f857b578cabfeed21309ae62070bab3ddb666bd35"
+      "sha256": "3d469c5370600de22edd3fd07d8562b024da98e0e6639d002a706211520c79c2"
     },
     {
       "path": "services/dedupe/AREA.md",
@@ -450,7 +451,7 @@
         "MJ-REQ-017.S06",
         "MJ-REQ-017.S09"
       ],
-      "sha256": "eb2b0f0a4587c0bdf1fe885d7e0af87dd2baac1128c0d62dfae9af4c166143da"
+      "sha256": "7c523c0e4acf7b23e6df94191d1b5e91f3c8676843bd5cda42856f10295d7b0c"
     },
     {
       "path": "services/documents/AREA.md",

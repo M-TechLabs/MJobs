@@ -119,6 +119,8 @@ describe('Career Ledger Automation screen (#1855)', () => {
     expect(limitsText).toContain('Per-company limit');
     expect(limitsText).toContain('1');
     expect(doc.querySelector('ul[aria-label="Automation rules"]')?.textContent).toContain('does not submit applications');
+    // The per-source submission policy editor is mounted inside the Automation screen.
+    expect(overview?.textContent).toContain('Source submission policy');
   });
 
   it('keeps unavailable counts exact and displays EmptyState / StatusChip when data is missing', () => {

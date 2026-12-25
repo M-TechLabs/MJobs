@@ -130,6 +130,7 @@ class ApplicationKitManifestMigrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             url = f"sqlite:///{(Path(directory) / 'kit-preserve.db').as_posix()}"
             config = self._config(url)
+            head = ScriptDirectory.from_config(config).get_current_head()
             engine = self._engine(url)
             try:
                 self._upgrade(config, url)
@@ -148,7 +149,7 @@ class ApplicationKitManifestMigrationTests(unittest.TestCase):
                     ))
                     self.assertEqual(connection.execute(text(
                         "SELECT version_num FROM alembic_version")).scalar_one(),
-                        ScriptDirectory.from_config(config).get_current_head())
+                        head)
             finally:
                 engine.dispose()
 

@@ -37,9 +37,14 @@ def source_submission_policy_for_profile(profile: Mapping) -> SourceSubmissionPo
     preferences = profile.get("preferences") if isinstance(profile, Mapping) else None
     if not isinstance(preferences, Mapping):
         return SourceSubmissionPolicy()
-    return SourceSubmissionPolicy.model_validate(
-        preferences.get("source_submission_policy") or {},
-    )
+    if "source_submission_policy" not in preferences:
+        return SourceSubmissionPolicy()
+    stored = preferences["source_submission_policy"]
+    if not isinstance(stored, Mapping):
+        # Present-but-non-mapping values (null, [], "", false, 0) must fail
+        # closed instead of falling back to the permissive defaults via "or {}".
+        raise ValueError("SOURCE_SUBMISSION_POLICY_INVALID")
+    return SourceSubmissionPolicy.model_validate(stored)
 
 
 def _global_switches(profile: Mapping) -> AutomationGlobalSwitches | None:

@@ -1,0 +1,162 @@
+{
+  "schema_version": 1,
+  "requirement": "MJ-REQ-056",
+  "issue": 57,
+  "title": "Company Discovery Triggers — transitive verified aggregator clusters and first-party collector failure rediscovery",
+  "recorded_at": "2026-12-22T21:15:00Z",
+  "status": "PARTIAL",
+  "base_revision": "dba1378a4fd9e55f4306bb8b9ae6df8cf214d9b7",
+  "tested_revision": "4d2be27bf0a390aeea8805541100a55d9d7fb0c0",
+  "branch": "MulattoTech/finish-57-triggers-remaining",
+  "pull_request": "https://github.com/M-TechLabs/MJobs/pull/1913",
+  "evidence_snapshot_note": "Source revision 4d2be27bf remediates the independent HOLD on 5304b1d2b. This file is a docs-only delta on top of it. executed_validation entries without a tested_revision ran on 67087adde and were not all repeated; entries marked 4d2be27bf ran on the source tree committed there.",
+  "implemented_slice": {
+    "summary": "REPEATED_AGGREGATOR_APPEARANCE now follows verified alias/domain links transitively (bounded to 64 deterministic ids and 8 hops) while still refusing unverified or name-only identity. Enabled first-party Greenhouse/Lever API collectors bound to exactly one enabled automatically-discovered verified company source queue one bounded profile-scoped KNOWN_SOURCE_BROKEN rediscovery after a structural break or three consecutive retryable failures. The exact running operation may pass its own backoff/cooldown, COLLECTING, and post-success recovered phases while binding, verified origin, profile policy/version, persisted last_failure_kind, candidate/resolution and fingerprint drift still fail closed; local authorization failure restores collector health. Added positive mocked end-to-end completion, health/replay, poisoning, no-egress, strategy, active-operation and cluster-cap tests plus manual/source-less explicit preference nonqueued coverage.",
+    "files": [
+      "packages/persistence/models.py",
+      "migrations/versions/20261222sf01_source_last_failure_kind.py",
+      "services/company_discovery/repeated_aggregator.py",
+      "services/company_discovery/source_failure.py",
+      "services/discovery/sources/collect.py",
+      "workers/tasks.py",
+      "services/company_discovery/AREA.md",
+      "services/discovery/sources/AREA.md",
+      "docs/OWNERSHIP_INDEX.json",
+      "tests/integration/test_repeated_aggregator_trigger_57.py",
+      "tests/integration/test_first_party_source_failure_57.py",
+      "tests/integration/test_preferred_company_discovery.py"
+    ],
+    "safety": "No live external provider fetches, no external submissions, no authority/policy/gate weakening, no settings/secrets changes. Tests use synthetic fixtures and mocked transports; existing disabled/revoked/unverified/ambiguous refusal paths remain."
+  },
+  "trigger_acceptance_mapping": [
+    {
+      "criterion": "a company repeatedly appears on aggregators",
+      "producer": "Automatic REPEATED_AGGREGATOR_APPEARANCE producer over persisted lineage with transitive verified alias/domain clustering (bounded to 64 ids); unverified name-only links remain excluded.",
+      "evidence": "tests/integration/test_repeated_aggregator_trigger_57.py"
+    },
+    {
+      "criterion": "a known company source breaks",
+      "producer": "Reviewed recurring company-feed monitoring queues KNOWN_SOURCE_BROKEN as before; enabled Greenhouse/Lever API collectors bound to exactly one enabled automatically-discovered verified employer source now also queue one bounded profile-scoped KNOWN_SOURCE_BROKEN rediscovery on structural failure or three consecutive retryable failures, executed with phase-aware revalidation and restored health.",
+      "evidence": "tests/integration/test_first_party_source_failure_57.py; tests/integration/test_company_source_monitoring.py"
+    },
+    {
+      "criterion": "the user marks a company preferred",
+      "producer": "Preferred-company decision records USER_PREFERRED_COMPANY with explicit job context or deterministic source-backed job selection; manual/source-less jobs preserve the preference with an explicit nonqueued outcome (job context now covered directly).",
+      "evidence": "tests/integration/test_preferred_company_discovery.py"
+    }
+  ],
+  "executed_validation": [
+    {
+      "command": "python -m pytest -q tests/integration/test_first_party_source_failure_57.py tests/integration/test_repeated_aggregator_trigger_57.py tests/integration/test_preferred_company_discovery.py tests/integration/test_route_save_discovery_providers_57.py tests/integration/test_company_discovery_trigger_matrix_054.py",
+      "result": "75 passed, 54 subtests passed",
+      "tested_revision": "4d2be27bf0a390aeea8805541100a55d9d7fb0c0"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_greenhouse_autodiscovery.py tests/integration/test_lever_autodiscovery.py tests/integration/test_source_collection_error_categories.py tests/integration/test_company_source_monitoring.py tests/integration/test_company_discovery.py tests/integration/test_company_saves_57.py",
+      "result": "99 passed, 22 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_company_redirect_discovery_57.py tests/integration/test_company_discovery_origin_review_55.py tests/integration/test_company_discovery_policy.py tests/integration/test_public_company_discovery.py tests/integration/test_reviewed_employer_route_save.py tests/integration/test_monitored_source_change_297.py tests/integration/test_reviewed_employer_identity_continuity.py tests/integration/test_source_health_snapshot.py",
+      "result": "136 passed, 33 skipped (PostgreSQL-only), 69 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_acceptance_source_containment.py tests/unit/test_application_redirect_ats_hint_57.py tests/unit/test_operation_types_contract_sustain_158.py tests/unit/test_discovery_retry_policy.py tests/unit/test_collection_completion_403.py tests/unit/test_company_discovery_queue_status.py tests/unit/test_company_discovery_worker.py tests/integration/test_acceptance_native_employer.py tests/integration/test_acceptance_public_employer.py",
+      "result": "104 passed, 163 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_ats_migration_retention.py tests/integration/test_verified_ats_migration_78.py tests/integration/test_monitored_source_replacement_297.py tests/integration/test_company_workspace.py tests/integration/test_source_quality.py tests/integration/test_source_retry_after_persistence.py",
+      "result": "61 passed, 29 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_first_party_source_failure_57.py tests/integration/test_repeated_aggregator_trigger_57.py tests/integration/test_preferred_company_discovery.py",
+      "result": "52 passed"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_migration_graph.py tests/integration/test_company_sources_migration.py tests/integration/test_company_source_monitoring_migration.py tests/integration/test_greenhouse_autodiscovery.py tests/integration/test_lever_autodiscovery.py tests/integration/test_source_collection_error_categories.py tests/integration/test_company_source_monitoring.py",
+      "result": "57 passed, 14 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_company_discovery.py tests/integration/test_company_saves_57.py tests/integration/test_route_save_discovery_providers_57.py tests/integration/test_company_discovery_trigger_matrix_054.py tests/integration/test_company_discovery_policy.py",
+      "result": "91 passed, 32 skipped (PostgreSQL-only), 75 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/unit/test_acceptance_source_containment.py tests/unit/test_collection_completion_403.py tests/unit/test_company_discovery_worker.py tests/integration/test_acceptance_native_employer.py tests/integration/test_acceptance_public_employer.py tests/integration/test_company_redirect_discovery_57.py tests/integration/test_reviewed_employer_route_save.py",
+      "result": "141 passed, 1 skipped (PostgreSQL-only), 77 subtests passed"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_ats_migration_retention.py tests/integration/test_verified_ats_migration_78.py tests/integration/test_company_workspace.py tests/integration/test_source_quality.py tests/integration/test_source_retry_after_persistence.py",
+      "result": "51 passed, 29 subtests passed"
+    },
+    {
+      "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; python -m tools.verification.reference_provenance; git diff --check",
+      "result": "catalogue PASS; progress journal PASS; dashboard CURRENT; repository policy PASS (0 errors); reference provenance PASS; diff-check clean"
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit 67087adde; tools.dev.prepush.scan_secrets(root, origin/main)",
+      "result": "commit provenance PASS (8 source files); secret scan result recorded after push of final head; earlier scan 0 findings over 4945 files and 971 branch-diff lines"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_first_party_source_failure_57.py tests/integration/test_repeated_aggregator_trigger_57.py tests/integration/test_preferred_company_discovery.py",
+      "result": "56 passed, 12 subtests passed",
+      "tested_revision": "4d2be27bf0a390aeea8805541100a55d9d7fb0c0"
+    },
+    {
+      "command": "python -m pytest -q test_acceptance_205_b40d54, test_ats_migration_retention, test_company_discovery_idempotency, test_company_discovery_trigger_matrix_054, test_company_source_monitoring, test_monitored_source_change_297, test_verified_ats_migration_78, test_reviewed_employer_route_save, test_company_redirect_discovery_57, test_greenhouse, test_lever_autodiscovery (tests/integration)",
+      "result": "173 passed, 4 skipped, 61 subtests passed",
+      "tested_revision": "4d2be27bf0a390aeea8805541100a55d9d7fb0c0"
+    },
+    {
+      "command": "python -m pytest -q <the 75 other tests/unit and tests/integration files that mention COMPANY_DISCOVER, queue_company_discovery, employer_cluster or source_broken>",
+      "result": "1102 passed, 101 skipped, 1298 subtests passed",
+      "tested_revision": "4d2be27bf0a390aeea8805541100a55d9d7fb0c0"
+    },
+    {
+      "command": "catalogue; progress validate; progress_dashboard --check; tools.ci.check_repository; reference_provenance; commit_provenance; git diff --check; tools.dev.prepush.scan_secrets against origin/main",
+      "result": "all PASS; secret scan 0 findings over 4946 files and 1443 branch-diff lines",
+      "tested_revision": "4d2be27bf0a390aeea8805541100a55d9d7fb0c0"
+    }
+  ],
+  "remaining_criteria_and_blockers": [
+    "NEW_ATS_TENANT approval/collection for Ashby, Workable, SmartRecruiters, Jobvite and Workday remains refused with VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED; no new provider collectors or enrollment were added in this safe slice (only Greenhouse/Lever bounded collectors exist).",
+    "Legacy or unbound configured first-party collectors without exactly one enabled, automatically discovered, verified bound company source still only update health/backoff; there is no employer/profile binding against which to safely queue rediscovery. The persisted last_failure_kind column requires the new Alembic revision 20261222sf01 to be applied on PostgreSQL deployments; PostgreSQL migration execution was NOT_RUN locally.",
+    "Unverified name-only cross-aggregator identity remains intentionally excluded under the identity contract; coordinator sign-off is still needed to treat the safe identity-backed transitive verified-cluster scope as accepted for the checklist item.",
+    "Manual/source-less job capture retains the explicit nonqueued outcome; tests confirm the preference is preserved without inventing posting-candidate lineage.",
+    "Process gates: push of the remediated head, migration re-parent after #75, full hosted CI / required with heavy jobs, PostgreSQL/Redis integration, fresh independent non-author exact-head GO, and coordinator integration/issue closure. No merge, auto-arm, settings or secrets changes were made."
+  ],
+  "audit_remediation": {
+    "audited_head": "5304b1d2b8a0d29be46b05821ec71e1e43b86827",
+    "findings": [
+      "Marker stripping: broken-source authority is now derived from the queued-rediscovery ledger row and the content-derived operation id as well as params. Stripped or partial markers block before client creation; an unmodified explicit KNOWN_SOURCE_BROKEN request is still admitted.",
+      "Failure classification: only SourceBrokenAuthorizationError restores collector health; other public-fetch failures are recorded as provider failures.",
+      "Cluster expansion: each neighbor query is ordered and limited in SQL to the remaining cluster capacity.",
+      "Backoff/cooldown bypass: bound to the named broken collector id and tested against a second configured source.",
+      "Closing reference: the coordinator corrected the PR body; closingIssuesReferences was verified empty and issue 57 OPEN on 2026-12-22."
+    ],
+    "regression_check": "On a scratch export of 5304b1d2b (with the new exception name aliased so the tests import), the marker-stripping, explicit-request, failure-classification and SQL-bound tests failed; all pass on 4d2be27bf."
+  },
+  "hosted_checks_on_5304b1d2b": {
+    "executed_and_passed": [
+      "CI / required (aggregate over skipped heavy jobs)",
+      "Repository / policy and docs",
+      "Scope jobs",
+      "Scoring / browser acceptance",
+      "DeepSeek first-pass (comment-only, not a GO)"
+    ],
+    "not_executed": [
+      "Python / unit and integrity",
+      "Web / Vitest and production build",
+      "Integration shards",
+      "Disposable Compose run",
+      "Dependency review",
+      "Secret scan"
+    ],
+    "note": "The successful Integration / PostgreSQL and Redis and connected-acceptance results on the draft were skip-path aggregators. They ran no PostgreSQL, Redis or connected tests."
+  },
+  "not_run_on_4d2be27bf": [
+    "Full tests/unit suite, web tests and build, browser tests",
+    "PostgreSQL and Redis integration, including 20261222sf01 upgrade/downgrade on PostgreSQL",
+    "Hosted checks (not pushed)",
+    "Independent exact-head audit"
+  ],
+  "migration_order": "Planned order: the #75 migration 20261221cp01 lands first; it and 20261222sf01 both revise 20261220st02. After it lands, re-parent 20261222sf01 to 20261221cp01, confirm a single Alembic head and re-audit before push. It had not landed at origin/main 76d927eb3."
+}
