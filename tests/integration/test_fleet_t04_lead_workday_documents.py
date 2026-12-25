@@ -49,6 +49,11 @@ class WorkdayDocumentFlowTests(unittest.TestCase):
             result = self.execute(queued["operation_id"])
         self.assertEqual(result["status"], "COMPLETED", result)
         preflight.assert_called_once()
+        preflight_fields, preflight_snapshots = preflight.call_args.args
+        self.assertIn({"kind": "supporting-document", "required": False,
+                       "ambiguous": False}, preflight_fields)
+        self.assertEqual([item.kind for item in preflight_snapshots],
+                         ["resume", "cover-letter", "supporting-document"])
         self.client.close()
         self.store.engine.dispose()
         self.store = self._new_store()
@@ -147,6 +152,23 @@ class WorkdayDocumentFlowTests(unittest.TestCase):
         _, body, queued = self.review_and_queue("manifest-mismatch")
         with patch("services.applications.controlled_dry_run.run_browser",
                    return_value={"documents": [], "pages": []}):
+            result = self.execute(queued["operation_id"])
+        self.assertEqual(result["status"], "BLOCKED", result)
+        saved = self.client.get(self.path() + "/runs/" + body["request_id"]).json()
+        self.assertEqual(saved["error_code"], "CONTROLLED_DRY_RUN_DOCUMENT_CHANGED")
+        self.assertIsNone(saved["receipt"])
+
+    def test_selected_supporting_document_must_appear_in_browser_manifest(self):
+        self._select()
+        _, body, queued = self.review_and_queue("supporting-manifest-mismatch")
+        from services.applications import controlled_dry_run
+        current = controlled_dry_run.preview(self.store, "fixture", self.application_id)
+        prepared, supporting = controlled_dry_run._snapshots(self.store, self.root, current)
+        self.assertEqual(len(prepared), 2)
+        self.assertEqual([item.kind for item in supporting], ["supporting-document"])
+        with patch("services.applications.controlled_dry_run.run_browser",
+                   return_value={"documents": [item.manifest() for item in prepared],
+                                 "pages": []}):
             result = self.execute(queued["operation_id"])
         self.assertEqual(result["status"], "BLOCKED", result)
         saved = self.client.get(self.path() + "/runs/" + body["request_id"]).json()

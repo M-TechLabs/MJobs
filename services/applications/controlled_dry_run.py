@@ -469,11 +469,13 @@ def execute(store, output_dir, operation, *, check):
         if current["provider"] == "workday":
             from services.applications.adapters.workday_uploads import preflight_workday_uploads
             preflight_manifest = preflight_workday_uploads([
-                {"kind": field["key"].replace("_", "-"),
+                {"kind": ("supporting-document"
+                          if field["key"] == "supporting_documents"
+                          else field["key"].replace("_", "-")),
                  "required": field["required"], "ambiguous": False}
                 for field in current["fields"]
-                if field["type"] == "file" and field["key"] != "supporting_documents"
-            ], prepared)
+                if field["type"] == "file"
+            ], [*prepared, *supporting])
         execution_check()
         capture_root = None
         if os.environ.get("MJOBS_BROWSER_DEBUG_CAPTURE", "0") == "1":
@@ -482,7 +484,7 @@ def execute(store, output_dir, operation, *, check):
         browser_result = run_browser(current, prepared, supporting, check=execution_check,
                                      **capture_options)
         if (preflight_manifest is not None
-                and browser_result["documents"][:len(preflight_manifest)] != preflight_manifest):
+                and browser_result["documents"] != preflight_manifest):
             raise ControlledDryRunError("CONTROLLED_DRY_RUN_DOCUMENT_CHANGED")
     except (ControlledDryRunError, OperationCancelled, OperationTimedOut):
         raise
