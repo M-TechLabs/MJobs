@@ -1,8 +1,10 @@
 """Local-only job-task API seam authorization and reminder persistence tests."""
+from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 import unittest
 from unittest.mock import patch
+from zoneinfo import ZoneInfo
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -16,6 +18,7 @@ from services.tracking.job_tasks import create_job_task
 from tests.integration.test_spine import PROFILE
 
 _DEFAULT_AUTHORITY = object()
+_DEFAULT_APPLICATION_AUTHORITY = object()
 
 
 class JobTasksRoutes458Tests(unittest.TestCase):
@@ -67,11 +70,16 @@ class JobTasksRoutes458Tests(unittest.TestCase):
         self.store.engine.dispose()
         self.directory.cleanup()
 
-    def client(self, resolver=None, authority=_DEFAULT_AUTHORITY):
+    def client(self, resolver=None, authority=_DEFAULT_AUTHORITY,
+               application_authority=_DEFAULT_APPLICATION_AUTHORITY):
         app = FastAPI()
         if authority is _DEFAULT_AUTHORITY:
             authority = self.job_authority
-        app.include_router(create_job_tasks_router(self.store, resolver, authority))
+        if application_authority is _DEFAULT_APPLICATION_AUTHORITY:
+            app.include_router(create_job_tasks_router(self.store, resolver, authority))
+        else:
+            app.include_router(create_job_tasks_router(
+                self.store, resolver, authority, application_authority))
         return TestClient(app)
 
     def job_authority(self, connection, profile_id, job_id):
@@ -459,6 +467,218 @@ class JobTasksRoutes458Tests(unittest.TestCase):
                         {"request_id": 5}, {"request_id": "ok", "extra": True}):
                 response = client.post("/profiles/fixture/task-reminders/any/ack", json=bad)
                 self.assertEqual(response.status_code, 422, bad)
+
+    def test_application_linked_task_routes_persist_and_reject_foreign_links(self):
+        other_version = self.store.profile("other")["version"]
+        with self.store.engine.begin() as connection:
+            connection.execute(m.applications.insert().values(
+                id="application-foreign", job_id="job-application",
+                route_id="route-job-application", profile_id="other",
+                profile_version=other_version, state="DRAFT", target="MOCK",
+                fact_ids=[], trace={}, document_version=1, confirmation=None,
+                created_at="2026-12-14T12:00:00+00:00", submitted_at=None))
+        base = "/profiles/fixture/jobs/job-application/tasks"
+        body = {"title": "Application-linked task", "due_local": "2999-03-10T09:00",
+                "timezone": "UTC", "request_id": "app-link-create",
+                "application_id": "application-fixture"}
+        with self.client(lambda _p: QuietHoursPolicy()) as client:
+            created = client.post(base, json=body)
+            self.assertEqual(created.status_code, 200, created.text)
+            task_id = created.json()["id"]
+            self.assertEqual(created.json()["application_id"], "application-fixture")
+            self.assertEqual(client.post(base, json=body).json()["id"], task_id)
+            read = client.get(base)
+            self.assertEqual(read.status_code, 200, read.text)
+            self.assertEqual(read.json()[0]["application_id"], "application-fixture")
+
+            # Editing other fields without sending application_id preserves the explicit link.
+            title_edit = {key: value for key, value in body.items()
+                          if key != "application_id"}
+            kept = client.post(f"{base}/{task_id}/edit", json={
+                **title_edit, "title": "Renamed linked task", "request_id": "app-link-title"})
+            self.assertEqual(kept.status_code, 200, kept.text)
+            self.assertEqual(kept.json()["application_id"], "application-fixture")
+            # An explicit null clears the link; an explicit id restores it.
+            cleared = client.post(f"{base}/{task_id}/edit", json={
+                **title_edit, "request_id": "app-link-clear", "application_id": None})
+            self.assertEqual(cleared.status_code, 200, cleared.text)
+            self.assertIsNone(cleared.json()["application_id"])
+            restored = client.post(f"{base}/{task_id}/edit", json={
+                **title_edit, "request_id": "app-link-restore",
+                "application_id": "application-fixture"})
+            self.assertEqual(restored.status_code, 200, restored.text)
+            self.assertEqual(restored.json()["application_id"], "application-fixture")
+
+            before = self.row_count(m.audit)
+            for path, bad_body in (
+                    (base, {**body, "request_id": "missing-app",
+                            "application_id": "application-missing"}),
+                    (base, {**body, "request_id": "foreign-app",
+                            "application_id": "application-foreign"}),
+                    ("/profiles/fixture/jobs/job-current/tasks",
+                     {**body, "request_id": "other-job-app",
+                      "application_id": "application-fixture"})):
+                response = client.post(path, json=bad_body)
+                self.assertEqual(response.status_code, 404, (path, response.text))
+            for bad_application in ("", " application-fixture ", "x" * 201, 5, True):
+                response = client.post(base, json={
+                    **body, "request_id": "bad-app", "application_id": bad_application})
+                self.assertEqual(response.status_code, 422, (bad_application, response.text))
+            wrong_job_edit = client.post(
+                f"/profiles/fixture/jobs/job-current/tasks/missing/edit",
+                json={**title_edit, "request_id": "wrong-job-edit",
+                      "application_id": "application-fixture"})
+            self.assertEqual(wrong_job_edit.status_code, 404, wrong_job_edit.text)
+            self.assertEqual(self.row_count(m.audit), before)
+            self.assertEqual(self.row_count(m.applications), 2)
+
+            # The task panel does not create or advance an application from task writes.
+            application = client.get("/profiles/fixture/jobs/job-application/tasks").json()
+            self.assertEqual([item["id"] for item in application], [task_id])
+            snoozed = client.post(f"{base}/{task_id}/snooze", json={
+                "until_local": "2999-03-11T09:00", "timezone": "UTC",
+                "request_id": "app-link-snooze"})
+            self.assertEqual(snoozed.status_code, 200, snoozed.text)
+            self.assertEqual(snoozed.json()["application_id"], "application-fixture")
+            completed = client.post(f"{base}/{task_id}/complete",
+                                    json={"request_id": "app-link-complete"})
+            self.assertEqual(completed.status_code, 200, completed.text)
+            self.assertEqual(completed.json()["application_id"], "application-fixture")
+            self.assertEqual(self.row_count(m.applications), 2)
+            with self.store.engine.connect() as connection:
+                state = connection.execute(select(m.applications.c.state).where(
+                    m.applications.c.id == "application-fixture")).scalar_one()
+            self.assertEqual(state, "DRAFT")
+
+    def test_application_clear_and_relink_authorize_deny_all_without_clearing(self):
+        base = "/profiles/fixture/jobs/job-application/tasks"
+        body = {"title": "Linked task", "due_local": "2999-03-10T09:00",
+                "timezone": "UTC", "request_id": "clear-create",
+                "application_id": "application-fixture"}
+        with self.client(lambda _p: QuietHoursPolicy()) as client:
+            created = client.post(base, json=body)
+            self.assertEqual(created.status_code, 200, created.text)
+            task_id = created.json()["id"]
+        edit = {"title": "Linked task", "due_local": "2999-03-10T09:00",
+                "timezone": "UTC"}
+        before = self.row_count(m.audit)
+        deny_all = lambda _connection, _profile_id, _job_id, _application_id: False
+        for authority in (deny_all, None):
+            with self.client(lambda _p: QuietHoursPolicy(),
+                             application_authority=authority) as client:
+                for request_id, payload in (
+                        ("deny-clear", {**edit, "request_id": "deny-clear",
+                                        "application_id": None}),
+                        ("deny-omit", {**edit, "request_id": "deny-omit"}),
+                        ("deny-relink", {**edit, "request_id": "deny-relink",
+                                         "application_id": "application-fixture"})):
+                    response = client.post(f"{base}/{task_id}/edit", json=payload)
+                    expected = 503 if (authority is None and request_id == "deny-relink") else 404
+                    self.assertEqual(response.status_code, expected,
+                                     (authority, request_id, response.text))
+                self.assertEqual(self.row_count(m.audit), before)
+        with self.client(lambda _p: QuietHoursPolicy()) as client:
+            tasks = client.get(base).json()
+            self.assertEqual([(row["id"], row["application_id"]) for row in tasks],
+                             [(task_id, "application-fixture")])
+            self.assertEqual([event["type"] for event in tasks[0]["history"]], ["created"])
+
+    def test_application_linked_task_production_authority_routes(self):
+        body = {"title": "Linked via production authority", "due_local": "2999-03-10T09:00",
+                "timezone": "UTC", "request_id": "prod-app-link",
+                "application_id": "application-fixture"}
+        with self.client(lambda _p: QuietHoursPolicy(),
+                         authority=profile_job_authority) as client:
+            allowed = client.post("/profiles/fixture/jobs/job-application/tasks",
+                                  json=body)
+            self.assertEqual(allowed.status_code, 200, allowed.text)
+            self.assertEqual(allowed.json()["application_id"], "application-fixture")
+            before = self.row_count(m.audit)
+            for path in ("/profiles/fixture/jobs/job-current/tasks",
+                         "/profiles/other/jobs/job-application/tasks"):
+                self.assertEqual(client.post(path, json={
+                    **body, "request_id": "prod-app-denied"}).status_code, 404, path)
+            self.assertEqual(self.row_count(m.audit), before)
+
+    def test_application_linked_reminders_expose_application_context(self):
+        now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
+        due_local = (now - timedelta(minutes=2)).astimezone(
+            ZoneInfo("America/Chicago")).replace(tzinfo=None).isoformat(timespec="minutes")
+        allow = lambda _connection, _profile_id, _job_id, _application_id: True
+        linked = create_job_task(
+            self.store, "fixture", "job-application", "Prepare application follow-up",
+            due_local, "America/Chicago", "linked-reminder-route",
+            application_id="application-fixture", authorize_application=allow)
+        unlinked = create_job_task(
+            self.store, "fixture", "job-current", "Job-only reminder",
+            due_local, "America/Chicago", "unlinked-reminder-route")
+        # A damaged cross-job link must not enrich the reminder with another job's application.
+        cross_job = create_job_task(
+            self.store, "fixture", "job-current", "Cross-job stale link",
+            due_local, "America/Chicago", "cross-job-reminder-route",
+            application_id="application-fixture", authorize_application=allow)
+        with self.client(lambda _p: QuietHoursPolicy()) as client:
+            scan = client.post("/profiles/fixture/task-reminders/scan")
+            pending = client.get("/profiles/fixture/task-reminders")
+        self.assertEqual(scan.status_code, 200, scan.text)
+        self.assertEqual(pending.status_code, 200, pending.text)
+        self.assertEqual(pending.json(), scan.json())
+        rows = {row["task_id"]: row for row in scan.json()}
+        self.assertEqual(rows[linked["id"]]["application_id"], "application-fixture")
+        self.assertEqual(rows[linked["id"]]["application_state"], "DRAFT")
+        self.assertEqual(rows[linked["id"]]["application_target"], "MOCK")
+        self.assertEqual(rows[linked["id"]]["job_title"], "Synthetic job-application")
+        self.assertTrue(rows[linked["id"]]["company"])
+        self.assertIsNone(rows[unlinked["id"]]["application_id"])
+        self.assertNotIn("application_state", rows[unlinked["id"]])
+        self.assertEqual(rows[cross_job["id"]]["application_id"], "application-fixture")
+        self.assertIsNone(rows[cross_job["id"]]["application_state"])
+        self.assertIsNone(rows[cross_job["id"]]["application_target"])
+        self.assertEqual(rows[cross_job["id"]]["job_title"], "Synthetic job-current")
+        with self.client(lambda _p: QuietHoursPolicy()) as client:
+            ack = client.post(
+                f"/profiles/fixture/task-reminders/{rows[linked['id']]['reminder_id']}/ack",
+                json={"request_id": "linked-reminder-ack"})
+            self.assertEqual(ack.status_code, 200, ack.text)
+            remaining = client.get("/profiles/fixture/task-reminders").json()
+            self.assertEqual({row["task_id"] for row in remaining},
+                             {unlinked["id"], cross_job["id"]})
+
+    def test_application_link_authority_fails_closed_when_unavailable(self):
+        base = "/profiles/fixture/jobs/job-application/tasks"
+        body = {"title": "Linked task", "due_local": "2999-03-10T09:00",
+                "timezone": "UTC", "request_id": "closed-app-link",
+                "application_id": "application-fixture"}
+        with self.client(lambda _p: QuietHoursPolicy(),
+                         application_authority=None) as client:
+            response = client.post(base, json=body)
+            self.assertEqual(response.status_code, 503, response.text)
+            self.assertEqual(self.row_count(m.audit, action="JOB_TASK_CREATED"), 0)
+        task = self.create_task("fixture", "job-application", "closed-existing")
+        allow = lambda _connection, _profile_id, _job_id, _application_id: True
+        linked = create_job_task(
+            self.store, "fixture", "job-application", "Existing linked task",
+            "2999-03-10T09:00", "UTC", "closed-existing-link",
+            application_id="application-fixture", authorize_application=allow)
+        self.assertEqual(linked["application_id"], "application-fixture")
+        before = self.row_count(m.audit)
+        with self.client(lambda _p: QuietHoursPolicy(),
+                         application_authority=None) as client:
+            # Unlinked tasks keep working on job authority; linked task lifecycle is denied.
+            self.assertEqual(client.post(
+                f"/profiles/fixture/jobs/job-current/tasks",
+                json={**body, "request_id": "unlinked-only",
+                      "application_id": None}).status_code, 200)
+            before = self.row_count(m.audit)
+            self.assertEqual(client.post(
+                f"{base}/{linked['id']}/complete",
+                json={"request_id": "closed-complete"}).status_code, 404)
+            self.assertEqual(client.post(
+                f"{base}/{linked['id']}/edit",
+                json={"title": "Denied", "due_local": "2999-03-10T09:00",
+                      "timezone": "UTC", "request_id": "closed-edit"}).status_code, 404)
+            self.assertEqual(self.row_count(m.audit), before)
+            self.assertEqual(task["status"], "OPEN")
 
 
 if __name__ == "__main__":

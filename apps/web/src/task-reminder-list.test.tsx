@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { fireEvent, getByRole, waitFor } from '@testing-library/dom';
+import { fireEvent, getByRole, queryByRole, waitFor } from '@testing-library/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { TaskReminderList } from './task-reminder-list';
 import type { JobTaskReminder } from './job-tasks';
@@ -69,5 +69,33 @@ describe('profile task reminder list', () => {
       <TaskReminderList profileId="fixture" client={client} onOpenJob={vi.fn()}/>));
     await waitFor(() => expect(container.textContent).toContain('could not be loaded'));
     expect(container.textContent).not.toContain('No task reminders are due.');
+  });
+
+  it('shows explicit application context and opens the linked application when wired', async () => {
+    const linked = { ...reminder, application_id: 'app-1',
+      application_state: 'DRAFT', application_target: 'MOCK' };
+    const client = {
+      readReminders: vi.fn().mockResolvedValue([linked]),
+      acknowledgeReminder: vi.fn().mockResolvedValue(undefined),
+    };
+    const onOpenJob = vi.fn();
+    const onOpenApplication = vi.fn();
+    await act(async () => root.render(
+      <TaskReminderList profileId="fixture" client={client} onOpenJob={onOpenJob}
+        onOpenApplication={onOpenApplication}/>));
+    await waitFor(() => expect(container.textContent).toContain('Application-linked task'));
+    expect(container.textContent).toContain('application state DRAFT');
+    expect(container.querySelector('[data-application-id="app-1"]')).toBeTruthy();
+    fireEvent.click(getByRole(container, 'button', { name: 'Open application for Follow up' }));
+    expect(onOpenApplication).toHaveBeenCalledWith('app-1', 'job-9');
+    fireEvent.click(getByRole(container, 'button', { name: 'Open job for Follow up' }));
+    expect(onOpenJob).toHaveBeenCalledWith('job-9');
+
+    await act(async () => root.unmount());
+    root = createRoot(container);
+    await act(async () => root.render(
+      <TaskReminderList profileId="fixture" client={client} onOpenJob={onOpenJob}/>));
+    await waitFor(() => expect(container.textContent).toContain('Application-linked task'));
+    expect(queryByRole(container, 'button', { name: 'Open application for Follow up' })).toBeNull();
   });
 });

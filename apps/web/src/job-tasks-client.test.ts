@@ -42,4 +42,23 @@ describe('jobTasksClient', () => {
     await expect(jobTasksClient.create('p', 'j', {
       title: '', due_local: 'bad', timezone: 'Mars/Base', request_id: 'r' })).rejects.toThrow('Task request is invalid');
   });
+
+  it('sends explicit application links on create and edit without changing job-scoped routes', async () => {
+    const fetchMock = mockFetch(200, { id: 't', application_id: 'app-1' });
+    await jobTasksClient.create('p', 'j', {
+      title: 'Linked task', due_local: '2999-01-01T09:00', timezone: 'UTC',
+      application_id: 'app-1', request_id: 'create-linked' });
+    await jobTasksClient.edit('p', 'j', 't', {
+      title: 'Unlinked task', due_local: '2999-01-01T09:00', timezone: 'UTC',
+      application_id: null, request_id: 'edit-unlinked' });
+    const calls = fetchMock.mock.calls as unknown as [string, RequestInit][];
+    expect(String(calls[0][0])).toContain('/profiles/p/jobs/j/tasks');
+    expect(JSON.parse(String(calls[0][1].body))).toEqual({
+      title: 'Linked task', due_local: '2999-01-01T09:00', timezone: 'UTC',
+      application_id: 'app-1', request_id: 'create-linked' });
+    expect(String(calls[1][0])).toContain('/profiles/p/jobs/j/tasks/t/edit');
+    expect(JSON.parse(String(calls[1][1].body))).toEqual({
+      title: 'Unlinked task', due_local: '2999-01-01T09:00', timezone: 'UTC',
+      application_id: null, request_id: 'edit-unlinked' });
+  });
 });

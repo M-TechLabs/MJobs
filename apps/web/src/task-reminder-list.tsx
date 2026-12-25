@@ -6,10 +6,11 @@ type Client = Pick<JobTaskClient, 'readReminders' | 'scanReminders' | 'acknowled
 const UNAVAILABLE = 'Task reminders could not be loaded. Try checking again.';
 
 /** Every pending reminder for one profile. Mount with a key per profile. */
-export function TaskReminderList({ profileId, client, onOpenJob }: {
+export function TaskReminderList({ profileId, client, onOpenJob, onOpenApplication }: {
   profileId: string;
   client: Client;
   onOpenJob(jobId: string): void;
+  onOpenApplication?(applicationId: string, jobId: string): void;
 }) {
   const [reminders, setReminders] = useState<JobTaskReminder[] | null>(null);
   const [busy, setBusy] = useState(false);
@@ -45,9 +46,17 @@ export function TaskReminderList({ profileId, client, onOpenJob }: {
         </button>
       </li> : <li key={reminder.reminder_id}>
         <strong>{reminder.title}</strong> · {reminder.job_title} at {reminder.company} · due {reminder.due_at}
+        {reminder.application_id && <p data-application-id={reminder.application_id}>
+          Application-linked task{reminder.application_state
+            ? ` · application state ${reminder.application_state}` : ''}.
+        </p>}
         <button type="button" onClick={() => onOpenJob(reminder.job_id)}>
           Open job for {reminder.title}
         </button>
+        {reminder.application_id && onOpenApplication && <button type="button"
+          onClick={() => onOpenApplication(reminder.application_id!, reminder.job_id)}>
+          Open application for {reminder.title}
+        </button>}
         <button type="button" disabled={busy} onClick={() => void run(async () => {
           await client.acknowledgeReminder(profileId, reminder.reminder_id,
             { request_id: crypto.randomUUID() });
