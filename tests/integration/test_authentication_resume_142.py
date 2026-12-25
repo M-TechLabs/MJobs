@@ -22,6 +22,7 @@ from services.documents.generate import prepare
 from services.applications.browser_profile_metadata import read_browser_profile_metadata
 from services.applications.browser_profiles import browser_profile_path
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 @contextmanager
@@ -50,6 +51,7 @@ class AuthenticationMidFlowResumeTests(unittest.TestCase):
         self.origin = self.fixture.__enter__()
         self.addCleanup(self.fixture.__exit__, None, None, None)
         discover(self.store, self.origin, "fixture")
+        verify_discovered_jobs(self.store)
         job = self.store.jobs("fixture")[0]
         self.application_id = prepare(self.store, job["id"], "fixture", self.root)
         with self.store.engine.begin() as connection:

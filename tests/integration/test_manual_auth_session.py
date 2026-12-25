@@ -17,6 +17,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class ManualAuthSessionApiTests(unittest.TestCase):
@@ -33,6 +34,7 @@ class ManualAuthSessionApiTests(unittest.TestCase):
         self.origin = self.fixture.__enter__()
         self.addCleanup(self.fixture.__exit__, None, None, None)
         discover(self.store, self.origin, "fixture")
+        verify_discovered_jobs(self.store)
         job = self.store.jobs("fixture")[0]
         self.application_id = prepare(self.store, job["id"], "fixture", self.root)
         with self.store.engine.begin() as connection:

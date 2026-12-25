@@ -34,6 +34,7 @@ from services.documents.private_storage import (
     PrivateStorageError, create_private_directory, require_private_directory,
     require_private_file_descriptor, require_private_file_path,
 )
+from services.company_discovery.domains import exact_company_name_key
 from services.documents.uploads import validate_resume
 from services.tracking.applications import (
     EXTERNAL_REPORT_SOURCES,
@@ -242,6 +243,7 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
     normalized_history = {}
     history_limits = {
         "companies": 10_000, "jobs": 10_000, "application_routes": 10_000,
+        "confirmed_company_names": 10_000,
         "job_matches": 10_000, "applications": 10_000,
         "application_tracking": 10_000,
         "application_route_choices": 10_000, "documents": 10_000, "attempts": 10_000,
@@ -290,6 +292,18 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
             raise ProfileRestoreInvalidPlan("Restore route linkage is invalid")
         if not all(isinstance(row.get(key), str) for key in ("provider", "tenant", "requisition", "url")):
             raise ProfileRestoreInvalidPlan("Restore route is invalid")
+    company_names = {row["id"]: row.get("name") for row in normalized_history["companies"]}
+    confirmed_company_ids = set()
+    for row in normalized_history["confirmed_company_names"]:
+        company_id = row.get("company_id")
+        if (company_id not in company_ids or company_id in confirmed_company_ids
+                or not exact_company_name_key(row.get("company_name"))
+                or row["company_name"] != company_names[company_id]
+                or not isinstance(row.get("job_id"), str)
+                or not isinstance(row.get("created_at"), str)
+                or len(row["created_at"]) > 64):
+            raise ProfileRestoreInvalidPlan("Restore company confirmation is invalid")
+        confirmed_company_ids.add(company_id)
     for row in normalized_history["applications"]:
         if (row.get("job_id") not in job_ids or row.get("route_id") not in route_ids
                 or not isinstance(row.get("state"), str) or not isinstance(row.get("target"), str)
@@ -822,6 +836,20 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                     requisition=row["requisition"], title=row["title"],
                     description=row["description"], skills=row["skills"],
                     location=row["location"], remote_type=row["remote_type"], attributes={},
+                ))
+            # The user's own exact-name confirmations follow the recreated
+            # companies, scoped to the new profile only.
+            for row in history["confirmed_company_names"]:
+                restored_company_id = company_ids[row["company_id"]]
+                restored_job_id = job_ids.get(row["job_id"]) or next(
+                    job_ids[route["job_id"]] for route in history["application_routes"]
+                    if route["company_id"] == row["company_id"])
+                connection.execute(m.company_name_confirmations.insert().values(
+                    id=identity("company-name-confirmation", profile["id"],
+                                restored_company_id),
+                    profile_id=profile["id"], company_id=restored_company_id,
+                    company_name=row["company_name"], job_id=restored_job_id,
+                    created_at=row["created_at"],
                 ))
             archived_discovery = []
             for row in history["company_discovery_history"]:

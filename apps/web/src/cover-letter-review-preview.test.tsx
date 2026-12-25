@@ -51,6 +51,16 @@ describe('user-reviewed cover letter preview',()=>{
     expect(result.job_id).toBe('job-exact');
   });
 
+  it('shows a blocked reason instead of a letter when the company is not verified',async()=>{
+    const api=vi.fn(async()=>{throw Object.assign(new Error('blocked'),{code:'COVER_LETTER_COMPANY_UNVERIFIED',status:422});});
+    const client=createCoverLetterPreviewClient({...selection,api});
+
+    await expect(client.generate({style:'warm',length:'NORMAL'})).rejects.toMatchObject({
+      code:'COMPANY_UNVERIFIED',
+    });
+    await expect(client.generate({style:'warm',length:'NORMAL'})).rejects.toThrow(/blocked until this company is verified/);
+  });
+
   it('preserves the exact owner when encoding a profile ID with boundary spaces',async()=>{
     const profileId=' profile-exact ';
     const api=vi.fn(async()=>preview({profile_id:profileId}));

@@ -26,6 +26,7 @@ from workers.dispatch import enqueue_operation
 from workers.tasks import execute_operation
 
 
+from tests.integration.verified_company_fixture import confirmed_company_name
 class AggregatorPendingReviewPrecedenceTests(unittest.TestCase):
     def setUp(self):
         from tests.integration.test_reviewed_greenhouse_enrollment import ReviewedGreenhouseEnrollmentTests
@@ -127,7 +128,7 @@ class AggregatorPendingReviewPrecedenceTests(unittest.TestCase):
         self._assert_parked_without_automatic_authority(case, request)
 
         receipt = approve_discovery_request(case.store, request['id'],
-            'https://employer.example/', request['revision'], confirm_company_identity=True)
+            'https://employer.example/', request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(case.store, request))
         with patch.dict(os.environ, case.env), \
                 patch.object(PublicCompanyClient, '_request_once',
                     lambda client, url, deadline: case.page(client, url, deadline)), \
@@ -203,7 +204,7 @@ class AggregatorPendingReviewPrecedenceTests(unittest.TestCase):
 
     def test_user_review_supersedes_only_queued_typed_bootstrap(self):
         receipt = approve_discovery_request(self.case.store, self.request['id'],
-            'https://employer.example/', self.request['revision'], confirm_company_identity=True)
+            'https://employer.example/', self.request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.case.store, self.request))
         with self.case.store.engine.connect() as connection:
             old_operation = dict(connection.execute(select(m.operations).where(
                 m.operations.c.id == self.operation['id'])).mappings().one())
@@ -251,7 +252,7 @@ class AggregatorPendingReviewPrecedenceTests(unittest.TestCase):
                         m.operations.c.id == self.operation['id']).values(**values))
                 with self.assertRaisesRegex(ValueError, 'DISCOVERY_REQUEST_NOT_REVIEWABLE'):
                     approve_discovery_request(self.case.store, self.request['id'],
-                        'https://employer.example/', self.request['revision'], confirm_company_identity=True)
+                        'https://employer.example/', self.request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.case.store, self.request))
                 with self.case.store.engine.connect() as connection:
                     operation = connection.execute(select(m.operations).where(
                         m.operations.c.id == self.operation['id'])).mappings().one()
@@ -270,7 +271,7 @@ class AggregatorPendingReviewPrecedenceTests(unittest.TestCase):
                 }))
         with self.assertRaisesRegex(ValueError, 'DISCOVERY_REQUEST_NOT_REVIEWABLE'):
             approve_discovery_request(self.case.store, self.request['id'],
-                'https://employer.example/', self.request['revision'], confirm_company_identity=True)
+                'https://employer.example/', self.request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.case.store, self.request))
         with self.case.store.engine.connect() as connection:
             operation = connection.execute(select(m.operations).where(
                 m.operations.c.id == self.operation['id'])).mappings().one()
@@ -294,7 +295,7 @@ class AggregatorPendingReviewPrecedenceTests(unittest.TestCase):
         with patch.object(requests, '_current_aggregator_bootstrap', claim_after_validation):
             with self.assertRaisesRegex(ValueError, 'DISCOVERY_REQUEST_NOT_REVIEWABLE'):
                 approve_discovery_request(self.case.store, self.request['id'],
-                    'https://employer.example/', self.request['revision'], confirm_company_identity=True)
+                    'https://employer.example/', self.request['revision'], confirm_company_identity=True, confirmed_company_name=confirmed_company_name(self.case.store, self.request))
 
         with self.case.store.engine.connect() as connection:
             operation = connection.execute(select(m.operations).where(

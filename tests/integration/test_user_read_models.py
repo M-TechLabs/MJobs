@@ -17,6 +17,7 @@ from services.discovery.matching import recalculate
 import httpx
 from tests.integration.test_greenhouse import RAW
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class UserReadModelTests(unittest.TestCase):
@@ -35,6 +36,7 @@ class UserReadModelTests(unittest.TestCase):
     def test_profile_job_match_and_application_history_are_connected(self):
         with fixture_server() as origin, TestClient(create_app(self.store, origin, self.root, operation_mode="FIXTURE")) as client:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             self.assertEqual(client.get("/profiles/fixture").json()["facts"][0]["fact_id"], "python")
             jobs = client.get("/jobs", params={"profile_id": "fixture", "q": "data", "remote_type": "REMOTE"}).json()["jobs"]
             self.assertEqual(len(jobs), 1)
@@ -56,6 +58,7 @@ class UserReadModelTests(unittest.TestCase):
     def test_integrity_checked_downloads_and_traversal_rejection(self):
         with fixture_server() as origin, TestClient(create_app(self.store, origin, self.root, operation_mode="FIXTURE")) as client:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             application = prepare(self.store, self.store.jobs()[0]["id"], "fixture", self.root)
             scoped = "/profiles/fixture/applications/" + application
             documents = client.get(scoped + "/documents").json()["documents"]
@@ -80,6 +83,7 @@ class UserReadModelTests(unittest.TestCase):
         old_version = self.store.save_profile(profile)
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             job = self.store.jobs()[0]
             application = prepare(self.store, job["id"], "fixture", self.root)
             self.assertEqual(self.store.application(application)["fact_ids"], ["python"])

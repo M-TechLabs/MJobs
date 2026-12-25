@@ -27,6 +27,7 @@ from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class StructuredFailureTests(unittest.TestCase):
@@ -48,6 +49,7 @@ class StructuredFailureTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE))
         self.store.save_profile({**PROFILE, 'id': 'other'})
         discover(self.store, self.origin, 'fixture')
+        verify_discovered_jobs(self.store)
         self.job_id = next(row['id'] for row in self.store.jobs() if row['requisition'] == 'B')
         self.app_id = prepare(self.store, self.job_id, 'fixture', self.root)
         self.cleanup.enter_context(patch.dict(os.environ, {

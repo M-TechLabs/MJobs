@@ -1606,8 +1606,20 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
 
         first_prepare = {"lineage": None, "operation": None}
         route_adapter_evidence = None
+        selected_fixture_job = {}
 
         def prepare():
+            if selected_fixture_job.get("id"):
+                confirmation = context.request.post(
+                    base_url + f"/profiles/{profile_id}/jobs/{selected_fixture_job['id']}"
+                    "/fixture-company-identity",
+                    data={"confirmed_company_name": selected_fixture_job["company"]},
+                )
+                assert confirmation.ok, (
+                    "Fixture company identity confirmation failed",
+                    confirmation.status,
+                    confirmation.text(),
+                )
             if page.get_by_label("Order approved skills for this job", exact=True).is_checked():
                 preview = page.get_by_role("region", name="Resume keyword alignment preview", exact=True)
                 preview.get_by_role("button", name="Preview keyword alignment", exact=True).click()
@@ -1636,6 +1648,14 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 assert EvidenceJournal._lineage_id(job_id)
                 card = card.and_(page.locator(f'.job-list button.job-card[data-job-id="{job_id}"]'))
             expect(card).to_have_count(1)
+            jobs = request("/jobs?profile_id=" + profile_id)["jobs"]
+            selected = next((row for row in jobs
+                             if row.get("title") == "Data Engineer"
+                             and row.get("company") == "Example Systems Inc."
+                             and (job_id is None or row.get("id") == job_id)), None)
+            selected_fixture_job.clear()
+            if selected is not None:
+                selected_fixture_job.update({"id": selected["id"], "company": selected["company"]})
             card.click()
             expect(page.get_by_role("heading", name="Why this match?", exact=True)).to_be_visible()
 

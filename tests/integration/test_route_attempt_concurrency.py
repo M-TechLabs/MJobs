@@ -26,6 +26,7 @@ from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from workers.operations import OperationControlUnavailable, recover_expired
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 def _retry_transient_control_read(original, *, peer_exited, budget=5.0, interval=0.05):
@@ -69,6 +70,10 @@ class RouteAttemptConcurrencyTests(unittest.TestCase):
             profile['id'] = profile_id
             self.store.save_profile(profile)
             discover(self.store, self.origin, profile_id)
+        # Verify once after all discovery: verification rewrites posting sources,
+        # which a later discovery of the same fixture would reject.
+        verify_discovered_jobs(self.store)
+        for profile_id in ('fixture', 'fixture-other'):
             self.app_ids.append(prepare(self.store, self.store.jobs(profile_id)[0]['id'],
                                         profile_id, self.root))
         self.assertEqual(*(self.store.application(i)['route_id'] for i in self.app_ids))

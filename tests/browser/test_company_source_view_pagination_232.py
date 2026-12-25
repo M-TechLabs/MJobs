@@ -106,6 +106,16 @@ class CompanySourcePagination232BrowserTests(unittest.TestCase):
                             api_pages.append((query, response.json()))
 
                     page.on("response", record_company_page)
+                    cdp = context.new_cdp_session(page)
+                    cdp.send("Performance.enable")
+
+                    def heap_used_bytes():
+                        metrics = {
+                            item["name"]: item["value"]
+                            for item in cdp.send("Performance.getMetrics")["metrics"]
+                        }
+                        return int(metrics.get("JSHeapUsedSize", 0))
+
                     page.goto(origin, wait_until="domcontentloaded")
                     page.locator("#active-profile").select_option("fixture")
                     page.get_by_role("button", name="Sources", exact=True).click()
@@ -116,6 +126,9 @@ class CompanySourcePagination232BrowserTests(unittest.TestCase):
                     expect(health).to_contain_text("Company source tables show Page 1 (40 of 42 total enrolled).")
                     expect(sources_region.locator(f'[data-source-id="{tied_sources[0]["id"]}"]')).to_be_visible()
                     expect(sources_region.locator(f'[data-source-id="{tied_sources[1]["id"]}"]')).to_have_count(0)
+                    initial_dom_rows = sources_region.locator("[data-source-id]").count()
+                    self.assertLessEqual(initial_dom_rows, 40)
+                    heap_before = heap_used_bytes()
 
                     # Source Health advances both mounted views, replacing the
                     # first page while keeping the name tie ordered by source ID.
@@ -162,6 +175,18 @@ class CompanySourcePagination232BrowserTests(unittest.TestCase):
                         self.assertEqual(query.get("limit"), "40")
                         self.assertEqual(payload.get("total_count"), 42)
                         self.assertLessEqual(len(payload.get("company_sources", [])), 40)
+                    final_dom_rows = sources_region.locator("[data-source-id]").count()
+                    self.assertLessEqual(final_dom_rows, 40)
+                    heap_after = heap_used_bytes()
+                    self.assertGreater(heap_before, 0)
+                    self.assertGreater(heap_after, 0)
+                    print("MJREQ231_BROWSER_MEMORY " + repr({
+                        "initial_dom_source_rows": initial_dom_rows,
+                        "final_dom_source_rows": final_dom_rows,
+                        "js_heap_before_bytes": heap_before,
+                        "js_heap_after_bytes": heap_after,
+                        "api_page_requests": len(api_pages),
+                    }))
                     self.assertEqual(page_errors, [])
                     self.assertEqual(external_requests, [])
                     context.close()

@@ -24,6 +24,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class MockDynamicReviewTests(unittest.TestCase):
@@ -42,6 +43,7 @@ class MockDynamicReviewTests(unittest.TestCase):
         self.fixture = fixture_server()
         self.origin = self.fixture.__enter__()
         discover(self.store, self.origin, "fixture")
+        verify_discovered_jobs(self.store)
         self.application_id = prepare(self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
         with self.store.engine.begin() as connection:
             app = self.store.application(self.application_id)

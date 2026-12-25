@@ -18,6 +18,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class MockBrowserProfileRefusalTests(unittest.TestCase):
@@ -34,6 +35,7 @@ class MockBrowserProfileRefusalTests(unittest.TestCase):
         self.store.bind_workspace_mode("FIXTURE")
         self.store.save_profile(dict(PROFILE))
         discover(self.store, self.fixture, "fixture")
+        verify_discovered_jobs(self.store)
         job = self.store.jobs("fixture")[0]
         self.application_id = prepare(self.store, job["id"], "fixture", self.root)
         self.environment = {
