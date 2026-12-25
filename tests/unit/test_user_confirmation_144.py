@@ -49,6 +49,13 @@ def test_rejects_invalid_or_naive_timestamp(bad_ts):
         "https://example.com/back\\slash",
         "https://example.com/ctrl\nline",
         "https:///missing-host",
+        "https://./confirm",
+        "https://../confirm",
+        "https://.../confirm",
+        "https://example.com:99999/confirm",
+        "https://example.com:0/confirm",
+        "https://example.com:abc/confirm",
+        "https://example.com:/confirm",
         "https://example.com/" + "a" * 2040,
         None,
         42,
@@ -59,7 +66,10 @@ def test_rejects_invalid_confirmation_url(bad_url):
         _validate_confirmation_url(bad_url)
 
 
-@pytest.mark.parametrize("bad_text", ["", "   ", "a\x00b", "x" * 2001, None, 99])
+@pytest.mark.parametrize(
+    "bad_text",
+    ["", "   ", "a\x00b", "line1\nline2", "line1\rline2", "tab\there", "bell\x07", "esc\x1b[31m", "x" * 2001, None, 99],
+)
 def test_rejects_invalid_confirmation_text(bad_text):
     with pytest.raises(UserConfirmationValidationError, match="USER_CONFIRMATION_TEXT_INVALID"):
         _validate_confirmation_text(bad_text)

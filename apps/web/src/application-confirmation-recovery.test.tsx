@@ -6,6 +6,7 @@ import {
   loadLatestUserConfirmation,
   recordUserConfirmation,
   shouldLoadConfirmationRecovery,
+  ApplicationConfirmationRecovery,
   ConfirmationCheckResult,
   UserConfirmationSummary,
   type ConfirmationCheck,
@@ -202,6 +203,19 @@ describe('user-reported confirmation', () => {
       ['/profiles/fixture/applications/app/user-confirmation/latest', 'GET'],
       ['/profiles/fixture/applications/app/user-confirmation', 'POST'],
     ]);
+  });
+
+  it('mounts UserReportedConfirmation from ApplicationConfirmationRecovery for eligible states', () => {
+    const html = renderToStaticMarkup(
+      <ApplicationConfirmationRecovery profileId="fixture" applicationId="app" state="SUBMISSION_UNCONFIRMED"/>,
+    );
+    expect(html).toContain('Verify an uncertain mock submission');
+    expect(html).toContain('Record user-reported confirmation');
+    expect(html).toContain('Confirmation time (ISO-8601 with timezone)');
+    expect(html).toContain('Confirmation web address');
+    expect(html).toContain('Confirmation message');
+    expect(html).toContain('Reference number');
+    expect(html).toContain('marked as user-reported, not detected');
   });
 
   it('rejects responses that claim automatic detection or provider verification', async () => {

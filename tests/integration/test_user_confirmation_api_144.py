@@ -1,16 +1,22 @@
 """Headless API integration tests for user-reported confirmation (#144)."""
 from __future__ import annotations
 
+from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import select
+from sqlalchemy.dialects import postgresql
 
 from apps.api.application_confirmation_recovery import create_application_confirmation_recovery_router
 from fixtures.mock_server import fixture_server
+from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.applications.user_confirmation import _application_row
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
@@ -107,9 +113,65 @@ class UserConfirmationApiTests(unittest.TestCase):
                 self.assertEqual(latest_record["attribution"], "USER_REPORTED")
                 self.assertFalse(latest_record["detected"])
                 self.assertFalse(latest_record["provider_receipt_verified"])
-                self.assertTrue(latest_record["replayed"])
+                self.assertFalse(latest_record["replayed"])
         finally:
             reopened.engine.dispose()
+
+    def test_refuses_prepared_application(self):
+        jobs = self.store.jobs("fixture")
+        if len(jobs) > 1:
+            prepared_app_id = prepare(self.store, jobs[1]["id"], "fixture", self.root)
+        else:
+            prepared_app_id = "app-prepared-144"
+            with self.store.engine.begin() as connection:
+                row = dict(connection.execute(
+                    select(m.applications).where(m.applications.c.id == self.app_id)
+                ).mappings().one())
+                row.update(id=prepared_app_id, state="PREPARED", confirmation=None)
+                connection.execute(m.applications.insert().values(**row))
+        self.assertEqual(self.store.application(prepared_app_id)["state"], "PREPARED")
+        response = self.client.post(
+            f"/profiles/fixture/applications/{prepared_app_id}/user-confirmation",
+            json=self._payload(request_id="prepared-req-1"),
+        )
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"]["code"], "USER_CONFIRMATION_STATE_NOT_ELIGIBLE")
+
+    def test_concurrent_duplicate_request_id_and_postgres_for_update_lock(self):
+        payload = self._payload(request_id="concurrent-req-1")
+
+        def send():
+            return self.client.post(self.path, json=payload)
+
+        with ThreadPoolExecutor(max_workers=2) as pool:
+            responses = list(pool.map(lambda _: send(), range(2)))
+        self.assertEqual([r.status_code for r in responses], [200, 200])
+        bodies = [r.json() for r in responses]
+        self.assertEqual(bodies[0]["confirmation_id"], bodies[1]["confirmation_id"])
+        self.assertEqual(sorted(b["replayed"] for b in bodies), [False, True])
+
+        captured_sql = []
+
+        class _FakeResult:
+            def mappings(self):
+                return self
+
+            def one_or_none(self):
+                return {"id": self.app_id, "state": "SUBMISSION_UNCONFIRMED"}
+
+        class _FakeConnection:
+            def __init__(self, app_id):
+                self.app_id = app_id
+
+            def execute(self, statement):
+                captured_sql.append(str(statement.compile(dialect=postgresql.dialect())))
+                result = _FakeResult()
+                result.app_id = self.app_id
+                return result
+
+        _application_row(_FakeConnection(self.app_id), "fixture", self.app_id, lock=True)
+        self.assertEqual(len(captured_sql), 1)
+        self.assertIn("FOR UPDATE", captured_sql[0])
 
     def test_validation_and_missing_application(self):
         missing = self.client.post(
@@ -128,6 +190,18 @@ class UserConfirmationApiTests(unittest.TestCase):
         bad_url = self.client.post(self.path, json=self._payload(confirmation_url="https://user:pw@example.com"))
         self.assertEqual(bad_url.status_code, 422)
         self.assertEqual(bad_url.json()["detail"]["code"], "USER_CONFIRMATION_URL_INVALID")
+
+        bad_port = self.client.post(self.path, json=self._payload(confirmation_url="https://example.com:99999/confirm"))
+        self.assertEqual(bad_port.status_code, 422)
+        self.assertEqual(bad_port.json()["detail"]["code"], "USER_CONFIRMATION_URL_INVALID")
+
+        dot_host = self.client.post(self.path, json=self._payload(confirmation_url="https://../confirm"))
+        self.assertEqual(dot_host.status_code, 422)
+        self.assertEqual(dot_host.json()["detail"]["code"], "USER_CONFIRMATION_URL_INVALID")
+
+        ctrl_text = self.client.post(self.path, json=self._payload(confirmation_text="ok\x07bad"))
+        self.assertEqual(ctrl_text.status_code, 422)
+        self.assertEqual(ctrl_text.json()["detail"]["code"], "USER_CONFIRMATION_TEXT_INVALID")
 
 
 if __name__ == "__main__":

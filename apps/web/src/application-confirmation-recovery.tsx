@@ -129,7 +129,7 @@ export function ApplicationConfirmationRecovery({profileId, applicationId, state
     : result?.application_state === 'SUBMISSION_UNCONFIRMED' && state === 'SUBMISSION_UNCONFIRMED';
   const visible = shouldLoad && resultMatchesState && result?.profile_id === profileId && result.application_id === applicationId ? result : null;
   if (!shouldLoad) return null;
-  if (!eligible && !visible && !waitingForReadback && !error) return null;
+  const showReceiptSection = eligible || !!visible || waitingForReadback || !!error;
   async function checkReceipt() {
     if (busy || waitingForReadback || !eligible) return;
     const controller = new AbortController(); pending.current = controller;
@@ -149,15 +149,18 @@ export function ApplicationConfirmationRecovery({profileId, applicationId, state
       if (!controller.signal.aborted) setBusy(false);
     }
   }
-  return <section className="panel" aria-label="Verify uncertain mock submission">
-    <h3>Verify an uncertain mock submission</h3>
-    <p>Ask only the configured fictional provider for its receipt. This cannot submit, retry an application, or open a browser.</p>
-    <button type="button" disabled={busy || waitingForReadback || !eligible} onClick={() => void checkReceipt()}>Check receipt only</button>
-    {waitingForReadback && <p role="status">Loading saved receipt check…</p>}
-    {busy && <p role="status">Checking the local provider receipt?</p>}
-    {error && <p role="alert">{error}</p>}
-    {visible && <ConfirmationCheckResult result={visible}/>}
-  </section>;
+  return <>
+    {showReceiptSection && <section className="panel" aria-label="Verify uncertain mock submission">
+      <h3>Verify an uncertain mock submission</h3>
+      <p>Ask only the configured fictional provider for its receipt. This cannot submit, retry an application, or open a browser.</p>
+      <button type="button" disabled={busy || waitingForReadback || !eligible} onClick={() => void checkReceipt()}>Check receipt only</button>
+      {waitingForReadback && <p role="status">Loading saved receipt check…</p>}
+      {busy && <p role="status">Checking the local provider receipt?</p>}
+      {error && <p role="alert">{error}</p>}
+      {visible && <ConfirmationCheckResult result={visible}/>}
+    </section>}
+    <UserReportedConfirmation profileId={profileId} applicationId={applicationId}/>
+  </>;
 }
 
 export type UserConfirmationRecord = {

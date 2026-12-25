@@ -24,6 +24,7 @@ from packages.persistence.store import identity, now
 ACTION = "APPLICATION_USER_CONFIRMATION_RECORDED_V1"
 ATTRIBUTION = "USER_REPORTED"
 SOURCE = "USER_REPORTED"
+ELIGIBLE_STATES = frozenset({"SUBMITTING", "SUBMISSION_UNCONFIRMED", "CONFIRMED", "EXTERNALLY_APPLIED"})
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _CONTROL_OR_WS = re.compile(r"[\s\\\x00-\x1f\x7f]")
@@ -77,7 +78,16 @@ def _validate_confirmation_url(value: object) -> str:
         raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
     if parts.username is not None or parts.password is not None:
         raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
-    if not parts.hostname:
+    hostname = parts.hostname
+    if not hostname or hostname.strip(".") == "":
+        raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
+    if parts.netloc.endswith(":"):
+        raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
+    try:
+        port = parts.port
+    except ValueError:
+        raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID") from None
+    if port is not None and not (1 <= port <= 65535):
         raise UserConfirmationValidationError("USER_CONFIRMATION_URL_INVALID")
     return trimmed
 
@@ -85,7 +95,7 @@ def _validate_confirmation_url(value: object) -> str:
 def _validate_confirmation_text(value: object) -> str:
     if not isinstance(value, str):
         raise UserConfirmationValidationError("USER_CONFIRMATION_TEXT_INVALID")
-    if "\x00" in value:
+    if _CONTROL.search(value):
         raise UserConfirmationValidationError("USER_CONFIRMATION_TEXT_INVALID")
     trimmed = value.strip()
     if not trimmed or len(trimmed) > _MAX_TEXT_LENGTH:
@@ -104,15 +114,17 @@ def _validate_reference_number(value: object) -> str:
     return trimmed
 
 
-def _application_exists(connection, profile_id: str, application_id: str) -> None:
-    row = connection.execute(
-        select(m.applications.c.id).where(
-            m.applications.c.id == application_id,
-            m.applications.c.profile_id == profile_id,
-        )
-    ).first()
+def _application_row(connection, profile_id: str, application_id: str, *, lock: bool = False) -> dict:
+    query = select(m.applications.c.id, m.applications.c.state).where(
+        m.applications.c.id == application_id,
+        m.applications.c.profile_id == profile_id,
+    )
+    if lock:
+        query = query.with_for_update()
+    row = connection.execute(query).mappings().one_or_none()
     if row is None:
         raise NoResultFound("APPLICATION_NOT_FOUND")
+    return dict(row)
 
 
 def _compare_fields(stored: dict, expected: dict) -> bool:
@@ -149,7 +161,14 @@ def _format_record(event_id: str, payload: dict, *, replayed: bool) -> dict:
     }
 
 
-def _validate_stored_payload(event_id: str, payload: object, profile_id: str, application_id: str) -> dict:
+def _validate_stored_payload(
+    event_id: str,
+    payload: object,
+    profile_id: str,
+    application_id: str,
+    *,
+    replayed: bool,
+) -> dict:
     if not isinstance(payload, dict):
         raise UserConfirmationConflict("USER_CONFIRMATION_RECORD_INVALID")
     if (
@@ -163,7 +182,7 @@ def _validate_stored_payload(event_id: str, payload: object, profile_id: str, ap
         or payload.get("provider_receipt_verified") is not False
     ):
         raise UserConfirmationConflict("USER_CONFIRMATION_RECORD_INVALID")
-    return _format_record(event_id, payload, replayed=True)
+    return _format_record(event_id, payload, replayed=replayed)
 
 
 def record_user_confirmation(
@@ -202,7 +221,7 @@ def record_user_confirmation(
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
-        _application_exists(connection, profile_id, application_id)
+        application = _application_row(connection, profile_id, application_id, lock=True)
         existing = connection.execute(
             select(m.audit.c.payload).where(
                 m.audit.c.id == event_id,
@@ -213,7 +232,9 @@ def record_user_confirmation(
         if existing is not None:
             if not isinstance(existing, dict) or not _compare_fields(existing, expected):
                 raise UserConfirmationConflict("USER_CONFIRMATION_REQUEST_CONFLICT")
-            return _validate_stored_payload(event_id, existing, profile_id, application_id)
+            return _validate_stored_payload(event_id, existing, profile_id, application_id, replayed=True)
+        if application["state"] not in ELIGIBLE_STATES:
+            raise UserConfirmationConflict("USER_CONFIRMATION_STATE_NOT_ELIGIBLE")
 
         timestamp = now()
         payload = {
@@ -241,7 +262,7 @@ def record_user_confirmation(
 def latest_user_confirmation(store, profile_id: str, application_id: str) -> dict | None:
     """Return the most recent user-reported confirmation for an application."""
     with store.engine.connect() as connection:
-        _application_exists(connection, profile_id, application_id)
+        _application_row(connection, profile_id, application_id)
         row = connection.execute(
             select(m.audit.c.id, m.audit.c.payload)
             .where(
@@ -253,4 +274,4 @@ def latest_user_confirmation(store, profile_id: str, application_id: str) -> dic
         ).mappings().one_or_none()
         if row is None:
             return None
-        return _validate_stored_payload(row["id"], row["payload"], profile_id, application_id)
+        return _validate_stored_payload(row["id"], row["payload"], profile_id, application_id, replayed=False)
