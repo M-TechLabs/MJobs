@@ -275,6 +275,17 @@ class CoreWorkflowTrialBrowserTests(unittest.TestCase):
                     response = captured.value
                     self.assertEqual(response.status, 201)
                     job_id = response.json()["job"]["id"]
+                    # Manual capture does not prove employer identity. Record
+                    # the exact synthetic name confirmation through the same
+                    # profile/job-scoped endpoint used by the application UI.
+                    job = store.job(job_id, profile_id=profile_id)
+                    confirmation = context.request.post(
+                        origin + f"/profiles/{profile_id}/jobs/{job_id}/company-name-confirmation",
+                        data={"confirmed_company_name": job["company"]},
+                        headers={"X-Profile-ID": profile_id},
+                    )
+                    self.assertEqual(confirmation.status, 200, confirmation.text())
+                    self.assertTrue(confirmation.json()["verified"])
                     expect(page.get_by_role("status").filter(
                         has_text="Job captured and evaluated")).to_be_visible()
                     page.get_by_role("button", name="Capture a job", exact=True).first.click()
