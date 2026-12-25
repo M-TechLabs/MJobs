@@ -4,7 +4,7 @@
 > Only the integration owner refreshes this at accepted batches/session closeout. See [tracker policy](PROGRESS_TRACKING.md).
 
 Original requirements: **284 PASS / 50 PARTIAL / 32 NOT_RUN** (366 total; 77.6% fully accepted).
-Additional reference gaps: **39 PASS / 12 PARTIAL / 8 NOT_RUN** (59 total; 66.1% fully accepted).
+Additional reference gaps: **39 PASS / 13 PARTIAL / 7 NOT_RUN** (59 total; 66.1% fully accepted).
 Full-spec release readiness: **UNKNOWN** (separate from local slice tests).
 
 Original matrix as of: `2026-12-24T23:59:30Z`. Reference matrix as of: `2026-12-24T12:46:39Z`.
