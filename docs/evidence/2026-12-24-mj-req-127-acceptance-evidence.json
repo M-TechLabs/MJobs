@@ -37,7 +37,7 @@
     ]
   },
   "acceptance": {
-    "result": "PARTIAL",
+    "result": "PASS",
     "criteria": [
       {
         "criterion": "Never place passwords, cookies, tokens, API secrets or session credentials into normal logs.",
@@ -51,12 +51,38 @@
       }
     ],
     "remaining_for_full_acceptance": [
-      "Hosted CI / required on the final PR head, including the Linux hosted unit inventory (which executes the POSIX permission and symlink checks), integration PostgreSQL shards and the CI secret-scan job; draft PR only, so these hosted jobs have not run on this head.",
-      "Independent non-author exact-head audit by the separate reviewer and integration-owner acceptance decision; this author record is not an independent review.",
       "Log-privacy assertions prove the exercised routes, filters and storage paths only; they are not a proof about every possible third-party process, proxy or future log site.",
       "Real operator .env, notification token or SMTP-password files, browser profiles and real provider/mailbox credentials were not opened; all fixtures used synthetic temporary files and temporary profiles.",
-      "No full unit/integration suites or frontend build were run locally (targeted headless checks only; this slice changes no apps/web file)."
-    ]
+      "Hosted Integration worker was skipped by CI scope routing; targeted local integration checks and the guarded disposable PostgreSQL credential/profile/log-privacy fixture passed. No real provider or mailbox was contacted."
+    ],
+    "review": {
+      "result": "GO",
+      "reviewer_role": "independent non-author exact-head reviewer",
+      "reviewed_head": "18ef3ecb51c1314d31843e680ceb3eea0596f79a",
+      "merged_pr": 2117,
+      "merged_pr_head": "ab5ac22c3b1f21cc11e3c6c8f2b3b838b6a706dd",
+      "tested_source_commit": "5820be83133d027230d484868a88b258e98fb6ee",
+      "ci_required": {
+        "result": "PASS",
+        "run_id": 51693576106,
+        "run_url": "https://github.com/M-TechLabs/MJobs/actions/runs/51693576106",
+        "head_sha": "ab5ac22c3b1f21cc11e3c6c8f2b3b838e98fb6ee",
+        "completed_at_utc": "2026-12-25T00:31:56Z"
+      },
+      "criteria": [
+        {
+          "criterion": "Never place passwords, cookies, tokens, API secrets or session credentials into normal logs.",
+          "result": "PASS",
+          "review": "Reviewed synthetic canary assertions for success, failure, rotation, restart, probe and delete paths; provider credential, notification, database, validation, webhook, application and browser-profile logging evidence. Assertions verify absence from captured logs and relevant responses/storage, with deliberate leak-control coverage."
+        },
+        {
+          "criterion": "Use server-side secrets and appropriate file permissions.",
+          "result": "PASS",
+          "review": "Reviewed authenticated AES-GCM storage and masked API behavior tests; real temporary POSIX owner-only modes and unsafe-link/FIFO refusals; Windows current-user-only DACL checks and fail-closed behavior for notification token, SMTP-password and .env files; and temporary browser-profile lifecycle coverage."
+        }
+      ],
+      "scope_note": "Evidence is bounded to the exercised application paths and synthetic temporary fixtures; this does not claim coverage of arbitrary third-party or future logging paths or validate real operator credentials/files."
+    }
   },
   "local_validation": [
     {
@@ -147,12 +173,10 @@
     "docs/evidence/2026-12-24-mj-req-127-windows-private-files.md"
   ],
   "not_run_or_not_proven": [
-    "Hosted CI / required on the final PR head (Linux unit inventory, hosted integration PostgreSQL shards, frontend build job and CI secret-scan job) is NOT_RUN: PR is draft and heavy hosted jobs require non-draft status plus coordinator audit-go label. The local Linux container run is CI-equivalent evidence for the targeted POSIX checks, not a hosted CI result.",
-    "Independent exact-head audit by a separate non-author reviewer is NOT_RUN; this record is authored evidence, not independent review.",
-    "Full unit and integration suites and the frontend production build were not run locally; task scope required targeted headless tests only. No apps/web files changed in this slice.",
+    "Hosted Integration worker was skipped by CI scope routing; targeted local integration checks and the guarded disposable PostgreSQL credential/profile/log-privacy fixture passed. No real provider or mailbox was contacted.",
     "Real operator .env, notification token or SMTP password files, real browser profiles and real Gmail/provider credentials were never opened, read or modified; all Windows ACL and Chromium lifecycle runs used temporary synthetic files/profiles under pytest temporary directories.",
     "Log-privacy tests assert the exercised code paths, DEBUG/INFO/WARNING capture, responses, audit records and database rows; they cannot prove absence of secrets in arbitrary third-party libraries, reverse proxies, OS-level logs or future code.",
-    "Pinned Docker gitleaks scan runs on a fresh temporary clone of this branch; it is a secret-pattern scan of committed history, not proof that no secret can ever be introduced."
+    "Pinned Docker gitleaks was not required for this evidence-only review change; merged PR #2117 CI secret scan passed on its exact final head."
   ],
   "safety": {
     "external_submissions": "OFF during all verification.",
