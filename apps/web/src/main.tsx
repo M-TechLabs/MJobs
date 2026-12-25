@@ -65,7 +65,7 @@ import {
   type ReviewedAnswer,
 } from './application-review-answers';
 import { ApplicationStoryReferenceWorkspace, type ApplicationStoryCitation } from './application-story-reference-workspace';
-import { JobTasks } from './job-tasks';
+import { ApplicationJobTasks, JobTasks, type JobTaskApplicationOption } from './job-tasks';
 import { jobTasksClient } from './job-tasks-client';
 import { TaskReminderList } from './task-reminder-list';
 import { JobRiskSignalsPanel, type JobRiskSignalsResponse } from './job-risk-signals';
@@ -217,7 +217,8 @@ const multipageApplicationPages:ApplicationMultipagePage[]=[
 type Fact = { id: string; fact_id?: string; kind: string; text: string; source: string; confidence: number; verified: boolean; user_approved: boolean };
 type Answer = Omit<Fact, 'kind' | 'fact_id'> & {question?:string};
 type Contact = {first_name:string;middle_name:string;last_name:string;preferred_name:string;phones:string[];address_line1:string;address_line2:string;city:string;state:string;postal_code:string;country:string;linkedin:string;github:string;portfolio:string};
-type Preferences = {desired_roles:string[];employment_types:string[];work_arrangements:string[];shifts:string[];max_commute_miles:number|null;max_commute_minutes:number|null;travel_preference:string;salary_expectations:string;career_goals:string;work_authorization:string;sponsorship_needs:string;criminal_history_attestation:string;minimum_age_attestation:string;conflict_of_interest_disclosure:string;legal_certifications:string;non_compete_obligations:string;avoid_terms:string[];sensitive_answer_policies:SensitiveAnswerPolicyValue;company_discovery:CompanyDiscoveryPolicyValue;application_route_preference:ApplicationRoutePreferenceValue;form_preparation_enabled:boolean};
+type AtsProviderFilter = 'greenhouse'|'lever'|'recruitee'|'workable'|'mock-ats'|'';
+type Preferences = {desired_roles:string[];employment_types:string[];work_arrangements:string[];shifts:string[];max_commute_miles:number|null;max_commute_minutes:number|null;travel_preference:string;salary_expectations:string;career_goals:string;work_authorization:string;sponsorship_needs:string;criminal_history_attestation:string;minimum_age_attestation:string;conflict_of_interest_disclosure:string;legal_certifications:string;non_compete_obligations:string;avoid_terms:string[];sensitive_answer_policies:SensitiveAnswerPolicyValue;company_discovery:CompanyDiscoveryPolicyValue;application_route_preference:ApplicationRoutePreferenceValue;form_preparation_enabled:boolean;application_rules:{enabled:boolean;rules:{id:string;field:string;op:string;value?:unknown;allow_unknown:boolean}[]}};
 type Profile = {id:string; name:string; email:string; version?:string; facts:Fact[]; answers:Answer[]; contact?:Partial<Contact>; preferences?:Partial<Preferences>};
 type MatchExplanationProjection = {
   positive_factors:MatchFactorItemView[];
@@ -2594,7 +2595,7 @@ function App() {
         onOpenReviewQueue={()=>setTab('Review Queue')}
         onOpenSources={()=>setTab('Sources')}
         onOpenProfile={()=>setTab('Profile')}
-      />{profileId&&<TaskReminderList key={`task-reminders:${profileId}`} profileId={profileId} client={jobTasksClient} onOpenJob={jobId=>{setTab('Jobs');void showJob(jobId).catch(e=>setError(String(e)));}}/>}</div>}
+      />{profileId&&<TaskReminderList key={`task-reminders:${profileId}`} profileId={profileId} client={jobTasksClient} onOpenJob={jobId=>{setTab('Jobs');void showJob(jobId).catch(e=>setError(String(e)));}} onOpenApplication={applicationId=>{void showApp(applicationId).catch(e=>setError(String(e)));}}/>}</div>}
       {contentTab==='Review Queue'&&<>
         <ApplicationReviewQueue applications={reviewQueueApplications} profileId={profileId} operationMode={operationMode} loading={reviewQueueLoading} loadError={reviewQueueLoadError} onReview={applicationId=>void showApp(applicationId).catch(e=>setError(String(e)))}/>
         {profileId&&<DailyReviewInboxConnected profileId={profileId}/>}
@@ -2790,7 +2791,7 @@ function App() {
               <RoleLensSelectionLoader key={`role-lens:${profileId}:${detail.id}`} api={api} profileId={profileId} jobId={detail.id} onSelectionChange={choice=>setRoleLensSelection(choice?{...choice,profileId,jobId:detail.id}:null)}/>
             </div>}
            {profileId&&<ApplicationPriorityPanel key={`priority:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} getApplicationPriority={getApplicationPriority}/>}
-           {profileId&&<JobTasks key={`tasks:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} client={jobTasksClient}/>}
+           {profileId&&<JobTasks key={`tasks:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} client={jobTasksClient} applications={apps.filter(app=>app.profile_id===profileId&&app.job_id===detail.id).map(app=>({id:app.id,label:`${app.title} at ${app.company}`} satisfies JobTaskApplicationOption))}/>}
            {profileId&&<JobRiskSignalsPanel key={`risk:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} client={jobRiskSignalsClient}/>}
            {profileId&&<RecruiterClassificationCard key={`classification:${profileId}:${detail.id}`} jobId={detail.id} client={recruiterClassificationClient}/>}
            {profileId&&<MatchFeedback key={`feedback:${profileId}:${detail.id}`} profileId={profileId} jobId={detail.id} client={matchFeedbackClient}/>}
@@ -3561,6 +3562,7 @@ function App() {
         </div>
       </div>}
       {contentTab==='Applications'&&selectedApp&&profileId&&<fieldset disabled={applicationReadbackBlocked} style={{border:0,padding:0,minWidth:0}}>
+        {selectedApp.profile_id===profileId&&<ApplicationJobTasks key={`application-tasks:${profileId}:${selectedApp.job_id}:${selectedApp.id}`} profileId={profileId} jobId={selectedApp.job_id} applicationId={selectedApp.id} client={jobTasksClient}/>}
         {profileId&&selectedApp.profile_id===profileId&&hasCurrentApplicationReadback(profileId,selectedApp.id)&&<ApplicationAutomationModePreference profileId={profileId} applicationId={selectedApp.id}/>}
         {setupProfile&&selectedApp.profile_id===profileId&&<ApplicationRehearsal
           profileId={profileId} applicationId={selectedApp.id}

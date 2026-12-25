@@ -1,6 +1,10 @@
 import React from 'react';
 import { ApplicationRoutePreference, type ApplicationRoutePreferenceValue } from './application-route-preference';
 import {
+  ProfileApplicationRules,
+  type ProfileApplicationRulesValue,
+} from './application-rules-profile';
+import {
   CareerFactRejection,
   CareerFactReviewReload,
   FACT_REVIEW_VERSION_MISMATCH_MESSAGE,
@@ -81,6 +85,7 @@ export type ProfilePreferences = {
   sensitive_answer_policies: SensitiveAnswerPolicyValue;
   company_discovery: CompanyDiscoveryPolicyValue;
   application_route_preference: ApplicationRoutePreferenceValue;
+  application_rules: ProfileApplicationRulesValue;
   form_preparation_enabled: boolean;
 };
 
@@ -782,6 +787,14 @@ export function ProfileLedger({
               value={editor.preferences?.application_route_preference}
               onValueChange={preference => onPreferenceChange('application_route_preference', preference)}
               disabled={busy}
+            />
+          </div>
+
+          <div className="profile-anchor-wrap profile-embedded-host">
+            <ProfileApplicationRules
+              value={editor.preferences?.application_rules || { enabled: false, rules: [] }}
+              onValueChange={rules => onPreferenceChange('application_rules', rules)}
+              disabled={busy || loadingSelected}
             />
           </div>
 
