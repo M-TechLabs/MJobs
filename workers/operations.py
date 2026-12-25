@@ -15,6 +15,7 @@ from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeoutError
 from services.discovery.pause import discovery_pause_reason, is_company_paused
 from services.automation.queue_pause import (
     QUEUE_PAUSE_KINDS, filter_paused_queue_rows, queue_pause_reason,
+    typed_route_profile_is_stale,
 )
 from packages.domain.operation_types import validate_operation_type
 from packages.persistence import models as m
@@ -303,9 +304,11 @@ def claim(store, operation_id, *, _return_diagnostic_refusal=False):
             ).scalar_one_or_none()
             if app_company_id is not None and is_company_paused(connection, app_company_id):
                 return None
-        if kind in QUEUE_PAUSE_KINDS and queue_pause_reason(
-                store, connection, kind, row["entity_id"], row["params"],
-                operation_id=row["id"]) is not None:
+        if (kind in QUEUE_PAUSE_KINDS
+                and not typed_route_profile_is_stale(store, row)
+                and queue_pause_reason(
+                    store, connection, kind, row["entity_id"], row["params"],
+                    operation_id=row["id"]) is not None):
             # A paused preparation or AI queue stays queued without an attempt.
             return None
         from workers.browser_quiet_hours import should_defer_browser_diagnostic

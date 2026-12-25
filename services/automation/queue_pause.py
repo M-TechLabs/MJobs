@@ -73,6 +73,29 @@ def _profile_ids(kind, entity_id, params):
     return sorted(profile_ids)
 
 
+def typed_route_profile_is_stale(store, operation, *, connection=None):
+    """Keep typed route revocation visible ahead of a switch pause refusal."""
+    params = operation["params"] if isinstance(operation.get("params"), dict) else {}
+    if operation.get("kind") != "COMPANY_DISCOVER" or not any(
+            key in params for key in ("verified_route_intent_id",
+                                      "verified_route_intent_fingerprint")):
+        return False
+    profile_id = params.get("profile_id")
+    profile_version = params.get("profile_version")
+    if not isinstance(profile_id, str) or not profile_id or type(profile_version) is not int:
+        return True
+    if connection is not None:
+        current_version = connection.execute(select(m.profiles.c.version).where(
+            m.profiles.c.id == profile_id,
+        )).scalar_one_or_none()
+        return current_version != profile_version
+    try:
+        profile = store.profile(profile_id)
+    except NoResultFound:
+        return True
+    return profile.get("version") != profile_version
+
+
 def queue_pause_reason_for_profile(profile, kind):
     """Return the first disabled switch code for a queue kind, or None."""
     switches = _QUEUE_SWITCHES.get(kind)
@@ -271,6 +294,9 @@ def filter_paused_queue_rows(connection, rows):
             continue
         row_company_ids = company_sets_by_row[eligible_idx]
         eligible_idx += 1
+        if typed_route_profile_is_stale(None, row, connection=connection):
+            result.append(row)
+            continue
         if row_company_ids and (row_company_ids & paused_companies):
             continue
         profile_ids = _profile_ids(kind, row["entity_id"], row["params"])
