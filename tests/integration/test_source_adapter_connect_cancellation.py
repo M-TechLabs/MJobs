@@ -472,10 +472,14 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
                 state["collection_entered_at"] = time.monotonic()
                 phases["collector_entered_at"] = state["collection_entered_at"]
                 collection_ready.set()
-                if transport_setup_delay:
+                if transport_setup_delay and mode != "deadline":
                     # Model a loaded shard scheduling the real provider setup
                     # after collector entry. Cancellation latency starts only
-                    # after the owned pending socket is observed below.
+                    # after the owned pending socket is observed below. In the
+                    # finite-deadline connect case this fixture delay is applied
+                    # before the guarded deadline instead: sleeping inside the
+                    # real deadline window would consume the budget needed to
+                    # enter the owned pending connect before it expires.
                     time.sleep(transport_setup_delay)
                 try:
                     return original_collect_source(*args, **kwargs)
@@ -683,6 +687,12 @@ class SourceAdapterConnectCancellationTests(unittest.TestCase):
                                 f"{phase_diagnostic()}")
                             if coordinator_delay:
                                 time.sleep(coordinator_delay)
+                            if mode == "deadline" and transport_setup_delay:
+                                # Fixture/runner scheduling delay is not provider
+                                # work. Keep it outside the strict real deadline
+                                # window so the injected delay cannot expire the
+                                # budget before the owned pending connect begins.
+                                time.sleep(transport_setup_delay)
                             # Worker profile preparation may have allocated after
                             # the fixture-level collection; drain it before the
                             # operation clock starts rather than inside budget.
