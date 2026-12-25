@@ -20,6 +20,7 @@ from services.tracking.applications import record_external_application_report
 from services.documents.generate import prepare
 from services.applications.mock_adapter import apply_mock
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 @contextmanager
@@ -49,6 +50,7 @@ class ApplicationPipelineTests(unittest.TestCase):
                                  "email": "other@example.invalid"})
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         self.job_id = self.store.jobs("fixture")[0]["id"]
         self.application_id = prepare(self.store, self.job_id, "fixture", self.root)
         self.client = TestClient(create_app(self.store, "http://127.0.0.1:1", self.root,
@@ -624,6 +626,7 @@ class ApplicationStepTraceTests(unittest.TestCase):
         from services.documents.generate import prepare
 
         discover(self.store, origin, "fixture")
+        verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs("fixture")
                    if row["requisition"] == "B")
         return prepare(self.store, job["id"], "fixture", self.root)

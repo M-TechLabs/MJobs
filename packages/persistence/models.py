@@ -335,6 +335,16 @@ company_aliases = table("company_aliases", Column("company_id", ForeignKey("comp
                         Column("verified", Boolean, nullable=False), Column("source", String(200), nullable=False),
                         Column("evidence", JSON, nullable=False), Column("created_at", String(64), nullable=False),
                         constraints=(UniqueConstraint("company_id", "normalized_alias"),))
+company_name_confirmations = table(
+    "company_name_confirmations",
+    Column("profile_id", ForeignKey("career_profiles.id", ondelete="CASCADE"), nullable=False),
+    Column("company_id", ForeignKey("companies.id"), nullable=False),
+    Column("company_name", String(200), nullable=False),
+    Column("job_id", String(128), nullable=False),
+    Column("created_at", String(64), nullable=False),
+    constraints=(UniqueConstraint("profile_id", "company_id",
+                                  name="uq_company_name_confirmation_scope"),),
+)
 company_domains = table("company_domains", Column("company_id", ForeignKey("companies.id"), nullable=False),
                         Column("domain", String(253), nullable=False), Column("confidence", Float, nullable=False),
                         Column("verified", Boolean, nullable=False), Column("verification_method", String(64), nullable=False),

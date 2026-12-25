@@ -20,6 +20,7 @@ from services.documents.answers import export_answers
 from services.documents.generate import prepare
 from tests.integration.test_greenhouse import RAW
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class PromptProvenanceTests(unittest.TestCase):
@@ -34,6 +35,7 @@ class PromptProvenanceTests(unittest.TestCase):
         self.store.save_profile({**deepcopy(PROFILE), "id": "other"})
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         self.job_id = self.store.jobs("fixture")[0]["id"]
 
     def tearDown(self):

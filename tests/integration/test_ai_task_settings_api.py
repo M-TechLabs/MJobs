@@ -17,6 +17,7 @@ from services.documents.generate import prepare
 from services.documents.history import application_documents
 from services.ai.tasks import AI_TASKS
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 
 
 class AITaskSettingsApiTests(unittest.TestCase):
@@ -134,6 +135,7 @@ class AITaskSettingsApiTests(unittest.TestCase):
             "source_details": {},
         })
         recalculate(self.store, "fixture")
+        verify_job_company(self.store, self.store.job(job["job"]["id"]))
         with patch("services.ai.tasks.create_provider",
                    side_effect=AssertionError("disabled core fallback must not call a provider")):
             rows = self.client.get("/jobs", params={"profile_id": "fixture"}).json()["jobs"]

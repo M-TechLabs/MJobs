@@ -1,8 +1,9 @@
 import React, {useEffect, useRef, useState} from 'react';
 import {
-  CoverLetterReviewPreviewCard, type CoverLetterPreviewApi,
+  CoverLetterPreviewError, CoverLetterReviewPreviewCard, type CoverLetterPreviewApi,
   type CoverLetterPreviewLength, type CoverLetterPreviewStyle,
 } from './cover-letter-review-preview';
+import {CompanyNameConfirmationPrompt} from './company-name-confirmation-prompt';
 import {
   ApplicationCoverLetterError, createApplicationCoverLetterClient, readReviewedCoverLetter,
   type CoverLetterApplicationContext, type CoverLetterApplicationTarget,
@@ -29,6 +30,8 @@ export function ApplicationCoverLetterReview({profileId, applicationId, jobId, a
   const sequence = useRef(0), inFlight = useRef(false);
   const [view, setView] = useState<View|null>(null);
   const [busy, setBusy] = useState(false), [error, setError] = useState('');
+  const [errorCode, setErrorCode] = useState('');
+  const [companyNameConfirmed, setCompanyNameConfirmed] = useState(false);
   const [reviewed, setReviewed] = useState(false);
   const [style, setStyle] = useState<CoverLetterPreviewStyle>('professional');
   const [length, setLength] = useState<CoverLetterPreviewLength>('NORMAL');
@@ -36,7 +39,8 @@ export function ApplicationCoverLetterReview({profileId, applicationId, jobId, a
   const current = viewScope === scope ? view : null;
   useEffect(() => {
     sequence.current += 1; inFlight.current = false; setBusy(false); setView(null);
-    setViewScope(scope); setReviewed(false); setError('');
+    setViewScope(scope); setReviewed(false); setError(''); setErrorCode('');
+    setCompanyNameConfirmed(false);
     return () => {sequence.current += 1; inFlight.current = false;};
   }, [scope]);
 
@@ -59,8 +63,15 @@ export function ApplicationCoverLetterReview({profileId, applicationId, jobId, a
         onDocumentChange?.(result.outcome, applicationId, result.view.saved.version, expectedSelectionVersion);
       }
     } catch (failure) {
-      if (selected()) setError(failure instanceof ApplicationCoverLetterError ? failure.message :
-        'The cover letter status could not be confirmed. Reload saved status before continuing.');
+      if (selected()) {
+        const code = typeof (failure as {code?:unknown})?.code === 'string'
+          ? (failure as {code:string}).code : '';
+        setErrorCode(code === 'COMPANY_UNVERIFIED' ? code : '');
+        if (code === 'COMPANY_UNVERIFIED') setCompanyNameConfirmed(false);
+        setError(failure instanceof ApplicationCoverLetterError || failure instanceof CoverLetterPreviewError
+          ? failure.message
+          : 'The cover letter status could not be confirmed. Reload saved status before continuing.');
+      }
     } finally {
       if (selected()) {inFlight.current = false; setBusy(false);}
     }
@@ -96,6 +107,9 @@ export function ApplicationCoverLetterReview({profileId, applicationId, jobId, a
     });
   }
   const locked = busy || disabled || !isCurrentSelection();
+  const omitCompanyUnverified = current?.context.omittedCoverLetter?.code === 'COVER_LETTER_COMPANY_UNVERIFIED';
+  const showCompanyNamePrompt = !!current && !companyNameConfirmed
+    && (omitCompanyUnverified || errorCode === 'COMPANY_UNVERIFIED');
   return <section className="panel" aria-label="Review cover letter for existing application">
     <h3>Review a cover letter for this application</h3>
     <p>Use the saved profile and job for this existing application. Approval saves a future document revision;
@@ -105,10 +119,17 @@ export function ApplicationCoverLetterReview({profileId, applicationId, jobId, a
     </button>
     {busy && <p role="status">Checking the selected application and its cover letter…</p>}
     {error && <p role="alert">{error}</p>}
+    {showCompanyNamePrompt && current && <CompanyNameConfirmationPrompt profileId={profileId}
+      jobId={jobId} company={current.context.company} api={api} disabled={locked}
+      onConfirmed={() => {setCompanyNameConfirmed(true); setErrorCode(''); setError('');}}/>}
     {current && <>
       <p>Selected job: <strong>{current.context.jobTitle} at {current.context.company}</strong></p>
+      {current.context.omittedCoverLetter && !companyNameConfirmed && <p role="alert" data-testid="cover-letter-omitted">
+        No cover letter was prepared for this application. {current.context.omittedCoverLetter.reason}</p>}
+      {companyNameConfirmed && current.context.omittedCoverLetter && <p role="status">
+        Company name confirmed. Preview and approve the cover letter, then prepare it for this application.</p>}
       <p>Current application document revision: {current.prepared ? current.saved?.version : current.context.application.document_version}</p>
-      {!current.saved && <>
+      {!current.saved && (!current.context.omittedCoverLetter || companyNameConfirmed) && <>
         <div className="toolbar">
           <label>Application cover letter style<select aria-label="Application cover letter style" value={style}
             disabled={locked || !!error} onChange={event => {

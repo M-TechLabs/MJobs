@@ -14,6 +14,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from sqlalchemy import select, update
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class ApplicationSupportingDocumentTests(unittest.TestCase):
@@ -27,6 +28,7 @@ class ApplicationSupportingDocumentTests(unittest.TestCase):
         self.store.save_profile({**PROFILE, "id": "other", "email": "other@example.invalid"})
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         self.job_id = self.store.jobs("fixture")[0]["id"]
         self.application_id = prepare(self.store, self.job_id, "fixture", self.root)
         self.client = TestClient(create_app(

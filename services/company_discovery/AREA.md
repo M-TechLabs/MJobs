@@ -74,3 +74,45 @@ A cross-origin career redirect denied by the bounded public client records revie
 PUBLIC_HTTPS feed refreshes use the same robots-aware, origin-bound client for up to five distinct accepted posting identities. A UTC-day/hash ordering rotates samples without new clients, retry or submission. Exactly one bounded JSON-LD JobPosting must agree with the imported external identifier, title and full requested/final URL before declaring a match. HTTP 404/410 are observed negative link results; blocked, missing, conflicting and unsupported identity remains UNKNOWN. This proves declared identity only, not employer authority, a usable application form or current job availability.
 
 Reports are revalidated against the raw SHA-256, exact URL, endpoint and time before insertion beside their immutable candidate and source-quality batch. Successful import, source last-success and observations commit together; failures retain their own collection observation. No backfill or route replacement is performed. The API/UI shows sampled/conclusive/unknown counts and accepted feed rows (which can repeat identities). Quality uses only conclusive checks; UNKNOWN is never zero accuracy. Other ATS origins need independently authorized provider scope; periodic collection is supported for reviewed same-origin feeds, while full MJ-REQ-083 acceptance remains open.
+
+## Exact company-name confirmation and non-English limitation
+
+Cover letters require a profile-scoped exact company-name confirmation in
+`company_name_confirmations`: the active profile confirmed the exact current
+displayed name of the company currently attached to the job. The comparison applies
+no Unicode compatibility folding, case folding, whitespace collapsing or punctuation
+removal; punctuation/emoji-only names are rejected. Confirmation is bound to the
+profile, company identity and current job employer: another profile or company is
+never authorized, and a renamed company or reassigned job invalidates it until the
+user confirms the new exact current name. A confirmation writes only that profile's
+row: it never records a company alias or domain, so company resolution and other
+profiles are unaffected, and global aliases never count as a confirmation. Profile
+backups carry current confirmations in `confirmed_company_names` (the export
+sanitizer drops keys containing "confirmation"); restore recreates them for the new
+profile only, for recovered companies whose name matches exactly.
+
+The gate applies to new generation, preview and approval. Letters saved before it
+existed are not re-gated, and job evidence quoted from a posting is not scanned for
+other organization names.
+
+`POST /profiles/{profile_id}/jobs/{job_id}/company-name-confirmation` is the
+production path for every job source, including Greenhouse/Lever collector postings
+and manual jobs without verified domain evidence. It authorizes the active profile
+and a job that is a current match or owned application, requires the exact current
+company name, records only the profile/company confirmation, and verifies the same
+cover-letter identity gate inside the transaction before reporting success; it never
+creates or upgrades domain evidence. A confirmation for the same profile and company
+counts for all of that company's jobs regardless of posting source. The job and
+application cover-letter review surfaces show a small explicit confirmation prompt
+when a letter is blocked with `COVER_LETTER_COMPANY_UNVERIFIED`; failed confirmations
+keep the prompt visible and retryable. The separate fixture identity route remains
+FIXTURE-only and also records the profile-scoped confirmation.
+
+Known limitation: generated company-context refresh still uses the ASCII
+`normalize_company_name` helper for employer-statement extraction/attribution and
+generated-context binding. Wholly non-Latin names (and mixed names whose Latin
+portion normalizes to empty) therefore still cannot refresh company details. Full
+non-English normalization support is not implemented; those names instead always
+require exact explicit user confirmation before cover-letter use, and the profile
+confirmation route/prompt lets the user confirm so letters are not permanently
+blocked.

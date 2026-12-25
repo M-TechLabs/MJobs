@@ -16,6 +16,7 @@ from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 PRIVATE_ERROR_CANARY = "password=PRIVATE-AUDIT-ERROR-CANARY"
@@ -116,6 +117,7 @@ class AuditFailureRecoveryTests(unittest.TestCase):
             try:
                 with fixture_server() as origin:
                     discover(store, origin, "fixture")
+                    verify_discovered_jobs(store)
                 with TestClient(create_app(store, "http://127.0.0.1:1", root,
                                           "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as client:
                     result = exercise_public_prepare_failure_recovery(

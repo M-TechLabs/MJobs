@@ -62,6 +62,28 @@ class DocumentValidationUnitTests(unittest.TestCase):
                 }, job)
             self.assertEqual(error.exception.code, code)
 
+    def test_verified_company_label_does_not_break_or_loosen_job_binding(self):
+        job = {
+            "id": "job-a", "title": "Engineer", "company": "Example Systems",
+            "skills": ["Python"], "description": "Build Python systems.",
+            "attributes": {},
+        }
+
+        def letter(company, identity):
+            return {"kind": "cover-letter", "generation_context": {
+                "job_id": "job-a",
+                "job_snapshot": {**job, "company": company,
+                                 "attributes": {"company_identity": identity}},
+            }}
+
+        validate_document_job_binding(letter("Example Systems", "VERIFIED"), job)
+        for company, identity in (("Other Employer", "VERIFIED"),
+                                  ("Example Systems", "USER_ENTERED_UNVERIFIED")):
+            with self.subTest(company=company, identity=identity), \
+                    self.assertRaises(PreparationError) as error:
+                validate_document_job_binding(letter(company, identity), job)
+            self.assertEqual(error.exception.code, "DOCUMENT_JOB_MISMATCH")
+
     def test_non_string_company_context_source_url_is_rejected_without_attribute_error(self):
         content = "Example builds regional infrastructure."
         context = {

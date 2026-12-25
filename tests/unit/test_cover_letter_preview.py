@@ -65,6 +65,7 @@ class CoverLetterPreviewTests(unittest.TestCase):
             expected_profile_version=options.pop("expected_profile_version", self.profile_version),
             expected_job_fingerprint=options.pop("expected_job_fingerprint", self.job_fingerprint),
             facts_profile_id=options.pop("facts_profile_id", current_profile.get("id")),
+            company_identity_verified=options.pop("company_identity_verified", True),
             **options,
         )
 
@@ -95,12 +96,19 @@ class CoverLetterPreviewTests(unittest.TestCase):
         self.assertEqual(result["skill_strengths"], {"Python": "REQUIRED", "SQL": "PREFERRED"})
         self.assertTrue(result["responsibilities"])
         self.assertEqual(result["job_evidence"]["responsibility_source"], "SAVED_DESCRIPTION_PARSED")
-        self.assertEqual(result["company_identity"], "VERIFIED_SOURCE")
+        self.assertEqual(result["company_identity"], "VERIFIED")
         self.assertTrue(result["read_only"])
         self.assertFalse(result["document_created"])
         self.assertIsNone(result["company_context"])
         self.assertIn("USER_PROVIDED / CONTENT UNVERIFIED", result["company_context_caveat"])
         self.assertEqual((self.profile, self.job), before)
+
+    def test_unverified_company_identity_blocks_preview_before_drafting(self):
+        for verified in (False, None):
+            with self.subTest(verified=verified):
+                with self.assertRaises(PreparationError) as raised:
+                    self._build(company_identity_verified=verified)
+                self.assertEqual(raised.exception.code, "COVER_LETTER_COMPANY_UNVERIFIED")
 
     def test_stale_profile_or_job_snapshot_is_rejected(self):
         with self.assertRaises(PreparationError) as stale_profile:

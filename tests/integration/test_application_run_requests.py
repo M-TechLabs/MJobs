@@ -20,6 +20,7 @@ from services.applications.run_requests import queue_mock_run, read_mock_run, va
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class ApplicationRunRequestTests(unittest.TestCase):
@@ -31,6 +32,7 @@ class ApplicationRunRequestTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE))
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         self.app_id = prepare(self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
 
     def tearDown(self):

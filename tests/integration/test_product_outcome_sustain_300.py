@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
@@ -21,6 +21,7 @@ from services.company_discovery.monitoring import source_version
 from services.discovery.scheduler import scheduler_tick
 from services.runtime_health import SCHEDULER_HEARTBEAT_KEY
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 from workers.tasks import execute_operation
 
 
@@ -186,6 +187,14 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
             assert monitoring["enabled"] is True
             assert monitoring["external_submission_enabled"] is False
 
+            # Fixture monitoring later re-discovers the original feed postings,
+            # so keep their identities and restore them once the letter exists.
+            primary_job = next(row for row in store.jobs() if row["id"] == primary["id"])
+            with store.engine.connect() as connection:
+                original_postings = [dict(row) for row in connection.execute(select(
+                    m.postings.c.id, m.postings.c.source, m.postings.c.source_url,
+                ).where(m.postings.c.job_id == primary_job["id"])).mappings()]
+            verify_job_company(store, primary_job)
             prepare_payload = {
                 "profile_id": "fixture",
                 "search_profile_id": search_payload["id"],
@@ -200,6 +209,11 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
             assert completed_prepare["operation_id"] == first_prepare["operation_id"]
             assert completed_prepare["state"] == "COMPLETED"
             application_id = first_prepare["application_id"]
+            with store.engine.begin() as connection:
+                for posting in original_postings:
+                    connection.execute(update(m.postings).where(
+                        m.postings.c.id == posting["id"],
+                    ).values(source=posting["source"], source_url=posting["source_url"]))
 
             documents = _json(client.get(
                 f"/profiles/fixture/applications/{application_id}/documents"))["documents"]

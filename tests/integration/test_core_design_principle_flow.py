@@ -35,6 +35,7 @@ from services.documents.generate import prepare
 from tests.integration.test_lever_form_review_flow import _disposable_postgres_url
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 PROFILE_IDS = ("fixture", "uncertain", "auth", "captcha")
@@ -227,6 +228,7 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
 
             for profile_id in PROFILE_IDS[1:]:
                 discover(self.store, origin, profile_id)
+            verify_discovered_jobs(self.store)
 
             jobs = {row["requisition"]: row for row in self.store.jobs("fixture")}
             self.assertEqual(set(jobs), {"A", "B"})
@@ -256,7 +258,9 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
             company_id = identity(origin + "/company")
             self.assertTrue(directly_monitored(self.store, company_id))
             source_view = list_company_source_view(self.store, "fixture")
-            direct_source = next(row for row in source_view if row["company_id"] == company_id)
+            direct_source = next(row for row in source_view
+                                 if row["company_id"] == company_id
+                                 and row["provider"] == "mock-ats")
             self.assertEqual(direct_source["provider"], "mock-ats")
             self.assertEqual(direct_source["tenant"], "example")
             self.assertTrue(direct_source["enabled"])
@@ -398,6 +402,7 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
 
         with fixture_server() as origin:
             discover(self.store, origin, "submitted")
+            verify_discovered_jobs(self.store)
             safe_job = next(row for row in self.store.jobs("submitted")
                             if row["requisition"] == "B")
             application_id = self._prepare("submitted", safe_job["id"])

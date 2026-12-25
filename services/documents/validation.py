@@ -438,6 +438,11 @@ def validate_document_job_binding(document, job, *, profile_id=None):
                 'DOCUMENT_JOB_MISMATCH',
                 'Cover letter job snapshot cannot be validated',
             ) from None
+        # VERIFIED records that the letter passed the server-side company
+        # confirmation gate; it is not a property of the stored job. Every job
+        # value, including the exact company name, must still match.
+        if actual["attributes"]["company_identity"] == "VERIFIED":
+            expected["attributes"]["company_identity"] = "VERIFIED"
         if actual != expected:
             raise PreparationError(
                 'DOCUMENT_JOB_MISMATCH',
