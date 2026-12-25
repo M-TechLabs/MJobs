@@ -8,12 +8,13 @@ grant: no submission or admission path reads this module.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from uuid import uuid4
 
 from sqlalchemy import select
 
 from packages.persistence import models as m
 from packages.persistence.resume_outcomes import bindings as resume_outcome_bindings
-from packages.persistence.store import identity
+from packages.persistence.store import identity, now
 from services.applications.adapter_confidence import (
     REASON_RECORD_PARTIAL,
     REASON_VERIFIED,
@@ -36,6 +37,59 @@ _SUBMISSION_STATES = frozenset({
 _UNRESOLVED_REASONS = frozenset({
     "UNMAPPED_REQUIRED_QUESTION", "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"})
 _DUPLICATE_HISTORY_BOUND = 1000
+
+
+def record_captcha_observation(
+        store, profile_id: str, application_id: str, *, detected: bool) -> str:
+    """Persist an explicit CAPTCHA observation for the application's current version.
+
+    This records a caller-provided observation only; it does not inspect a page
+    or solve a challenge. Stale application versions are rejected.
+    """
+    if type(detected) is not bool:
+        raise ValueError("CAPTCHA_OBSERVATION_MUST_BE_BOOLEAN")
+    with store.engine.begin() as connection:
+        application = connection.execute(select(m.applications).where(
+            m.applications.c.id == application_id,
+            m.applications.c.profile_id == profile_id,
+        )).mappings().one()
+        current_profile_version = connection.execute(select(
+            m.profiles.c.version).where(
+                m.profiles.c.id == profile_id)).scalar_one()
+        if current_profile_version != application["profile_version"]:
+            raise ValueError("CAPTCHA_OBSERVATION_APPLICATION_STALE")
+        payload = {
+            "schema_version": 1,
+            "captcha_detected": detected,
+            **{key: application[key] for key in (
+                "profile_version", "document_version", "route_id")},
+        }
+        observation_id = uuid4().hex
+        connection.execute(m.audit.insert().values(
+            id=observation_id,
+            entity_id=application_id,
+            action="APPLICATION_CAPTCHA_OBSERVATION",
+            payload=payload,
+            timestamp=now(),
+        ))
+    return observation_id
+
+
+def _current_captcha_observation(connection, application) -> bool | None:
+    payload = connection.execute(select(m.audit.c.payload).where(
+        m.audit.c.entity_id == application["id"],
+        m.audit.c.action == "APPLICATION_CAPTCHA_OBSERVATION",
+    ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)
+    ).scalar_one_or_none()
+    if payload is None:
+        return None
+    if (not isinstance(payload, dict)
+            or payload.get("schema_version") != 1
+            or any(payload.get(key) != application[key]
+                   for key in ("profile_version", "document_version", "route_id"))
+            or type(payload.get("captcha_detected")) is not bool):
+        return None
+    return payload["captcha_detected"]
 
 
 def _current_preflight(connection, application) -> dict | None:
@@ -283,9 +337,18 @@ def build_auto_submit_facts(connection, application: dict) -> tuple[dict, dict]:
     stopped = (application["state"] == "USER_INTERVENTION_REQUIRED"
                and isinstance(trace, list) and bool(trace)
                and trace[-1] == "CAPTCHA_REQUIRED")
-    # The absence of a recorded stop does not show that a form has no CAPTCHA.
-    fact("captcha", True if stopped else None,
-         "RECORDED_CAPTCHA_STOP" if stopped else "NO_CAPTCHA_OBSERVATION")
+    observation = (_current_captcha_observation(connection, application)
+                   if current else None)
+    captcha = True if stopped else observation
+    fact("captcha", captcha,
+         "RECORDED_CAPTCHA_STOP" if stopped else
+         "CURRENT_CAPTCHA_OBSERVATION" if observation is not None else
+         "STALE_PROFILE_VERSION" if not current else
+         "STALE_OR_INVALID_CAPTCHA_OBSERVATION" if connection.execute(
+             select(m.audit.c.id).where(
+                 m.audit.c.entity_id == application["id"],
+                 m.audit.c.action == "APPLICATION_CAPTCHA_OBSERVATION",
+             ).limit(1)).first() is not None else "NO_CAPTCHA_OBSERVATION")
 
     # Check this application and any route-alias applications for the profile.
     duplicate, duplicate_basis = _already_applied(connection, application, route)
