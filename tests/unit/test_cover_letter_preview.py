@@ -241,7 +241,7 @@ class CoverLetterPreviewTests(unittest.TestCase):
             "content_type": "text/plain",
             "response_sha256": "b" * 64,
             "fetched_at": "2026-12-20T00:00:00+00:00",
-            "text_length": 55,
+            "text_length": 51,
             "text_excerpt": "Example Systems maintains cloud reporting services.",
         }
         snapshot_sha256 = hashlib.sha256(json.dumps(

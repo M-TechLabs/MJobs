@@ -30,7 +30,7 @@ function createHarness({ fetchResponse, description = '<p>Build durable services
     'resume-preview-before', 'resume-preview-after', 'resume-preview-diff', 'resume-preview-facts',
     'resume-edit-reviewed', 'resume-save-button', 'resume-save-status',
     'cover-preview-button', 'cover-status', 'cover-result', 'cover-before', 'cover-after',
-    'cover-diff', 'cover-facts', 'cover-baseline-note', 'cover-style', 'cover-length',
+    'cover-diff', 'cover-facts', 'cover-claims', 'cover-baseline-note', 'cover-style', 'cover-length',
     'offline-opt-in', 'offline-save-button', 'offline-load-button', 'offline-clear-button', 'offline-status',
   ]) {
     elements.set(id, {

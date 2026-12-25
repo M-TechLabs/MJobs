@@ -528,7 +528,7 @@ function resetCoverPreview(message = 'Match this page to a saved job to enable a
   coverPreviewState = null;
   coverResult.hidden = true;
   resetCoverSaveControls();
-  for (const id of ['cover-before', 'cover-after', 'cover-diff', 'cover-facts', 'cover-baseline-note']) {
+  for (const id of ['cover-before', 'cover-after', 'cover-diff', 'cover-facts', 'cover-claims', 'cover-baseline-note']) {
     byId(id).textContent = '';
   }
   coverStatus.textContent = message;
@@ -1905,6 +1905,8 @@ async function previewCoverLetter() {
     };
     byId('cover-before').textContent = reviewed.beforeText === null ? '' : reviewed.beforeText;
     byId('cover-after').textContent = reviewed.previewText;
+    byId('cover-claims').textContent = reviewed.companyClaimsText
+      || 'This letter includes no company information.';
     byId('cover-diff').textContent = reviewed.beforeText === null
       ? 'No earlier preview to compare.' : adapter.textDiff(reviewed.beforeText, reviewed.previewText);
     byId('cover-baseline-note').textContent = reviewed.beforeText === null

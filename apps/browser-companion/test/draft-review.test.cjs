@@ -341,6 +341,24 @@ test('cover letter review accepts a verified previous preview as before text', (
   assert.equal(mismatched.status, 'BLOCKED');
 });
 
+test('cover letter preview lists the source sentence for every company claim or blocks', () => {
+  const values = coverFixture();
+  const company_context = { content_origin: 'GENERATED', content_status: 'SOURCE_GROUNDED', source_url: 'https://x.example/about' };
+  const claim = { field: 'summary', text: 'builds rail', sources: [
+    { origin: 'PAGE', sentence: 'We no longer builds rail.', preceding: ['Our history.'], cut_off: false },
+  ] };
+  const adapt = company_claims => adaptCoverLetterPreview({ ...values,
+    response: { ...values.response, company_context, company_claims }, action: 'REVIEW_COVER_LETTER' });
+  const ready = adapt([claim]);
+  assert.equal(ready.status, 'READY_FOR_USER_REVIEW');
+  assert.match(ready.companyClaimsText, /Source sentence: We no longer builds rail\./);
+  assert.match(ready.companyClaimsText, /Text just before: Our history\./);
+  assert.match(ready.companyClaimsText, /does not check meaning/);
+  for (const claims of [undefined, [], [{ ...claim, sources: [] }]]) {
+    assert.equal(adapt(claims).status, 'BLOCKED');
+  }
+});
+
 test('cover letter previews fail closed on mismatched identity, provenance, or unsafe content', () => {
   const variants = [
     values => ({ ...values, context: { ...values.context, capture: { ...values.context.capture, status: 'AMBIGUOUS' } } }),
