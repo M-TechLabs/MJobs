@@ -76,6 +76,19 @@ requirement. Restoring live DOM inspection requires a renderer-independent
 operation deadline and the preserved privacy/deadline regressions; delegating to
 a parent locator timeout does not establish that bound.
 
+## Application adapter 1.0 scope amendment (MJ-REQ-224)
+
+Owner decision 2026-12-25: for 1.0, review hand-off to the user is enough for
+BambooHR (#2136), Dayforce (#2137), generic HTML (#2138), iCIMS (#2139), Jobvite
+(#2140), Oracle Taleo (#2141), SuccessFactors (#2142), Teamtailor (#2143) and
+Workday (#2144). Automatic filling (field fill, upload, validation and
+confirmation) is deferred to after 1.0 and is not met for these nine adapters;
+their detection and review-handoff contracts remain in place without automated
+action surfaces. The full seven-stage controlled-fixture proof remains required
+for Ashby, Breezy, Greenhouse, Lever, Recruitee, SmartRecruiters and Workable.
+The working requirement is amended in `docs/spec/areas/test_harness.md` while
+the original source text remains unchanged.
+
 ## Reviewable Application Kit manifest (MJ-REF-054)
 
 `GET /profiles/{profile_id}/applications/{application_id}/application-kit-manifest`
