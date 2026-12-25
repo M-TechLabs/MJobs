@@ -61,6 +61,7 @@ class StaticFormContext:
             "hidden_text": False,
             "skip_nearby": False,
             "heading": None,
+            "headings": [],
             "legend": None,
         }
         self._frames = [self._root]
@@ -79,6 +80,7 @@ class StaticFormContext:
             "hidden_text": hidden_text,
             "skip_nearby": skip_nearby,
             "heading": None,
+            "headings": [],
             "legend": None,
         }
         return frame
@@ -194,7 +196,9 @@ class StaticFormContext:
             if tag in _HEADING_TAGS:
                 text = self._frame_text(child, skip_nearby_children=False)
                 if text and containers:
-                    containers[-1]["heading"] = text
+                    container = containers[-1]
+                    container["headings"].append(text)
+                    container["heading"] = text
             elif tag == "legend":
                 text = self._frame_text(child, skip_nearby_children=False)
                 if text:
@@ -209,6 +213,14 @@ class StaticFormContext:
             if tag == "fieldset":
                 child_fieldsets = [*fieldsets, child]
             self._assign_context(child, child_containers, child_fieldsets)
+
+    def _first_container_heading(self, frame):
+        """Return main's first heading for the nearest container, if any."""
+        while frame is not None:
+            if frame["tag"] in _CONTAINER_TAGS and frame["headings"]:
+                return frame["headings"][0]
+            frame = frame["parent"]
+        return None
 
     def _contains_control(self, frame):
         stack = [frame]
@@ -296,7 +308,12 @@ class StaticFormContext:
             self._assign_context(self._root, [self._root], [])
             metadata = {}
             for control, parent, entry in self._controls:
-                heading = self._control_headings.get(id(control))
+                headings = []
+                for value in (self._control_headings.get(id(control)),
+                              self._first_container_heading(parent)):
+                    if value and value not in headings:
+                        headings.append(value)
+                heading = " ".join(headings) if headings else None
                 legend = None
                 frame = parent
                 while frame is not None:

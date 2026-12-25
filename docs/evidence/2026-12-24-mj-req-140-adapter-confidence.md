@@ -234,3 +234,50 @@ command (including `test_adapter_confidence_140.py`) passed on that merged tree:
 123 tests and 497 subtests. The resulting Ashby revision is
 `5ebe1b790a9bc1789d98924c4b4cc4161716f4db4cad18892f31b0a90b751ac5`; the
 rubric and confidence test were unchanged. No live Ashby GET was repeated.
+
+## Boundary-tolerant classifier redesign and Ashby revalidation (2026-12-24)
+
+After merging current `origin/main` `5bbeb452f38bb784cd0803987d16bee94a0b9771`,
+replaced the single-space-removal matcher with compiled boundary-tolerant
+classifier patterns. Each taxonomy context pattern is still matched unchanged
+and a companion pattern allows any number of rendered-boundary spaces between
+its consuming elements while keeping start/end word boundaries anchored to
+normalized text. Sensitive taxonomy aliases use the same boundary-tolerant
+matching for span mapping and context alias detection, with compact multi-word
+alias matches gated so existing camel/identifier behavior is preserved. This
+removes the quadratic per-space search and detects terms split at any depth by
+tags, comments, or line breaks (for example `pas<br>sw<br>ord`,
+`s<!-- x -->s<!-- x -->n`, `tra<br>vel`, and `res<br>ume`). Static context
+heading binding retains main's first-heading signal in addition to
+document-order headings so classification is never weaker than main.
+
+Added a differential test comparing current provider classification against a
+frozen copy of main's pre-redesign classifier across all six static providers
+for every sensitive context term and sensitive taxonomy alias, including heading
+order cases, plus multi-boundary matrices and a linear-cost regression for 100
+distinct 499-character options. The option benchmark runs well below the
+one-second bound (approximately 0.1 seconds locally).
+
+The Ashby capability declaration, rubric and fixture-test references were
+unchanged. Re-ran the cited Ashby unit and owned-fixture integration tests with
+the shared form modules and confidence test on the final tree, then refreshed
+only the Ashby contract revision over its fingerprinted shared dependencies:
+
+```text
+python -m pytest -q tests/unit/test_adapter_confidence_140.py tests/unit/test_ashby_application_adapter.py tests/integration/test_ashby_owned_dry_run_225.py tests/unit/test_application_form_analysis.py tests/unit/test_application_form_review.py tests/unit/test_application_form_review_providers.py tests/unit/test_generic_html_application_adapter.py tests/unit/test_lever_markup.py tests/unit/test_semantic_form_taxonomy.py
+```
+
+Result: 140 passed, 2836 subtests passed. Related targeted adapter/form modules
+(`test_icims_application_adapter.py`, `test_icims_form_review.py`,
+`test_generic_html_adapter_355_contract.py`, `test_lever_adapter_347.py`,
+`test_lever_application_adapter.py`, `test_recruitee_application_adapter.py`,
+`test_saved_page_field_review_123.py`, `test_application_form_input_security.py`)
+resulted in 73 passed, 191 subtests passed. `py_compile` and `git diff --check`
+passed.
+
+Ashby's refreshed revision is
+`93d0aa87591761b48e402d3cb1145f01639095f643876f64b1cbba68be6c94e0`;
+Greenhouse (`129cfe7bd74a4b0d2f8716433e315a46f35b792c8e837eb8f682fdc658360c1c`)
+and Lever (`7b71c95d16745731c295eb166a3e15c2bde0d94c2b71e85db4b956178b032b23`)
+records are unchanged. No live Ashby GET or external submission was performed;
+MJ-REQ-128 stays PARTIAL and #129 stays open.

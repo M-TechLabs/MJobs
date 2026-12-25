@@ -312,7 +312,10 @@ class ApplicationFormReviewTests(unittest.TestCase):
             route_url=self.route_url,
         )
         by_id = {field["id"]: field for field in later["fields"]}
-        self.assertIsNone(by_id["before"]["review_reason"])
+        # Main applied a form's first heading to every control in the form,
+        # including controls before the heading; fail-closed monotonicity keeps
+        # that signal even after document-order heading binding.
+        self.assertEqual(by_id["before"]["review_reason"], "SENSITIVE_FIELD")
         self.assertEqual(by_id["after"]["review_reason"], "SENSITIVE_FIELD")
 
     def test_line_break_and_comment_boundaries_separate_sensitive_words(self):
