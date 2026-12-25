@@ -54,8 +54,13 @@ class CompanyJobEndpointTests(unittest.TestCase):
             external_documentation_body="<html>Public company information</html>",
             external_documentation_url=documentation_url,
         )
-        self.assertTrue(unverified["verified"])
+        self.assertFalse(unverified["verified"])
+        self.assertTrue(unverified["declaration"]["same_origin_declaration_verified"])
         self.assertFalse(unverified["declaration"]["external_documentation_verified"])
+        self.assertEqual(
+            unverified["declaration"]["verification"]["status"],
+            "SAME_ORIGIN_VERIFIED",
+        )
 
     def test_same_origin_documentation_link_cannot_establish_external_verification(self):
         origin = "https://employer.example"

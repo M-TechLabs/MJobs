@@ -82,6 +82,76 @@ def _canonical_origin(origin):
     return scheme, host, port
 
 
+_MULTI_LABEL_PUBLIC_SUFFIXES = frozenset({
+    "co.uk", "org.uk", "ac.uk", "gov.uk", "com.au", "net.au", "org.au",
+    "edu.au", "gov.au", "co.nz", "org.nz", "net.nz", "govt.nz", "co.jp",
+    "or.jp", "ne.jp", "go.jp", "com.br", "net.br", "org.br", "com.cn",
+    "net.cn", "org.cn", "com.sg", "net.sg", "org.sg", "com.hk", "net.hk",
+    "org.hk", "com.tw", "org.tw", "com.mx", "com.tr", "com.ar", "com.co",
+    "com.pe", "com.ph", "com.my", "com.pk", "com.bd", "co.in", "firm.in",
+    "net.in", "org.in", "gen.in", "ind.in", "co.za", "com.ru", "com.ua",
+    "com.ng", "co.id", "co.kr", "com.sa", "com.eg", "com.pl", "com.gr",
+    "com.pt",
+})
+_KNOWN_SINGLE_LABEL_PUBLIC_SUFFIXES = frozenset({
+    "com", "org", "net", "edu", "gov", "mil", "int", "info", "biz",
+    "name", "pro", "aero", "coop", "museum", "jobs", "mobi", "travel",
+    "cat", "tel", "asia", "xyz", "online", "site", "store", "tech", "app",
+    "dev", "ai", "io", "test", "example",
+})
+# These shared hosting suffixes let an employer control page content under a
+# provider-owned parent domain. They cannot establish an independent documenter.
+_SHARED_DOCUMENTATION_HOST_SUFFIXES = frozenset({
+    "github.io", "readthedocs.io", "gitbook.io", "notion.site", "pages.dev",
+    "workers.dev", "netlify.app", "vercel.app", "appspot.com", "blogspot.com",
+    "wordpress.com", "herokuapp.com", "azurewebsites.net", "cloudfront.net",
+})
+
+
+def _registrable_domain(host):
+    """Return a conservative eTLD+1, or None when the suffix is unknown/shared."""
+    if not isinstance(host, str) or not host or len(host) > 253:
+        return None
+    try:
+        normalized = host.encode("idna").decode("ascii").casefold().rstrip(".")
+    except UnicodeError:
+        return None
+    if any(normalized == suffix or normalized.endswith("." + suffix)
+           for suffix in _SHARED_DOCUMENTATION_HOST_SUFFIXES):
+        return None
+    labels = normalized.split(".")
+    if len(labels) < 2 or any(not label or len(label) > 63 for label in labels):
+        return None
+    suffix2 = ".".join(labels[-2:])
+    if suffix2 in _MULTI_LABEL_PUBLIC_SUFFIXES:
+        return ".".join(labels[-3:]) if len(labels) >= 3 else None
+    suffix = labels[-1]
+    if suffix not in _KNOWN_SINGLE_LABEL_PUBLIC_SUFFIXES and not (
+            len(suffix) == 2 and suffix.isalpha()):
+        return None
+    return suffix2
+
+
+def _registrable_domain_reason(page_url, documentation_url):
+    if not isinstance(documentation_url, str):
+        return "EXTERNAL_DOCUMENTATION_UNVERIFIED"
+    page_origin = _canonical_origin(_origin(page_url))
+    docs_origin = _canonical_origin(_origin(documentation_url))
+    if page_origin is None or docs_origin is None or docs_origin[0] != "https":
+        return "EXTERNAL_DOCUMENTATION_DOMAIN_UNCERTAIN"
+    page_domain = _registrable_domain(page_origin[1])
+    docs_domain = _registrable_domain(docs_origin[1])
+    if page_domain is None or docs_domain is None:
+        return "EXTERNAL_DOCUMENTATION_DOMAIN_UNCERTAIN"
+    if page_domain == docs_domain:
+        return "EXTERNAL_DOCUMENTATION_NOT_INDEPENDENT"
+    # Equal registrant labels across different suffixes are conservatively
+    # treated as potentially controlled by the same company.
+    if page_domain.split(".")[0] == docs_domain.split(".")[0]:
+        return "EXTERNAL_DOCUMENTATION_NOT_INDEPENDENT"
+    return None
+
+
 def machine_readable_job_endpoints(page_url, html, *, include_provenance=False):
     """Return supported alternate feeds, same-origin only and best format first."""
     origin = _origin(page_url)
@@ -322,12 +392,22 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
         if declared_info is not None and declared_info[3] != observed_format:
             reasons.append("FEED_FORMAT_MISMATCH")
     verified = not reasons
+    candidate_documentation_url = external_documentation_url
+    if candidate_documentation_url is None and isinstance(declaration, Mapping):
+        candidate_documentation_url = declaration.get("external_documentation_url")
+    external_reason = (_registrable_domain_reason(page_url, candidate_documentation_url)
+                       if isinstance(declaration, Mapping) else None)
     external_verified = _external_feed_documentation_matches(
         feed,
         body=external_documentation_body,
         documentation_url=external_documentation_url,
     )
-    if verified:
+    if external_reason is not None:
+        reasons.append(external_reason)
+    elif not external_verified and isinstance(declaration, Mapping):
+        reasons.append("EXTERNAL_DOCUMENTATION_UNVERIFIED")
+    fully_verified = verified and external_verified
+    if fully_verified:
         tier, order = "DOCUMENTED_PUBLIC_FEED", 2
     else:
         tier, order = _UNVERIFIED_PRECEDENCE[strategy]
@@ -335,10 +415,12 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
         "page_url": page_url if isinstance(page_url, str) and len(page_url) <= 2000 else None,
         "media_type": media_type if isinstance(media_type, str) and media_type in _FEED_TYPES else None,
         "basis": basis if isinstance(basis, str) and len(basis) <= 64 else None,
-        "endpoint_documentation_verified": verified,
+        "endpoint_documentation_verified": fully_verified,
+        "same_origin_declaration_verified": verified,
         "verification": {
-            "status": "VERIFIED" if verified else "UNVERIFIED",
-            "basis": "SAME_ORIGIN_DECLARATION_AND_OBSERVED_FORMAT",
+            "status": ("VERIFIED" if fully_verified else
+                       "SAME_ORIGIN_VERIFIED" if verified else "UNVERIFIED"),
+            "basis": "SAME_ORIGIN_EXTERNAL_DOCUMENTATION_AND_OBSERVED_FORMAT",
             "precedence_tier": tier,
             "precedence_order": order,
             "observed_media_type": observed_media_type,
@@ -350,16 +432,17 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
     declaration_documentation_url = (
         declaration.get("external_documentation_url")
         if isinstance(declaration, Mapping) else None)
-    if isinstance(declaration_documentation_url, str):
-        normalized["external_documentation_url"] = declaration_documentation_url
-        normalized["external_documentation_verified"] = external_verified
+    normalized["external_documentation_url"] = (
+        declaration_documentation_url
+        if isinstance(declaration_documentation_url, str) else None)
+    normalized["external_documentation_verified"] = external_verified
     if external_verified:
         normalized["verification"].update({
             "external_documentation_url": external_documentation_url,
             "external_documentation_basis": "EXACT_ENDPOINT_REFERENCE",
         })
     return {
-        "verified": verified,
+        "verified": fully_verified,
         "reasons": list(reasons),
         "observed_media_type": observed_media_type,
         "observed_format": observed_format,
@@ -376,12 +459,14 @@ def _external_feed_documentation_matches(feed, *, body, documentation_url):
             or not isinstance(documentation_url, str)):
         return False
     declaration = feed.get("declaration")
-    page_origin = _canonical_origin(_origin(
-        declaration.get("page_url") if isinstance(declaration, Mapping) else None))
+    page_url = declaration.get("page_url") if isinstance(declaration, Mapping) else None
+    page_origin = _canonical_origin(_origin(page_url))
     docs_origin = _canonical_origin(_origin(documentation_url))
     endpoint = feed.get("url")
     if (page_origin is None or docs_origin is None or docs_origin == page_origin
             or not isinstance(endpoint, str) or _origin(endpoint) is None):
+        return False
+    if _registrable_domain_reason(page_url, documentation_url) is not None:
         return False
     declared_docs_url = (declaration.get("external_documentation_url")
                          if isinstance(declaration, Mapping) else None)

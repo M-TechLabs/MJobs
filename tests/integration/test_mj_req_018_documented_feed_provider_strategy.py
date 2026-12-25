@@ -323,11 +323,12 @@ def test_verified_documented_feed_is_persisted_after_database_reopen(tmp_path, m
         assert declaration["media_type"] == "application/feed+json"
         assert declaration["basis"] == "EXPLICIT_JSON_FEED"
         assert declaration["endpoint_documentation_verified"] is True
+        assert declaration["same_origin_declaration_verified"] is True
         assert declaration["external_documentation_verified"] is True
         assert declaration["external_documentation_url"] == documentation_url
         assert declaration["verification"] == {
             "status": "VERIFIED",
-            "basis": "SAME_ORIGIN_DECLARATION_AND_OBSERVED_FORMAT",
+            "basis": "SAME_ORIGIN_EXTERNAL_DOCUMENTATION_AND_OBSERVED_FORMAT",
             "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
             "precedence_order": 2,
             "observed_media_type": "JSON_FEED",
@@ -374,6 +375,7 @@ def test_mislabeled_documented_feed_is_admitted_only_at_lower_structured_json_ti
         audit = next(row for row in audits if row.get("endpoint") == f"{origin}/jobs.json")
         declaration = audit["feed_declaration"]
         assert declaration["endpoint_documentation_verified"] is False
+        assert declaration["same_origin_declaration_verified"] is False
         assert declaration["verification"]["status"] == "UNVERIFIED"
         assert declaration["verification"]["precedence_tier"] == "PUBLIC_STRUCTURED_JSON"
         assert declaration["verification"]["precedence_order"] == 4

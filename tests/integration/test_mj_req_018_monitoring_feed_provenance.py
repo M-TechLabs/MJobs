@@ -7,6 +7,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+from types import SimpleNamespace
 from unittest.mock import patch
 
 import httpx
@@ -90,9 +91,12 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
             "MJOBS_OUTPUT_DIR": str(self.root / "out"),
         }
         self.feed_content_type = "application/feed+json; charset=utf-8"
+        self.documentation_url = "https://independent-docs.example.org/employer/feed"
         self.pages = {
             "/robots.txt": "User-agent: *\nAllow: /",
-            "/careers": '<link rel="alternate" type="application/feed+json" href="/jobs.json">',
+            "/careers": (
+                '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+                f'<link rel="documentation" href="{self.documentation_url}">'),
             "/jobs.json": json.dumps(
                 {
                     "version": "https://jsonfeed.org/version/1.1",
@@ -133,6 +137,13 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
     def _run_operation(self, operation_id):
         with patch.dict(os.environ, self.env), patch.object(
             PublicCompanyClient, "_request_once", side_effect=self._fetch
+        ), patch(
+            "services.company_discovery.monitoring._fetch_external_feed_documentation",
+            side_effect=lambda url, _check: SimpleNamespace(
+                url=url,
+                text=(f'<a href="https://employer.example/jobs.json">'
+                      "Employer public feed</a>"),
+            ),
         ):
             return execute_operation(operation_id)
 
@@ -173,13 +184,18 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
                 "media_type": "application/feed+json",
                 "basis": "EXPLICIT_JSON_FEED",
                 "endpoint_documentation_verified": True,
+                "same_origin_declaration_verified": True,
+                "external_documentation_url": self.documentation_url,
+                "external_documentation_verified": True,
                 "verification": {
                     "status": "VERIFIED",
-                    "basis": "SAME_ORIGIN_DECLARATION_AND_OBSERVED_FORMAT",
+                    "basis": "SAME_ORIGIN_EXTERNAL_DOCUMENTATION_AND_OBSERVED_FORMAT",
                     "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
                     "precedence_order": 2,
                     "observed_media_type": "JSON_FEED",
                     "observed_format": "JSON_FEED",
+                    "external_documentation_url": self.documentation_url,
+                    "external_documentation_basis": "EXACT_ENDPOINT_REFERENCE",
                     "reasons": [],
                 },
             },
@@ -202,6 +218,7 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
             "feed_declaration"
         ]
         self.assertFalse(declaration["endpoint_documentation_verified"])
+        self.assertFalse(declaration["same_origin_declaration_verified"])
         self.assertEqual(declaration["verification"]["status"], "UNVERIFIED")
         self.assertEqual(
             declaration["verification"]["precedence_tier"], "PUBLIC_STRUCTURED_JSON"
@@ -220,6 +237,7 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
             "feed_declaration"
         ]
         self.assertTrue(declaration["endpoint_documentation_verified"])
+        self.assertTrue(declaration["same_origin_declaration_verified"])
         self.assertEqual(
             declaration["verification"]["precedence_tier"], "DOCUMENTED_PUBLIC_FEED"
         )
@@ -238,6 +256,7 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
             "feed_declaration"
         ]
         self.assertFalse(declaration["endpoint_documentation_verified"])
+        self.assertFalse(declaration["same_origin_declaration_verified"])
         self.assertEqual(
             declaration["verification"]["precedence_tier"],
             "PUBLIC_STRUCTURED_JSON",
@@ -276,7 +295,10 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
             response,
         )
         self.assertIsNotNone(declaration)
-        self.assertTrue(declaration["endpoint_documentation_verified"])
+        self.assertFalse(declaration["endpoint_documentation_verified"])
+        self.assertTrue(declaration["same_origin_declaration_verified"])
+        self.assertEqual(
+            declaration["verification"]["status"], "SAME_ORIGIN_VERIFIED")
         self.assertEqual(declaration["verification"]["observed_media_type"], "JSON_FEED")
 
     def _valid_declaration(self):
@@ -328,7 +350,7 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
                 endpoint_documentation_verified=False,
                 verification={**d["verification"], "status": "UNVERIFIED",
                               "precedence_tier": "PUBLIC_STRUCTURED_JSON", "precedence_order": 4,
-                              "reasons": ["RESPONSE_MEDIA_TYPE_MISMATCH"] * 12}))),
+                              "reasons": ["RESPONSE_MEDIA_TYPE_MISMATCH"] * 32}))),
             ("extra verification key", mutated(lambda d: d["verification"].update(extra={"nested": "value"}))),
             ("extra declaration key", mutated(lambda d: d.update(extra="unexpected"))),
             ("verified with lower tier", mutated(lambda d: d["verification"].update(
