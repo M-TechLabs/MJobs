@@ -290,7 +290,7 @@ def claim(store, operation_id, *, _return_diagnostic_refusal=False):
             return None
         if kind in NON_RETRYABLE_KINDS and (row["attempt_count"] != 0 or row["retry_count"] != 0):
             return None
-        if kind in {"DISCOVER", "COMPANY_DISCOVER"} and discovery_pause_reason(
+        if kind in {"DISCOVER", "COMPANY_DISCOVER", "COMPANY_SOURCE_REFRESH"} and discovery_pause_reason(
                 store, connection, kind, row["entity_id"], row["params"]) is not None:
             # A paused saved search, source, company or profile stays queued without an attempt.
             return None

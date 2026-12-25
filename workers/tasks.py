@@ -248,14 +248,15 @@ def _paused_application_operation(store, operation_id):
 
 
 def _paused_discovery_operation(store, operation_id):
-    """Leave a queued DISCOVER operation untouched while its profile, search or source is paused."""
+    """Leave a queued discovery/refresh operation untouched while its profile, search, source or company is paused."""
     with store.engine.connect() as connection:
         operation = connection.execute(select(
             m.operations.c.kind, m.operations.c.entity_id,
             m.operations.c.params, m.operations.c.state,
             m.operations.c.cancel_requested,
         ).where(m.operations.c.id == operation_id)).mappings().one_or_none()
-        if (operation is None or operation["kind"] not in {"DISCOVER", "COMPANY_DISCOVER"}
+        if (operation is None or operation["kind"] not in {
+                "DISCOVER", "COMPANY_DISCOVER", "COMPANY_SOURCE_REFRESH"}
                 or operation["state"] != "QUEUED" or operation["cancel_requested"]):
             return None
         return discovery_pause_reason(
@@ -580,7 +581,7 @@ def execute_operation(operation_id, *, registry_module=None,
                 "error_category": refusal_code,
                 "failure": {"code": refusal_code, "category": refusal_category},
             }
-        if operation["kind"] in {"DISCOVER", "COMPANY_DISCOVER"}:
+        if operation["kind"] in {"DISCOVER", "COMPANY_DISCOVER", "COMPANY_SOURCE_REFRESH"}:
             # A pause committed after the pre-claim check requeues before any search work.
             claimed_pause = _discovery_pause_now(store, operation)
         elif operation["kind"] in {"APPLY_MOCK", "APPLICATION_DRY_RUN", "APPLICATION_FORM_REVIEW"}:
@@ -1310,9 +1311,15 @@ def execute_operation(operation_id, *, registry_module=None,
                         "attempt_count": int(operation["attempt_count"]),
                     })
                     state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
-            if (operation["kind"] == "COMPANY_DISCOVER" and state in {"FAILED", "BLOCKED"}
+            if (operation["kind"] in {"COMPANY_DISCOVER", "COMPANY_SOURCE_REFRESH"}
+                    and state in {"FAILED", "BLOCKED"}
                     and not pause_rescheduled and error == COMPANY_PAUSED_CODE):
-                store._audit(connection, operation_id, "COMPANY_DISCOVER_PAUSED", {
+                audit_action = (
+                    "COMPANY_SOURCE_REFRESH_PAUSED"
+                    if operation["kind"] == "COMPANY_SOURCE_REFRESH"
+                    else "COMPANY_DISCOVER_PAUSED"
+                )
+                store._audit(connection, operation_id, audit_action, {
                     "original_error": error, "pause_reason": COMPANY_PAUSED_CODE,
                     "attempt_count": int(operation["attempt_count"]),
                 })

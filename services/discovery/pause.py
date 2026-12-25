@@ -253,7 +253,23 @@ def _company_discover_company_ids(connection, entity_id, params):
 
 
 def discovery_pause_reason(store, connection, kind, entity_id, params):
-    """Return a pause code while a DISCOVER/COMPANY_DISCOVER operation's profile, source, company or search is paused."""
+    """Return a pause code while a DISCOVER/COMPANY_DISCOVER/COMPANY_SOURCE_REFRESH operation's profile, source, company or search is paused."""
+    if kind == "COMPANY_SOURCE_REFRESH":
+        params = params if isinstance(params, dict) else {}
+        source_id = (
+            params.get("source_id")
+            if isinstance(params.get("source_id"), str) and params.get("source_id")
+            else entity_id
+        )
+        if isinstance(source_id, str) and source_id:
+            company_id = connection.execute(
+                select(m.company_sources.c.company_id).where(
+                    m.company_sources.c.id == source_id,
+                )
+            ).scalar_one_or_none()
+            if isinstance(company_id, str) and company_id and is_company_paused(connection, company_id):
+                return COMPANY_PAUSED_CODE
+        return None
     if kind == "COMPANY_DISCOVER":
         params = params if isinstance(params, dict) else {}
         company_ids = _company_discover_company_ids(connection, entity_id, params)

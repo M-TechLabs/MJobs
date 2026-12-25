@@ -253,6 +253,7 @@ def evaluate_for_operation(store, operation, check):
             pause_code = queue_pause_reason(
                 store, connection, operation['kind'],
                 operation['entity_id'], operation['params'],
+                operation_id=operation['id'],
             )
         if pause_code:
             raise QueuePaused(pause_code)
