@@ -376,6 +376,140 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
         self.assertEqual(self.count(m.verified_route_discovery_intents), 0)
         self.assertEqual(self.count(m.operations), 0)
 
+    def test_smartrecruiters_route_save_persists_review_intent_without_collector_admission(self):
+        self.add_tenant("smartrecruiters")
+        result = {
+            "status": "RESOLVED_ATS_ROUTE",
+            "candidate_url": "https://jobs.smartrecruiters.com/routesave/743999123456789-role",
+            "provider": "smartrecruiters", "tenant": "routesave",
+        }
+        saved = self.save_route(result, "smartrecruiters-route-intent")
+        self.assertEqual(saved.status_code, 201, saved.text)
+        self.assertTrue(saved.json()["created"])
+        route = saved.json()["route"]
+        self.assertEqual(route["provider"], "smartrecruiters")
+        self.assertEqual(route["tenant"], "routesave")
+        self.assertEqual(route["authority"], "VERIFIED_ATS")
+        intent = saved.json()["verified_route_discovery_intent"]
+        self.assertEqual(intent["state"], "NEEDS_ORIGIN_REVIEW")
+        self.assertEqual(intent["provider"], "smartrecruiters")
+        self.assertEqual(intent["tenant"], "routesave")
+        self.assertIsNone(intent["operation_id"])
+
+        with self.client() as client:
+            readback = client.get(
+                f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                "smartrecruiters-route-intent",
+                params={"expected_profile_version": self.profile_version},
+            )
+            approved = client.post(
+                f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                "smartrecruiters-route-intent/approve",
+                json={"expected_profile_version": self.profile_version, "revision": 1},
+            )
+        self.assertEqual(readback.status_code, 200, readback.text)
+        self.assertEqual(readback.json()["state"], "NEEDS_ORIGIN_REVIEW")
+        self.assertFalse(readback.json()["can_approve"])
+        self.assertIsNone(readback.json()["outcome"])
+        self.assertEqual(approved.status_code, 409, approved.text)
+        self.assertEqual(
+            approved.json()["detail"],
+            "VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED",
+        )
+        self.assertEqual(self.count(m.verified_route_discovery_intents), 1)
+        self.assertEqual(self.count(m.operations), 0)
+        with self.store.engine.connect() as connection:
+            row = connection.execute(select(m.verified_route_discovery_intents).where(
+                m.verified_route_discovery_intents.c.id == intent["id"],
+            )).mappings().one()
+        self.assertEqual(row["state"], "NEEDS_ORIGIN_REVIEW")
+        self.assertIsNone(row["operation_id"])
+
+    def test_smartrecruiters_route_save_rejects_cross_tenant_path(self):
+        self.add_tenant("smartrecruiters")
+        result = {
+            "status": "RESOLVED_ATS_ROUTE",
+            "candidate_url": "https://jobs.smartrecruiters.com/other/743999123456789-role",
+            "provider": "smartrecruiters", "tenant": "routesave",
+        }
+        saved = self.save_route(result, "smartrecruiters-other-path")
+        self.assertEqual(saved.status_code, 409, saved.text)
+        self.assertEqual(
+            saved.json()["detail"],
+            "VERIFIED_ROUTE_DISCOVERY_DESTINATION_UNVERIFIED",
+        )
+        self.assertEqual(self.count(m.routes), 1)
+        self.assertEqual(self.count(m.verified_route_discovery_intents), 0)
+        self.assertEqual(self.count(m.operations), 0)
+
+    def test_workable_route_save_rejects_cross_tenant_and_reserved_paths(self):
+        self.add_tenant("workable", tenant="routesave")
+        cross_tenant = self.save_route({
+            "status": "RESOLVED_ATS_ROUTE",
+            "candidate_url": "https://apply.workable.com/other/j/abc123",
+            "provider": "workable", "tenant": "routesave",
+        }, "workable-other-path")
+        self.assertEqual(cross_tenant.status_code, 409, cross_tenant.text)
+        self.assertEqual(
+            cross_tenant.json()["detail"],
+            "VERIFIED_ROUTE_DISCOVERY_DESTINATION_UNVERIFIED",
+        )
+        self.assertEqual(self.count(m.routes), 1)
+        self.assertEqual(self.count(m.verified_route_discovery_intents), 0)
+        self.assertEqual(self.count(m.operations), 0)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_ats_tenants.delete())
+        self.add_tenant("workable", tenant="www")
+        reserved = self.save_route({
+            "status": "RESOLVED_ATS_ROUTE",
+            "candidate_url": "https://apply.workable.com/www/j/abc123",
+            "provider": "workable", "tenant": "www",
+        }, "workable-reserved-path")
+        self.assertEqual(reserved.status_code, 409, reserved.text)
+        self.assertEqual(
+            reserved.json()["detail"],
+            "VERIFIED_ROUTE_DISCOVERY_DESTINATION_UNVERIFIED",
+        )
+        self.assertEqual(self.count(m.routes), 1)
+        self.assertEqual(self.count(m.verified_route_discovery_intents), 0)
+        self.assertEqual(self.count(m.operations), 0)
+
+    def test_workable_route_intent_refuses_approval_without_verified_origin(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_domains.delete())
+        self.add_tenant("workable")
+        result = {
+            "status": "RESOLVED_ATS_ROUTE",
+            "candidate_url": "https://apply.workable.com/routesave/j/abc123",
+            "provider": "workable", "tenant": "routesave",
+        }
+        saved = self.save_route(result, "workable-unproven-origin")
+        self.assertEqual(saved.status_code, 201, saved.text)
+        intent = saved.json()["verified_route_discovery_intent"]
+        self.assertEqual(intent["state"], "NEEDS_ORIGIN_REVIEW")
+        self.assertFalse(intent["can_approve"])
+
+        with self.client() as client:
+            readback = client.get(
+                f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                "workable-unproven-origin",
+                params={"expected_profile_version": self.profile_version},
+            )
+            approved = client.post(
+                f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                "workable-unproven-origin/approve",
+                json={"expected_profile_version": self.profile_version, "revision": 1},
+            )
+        self.assertEqual(readback.status_code, 200, readback.text)
+        self.assertFalse(readback.json()["can_approve"])
+        self.assertEqual(approved.status_code, 409, approved.text)
+        self.assertEqual(
+            approved.json()["detail"],
+            "VERIFIED_ROUTE_DISCOVERY_EMPLOYER_ORIGIN_UNPROVEN",
+        )
+        self.assertEqual(self.count(m.operations), 0)
+
 
 if __name__ == "__main__":
     unittest.main()
