@@ -910,8 +910,13 @@ def execute_operation(operation_id, *, registry_module=None,
                     from services.company_discovery.verified_route_intents import (
                         validate_typed_route_dispatch,
                     )
+                    from services.company_discovery.source_failure import (
+                        validate_source_broken_dispatch,
+                    )
                     with store.engine.connect() as authority_connection:
                         validate_typed_route_dispatch(authority_connection, operation)
+                        source_broken_dispatch = validate_source_broken_dispatch(
+                            authority_connection, store, operation)
                 except ValueError as error:
                     raise PublicFetchError(str(error)) from None
                 typed_route_dispatch = any(key in params for key in (
@@ -920,12 +925,19 @@ def execute_operation(operation_id, *, registry_module=None,
                 fixture_native = "fixture_native_acquisition" in params
                 if fixture_native and (operation_mode != "FIXTURE" or not params.get("discovery_request_id")):
                     raise FixtureOperationDisabled()
-                if params.get("monitoring_source_id") or params.get("discovery_request_id"):
+                if (params.get("monitoring_source_id") or params.get("discovery_request_id")
+                        or source_broken_dispatch):
                     if params.get("monitoring_source_id"):
                         from services.company_discovery.monitoring import authorize_rediscovery
+                    if source_broken_dispatch:
+                        from services.company_discovery.source_failure import (
+                            authorize_source_broken_rediscovery,
+                        )
                     cancellation_check = check
                     def check():
                         cancellation_check()
+                        if source_broken_dispatch:
+                            authorize_source_broken_rediscovery(store, operation)
                         if params.get("monitoring_source_id"):
                             authorize_rediscovery(store, operation)
                         if params.get("discovery_request_id"):
@@ -961,6 +973,14 @@ def execute_operation(operation_id, *, registry_module=None,
                             )
                         if typed_route_dispatch:
                             enrollment_guard.typed_route_intent = True
+                        discovery_kwargs["enrollment_guard"] = enrollment_guard
+                    if source_broken_dispatch:
+                        def enrollment_guard(connection):
+                            return authorize_source_broken_rediscovery(
+                                store, operation, connection=connection,
+                            )
+                        enrollment_guard.source_broken_collector_id = (
+                            params["source_broken_collector_id"])
                         discovery_kwargs["enrollment_guard"] = enrollment_guard
                     result = discover_company_source(store, params["candidate"], client, **discovery_kwargs)
                 finally:
@@ -1262,12 +1282,13 @@ def execute_operation(operation_id, *, registry_module=None,
                 paused_now = queue_pause_reason(
                     store, connection, operation["kind"],
                     operation["entity_id"], operation["params"],
-                ) or error
-                store._audit(connection, operation_id, "OPERATION_PAUSED_BY_SWITCH", {
-                    "original_error": error, "pause_reason": paused_now,
-                    "attempt_count": int(operation["attempt_count"]),
-                })
-                state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
+                )
+                if paused_now is not None:
+                    store._audit(connection, operation_id, "OPERATION_PAUSED_BY_SWITCH", {
+                        "original_error": error, "pause_reason": paused_now,
+                        "attempt_count": int(operation["attempt_count"]),
+                    })
+                    state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
             if retry is not None:
                 state, error = "QUEUED", retry["error"]
             if state == "FAILED":

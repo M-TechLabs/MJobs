@@ -22,6 +22,7 @@ from services.applications.rehearsal_store import (
     RehearsalStoreError, get_application_rehearsal,
     record_controlled_admission, require_controlled_execution,
 )
+from services.applications.source_policy_gate import evaluate_source_autofill
 from services.applications.supporting_documents import read_selected_files, list_selection
 from services.applications.upload_integrity import (
     attach_verified_files, snapshot_prepared, snapshot_supporting, MAX_TOTAL_BYTES,
@@ -95,6 +96,14 @@ def preview(store, profile_id, application_id):
     fixture = template(route["provider"])
     result = build_rehearsal(store, profile_id, application_id, _controlled=fixture)
     selection = list_selection(store, profile_id, application_id, _controlled_fixture=True)
+    try:
+        profile = store.profile(profile_id)
+    except Exception:
+        profile = None
+    source_decision = evaluate_source_autofill(profile, route["provider"])
+    if not source_decision.allowed:
+        result["ready"] = False
+        result["blockers"].append(source_decision.reasons[0])
     if selection["unavailable_revision_ids"]:
         result["ready"] = False
         result["blockers"].append("SUPPORTING_DOCUMENT_UNAVAILABLE")
@@ -253,7 +262,8 @@ def read_run(store, profile_id, application_id, request_id=None):
                 "CONTROLLED_DRY_RUN_STALE", "CONTROLLED_DRY_RUN_REVIEW_REQUIRED",
                 "CONTROLLED_DRY_RUN_DOCUMENT_CHANGED", "CONTROLLED_DRY_RUN_BROWSER_FAILED",
                 "CONTROLLED_DRY_RUN_PAUSED", "CONTROLLED_DRY_RUN_DAILY_LIMIT_REACHED",
-                "CONTROLLED_DRY_RUN_ADMISSION_REQUIRED", "CANCEL_REQUESTED", "OPERATION_TIMEOUT",
+                "CONTROLLED_DRY_RUN_ADMISSION_REQUIRED", "SOURCE_AUTOFILL_DISABLED",
+                "SOURCE_SUBMISSION_POLICY_INVALID", "CANCEL_REQUESTED", "OPERATION_TIMEOUT",
                 MANUAL_BLOCKED, ASSISTED_SUBMIT_BLOCKED,
             } else None}
 
@@ -431,6 +441,13 @@ def execute(store, output_dir, operation, *, check):
                 "profile_version", "route_id", "provider", "template_id", "template_sha256",
                 "documents", "supporting_documents", "pages")):
             raise ControlledDryRunError("CONTROLLED_DRY_RUN_STALE")
+        try:
+            profile = store.profile(params["profile_id"])
+        except Exception:
+            raise ControlledDryRunError("SOURCE_SUBMISSION_POLICY_INVALID") from None
+        source_decision = evaluate_source_autofill(profile, current["provider"])
+        if not source_decision.allowed:
+            raise ControlledDryRunError(source_decision.reasons[0])
         prepared, supporting = _snapshots(store, output_dir, current)
         execution_check()
         preflight_manifest = None

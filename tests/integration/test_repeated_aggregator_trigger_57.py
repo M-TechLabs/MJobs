@@ -11,10 +11,10 @@ from pathlib import Path
 from unittest.mock import patch
 
 import httpx
-from sqlalchemy import select, update
+from sqlalchemy import event, select, update
 
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, upsert
 from services.company_discovery import repeated_aggregator as rule
 from services.company_discovery.aliases import record_company_alias
 from services.company_discovery.domains import record_company_domain
@@ -272,6 +272,113 @@ class RepeatedAggregatorTrigger57Tests(unittest.TestCase):
                     last_success=datetime.now(timezone.utc).isoformat()))
         self.assertIsNone(self._reintake())
         self.assertEqual(self._requests(), [])
+
+    # --- verified identity clusters -----------------------------------------
+    def test_verified_alias_and_domain_cluster_is_transitive_and_ignores_unverified_links(self):
+        with self.store.engine.begin() as connection:
+            for company_id in ("cluster-a", "cluster-b", "cluster-c", "cluster-d", "cluster-e"):
+                upsert(connection, m.companies, {
+                    "id": company_id, "name": company_id, "domain": "",
+                })
+        # A --verified alias-- B --verified alias-- C --verified domain-- E
+        record_company_alias(self.store, "cluster-a", "Alpha Brand", "BRAND",
+                             "synthetic", ["synthetic"], verified=True)
+        record_company_alias(self.store, "cluster-b", "Alpha Brand", "BRAND",
+                             "synthetic", ["synthetic"], verified=True)
+        record_company_alias(self.store, "cluster-b", "Beta Holdings", "LEGAL",
+                             "synthetic", ["synthetic"], verified=True)
+        record_company_alias(self.store, "cluster-c", "Beta Holdings", "LEGAL",
+                             "synthetic", ["synthetic"], verified=True)
+        record_company_alias(self.store, "cluster-c", "Alpha Brand", "BRAND",
+                             "synthetic", ["synthetic"], verified=True)  # cycle
+        record_company_domain(self.store, "cluster-c", "cluster-employer.example",
+                              "VERIFIED_EXISTING_DOMAIN", ["synthetic reviewed domain"])
+        record_company_domain(self.store, "cluster-e", "cluster-employer.example",
+                              "VERIFIED_EXISTING_DOMAIN", ["synthetic reviewed domain"])
+        # Unverified alias and domain rows must never bridge another company.
+        record_company_alias(self.store, "cluster-d", "Alpha Brand", "BRAND",
+                             "synthetic", [], verified=False)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(
+                rule.employer_cluster(connection, "cluster-a"),
+                ["cluster-a", "cluster-b", "cluster-c", "cluster-e"],
+            )
+            self.assertEqual(
+                rule.employer_cluster(connection, "cluster-d"),
+                ["cluster-d"],
+            )
+
+    def test_transitive_verified_cluster_fires_cross_aggregator_trigger(self):
+        self._collect("remotive", _remotive(1))
+        self._collect("remoteok", _remoteok())
+        remotive_id = self._company_id("remotive")
+        remoteok_id = self._company_id("remoteok")
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "bridge-employer", "name": "Bridge Employer", "domain": "",
+            })
+        # The aggregator rows are provably one employer only through the bridge.
+        record_company_alias(self.store, remotive_id, COMPANY, "BRAND",
+                             "synthetic", ["synthetic"], verified=True)
+        record_company_alias(self.store, "bridge-employer", COMPANY, "BRAND",
+                             "synthetic", ["synthetic"], verified=True)
+        record_company_domain(self.store, "bridge-employer", "bridge-employer.example",
+                              "VERIFIED_EXISTING_DOMAIN", ["synthetic reviewed domain"])
+        record_company_domain(self.store, remoteok_id, "bridge-employer.example",
+                              "VERIFIED_EXISTING_DOMAIN", ["synthetic reviewed domain"])
+        with self.store.engine.connect() as connection:
+            self.assertEqual(
+                rule.employer_cluster(connection, remotive_id),
+                sorted([remotive_id, "bridge-employer", remoteok_id]),
+            )
+            evidence = rule.repeated_aggregator_evidence(
+                connection, remoteok_id, datetime.now(timezone.utc).isoformat())
+        self.assertEqual(evidence["distinct_aggregators"], 2)
+        self._reintake("remoteok")
+        fired = self._with_reason()
+        self.assertEqual(len(fired), 1)
+        self.assertIsNone(fired[0]["operation_id"])
+        self.assertEqual(self._operations(), [])
+
+    def test_verified_cluster_expansion_is_bounded_by_hops_and_company_cap(self):
+        with self.store.engine.begin() as connection:
+            for index in range(10):
+                upsert(connection, m.companies, {
+                    "id": f"hop-{index}", "name": f"Hop {index}", "domain": "",
+                })
+        for index in range(9):
+            for company_id in (f"hop-{index}", f"hop-{index + 1}"):
+                record_company_alias(self.store, company_id, f"Bridge {index}", "BRAND",
+                                     "synthetic", ["synthetic"], verified=True)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(
+                rule.employer_cluster(connection, "hop-0"),
+                [f"hop-{index}" for index in range(rule.MAX_CLUSTER_HOPS + 1)],
+            )
+        with self.store.engine.begin() as connection:
+            for index in range(70):
+                upsert(connection, m.companies, {
+                    "id": f"cap-{index:03d}", "name": f"Cap {index}", "domain": "",
+                })
+        for index in range(70):
+            record_company_alias(self.store, f"cap-{index:03d}", "Shared Large Brand",
+                                 "BRAND", "synthetic", ["synthetic"], verified=True)
+        statements = []
+
+        def record(_connection, _cursor, statement, *_):
+            statements.append(statement)
+
+        with self.store.engine.connect() as connection:
+            event.listen(connection, "before_cursor_execute", record)
+            bounded = rule.employer_cluster(connection, "cap-000")
+        self.assertEqual(len(bounded), rule.MAX_CLUSTER_COMPANIES)
+        # The database, not Python, bounds each neighbor fetch.
+        self.assertTrue(statements)
+        for statement in statements:
+            self.assertIn("ORDER BY", statement)
+            self.assertIn("LIMIT", statement)
+        self.assertEqual(
+            bounded, sorted(f"cap-{index:03d}" for index in range(rule.MAX_CLUSTER_COMPANIES)))
 
 
 if __name__ == "__main__":

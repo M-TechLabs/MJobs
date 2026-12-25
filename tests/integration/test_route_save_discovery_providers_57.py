@@ -109,6 +109,7 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
 
     def result(self, provider, *, candidate_url=None):
         host = {
+            "greenhouse": "boards.greenhouse.io",
             "ashby": "jobs.ashbyhq.com",
             "workable": "apply.workable.com",
             "smartrecruiters": "jobs.smartrecruiters.com",
@@ -553,6 +554,101 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
                 self.assertIsNone(saved.json()["verified_route_discovery_intent"])
         self.assertEqual(self.intent_rows(), [])
         self.assertEqual(self.operation_count(), 0)
+
+    def test_collectorless_tenants_are_review_only_and_do_not_count_as_queued(self):
+        # MJ-REQ-056 trigger text says queue discovery on an ATS redirect without
+        # qualifying provider support. Without a bounded collector there is no
+        # safe executable queue entry, so these tenants stay NEEDS_ORIGIN_REVIEW
+        # with no operation and cannot approve; this is an unmet gap, not a queue.
+        for provider in NEW_PROVIDERS:
+            with self.subTest(provider=provider):
+                self.add_tenant(provider)
+                saved = self.save(self.result(provider), body={
+                    "profile_id": self.profile["id"],
+                    "expected_profile_version": self.profile_version,
+                    "request_id": f"collectorless-{provider}",
+                })
+                self.assertEqual(saved.status_code, 201, saved.text)
+                intent = saved.json()["verified_route_discovery_intent"]
+                self.assertEqual(intent["state"], "NEEDS_ORIGIN_REVIEW")
+                self.assertFalse(intent["can_approve"])
+                self.assertIsNone(intent["operation_id"])
+                with self.client() as client:
+                    readback = client.get(
+                        f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                        f"collectorless-{provider}",
+                        params={"expected_profile_version": self.profile_version},
+                    )
+                    approve = client.post(
+                        f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                        f"collectorless-{provider}/approve",
+                        json={"expected_profile_version": self.profile_version, "revision": 1},
+                    )
+                self.assertEqual(readback.status_code, 200, readback.text)
+                self.assertEqual(readback.json()["state"], "NEEDS_ORIGIN_REVIEW")
+                self.assertFalse(readback.json()["can_approve"])
+                self.assertIsNone(readback.json()["outcome"])
+                self.assertEqual(approve.status_code, 409, approve.text)
+                self.assertEqual(approve.json()["detail"],
+                                 "VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED")
+                row = next(item for item in self.intent_rows() if item["id"] == intent["id"])
+                self.assertEqual(row["state"], "NEEDS_ORIGIN_REVIEW")
+                self.assertEqual(row["revision"], 1)
+                self.assertIsNone(row["operation_id"])
+                with self.store.engine.connect() as connection:
+                    self.assertEqual(connection.execute(select(m.operations)).mappings().all(), [])
+                    self.assertEqual(connection.execute(select(m.company_sources)).mappings().all(), [])
+                    self.assertEqual(connection.execute(select(m.job_sources)).mappings().all(), [])
+
+    def test_collector_supported_approval_queues_new_ats_tenant_operation(self):
+        self.add_tenant("greenhouse")
+        saved = self.save(self.result("greenhouse", candidate_url=(
+            "https://boards.greenhouse.io/routesave/jobs/77")), body={
+                "profile_id": self.profile["id"],
+                "expected_profile_version": self.profile_version,
+                "request_id": "collector-backed-queue",
+            })
+        self.assertEqual(saved.status_code, 201, saved.text)
+        intent = saved.json()["verified_route_discovery_intent"]
+        self.assertEqual(intent["state"], "NEEDS_ORIGIN_REVIEW")
+        self.assertIsNone(intent["operation_id"])
+        with self.client() as client:
+            readback = client.get(
+                f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                "collector-backed-queue",
+                params={"expected_profile_version": self.profile_version},
+            )
+            approve = client.post(
+                f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                "collector-backed-queue/approve",
+                json={"expected_profile_version": self.profile_version, "revision": 1},
+            )
+        self.assertEqual(readback.status_code, 200, readback.text)
+        self.assertTrue(readback.json()["can_approve"])
+        self.assertEqual(approve.status_code, 200, approve.text)
+        queued = approve.json()
+        self.assertEqual(queued["state"], "QUEUED")
+        self.assertIsNotNone(queued["operation_id"])
+        self.assertEqual(queued["outcome"]["status"], "queued")
+        with self.store.engine.connect() as connection:
+            operations = [dict(row) for row in connection.execute(
+                select(m.operations)).mappings()]
+        self.assertEqual(len(operations), 1)
+        self.assertEqual(operations[0]["id"], queued["operation_id"])
+        self.assertEqual(operations[0]["params"]["trigger_reason"], "NEW_ATS_TENANT")
+        self.assertEqual(operations[0]["params"]["verified_route_intent_id"], intent["id"])
+        self.assertEqual(operations[0]["params"]["candidate"]["ats_provider"], "greenhouse")
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.company_sources)).mappings().all(), [])
+        with self.client() as client:
+            replay = client.post(
+                f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                "collector-backed-queue/approve",
+                json={"expected_profile_version": self.profile_version, "revision": 1},
+            )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json()["operation_id"], queued["operation_id"])
+        self.assertEqual(self.operation_count(), 1)
 
 
 if __name__ == "__main__":

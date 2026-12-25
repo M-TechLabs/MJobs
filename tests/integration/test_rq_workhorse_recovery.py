@@ -492,6 +492,23 @@ class WorkhorseFixtureAdmissionTests(unittest.TestCase):
                     with self.assertRaisesRegex(AssertionError, "workhorse|ancestry/session"):
                         fixture.capture_horse(job)
 
+    def test_control_worker_must_finish_startup_maintenance_before_teardown(self):
+        fixture = OwnedWorker(None, Mock(), "redis://127.0.0.1:6379/0",
+                              "http://127.0.0.1:1", Path("."), "idle")
+        fixture.process = SimpleNamespace(pid=100, poll=lambda: None)
+        worker = SimpleNamespace(get_state=Mock(side_effect=["started", "started", "idle"]))
+        with patch.object(fixture, "registered", return_value=worker):
+            settled = until(fixture.idle_after_startup_maintenance,
+                            "control worker did not settle", seconds=.5)
+        self.assertIs(settled, worker)
+        self.assertEqual(worker.get_state.call_count, 3)
+
+        worker.get_state = Mock(return_value="started")
+        with patch.object(fixture, "registered", return_value=worker):
+            with self.assertRaisesRegex(AssertionError, "control worker did not settle"):
+                until(fixture.idle_after_startup_maintenance,
+                      "control worker did not settle", seconds=.1)
+
     def test_busy_worker_failure_before_horse_capture_stops_all_owned_processes(self):
         self.cleanup_scenario()
 
@@ -839,6 +856,11 @@ class RqWorkhorseRecoveryTests(unittest.TestCase):
                     # into a second delivery, claim or source request.
                     with self.worker(origin, "live-control") as live:
                         until(live.registered, "Live-owner control worker did not register",
+                              seconds=self.WORKER_ADMISSION_SECONDS)
+                        # Never SIGKILL this worker while RQ's 899s queue
+                        # maintenance lock can be held during startup cleanup.
+                        until(live.idle_after_startup_maintenance,
+                              "Live-owner control worker did not finish startup maintenance",
                               seconds=self.WORKER_ADMISSION_SECONDS)
                         self.assertEqual(dispatch_pending(self.store, self.redis_url)["count"], 0)
                         self.assertEqual(self.read(identifier)["attempt_count"], 1)
