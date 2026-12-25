@@ -22,6 +22,20 @@ from tests.integration.test_spine import PROFILE
 ROOT = Path(__file__).resolve().parents[2]
 _OPT_IN = "MJOBS_RUN_COMPANY_SOURCE_PAGINATION_232"
 TOTAL_SOURCES = 2_000
+# The largest prior ordinary page-switch sample grew by about 8.8 MiB; 16 MiB
+# leaves nearly 2x headroom for Chromium noise while still rejecting retained growth.
+MAX_PAGE_NAVIGATION_HEAP_GROWTH_BYTES = 16 * 1024 * 1024
+
+
+def _assert_page_navigation_heap_growth(test_case, before_bytes, after_bytes, label):
+    growth_bytes = after_bytes - before_bytes
+    test_case.assertLessEqual(
+        growth_bytes,
+        MAX_PAGE_NAVIGATION_HEAP_GROWTH_BYTES,
+        f"{label} JS heap growth was {growth_bytes} bytes, above the "
+        f"{MAX_PAGE_NAVIGATION_HEAP_GROWTH_BYTES}-byte bound",
+    )
+    return growth_bytes
 
 
 @unittest.skipUnless(os.environ.get(_OPT_IN) == "1", f"Set {_OPT_IN}=1 for guarded browser acceptance")
@@ -207,6 +221,27 @@ class CompanySourcePagination232BrowserTests(unittest.TestCase):
                     heap_after = heap_used_bytes()
                     self.assertGreater(heap_before, 0)
                     self.assertGreater(heap_after, 0)
+                    page_navigation_growth = _assert_page_navigation_heap_growth(
+                        self, heap_before, heap_after, "ordinary page navigation"
+                    )
+
+                    # Negative control: a retained 32 MiB allocation must be
+                    # rejected by the same growth assertion used above.
+                    page.evaluate(
+                        "() => { window.__mjobsForcedHeapGrowth = new Array(8_000_000).fill(1); }"
+                    )
+                    forced_heap = heap_used_bytes()
+                    forced_growth = forced_heap - heap_after
+                    self.assertGreater(
+                        forced_growth,
+                        MAX_PAGE_NAVIGATION_HEAP_GROWTH_BYTES,
+                        "Forced allocation did not exceed the page-navigation heap bound",
+                    )
+                    with self.assertRaisesRegex(AssertionError, "forced allocation JS heap growth"):
+                        _assert_page_navigation_heap_growth(
+                            self, heap_after, forced_heap, "forced allocation"
+                        )
+                    page.evaluate("() => { delete window.__mjobsForcedHeapGrowth; }")
                     print("MJREQ231_BROWSER_MEMORY " + repr({
                         "synthetic_source_total": TOTAL_SOURCES,
                         "initial_dom_source_rows": initial_dom_rows,
@@ -214,6 +249,11 @@ class CompanySourcePagination232BrowserTests(unittest.TestCase):
                         "distinct_api_source_rows_seen_across_two_pages": len(observed_source_ids),
                         "js_heap_before_bytes": heap_before,
                         "js_heap_after_bytes": heap_after,
+                        "page_navigation_growth_bytes": page_navigation_growth,
+                        "page_navigation_growth_limit_bytes": MAX_PAGE_NAVIGATION_HEAP_GROWTH_BYTES,
+                        "forced_heap_after_bytes": forced_heap,
+                        "forced_growth_bytes": forced_growth,
+                        "forced_growth_rejected": True,
                         "api_page_requests": len(api_pages),
                     }))
                     self.assertEqual(page_errors, [])
