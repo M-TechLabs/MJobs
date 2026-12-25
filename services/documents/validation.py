@@ -254,7 +254,48 @@ def _cover_letter_job_identity(context):
 
 def cover_letter_has_job_identity(context):
     """Report whether a stored cover letter records any target-job identity."""
-    return bool(_cover_letter_job_identity(context))
+    return any(
+        isinstance(value, str) and value.strip()
+        for value in _cover_letter_job_identity(context)
+    )
+
+
+def _resume_job_identity(context):
+    context = context if isinstance(context, dict) else {}
+    recorded = []
+    if context.get("job_id") is not None:
+        recorded.append(context.get("job_id"))
+    audit = context.get("jd_quality_audit")
+    if isinstance(audit, dict) and audit.get("job_id") is not None:
+        recorded.append(audit.get("job_id"))
+    lens = context.get("role_lens")
+    if isinstance(lens, dict) and lens.get("job_id") is not None:
+        recorded.append(lens.get("job_id"))
+    if context.get("story_job_id") is not None:
+        recorded.append(context.get("story_job_id"))
+    return recorded
+
+
+def _resume_job_fingerprints(context):
+    context = context if isinstance(context, dict) else {}
+    recorded = []
+    for key in ("target_fingerprint", "job_fingerprint"):
+        if context.get(key) is not None:
+            recorded.append(context.get(key))
+    for nested_key in ("jd_quality_audit", "role_lens", "page_fit"):
+        nested = context.get(nested_key)
+        if isinstance(nested, dict) and nested.get("job_fingerprint") is not None:
+            recorded.append(nested.get("job_fingerprint"))
+    if context.get("story_job_fingerprint") is not None:
+        recorded.append(context.get("story_job_fingerprint"))
+    return recorded
+
+
+def _job_identity_is_valid(values, job_id):
+    return bool(values) and all(
+        isinstance(value, str) and value.strip() and value == job_id
+        for value in values
+    )
 
 
 def _canonical_cover_letter_snapshot(job_like, profile_id):
@@ -315,27 +356,73 @@ def validate_document_job_binding(document, job, *, profile_id=None):
     context = context if isinstance(context, dict) else {}
     job_id = job["id"]
     if kind == "resume":
-        recorded = []
-        if context.get("job_id") is not None:
-            recorded.append(context.get("job_id"))
-        audit = context.get("jd_quality_audit")
-        if isinstance(audit, dict) and audit.get("job_id") is not None:
-            recorded.append(audit.get("job_id"))
-        lens = context.get("role_lens")
-        if isinstance(lens, dict) and lens.get("job_id") is not None:
-            recorded.append(lens.get("job_id"))
-        if context.get("story_job_id") is not None:
-            recorded.append(context.get("story_job_id"))
-        if any(value != job_id for value in recorded):
+        recorded = _resume_job_identity(context)
+        if not any(isinstance(value, str) and value.strip() for value in recorded):
+            raise PreparationError(
+                'DOCUMENT_JOB_IDENTITY_MISSING',
+                'Resume has no recorded job identity',
+            )
+        if not _job_identity_is_valid(recorded, job_id):
             raise PreparationError('DOCUMENT_JOB_MISMATCH', 'Prepared document belongs to a different job')
+        try:
+            from services.documents import tailor
+            expected_fingerprint = tailor.target_fingerprint(dict(job))
+        except (AttributeError, KeyError, TypeError, ValueError):
+            raise PreparationError(
+                'DOCUMENT_JOB_MISMATCH',
+                'The target job fingerprint is unavailable',
+            ) from None
+        fingerprints = _resume_job_fingerprints(context)
+        if not fingerprints:
+            raise PreparationError(
+                'DOCUMENT_JOB_MISMATCH',
+                'Resume has no recorded job fingerprint',
+            )
+        if any(
+            not isinstance(value, str) or not value.strip()
+            or value != expected_fingerprint
+            for value in fingerprints
+        ):
+            raise PreparationError(
+                'DOCUMENT_JOB_MISMATCH',
+                'Resume job fingerprint differs from the target job',
+            )
+        recorded_title = context.get("job_title")
+        if recorded_title is not None:
+            normalized_title = (
+                " ".join(recorded_title.split())
+                if isinstance(recorded_title, str) else ""
+            )
+            expected_title = " ".join(str(job.get("title") or "").split())
+            if not normalized_title or normalized_title != expected_title:
+                raise PreparationError(
+                    'DOCUMENT_JOB_MISMATCH',
+                    'Resume job title differs from the target job',
+                )
+        recorded_skills = context.get("job_skills")
+        if recorded_skills is not None:
+            def normalized_skills(values):
+                if not isinstance(values, list):
+                    return None
+                return list(dict.fromkeys(
+                    " ".join(value.split()) for value in values
+                    if isinstance(value, str) and value.strip()
+                ))
+            if (normalized_skills(recorded_skills) is None
+                    or normalized_skills(recorded_skills) != normalized_skills(
+                        job.get("skills") or [])):
+                raise PreparationError(
+                    'DOCUMENT_JOB_MISMATCH',
+                    'Resume job skills differ from the target job',
+                )
     elif kind == "cover-letter":
         recorded = _cover_letter_job_identity(context)
-        if not recorded:
+        if not any(isinstance(value, str) and value.strip() for value in recorded):
             raise PreparationError(
                 'DOCUMENT_JOB_IDENTITY_MISSING',
                 'Cover letter has no recorded job identity',
             )
-        if any(value != job_id for value in recorded):
+        if not _job_identity_is_valid(recorded, job_id):
             raise PreparationError('DOCUMENT_JOB_MISMATCH', 'Prepared document belongs to a different job')
         snapshot = context.get("job_snapshot")
         if not isinstance(snapshot, Mapping):
@@ -346,7 +433,7 @@ def validate_document_job_binding(document, job, *, profile_id=None):
         try:
             expected = _canonical_cover_letter_snapshot(job, profile_id)
             actual = _canonical_cover_letter_snapshot(snapshot, profile_id)
-        except (PreparationError, TypeError, ValueError):
+        except (PreparationError, AttributeError, TypeError, ValueError):
             raise PreparationError(
                 'DOCUMENT_JOB_MISMATCH',
                 'Cover letter job snapshot cannot be validated',

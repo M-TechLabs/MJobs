@@ -14,6 +14,7 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from services.discovery.pipeline import discover
 from services.documents import generate
+from services.documents import tailor
 from services.documents.history import application_documents
 from services.applications.mock_adapter import apply_mock
 from tests.integration import test_document_provenance as fixtures
@@ -123,6 +124,73 @@ class DocumentValidationTests(unittest.TestCase):
                 if document["kind"] == "cover-letter"
             )
             self.assertTrue(legacy["legacy_job_context_missing"])
+            with patch("services.applications.mock_adapter.sync_playwright") as browser:
+                with self.assertRaises(generate.PreparationError) as error:
+                    apply_mock(self.store, app_a, origin, self.root)
+                browser.assert_not_called()
+            self.assertEqual(error.exception.code, "DOCUMENT_JOB_IDENTITY_MISSING")
+            self.assertEqual(self.store.application(app_a)["state"], "REVIEW_REQUIRED")
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
+
+    def test_swapped_tailored_resume_with_rewritten_job_ids_is_rejected_by_fingerprint(self):
+        with fixture_server() as origin:
+            discover(self.store, origin, "fixture")
+            jobs = {job["requisition"]: job for job in self.store.jobs("fixture")}
+            app_a = generate.prepare(self.store, jobs["A"]["id"], "fixture", self.root)
+            app_b = generate.prepare(self.store, jobs["B"]["id"], "fixture", self.root,
+                                     tailor_resume=True)
+            self._replace_document_from_other_application(app_a, app_b, "resume")
+            with self.store.engine.connect() as connection:
+                row = dict(connection.execute(select(m.documents).where(
+                    m.documents.c.application_id == app_a,
+                    m.documents.c.kind == "resume",
+                )).mappings().one())
+            context = {**row["generation_context"]}
+            audit = {**context["jd_quality_audit"]}
+            expected = tailor.target_fingerprint(jobs["A"])
+            self.assertNotEqual(context["target_fingerprint"], expected)
+            self.assertNotEqual(audit["job_fingerprint"], expected)
+            context["job_id"] = jobs["A"]["id"]
+            context["job_title"] = jobs["A"]["title"]
+            context["job_skills"] = list(jobs["A"]["skills"])
+            audit["job_id"] = jobs["A"]["id"]
+            context["jd_quality_audit"] = audit
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.documents).where(
+                    m.documents.c.id == row["id"],
+                ).values(generation_context=context))
+            with patch("services.applications.mock_adapter.sync_playwright") as browser:
+                with self.assertRaises(generate.PreparationError) as error:
+                    apply_mock(self.store, app_a, origin, self.root)
+                browser.assert_not_called()
+            self.assertEqual(error.exception.code, "DOCUMENT_JOB_MISMATCH")
+            self.assertEqual(self.store.application(app_a)["state"], "REVIEW_REQUIRED")
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
+
+    def test_swapped_tailored_resume_with_stripped_job_ids_is_rejected(self):
+        with fixture_server() as origin:
+            discover(self.store, origin, "fixture")
+            jobs = {job["requisition"]: job for job in self.store.jobs("fixture")}
+            app_a = generate.prepare(self.store, jobs["A"]["id"], "fixture", self.root)
+            app_b = generate.prepare(self.store, jobs["B"]["id"], "fixture", self.root,
+                                     tailor_resume=True)
+            self._replace_document_from_other_application(app_a, app_b, "resume")
+            with self.store.engine.connect() as connection:
+                row = dict(connection.execute(select(m.documents).where(
+                    m.documents.c.application_id == app_a,
+                    m.documents.c.kind == "resume",
+                )).mappings().one())
+            context = {**row["generation_context"]}
+            context.pop("job_id", None)
+            audit = {**context["jd_quality_audit"]}
+            audit.pop("job_id", None)
+            context["jd_quality_audit"] = audit
+            with self.store.engine.begin() as connection:
+                connection.execute(update(m.documents).where(
+                    m.documents.c.id == row["id"],
+                ).values(generation_context=context))
             with patch("services.applications.mock_adapter.sync_playwright") as browser:
                 with self.assertRaises(generate.PreparationError) as error:
                     apply_mock(self.store, app_a, origin, self.root)
