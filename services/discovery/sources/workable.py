@@ -1,7 +1,7 @@
 """Bounded public Workable account inventory; GET only, no credentials."""
 import math
 import re
-from urllib.parse import unquote, urlsplit
+from urllib.parse import unquote, urlsplit, urlunsplit
 
 from services.discovery.sources.contract import SearchBatch, SourceCompany, SourceItem
 from services.discovery.sources.errors import SourceError
@@ -32,6 +32,41 @@ def tenant_identifier(value):
 
 def endpoint(tenant):
     return f"https://{HOST}/api/v1/widget/accounts/{tenant_identifier(tenant)}"
+
+
+def tenant_from_url(value):
+    """Return the canonical tenant from one exact public Workable board URL."""
+    if not isinstance(value, str) or not value or len(value) > 2048:
+        return None
+    try:
+        parsed = urlsplit(value)
+        if (parsed.scheme != "https" or parsed.hostname != HOST
+                or parsed.username is not None or parsed.password is not None
+                or parsed.port not in (None, 443) or parsed.query
+                or parsed.fragment or "\\" in value or "%" in parsed.path):
+            return None
+        parts = parsed.path.split("/")
+    except (TypeError, ValueError):
+        return None
+    if (len(parts) < 2 or parts[0] != ""
+            or not parts[1] or any(not part for part in parts[1:-1])
+            or any(part in {".", ".."}
+                   or any(ord(ch) < 32 or ord(ch) == 127 for ch in part)
+                   for part in parts)):
+        return None
+    try:
+        return tenant_identifier(parts[1])
+    except ValueError:
+        return None
+
+
+def listing_url(tenant, url):
+    """Return a canonical sanitized Workable URL only for this exact tenant."""
+    canonical = tenant_identifier(tenant)
+    if tenant_from_url(url) != canonical:
+        return None
+    parsed = urlsplit(url)
+    return urlunsplit(("https", HOST, parsed.path or "/", "", ""))
 
 
 def _optional_text(raw, key):

@@ -30,7 +30,8 @@ from tests.integration.test_spine import PROFILE
 #   USER_ADDED_COMPANY: queue_company_discovery public add (API POST /companies/discovery)
 #   NEW_ATS_TENANT: verified route-save review intents and blocked-redirect review
 #     requests; collector-less tenants remain review-only and never enqueue an
-#     operation (see test_route_save_discovery_providers_57.py).
+#     operation, while collector-backed Workable approval queues one bounded
+#     COMPANY_DISCOVER operation (see test_route_save_discovery_providers_57.py).
 #   KNOWN_SOURCE_BROKEN: monitoring rediscovery (through the same queue entry point here)
 WIRED_REASONS = (
     "PREVIOUSLY_UNSEEN_COMPANY",
@@ -196,8 +197,11 @@ class CompanyDiscoveryTriggerMatrix054Tests(unittest.TestCase):
         self.assertIn("NEW_ATS_TENANT", source)
         self.assertIn("VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED", source)
         collectorless = verified_route_intents.DISCOVERY_PROVIDERS - verified_route_intents.COLLECTOR_PROVIDERS
+        self.assertEqual(verified_route_intents.COLLECTOR_PROVIDERS, {
+            "greenhouse", "lever", "workable",
+        })
         self.assertEqual(collectorless, {
-            "ashby", "workable", "smartrecruiters", "jobvite", "workday",
+            "ashby", "smartrecruiters", "jobvite", "workday", "recruitee",
         })
 
     def test_every_spec_reason_is_classified(self):

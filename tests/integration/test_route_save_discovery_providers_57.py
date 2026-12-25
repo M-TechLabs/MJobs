@@ -25,7 +25,12 @@ from services.company_discovery.verified_route_intents import (
 from tests.integration.test_spine import PROFILE
 
 
-NEW_PROVIDERS = ("ashby", "workable", "smartrecruiters", "jobvite", "workday")
+NEW_PROVIDERS = (
+    "ashby", "workable", "smartrecruiters", "jobvite", "workday", "recruitee",
+)
+COLLECTORLESS_PROVIDERS = (
+    "ashby", "smartrecruiters", "jobvite", "workday", "recruitee",
+)
 ROUTE_FIELDS = ("id", "job_id", "company_id", "provider", "tenant", "requisition", "url")
 
 
@@ -115,6 +120,7 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
             "smartrecruiters": "jobs.smartrecruiters.com",
             "jobvite": "jobs.jobvite.com",
             "workday": "routesave.myworkdayjobs.com",
+            "recruitee": "routesave.recruitee.com",
             "icims": "jobs.icims.com",
         }[provider]
         return {
@@ -180,10 +186,10 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
             )
 
     def test_verified_route_providers_persist_exact_reviewed_intent_provenance(self):
-        self.assertEqual(COLLECTOR_PROVIDERS, {"greenhouse", "lever"})
+        self.assertEqual(COLLECTOR_PROVIDERS, {"greenhouse", "lever", "workable"})
         self.assertEqual(DISCOVERY_PROVIDERS, {
             "greenhouse", "lever", "ashby", "workable",
-            "smartrecruiters", "jobvite", "workday",
+            "smartrecruiters", "jobvite", "workday", "recruitee",
         })
         source = self.route_record("route-save-aggregator")
         for provider in NEW_PROVIDERS:
@@ -261,7 +267,9 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
                 self.assertEqual(readback.json()["state"], "NEEDS_ORIGIN_REVIEW")
                 self.assertEqual(readback.json()["provider"], provider)
                 self.assertEqual(readback.json()["tenant"], "routesave")
-                self.assertFalse(readback.json()["can_approve"])
+                self.assertEqual(
+                    readback.json()["can_approve"], provider in COLLECTOR_PROVIDERS,
+                )
                 self.assertIsNone(readback.json()["outcome"])
                 self.assertEqual(listed.status_code, 200, listed.text)
                 self.assertEqual(
@@ -270,11 +278,14 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
                 )
 
                 with self.client() as client:
-                    approve = client.post(
-                        f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
-                        f"{request_id}/approve",
-                        json={"expected_profile_version": self.profile_version, "revision": 1},
-                    )
+                    approve = None
+                    if provider not in COLLECTOR_PROVIDERS:
+                        approve = client.post(
+                            f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                            f"{request_id}/approve",
+                            json={"expected_profile_version": self.profile_version,
+                                  "revision": 1},
+                        )
                     dismiss = client.post(
                         f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
                         f"{request_id}/dismiss",
@@ -285,9 +296,10 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
                         f"{request_id}/dismiss",
                         json={"expected_profile_version": self.profile_version, "revision": 1},
                     )
-                self.assertEqual(approve.status_code, 409, approve.text)
-                self.assertEqual(approve.json()["detail"],
-                                 "VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED")
+                if approve is not None:
+                    self.assertEqual(approve.status_code, 409, approve.text)
+                    self.assertEqual(approve.json()["detail"],
+                                     "VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED")
                 self.assertEqual(dismiss.status_code, 200, dismiss.text)
                 self.assertEqual(dismiss.json()["state"], "DISMISSED")
                 self.assertEqual(dismiss.json()["revision"], 2)
@@ -352,6 +364,7 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
             "smartrecruiters": "https://jobs.smartrecruiters.com/other/jobs/77",
             "jobvite": "https://jobs.jobvite.com/other/jobs/77",
             "workday": "https://other.myworkdayjobs.com/routesave/jobs/77",
+            "recruitee": "https://other.recruitee.com/routesave/jobs/77",
         }
         for provider in NEW_PROVIDERS:
             with self.subTest(provider=provider):
@@ -560,7 +573,14 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
         # qualifying provider support. Without a bounded collector there is no
         # safe executable queue entry, so these tenants stay NEEDS_ORIGIN_REVIEW
         # with no operation and cannot approve; this is an unmet gap, not a queue.
-        for provider in NEW_PROVIDERS:
+        # Workable has a bounded collector and is covered by the collector-backed
+        # queue test below; Recruitee is discovery-only here and remains in this set.
+        self.assertEqual(
+            set(COLLECTORLESS_PROVIDERS),
+            DISCOVERY_PROVIDERS - COLLECTOR_PROVIDERS,
+        )
+        self.assertNotIn("workable", COLLECTORLESS_PROVIDERS)
+        for provider in COLLECTORLESS_PROVIDERS:
             with self.subTest(provider=provider):
                 self.add_tenant(provider)
                 saved = self.save(self.result(provider), body={
@@ -644,6 +664,63 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
             replay = client.post(
                 f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
                 "collector-backed-queue/approve",
+                json={"expected_profile_version": self.profile_version, "revision": 1},
+            )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json()["operation_id"], queued["operation_id"])
+        self.assertEqual(self.operation_count(), 1)
+
+    def test_workable_collector_approval_queues_new_ats_tenant_operation(self):
+        self.add_tenant("workable")
+        saved = self.save(self.result("workable", candidate_url=(
+            "https://apply.workable.com/routesave/j/abc123")), body={
+                "profile_id": self.profile["id"],
+                "expected_profile_version": self.profile_version,
+                "request_id": "workable-collector-backed-queue",
+            })
+        self.assertEqual(saved.status_code, 201, saved.text)
+        intent = saved.json()["verified_route_discovery_intent"]
+        self.assertEqual(intent["state"], "NEEDS_ORIGIN_REVIEW")
+        self.assertEqual(intent["provider"], "workable")
+        self.assertEqual(intent["tenant"], "routesave")
+        self.assertIsNone(intent["operation_id"])
+        with self.client() as client:
+            readback = client.get(
+                f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                "workable-collector-backed-queue",
+                params={"expected_profile_version": self.profile_version},
+            )
+            approve = client.post(
+                f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                "workable-collector-backed-queue/approve",
+                json={"expected_profile_version": self.profile_version, "revision": 1},
+            )
+        self.assertEqual(readback.status_code, 200, readback.text)
+        self.assertTrue(readback.json()["can_approve"])
+        self.assertEqual(approve.status_code, 200, approve.text)
+        queued = approve.json()
+        self.assertEqual(queued["state"], "QUEUED")
+        self.assertIsNotNone(queued["operation_id"])
+        self.assertEqual(queued["outcome"]["status"], "queued")
+        with self.store.engine.connect() as connection:
+            operations = [dict(row) for row in connection.execute(
+                select(m.operations)).mappings()]
+        self.assertEqual(len(operations), 1)
+        self.assertEqual(operations[0]["id"], queued["operation_id"])
+        self.assertEqual(operations[0]["params"]["trigger_reason"], "NEW_ATS_TENANT")
+        self.assertEqual(operations[0]["params"]["verified_route_intent_id"], intent["id"])
+        self.assertEqual(operations[0]["params"]["candidate"]["ats_provider"], "workable")
+        self.assertEqual(operations[0]["params"]["candidate"]["ats_tenant"], "routesave")
+        self.assertEqual(
+            operations[0]["params"]["candidate"]["application_url"],
+            "https://apply.workable.com/routesave/j/abc123",
+        )
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.company_sources)).mappings().all(), [])
+        with self.client() as client:
+            replay = client.post(
+                f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                "workable-collector-backed-queue/approve",
                 json={"expected_profile_version": self.profile_version, "revision": 1},
             )
         self.assertEqual(replay.status_code, 200, replay.text)

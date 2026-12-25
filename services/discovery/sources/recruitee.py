@@ -2,7 +2,7 @@
 from datetime import datetime, timezone
 import math
 import re
-from urllib.parse import urlsplit
+from urllib.parse import urlsplit, urlunsplit
 
 from services.discovery.sources.contract import SearchBatch, SourceCompany, SourceItem
 from services.discovery.sources.errors import SourceError
@@ -34,6 +34,49 @@ def tenant_identity(value):
 
 def endpoint(tenant):
     return f"https://{tenant_identity(tenant)}.recruitee.com/api/offers"
+
+
+def tenant_from_host(value):
+    """Return the canonical tenant from one exact Recruitee tenant hostname."""
+    if not isinstance(value, str) or not value or value != value.strip():
+        raise ValueError("SOURCE_INVALID_TENANT")
+    host = value.casefold()
+    suffix = ".recruitee.com"
+    if not host.endswith(suffix):
+        raise ValueError("SOURCE_INVALID_TENANT")
+    label = host[:-len(suffix)]
+    if not label or "." in label:
+        raise ValueError("SOURCE_INVALID_TENANT")
+    return tenant_identity(label)
+
+
+def listing_url(tenant, url):
+    """Return a canonical sanitized URL only for this exact Recruitee tenant host."""
+    canonical = tenant_identity(tenant)
+    if not isinstance(url, str) or not url or len(url) > 2048:
+        return None
+    try:
+        parsed = urlsplit(url)
+        if (parsed.scheme != "https" or parsed.username is not None
+                or parsed.password is not None or parsed.port not in (None, 443)
+                or parsed.query or parsed.fragment or "\\" in url
+                or "%" in parsed.path or not parsed.hostname):
+            return None
+        if tenant_from_host(parsed.hostname) != canonical:
+            return None
+        path = parsed.path or "/"
+        parts = path.split("/")
+        if (not path.startswith("/") or path.startswith("//")
+                or any(not part for part in parts[1:-1])
+                or any(part in {".", ".."}
+                       or any(ord(ch) < 32 or ord(ch) == 127 for ch in part)
+                       for part in parts)):
+            return None
+    except (TypeError, ValueError):
+        return None
+    return urlunsplit(
+        ("https", f"{canonical}.recruitee.com", path, "", ""),
+    )
 
 
 def _request_endpoint(tenant):
