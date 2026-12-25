@@ -233,7 +233,7 @@ def with_verified_company_identity(job):
 
 
 def build_cover_letter(profile, job, facts, style="professional", length="normal",
-                       selected_stories=None):
+                       selected_stories=None, preferred_fact_ids=None):
     style = _normalized_choice(style, STYLES)
     length = _normalized_choice(length, LENGTHS)
     if not style or not length:
@@ -272,6 +272,24 @@ def build_cover_letter(profile, job, facts, style="professional", length="normal
     # Rank by the count of exact normalized posting tokens, retaining source
     # order for equal scores so identical inputs always produce identical drafts.
     ranked.sort(key=lambda row: (row[0], row[1]))
+    if preferred_fact_ids is not None:
+        if (not isinstance(preferred_fact_ids, (list, tuple))
+                or not preferred_fact_ids
+                or any(not isinstance(fact_id, str) or not fact_id.strip()
+                       for fact_id in preferred_fact_ids)
+                or len(set(preferred_fact_ids)) != len(preferred_fact_ids)):
+            raise PreparationError(
+                "COVER_LETTER_RELEVANT_FACTS_MISSING",
+                "No approved, sourced career fact matches these posting details; review facts or choose another job",
+            )
+        by_id = {row[2]["fact_id"]: row for row in ranked}
+        ranked = [by_id[fact_id] for fact_id in preferred_fact_ids
+                  if fact_id in by_id]
+        if len(ranked) != len(preferred_fact_ids):
+            raise PreparationError(
+                "COVER_LETTER_RELEVANT_FACTS_MISSING",
+                "No approved, sourced career fact matches these posting details; review facts or choose another job",
+            )
     if not ranked:
         raise PreparationError("COVER_LETTER_RELEVANT_FACTS_MISSING",
                                "No approved, sourced career fact matches these posting details; review facts or choose another job")

@@ -18,6 +18,8 @@ from services.discovery.matching import score_ordinary_match
 from services.discovery.sources.collect import persist_posting
 from services.discovery.skill_taxonomy import extract_skills
 from services.discovery.requirement_parsers import parse_certifications, parse_skill_requirements
+from services.ai.tasks import AITask, AITaskConfiguration, AITaskRouter
+from services.matching.ai_requirement_extraction import extract_requirement_strengths
 
 
 class ManualCaptureConflict(ValueError):
@@ -375,7 +377,7 @@ def _reject_raw_capture_content(data: dict) -> None:
             raise ValueError("Manual capture must not persist raw capture content")
 
 
-def capture_manual_job(store, submitted: dict) -> dict:
+def capture_manual_job(store, submitted: dict, *, router_factory=None) -> dict:
     """Save a manual capture without performing any network access."""
     data = dict(submitted)
     _reject_raw_capture_content(data)
@@ -420,6 +422,38 @@ def capture_manual_job(store, submitted: dict) -> dict:
     description_skills = extract_skills(description)
     skill_requirements = parse_skill_requirements(description, description_skills["mentions"])
     profile_id = data.get("profile_id")
+    if profile_id and skill_requirements:
+        try:
+            with store.engine.connect() as connection:
+                already_saved = connection.execute(select(m.postings.c.id).where(
+                    m.postings.c.id == posting_id)).first() is not None
+            if not already_saved:
+                store.profile(profile_id)
+                configuration = AITaskConfiguration.from_mapping(
+                    store.ai_task_settings(profile_id),
+                )
+                selection = configuration.for_task(AITask.REQUIREMENT_EXTRACTION)
+                if selection.provider != "disabled":
+                    router = (
+                        router_factory(configuration)
+                        if router_factory is not None
+                        else AITaskRouter(configuration)
+                    )
+                    classified = extract_requirement_strengths(
+                        description,
+                        [row["skill"] for row in skill_requirements],
+                        router,
+                        timeout_seconds=20.0,
+                    )
+                    if classified["status"] == "READY":
+                        strengths = classified["classifications"]
+                        skill_requirements = [
+                            {**row, "strength": strengths.get(row["skill"], row["strength"])}
+                            for row in skill_requirements
+                        ]
+        except Exception:
+            # Deterministic parsing remains the safe fallback for capture.
+            pass
 
     created = True
     with store.engine.begin() as connection:

@@ -72,7 +72,9 @@ import { JobRiskSignalsPanel, type JobRiskSignalsResponse } from './job-risk-sig
 import { RecruiterClassificationCard, type RecruiterClassification } from './recruiter-classification';
 import {
   matchApplicationAnswers,
+  draftApplicationAnswerWithAi as requestApplicationAnswerDraft,
   isRetryableAnswerMatchError,
+  type ApplicationAnswerAiDraft,
   type ApplicationAnswerMatchResponse,
   type ApplicationAnswerSuggestionDraft,
 } from './application-answer-matching-client';
@@ -239,7 +241,7 @@ type ApplicationTracking = {status:string|null;attribution:'USER_REPORTED'|'EXTE
 type Application = {id:string; title:string; company:string; state:string; target:string; job_id:string; profile_id:string; route_id?:string; route_choices?:{route_id:string;underlying_key:string;requested_mode:string;state:string}[]; route_explanation?:RouteExplanationData|null; adapter_knowledge?:{provider:string|null;tenant_identifier:string|null;basis:string;adapter_status:string;external_submission_enabled:boolean}; document_version:number; profile_version:string; fact_ids:string[]; trace:string[]; confirmation:Record<string,unknown>|null; question_preflight?:{result:'PASS'|'FAIL'|'UNKNOWN';reason:string|null;observed_at:string;is_current?:boolean|null;missing:{question_id:string;question:string;fact_ids?:string[];answer_ids?:string[];profile_paths?:string[];document_kinds?:string[];application_context?:string[]}[]}|null; review_blockers?:ReviewQueueApplication['review_blockers']; pipeline_status?:string|null; pipeline_attribution?:string|null; external_reports?:{source:string;applied_at:string;application_url?:string;sequence:number;timestamp:string}[]; answer_bank?:Answer[]; attempts?:{id:string;state:string;started_at:string;steps:string[]}[]};
 type AnswerConfidencePolicy = {minimum_saved_answer_confidence:number;minimum_question_match_confidence:number};
 type SensitiveAnswerSuggestion = {category:string|null;response:string;mode:'PREFER_NOT_TO_ANSWER'|'USE_CONFIGURED_RESPONSE'|'ALWAYS_REQUIRE_REVIEW';source?:'PROFILE_CONFIGURATION';review_required:true};
-type AnswerDraft = {question:string;text:string;answer_id?:string;reviewed:boolean;resumeReview?:ApplicationAnswerReview;savedReadback?:AnswerSaveReadback;storyCitation?:ApplicationStoryCitation;bankConfidence?:number;bankConsent?:boolean;sensitivePolicySuggestion?:SensitiveAnswerSuggestion;matchResponse?:ApplicationAnswerMatchResponse|null;matchRequestId?:string;matchLoading?:boolean;matchError?:string;matchRetryable?:boolean};
+type AnswerDraft = {question:string;text:string;answer_id?:string;reviewed:boolean;resumeReview?:ApplicationAnswerReview;savedReadback?:AnswerSaveReadback;storyCitation?:ApplicationStoryCitation;bankConfidence?:number;bankConsent?:boolean;sensitivePolicySuggestion?:SensitiveAnswerSuggestion;matchResponse?:ApplicationAnswerMatchResponse|null;matchRequestId?:string;matchLoading?:boolean;matchError?:string;matchRetryable?:boolean;aiDraftStatus?:'loading'|'READY'|'DISABLED'|'UNAVAILABLE';aiDraft?:ApplicationAnswerAiDraft|null;aiDraftError?:string;aiDraftRequestId?:string};
 type Doc = GeneratedDocument;
 const jobDetailActivityClient: JobDetailActivityClient = {
   readTracking: (profileId, applicationId) => api<ApplicationTracking>(`/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}/tracking`),
@@ -1829,7 +1831,8 @@ function App() {
     if(!selected)return;
     // A new readback invalidates advisory matches, even when the same application returns.
     setAnswerDrafts(rows=>rows.map(row=>({...row,matchRequestId:undefined,matchResponse:null,
-      matchLoading:false,matchError:'',matchRetryable:false})));
+      matchLoading:false,matchError:'',matchRetryable:false,aiDraftStatus:undefined,aiDraft:null,
+      aiDraftError:'',aiDraftRequestId:undefined})));
     // Explicit selection wins over a still-pending restored selection.
     if(navigate)applicationRestoreProfile.current=selected;
     const readback={sequence,profileId:selected,applicationId:id};
@@ -2125,6 +2128,50 @@ function App() {
       updateRequest({matchLoading:false});
     }
   }
+  async function draftApplicationAnswerWithAi(index:number) {
+    const draft=answerDraftsRef.current[index];
+    const application=selectedAppRef.current;
+    const selectedProfile=profileRef.current;
+    if(!draft||!application||!selectedProfile||!draft.question.trim()||isSensitiveAnswerQuestion(draft.question)||
+      !hasCurrentApplicationReadback(selectedProfile,application.id))return;
+    const requestScope={profileId:selectedProfile,applicationId:application.id,question:draft.question};
+    const requestId=crypto.randomUUID();
+    const requestReadback=requestedApplicationReadbackRef.current;
+    const isCurrentApplication=()=>requestedApplicationReadbackRef.current===requestReadback&&
+      profileRef.current===selectedProfile&&selectedAppRef.current?.id===application.id&&
+      hasCurrentApplicationReadback(selectedProfile,application.id);
+    const updateRequest=(change:Partial<AnswerDraft>)=>{
+      if(!isCurrentApplication())return;
+      setAnswerDrafts(rows=>!isCurrentApplication()?rows:rows.map(row=>
+        row.aiDraftRequestId===requestId?{...row,...change}:row));
+    };
+    setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index&&row.question===draft.question?
+      {...row,aiDraftRequestId:requestId,aiDraftStatus:'loading',aiDraft:null,aiDraftError:''}:row));
+    const getActiveScope=()=>({
+      profileId:profileRef.current,
+      applicationId:selectedAppRef.current?.id||'',
+      question:answerDraftsRef.current[index]?.question||'',
+    });
+    try {
+      const response=await requestApplicationAnswerDraft(requestScope,getActiveScope);
+      updateRequest({aiDraftStatus:response.ai_draft_status||'UNAVAILABLE',
+        aiDraft:response.ai_draft||null,aiDraftError:''});
+    } catch (failure) {
+      updateRequest({aiDraftStatus:'UNAVAILABLE',aiDraft:null,
+        aiDraftError:failure instanceof Error?failure.message:'Could not draft an answer with AI. Try again.'});
+    } finally {
+      updateRequest({aiDraftRequestId:undefined});
+    }
+  }
+  function applyAiAnswerDraft(index:number,text:string) {
+    const draft=answerDraftsRef.current[index];
+    const selectedProfile=profileRef.current;
+    if(!draft||!selectedProfile||!draft.question.trim()||isSensitiveAnswerQuestion(draft.question)||
+      !selectedAppRef.current||!hasCurrentApplicationReadback(selectedProfile,selectedAppRef.current.id)||
+      typeof text!=='string'||!text.trim()||text.length>10000)return;
+    setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index&&row.question===draft.question?
+      {...row,text,answer_id:undefined,savedReadback:undefined,reviewed:false,bankConsent:false,bankConfidence:undefined}:row));
+  }
   function applyApplicationAnswerSuggestion(index:number,suggestion:ApplicationAnswerSuggestionDraft) {
     const draft=answerDraftsRef.current[index];
     if(!draft||!hasCurrentApplicationReadback(suggestion.profile_id,suggestion.application_id)||
@@ -2160,7 +2207,8 @@ function App() {
     if(!selectedProfile||!hasCurrentApplicationReadback(selectedProfile,applicationId)||appSequence.current!==selectionSequence)return;
     if(outcome==='PREPARED')setAnswerDrafts(rows=>rows.map(row=>({...row,answer_id:undefined,reviewed:false,
       bankConsent:false,bankConfidence:undefined,storyCitation:undefined,
-      matchRequestId:undefined,matchResponse:null,matchError:'',matchLoading:false,matchRetryable:false})));
+      matchRequestId:undefined,matchResponse:null,matchError:'',matchLoading:false,matchRetryable:false,
+      aiDraftStatus:undefined,aiDraft:null,aiDraftError:'',aiDraftRequestId:undefined})));
     const refresh=showApp(applicationId,undefined,false);const refreshSequence=appSequence.current;
     await refresh;
     if(profileRef.current!==selectedProfile||selectedAppRef.current?.id!==applicationId||appSequence.current!==refreshSequence)return;
@@ -2186,12 +2234,13 @@ function App() {
     // immutable preparation snapshot and its current answer bank.
     setAnswerDrafts(rows=>rows.map(row=>({...row,answer_id:undefined,reviewed:false,
       bankConsent:false,bankConfidence:undefined,storyCitation:undefined,
-      matchRequestId:undefined,matchResponse:null,matchError:'',matchLoading:false,matchRetryable:false})));
+      matchRequestId:undefined,matchResponse:null,matchError:'',matchLoading:false,matchRetryable:false,
+      aiDraftStatus:undefined,aiDraft:null,aiDraftError:'',aiDraftRequestId:undefined})));
     await showApp(selectedApplication,undefined,false);
     setNotice(`Current application documents are revision ${refreshed.document_version} for the saved profile. Earlier document revisions and audit history remain available. Run a local dry run to create a fresh ATS question preflight for this revision. Nothing was submitted.`);
   }
   function editAnswerQuestion(index:number,question:string) {
-    setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,question,text:row.answer_id?'':row.text,answer_id:undefined,resumeReview:undefined,savedReadback:undefined,reviewed:false,storyCitation:undefined,bankConsent:false,bankConfidence:undefined,sensitivePolicySuggestion:undefined,matchRequestId:undefined,matchResponse:null,matchError:'',matchLoading:false,matchRetryable:false}:row));
+    setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,question,text:row.answer_id?'':row.text,answer_id:undefined,resumeReview:undefined,savedReadback:undefined,reviewed:false,storyCitation:undefined,bankConsent:false,bankConfidence:undefined,sensitivePolicySuggestion:undefined,matchRequestId:undefined,matchResponse:null,matchError:'',matchLoading:false,matchRetryable:false,aiDraftStatus:undefined,aiDraft:null,aiDraftError:'',aiDraftRequestId:undefined}:row));
     const pending=sensitiveSuggestionTimers.current.get(index);
     if(pending!==undefined)window.clearTimeout(pending);
     if(!profileId||!selectedApp||!isSensitiveAnswerQuestion(question))return;
@@ -3427,7 +3476,7 @@ function App() {
           <div className="toolbar">
             <div>
               <h3>Application answers</h3>
-              <p>Exact, fuzzy, and curated semantic matches are suggestions only. Select deliberately, review every answer for this job, then save a local export. Nothing is filled into or submitted to an employer.</p>
+              <p>Exact, fuzzy, and curated semantic matches are suggestions only. When free-form answer AI is configured, an explicit AI draft action returns a review-required proposal grounded in approved facts; it is never saved automatically. Select deliberately, review every answer for this job, then save a local export. Nothing is filled into or submitted to an employer.</p>
             </div>
             <button type="button" onClick={()=>setAnswerDrafts(rows=>[...rows,{question:'',text:'',reviewed:false}])}>Add question</button>
           </div>
@@ -3459,10 +3508,15 @@ function App() {
                 response={draft.matchResponse||null}
                 loading={!!draft.matchLoading}
                 error={draft.matchError||null}
+                aiDraftStatus={draft.aiDraftStatus}
+                aiDraft={draft.aiDraft||null}
+                aiDraftError={draft.aiDraftError||null}
                 minimumConfidence={answerConfidencePolicy.minimum_saved_answer_confidence}
                 minimumMatchScore={answerConfidencePolicy.minimum_question_match_confidence}
                 onFindMatches={()=>void findApplicationAnswerMatches(index)}
                 onRetry={draft.matchRetryable?()=>void findApplicationAnswerMatches(index):undefined}
+                onDraftWithAi={()=>void draftApplicationAnswerWithAi(index)}
+                onUseAiDraft={text=>applyAiAnswerDraft(index,text)}
                 onSelectDraft={suggestion=>applyApplicationAnswerSuggestion(index,suggestion)}
               />}
               <ApplicationStoryReferenceWorkspace
