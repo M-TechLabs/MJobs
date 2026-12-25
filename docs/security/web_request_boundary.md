@@ -31,6 +31,23 @@ header. Public shell, asset and health/readiness paths retain their existing
 read exemptions; they do not make private API reads public. Cloudflare
 terminates HTTPS, so the expected public origin is always HTTPS.
 
+The configured public host is treated as its HTTPS origin regardless of the
+plain-HTTP backend scheme Cloudflare Tunnel uses. For a matching public Host,
+the middleware normalizes the request scheme to HTTPS before routing so
+generated absolute redirects (for example trailing-slash and static-directory
+redirects) keep `https://` and cannot downgrade to `http://`. Untrusted
+`Forwarded`/`X-Forwarded-*` headers do not influence host, origin or scheme
+decisions. Public-host responses include
+`Strict-Transport-Security: max-age=31536000; includeSubDomains`, including
+middleware denials and the unhandled-error response; direct local-host
+responses do not emit HSTS. The API and web sources neither issue `Set-Cookie`
+nor read `document.cookie`; session cookie attributes belong to the Cloudflare
+Access edge cookie. Spoofed `CF-Access-*`, proxy identity, forwarded or cookie
+headers never authenticate or authorize a public-host request in the
+application. The internal `testserver` hostname is accepted only when no public
+host is configured; production public-host mode allows only the configured
+public host and the documented local hosts.
+
 Clients using the public hostname without supported same-origin context are
 denied access to private reads and mutations. Origin, Referer and Fetch
 Metadata are request-provenance signals, not credentials: they do not
@@ -87,6 +104,22 @@ The local headerless-client exception above is an explicit compatibility
 boundary; public-host private API clients must carry supported same-origin
 context.
 
+## Deployed-host checks still required (read-only)
+
+The offline suite proves the application-side controls above, but it cannot
+contact the deployed host or read the owner's Cloudflare account. The following
+checks are NOT_RUN and must be collected read-only by the owner or an authorized
+verifier; they do not authorize changing policy, DNS, tunnel or host settings.
+
+| Evidence needed | Read-only check and expected observation | Access the owner must provide |
+| --- | --- | --- |
+| Edge HTTPS and HTTP→HTTPS behavior | From outside, probe `http://mjobs.m-techlabs.com/` and confirm an unambiguous redirect to `https://` or refusal; probe `https://mjobs.m-techlabs.com/` and confirm a valid TLS certificate and an anonymous Access login redirect/denial with no application data. | Permission to run unauthenticated read-only HTTP probes against the public hostname, and Cloudflare zone/SSL/TLS read access (or owner-run output) confirming the Always Use HTTPS/redirect rule and TLS mode. |
+| Deployed headers, redirects and revision | After a separately authorized deployment of the tested revision, read response headers for public `/health`, `/__deployment` and an authenticated redirect (for example `/profiles/`): confirm `Strict-Transport-Security`, CSP, no-store, nosniff, no-referrer, no API `Set-Cookie`, HTTPS `Location`, and `/__deployment` commit equal to the exact deployment revision. | An authorized deployment record/revision and outside read-only probe permission; an authenticated owner session for the redirect check. |
+| Cloudflare Access app and complete policy list | Read the self-hosted Access application for `mjobs.m-techlabs.com`: exact hostname, identity providers, default 12h session and 1h external-evaluation override, HttpOnly setting, SameSite setting, OPTIONS preflight bypass disabled; enumerate every policy, including the owner-email selector and external-evaluation allow policy, and confirm no Bypass/everyone/IP-wide policy. Confirm the external evaluator endpoint is HTTPS and what decision population it authorizes. | Read-only Cloudflare API token with Zero Trust Access Apps & Policies read (plus Tunnel/Account/DNS read as needed), or owner-provided sanitized dashboard exports/screenshots; no policy mutation. |
+| Tunnel ingress and Access JWT enforcement | Read the tunnel ingress for `mjobs.m-techlabs.com` → `http://api:8000`: confirm the exact hostname match, Access JWT audience enforcement, no path or alternate-host bypass, and tunnel health. | Read-only Zero Trust Tunnel access or a sanitized owner export of ingress configuration (excluding tunnel token/secrets) and tunnel status. |
+| Session cookie `Secure`, `HttpOnly`, `SameSite` | In an interactive browser login, inspect raw `Set-Cookie` for `CF_Authorization` (and any Access cookie) in sanitized DevTools/HAR output: verify `Secure`, `HttpOnly`, the configured `SameSite` value, `Path=/`, and expiry/max-age matching the session policy; verify `document.cookie` does not expose the session token; verify app API/static/denial/error responses still carry no `Set-Cookie`. Never commit cookie values or credentials. | Owner completes the login or authorizes a dedicated test session/account; no cookie or credential values enter the repository or evidence. |
+| Remote sign-in allow/deny and authorization | Anonymous `/`, `/profiles` and `/openapi.json` are denied or redirected to Access login without private data. The owner identity completes sign-in and loads the workspace; a non-approved identity is denied. If the external-evaluation allow policy remains configured, test both an approved and a non-approved evaluator identity. Confirm invalid/expired sessions or tampered Access JWTs are rejected at the edge and that the allowed identity's PERSONAL workspace access scope (all profiles, no per-profile isolation) is accepted. | Cloudflare Access audit-log read or owner-run login results; at least one permitted and one denied test identity, plus an approved evaluator identity if that policy applies; owner authorization to attempt sign-in; sanitized results only. |
+
 ## Verification
 
 - Unit request-boundary tests cover malformed/foreign referrers, duplicate
@@ -110,6 +143,14 @@ context.
   host, no `Set-Cookie` from the API on reads, mutations or denials (session
   cookies belong to Cloudflare Access), the CSP directive set, and a static
   guard that production web sources contain no raw-HTML or code-execution sink.
+- `tests/integration/test_web_security_remote_boundary_173.py` covers the
+  reopened offline boundary: plain-HTTP backend requests behind the public
+  host keep HTTPS expected origins and HTTPS redirect `Location` values,
+  public-host HSTS on allowed, denied and unhandled-error responses, ignored
+  spoofed Access/proxy/cookie/path-rewrite headers, exact public-exemption
+  boundaries on remote private paths, no API/web session cookie surface, and
+  the absence of cookie-writing and `document.cookie` access in production
+  sources.
 
 Run-specific source, review, failure and deployment receipts belong in the
 containing PR and dated evidence, not in this general contract.
