@@ -21,7 +21,7 @@ from services.discovery.sources.contract import (
 
 ORIGIN = "https://employer.example"
 CAREERS = f"{ORIGIN}/careers"
-DOCUMENTATION_URL = "https://developers.greenhouse.io/jobs"
+DOCUMENTATION_URL = "https://developers.greenhouse.io/job-board.html"
 JSON_FEED_BODY = json.dumps({
     "version": "https://jsonfeed.org/version/1.1",
     "items": [{
@@ -204,19 +204,51 @@ def test_same_origin_declaration_only_is_a_distinct_weaker_status():
 
 
 @pytest.mark.parametrize(
-    "documentation_url",
+    ("documentation_url", "expected_reason"),
     [
-        "https://employer.wixsite.com/careers",
-        "https://support.wixsite.com/employer/help",
-        "https://employer.wix.com/careers",
-        "https://employer.github.io/jobs",
-        "https://boards.greenhouse.io/employer/jobs",
-        "https://developers.greenhouse.io.attacker.example/jobs",
-        "https://docs-greenhouse.io/jobs",
-        "https://developers.greenhouse.io.evil.example/jobs",
+        ("https://employer.wixsite.com/careers", "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED"),
+        ("https://support.wixsite.com/employer/help", "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED"),
+        ("https://employer.wix.com/careers", "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED"),
+        ("https://employer.github.io/jobs", "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED"),
+        ("https://boards.greenhouse.io/employer/jobs", "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED"),
+        ("https://developers.greenhouse.io.attacker.example/jobs",
+         "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED"),
+        ("https://docs-greenhouse.io/jobs", "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED"),
+        ("https://developers.greenhouse.io.evil.example/jobs",
+         "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED"),
+        ("https://learn.microsoft.com/en-us/answers/123",
+         "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"),
+        ("https://learn.microsoft.com/en-us/community/thread",
+         "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"),
+        ("https://learn.microsoft.com/en-us/profile/alex",
+         "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"),
+        ("https://learn.microsoft.com/en-us/forums/topic",
+         "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"),
+        ("https://docs.github.com/en/answers/question",
+         "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"),
+        ("https://docs.github.com/en/community/post",
+         "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"),
+        ("https://docs.github.com/en/restful/not-rest",
+         "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"),
+        ("https://docs.github.com/en/rest/../answers/question",
+         "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"),
+        ("https://docs.github.com/en/rest/%2e%2e/answers/question",
+         "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"),
+        ("https://docs.github.com/en/rest/%252e%252e/answers/question",
+         "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"),
+        ("https://docs.github.com/EN/rest/company/feed",
+         "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"),
+        ("https://docs.github.com//en/rest/company/feed",
+         "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"),
+        ("https://docs.github.com/en/rest/company/feed?next=/answers",
+         "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"),
+        ("https://docs.github.com:8443/en/rest/company/feed",
+         "EXTERNAL_DOCUMENTATION_PORT_INVALID"),
     ],
 )
-def test_company_pages_lookalikes_and_free_hosts_are_company_declared(documentation_url):
+def test_company_pages_lookalikes_and_unreviewed_paths_are_company_declared(
+    documentation_url, expected_reason,
+):
     feed = machine_readable_job_endpoints(
         CAREERS,
         '<link rel="alternate" type="application/feed+json" href="/jobs">'
@@ -234,7 +266,7 @@ def test_company_pages_lookalikes_and_free_hosts_are_company_declared(documentat
         external_documentation_url=documentation_url,
     )
     assert result["verified"] is False
-    assert "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED" in result["reasons"]
+    assert expected_reason in result["reasons"]
     assert result["declaration"]["external_documentation_verified"] is False
     assert result["declaration"]["verification"]["status"] == "COMPANY_DECLARED"
     assert result["precedence_tier"] == "PUBLIC_STRUCTURED_JSON"
@@ -242,7 +274,7 @@ def test_company_pages_lookalikes_and_free_hosts_are_company_declared(documentat
 
 def test_allowlisted_documentation_may_redirect_only_between_allowlisted_https_hosts():
     feed = declared("application/feed+json")
-    final_url = "https://docs.github.com/company/feed-reference"
+    final_url = "https://docs.github.com/en/rest/company/feed-reference"
     result = verify_documented_feed(
         feed,
         body=JSON_FEED_BODY,
@@ -263,7 +295,7 @@ def test_redirect_off_list_or_http_declared_host_cannot_be_outside_proof():
     feed = declared("application/feed+json")
     redirected_url = "https://company.github.io/feed-docs"
     feed["declaration"]["external_documentation_url"] = (
-        "https://docs.github.com/company/feed-docs")
+        "https://docs.github.com/en/rest/company/feed-docs")
     result = verify_documented_feed(
         feed,
         body=JSON_FEED_BODY,
@@ -271,14 +303,14 @@ def test_redirect_off_list_or_http_declared_host_cannot_be_outside_proof():
         final_url=feed["url"],
         external_documentation_body=f'<a href="{feed["url"]}">Feed</a>',
         external_documentation_url=redirected_url,
-        external_documentation_redirect_chain=["https://docs.github.com/company/feed-docs"],
+        external_documentation_redirect_chain=["https://docs.github.com/en/rest/company/feed-docs"],
     )
     assert result["verified"] is False
     assert "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED" in result["reasons"]
     assert result["declaration"]["verification"]["status"] == "COMPANY_DECLARED"
 
     feed["declaration"]["external_documentation_url"] = DOCUMENTATION_URL
-    final_allowlisted_url = "https://docs.github.com/company/feed-docs"
+    final_allowlisted_url = "https://docs.github.com/en/rest/company/feed-docs"
     intermediate_offlist = verify_documented_feed(
         feed,
         body=JSON_FEED_BODY,
@@ -286,13 +318,13 @@ def test_redirect_off_list_or_http_declared_host_cannot_be_outside_proof():
         final_url=feed["url"],
         external_documentation_body=f'<a href="{feed["url"]}">Feed</a>',
         external_documentation_url=final_allowlisted_url,
-        external_documentation_redirect_chain=["https://company.github.io/redirect"],
+        external_documentation_redirect_chain=["https://docs.github.com/en-us/answers/redirect"],
     )
-    assert "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED" in intermediate_offlist["reasons"]
+    assert "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED" in intermediate_offlist["reasons"]
     assert intermediate_offlist["declaration"]["verification"]["status"] == "COMPANY_DECLARED"
 
     feed["declaration"]["external_documentation_url"] = (
-        "http://developers.greenhouse.io/jobs")
+        "http://developers.greenhouse.io/job-board.html")
     http_result = verify_documented_feed(
         feed,
         body=JSON_FEED_BODY,

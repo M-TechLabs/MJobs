@@ -21,6 +21,7 @@ from services.company_discovery.domains import (
     normalize_domain, record_company_domain, resolve_verified_company_domain,
 )
 from services.company_discovery.endpoints import (
+    _external_documentation_url_reason,
     documented_feed_admission, machine_readable_job_endpoints, parse_public_job_feed,
     parse_structured_html_jobs, structured_employer_observations,
 )
@@ -711,7 +712,9 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                         external_documentation_redirect_chain = None
                         declared_documentation_url = feed["declaration"].get(
                             "external_documentation_url")
-                        if isinstance(declared_documentation_url, str):
+                        if (isinstance(declared_documentation_url, str)
+                                and _external_documentation_url_reason(
+                                    declared_documentation_url) is None):
                             try:
                                 documentation_response = _fetch_external_feed_documentation(
                                     declared_documentation_url, check)

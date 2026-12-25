@@ -91,7 +91,7 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
             "MJOBS_OUTPUT_DIR": str(self.root / "out"),
         }
         self.feed_content_type = "application/feed+json; charset=utf-8"
-        self.documentation_url = "https://developers.greenhouse.io/employer/feed"
+        self.documentation_url = "https://developers.greenhouse.io/job-board.html"
         self.pages = {
             "/robots.txt": "User-agent: *\nAllow: /",
             "/careers": (

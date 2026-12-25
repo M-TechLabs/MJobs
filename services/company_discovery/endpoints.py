@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import json
 import math
+import posixpath
 import re
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
@@ -85,20 +86,51 @@ def _canonical_origin(origin):
 # Exact official documentation hosts only. Keep each entry's reason beside it;
 # adding a host requires a reviewed PR with its own reason.
 _EXTERNAL_FEED_DOCUMENTATION_HOSTS = {
-    "developers.greenhouse.io": "Greenhouse publishes its first-party API documentation here.",
-    "developers.google.com": "Google publishes its first-party developer documentation here.",
-    "developer.mozilla.org": "Mozilla publishes its first-party web platform documentation here.",
-    "docs.github.com": "GitHub publishes its first-party product documentation here.",
-    "docs.oracle.com": "Oracle publishes its first-party product documentation here.",
-    "learn.microsoft.com": "Microsoft publishes its first-party product and API documentation here.",
+    "developers.greenhouse.io": {
+        "path_prefix": "/job-board.html",
+        "reason": "Greenhouse Job Board API reference is published on this exact path.",
+    },
+    "docs.github.com": {
+        "path_prefix": "/en/rest/",
+        "reason": "GitHub REST API documentation; excludes repository and community content.",
+    },
+    "learn.microsoft.com": {
+        "path_prefix": "/en-us/azure/",
+        "reason": "Microsoft Azure documentation; excludes Answers and community routes.",
+    },
 }
 
 
-def _external_documentation_url_allowed(value):
-    """Accept only HTTPS URLs on an exact reviewed documentation hostname."""
+def _external_documentation_url_reason(value):
+    """Return why one URL is outside reviewed HTTPS documentation paths."""
     origin = _origin(value)
-    return bool(origin and origin[0] == "https"
-                and origin[1] in _EXTERNAL_FEED_DOCUMENTATION_HOSTS)
+    if origin is None or origin[0] != "https":
+        return "EXTERNAL_DOCUMENTATION_HTTPS_REQUIRED"
+    if origin[2] not in {None, 443}:
+        return "EXTERNAL_DOCUMENTATION_PORT_INVALID"
+    entry = _EXTERNAL_FEED_DOCUMENTATION_HOSTS.get(origin[1])
+    if entry is None:
+        return "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED"
+    try:
+        parsed = urlsplit(value)
+    except (TypeError, ValueError):
+        return "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"
+    path = parsed.path or "/"
+    if (parsed.query or parsed.fragment or "%" in path or "\\" in path
+            or path.startswith("//")
+            or any(ord(char) <= 32 or ord(char) == 127 for char in path)):
+        return "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"
+    untrailed_path = path[:-1] if path.endswith("/") else path
+    if posixpath.normpath(untrailed_path) != untrailed_path:
+        return "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"
+    prefix = entry["path_prefix"]
+    if prefix.endswith("/"):
+        path_matches = path == prefix[:-1] or path.startswith(prefix)
+    else:
+        path_matches = path == prefix
+    if not path_matches:
+        return "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"
+    return None
 
 
 def machine_readable_job_endpoints(page_url, html, *, include_provenance=False):
@@ -355,9 +387,10 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
     elif any(_origin(value) is None or _origin(value)[0] != "https"
              for value in documentation_urls):
         external_reason = "EXTERNAL_DOCUMENTATION_HTTPS_REQUIRED"
-    elif any(not _external_documentation_url_allowed(value)
-             for value in documentation_urls):
-        external_reason = "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED"
+    else:
+        external_reason = next((reason for value in documentation_urls
+                                if (reason := _external_documentation_url_reason(value)) is not None),
+                               None)
     external_verified = _external_feed_documentation_matches(
         feed,
         body=external_documentation_body,
@@ -441,7 +474,7 @@ def _external_feed_documentation_matches(feed, *, body, documentation_url,
     if (page_origin is None or docs_origin is None or docs_origin == page_origin
             or not isinstance(endpoint, str) or _origin(endpoint) is None):
         return False
-    if any(not _external_documentation_url_allowed(value) for value in urls):
+    if any(_external_documentation_url_reason(value) is not None for value in urls):
         return False
     soup = BeautifulSoup(body, "html.parser")
     endpoint_values = [node.get_text(" ", strip=True) for node in soup.find_all(True)]

@@ -416,7 +416,7 @@ def test_discovery_prefers_public_json_over_atom_and_falls_back_stably_without_b
 ):
     _forbid_browser(monkeypatch)
     origin = "https://employer.example"
-    documentation_url = "https://developers.greenhouse.io/employer/jobs"
+    documentation_url = "https://developers.greenhouse.io/job-board.html"
     monkeypatch.setattr(
         "services.company_discovery.flywheel._fetch_external_feed_documentation",
         lambda url, _check: SimpleNamespace(

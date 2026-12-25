@@ -18,6 +18,7 @@ from services.company_discovery.monitoring_policy import MonitoringPolicy, next_
 from services.company_discovery.source_learning import source_schedule_learning
 from services.company_discovery.domains import VERIFIED_METHODS
 from services.company_discovery.endpoints import (
+    _external_documentation_url_reason,
     documented_feed_admission, machine_readable_job_endpoints, parse_public_job_feed,
     parse_structured_html_jobs,
 )
@@ -1412,7 +1413,9 @@ _FEED_VERIFICATION_REASONS = frozenset({
     'FEED_FORMAT_MISMATCH',
     'EXTERNAL_DOCUMENTATION_UNVERIFIED',
     'EXTERNAL_DOCUMENTATION_HTTPS_REQUIRED',
+    'EXTERNAL_DOCUMENTATION_PORT_INVALID',
     'EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED',
+    'EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED',
 })
 _MAX_FEED_REASONS = len(_FEED_VERIFICATION_REASONS)
 
@@ -1478,6 +1481,9 @@ def _valid_feed_declaration_receipt(declaration):
             type(redirect_chain) is not list or not 1 <= len(redirect_chain) <= 12
             or any(type(value) is not str or not value.startswith('https://')
                    or len(value) > 2000 for value in redirect_chain)):
+        return False
+    if external_verified and any(
+            _external_documentation_url_reason(value) is not None for value in redirect_chain):
         return False
     if external_verified:
         final_documentation_url = verification.get('external_documentation_url')
@@ -1940,7 +1946,8 @@ def _feed_declaration_admission(feed, response, check=None):
     declared_documentation_url = (
         declaration.get("external_documentation_url")
         if isinstance(declaration, dict) else None)
-    if isinstance(declared_documentation_url, str):
+    if (isinstance(declared_documentation_url, str)
+            and _external_documentation_url_reason(declared_documentation_url) is None):
         try:
             documentation_response = _fetch_external_feed_documentation(
                 declared_documentation_url, check or (lambda: None))

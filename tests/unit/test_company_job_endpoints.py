@@ -25,7 +25,7 @@ class CompanyJobEndpointTests(unittest.TestCase):
 
     def test_external_documentation_must_be_linked_and_name_exact_feed_endpoint(self):
         origin = "https://employer.example"
-        documentation_url = "https://developers.greenhouse.io/employer/jobs"
+        documentation_url = "https://developers.greenhouse.io/job-board.html"
         feed_url = origin + "/jobs.json"
         feed = machine_readable_job_endpoints(
             origin + "/careers",

@@ -253,7 +253,7 @@ def _documented_feed_pages(media_type):
         f"{origin}/careers": (
             "<html><head>"
             f"<link rel='alternate' type='{media_type}' title='Jobs feed' href='/jobs.json'>"
-            "<link rel='documentation' href='https://developers.greenhouse.io/employer/jobs-feed'>"
+            "<link rel='documentation' href='https://developers.greenhouse.io/job-board.html'>"
             "</head><body><h1>Careers</h1></body></html>"
         ),
         f"{origin}/jobs.json": json.dumps({
@@ -280,7 +280,7 @@ def _documented_feed_pages(media_type):
 def test_verified_documented_feed_is_persisted_after_database_reopen(tmp_path, monkeypatch):
     _forbid_browser(monkeypatch)
     origin = "https://employer.example"
-    documentation_url = "https://developers.greenhouse.io/employer/jobs-feed"
+    documentation_url = "https://developers.greenhouse.io/job-board.html"
     fetched_docs = []
     monkeypatch.setattr(
         "services.company_discovery.flywheel._fetch_external_feed_documentation",
@@ -347,7 +347,7 @@ def test_mislabeled_documented_feed_is_admitted_only_at_lower_structured_json_ti
 ):
     _forbid_browser(monkeypatch)
     origin = "https://employer.example"
-    documentation_url = "https://developers.greenhouse.io/employer/jobs-feed"
+    documentation_url = "https://developers.greenhouse.io/job-board.html"
     monkeypatch.setattr(
         "services.company_discovery.flywheel._fetch_external_feed_documentation",
         lambda url, _check: SimpleNamespace(
