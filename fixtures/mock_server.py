@@ -222,16 +222,25 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
             })
         return schema
 
+    def auth_required_markup(requisition):
+        requisition_path = escape(quote(requisition, safe=""), quote=True)
+        return (f'<h1 data-auth-required="true">Sign in required</h1>'
+                f'<a href="/ats/login/{requisition_path}">Sign in manually</a>')
+
     @app.get("/ats/apply/{requisition}", response_class=HTMLResponse)
     def application(requisition: str, request: Request, challenge: bool = False,
                     dynamic: str | None = None, auth_expired: bool = False,
-                    flow: str | None = None):
+                    flow: str | None = None, auth_expire_at: str | None = None):
         # Route encoding preserves identity; HTML encoding protects the attribute
         # boundary independently, even if the route representation changes.
         requisition_path = escape(quote(requisition, safe=""), quote=True)
         if flow not in {None, "onepage"}:
             return HTMLResponse('<p role="alert">Unknown fictional application flow</p>', status_code=422)
+        if auth_expire_at not in {None, "review"}:
+            return HTMLResponse('<p role="alert">Unknown fictional authentication stage</p>', status_code=422)
         one_page = flow == "onepage"
+        if one_page and auth_expire_at is not None:
+            return HTMLResponse('<p role="alert">Authentication stage unavailable for one-page flow</p>', status_code=422)
         with lock:
             challenge_complete = (completed_challenge_sessions.get(
                 request.cookies.get("mock_challenge_session")) == requisition_path)
@@ -246,8 +255,7 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
                     f'<input type="hidden" name="challenge_token" value="{escape(token, quote=True)}">'
                     '<button type="submit">Complete fictional challenge</button></form>')
         if auth_expired and request.cookies.get("mock_session") != "fixture-authenticated":
-            return (f'<h1 data-auth-required="true">Sign in required</h1>'
-                    f'<a href="/ats/login/{requisition_path}">Sign in manually</a>')
+            return auth_required_markup(requisition)
         dynamic_mode = dynamic if dynamic in {
             "known", "unknown", "optional", "repeatable", "optional_repeatable",
         } else ("optional_repeatable" if dynamic_scenario else None)
@@ -391,7 +399,12 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
                 <button id="add-experience-row" type="button">Add experience row</button>
               </fieldset>
             </section>'''
-        review_query = escape(f"?dynamic={dynamic_mode}", quote=True) if dynamic_mode else ""
+        review_params = []
+        if dynamic_mode:
+            review_params.append(f"dynamic={dynamic_mode}")
+        if auth_expire_at == "review" and not one_page:
+            review_params.append("auth_expire_at=review")
+        review_query = escape("?" + "&".join(review_params), quote=True) if review_params else ""
         form_route = "onepage" if one_page else "review"
         extra_country = '<option>Canada</option>' if dynamic_mode or one_page else ""
         submission_fields = '''<label>Application ID<input name="application_id" required></label>
@@ -767,6 +780,14 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
 
     @app.post("/ats/review/{requisition}", response_class=HTMLResponse)
     async def review(requisition: str, request: Request):
+        if request.query_params.get("auth_expire_at") not in {None, "review"}:
+            return HTMLResponse('<p role="alert">Unknown fictional authentication stage</p>', status_code=422)
+        # Simulate a login that expired after the user-form work but before the
+        # provider accepts the review request. The saved cookie keeps a later
+        # explicit rerun working after the user signs in again.
+        if (request.query_params.get("auth_expire_at") == "review"
+                and request.cookies.get("mock_session") != "fixture-authenticated"):
+            return auth_required_markup(requisition)
         with lock:
             request_counts["review"] += 1
         form = await request.form()

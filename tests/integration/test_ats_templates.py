@@ -20,6 +20,7 @@ from services.documents.validation import validate_stored_resume
 from services.applications.mock_adapter import apply_mock
 from tests.integration import test_document_provenance as fixtures
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class AtsTemplateTests(unittest.TestCase):
@@ -32,7 +33,7 @@ class AtsTemplateTests(unittest.TestCase):
             dict(PROFILE['facts'][0],id='duty',kind='responsibility',text='Maintained services.'),
             PROFILE['facts'][1],dict(PROFILE['facts'][0],id='literal',kind='custom',text='Skills')]
         self.store.save_profile(dict(PROFILE,facts=facts))
-        with fixture_server() as origin:discover(self.store,origin,'fixture')
+        with fixture_server() as origin:discover(self.store,origin,'fixture');verify_discovered_jobs(self.store)
         app=prepare(self.store,self.store.jobs()[0]['id'],'fixture',self.root)
         row=next(r for r in application_documents(self.store,app) if r['kind']=='resume')
         self.assertEqual(row['template'],'verified-headings-v1')
@@ -52,7 +53,7 @@ class AtsTemplateTests(unittest.TestCase):
         validate_stored_resume(paths,self.store.profile('fixture'),row['fact_ids'],row['template'],row['generation_model'])
 
     def test_legacy_revisions_remain_comparable_and_explicit_prepare_upgrades_once(self):
-        with fixture_server() as origin:discover(self.store,origin,'fixture')
+        with fixture_server() as origin:discover(self.store,origin,'fixture');verify_discovered_jobs(self.store)
         job=self.store.jobs()[0];app=prepare(self.store,job['id'],'fixture',self.root)
         row=next(r for r in application_documents(self.store,app) if r['kind']=='resume')
         # Reconstruct a genuine legacy contract and its corresponding bytes.
@@ -79,7 +80,8 @@ class AtsTemplateTests(unittest.TestCase):
 
     def test_heading_tampering_fails_before_browser(self):
         with fixture_server() as origin:
-            discover(self.store,origin,'fixture');app=prepare(self.store,self.store.jobs()[0]['id'],'fixture',self.root)
+            discover(self.store,origin,'fixture');verify_discovered_jobs(self.store);app=prepare(self.store,self.store.jobs()[0]['id'],'fixture',self.root)
+            verify_discovered_jobs(self.store)
             row=next(r for r in application_documents(self.store,app) if r['kind']=='resume')
             path=self.root/app/row['files']['docx'];doc=Document(path)
             self.assertEqual(doc.paragraphs[2].text,'Skills')

@@ -37,6 +37,7 @@ const WARNING_LABELS: Record<string, string> = {
   RESUME_REVISION_METADATA_PARTIALLY_RESTORED: 'Uploaded resume history was partially restored because file bytes were unavailable.',
   GENERATED_DOCUMENTS_NOT_INCLUDED: 'Some generated document bytes are not included in this backup.',
   APPLICATION_HISTORY_PARTIALLY_RESTORED: 'Some history could not be restored because its safe links or document bytes were unavailable.',
+  COMPANY_NAME_CONFIRMATIONS_RESTORED: 'Your exact company-name confirmations are restored for the recovered companies, so cover letters may name them once facts are reviewed.',
   APPLICATION_STATES_REQUIRE_REVIEW: 'Imported applications are never replayed; active states require review and ambiguous submissions remain unconfirmed.',
   APPLICATION_TRACKING_NOT_RESTORED: 'Application tracking evidence is not included in this older backup and was not restored.',
   CAREER_STORIES_REQUIRE_REVIEW: 'Imported career stories are pending review in the new profile.',

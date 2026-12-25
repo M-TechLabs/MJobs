@@ -18,13 +18,21 @@ from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
 from services.ai.prompt_provenance import capture_document
 from services.career_profile import story_selection
-from services.dedupe.routes import persist_route_choices, plan_application_routes, qualify_route_authority
+from services.dedupe.routes import (
+    application_channel_policy, distinct_proven_channels, persist_route_choices,
+    plan_application_routes, plan_preparation_application, qualify_route_authority,
+    route_channel_proof, route_underlying_key, same_application_channel,
+)
 from services.dedupe.source_values import require_route_review
 from services.applications.knowledge import application_adapter_knowledge
 from services.documents import tailor
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.artifacts import atomic_generate, publish_directory
-from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_letter
+from services.documents.cover_letter import (
+    COMPANY_UNVERIFIED_MESSAGE, COVER_LETTER_TEMPLATE, build_cover_letter,
+    with_verified_company_identity,
+)
+COVER_LETTER_COMPANY_UNVERIFIED_CODE = "COVER_LETTER_COMPANY_UNVERIFIED"
 from services.documents.errors import PreparationError
 from services.documents.failure_status import DOCUMENT_GENERATION_FAILED, validate_generated_outputs
 from services.documents.history import application_documents
@@ -685,13 +693,90 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 "The selected application route changed; review the route before preparing again",
             )
         saved_preparation_config["resolved_route_id"] = route["id"]
-        cover_letter_paragraphs, cover_letter_context = build_cover_letter(
-            profile, job, profile["facts"], cover_letter_style, cover_letter_length,
-            selected_stories=selected_stories)
-        if role_lens:
+        try:
+            channel_policy = application_channel_policy(profile)
+        except ValueError as error:
+            raise PreparationError(str(error), "Review the application channel policy") from None
+        routes_by_id = {item["id"]: item for item in routes}
+        existing_applications = [
+            dict(row) for row in connection.execute(select(m.applications).where(
+                m.applications.c.job_id == job_id,
+                m.applications.c.profile_id == profile_id,
+            ).order_by(m.applications.c.created_at, m.applications.c.id)
+                .with_for_update()).mappings()
+        ]
+        from services.company_discovery.company_context import company_identity_verified
+        # Cover letters are blocked for unverified companies; the resume and
+        # other non-letter artifacts are still prepared, without a letter.
+        letter_blocked = not company_identity_verified(
+            connection, job_id, job["company_id"], profile_id, job["company"])
+        if letter_blocked and reviewed_cover_letter_document_id is not None:
+            raise PreparationError(COVER_LETTER_COMPANY_UNVERIFIED_CODE, COMPANY_UNVERIFIED_MESSAGE)
+        if letter_blocked:
+            cover_letter_paragraphs, cover_letter_context = None, None
+        else:
+            cover_letter_paragraphs, cover_letter_context = build_cover_letter(
+                profile, with_verified_company_identity(job), profile["facts"],
+                cover_letter_style, cover_letter_length, selected_stories=selected_stories)
+            cover_letter_context["job_id"] = job["id"]
+        if role_lens and cover_letter_context is not None:
             cover_letter_context["role_lens"] = role_lens
             cover_letter_context["job_snapshot"]["role_lens"] = role_lens
-        prior = connection.execute(select(m.applications).where(m.applications.c.job_id == job_id, m.applications.c.profile_id == profile_id).with_for_update()).mappings().one_or_none()
+        planned_channel_mode = "REPREPARE"
+        if reprepare_expected is not None:
+            expected_application_id = (
+                reprepare_expected.get("application_id")
+                if isinstance(reprepare_expected, dict) else None
+            )
+            matched = [
+                application for application in existing_applications
+                if application["id"] == expected_application_id
+            ]
+            prior = matched[0] if len(matched) == 1 else None
+            if prior is not None:
+                prior_route = routes_by_id.get(prior["route_id"])
+                if (prior_route is None
+                        or not same_application_channel(prior_route, route)):
+                    if (channel_policy == "SEPARATE_APPLICATIONS"
+                            and prior_route is not None
+                            and distinct_proven_channels(prior_route, route)):
+                        raise PreparationError(
+                            "APPLICATION_CHANNEL_SCOPE_CONFLICT",
+                            "Prepare this distinct channel as its own application",
+                        )
+                for application in existing_applications:
+                    if application["id"] == prior["id"]:
+                        continue
+                    other_route = routes_by_id.get(application["route_id"])
+                    if (application["route_id"] == route["id"]
+                            or (other_route is not None
+                                and same_application_channel(other_route, route))):
+                        raise PreparationError(
+                            "APPLICATION_CHANNEL_SCOPE_CONFLICT",
+                            "The selected route belongs to another saved application channel",
+                        )
+        else:
+            try:
+                planned = plan_preparation_application(
+                    job_id, profile_id, route, existing_applications,
+                    routes_by_id, channel_policy,
+                )
+            except ValueError as error:
+                code = str(error)
+                if code not in {
+                    "APPLICATION_CHANNEL_EVIDENCE_REQUIRED",
+                    "APPLICATION_CHANNEL_AMBIGUOUS",
+                    "APPLICATION_CHANNEL_POLICY_INVALID",
+                }:
+                    raise
+                raise PreparationError(
+                    code,
+                    "Evidence does not prove a distinct submission channel for a separate application"
+                    if code == "APPLICATION_CHANNEL_EVIDENCE_REQUIRED" else
+                    "The saved application channel cannot be resolved unambiguously",
+                ) from error
+            prior = planned["existing"]
+            planned_channel_mode = planned["mode"]
         reprepare_audit = None
         reviewed_cover_letter = None
         if reprepare_expected is not None:
@@ -772,9 +857,13 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             prior_letter=connection.execute(select(m.documents).where(m.documents.c.application_id==prior['id'],
                 m.documents.c.version==prior['document_version'],m.documents.c.kind=='cover-letter')).mappings().one_or_none()
             prior_letter_context = (prior_letter['generation_context'] or {}) if prior_letter else {}
-            same_letter=bool(prior_letter and prior_letter['template']==COVER_LETTER_TEMPLATE
-                and {key:value for key,value in prior_letter_context.items()
-                     if key not in {'claim_validation', 'prompt_provenance'}} == cover_letter_context)
+            if letter_blocked:
+                # A blocked preparation writes no letter; reuse only if none existed.
+                same_letter = prior_letter is None
+            else:
+                same_letter=bool(prior_letter and prior_letter['template']==COVER_LETTER_TEMPLATE
+                    and {key:value for key,value in prior_letter_context.items()
+                         if key not in {'claim_validation', 'prompt_provenance'}} == cover_letter_context)
             prior_campaign_id = None
             prior_campaign_version = None
             prior_receipts = connection.execute(select(m.audit.c.payload).where(
@@ -827,7 +916,10 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                     )
         selected = select_verified_facts([Fact(id=row["fact_id"], **{key: row[key] for key in ("text", "source", "verified", "user_approved", "confidence")})
                                           for row in eligible], [row["fact_id"] for row in eligible])
-        application_id = identity(job_id, profile_id)
+        application_id = prior["id"] if prior else identity(job_id, profile_id)
+        if (reprepare_expected is None and prior is None
+                and planned_channel_mode == "NEW_SEPARATE_CHANNEL"):
+            application_id = planned["application_id"]
         revision = prior["document_version"] + 1 if prior else 1
         relative = profile["version"] + "/" + str(revision)
         # A hashed name does not prevent an existing parent junction/symlink
@@ -935,17 +1027,21 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             context = context or {'mode': 'APPROVED_FACTS'}
             context['ai_proposal'] = ai_proposal
         resume_provenance = capture_document('resume', resume_template, resume_model)
-        letter_provenance = capture_document('cover_letter', COVER_LETTER_TEMPLATE,
-                                             'deterministic-job-evidence-v1')
+        letter_provenance = None if letter_blocked else capture_document(
+            'cover_letter', COVER_LETTER_TEMPLATE, 'deterministic-job-evidence-v1')
         kinds = compose_paragraphs(profile, job, ordered_rows, texts, resume_template)
         resume_story_paragraphs, resume_story_headings = story_selection.resume_story_paragraphs(
             selected_resume_stories)
         resume_story_offset = len(kinds['resume'])
         kinds['resume'].extend(resume_story_paragraphs)
-        kinds['cover-letter'] = cover_letter_paragraphs
+        if cover_letter_paragraphs is not None:
+            kinds['cover-letter'] = cover_letter_paragraphs
+        else:
+            kinds.pop('cover-letter', None)
         if reviewed_cover_letter is not None:
-            del kinds['cover-letter']
-        expected_kinds = {'resume'} if reviewed_cover_letter is not None else {'resume', 'cover-letter'}
+            kinds.pop('cover-letter', None)
+        expected_kinds = ({'resume'} if reviewed_cover_letter is not None or letter_blocked
+                          else {'resume', 'cover-letter'})
         if set(kinds) != expected_kinds:
             raise PreparationError('UNSUPPORTED_CLAIM', 'The generated document set has no complete validation contract')
 
@@ -1115,6 +1211,8 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
         publish_directory(staging, root)
         staged.append(root)
         current_records = [*records]
+        omitted_documents = ([{"kind": "cover-letter", "code": COVER_LETTER_COMPANY_UNVERIFIED_CODE,
+                               "reason": COMPANY_UNVERIFIED_MESSAGE}] if letter_blocked else [])
         if reviewed_cover_letter is not None:
             current_records.append(reviewed_cover_letter)
         if reprepare_audit is not None:
@@ -1129,10 +1227,14 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             # row. Both this event and the new pins commit atomically.
             store._audit(connection, application_id, "DOCUMENTS_PREPARED", {
                 "fact_ids": fact_ids, "profile_version": profile["version"],
+                "omitted_documents": omitted_documents,
                 "document_version": revision,
                 "route_ids": [option["preferred_route"]["id"]
                               for option in route_plan["selected"]],
                 "route_mode": route_plan["mode"],
+                "route_channel_proof": route_channel_proof(route),
+                "application_channel_policy": channel_policy,
+                "application_channel_mode": planned_channel_mode,
                 "preparation_config": saved_preparation_config,
                 "document_kinds": sorted({record["kind"] for record in current_records}),
                 "adapter_knowledge": application_adapter_knowledge(
@@ -1153,8 +1255,13 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                     if r['kind'] == 'resume' else {})}
                 for r in current_records]})
         prepared_payload = {"fact_ids": fact_ids, "profile_version": profile["version"],
+            "omitted_documents": omitted_documents,
             "document_version": revision, "route_ids": selected_route_ids,
             "route_mode": route_plan["mode"],
+            "route_channel_proof": route_channel_proof(route),
+            "application_channel_policy": channel_policy,
+            "application_channel_mode": planned_channel_mode,
+            "channel_identity": route_channel_proof(route) or route_underlying_key(route),
             "preparation_config": saved_preparation_config,
             "document_kinds": sorted({record["kind"] for record in current_records}),
             "adapter_knowledge": application_adapter_knowledge(

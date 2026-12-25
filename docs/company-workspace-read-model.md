@@ -52,9 +52,32 @@ restore token. This read model has no snapshot/history mutation consumer.
 ## Overview limits
 
 The inherited limits are 100 jobs, 100 applications, 100 company notes and 200
-discovery-evidence entries. Sources and verified domains are company scoped.
-This overview is not a complete history export; existing dedicated tracking
-readers remain available for their full histories. No durable record is removed.
+discovery-evidence entries. Verified domains are company scoped. The company
+source listing (`sources` and `source_health`) is bounded to the first 100
+company sources per page in deterministic (company name, source id) order.
+
+The workspace accepts optional `limit` (integer 1-100, default 100) and `cursor`
+(opaque continuation token, at most 512 characters) query parameters for that
+page. The cursor is bound to the selected profile, company and deterministic
+sort order. Invalid, malformed, empty, over-512-character or foreign-scope
+cursors return `422` with code `COMPANY_WORKSPACE_SOURCE_CURSOR_INVALID`; a
+cursor that points past the currently available sources (for example after
+sources were removed) returns `409` with code
+`COMPANY_WORKSPACE_SOURCE_CURSOR_OUT_OF_RANGE`. Omitting both parameters keeps
+the original first-page request and its 100-source bound.
+
+`source_listing` reports the applied `limit` and zero-based `offset`, the exact
+company `total_count`, `has_more` when another page exists, `next_cursor` for
+the next page (or `null` on the final page), and `truncated` when this response
+omits any company source (`total_count` exceeds the returned source count). The
+web workspace validates this envelope and provides previous/next source page
+controls. Only the listed source objects are bounded: `jobs[].source_ids`,
+discovery evidence and profile-event `source_id` attribution remain complete
+for all company sources, including sources on other pages.
+`source_snapshot.source_ids` lists the displayed source page, and the snapshot
+digest covers that page's `source_listing` and sources. This overview is not a
+complete history export; existing dedicated tracking readers remain available
+for their full histories. No durable record is removed.
 
 ## Recovery provenance
 
@@ -70,4 +93,5 @@ company-page UI or the separate generated-profile, history/undo and advisor
 criteria. It preserves the existing domain/source contracts (MJ-REQ-059/067/078),
 current source provenance/activity/quality (MJ-REQ-079/082/083), and scoped history,
 notes and preferences (MJ-REQ-237/238/239/240). No acceptance status changes follow
-from code presence.
+from code presence. Company source pagination is a `Refs #232` slice of
+`MJ-REQ-231` and leaves that requirement `PARTIAL`.

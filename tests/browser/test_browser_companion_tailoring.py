@@ -63,8 +63,17 @@ async def _exercise_tailoring():
     }
     workspace["versions"].append(workspace["current"])
     api_calls, external, errors, injections = [], [], [], []
-    cover_bodies, preview_bodies, put_bodies = [], [], []
+    cover_bodies, cover_review_bodies, preview_bodies, put_bodies = [], [], [], []
     preview_by_fingerprint = {}
+    app_id = "1" * 64
+    other_app_id = "9" * 64
+    reviewed_cover_doc_id = "2" * 64
+    cover_application = {
+        "id": app_id, "profile_id": "fixture", "job_id": "job-7",
+        "profile_version": PROFILE_VERSION, "document_version": 1, "state": "PREPARED",
+    }
+    application_documents = []
+    last_cover_preview = None
 
     form = """<!doctype html><title>Systems Engineer</title>
     <style>body{display:flex;gap:20px}iframe{width:480px;height:1200px}form{width:420px}</style>
@@ -189,6 +198,7 @@ async def _exercise_tailoring():
         page.on("pageerror", lambda error: errors.append(str(error)))
 
         async def route_request(route):
+            nonlocal last_cover_preview
             url = urlsplit(route.request.url)
             if url.netloc != urlsplit(ORIGIN).netloc:
                 external.append(route.request.url)
@@ -229,7 +239,67 @@ async def _exercise_tailoring():
                 assert body["expected_profile_version"] == PROFILE_VERSION
                 assert body["expected_job_fingerprint"] == COVER_FINGERPRINT
                 cover_bodies.append(body)
-                await route.fulfill(**ok(cover_preview(body)))
+                preview_payload = cover_preview(body)
+                last_cover_preview = preview_payload
+                await route.fulfill(**ok(preview_payload))
+            elif url.path == "/applications":
+                assert method == "GET" and url.query == "profile_id=fixture"
+                await route.fulfill(**ok({"applications": [
+                    cover_application,
+                    {"id": other_app_id, "profile_id": "fixture", "job_id": "other-job",
+                     "profile_version": PROFILE_VERSION, "document_version": 1, "state": "PREPARED"},
+                    {"id": "8" * 64, "profile_id": "fixture", "job_id": "job-7",
+                     "profile_version": PROFILE_VERSION, "document_version": 1, "state": "SUBMITTED"},
+                ]}))
+            elif url.path == f"/profiles/fixture/applications/{app_id}":
+                assert method == "GET"
+                await route.fulfill(**ok(cover_application))
+            elif url.path == f"/profiles/fixture/applications/{app_id}/documents":
+                assert method == "GET"
+                await route.fulfill(**ok({"documents": application_documents}))
+            elif url.path == f"/profiles/fixture/applications/{app_id}/cover-letter-reviews":
+                assert method == "POST"
+                cover_review_bodies.append(body)
+                assert last_cover_preview is not None
+                preview_text = last_cover_preview["preview_text"]
+                preview_sha = hashlib.sha256(preview_text.encode("utf-8")).hexdigest()
+                assert body["preview_sha256"] == preview_sha
+                assert body["expected_profile_version"] == PROFILE_VERSION
+                assert body["expected_job_fingerprint"] == COVER_FINGERPRINT
+                assert body["expected_base_document_version"] == 1
+                assert body["style"] == last_cover_preview["style"]
+                assert body["length"] == last_cover_preview["length"]
+                sha_map = {
+                    "docx": "3" * 64,
+                    "pdf": "4" * 64,
+                    "txt": hashlib.sha256((preview_text + "\n").encode("utf-8")).hexdigest(),
+                }
+                application_documents.append({
+                    "id": reviewed_cover_doc_id, "kind": "cover-letter", "version": 2,
+                    "application_id": app_id, "profile_id": "fixture", "job_id": "job-7",
+                    "profile_version": PROFILE_VERSION,
+                    "preview_text": preview_text, "preview_error": None,
+                    "avoid_list_error": None, "missing_fact_ids": [],
+                    "files": {
+                        "docx": f"{PROFILE_VERSION}/reviewed-{reviewed_cover_doc_id}/cover-letter.docx",
+                        "pdf": f"{PROFILE_VERSION}/reviewed-{reviewed_cover_doc_id}/cover-letter.pdf",
+                        "txt": f"{PROFILE_VERSION}/reviewed-{reviewed_cover_doc_id}/cover-letter.txt",
+                    },
+                    "sha256": sha_map,
+                    "generation_context": {
+                        "review_status": "APPROVED", "base_document_version": 1,
+                        "profile_id": "fixture", "profile_version": PROFILE_VERSION,
+                        "job_id": "job-7", "job_fingerprint": COVER_FINGERPRINT,
+                        "reviewed_preview_sha256": preview_sha,
+                        "approval_request_id": body["request_id"],
+                        "style": body["style"], "length": body["length"],
+                    },
+                })
+                await route.fulfill(status=201, content_type="application/json", body=json.dumps({
+                    "application_id": app_id, "document_id": reviewed_cover_doc_id,
+                    "base_document_version": 1, "version": 2,
+                    "preview_sha256": preview_sha, "sha256": sha_map, "replayed": False,
+                }))
             elif url.path == "/resume-workspace/templates":
                 assert method == "GET"
                 await route.fulfill(**ok({"templates": [{
@@ -355,6 +425,26 @@ async def _exercise_tailoring():
             assert not any(method in {"PUT", "DELETE", "PATCH"} for method, _, _ in api_calls)
             panel_text = await page.frame(url=ORIGIN + "/companion/sidepanel.html").locator("body").inner_text()
             assert "onerror" not in panel_text and "__pageCompromised" not in panel_text
+
+            await panel.get_by_role("button", name="Load existing application to save", exact=True).click()
+            await expect(panel.locator("#cover-approval-fields")).to_be_visible()
+            options = await panel.locator("#cover-application-select option").evaluate_all(
+                "els => els.map(el => el.value)")
+            assert options == [app_id]
+            await expect(panel.locator("#cover-save-button")).to_be_disabled()
+            assert cover_review_bodies == []
+            await panel.locator("#cover-reviewed").check()
+            await expect(panel.locator("#cover-save-button")).to_be_enabled()
+            await panel.get_by_role("button", name="Approve and save reviewed cover letter", exact=True).click()
+            await expect(panel.locator("#cover-save-status")).to_contain_text(
+                "Approved and saved reviewed cover letter revision 2")
+            await expect(panel.locator("#cover-save-status")).to_contain_text(app_id)
+            assert len(cover_review_bodies) == 1
+            assert cover_review_bodies[0]["request_id"].startswith("cover-letter-review:")
+            assert cover_review_bodies[0]["style"] == "warm"
+            assert cover_review_bodies[0]["length"] == "concise"
+            await expect(panel.locator("#cover-save-button")).to_be_disabled()
+            await expect(panel.locator("#cover-reviewed")).to_be_disabled()
 
             await panel.get_by_role("button", name="Load resume draft for editing", exact=True).click()
             await expect(panel.locator("#resume-edit-fields")).to_be_visible()

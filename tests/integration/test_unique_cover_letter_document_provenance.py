@@ -15,6 +15,7 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
+from tests.integration.verified_company_fixture import verify_job_company
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
@@ -56,6 +57,9 @@ class UniqueCoverLetterDocumentProvenanceTests(unittest.TestCase):
             base_upload = upload.json()
             self.assertEqual(base_upload["sha256"], hashlib.sha256(base).hexdigest())
             discover(self.store, origin, "fixture")
+            jobs = {row["requisition"]: row for row in self.store.jobs("fixture")}
+            for verified_job in jobs.values():
+                verify_job_company(self.store, verified_job)
             jobs = {row["requisition"]: row for row in self.store.jobs("fixture")}
             self.assertEqual(set(jobs), set(expected_titles))
             with self.store.engine.begin() as connection:

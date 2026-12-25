@@ -10,7 +10,7 @@ from urllib.parse import urlsplit
 
 import httpx
 from fastapi.testclient import TestClient
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
@@ -20,7 +20,9 @@ from services.applications.attempt_history import read_attempt_history
 from services.company_discovery.monitoring import source_version
 from services.discovery.scheduler import scheduler_tick
 from services.runtime_health import SCHEDULER_HEARTBEAT_KEY
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 from workers.tasks import execute_operation
 
 
@@ -186,6 +188,14 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
             assert monitoring["enabled"] is True
             assert monitoring["external_submission_enabled"] is False
 
+            # Fixture monitoring later re-discovers the original feed postings,
+            # so keep their identities and restore them once the letter exists.
+            primary_job = next(row for row in store.jobs() if row["id"] == primary["id"])
+            with store.engine.connect() as connection:
+                original_postings = [dict(row) for row in connection.execute(select(
+                    m.postings.c.id, m.postings.c.source, m.postings.c.source_url,
+                ).where(m.postings.c.job_id == primary_job["id"])).mappings()]
+            verify_job_company(store, primary_job)
             prepare_payload = {
                 "profile_id": "fixture",
                 "search_profile_id": search_payload["id"],
@@ -200,6 +210,11 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
             assert completed_prepare["operation_id"] == first_prepare["operation_id"]
             assert completed_prepare["state"] == "COMPLETED"
             application_id = first_prepare["application_id"]
+            with store.engine.begin() as connection:
+                for posting in original_postings:
+                    connection.execute(update(m.postings).where(
+                        m.postings.c.id == posting["id"],
+                    ).values(source=posting["source"], source_url=posting["source_url"]))
 
             documents = _json(client.get(
                 f"/profiles/fixture/applications/{application_id}/documents"))["documents"]
@@ -214,6 +229,7 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
                 assert "Kubernetes" not in downloaded.text
 
             run_payload = {"submit": False, "request_id": "product-outcome-dry-run"}
+            record_mock_slot_reviews(store, application_id, origin)
             run_path = f"/profiles/fixture/applications/{application_id}/mock-run"
             first_run = _json(client.post(run_path, json=run_payload), 202)
             duplicate_run = _json(client.post(run_path, json=run_payload), 202)
@@ -270,6 +286,7 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
                     f"/jobs/{primary['id']}", params={"profile_id": "fixture"}))
                 expected_job = dict(durable_before["job"])
                 assert expected_job.pop("application") is None
+                assert expected_job.pop("applications") == []
                 # #189 (MJ-REQ-188) links the job to its application after the snapshot.
                 assert job_detail.pop("application") == {
                     "id": application_id,
@@ -283,6 +300,28 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
                     "pipeline_status": None,
                     "pipeline_attribution": None,
                 }
+                # #149 (MJ-REQ-148) lists separately tracked application channels.
+                selected_route = next(
+                    route for route in primary["routes"]
+                    if route["id"] == durable_before["application"]["route_id"]
+                )
+                assert job_detail.pop("applications") == [{
+                    "id": application_id,
+                    "profile_id": "fixture",
+                    "job_id": primary["id"],
+                    "title": "Python Developer",
+                    "company": "Example Systems Inc.",
+                    "state": "DRY_RUN_COMPLETE",
+                    "target": "MOCK",
+                    "document_version": 1,
+                    "route_id": durable_before["application"]["route_id"],
+                    "route_provider": "mock-ats",
+                    "application_url": selected_route["url"],
+                    "created_at": durable_before["application"]["created_at"],
+                    "submitted_at": None,
+                    "pipeline_status": None,
+                    "pipeline_attribution": None,
+                }]
                 assert job_detail == expected_job
                 assert _json(client.get(
                     f"/profiles/fixture/applications/{application_id}")) == durable_before["application"]

@@ -138,7 +138,8 @@
     "Do you acknowledge all the information?",
     "Are you 5 years old?",
     "Are you over 18?",
-    "Are you at least eighteen?"
+    "Are you at least eighteen?",
+    "Do you confirm the information in your profile is current for this legal filing?"
   ],
   "ordinary_questions": [
     "Do you have over 18 years of experience?",

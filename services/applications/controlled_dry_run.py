@@ -22,6 +22,7 @@ from services.applications.rehearsal_store import (
     RehearsalStoreError, get_application_rehearsal,
     record_controlled_admission, require_controlled_execution,
 )
+from services.applications.source_policy_gate import evaluate_source_autofill
 from services.applications.supporting_documents import read_selected_files, list_selection
 from services.applications.upload_integrity import (
     attach_verified_files, snapshot_prepared, snapshot_supporting, MAX_TOTAL_BYTES,
@@ -30,6 +31,8 @@ from services.applications.debug_capture import capture_browser_failure, subscri
 from services.applications.automation_mode_gate import (
     ASSISTED_SUBMIT_BLOCKED, MANUAL_BLOCKED, automation_mode_blocker,
 )
+from services.documents.errors import PreparationError
+from services.documents.validation import validate_document_job_binding
 from workers.dispatch import enqueue_operation
 from workers.operations import OperationCancelled, OperationTimedOut
 
@@ -95,6 +98,14 @@ def preview(store, profile_id, application_id):
     fixture = template(route["provider"])
     result = build_rehearsal(store, profile_id, application_id, _controlled=fixture)
     selection = list_selection(store, profile_id, application_id, _controlled_fixture=True)
+    try:
+        profile = store.profile(profile_id)
+    except Exception:
+        profile = None
+    source_decision = evaluate_source_autofill(profile, route["provider"])
+    if not source_decision.allowed:
+        result["ready"] = False
+        result["blockers"].append(source_decision.reasons[0])
     if selection["unavailable_revision_ids"]:
         result["ready"] = False
         result["blockers"].append("SUPPORTING_DOCUMENT_UNAVAILABLE")
@@ -253,13 +264,23 @@ def read_run(store, profile_id, application_id, request_id=None):
                 "CONTROLLED_DRY_RUN_STALE", "CONTROLLED_DRY_RUN_REVIEW_REQUIRED",
                 "CONTROLLED_DRY_RUN_DOCUMENT_CHANGED", "CONTROLLED_DRY_RUN_BROWSER_FAILED",
                 "CONTROLLED_DRY_RUN_PAUSED", "CONTROLLED_DRY_RUN_DAILY_LIMIT_REACHED",
-                "CONTROLLED_DRY_RUN_ADMISSION_REQUIRED", "CANCEL_REQUESTED", "OPERATION_TIMEOUT",
+                "CONTROLLED_DRY_RUN_ADMISSION_REQUIRED", "SOURCE_AUTOFILL_DISABLED",
+                "SOURCE_SUBMISSION_POLICY_INVALID", "CANCEL_REQUESTED", "OPERATION_TIMEOUT",
                 MANUAL_BLOCKED, ASSISTED_SUBMIT_BLOCKED,
             } else None}
 
 
 def _snapshots(store, output_dir, current):
     profile_id, application_id = current["profile_id"], current["application_id"]
+    application = store.application(application_id)
+    if application["profile_id"] != profile_id:
+        raise ControlledDryRunError("CONTROLLED_DRY_RUN_STALE")
+    job = store.job(application["job_id"], profile_id)
+    from services.documents.cover_letter_preview import approved_company_context_job
+    try:
+        validation_job, _ = approved_company_context_job(store, job, profile_id)
+    except PreparationError:
+        raise ControlledDryRunError("CONTROLLED_DRY_RUN_DOCUMENT_CHANGED") from None
     root = Path(output_dir).resolve()
     application_root = (root / application_id).resolve()
     if not application_root.is_relative_to(root):
@@ -278,6 +299,10 @@ def _snapshots(store, output_dir, current):
             )).mappings().one_or_none()
             if row is None or not isinstance(row["files"], dict) or not isinstance(row["files"].get("pdf"), str):
                 raise ControlledDryRunError("CONTROLLED_DRY_RUN_DOCUMENT_CHANGED")
+            try:
+                validate_document_job_binding(dict(row), validation_job, profile_id=profile_id)
+            except PreparationError:
+                raise ControlledDryRunError("CONTROLLED_DRY_RUN_DOCUMENT_CHANGED") from None
             path = (application_root / row["files"]["pdf"]).resolve()
             if not path.is_relative_to(application_root):
                 raise ControlledDryRunError("CONTROLLED_DRY_RUN_DOCUMENT_CHANGED")
@@ -431,17 +456,26 @@ def execute(store, output_dir, operation, *, check):
                 "profile_version", "route_id", "provider", "template_id", "template_sha256",
                 "documents", "supporting_documents", "pages")):
             raise ControlledDryRunError("CONTROLLED_DRY_RUN_STALE")
+        try:
+            profile = store.profile(params["profile_id"])
+        except Exception:
+            raise ControlledDryRunError("SOURCE_SUBMISSION_POLICY_INVALID") from None
+        source_decision = evaluate_source_autofill(profile, current["provider"])
+        if not source_decision.allowed:
+            raise ControlledDryRunError(source_decision.reasons[0])
         prepared, supporting = _snapshots(store, output_dir, current)
         execution_check()
         preflight_manifest = None
         if current["provider"] == "workday":
             from services.applications.adapters.workday_uploads import preflight_workday_uploads
             preflight_manifest = preflight_workday_uploads([
-                {"kind": field["key"].replace("_", "-"),
+                {"kind": ("supporting-document"
+                          if field["key"] == "supporting_documents"
+                          else field["key"].replace("_", "-")),
                  "required": field["required"], "ambiguous": False}
                 for field in current["fields"]
-                if field["type"] == "file" and field["key"] != "supporting_documents"
-            ], prepared)
+                if field["type"] == "file"
+            ], [*prepared, *supporting])
         execution_check()
         capture_root = None
         if os.environ.get("MJOBS_BROWSER_DEBUG_CAPTURE", "0") == "1":
@@ -450,7 +484,7 @@ def execute(store, output_dir, operation, *, check):
         browser_result = run_browser(current, prepared, supporting, check=execution_check,
                                      **capture_options)
         if (preflight_manifest is not None
-                and browser_result["documents"][:len(preflight_manifest)] != preflight_manifest):
+                and browser_result["documents"] != preflight_manifest):
             raise ControlledDryRunError("CONTROLLED_DRY_RUN_DOCUMENT_CHANGED")
     except (ControlledDryRunError, OperationCancelled, OperationTimedOut):
         raise

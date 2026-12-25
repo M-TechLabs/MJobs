@@ -16,6 +16,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from sqlalchemy import select, update
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class ApplicationAnswerExportTests(unittest.TestCase):
@@ -28,6 +29,7 @@ class ApplicationAnswerExportTests(unittest.TestCase):
         self.store.save_profile(PROFILE)
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         job = self.store.jobs()[0]
         self.application_id = prepare(self.store, job['id'], 'fixture', self.root)
         self.export_url = f'/profiles/fixture/applications/{self.application_id}/answers/export'

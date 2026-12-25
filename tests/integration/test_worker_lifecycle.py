@@ -22,10 +22,12 @@ from services.documents.generate import prepare
 from services.documents.errors import PreparationError
 from services.audit_history import list_audit_history
 from fixtures.mock_server import fixture_server
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.operations import claim, request_cancel, recover_expired, check_cancelled, OperationCancelled
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class WorkerLifecycleTests(unittest.TestCase):
@@ -160,6 +162,7 @@ class WorkerLifecycleTests(unittest.TestCase):
     def test_prepare_retry_limit_adds_one_profile_scoped_failure_event(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         job_id = self.store.jobs("fixture")[0]["id"]
         operation = enqueue_operation(self.store, "PREPARE", "fixture", {"job_id": job_id})
         for attempt in range(3):
@@ -230,6 +233,7 @@ class WorkerLifecycleTests(unittest.TestCase):
     def test_apply_mock_logs_persisted_ats_provider_after_terminal_persistence(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         application_id = prepare(self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
         operation = enqueue_operation(self.store, "APPLY_MOCK", application_id, {
             "submit": False, "api_key": "synthetic-secret", "answer": "private application answer",
@@ -270,6 +274,7 @@ class WorkerLifecycleTests(unittest.TestCase):
     def test_apply_mock_context_lookup_failure_does_not_change_outcome_or_log_diagnostics(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         job = self.store.jobs("fixture")[0]
         application_id = prepare(self.store, job["id"], "fixture", self.root)
         operation = enqueue_operation(self.store, "APPLY_MOCK", application_id, {
@@ -385,6 +390,7 @@ class WorkerLifecycleTests(unittest.TestCase):
     def test_terminal_prepare_failure_is_recorded_without_rewrite_payload(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         job_id = self.store.jobs("fixture")[0]["id"]
         operation = enqueue_operation(self.store, "PREPARE", "fixture", {
             "job_id": job_id,
@@ -528,6 +534,7 @@ print(json.dumps(tasks.execute_operation(operation_id)), flush=True)
     def test_application_worker_exposes_its_remaining_monotonic_budget(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         application = prepare(self.store, self.store.jobs()[0]["id"], "fixture", self.root)
         operation = enqueue_operation(self.store, "APPLY_MOCK", application, {"submit": True})
         observed = []
@@ -552,6 +559,7 @@ print(json.dumps(tasks.execute_operation(operation_id)), flush=True)
     def application_operation(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         application = prepare(self.store, self.store.jobs()[0]["id"], "fixture", self.root)
         operation = enqueue_operation(self.store, "APPLY_MOCK", application, {"submit": True})
         claim(self.store, operation)
@@ -581,6 +589,7 @@ print(json.dumps(tasks.execute_operation(operation_id)), flush=True)
     def test_recovered_application_without_receipt_is_explicitly_blocked(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             application = prepare(self.store, self.store.jobs()[0]["id"], "fixture", self.root)
             self.store.transition(application, ["PREPARED"], "FILLING", "NAVIGATE")
             self.store.transition(application, ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
@@ -595,6 +604,7 @@ print(json.dumps(tasks.execute_operation(operation_id)), flush=True)
     def test_personal_worker_blocks_stale_fixture_submission_before_browser(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             application = prepare(self.store, self.store.jobs()[0]["id"], "fixture", self.root)
             operation = enqueue_operation(self.store, "APPLY_MOCK", application, {"submit": True})
             with patch.dict("os.environ", MJOBS_DATABASE_URL=self.store.url, MJOBS_MOCK_ORIGIN=origin,
@@ -620,6 +630,7 @@ print(json.dumps(tasks.execute_operation(operation_id)), flush=True)
     def test_personal_worker_blocks_stale_fixture_preparation(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
         operation = enqueue_operation(self.store, "PREPARE", "fixture",
                                       {"job_id": self.store.jobs()[0]["id"]})
         with patch.dict("os.environ", MJOBS_DATABASE_URL=self.store.url, MJOBS_MOCK_ORIGIN="http://127.0.0.1:8090",
@@ -633,7 +644,9 @@ print(json.dumps(tasks.execute_operation(operation_id)), flush=True)
     def test_cancelled_running_browser_never_reserves_submission(self):
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
+            verify_discovered_jobs(self.store)
             application = prepare(self.store, self.store.jobs()[0]["id"], "fixture", self.root)
+            record_mock_slot_reviews(self.store, application, origin)
             operation = enqueue_operation(self.store, "APPLY_MOCK", application, {"submit": True})
             def cancel_in_form(store, identifier, attempt_count=None, local_cancellation=None):
                 if store.application(application)["state"] == "FILLING":

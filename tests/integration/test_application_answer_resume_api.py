@@ -21,6 +21,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 QUESTION_ID = "manual-azure-review"
@@ -53,6 +54,7 @@ class ApplicationAnswerResumeApiTests(unittest.TestCase):
         self.fixture_context = fixture_server()
         self.origin = self.fixture_context.__enter__()
         discover(self.store, self.origin, "fixture")
+        verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs("fixture") if row["requisition"] == "B")
         self.application_id = prepare(self.store, job["id"], "fixture", self.root)
         application = self.store.application(self.application_id)

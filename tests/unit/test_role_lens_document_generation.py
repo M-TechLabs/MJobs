@@ -12,6 +12,7 @@ from services.documents.generate import prepare
 from services.documents.history import application_documents
 from services.discovery.pipeline import discover
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
 
 
 class RoleLensDocumentGenerationTests(unittest.TestCase):
@@ -38,7 +39,10 @@ class RoleLensDocumentGenerationTests(unittest.TestCase):
 
     def _job(self, origin):
         discover(self.store, origin, "fixture")
-        return next(row for row in self.store.jobs("fixture") if row["requisition"] == "B")
+        job = next(row for row in self.store.jobs("fixture") if row["requisition"] == "B")
+        # Letters are generated only for a verified company identity.
+        verify_job_company(self.store, job)
+        return job
 
     def _approved_story(self, title, text, fact_id, tags):
         story = create_story(self.store, "fixture", {

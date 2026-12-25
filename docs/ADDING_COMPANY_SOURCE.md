@@ -69,11 +69,12 @@ data. It combines host, link, script, form, URL and structured signals, returnin
 confidence and candidates. A weak path pattern alone is insufficient. Detection
 does not imply that enumeration, form interaction or submission is implemented.
 
-The current employer-specific collection adapters are **Greenhouse and Lever**.
-Extract their tenant with the structural parsers in `board_links.py`, then require
-one unambiguous tenant before enrollment. Never infer it from employer display
-name, free-form page text or an untrusted script string. Lever identities are
-region-qualified (`global:tenant` or `eu:tenant`); preserve that distinction.
+The current employer-specific collection adapters are **Greenhouse, Lever,
+Recruitee and Workable**. Extract their tenant with the structural parsers in
+`board_links.py`, then require one unambiguous tenant before enrollment. Never
+infer it from employer display name, free-form page text or an untrusted script
+string. Lever identities are region-qualified (`global:tenant` or `eu:tenant`);
+preserve that distinction.
 
 This example performs only local parsing and no HTTP requests:
 

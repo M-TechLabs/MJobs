@@ -20,7 +20,8 @@ from sqlalchemy import select
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
 from services.documents.artifacts import atomic_generate, publish_directory
-from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_letter
+from services.documents.cover_letter import COVER_LETTER_TEMPLATE, build_cover_letter, require_verified_company, with_verified_company_identity
+from services.company_discovery.company_context import company_identity_verified
 from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
 from services.company_discovery.company_context import approved_company_context_for_job
 from services.documents.failure_status import (
@@ -453,6 +454,7 @@ def materialize_reviewed_preview(
     preview: dict,
     preview_sha256: str,
     request_id: str,
+    reviewed_text: str | None = None,
 ) -> dict:
     """Persist one immutable future-version row without promoting the application."""
     if (not isinstance(application_id, str)
@@ -461,7 +463,10 @@ def materialize_reviewed_preview(
     # Application IDs are identity() digests. Reconstruct the validated path
     # component so request text never becomes a filesystem path directly.
     application_path_id = f"{int(application_id, 16):064x}"
-    if hashlib.sha256(preview["preview_text"].encode("utf-8")).hexdigest() != preview_sha256:
+    text = preview["preview_text"] if reviewed_text is None else reviewed_text
+    if (not isinstance(text, str) or not text.strip() or len(text) > 20000
+            or "\r" in text or "\x00" in text
+            or hashlib.sha256(text.encode("utf-8")).hexdigest() != preview_sha256):
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PREVIEW_MISMATCH")
     application = store.application(application_id)
     if application["profile_id"] != profile["id"] or application["job_id"] != job["id"]:
@@ -474,11 +479,16 @@ def materialize_reviewed_preview(
         "reviewed-cover-letter", application_id,
         expected_base_document_version, target_version,
     )
-    paragraphs, generated_context = build_cover_letter(
-        profile, job, profile["facts"], preview["style"], preview["length"],
+    with store.engine.connect() as identity_connection:
+        require_verified_company(company_identity_verified(
+            identity_connection, job["id"], job["company_id"], profile["id"],
+            job.get("company")))
+    generated_paragraphs, generated_context = build_cover_letter(
+        profile, with_verified_company_identity(job), profile["facts"], preview["style"], preview["length"],
     )
-    if "\n\n".join(paragraphs) != preview["preview_text"]:
+    if "\n\n".join(generated_paragraphs) != preview["preview_text"]:
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PREVIEW_MISMATCH")
+    paragraphs = generated_paragraphs if reviewed_text is None else text.splitlines()
     context = {
         **generated_context,
         "review_status": "APPROVED",
@@ -491,13 +501,25 @@ def materialize_reviewed_preview(
         "job_fingerprint": preview["job_fingerprint"],
         "style": preview["style"],
         "length": preview["length"],
-        "job_snapshot": job,
         "source_fact_fingerprints": preview["source_fact_fingerprints"],
+        "company_claims": preview.get("company_claims", []),
     }
-    claim_validation = validate_assertions(
-        "cover-letter", paragraphs, profile, generated_context["fact_ids"], job["title"],
-        COVER_LETTER_TEMPLATE, generation_context=context,
-    )
+    if reviewed_text is None:
+        claim_validation = validate_assertions(
+            "cover-letter", paragraphs, profile, generated_context["fact_ids"], job["title"],
+            COVER_LETTER_TEMPLATE, generation_context=context,
+        )
+    else:
+        from services.documents.validation import validate_reviewed_cover_letter_edit
+        claim_validation = validate_reviewed_cover_letter_edit(
+            paragraphs, profile, generated_context["fact_ids"], preview.get("company_claims"),
+            baseline_text=preview.get("preview_text"),
+        )
+        context["user_edited"] = True
+        context["edited_text_sha256"] = preview_sha256
+        context["generated_preview_sha256"] = hashlib.sha256(
+            preview["preview_text"].encode("utf-8"),
+        ).hexdigest()
     context["claim_validation"] = claim_validation
 
     configured_root = Path(output_dir)

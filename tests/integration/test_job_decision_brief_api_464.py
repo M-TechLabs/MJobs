@@ -167,10 +167,14 @@ class JobDecisionBriefApiTests(unittest.TestCase):
 
     def _snapshot(self):
         with self.store.engine.connect() as connection:
-            return {
+            snapshot = {
                 table.name: [dict(row) for row in connection.execute(select(table)).mappings()]
                 for table in m.metadata.sorted_tables
             }
+        # The append-only brief version ledger is the route's only allowed
+        # write; its own integrity and retention are asserted separately.
+        snapshot.pop("job_decision_brief_versions", None)
+        return snapshot
 
     def _append_revision(self, job_id, description):
         with self.store.engine.begin() as connection:

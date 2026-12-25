@@ -18,6 +18,8 @@ from services.applications.attempt_history import read_attempt_history
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 
@@ -65,8 +67,10 @@ prove_unique_cover_letter_artifacts(
 
             origin = stack.enter_context(fixture_server())
             discover(store, origin, "fixture")
+            verify_discovered_jobs(store)
             job = next(row for row in store.jobs("fixture") if row["requisition"] == "B")
             application_id = prepare(store, job["id"], "fixture", root)
+            record_mock_slot_reviews(store, application_id, origin)
 
             with TestClient(create_app(store, origin, root,
                     "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as api:

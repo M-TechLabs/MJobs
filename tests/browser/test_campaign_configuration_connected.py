@@ -320,86 +320,92 @@ class CampaignConfigurationConnectedTests(unittest.TestCase):
                 version = get_search_profile(
                     store, search_id,
                 )["criteria"]["campaign_configuration"]["configuration_version"]
-            except BaseException:
-                store.engine.dispose()
-                raise
+                sock = bound_browser_socket()
+                origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
+                server = uvicorn.Server(uvicorn.Config(
+                    create_app(store, mock_origin, root,
+                               "redis://127.0.0.1:1/0", operation_mode="FIXTURE"),
+                    log_level="error", timeout_graceful_shutdown=3,
+                ))
+                thread = threading.Thread(
+                    target=server.run, kwargs={"sockets": [sock]}, daemon=True)
+                try:
+                    thread.start()
+                    deadline = time.monotonic() + 10
+                    while not server.started:
+                        if not thread.is_alive() or time.monotonic() > deadline:
+                            self.fail("Isolated campaign-preparation API did not start")
+                        time.sleep(0.02)
 
-            sock = bound_browser_socket()
-            origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
-            server = uvicorn.Server(uvicorn.Config(
-                create_app(store, mock_origin, root,
-                           "redis://127.0.0.1:1/0", operation_mode="FIXTURE"),
-                log_level="error", timeout_graceful_shutdown=3,
-            ))
-            thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-            try:
-                thread.start()
-                deadline = time.monotonic() + 10
-                while not server.started:
-                    if not thread.is_alive() or time.monotonic() > deadline:
-                        self.fail("Isolated campaign-preparation API did not start")
-                    time.sleep(0.02)
+                    external_requests = []
+                    with sync_playwright() as playwright:
+                        browser = playwright.chromium.launch(headless=True)
+                        context = browser.new_context(viewport={"width": 1280, "height": 900})
 
-                external_requests = []
-                with sync_playwright() as playwright:
-                    browser = playwright.chromium.launch(headless=True)
-                    context = browser.new_context(viewport={"width": 1280, "height": 900})
+                        def local_only(route):
+                            request = route.request
+                            parts = urlsplit(request.url)
+                            if (parts.scheme in ("http", "https")
+                                    and parts.netloc != urlsplit(origin).netloc):
+                                external_requests.append(request.url)
+                                route.abort()
+                            else:
+                                route.continue_()
 
-                    def local_only(route):
-                        request = route.request
-                        parts = urlsplit(request.url)
-                        if (parts.scheme in ("http", "https")
-                                and parts.netloc != urlsplit(origin).netloc):
-                            external_requests.append(request.url)
-                            route.abort()
-                        else:
-                            route.continue_()
-
-                    context.route("**/*", local_only)
-                    page = context.new_page()
-                    page.set_default_timeout(10000)
-                    page.goto(origin, wait_until="domcontentloaded")
-                    page.evaluate(f"localStorage.setItem('mjobs-profile', {profile_id!r})")
-                    page.reload(wait_until="domcontentloaded")
-                    expect(page.get_by_label("Active profile", exact=True)).to_have_value(profile_id)
-                    page.get_by_role("button", name="Jobs", exact=True).click()
-                    page.locator(".job-ledger-row").first.wait_for()
-                    if page.get_by_role("button", name="Collapse setup", exact=True).is_visible():
-                        page.get_by_role("button", name="Collapse setup", exact=True).click()
-                    page.locator(".job-ledger-row").first.click()
-                    selector = page.get_by_label("Campaign policy for document preparation", exact=True)
-                    expect(selector).to_be_visible()
-                    expect(selector).to_have_value("")
-                    self.assertIn(
-                        "Reviewed systems campaign: Create drafts only on request, with review",
-                        selector.locator("option").all_inner_texts(),
-                    )
-                    selector.select_option(search_id)
-                    expect(selector).to_have_value(search_id)
-                    with page.expect_response(
-                            lambda response: urlsplit(response.url).path == "/applications"
-                            and response.request.method == "POST") as prepared:
-                        page.get_by_role("button", name="Prepare Application", exact=True).click()
-                    self.assertEqual(prepared.value.status, 202, prepared.value.text())
-                    payload = prepared.value.request.post_data_json
-                    self.assertEqual(payload["campaign_id"], search_id)
-                    self.assertEqual(payload["campaign_configuration_version"], version)
-                    operation_id = prepared.value.json()["operation_id"]
-                    self.assertEqual(external_requests, [])
-                    context.close()
-                    browser.close()
+                        context.route("**/*", local_only)
+                        page = context.new_page()
+                        page.set_default_timeout(10000)
+                        page.goto(origin, wait_until="domcontentloaded")
+                        page.evaluate(f"localStorage.setItem('mjobs-profile', {profile_id!r})")
+                        page.reload(wait_until="domcontentloaded")
+                        expect(page.get_by_label(
+                            "Active profile", exact=True)).to_have_value(profile_id)
+                        page.get_by_role(
+                            "navigation", name="Main navigation",
+                        ).get_by_role("button", name="Jobs", exact=False).click()
+                        page.locator(".job-ledger-row").first.wait_for()
+                        if page.get_by_role(
+                                "button", name="Collapse setup", exact=True).is_visible():
+                            page.get_by_role(
+                                "button", name="Collapse setup", exact=True).click()
+                        page.locator(".job-ledger-row").first.click()
+                        selector = page.get_by_label(
+                            "Campaign policy for document preparation", exact=True)
+                        expect(selector).to_be_visible()
+                        expect(selector).to_have_value("")
+                        self.assertIn(
+                            "Reviewed systems campaign: Create drafts only on request, with review",
+                            selector.locator("option").all_inner_texts(),
+                        )
+                        selector.select_option(search_id)
+                        expect(selector).to_have_value(search_id)
+                        with page.expect_response(
+                                lambda response: urlsplit(response.url).path == "/applications"
+                                and response.request.method == "POST") as prepared:
+                            page.get_by_role(
+                                "button", name="Prepare Application", exact=True).click()
+                        self.assertEqual(prepared.value.status, 202, prepared.value.text())
+                        payload = prepared.value.request.post_data_json
+                        self.assertEqual(payload["campaign_id"], search_id)
+                        self.assertEqual(payload["campaign_configuration_version"], version)
+                        operation_id = prepared.value.json()["operation_id"]
+                        self.assertEqual(external_requests, [])
+                        context.close()
+                        browser.close()
+                finally:
+                    server.should_exit = True
+                    thread.join(timeout=10)
+                    if thread.is_alive():
+                        server.force_exit = True
+                        thread.join(timeout=5)
+                    sock.close()
+                with store.engine.connect() as connection:
+                    params = connection.execute(select(m.operations.c.params).where(
+                        m.operations.c.id == operation_id,
+                    )).scalar_one()
+                self.assertEqual(params["campaign_id"], search_id)
+                self.assertEqual(params["campaign_configuration_version"], version)
+                self.assertFalse(
+                    thread.is_alive(), "Isolated campaign-preparation API did not stop")
             finally:
-                server.should_exit = True
-                thread.join(timeout=10)
-                if thread.is_alive():
-                    server.force_exit = True
-                    thread.join(timeout=5)
-                sock.close()
-            with store.engine.connect() as connection:
-                params = connection.execute(select(m.operations.c.params).where(
-                    m.operations.c.id == operation_id,
-                )).scalar_one()
-            self.assertEqual(params["campaign_id"], search_id)
-            self.assertEqual(params["campaign_configuration_version"], version)
-            store.engine.dispose()
-            self.assertFalse(thread.is_alive(), "Isolated campaign-preparation API did not stop")
+                store.engine.dispose()

@@ -1,0 +1,49 @@
+{
+  "schema_version": 1,
+  "requirement": "MJ-REQ-056",
+  "issue": 57,
+  "title": "Raw httpx retryable failures queue KNOWN_SOURCE_BROKEN rediscovery",
+  "recorded_at": "2026-12-24T12:05:00Z",
+  "status": "PARTIAL",
+  "base_revision": "4edb997f1217676a9b5a4f83eb838b0fe408d70d",
+  "tested_revision": "42dd55cfb775e036929253ad149b739aedf20fad",
+  "branch": "MulattoTech/finish-57-triggers-remaining",
+  "pull_request": "https://github.com/M-TechLabs/MJobs/pull/1913",
+  "evidence_snapshot_note": "Source/test commit 42dd55cfb fixes the independent NO-GO finding on 4edb997f1; this evidence file is a docs-only delta on top. The PR remains draft and issue 57 remains OPEN/PARTIAL.",
+  "finding_remediated": "collect_source persists last_error='NETWORK_ERROR' for raw httpx failures, but _stored_failure_matches called source_collection_error_category('NETWORK_ERROR'), which returns None, so three raw httpx.ConnectError failures on a bound Greenhouse collector produced FAILED health and zero queued KNOWN_SOURCE_BROKEN operations.",
+  "fix": {
+    "file": "services/company_discovery/source_failure.py",
+    "summary": "Added _network_failure_code(code) and used it in _stored_failure_matches for RETRYABLE failures. It accepts the persisted canonical NETWORK_ERROR category as well as SourceError codes that source_collection_error_category maps to NETWORK_ERROR (SOURCE_NETWORK_ERROR, SOURCE_TIMEOUT, SOURCE_HTTP_503, etc.). Persisted last_error values and existing contracts are unchanged, so no migration is required.",
+    "tests": [
+      "tests/integration/test_first_party_source_failure_57.py::test_raw_httpx_retryable_failures_queue_and_complete_rediscovery: three raw httpx.ConnectError failures leave FAILED/NETWORK_ERROR/RETRYABLE, queue zero operations after two and one RETRYABLE operation after three, pass authorization validation, and execute to COMPLETED with HEALTHY health/backoff cleared.",
+      "tests/integration/test_first_party_source_failure_57.py::test_lever_raw_httpx_retryable_failures_queue_rediscovery: binds a Lever collector, proves two raw httpx failures queue nothing, the third queues one RETRYABLE KNOWN_SOURCE_BROKEN operation with lever/global:example binding, and both authorize_source_broken_rediscovery and validate_source_broken_dispatch accept it."
+    ]
+  },
+  "executed_validation": [
+    {
+      "command": "python -m pytest -q tests/integration/test_first_party_source_failure_57.py",
+      "result": "18 passed, 12 subtests passed in 7.84s",
+      "tested_revision": "42dd55cfb775e036929253ad149b739aedf20fad"
+    },
+    {
+      "command": "python -m pytest -q tests/integration/test_first_party_source_failure_57.py tests/integration/test_source_collection_error_categories.py tests/integration/test_greenhouse.py -k \"first_party_source_failure_57 or source_collection_error_categories or provider_timeout_retains_persisted_failure_history\"",
+      "result": "24 passed, 40 deselected, 23 subtests passed in 8.63s",
+      "tested_revision": "42dd55cfb775e036929253ad149b739aedf20fad"
+    },
+    {
+      "command": "python -m tools.verification.commit_provenance --commit 42dd55cfb; git diff --check",
+      "result": "commit provenance PASS (2 source files); diff-check clean"
+    }
+  ],
+  "not_run": [
+    "Full tests/unit, web tests/build, browser suites",
+    "PostgreSQL and Redis integration",
+    "Gitleaks local scan (only pinned Docker image on a fresh temporary clone or CI is allowed; not run locally)",
+    "Hosted checks on the new head and fresh independent exact-head review"
+  ],
+  "remaining_criteria_and_blockers": [
+    "NEW_ATS_TENANT approval/queueing/collection for collector-less tenants (Ashby, Workable, SmartRecruiters, Jobvite, Workday) still needs bounded collectors/enrollment and remains refused with VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED; issue 57 stays PARTIAL/OPEN.",
+    "Legacy or unbound configured first-party collectors remain health/backoff-only; unverified name-only cross-aggregator identity remains excluded; manual/source-less jobs remain explicitly nonqueued.",
+    "Process gates: push, hosted CI / required, PostgreSQL/Redis integration, fresh independent non-author exact-head review, and coordinator integration/issue closure."
+  ]
+}

@@ -32,8 +32,9 @@ _TYPED_REASON = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 # collection after approval.
 DISCOVERY_PROVIDERS = frozenset({
     "greenhouse", "lever", "ashby", "workable", "smartrecruiters", "jobvite", "workday",
+    "recruitee",
 })
-COLLECTOR_PROVIDERS = frozenset({"greenhouse", "lever"})
+COLLECTOR_PROVIDERS = frozenset({"greenhouse", "lever", "workable"})
 
 
 def _digest(value):
@@ -154,12 +155,11 @@ def _load_bound_context(connection, store, *, profile_id, profile_version,
             or qualified_tenant.get("tenant") != tenant_id):
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_DESTINATION_UNVERIFIED")
     collector_supported = provider in COLLECTOR_PROVIDERS
-    if provider == "greenhouse":
-        from services.discovery.sources.greenhouse import tenant_identifier
-        collector_endpoint = "https://boards-api.greenhouse.io/v1/boards/" + tenant_identifier(tenant_id) + "/jobs"
-    elif provider == "lever":
-        from services.discovery.sources.lever import endpoint as lever_endpoint
-        collector_endpoint = lever_endpoint(tenant_id)
+    if collector_supported:
+        from services.company_discovery.ats_enrollment import (
+            route_intent_collector_endpoint,
+        )
+        collector_endpoint = route_intent_collector_endpoint(provider, tenant_id)
     else:
         collector_endpoint = None
     return {

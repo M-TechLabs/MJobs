@@ -112,11 +112,14 @@ def _approved_company_context(job, profile_id=None):
         "OFFICIAL_CAREER_REDIRECT", "OFFICIAL_STRUCTURED_METADATA",
     }:
         return None
+    source_url = context.get("source_url")
+    if not isinstance(source_url, str) or not source_url.strip():
+        return None
     try:
-        parsed = urlsplit(context["source_url"])
+        parsed = urlsplit(source_url)
         host = (parsed.hostname or "").casefold().rstrip(".").removeprefix("www.")
         port = parsed.port
-    except (TypeError, ValueError):
+    except (AttributeError, TypeError, ValueError):
         return None
     domain = str(context["verified_domain"]).casefold().rstrip(".").removeprefix("www.")
     if (parsed.scheme.casefold() not in {"http", "https"} or not host or not domain
@@ -197,6 +200,32 @@ def _responsibilities(description):
 def _tokens(value):
     return {token for word in _WORD.findall(str(value or ""))
             if (token := word.casefold().rstrip(".")) and token not in _STOP}
+
+
+COMPANY_UNVERIFIED_MESSAGE = (
+    "Cover letters are blocked until this company's identity is verified from a "
+    "verified company domain and career source; the posting's company name alone is not enough"
+)
+
+
+def require_verified_company(verified):
+    """Gate new letter generation, preview and approval on verified company identity.
+
+    Saved letters are not re-gated here, so existing documents stay readable.
+    """
+    if verified is not True:
+        raise PreparationError("COVER_LETTER_COMPANY_UNVERIFIED", COMPANY_UNVERIFIED_MESSAGE)
+
+
+def with_verified_company_identity(job):
+    """Copy a job whose company identity was proven by the server-side gate.
+
+    Records VERIFIED in the generated context so the letter's history states the
+    proof it was generated under. Only call after require_verified_company passed.
+    """
+    attributes = dict(job.get("attributes") or {}) if isinstance(job.get("attributes"), dict) else {}
+    attributes["company_identity"] = "VERIFIED"
+    return {**job, "attributes": attributes}
 
 
 def build_cover_letter(profile, job, facts, style="professional", length="normal",

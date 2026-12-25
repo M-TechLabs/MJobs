@@ -76,6 +76,19 @@ requirement. Restoring live DOM inspection requires a renderer-independent
 operation deadline and the preserved privacy/deadline regressions; delegating to
 a parent locator timeout does not establish that bound.
 
+## Application adapter 1.0 scope amendment (MJ-REQ-224)
+
+Owner decision 2026-12-25: for 1.0, review hand-off to the user is enough for
+BambooHR (#2136), Dayforce (#2137), generic HTML (#2138), iCIMS (#2139), Jobvite
+(#2140), Oracle Taleo (#2141), SuccessFactors (#2142), Teamtailor (#2143) and
+Workday (#2144). Automatic filling (field fill, upload, validation and
+confirmation) is deferred to after 1.0 and is not met for these nine adapters;
+their detection and review-handoff contracts remain in place without automated
+action surfaces. The full seven-stage controlled-fixture proof remains required
+for Ashby, Breezy, Greenhouse, Lever, Recruitee, SmartRecruiters and Workable.
+The working requirement is amended in `docs/spec/areas/test_harness.md` while
+the original source text remains unchanged.
+
 ## Reviewable Application Kit manifest (MJ-REF-054)
 
 `GET /profiles/{profile_id}/applications/{application_id}/application-kit-manifest`
@@ -123,3 +136,48 @@ known contact prompt. Shared `jobs.dayforcehcm.com` boards, root
 `/CandidatePortal` or `/CandidatePortal/apply` paths, custom career domains, and
 network fetch, browser interaction, or external submission are not implemented.
 Tests: `python -m pytest -q tests/unit/test_dayforce_adapter_contract_361.py`.
+
+## Jobvite review-only adapter (MJ-REQ-122.L03)
+
+`JobviteApplicationAdapter` (`provider="jobvite"`) recognizes only
+`https://jobs.jobvite.com/<tenant>/job/<requisition>` (optional `/apply` and
+tracking query, canonicalized to the job URL) and projects supplied static form
+markup through the shared value-free analyzer. Capabilities declare route
+normalization, form metadata extraction, and human review for uncertainty only;
+document upload, mock fixture upload, live form interaction, and submission are
+false and no action entry points exist. Required, credential, sensitive,
+ambiguous, challenge-protected, and custom-prompt fields remain in review; every
+non-empty label, aria-label, and placeholder must normalize to a known contact
+prompt. Free-form textareas and non-contact or unsupported input controls remain
+in review even with known contact prompts, and markup with unsupported raw-text
+containers fails closed. No network fetch, browser interaction, or external
+submission is implemented. Bounded live read-only validation was NOT_PERFORMED_SITE_RULES:
+the merged terms/robots review
+(`docs/evidence/2026-12-24-mj-req-122-l03-jobvite-live-read.json`) refused any
+automated read because Jobvite's terms bar scraping and robots.txt was
+unavailable (HTTP 404). Tests:
+`python -m pytest -q tests/unit/test_jobvite_adapter_contract_358.py`.
+
+## SuccessFactors review-only adapter (MJ-REQ-122.L04)
+
+`SuccessFactorsApplicationAdapter` (`provider="successfactors"`) recognizes only
+`https://<label>.successfactors.<com|eu|de>/career?company=<company>` (optional
+`career_job_req_id` becomes the canonical requisition) and projects supplied
+static form markup through the shared value-free analyzer. Capabilities declare
+route normalization, form metadata extraction, and human review for uncertainty
+only; document upload, mock fixture upload, live form interaction, and
+submission are false and no action entry points exist. Required, credential,
+sensitive, ambiguous, challenge-protected, and custom-prompt fields remain in
+review; every non-empty label, aria-label, and placeholder must normalize to a
+known contact prompt. Free-form textareas and non-contact or unsupported input
+controls remain in review even with known contact prompts, and markup with
+unsupported raw-text containers fails closed. Legacy `/careersection/` paths,
+custom career domains, and
+network fetch, browser interaction, or external submission are not implemented.
+Bounded live read-only validation was NOT_PERFORMED_SITE_RULES: the merged
+robots review
+(`docs/evidence/2026-12-24-mj-req-122-l04-successfactors-live-read.json`)
+refused any automated read because sap.com robots.txt disallows all paths for
+generic clients and no visitor terms were found, so no tenant host was
+contacted. Tests:
+`python -m pytest -q tests/unit/test_successfactors_adapter_contract_359.py`.

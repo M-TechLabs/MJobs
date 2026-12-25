@@ -82,6 +82,7 @@ def exercise(report, root, timeout):
         from services.discovery.sources.registry import source_adapter
         from services.applications.mock_adapter import apply_mock
         from tests.integration.test_spine import PROFILE
+        from tests.integration.verified_company_fixture import verify_job_company
         from workers.tasks import execute_operation
 
         # Registry resolves a real adapter which executes both GETs using an
@@ -242,6 +243,7 @@ def exercise(report, root, timeout):
 
                     active = "Document engine healthy"
                     job = next(job for job in jobs if job["requisition"] == "B")
+                    verify_job_company(store, store.job(job["id"]), reuse_existing=True)
                     preparation = call("POST", "/applications", json={"job_id": job["id"], "profile_id": profile["id"]})
                     execute(preparation)
                     app_id = preparation["application_id"]
@@ -285,6 +287,18 @@ def exercise(report, root, timeout):
                     passed(active, "isolated Playwright Chromium launched; production worker heartbeat is not covered")
 
                     active = "Dry-run mode functional"
+                    # A saved answer fills only after it is reviewed for this
+                    # application, so record that review for each form question.
+                    from services.applications.mock_answer_bindings import (
+                        MOCK_ANSWER_SLOTS, bind_mock_answer_slots)
+                    from services.applications.preflight import questionnaire_fingerprint
+                    questionnaire = fixture.get(origin + "/ats/questions/B").json()
+                    reviewed_slots = bind_mock_answer_slots(store.profile(profile["id"])["answers"])
+                    for slot_id, label in MOCK_ANSWER_SLOTS.items():
+                        call("POST", app_path + "/answers/review", json={
+                            "question_id": slot_id, "question": label,
+                            "answer_id": reviewed_slots[slot_id].id,
+                            "form_fingerprint": questionnaire_fingerprint(questionnaire)})
                     dry = call("POST", app_path + "/mock-run", json={"submit": False})
                     execute(dry)
                     dry_result = call("GET", app_path)

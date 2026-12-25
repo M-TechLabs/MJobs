@@ -23,6 +23,7 @@ from services.applications.run_requests import (
     queue_mock_run, read_mock_run, validate_run_operation,
 )
 from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class ApplicationReprepareTests(unittest.TestCase):
@@ -41,6 +42,7 @@ class ApplicationReprepareTests(unittest.TestCase):
         self.store.save_profile(other)
         with fixture_server() as fixture:
             discover(self.store, fixture, "fixture")
+            verify_discovered_jobs(self.store)
         self.job = next(row for row in self.store.jobs("fixture")
                         if row.get("requisition") == "B")
         self.application_id = prepare(self.store, self.job["id"], "fixture", self.root)

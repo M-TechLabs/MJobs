@@ -43,6 +43,13 @@ def record_observation(connection, *, configured_source_id=None, company_source_
             collector = connection.execute(select(m.job_sources).where(m.job_sources.c.id == configured_source_id)).mappings().one()
             if collector['provider'] == 'greenhouse':
                 source_endpoint = f"https://boards-api.greenhouse.io/v1/boards/{collector['tenant']}/jobs"
+            elif collector['provider'] in {'recruitee', 'workable'}:
+                from services.discovery.sources.registry import source_adapter
+                try:
+                    source_endpoint = source_adapter({'provider': collector['provider'],
+                                                      'tenant': collector['tenant']})._request_url('')
+                except (TypeError, ValueError, KeyError):
+                    source_endpoint = None
     source_endpoint = _url(source_endpoint, 'ENDPOINT')
     row = dict(id=uuid4().hex, configured_source_id=configured_source_id, company_source_id=company_source_id,
                source_endpoint=source_endpoint,
@@ -70,6 +77,13 @@ def source_quality(connection, *, configured_source_id=None, company_source_id=N
         collector = connection.execute(select(m.job_sources).where(m.job_sources.c.id == configured_source_id)).mappings().one()
         if collector['provider'] == 'greenhouse':
             endpoint = f"https://boards-api.greenhouse.io/v1/boards/{collector['tenant']}/jobs"
+        elif collector['provider'] in {'recruitee', 'workable'}:
+            from services.discovery.sources.registry import source_adapter
+            try:
+                endpoint = source_adapter({'provider': collector['provider'],
+                                           'tenant': collector['tenant']})._request_url('')
+            except (TypeError, ValueError, KeyError):
+                endpoint = None
     query = select(m.source_quality_observations).where(column == source_id,
         m.source_quality_observations.c.observed_at >= (reference - timedelta(days=30)).isoformat(),
         m.source_quality_observations.c.observed_at <= reference.isoformat()).order_by(

@@ -1,7 +1,7 @@
 """Shared legal/salary question wording rules for preflight and answer gates.
 
-The bounded regex rules live in ``legal_question_classifier.json`` so Python
-and browser gates compile the same sources. A match is a recognition hint
+The bounded regex rules live in ``contracts/legal_question_classifier.v1.json``
+so Python and browser gates compile the same sources. A match is a recognition hint
 only: it sends the question to review or requires an explicit profile mapping;
 it never supplies or infers an answer.
 """
@@ -12,7 +12,7 @@ import re
 from pathlib import Path
 
 
-_RULES_PATH = Path(__file__).with_name("legal_question_classifier.json")
+_RULES_PATH = Path(__file__).resolve().parents[2] / "contracts" / "legal_question_classifier.v1.json"
 _RULES = json.loads(_RULES_PATH.read_text(encoding="utf-8"))
 
 _TOKEN_CLASS = _RULES["token_class"]

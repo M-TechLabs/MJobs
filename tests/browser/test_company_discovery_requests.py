@@ -181,6 +181,7 @@ class CompanyDiscoveryRequestsBrowserTests(unittest.TestCase):
                         self.assertEqual(confirmed_payload, [{
                             "website": "https://employer.example/", "revision": request["revision"] + 1,
                             "confirm_company_identity": True,
+                            "confirmed_company_name": "Example Public Employer",
                         }])
                         page.unroute("**/company-discovery/requests/*/review", reject_confirmed_review)
                         expect(card.get_by_role("button", name="Review website and discover", exact=True)).to_be_enabled()

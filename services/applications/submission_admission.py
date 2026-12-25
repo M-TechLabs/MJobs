@@ -23,6 +23,7 @@ from services.applications.campaign_policy import (
     submission_policy_for_application,
 )
 from services.applications.rule_gate import evaluate_application_rules
+from services.applications.source_policy_gate import evaluate_source_autosubmit
 from services.applications.state_machine import is_transition_allowed
 from services.applications.submission_windows import company_submission_reserves_capacity
 from services.company_discovery.public_client import _parse_url
@@ -965,6 +966,27 @@ def _authorize_transaction(
             decision = Decision(False, (*decision.reasons, intent_error))
         if not decision.allowed:
             return decision
+        # MJ-REQ-125 source submission policy: the per-source autosubmit row,
+        # the profile's global Auto Submit switch and the deployment gate must
+        # all authorize this route provider. Invalid stored policy fails closed.
+        if application["target"] == "REAL":
+            route_provider = connection.execute(select(m.routes.c.provider).where(
+                m.routes.c.id == application["route_id"],
+                m.routes.c.job_id == application["job_id"],
+                m.routes.c.company_id == job["company_id"],
+            )).scalar_one_or_none()
+            try:
+                source_profile = store.profile(
+                    application["profile_id"], connection=connection,
+                )
+            except Exception:
+                source_profile = None
+            source_decision = evaluate_source_autosubmit(
+                source_profile, route_provider,
+                external_submissions_enabled=policy.external_submissions_enabled,
+            )
+            if not source_decision.allowed:
+                return source_decision
         # Optional MJ-REQ-149 rules: disabled by default (returns None); when enabled
         # they can only refuse and never replace the gates above or below.
         rule_decision = evaluate_application_rules(connection, application, job, match)

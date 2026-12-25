@@ -233,10 +233,12 @@ def _source_snapshot_digest(request):
         ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
 
 
-def _confirmation_record(request, website):
+def _confirmation_record(request, website, confirmed_company_name):
     record = dict(method='USER_CONFIRMED_DOMAIN', company_id=request['company_id'],
         request_id=request['id'], reviewed_revision=request['revision'], website=website,
         domain=normalize_domain(website), source_snapshot_sha256=_source_snapshot_digest(request))
+    if confirmed_company_name is not None:
+        record['confirmed_company_name'] = confirmed_company_name
     record['sha256'] = hashlib.sha256(json.dumps(record, sort_keys=True,
         ensure_ascii=False, separators=(',', ':')).encode()).hexdigest()
     return record
@@ -308,7 +310,10 @@ def _user_confirmation_proof(connection, request, *, lock=True):
     rows = _domain_evidence_rows(connection, host, lock=lock)
     if any(row['company_id'] != request['company_id'] for row in rows):
         return None
-    expected = _confirmation_record(dict(request, revision=request['revision'] - 1), request['selected_website'])
+    confirmed_company_name = (request['domain_evidence'][0].get('confirmed_company_name')
+        if request['domain_evidence'] and isinstance(request['domain_evidence'][0], dict) else None)
+    expected = _confirmation_record(dict(request, revision=request['revision'] - 1),
+        request['selected_website'], confirmed_company_name)
     if request['authorization'] != 'USER_CONFIRMED_DOMAIN' or request['domain_evidence'] != [expected]:
         return None
     audits = connection.execute(select(m.audit.c.payload).where(
@@ -1315,7 +1320,8 @@ def _supersede_queued_aggregator_bootstrap(connection, request):
     return True
 
 
-def approve_discovery_request(store, request_id, website, revision, confirm_company_identity=False):
+def approve_discovery_request(store, request_id, website, revision, confirm_company_identity=False,
+                              confirmed_company_name=None):
     if type(confirm_company_identity) is not bool:
         raise ValueError('DISCOVERY_IDENTITY_CONFIRMATION_INVALID')
     website = _website(str(website).strip())
@@ -1352,10 +1358,22 @@ def approve_discovery_request(store, request_id, website, revision, confirm_comp
             raise ValueError('DISCOVERY_REQUEST_NOT_REVIEWABLE')
         _source(connection, row)
         if confirm_company_identity:
-            evidence = [_confirmation_record(row, website)]
+            current_name = connection.execute(select(m.companies.c.name).where(
+                m.companies.c.id == row['company_id'])).scalar_one_or_none()
+            if (not isinstance(current_name, str) or not current_name
+                    or confirmed_company_name != current_name):
+                raise ValueError('DISCOVERY_IDENTITY_NAME_CONFIRMATION_REQUIRED')
+            evidence = [_confirmation_record(row, website, confirmed_company_name)]
+            if row.get('profile_id') and row.get('trigger_job_id'):
+                from services.company_discovery.domains import record_company_name_confirmation
+                record_company_name_confirmation(
+                    connection, row['profile_id'], row['company_id'],
+                    confirmed_company_name, row['trigger_job_id'], now(),
+                )
             return _queue(connection, row, website, 'USER_CONFIRMED_DOMAIN', evidence,
                 audit_details=dict(reviewed_revision=row['revision'],
                     confirmation='USER_ASSERTED_COMPANY_DOMAIN', independent_verification=False,
+                    confirmed_company_name=confirmed_company_name,
                     domain=normalize_domain(website), source_snapshot_sha256=_source_snapshot_digest(row),
                     domain_evidence=evidence))
         return _queue(connection, row, website, 'USER_CANDIDATE', [])

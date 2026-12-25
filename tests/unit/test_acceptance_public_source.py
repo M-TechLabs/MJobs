@@ -355,7 +355,8 @@ class PublicSourceObservationTests(unittest.TestCase):
         def request(method, path, **kwargs):
             if path == '/company-sources/view':
                 self.assertEqual(method, 'GET')
-                return {'company_sources': []}
+                return {'company_sources': [], 'total_count': 0, 'limit': 100,
+                        'has_more': False, 'next_cursor': None}
             if path.endswith('/inventory-proofs'):
                 self.assertEqual(method, 'GET')
                 collection = self.api.last_children
@@ -382,7 +383,8 @@ class PublicSourceObservationTests(unittest.TestCase):
         calls_before = len(self.api.calls)
         def missing_inventory_request(method, path, **kwargs):
             if path == '/company-sources/view':
-                return {'company_sources': []}
+                return {'company_sources': [], 'total_count': 0, 'limit': 100,
+                        'has_more': False, 'next_cursor': None}
             if path == '/profiles/profile/job-inventory':
                 return None
             return self.api.request(method, path, **kwargs)

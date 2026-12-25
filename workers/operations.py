@@ -6,12 +6,13 @@ import os
 import sqlite3
 import threading
 import time
+from types import SimpleNamespace
 from uuid import uuid4
 
 from sqlalchemy import func, or_, select, text, update
 from sqlalchemy.exc import DBAPIError, TimeoutError as PoolTimeoutError
 
-from services.discovery.pause import discovery_pause_reason
+from services.discovery.pause import discovery_pause_reason, is_company_paused
 from services.automation.queue_pause import (
     QUEUE_PAUSE_KINDS, filter_paused_queue_rows, queue_pause_reason,
 )
@@ -107,6 +108,12 @@ class _LocalCancellation:
             # transaction without restarting this call's finite wait budget.
             if time.monotonic() >= deadline:
                 return False
+
+    def pending(self):
+        """Return whether the latest staged cancellation attempt is unresolved."""
+        with self._lock:
+            attempt = self._attempt
+        return attempt is not None and not attempt.resolved.is_set()
 
 
 _LOCAL_CANCELLATIONS: dict[str, _LocalCancellation] = {}
@@ -284,12 +291,21 @@ def claim(store, operation_id, *, _return_diagnostic_refusal=False):
             return None
         if kind in NON_RETRYABLE_KINDS and (row["attempt_count"] != 0 or row["retry_count"] != 0):
             return None
-        if kind == "DISCOVER" and discovery_pause_reason(
+        if kind in {"DISCOVER", "COMPANY_DISCOVER", "COMPANY_SOURCE_REFRESH"} and discovery_pause_reason(
                 store, connection, kind, row["entity_id"], row["params"]) is not None:
-            # A paused saved search, source or profile stays queued without an attempt.
+            # A paused saved search, source, company or profile stays queued without an attempt.
             return None
+        if kind in {"APPLY_MOCK", "APPLICATION_DRY_RUN", "APPLICATION_FORM_REVIEW"}:
+            app_company_id = connection.execute(
+                select(m.jobs.c.company_id)
+                .join(m.applications, m.applications.c.job_id == m.jobs.c.id)
+                .where(m.applications.c.id == row["entity_id"])
+            ).scalar_one_or_none()
+            if app_company_id is not None and is_company_paused(connection, app_company_id):
+                return None
         if kind in QUEUE_PAUSE_KINDS and queue_pause_reason(
-                store, connection, kind, row["entity_id"], row["params"]) is not None:
+                store, connection, kind, row["entity_id"], row["params"],
+                operation_id=row["id"]) is not None:
             # A paused preparation or AI queue stays queued without an attempt.
             return None
         from workers.browser_quiet_hours import should_defer_browser_diagnostic
@@ -591,17 +607,32 @@ def check_cancelled(store, operation_id, attempt_count=None, local_cancellation=
                 "mjobs-request-deadline", "mjobs-greenhouse-cancellation",
                 "mjobs-remotive-cancellation", "mjobs-remoteok-cancellation",
                 "mjobs-wwr-cancellation",
-            }
-            and local_cancellation.wait_for_commit()):
+            }):
         # The staged token pauses this watcher's SQLite polling, but only a
         # committed transaction authorizes request-owned I/O interruption.
+        if local_cancellation.wait_for_commit():
+            raise OperationCancelled("Operation no longer authorized to continue")
+        if local_cancellation.pending():
+            # The bounded wait slice expired while the cancellation transaction
+            # is still unresolved. Skip the durable read for this slice instead
+            # of stalling without a bound or contending with the in-flight
+            # SQLite writer; the watcher loop retries on its next poll.
+            return
         # Execution threads always read the durable row below.
-        raise OperationCancelled("Operation no longer authorized to continue")
     row = _read_operation_control(store, operation_id)
     if (row.cancel_requested or row.state != "RUNNING"
             or not row.lease_expires_at or row.lease_expires_at <= now()
             or (attempt_count is not None and row.attempt_count != attempt_count)):
         raise OperationCancelled("Operation no longer authorized to continue")
+    if row.kind == "APPLY_MOCK":
+        from services.applications.automation_mode_gate import automation_mode_value_blocker
+        from services.applications.attempt_history import AttemptConflict
+
+        blocker = automation_mode_value_blocker(
+            row.automation_mode, submit=(row.params or {}).get("submit", False),
+        )
+        if blocker:
+            raise AttemptConflict(blocker)
 
 
 def check_source_transport_cancelled(store, operation_id, attempt_count, local_cancellation, *, timeout):
@@ -611,8 +642,15 @@ def check_source_transport_cancelled(store, operation_id, attempt_count, local_c
     or absent local attempts still require the same bounded durable row read.
     This is not an authorization shortcut for execution or persistence paths.
     """
-    if local_cancellation is not None and local_cancellation.wait_for_commit(timeout=timeout):
-        raise OperationCancelled("Operation no longer authorized to continue")
+    if local_cancellation is not None:
+        if local_cancellation.wait_for_commit(timeout=timeout):
+            raise OperationCancelled("Operation no longer authorized to continue")
+        if local_cancellation.pending():
+            # The cancellation transaction is still resolving. Keep socket
+            # polling paused without issuing a durable read that would contend
+            # with the in-flight SQLite writer; the next poll observes its
+            # outcome once it resolves.
+            return
     check_cancelled(store, operation_id, attempt_count, local_cancellation)
 
 
@@ -654,16 +692,28 @@ def _read_operation_control(store, operation_id):
                 statement = select(
                     m.operations.c.cancel_requested, m.operations.c.state,
                     m.operations.c.attempt_count, m.operations.c.lease_expires_at,
+                    m.operations.c.kind, m.operations.c.params,
+                    m.operations.c.entity_id,
                 ).where(m.operations.c.id == operation_id)
                 try:
-                    return connection.execute(statement).one()
+                    row = connection.execute(statement).one()
                 except DBAPIError as error:
                     code = getattr(error.orig, "sqlite_errorcode", None)
                     if (not retry_budget or error.connection_invalidated or type(code) is not int
                             or (code & 0xFF) not in (sqlite3.SQLITE_BUSY, sqlite3.SQLITE_LOCKED)):
                         raise
                     connection.exec_driver_sql(f"PRAGMA busy_timeout = {retry_budget}")
-                    return connection.execute(statement).one()
+                    row = connection.execute(statement).one()
+                automation_mode = None
+                if row.kind == "APPLY_MOCK":
+                    automation_mode = connection.execute(select(
+                        m.application_automation_mode_changes.c.mode,
+                    ).where(
+                        m.application_automation_mode_changes.c.application_id == row.entity_id,
+                    ).order_by(
+                        m.application_automation_mode_changes.c.revision.desc(),
+                    ).limit(1)).scalar_one_or_none()
+                return SimpleNamespace(**dict(row._mapping), automation_mode=automation_mode)
             finally:
                 if retry_budget and not connection.invalidated:
                     # The value came from SQLite's integer PRAGMA, never input.
@@ -703,11 +753,21 @@ def company_refresh_saved(connection, operation):
         except (TypeError, ValueError, KeyError):
             return False
         return _read_verify_receipt(connection, operation, spec) is not None
-    return connection.execute(select(m.audit.c.id).where(
+    payload = connection.execute(select(m.audit.c.payload).where(
         m.audit.c.action == 'COMPANY_SOURCE_REFRESHED',
         m.audit.c.entity_id == operation['entity_id'],
         m.audit.c.payload['company_source_id'].as_string() == operation['entity_id'],
-        m.audit.c.payload['operation_id'].as_string() == operation['id']).limit(1)).first() is not None
+        m.audit.c.payload['operation_id'].as_string() == operation['id']).limit(1)).scalar_one_or_none()
+    if not isinstance(payload, dict):
+        return False
+    if 'ats_endpoint_observation' not in payload:
+        return True
+    from services.company_discovery.monitoring import _refresh_receipt_observation
+    source = connection.execute(select(m.company_sources).where(
+        m.company_sources.c.id == operation['entity_id'])).mappings().one_or_none()
+    valid, _ = _refresh_receipt_observation(
+        payload, operation, dict(source) if source is not None else None)
+    return valid
 
 
 def dry_run_saved(connection, operation):

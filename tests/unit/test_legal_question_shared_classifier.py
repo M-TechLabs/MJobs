@@ -29,12 +29,9 @@ def sensitive_questions():
 class SharedLegalQuestionClassifierTests(unittest.TestCase):
     def test_docker_web_stage_copies_shared_classifier_and_parity_fixture(self):
         root = Path(__file__).resolve().parents[2]
+        self.assertTrue((root / "contracts/legal_question_classifier.v1.json").is_file())
         dockerfile = (root / "infra/docker/Dockerfile").read_text(encoding="utf-8")
-        self.assertIn(
-            "COPY services/answers/legal_question_classifier.json "
-            "/services/answers/legal_question_classifier.json",
-            dockerfile,
-        )
+        self.assertIn("COPY contracts/ /contracts/", dockerfile)
         self.assertIn(
             "COPY tests/fixtures/legal_question_sensitivity.json "
             "/tests/fixtures/legal_question_sensitivity.json",

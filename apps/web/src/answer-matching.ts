@@ -1,4 +1,4 @@
-import legalQuestionClassifier from '../../../services/answers/legal_question_classifier.json' with { type: 'json' };
+import legalQuestionClassifier from '../../../contracts/legal_question_classifier.v1.json' with { type: 'json' };
 
 export type AnswerMatchMethod = 'EXACT_NORMALIZATION' | 'FUZZY' | 'CURATED_SEMANTIC';
 

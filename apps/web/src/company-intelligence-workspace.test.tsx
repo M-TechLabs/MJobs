@@ -61,6 +61,14 @@ function makeWorkspace(overrides: Record<string, unknown> = {}) {
         quality: {score: 0.88},
       },
     ],
+    source_listing: {
+      limit: 100,
+      offset: 0,
+      total_count: 1,
+      has_more: false,
+      next_cursor: null,
+      truncated: false,
+    },
     source_health: [
       {
         source_id: 'source-1',
@@ -250,6 +258,243 @@ describe('CompanyIntelligenceWorkspace', () => {
     expect(text).toContain('Match score: Unscored (No detected skills)');
     expect(text).toContain('Match score: Unscored (Match data incomplete — Refresh matches)');
     expect(text).not.toMatch(/Match score: Unscored(?! \()/);
+  });
+
+  it('discloses a truncated source listing while preserving omitted-source job attribution', async () => {
+    const base = makeWorkspace();
+    const workspace = makeWorkspace({
+      sources: [
+        base.sources[0],
+        {...base.sources[0], id: 'source-2', tenant: 'northstar-2'},
+      ],
+      source_listing: {
+        limit: 2,
+        offset: 0,
+        total_count: 3,
+        has_more: true,
+        next_cursor: 'cursor-next',
+        truncated: true,
+      },
+      source_health: [
+        base.source_health[0],
+        {...base.source_health[0], source_id: 'source-2'},
+      ],
+      jobs: [{
+        ...base.jobs[0],
+        source_ids: ['source-1', 'source-2', 'source-omitted'],
+      }],
+    });
+    apiMock.mockResolvedValueOnce(workspace);
+    await act(async () => root.render(
+      <CompanyIntelligenceWorkspace
+        profileId="profile-1"
+        companyId="company-1"
+        companyName="Northstar Systems"
+        active
+      />,
+    ));
+    await flush();
+
+    const text = container.textContent || '';
+    expect(text).toContain('Showing 1–2 of 3 sources');
+    expect(text).toContain('Page 1 · showing sources 1–2 of 3');
+    expect(text).toContain('Job and discovery-evidence attribution still includes all company sources.');
+    expect(text).toContain('Sources: source-1, source-2, source-omitted');
+  });
+
+  it('rejects missing or inconsistent source listing metadata', async () => {
+    apiMock.mockResolvedValueOnce(makeWorkspace({
+      source_listing: {
+        limit: 100,
+        offset: 0,
+        total_count: 2,
+        has_more: false,
+        next_cursor: null,
+        truncated: false,
+      },
+    }));
+    await act(async () => root.render(
+      <CompanyIntelligenceWorkspace
+        profileId="profile-1"
+        companyId="company-1"
+        companyName="Northstar Systems"
+        active
+      />,
+    ));
+    await flush();
+
+    expect(getByRole(container, 'alert').textContent)
+      .toContain('Company workspace source listing readback was invalid.');
+    expect(container.textContent).not.toContain('Staff Platform Engineer');
+  });
+
+  it('pages the source listing with previous and next cursor requests', async () => {
+    const base = makeWorkspace();
+    const pageOne = makeWorkspace({
+      sources: [
+        base.sources[0],
+        {...base.sources[0], id: 'source-2', tenant: 'northstar-2'},
+      ],
+      source_listing: {
+        limit: 2,
+        offset: 0,
+        total_count: 4,
+        has_more: true,
+        next_cursor: 'cursor-page-2',
+        truncated: true,
+      },
+      source_health: [
+        base.source_health[0],
+        {...base.source_health[0], source_id: 'source-2'},
+      ],
+    });
+    const pageTwo = makeWorkspace({
+      sources: [
+        {...base.sources[0], id: 'source-3', tenant: 'northstar-3'},
+        {...base.sources[0], id: 'source-4', tenant: 'northstar-4'},
+      ],
+      source_listing: {
+        limit: 2,
+        offset: 2,
+        total_count: 4,
+        has_more: false,
+        next_cursor: null,
+        truncated: true,
+      },
+      source_health: [
+        {...base.source_health[0], source_id: 'source-3'},
+        {...base.source_health[0], source_id: 'source-4'},
+      ],
+    });
+    apiMock
+      .mockResolvedValueOnce(pageOne)
+      .mockResolvedValueOnce(pageTwo)
+      .mockResolvedValueOnce(pageOne);
+    await act(async () => root.render(
+      <CompanyIntelligenceWorkspace
+        profileId="profile-1"
+        companyId="company-1"
+        companyName="Northstar Systems"
+        active
+      />,
+    ));
+    await flush();
+
+    const pagination = getByRole(
+      container, 'region', {name: 'Source listing pagination for Northstar Systems'},
+    );
+    const previous = getByRole(pagination, 'button', {name: 'Previous sources'}) as HTMLButtonElement;
+    const next = getByRole(pagination, 'button', {name: 'Next sources'}) as HTMLButtonElement;
+    expect(previous.disabled).toBe(true);
+    expect(next.disabled).toBe(false);
+    expect(container.textContent).toContain('Page 1 · showing sources 1–2 of 4');
+
+    await act(async () => fireEvent.click(next));
+    await flush();
+    expect(apiMock).toHaveBeenLastCalledWith(
+      '/profiles/profile-1/companies/company-1/workspace?cursor=cursor-page-2',
+      expect.objectContaining({signal: expect.any(AbortSignal)}),
+    );
+    expect(container.textContent).toContain('rss / northstar-3');
+    expect(container.textContent).toContain('Page 2 · showing sources 3–4 of 4');
+    expect(
+      (getByRole(pagination, 'button', {name: 'Previous sources'}) as HTMLButtonElement).disabled,
+    ).toBe(false);
+    expect(
+      (getByRole(pagination, 'button', {name: 'Next sources'}) as HTMLButtonElement).disabled,
+    ).toBe(true);
+
+    await act(async () => fireEvent.click(getByRole(pagination, 'button', {name: 'Previous sources'})));
+    await flush();
+    expect(apiMock).toHaveBeenLastCalledWith(
+      '/profiles/profile-1/companies/company-1/workspace',
+      expect.objectContaining({signal: expect.any(AbortSignal)}),
+    );
+    expect(container.textContent).toContain('rss / northstar-2');
+    expect(container.textContent).not.toContain('rss / northstar-3');
+    expect(container.textContent).toContain('Page 1 · showing sources 1–2 of 4');
+  });
+
+  it('reports invalid source cursor failures with recovery guidance', async () => {
+    apiMock.mockRejectedValueOnce(Object.assign(
+      new Error('Request rejected (422).'),
+      {code: 'COMPANY_WORKSPACE_SOURCE_CURSOR_INVALID'},
+    ));
+    await act(async () => root.render(
+      <CompanyIntelligenceWorkspace
+        profileId="profile-1"
+        companyId="company-1"
+        companyName="Northstar Systems"
+        active
+      />,
+    ));
+    await flush();
+
+    expect(getByRole(container, 'alert').textContent)
+      .toContain('The requested source page cursor is invalid. Reload the workspace.');
+  });
+
+  it('resets source paging and retries from the first page after a stale cursor 409', async () => {
+    const base = makeWorkspace();
+    const pageOne = makeWorkspace({
+      sources: [
+        base.sources[0],
+        {...base.sources[0], id: 'source-2', tenant: 'northstar-2'},
+      ],
+      source_listing: {
+        limit: 2,
+        offset: 0,
+        total_count: 4,
+        has_more: true,
+        next_cursor: 'cursor-stale',
+        truncated: true,
+      },
+      source_health: [
+        base.source_health[0],
+        {...base.source_health[0], source_id: 'source-2'},
+      ],
+    });
+    apiMock
+      .mockResolvedValueOnce(pageOne)
+      .mockRejectedValueOnce(Object.assign(
+        new Error('Request rejected (409).'),
+        {code: 'COMPANY_WORKSPACE_SOURCE_CURSOR_OUT_OF_RANGE'},
+      ))
+      .mockResolvedValueOnce(pageOne);
+    await act(async () => root.render(
+      <CompanyIntelligenceWorkspace
+        profileId="profile-1"
+        companyId="company-1"
+        companyName="Northstar Systems"
+        active
+      />,
+    ));
+    await flush();
+
+    const pagination = getByRole(
+      container, 'region', {name: 'Source listing pagination for Northstar Systems'},
+    );
+    await act(async () => fireEvent.click(
+      getByRole(pagination, 'button', {name: 'Next sources'}),
+    ));
+    await flush();
+    expect(apiMock).toHaveBeenLastCalledWith(
+      '/profiles/profile-1/companies/company-1/workspace?cursor=cursor-stale',
+      expect.objectContaining({signal: expect.any(AbortSignal)}),
+    );
+    expect(getByRole(container, 'alert').textContent)
+      .toContain('The requested source page is no longer available. Reload the workspace.');
+
+    await act(async () => fireEvent.click(
+      getByRole(container, 'button', {name: 'Retry workspace'}),
+    ));
+    await flush();
+    expect(apiMock).toHaveBeenLastCalledWith(
+      '/profiles/profile-1/companies/company-1/workspace',
+      expect.objectContaining({signal: expect.any(AbortSignal)}),
+    );
+    expect(container.textContent).toContain('Page 1 · showing sources 1–2 of 4');
+    expect(container.textContent).toContain('rss / northstar-2');
   });
 
   it('does not fetch while inactive until expanded inside CompanySources', async () => {

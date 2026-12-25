@@ -9,6 +9,8 @@ from playwright.sync_api import expect
 
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.browser.test_mock_run_controls import MockRunBrowserHarness, ROOT
 from tests.integration.test_spine import PROFILE
 
@@ -586,9 +588,11 @@ class MockProfileAclDiagnostic156(MockRunBrowserHarness):
 
     def seed_workflow(self):
         discover(self.store, self.fixture, "fixture")
+        verify_discovered_jobs(self.store)
         self.job = next(row for row in self.store.jobs("fixture")
                         if row.get("requisition") == "B")
         self.app_id = prepare(self.store, self.job["id"], "fixture", self.root)
+        record_mock_slot_reviews(self.store, self.app_id, self.fixture)
 
     def test_one_mock_dry_run_reports_sanitized_profile_acl_stage(self):
         if urlsplit(self.fixture).hostname != "127.0.0.1":

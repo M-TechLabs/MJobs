@@ -18,9 +18,11 @@ from services.documents.errors import PreparationError
 from workers.operation_log_context import resolve_operation_log_context
 from workers.operations import OperationCancelled
 from workers.structured_logging import log_operation_finished
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.tasks import execute_operation
+from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
 class OperationLogContextTests(unittest.TestCase):
@@ -34,6 +36,7 @@ class OperationLogContextTests(unittest.TestCase):
         self.server = fixture_server()
         self.origin = self.server.__enter__()
         discover(self.store, self.origin, "fixture")
+        verify_discovered_jobs(self.store)
         # A route with exactly one posting has an unambiguous durable correlation.
         with self.store.engine.connect() as connection:
             rows = connection.execute(select(m.postings)).mappings().all()
@@ -159,6 +162,7 @@ class OperationLogContextTests(unittest.TestCase):
 
     def test_application_worker_logs_persisted_posting_after_real_browser_outcome(self):
         application_id = prepare(self.store, self.job_id, 'fixture', self.root)
+        record_mock_slot_reviews(self.store, application_id, self.origin)
         operation_id = enqueue_operation(self.store, 'APPLY_MOCK', application_id, {
             'submit': False, 'api_key': 'CANARY', 'company_id': 'FORGED_COMPANY',
             'posting_id': 'FORGED_POSTING', 'source': 'https://private.test/?token=CANARY',
@@ -317,7 +321,8 @@ class OperationLogContextTests(unittest.TestCase):
 
     def test_company_discovery_uses_durable_operation_link_not_candidate(self):
         with self.store.engine.begin() as connection:
-            source = dict(connection.execute(select(m.company_sources)).mappings().one())
+            source = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.provider == "mock-ats")).mappings().one())
             company_id = connection.execute(select(m.jobs.c.company_id).where(
                 m.jobs.c.id == self.job_id)).scalar_one()
             connection.execute(update(m.company_sources).where(
@@ -358,7 +363,8 @@ class OperationLogContextTests(unittest.TestCase):
     def test_multiple_companies_on_one_collector_do_not_choose_a_company(self):
         source_id = configure_source(self.store, 'batch-context', provider='remoteok', jitter_seconds=0)
         with self.store.engine.begin() as connection:
-            original = dict(connection.execute(select(m.company_sources)).mappings().one())
+            original = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.provider == "mock-ats")).mappings().one())
             connection.execute(m.companies.insert().values(id='other-company', name='CANARY',
                                                          domain='https://private.test/'))
             connection.execute(m.company_sources.insert().values(

@@ -48,6 +48,8 @@ and `python -m tools.verification.host_safety`.
 `planning/acceptance/MJ-REQ-294-deliverables.json` against the specification's
 numbered list and derives each disposition. PASS needs every mapped requirement
 PASS with an evidence file, a mapped test and no recorded open gap. Every non-PASS
-requirement must be mapped or excluded with a reason. It executes no product tests
-and changes no record. Run `python -m tools.verification.deliverables`;
-`--require-complete` exits 2 while any deliverable is not PASS.
+requirement must be mapped or excluded with a reason; every non-PASS deliverable
+must record its concrete open gap and owning issue numbers, while PASS rows name
+none. It executes no product tests and changes no record. Run
+`python -m tools.verification.deliverables`; `--require-complete` exits 2 while
+any deliverable is not PASS.

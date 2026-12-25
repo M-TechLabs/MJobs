@@ -1,4 +1,5 @@
 """Deterministic claim checks, format corruption and concurrent font use."""
+import hashlib
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
 import tempfile
@@ -6,12 +7,117 @@ import unittest
 
 from docx import Document
 from pypdf import PdfReader
+from services.documents import tailor
+from services.documents.cover_letter import _approved_company_context
 from services.documents.errors import PreparationError
 from services.documents.render import render_pdf
-from services.documents.validation import validate_assertions, validate_formats
+from services.documents.validation import (
+    cover_letter_has_job_identity, validate_assertions,
+    validate_document_job_binding, validate_formats,
+)
 
 
 class DocumentValidationUnitTests(unittest.TestCase):
+    def test_empty_job_identity_is_not_present_and_resume_requires_bound_fingerprint(self):
+        job = {
+            "id": "job-a", "title": "Engineer", "company": "Example",
+            "skills": ["Python"], "description": "Build Python systems.",
+            "attributes": {},
+        }
+        self.assertFalse(cover_letter_has_job_identity({
+            "job_id": "", "job_snapshot": {"id": "   "},
+        }))
+        with self.assertRaises(PreparationError) as error:
+            validate_document_job_binding({
+                "kind": "cover-letter",
+                "generation_context": {
+                    "job_id": "",
+                    "job_snapshot": {"title": "Engineer"},
+                },
+            }, job)
+        self.assertEqual(error.exception.code, "DOCUMENT_JOB_IDENTITY_MISSING")
+
+        fingerprint = tailor.target_fingerprint(job)
+        validate_document_job_binding({
+            "kind": "resume",
+            "generation_context": {
+                "jd_quality_audit": {
+                    "job_id": "job-a", "job_fingerprint": fingerprint,
+                },
+            },
+        }, job)
+        for context, code in (
+            ({"jd_quality_audit": {"job_fingerprint": fingerprint}},
+             "DOCUMENT_JOB_IDENTITY_MISSING"),
+            ({"job_id": "job-a",
+              "jd_quality_audit": {"job_id": "job-a", "job_fingerprint": "0" * 64}},
+             "DOCUMENT_JOB_MISMATCH"),
+            ({"job_id": "",
+              "jd_quality_audit": {"job_id": "job-a", "job_fingerprint": fingerprint}},
+             "DOCUMENT_JOB_MISMATCH"),
+        ):
+            with self.subTest(context=context), self.assertRaises(PreparationError) as error:
+                validate_document_job_binding({
+                    "kind": "resume", "generation_context": context,
+                }, job)
+            self.assertEqual(error.exception.code, code)
+
+    def test_verified_company_label_does_not_break_or_loosen_job_binding(self):
+        job = {
+            "id": "job-a", "title": "Engineer", "company": "Example Systems",
+            "skills": ["Python"], "description": "Build Python systems.",
+            "attributes": {},
+        }
+
+        def letter(company, identity):
+            return {"kind": "cover-letter", "generation_context": {
+                "job_id": "job-a",
+                "job_snapshot": {**job, "company": company,
+                                 "attributes": {"company_identity": identity}},
+            }}
+
+        validate_document_job_binding(letter("Example Systems", "VERIFIED"), job)
+        for company, identity in (("Other Employer", "VERIFIED"),
+                                  ("Example Systems", "USER_ENTERED_UNVERIFIED")):
+            with self.subTest(company=company, identity=identity), \
+                    self.assertRaises(PreparationError) as error:
+                validate_document_job_binding(letter(company, identity), job)
+            self.assertEqual(error.exception.code, "DOCUMENT_JOB_MISMATCH")
+
+    def test_non_string_company_context_source_url_is_rejected_without_attribute_error(self):
+        content = "Example builds regional infrastructure."
+        context = {
+            "id": "context-1", "company_id": "company-1",
+            "company_source_id": "source-1", "content_origin": "USER_PROVIDED",
+            "content_status": "UNVERIFIED", "version": 1,
+            "source_host": "example.test", "content": content,
+            "source_url": 123, "verified_domain": "example.test",
+            "source_identity_method": "VERIFIED_EXISTING_DOMAIN",
+            "identity_status": "VERIFIED",
+            "content_sha256": hashlib.sha256(content.encode()).hexdigest(),
+            "reviewed_at": "2026-01-01", "user_reviewed": True,
+            "user_approved": True,
+        }
+        job = {
+            "id": "job-a", "title": "Engineer", "company": "Example Systems",
+            "skills": ["Python"], "description": "Build Python systems.",
+            "attributes": {"approved_company_context": context},
+        }
+        self.assertIsNone(_approved_company_context(job, "profile"))
+        with self.assertRaises(PreparationError) as error:
+            validate_document_job_binding({
+                "kind": "cover-letter",
+                "generation_context": {
+                    "job_id": "job-a",
+                    "job_snapshot": {
+                        "title": "Different title", "company": "Example Systems",
+                        "skills": ["Python"],
+                        "description": "Build Python systems.",
+                    },
+                },
+            }, job, profile_id="profile")
+        self.assertEqual(error.exception.code, "DOCUMENT_JOB_MISMATCH")
+
     def test_claim_evidence_records_protected_experience_and_education_fields(self):
         profile = {'name': 'Alex', 'email': 'alex@example.test', 'facts': [
             {'fact_id': 'work', 'kind': 'experience',
