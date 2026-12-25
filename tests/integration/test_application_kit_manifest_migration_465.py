@@ -69,12 +69,13 @@ class ApplicationKitManifestMigrationTests(unittest.TestCase):
             config = self._config(url)
             script = ScriptDirectory.from_config(config)
             heads = script.get_heads()
-            self.assertEqual(len(heads), 1)
+            self.assertEqual(len(heads), 1, f"expected one migration head, found {heads}")
+            head = heads[0]
+            self.assertEqual(script.get_revision(MIGRATION).down_revision, PARENT)
             self.assertIn(MIGRATION, {
                 revision.revision
-                for revision in script.walk_revisions(base="base", head=heads[0])
+                for revision in script.walk_revisions(base="base", head=head)
             })
-            self.assertEqual(script.get_revision(MIGRATION).down_revision, PARENT)
             engine = self._engine(url)
             try:
                 self._upgrade(config, url)
@@ -130,7 +131,14 @@ class ApplicationKitManifestMigrationTests(unittest.TestCase):
         with tempfile.TemporaryDirectory() as directory:
             url = f"sqlite:///{(Path(directory) / 'kit-preserve.db').as_posix()}"
             config = self._config(url)
-            head = ScriptDirectory.from_config(config).get_current_head()
+            script = ScriptDirectory.from_config(config)
+            heads = script.get_heads()
+            self.assertEqual(len(heads), 1, f"expected one migration head, found {heads}")
+            head = heads[0]
+            self.assertIn(MIGRATION, {
+                revision.revision
+                for revision in script.walk_revisions(base="base", head=head)
+            })
             engine = self._engine(url)
             try:
                 self._upgrade(config, url)
