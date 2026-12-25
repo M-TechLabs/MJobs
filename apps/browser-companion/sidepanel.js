@@ -36,6 +36,9 @@ const resumeSaveStatus = byId('resume-save-status');
 const coverPreviewButton = byId('cover-preview-button');
 const coverStatus = byId('cover-status');
 const coverResult = byId('cover-result');
+const coverEditor = byId('cover-editor');
+const coverEditPreviewButton = byId('cover-edit-preview-button');
+const coverEditStatus = byId('cover-edit-status');
 const MAX_RESCANS = 2;
 const RESCAN_DELAY_MS = 250;
 
@@ -527,6 +530,10 @@ function resetCoverSaveControls() {
 function resetCoverPreview(message = 'Match this page to a saved job to enable a cover letter preview.') {
   coverPreviewState = null;
   coverResult.hidden = true;
+  coverEditor.value = '';
+  coverEditor.disabled = true;
+  coverEditPreviewButton.disabled = true;
+  coverEditStatus.textContent = 'Load and verify a draft before editing.';
   resetCoverSaveControls();
   for (const id of ['cover-before', 'cover-after', 'cover-diff', 'cover-facts', 'cover-claims', 'cover-baseline-note']) {
     byId(id).textContent = '';
@@ -1898,11 +1905,19 @@ async function previewCoverLetter() {
     coverPreviewState = {
       identity: reviewed.identity,
       previewText: reviewed.previewText,
+      reviewedPreview: reviewed,
+      editedReview: null,
       applications: [],
       selectedApplicationId: '',
       saved: false,
       busy: false,
     };
+    coverEditor.value = reviewed.previewText;
+    coverEditor.disabled = !reviewed.companyClaimsHaveSources;
+    coverEditPreviewButton.disabled = !reviewed.companyClaimsHaveSources;
+    coverEditStatus.textContent = reviewed.companyClaimsHaveSources
+      ? 'Edit the draft, then preview your exact changes before saving.'
+      : 'Editing is blocked because the company claim has no source sentence to preserve.';
     byId('cover-before').textContent = reviewed.beforeText === null ? '' : reviewed.beforeText;
     byId('cover-after').textContent = reviewed.previewText;
     byId('cover-claims').textContent = reviewed.companyClaimsText
@@ -1910,8 +1925,8 @@ async function previewCoverLetter() {
     byId('cover-diff').textContent = reviewed.beforeText === null
       ? 'No earlier preview to compare.' : adapter.textDiff(reviewed.beforeText, reviewed.previewText);
     byId('cover-baseline-note').textContent = reviewed.beforeText === null
-      ? 'First verified preview for this job. Change style or length and preview again to see before/after changes.'
-      : `Compared with your previous verified preview (${reviewed.beforeStyle}, ${reviewed.beforeLength}). Read-only: nothing was saved or submitted.`;
+      ? 'First verified preview for this job. Edit the text and preview before saving.'
+      : `Compared with your previous verified preview (${reviewed.beforeStyle}, ${reviewed.beforeLength}). Edit and preview your changes before saving.`;
     byId('cover-facts').textContent = reviewed.factEvidence.map(fact =>
       `${fact.factId} — ${fact.source} (${fact.kind})${fact.matchedTerms.length ? ` · matched: ${fact.matchedTerms.join(', ')}` : ''}`).join('\n')
       + `\n${reviewed.factEvidence.length} approved fact${reviewed.factEvidence.length === 1 ? '' : 's'} verified for the current profile revision. Preview only: no document was saved and nothing was submitted.`;
@@ -1925,12 +1940,42 @@ async function previewCoverLetter() {
   }
 }
 
+function previewEditedCoverLetter() {
+  const adapter = window.MJobsCompanionDraftReview;
+  const state = coverPreviewState;
+  if (!adapter || !state || state.busy || !capture || !backendOrigin || matchState !== 'MATCH'
+      || !matchedJob || matchedJob.id !== state.identity.canonicalJobId
+      || selectedProfileId() !== state.identity.profileId) {
+    resetCoverPreview('Match this page to a saved job before editing a cover letter.');
+    return;
+  }
+  const editedText = coverEditor.value.replace(/\n+$/, '');
+  const reviewed = adapter.adaptCoverLetterEdit({ reviewed: state.reviewedPreview, text: editedText });
+  state.editedReview = null;
+  resetCoverSaveControls();
+  if (reviewed.status !== 'READY_FOR_REVIEW') {
+    coverEditStatus.textContent = 'The edited draft could not be verified. Keep every source-grounded company claim unchanged and review a nonempty draft within the size limit.';
+    return;
+  }
+  state.editedReview = reviewed;
+  coverEditor.value = reviewed.afterText;
+  state.previewText = reviewed.afterText;
+  byId('cover-before').textContent = reviewed.beforeText;
+  byId('cover-after').textContent = reviewed.afterText;
+  byId('cover-diff').textContent = adapter.textDiff(reviewed.beforeText, reviewed.afterText);
+  byId('cover-facts').textContent = reviewed.factEvidence.map(fact =>
+    `${fact.factId} — ${fact.source} (${fact.kind})`).join('\n')
+    + `\n${reviewed.factEvidence.length} approved fact${reviewed.factEvidence.length === 1 ? '' : 's'} verified for the current profile revision. Company claim source sentences remain visible above.`;
+  coverEditStatus.textContent = 'Edited draft preview ready. MJobs will check every added or changed sentence against approved facts and company source sentences before saving.';
+}
+
 async function loadCoverLetterApplications() {
   const adapter = window.MJobsCompanionDraftReview;
   const state = coverPreviewState;
   const ui = ensureCoverSaveUi();
-  if (!adapter || !state || state.busy || !capture || !backendOrigin || matchState !== 'MATCH'
-      || !matchedJob || matchedJob.id !== state.identity.canonicalJobId || !selectedProfileId()) {
+  if (!adapter || !state || !state.editedReview || state.busy || !capture || !backendOrigin || matchState !== 'MATCH'
+      || !matchedJob || matchedJob.id !== state.identity.canonicalJobId
+      || selectedProfileId() !== state.identity.profileId) {
     resetCoverPreview('Match this page to a saved job before approving a cover letter.');
     return;
   }
@@ -1989,7 +2034,8 @@ async function saveReviewedCoverLetter() {
   const ui = coverSaveUi;
   if (!adapter || !state || !ui || state.busy || state.saved || !ui.reviewedCheck.checked
       || !state.selectedApplicationId || !capture || !backendOrigin || matchState !== 'MATCH'
-      || !matchedJob || matchedJob.id !== state.identity.canonicalJobId || !selectedProfileId()) return;
+      || !matchedJob || matchedJob.id !== state.identity.canonicalJobId
+      || selectedProfileId() !== state.identity.profileId) return;
   const app = state.applications.find(item => item.applicationId === state.selectedApplicationId);
   if (!app) return;
   const scope = currentCaptureScope();
@@ -2002,7 +2048,8 @@ async function saveReviewedCoverLetter() {
   ui.saveCoverButton.disabled = true;
   ui.saveStatus.textContent = 'Approving, saving, and reading back the reviewed cover letter…';
   try {
-    const previewSha256 = await adapter.sha256Hex(state.previewText);
+    const reviewedText = state.editedReview.afterText;
+    const previewSha256 = await adapter.sha256Hex(reviewedText);
     if (!captureScopeIsCurrent(scope) || coverPreviewState !== state) return;
     const requestDigest = await adapter.sha256Hex(JSON.stringify([
       scope.profileId, app.applicationId, identity.canonicalJobId, app.baseDocumentVersion,
@@ -2071,6 +2118,7 @@ async function saveReviewedCoverLetter() {
           style: identity.style,
           length: identity.length,
           preview_sha256: previewSha256,
+          reviewed_text: reviewedText,
           request_id: requestId,
         }),
       });
@@ -2203,6 +2251,13 @@ resumeTemplateSelect.addEventListener('change', () => {
   renderResumeEditor();
 });
 coverPreviewButton.addEventListener('click', () => { void previewCoverLetter(); });
+coverEditPreviewButton.addEventListener('click', previewEditedCoverLetter);
+coverEditor.addEventListener('input', () => {
+  if (!coverPreviewState) return;
+  coverPreviewState.editedReview = null;
+  resetCoverSaveControls();
+  coverEditStatus.textContent = 'Draft changed. Preview your exact edits before saving.';
+});
 profileSelect.addEventListener('change', () => {
   void chrome.storage.local.set({ profileId: selectedProfileId() });
   rememberedProfileId = selectedProfileId();

@@ -2,7 +2,7 @@ const test = require('node:test');
 const assert = require('node:assert/strict');
 const { createHash } = require('node:crypto');
 const {
-  adaptResumeDraftReview, adaptCoverLetterPreview, adaptResumeDraftEdit,
+  adaptResumeDraftReview, adaptCoverLetterPreview, adaptCoverLetterEdit, adaptResumeDraftEdit,
   validateResumeSaveReceipt, validateCoverLetterApplication,
   validateCoverLetterSaveReceipt, validateReviewedCoverLetterReadback,
   coverIssuedFingerprints, canonicalJson, textDiff,
@@ -238,7 +238,7 @@ function coverFixture() {
     responsibilities: ['Run platforms'], skills: ['platforms'],
     skill_strengths: { platforms: 'REQUIRED' }, company_identity: 'SOURCE_LISTED',
     company_context: null, company_context_evidence: { included: false },
-    company_context_caveat: '', job_evidence: {}, style, length,
+    company_context_caveat: '', company_claims: [], job_evidence: {}, style, length,
     read_only: true, document_created: false,
   });
   return {
@@ -339,6 +339,32 @@ test('cover letter review accepts a verified previous preview as before text', (
     action: 'REVIEW_COVER_LETTER',
   });
   assert.equal(mismatched.status, 'BLOCKED');
+});
+
+test('cover letter edits retain source-grounded company claims and verified fact provenance', () => {
+  const values = coverFixture();
+  const claim = { field: 'summary', text: 'builds rail', sources: [
+    { origin: 'PAGE', sentence: 'We build rail.', preceding: [], cut_off: false },
+  ] };
+  const response = { ...values.response,
+    preview_text: 'Dear team,\nI ran platforms.\n\nExample builds rail.',
+    company_context: { content_origin: 'GENERATED', content_status: 'SOURCE_GROUNDED', source_url: 'https://x.example/about' },
+    company_claims: [claim],
+  };
+  const reviewed = adaptCoverLetterPreview({ ...values, response, action: 'REVIEW_COVER_LETTER' });
+  assert.equal(reviewed.status, 'READY_FOR_USER_REVIEW');
+  const edited = adaptCoverLetterEdit({ reviewed, text: `${reviewed.previewText}\n\nI can contribute.` });
+  assert.equal(edited.status, 'READY_FOR_REVIEW');
+  assert.equal(edited.factEvidence.length, 1);
+  assert.equal(adaptCoverLetterEdit({ reviewed, text: 'Dear team,\nI can contribute.' }).status, 'BLOCKED');
+  assert.equal(adaptCoverLetterEdit({ reviewed, text: '   ' }).status, 'BLOCKED');
+  const userProvided = adaptCoverLetterPreview({ ...values,
+    response: { ...response,
+      company_context: { content_origin: 'USER_PROVIDED', content_status: 'UNVERIFIED', source_url: 'https://x.example/about' },
+      company_claims: [{ ...claim, sources: [] }],
+    }, action: 'REVIEW_COVER_LETTER' });
+  assert.equal(userProvided.status, 'READY_FOR_USER_REVIEW');
+  assert.equal(adaptCoverLetterEdit({ reviewed: userProvided, text: userProvided.previewText }).status, 'BLOCKED');
 });
 
 test('cover letter preview lists the source sentence for every company claim or blocks', () => {
@@ -704,6 +730,8 @@ test('cover letter save receipt and durable readback fail closed on any mismatch
     sha256: shaMap,
     generation_context: {
       review_status: 'APPROVED',
+      user_edited: true,
+      edited_text_sha256: previewSha256,
       base_document_version: 1,
       profile_id: 'profile-2',
       profile_version: PROFILE_VERSION,
