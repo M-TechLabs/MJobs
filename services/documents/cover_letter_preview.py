@@ -10,6 +10,7 @@ from services.documents.cover_letter import (
     _approved_company_context, build_cover_letter, company_context_text,
     require_verified_company, with_verified_company_identity,
 )
+from services.documents.company_claim_sources import company_claim_sources
 from services.documents.errors import PreparationError
 from services.company_discovery.company_context import approved_company_context_for_job
 
@@ -351,6 +352,12 @@ def build_cover_letter_preview(
         "responsibility_source": responsibility_source,
     }
 
+    company_claims = company_claim_sources(approved_context) if approved_context else []
+    if (approved_context and approved_context["content_origin"] == "GENERATED"
+            and not all(claim["sources"] for claim in company_claims)):
+        _fail("COVER_LETTER_PREVIEW_EVIDENCE_INVALID",
+              "A company claim has no source sentence to review")
+
     preview_text = "\n\n".join(paragraphs)
     if not preview_text.strip() or len(preview_text) > 20000:
         _fail("COVER_LETTER_PREVIEW_RESULT_INVALID", "The deterministic preview is not within supported bounds")
@@ -375,6 +382,7 @@ def build_cover_letter_preview(
         "company_context": company_context,
         "company_context_evidence": company_context_evidence,
         "company_context_caveat": company_context_caveat,
+        "company_claims": company_claims,
         "job_evidence": job_evidence,
         "style": context["style"],
         "length": context["length"],

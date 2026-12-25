@@ -18,6 +18,7 @@ from fixtures.browser_ports import bound_browser_socket, run_owned_browser_serve
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store, now
+from services.applications import form_ocr
 from services.applications.form_ocr import validate_form_ocr_result
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
@@ -300,6 +301,57 @@ class ApplicationFormOcrReviewBrowserTests(unittest.TestCase):
                 self.assertFalse(thread.is_alive(), "Isolated OCR review server must stop")
             finally:
                 store.engine.dispose()
+
+
+class ApplicationFormOcrCaptureBrowserTests(unittest.TestCase):
+    @unittest.skipUnless(
+        form_ocr.local_form_ocr_capability(),
+        "Local form OCR requires bundled Tesseract in the supported Linux image",
+    )
+    def test_real_browser_capture_of_custom_mock_form_runs_product_ocr(self):
+        html = (
+            "<!doctype html><html><body>"
+            "<form id='mock-form'><canvas id='mock-form-image' "
+            "width='1200' height='720'></canvas></form>"
+            "<script>"
+            "const ctx = document.getElementById('mock-form-image').getContext('2d');"
+            "ctx.fillStyle = '#fff'; ctx.fillRect(0, 0, 1200, 720);"
+            "ctx.fillStyle = '#000'; ctx.font = '44px sans-serif';"
+            "ctx.fillText('Application form', 90, 125);"
+            "ctx.fillText('Email address', 90, 255);"
+            "ctx.fillText('Full name', 90, 385);"
+            "ctx.fillText('Portfolio link', 90, 515);"
+            "</script></body></html>"
+        )
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            page = browser.new_page(viewport={"width": 1280, "height": 800})
+            page.set_content(html, wait_until="domcontentloaded")
+            self.assertEqual(page.locator("body").inner_text().strip(), "")
+            self.assertEqual(page.locator("input, textarea, select").count(), 0)
+            image = page.locator("#mock-form-image").screenshot(type="png")
+            browser.close()
+
+        result = form_ocr.execute_form_ocr(
+            image,
+            analysis={"status": "ANALYZED", "reason": None, "fields": []},
+            provider_id="local-mock",
+            form_id="canvas-form",
+            observation_id="headless-capture-ocr",
+            dom_available="ABSENT",
+            accessibility_available="ABSENT",
+            trusted_server_ocr_capability=form_ocr.local_form_ocr_capability(),
+        )
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["reason"], "OCR_TEXT_REVIEW_REQUIRED")
+        self.assertTrue(result["invoked"])
+        self.assertEqual(
+            (result["image_width"], result["image_height"]), (1200, 720),
+        )
+        recognized = " ".join(line["text"] for line in result["lines"]).casefold()
+        for label in ("application form", "email address", "full name", "portfolio link"):
+            self.assertIn(label, recognized)
+        self.assertEqual(form_ocr.validate_form_ocr_result(result), result)
 
 
 if __name__ == "__main__":

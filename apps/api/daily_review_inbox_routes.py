@@ -188,7 +188,7 @@ def _current_application_attention_times(store, profile_id: str, profile_version
         ).where(
             applications.c.profile_id == profile_id,
             applications.c.job_id.in_(job_ids),
-        ).limit(len(job_ids))).mappings().all()
+        )).mappings().all()
         active = [row for row in application_rows if row["state"] not in TERMINAL_STATES]
         if not active:
             return {}
@@ -290,7 +290,10 @@ def _current_application_attention_times(store, profile_id: str, profile_version
         if "application_document" in sources and document_times.get(application["id"]):
             times.append(document_times[application["id"]])
         if times:
-            result[application["job_id"]] = max(times)
+            occurred = max(times)
+            previous = result.get(application["job_id"])
+            if previous is None or occurred > previous:
+                result[application["job_id"]] = occurred
     return result
 
 

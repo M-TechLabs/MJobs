@@ -2047,7 +2047,7 @@
       "status": "QUEUED",
       "branch": "codex/mj-pr-040-application-automation",
       "draft_until_verified": true,
-      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-14. MJ-REQ-146 verified for the authored scope. Evidence docs/evidence/2026-12-14-mj-req-146-canonical-route-identity.json."
+      "notes": "Keep this PR coherent; split further if the diff becomes broad or cross-cutting.\n\n2026-12-14. MJ-REQ-146 verified for the authored scope. Evidence docs/evidence/2026-12-14-mj-req-146-canonical-route-identity.json.\n\n2026-12-24: MJ-REQ-148 distinct application channels is IN_PROGRESS in draft PR #1966 (branch MulattoTech/dsh-149). PARTIAL: bulk ALL_DISTINCT preparation does not fan out separate applications and there is no frontend channel-policy control or separate-channel UI; PostgreSQL migration execution, Redis, browser E2E, live providers and full suites are NOT_RUN. Review fixes for external-capture channel ambiguity and daily-review-inbox attention truncation passed targeted headless tests; MJ-PR-040 remains QUEUED for MJ-REQ-147 and the remaining PARTIAL scope. Evidence docs/evidence/2026-12-24-mj-req-148-channel-review-fixes.md."
     },
     {
       "id": "MJ-PR-041",

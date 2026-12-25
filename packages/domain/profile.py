@@ -196,6 +196,9 @@ class JobPreferences(BaseModel):
     application_rules: ApplicationRuleSettings = Field(default_factory=ApplicationRuleSettings)
     source_submission_policy: SourceSubmissionPolicy = Field(default_factory=SourceSubmissionPolicy)
     application_route_preference: Literal['PREFER_VERIFIED', 'USER_CHOICE'] = 'PREFER_VERIFIED'
+    # MJ-REQ-148: explicit opt-in for separate applications per evidence-proven
+    # distinct submission channel. Default remains one application per job.
+    application_channel_policy: Literal['SINGLE_APPLICATION', 'SEPARATE_APPLICATIONS'] = 'SINGLE_APPLICATION'
     form_preparation_enabled: bool = True
 
     def sensitive_answer_policy_for(self, category: SensitiveAnswerCategory) -> 'SensitiveAnswerPolicy':

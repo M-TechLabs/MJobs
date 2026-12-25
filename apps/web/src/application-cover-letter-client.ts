@@ -3,6 +3,7 @@ import {
   type ApprovedCoverLetterFact, type CoverLetterPreviewApi, type CoverLetterPreviewLength,
   type CoverLetterPreviewResult, type CoverLetterPreviewSelection, type CoverLetterPreviewStyle,
 } from './cover-letter-review-preview';
+import {parseCompanyClaims, savedCompanyContext, type CompanyClaim} from './company-claim-sources';
 
 type Row = Record<string, unknown>;
 export type CoverLetterApplicationTarget = {profileId: string; applicationId: string; jobId: string};
@@ -25,6 +26,7 @@ export type ReviewedCoverLetter = {
   documentId: string; baseVersion: number; version: number; previewSha256: string;
   requestId: string; style: CoverLetterPreviewStyle; length: CoverLetterPreviewLength;
   sha256: Record<'docx'|'pdf'|'txt', string>; text: string;
+  companyClaims: CompanyClaim[]; companySourceUrl: string;
 };
 export class ApplicationCoverLetterError extends Error {
   constructor(readonly code: 'INVALID_CONTEXT'|'STALE_CONTEXT'|'INVALID_READBACK'|'UNCERTAIN'|'CANCELLED', message: string) {
@@ -111,7 +113,10 @@ export async function readReviewedCoverLetter(context: CoverLetterApplicationCon
   if (await digest(row.preview_text + '\n') !== checksums.txt) {
     fail('The saved cover letter text does not match its document checksum. Reload document history.');
   }
-  return {documentId: row.id, baseVersion, version: baseVersion + 1,
+  const companyContext = savedCompanyContext(saved);
+  const companyClaims = parseCompanyClaims(row.company_claims, companyContext?.origin ?? null);
+  if (!companyClaims) fail('The source sentences for this saved letter are unavailable. It cannot be reviewed or prepared.');
+  return {companyClaims, companySourceUrl: companyContext?.sourceUrl ?? '', documentId: row.id, baseVersion, version: baseVersion + 1,
     previewSha256: saved.reviewed_preview_sha256, requestId: saved.approval_request_id,
     style: saved.style as CoverLetterPreviewStyle,
     length: saved.length.toUpperCase().replace(' ', '_') as CoverLetterPreviewLength,

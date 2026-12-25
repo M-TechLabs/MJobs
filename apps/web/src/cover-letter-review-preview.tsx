@@ -1,5 +1,6 @@
 import React,{useCallback,useEffect,useMemo,useRef,useState} from 'react';
 import {CompanyNameConfirmationPrompt} from './company-name-confirmation-prompt';
+import {CompanyClaimSources,parseCompanyClaims,type CompanyClaim} from './company-claim-sources';
 
 export type CoverLetterPreviewStyle='professional'|'warm'|'technical'|'direct'|'conversational'|'formal';
 export type CoverLetterPreviewLength='VERY_SHORT'|'CONCISE'|'NORMAL'|'DETAILED';
@@ -20,6 +21,7 @@ export type CoverLetterPreviewResult={
   preview_text:string;fact_ids:string[];matched_terms:Record<string,string[]>;
   responsibilities:string[];skills:string[];skill_strengths:Record<string,'REQUIRED'|'PREFERRED'|'UNKNOWN'>;
   company_identity:string;company_context:CoverLetterPreviewCompanyContext|null;
+  company_claims?:CompanyClaim[];
   read_only:true;document_created:false;
 };
 export type CoverLetterPreviewErrorCode='INVALID_REQUEST'|'INVALID_RESPONSE'|'STALE_SELECTION'|'PREVIEW_FAILED'|'COMPANY_UNVERIFIED';
@@ -93,13 +95,17 @@ export function validateCoverLetterPreview(value:unknown,selection:CoverLetterPr
     }
     companyContext=context as CoverLetterPreviewCompanyContext;
   }
+  const companyClaims=parseCompanyClaims(value.company_claims,companyContext?.content_origin??null);
+  if(!companyClaims){
+    throw new CoverLetterPreviewError('INVALID_RESPONSE','A company claim is missing its source sentence. Reload the selected profile and job.');
+  }
   return {
     profile_id:selection.profileId,profile_version:selection.profileVersion,job_id:selection.jobId,
     job_fingerprint:selection.jobFingerprint,preview_text:value.preview_text,fact_ids:[...factIds],
     matched_terms:Object.fromEntries(factIds.map(id=>[id,[...(terms[id] as string[])]])),
     responsibilities:[...responsibilities],skills:[...skills],
     skill_strengths:Object.fromEntries(skills.map(skill=>[skill,strengths[skill] as 'REQUIRED'|'PREFERRED'|'UNKNOWN'])),
-    company_identity:value.company_identity,company_context:companyContext,read_only:true,document_created:false,
+    company_identity:value.company_identity,company_context:companyContext,company_claims:companyClaims,read_only:true,document_created:false,
   };
 }
 
@@ -171,6 +177,7 @@ export function CoverLetterReviewPreviewCard({profileId,jobId,jobTitle,company,a
       {preview.company_context?<><p><strong>{preview.company_context.content_origin==='GENERATED'?'AI-GENERATED / SOURCE-GROUNDED':'USER_PROVIDED / CONTENT UNVERIFIED'}</strong></p>
         <p>{typeof preview.company_context.rendered_content==='string'?preview.company_context.rendered_content:preview.company_context.content}</p>
         <p>Source: {preview.company_context.source_url}</p>
+        <CompanyClaimSources claims={preview.company_claims??[]} sourceUrl={preview.company_context.source_url}/>
       </>:<p>No reviewed company context was included in this preview.</p>}
     </section>
     <p className="safety">External submission is not part of preview.</p>

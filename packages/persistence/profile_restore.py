@@ -115,6 +115,7 @@ def _validate_plan(plan: Any, request_id: str) -> tuple[dict, str, list[dict], l
     preferences["company_discovery"]["company_search_approval"] = None
     preferences["company_discovery"]["employer_verification"] = disabled_preference()
     preferences["application_route_preference"] = "USER_CHOICE"
+    preferences["application_channel_policy"] = "SINGLE_APPLICATION"
     preferences["automation_switches"]["auto_submit_enabled"] = False
     sensitive_categories = (
         "RACE_ETHNICITY", "RELIGION", "SEX_GENDER", "DISABILITY",
@@ -815,8 +816,18 @@ def apply_profile_restore(store, plan: dict, output_dir: str | Path, request_id:
                            for row in history["companies"]}
             route_ids = {row["id"]: identity("restored-route", profile["id"], fingerprint, row["id"])
                          for row in history["application_routes"]}
-            app_ids = {row["id"]: identity(job_ids[row["job_id"]], profile["id"])
-                       for row in history["applications"]}
+            app_ids = {}
+            primary_jobs = set()
+            for row in list(history["applications"]):
+                target_job_id = job_ids[row["job_id"]]
+                if row["job_id"] not in primary_jobs:
+                    primary_jobs.add(row["job_id"])
+                    app_ids[row["id"]] = identity(target_job_id, profile["id"])
+                else:
+                    app_ids[row["id"]] = identity(
+                        "restored-application-channel",
+                        target_job_id, profile["id"], row["id"],
+                    )
             doc_ids = {row["id"]: identity("restored-document", profile["id"], fingerprint, row["id"])
                        for row in history["documents"]}
             for row in history["companies"]:
