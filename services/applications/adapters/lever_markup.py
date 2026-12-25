@@ -176,6 +176,8 @@ class _StaticFormParser:
         # "-- >", "--!>" and "<!--" that tolerant parsers can terminate early.
         if "--" in content or "<" in content or ">" in content:
             raise _MarkupParseError
+        self._separate_text()
+        self.context.boundary()
         return end + 3
 
     def _parse_end_tag(self, source, i):
@@ -399,7 +401,36 @@ class _StaticFormParser:
             self.option_index = self.select_index
             if self.option_index < len(self.controls):
                 self.controls[self.option_index]["options"].append("")
+        if tag == "br":
+            self._separate_text()
         self.context.start_tag(tag, all_attrs, control=control)
+
+    def handle_startendtag(self, tag, attrs):
+        # HTML ignores an XML-style self-closing slash on non-void elements.
+        # Synthesizing an end tag here would close textarea, label, form, and
+        # raw-text containers too early and expose following content as live
+        # markup or prompt text. Void elements have no end-tag state in this
+        # parser, so every startend tag is handled as a start tag only.
+        if self.textarea_open:
+            return
+        self.handle_starttag(tag, attrs)
+
+    def _separate_text(self):
+        if self.textarea_open or self.ignored_stack or not self.active_form:
+            return
+        for label in self.label_stack:
+            parts = label["text"]
+            if parts and not parts[-1].endswith((" ", "\t", "\n", "\r")):
+                parts.append(" ")
+        if self.option_index is not None and self.option_index < len(self.controls):
+            options = self.controls[self.option_index]["options"]
+            if (options and options[-1]
+                    and not options[-1].endswith((" ", "\t", "\n", "\r"))):
+                options[-1] += " "
+
+    def handle_comment(self, data):
+        self._separate_text()
+        self.context.boundary()
 
     def handle_endtag(self, tag):
         tag = tag.casefold()

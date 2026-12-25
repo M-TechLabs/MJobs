@@ -175,3 +175,109 @@ touches discovery source collectors for Workable/Recruitee, not application
 adapter files; #2102 touches only `services/applications/adapters/recruitee.py`.
 None touch Ashby, Greenhouse, Lever or the helper modules included in their
 revision hashes; the same is true of the PRs currently in the merge queue.
+
+## Revalidation after the #1964 merge with current main (2026-12-24)
+
+Merged current `origin/main` at `df84bc3fe99907eccfbbfd64883f7414da85127e`
+into #1964 as `8bcbd338a166ecdae770b255dcd5399e73f06810`. This main revision
+contains the later shared form changes in `form_review.py`,
+`form_html_context.py`, `adapters/generic_html.py`, and
+`adapters/lever_markup.py`. Before refreshing the record, the unchanged
+`test_review_first_adapters_have_a_fixed_verified_80_score` reproduced Ashby's
+`STALE` result while Greenhouse and Lever remained verified.
+
+After reviewing the evidence for the existing capability record, re-ran its
+cited Ashby unit and owned-fixture integration tests together with focused
+coverage for shared analysis and all four changed form paths:
+
+```text
+python -m pytest -q tests/unit/test_adapter_confidence_140.py tests/unit/test_ashby_application_adapter.py tests/integration/test_ashby_owned_dry_run_225.py tests/unit/test_application_form_analysis.py tests/unit/test_application_form_review.py tests/unit/test_application_form_review_providers.py tests/unit/test_generic_html_application_adapter.py tests/unit/test_lever_markup.py
+```
+
+Result: 122 passed, 353 subtests passed. This rechecked Ashby's exact declared
+capabilities, route normalization, value-free form metadata, human-review
+behavior, owned loopback fixture upload boundary, and the declared-false public
+document upload, live interaction, and submission capabilities. Shared form
+tests covered context extraction/scoping, sensitive-field escalation, generic
+HTML projection, strict Lever parsing, malformed markup, and text boundaries.
+
+Only Ashby's `adapter_revision` pin was refreshed, after those tests passed, to
+`a365cf0f5fde5a9dae744a23c6ff0b414f0df9fbfa471bdbd67e6d4aad570cba`. The
+rubric, capability declarations, test references, and the Greenhouse/Lever
+records were not changed. The recorded public Ashby GET observation was not
+repeated; this revalidation is fixture and shared-code evidence, not a fresh
+live-provider observation.
+
+## Sensitive-word split regression and Ashby revalidation (2026-12-24)
+
+After merging current `origin/main` `e0fa35ae6e98a28a14bd04f0ca17dbdb8a0495f0`
+as merge head `838a4d33f05b614702f5325e8ec722abb69b0153`, added a regression
+matrix for the static Greenhouse, Lever, Recruitee, Ashby,
+iCIMS, and generic HTML providers. The matrix checks intact and space-separated
+`password`/`SSN` as well as comment- and `<br>`-split variants in nearby text,
+section headings, and fieldset legends. It verifies each still returns
+`REVIEW_REQUIRED` with the matching `CREDENTIAL_FIELD` or `SENSITIVE_FIELD`
+reason and does not echo the context.
+
+The shared classifier now checks the original normalized context and each
+single-space-joined candidate against the unchanged taxonomy patterns. This
+keeps the normal word-separated matches and detects terms split at one rendered
+boundary. The test matrix passed 1 test with 144 subtests.
+
+To bind the Ashby record to this shared behavior, its contract revision now
+includes the form analysis, semantic fields, static context, form review,
+provider dispatch, and generic HTML modules in addition to the adapter modules.
+The record also cites the new cross-provider test for metadata extraction and
+human-review evidence. After running the record's cited Ashby unit and owned
+fixture integration tests plus the targeted shared form modules, the combined
+command (including `test_adapter_confidence_140.py`) passed on that merged tree:
+123 tests and 497 subtests. The resulting Ashby revision is
+`5ebe1b790a9bc1789d98924c4b4cc4161716f4db4cad18892f31b0a90b751ac5`; the
+rubric and confidence test were unchanged. No live Ashby GET was repeated.
+
+## Boundary-tolerant classifier redesign and Ashby revalidation (2026-12-24)
+
+After merging current `origin/main` `5bbeb452f38bb784cd0803987d16bee94a0b9771`,
+replaced the single-space-removal matcher with compiled boundary-tolerant
+classifier patterns. Each taxonomy context pattern is still matched unchanged
+and a companion pattern allows any number of rendered-boundary spaces between
+its consuming elements while keeping start/end word boundaries anchored to
+normalized text. Sensitive taxonomy aliases use the same boundary-tolerant
+matching for span mapping and context alias detection, with compact multi-word
+alias matches gated so existing camel/identifier behavior is preserved. This
+removes the quadratic per-space search and detects terms split at any depth by
+tags, comments, or line breaks (for example `pas<br>sw<br>ord`,
+`s<!-- x -->s<!-- x -->n`, `tra<br>vel`, and `res<br>ume`). Static context
+heading binding retains main's first-heading signal in addition to
+document-order headings so classification is never weaker than main.
+
+Added a differential test comparing current provider classification against a
+frozen copy of main's pre-redesign classifier across all six static providers
+for every sensitive context term and sensitive taxonomy alias, including heading
+order cases, plus multi-boundary matrices and a linear-cost regression for 100
+distinct 499-character options. The option benchmark runs well below the
+one-second bound (approximately 0.1 seconds locally).
+
+The Ashby capability declaration, rubric and fixture-test references were
+unchanged. Re-ran the cited Ashby unit and owned-fixture integration tests with
+the shared form modules and confidence test on the final tree, then refreshed
+only the Ashby contract revision over its fingerprinted shared dependencies:
+
+```text
+python -m pytest -q tests/unit/test_adapter_confidence_140.py tests/unit/test_ashby_application_adapter.py tests/integration/test_ashby_owned_dry_run_225.py tests/unit/test_application_form_analysis.py tests/unit/test_application_form_review.py tests/unit/test_application_form_review_providers.py tests/unit/test_generic_html_application_adapter.py tests/unit/test_lever_markup.py tests/unit/test_semantic_form_taxonomy.py
+```
+
+Result: 140 passed, 2836 subtests passed. Related targeted adapter/form modules
+(`test_icims_application_adapter.py`, `test_icims_form_review.py`,
+`test_generic_html_adapter_355_contract.py`, `test_lever_adapter_347.py`,
+`test_lever_application_adapter.py`, `test_recruitee_application_adapter.py`,
+`test_saved_page_field_review_123.py`, `test_application_form_input_security.py`)
+resulted in 73 passed, 191 subtests passed. `py_compile` and `git diff --check`
+passed.
+
+Ashby's refreshed revision is
+`93d0aa87591761b48e402d3cb1145f01639095f643876f64b1cbba68be6c94e0`;
+Greenhouse (`129cfe7bd74a4b0d2f8716433e315a46f35b792c8e837eb8f682fdc658360c1c`)
+and Lever (`7b71c95d16745731c295eb166a3e15c2bde0d94c2b71e85db4b956178b032b23`)
+records are unchanged. No live Ashby GET or external submission was performed;
+MJ-REQ-128 stays PARTIAL and #129 stays open.

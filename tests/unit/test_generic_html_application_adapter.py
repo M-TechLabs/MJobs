@@ -196,6 +196,33 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
         self.assertEqual(by_id["email"]["review_reason"], "UNKNOWN_QUESTION")
         self.assertEqual(by_id["q1"]["review_reason"], "SENSITIVE_FIELD")
 
+    def test_multiple_headings_and_text_boundaries_are_classified(self):
+        headings = self.adapter.analyze_form(
+            '<form><h2>Contact details</h2>'
+            '<input id="first" name="first" type="text">'
+            '<h2>Social Security number</h2>'
+            '<input id="second" name="second" type="text"></form>'
+        )
+        by_id = {field["id"]: field for field in headings["fields"]}
+        self.assertEqual(by_id["first"]["review_reason"], "UNKNOWN_QUESTION")
+        self.assertEqual(by_id["second"]["review_reason"], "SENSITIVE_FIELD")
+
+        cases = (
+            '<form><h2>social<br>security number</h2>'
+            '<input id="q1" name="q1"></form>',
+            '<form><p>social<!-- gap -->security number</p>'
+            '<input id="q1" name="q1"></form>',
+            '<form><label for="q1">social<br>security number</label>'
+            '<input id="q1" name="q1"></form>',
+        )
+        for markup in cases:
+            with self.subTest(markup=markup[:60]):
+                report = self.adapter.analyze_form(markup)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["fields"][0]["review_reason"],
+                                 "SENSITIVE_FIELD")
+                self.assertNotIn("social", json.dumps(report))
+
     def test_context_resumes_after_a_textarea_closes(self):
         report = self.adapter.analyze_form(
             '<form><textarea id="note" name="note">x</textarea>'

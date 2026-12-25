@@ -290,6 +290,63 @@ class ApplicationFormReviewTests(unittest.TestCase):
                 self.assertIsNone(by_id["email"]["review_reason"])
                 self.assertEqual(by_id["q1"]["review_reason"], "SENSITIVE_FIELD")
 
+    def test_multiple_headings_apply_to_controls_in_document_order(self):
+        html = (
+            '<form><h2>Contact details</h2>'
+            '<input id="first" name="first" type="text">'
+            '<h2>Social Security number</h2>'
+            '<input id="second" name="second" type="text"></form>'
+        )
+        report = analyze_form_html("greenhouse", html, route_url=self.route_url)
+
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        by_id = {field["id"]: field for field in report["fields"]}
+        self.assertIsNone(by_id["first"]["review_reason"])
+        self.assertEqual(by_id["second"]["review_reason"], "SENSITIVE_FIELD")
+
+        later = analyze_form_html(
+            "greenhouse",
+            '<form><input id="before" name="before" type="text">'
+            '<h2>Social Security number</h2>'
+            '<input id="after" name="after" type="text"></form>',
+            route_url=self.route_url,
+        )
+        by_id = {field["id"]: field for field in later["fields"]}
+        # Main applied a form's first heading to every control in the form,
+        # including controls before the heading; fail-closed monotonicity keeps
+        # that signal even after document-order heading binding.
+        self.assertEqual(by_id["before"]["review_reason"], "SENSITIVE_FIELD")
+        self.assertEqual(by_id["after"]["review_reason"], "SENSITIVE_FIELD")
+
+    def test_line_break_and_comment_boundaries_separate_sensitive_words(self):
+        cases = (
+            ("heading-br",
+             '<form><h2>social<br>security number</h2>'
+             '<input id="q1" name="q1" type="text"></form>'),
+            ("heading-comment",
+             '<form><h2>social<!-- gap -->security number</h2>'
+             '<input id="q1" name="q1" type="text"></form>'),
+            ("nearby-br",
+             '<form><p>social<br/>security number</p>'
+             '<input id="q1" name="q1" type="text"></form>'),
+            ("legend-comment",
+             '<form><fieldset><legend>social<!-- gap -->security number</legend>'
+             '<input id="q1" name="q1" type="text"></fieldset></form>'),
+            ("label-br",
+             '<form><label for="q1">social<br>security number</label>'
+             '<input id="q1" name="q1" type="text"></form>'),
+        )
+        for source, html in cases:
+            with self.subTest(source=source):
+                report = analyze_form_html("greenhouse", html,
+                                           route_url=self.route_url)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["fields"][0]["review_reason"],
+                                 "SENSITIVE_FIELD")
+                serialized = json.dumps(report)
+                self.assertNotIn("social", serialized)
+                self.assertNotIn("security number", serialized)
+
 
 if __name__ == "__main__":
     unittest.main()

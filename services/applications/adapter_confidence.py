@@ -38,6 +38,7 @@ MJ-REQ-150 rule threshold.
 from __future__ import annotations
 
 import hashlib
+from importlib import import_module
 import json
 import sys
 from dataclasses import dataclass
@@ -61,6 +62,16 @@ CAPABILITY_WEIGHTS: Mapping[str, int] = MappingProxyType({
 REQUIRED_CAPABILITIES = frozenset(CAPABILITY_WEIGHTS)
 PARTIAL_CONFIDENCE_CAP = 79
 MAXIMUM_CONFIDENCE = 100
+_PROVIDER_REVIEW_SOURCE_MODULES = MappingProxyType({
+    "ashby": (
+        "services.applications.form_analysis",
+        "services.applications.semantic_fields",
+        "services.applications.form_html_context",
+        "services.applications.form_review",
+        "services.applications.form_review_providers",
+        "services.applications.adapters.generic_html",
+    ),
+})
 
 REASON_VERIFIED = "ADAPTER_CONFIDENCE_VERIFIED"
 REASON_RECORD_UNKNOWN = "ADAPTER_CONFIDENCE_RECORD_UNKNOWN"
@@ -156,11 +167,14 @@ def _stable_declaration(adapter) -> tuple[str, dict[str, bool]]:
 
 
 def _adapter_source_files(adapter) -> list[list[str]]:
-    """Hash loaded adapter implementation modules without trusting file paths as input."""
+    """Hash adapter sources and provider-specific static review dependencies."""
     adapter_type = type(adapter)
     pending = [
         base.__module__ for base in adapter_type.__mro__ if base is not object
     ]
+    pending.extend(_PROVIDER_REVIEW_SOURCE_MODULES.get(
+        getattr(adapter, "provider", None), (),
+    ))
     visited: set[str] = set()
     hashes: dict[str, str] = {}
     while pending:
@@ -169,6 +183,11 @@ def _adapter_source_files(adapter) -> list[list[str]]:
             continue
         visited.add(module_name)
         module = sys.modules.get(module_name)
+        if not isinstance(module, ModuleType):
+            try:
+                module = import_module(module_name)
+            except Exception as error:  # noqa: BLE001 - revision fails closed.
+                raise AdapterConfidenceError(REASON_REVISION_UNAVAILABLE) from error
         if not isinstance(module, ModuleType):
             raise AdapterConfidenceError(REASON_REVISION_UNAVAILABLE)
         source_file = getattr(module, "__file__", None)
@@ -194,9 +213,9 @@ def _adapter_source_files(adapter) -> list[list[str]]:
 def adapter_contract_revision(adapter) -> str:
     """Return the exact revision bound by a capability record.
 
-    The digest covers the loaded capability declaration and the source bytes of
-    the adapter class hierarchy plus any helper modules in the adapter package
-    referenced by those modules. Any change invalidates prior fixture evidence.
+    The digest covers the loaded capability declaration, adapter hierarchy,
+    referenced adapter helpers, and provider-specific shared form-review
+    dependencies. Any change invalidates prior fixture evidence.
     """
     implementation = _implementation(adapter)
     provider, declared = _stable_declaration(implementation)
@@ -452,9 +471,11 @@ def _record(provider: str, revision: str) -> FixtureCapabilityRecord:
             "form_metadata_extraction": (
                 "tests/unit/test_ashby_application_adapter.py",
                 "tests/integration/test_ashby_owned_dry_run_225.py",
+                "tests/unit/test_application_form_review_providers.py",
             ),
             "human_review_for_uncertainty": (
                 "tests/unit/test_ashby_application_adapter.py",
+                "tests/unit/test_application_form_review_providers.py",
             ),
             "mock_fixture_upload": (
                 "tests/integration/test_ashby_owned_dry_run_225.py",
@@ -488,7 +509,7 @@ def _record(provider: str, revision: str) -> FixtureCapabilityRecord:
 FIXTURE_CAPABILITY_RECORDS: Mapping[str, FixtureCapabilityRecord] = MappingProxyType({
     "ashby": _record(
         "ashby",
-        "43780e4c24fb2ecb2bcb90801187dac7cad2aeecf61314f2c47d50adb9a6f38f",
+        "93d0aa87591761b48e402d3cb1145f01639095f643876f64b1cbba68be6c94e0",
     ),
     "greenhouse": _record(
         "greenhouse",

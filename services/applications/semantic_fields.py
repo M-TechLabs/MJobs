@@ -19,6 +19,7 @@ _SOURCES = (
     "nearby_text", "nearbyText", "section_heading", "sectionHeading",
     "fieldset_legend", "fieldsetLegend",
 )
+_BOUNDARY_GAP = r"\s*"
 
 
 def _normalize(value: str) -> str:
@@ -31,6 +32,132 @@ def _split_camel_match(match) -> str:
     first = match.group(1) or match.group(3)
     second = match.group(2) or match.group(4)
     return f"{first} {second}"
+
+
+def _boundary_tolerant_source(source: str) -> str:
+    """Rewrite one taxonomy regex to tolerate rendered boundaries.
+
+    Normalized context keeps one space at each rendered boundary. This
+    companion pattern inserts an optional whitespace gap between every
+    consuming regex element, so a term split at any number of boundaries
+    still matches while its start and end word boundaries remain anchored to
+    the normalized text. The original pattern is matched separately.
+    """
+    output = []
+    consuming = False
+    index = 0
+    length = len(source)
+
+    def separate():
+        if consuming:
+            output.append(_BOUNDARY_GAP)
+
+    while index < length:
+        char = source[index]
+        if char.isspace():
+            output.append(_BOUNDARY_GAP)
+            consuming = False
+            index += 1
+            continue
+        if char == "\\":
+            if index + 1 >= length:
+                raise re.error("dangling escape in taxonomy pattern")
+            escaped = source[index + 1]
+            if escaped in "bB":
+                output.append("\\" + escaped)
+                consuming = False
+            elif escaped in "AZz":
+                raise re.error("unsupported taxonomy pattern anchor")
+            else:
+                separate()
+                output.append("\\" + escaped)
+                consuming = True
+            index += 2
+            continue
+        if char == "[":
+            end = index + 1
+            if end < length and source[end] == "^":
+                end += 1
+            if end < length and source[end] == "]":
+                end += 1
+            while end < length:
+                if source[end] == "\\":
+                    end += 2
+                    continue
+                if source[end] == "]":
+                    break
+                end += 1
+            if end >= length:
+                raise re.error("unterminated taxonomy character class")
+            separate()
+            output.append(source[index:end + 1])
+            consuming = True
+            index = end + 1
+            continue
+        if char == "(":
+            if source.startswith("(?", index) and not source.startswith("(?:", index):
+                raise re.error("unsupported taxonomy group")
+            separate()
+            if source.startswith("(?:", index):
+                output.append("(?:")
+                index += 3
+            else:
+                output.append("(")
+                index += 1
+            consuming = False
+            continue
+        if char == "|":
+            output.append("|")
+            consuming = False
+            index += 1
+            continue
+        if char == ")":
+            output.append(")")
+            consuming = True
+            index += 1
+            continue
+        if char in "?*+":
+            output.append(char)
+            index += 1
+            continue
+        if char == "{":
+            end = source.find("}", index)
+            if end < 0:
+                raise re.error("unterminated taxonomy quantifier")
+            output.append(source[index:end + 1])
+            index = end + 1
+            continue
+        if char == ".":
+            separate()
+            output.append(".")
+            consuming = True
+            index += 1
+            continue
+        if char in "^$":
+            output.append(char)
+            consuming = False
+            index += 1
+            continue
+        separate()
+        output.append(re.escape(char))
+        consuming = True
+        index += 1
+    return "".join(output)
+
+
+def _compile_boundary_tolerant(source: str) -> re.Pattern:
+    return re.compile(_boundary_tolerant_source(source), re.IGNORECASE)
+
+
+def _alias_body(alias: str) -> str:
+    characters = [character for character in alias if character != " "]
+    if not characters:
+        raise re.error("empty taxonomy alias")
+    return _BOUNDARY_GAP.join(re.escape(character) for character in characters)
+
+
+def _compile_alias(alias: str) -> re.Pattern:
+    return re.compile(r"\b" + _alias_body(alias) + r"\b", re.IGNORECASE)
 
 
 def _load_taxonomy():
@@ -64,8 +191,12 @@ def _load_taxonomy():
             ),
             "credential": re.compile(context["credential_pattern"], re.IGNORECASE),
             "sensitive": re.compile(context["sensitive_pattern"], re.IGNORECASE),
+            "credential_boundary": _compile_boundary_tolerant(
+                context["credential_pattern"]),
+            "sensitive_boundary": _compile_boundary_tolerant(
+                context["sensitive_pattern"]),
         }
-    except re.error as error:
+    except (re.error, ValueError) as error:
         raise RuntimeError("The semantic form field taxonomy has an invalid context policy") from error
     fields = {}
     for item in raw["fields"]:
@@ -96,6 +227,30 @@ _SENSITIVE_ALIASES = tuple(sorted({
     for alias in item["aliases"]
     if alias
 }))
+try:
+    _SENSITIVE_ALIAS_PATTERN = (
+        re.compile(
+            r"\b(?:" + "|".join(
+                _alias_body(alias)
+                for alias in sorted(_SENSITIVE_ALIASES, key=len, reverse=True)
+            ) + r")\b",
+            re.IGNORECASE,
+        )
+        if _SENSITIVE_ALIASES else None
+    )
+    _FIELD_ALIAS_PATTERNS = tuple(
+        (
+            item["id"],
+            tuple(
+                (alias, _compile_alias(alias))
+                for alias in dict.fromkeys(item["aliases"])
+                if alias
+            ),
+        )
+        for item in _FIELDS.values()
+    )
+except re.error as error:
+    raise RuntimeError("The semantic form field taxonomy contains an invalid alias") from error
 
 
 def semantic_contract_version() -> int:
@@ -111,6 +266,14 @@ def _metadata_values(metadata: Mapping) -> list[str]:
         elif isinstance(value, (list, tuple)):
             values.extend(item for item in value if isinstance(item, str))
     return values
+
+
+def _matches_context_policy(kind: str, text: str) -> bool:
+    """Match normal context and context split at any rendered boundary."""
+    return bool(
+        _CONTEXT_POLICY[kind].search(text)
+        or _CONTEXT_POLICY[f"{kind}_boundary"].search(text)
+    )
 
 
 def semantic_context_sensitivity(metadata: Mapping) -> str:
@@ -145,9 +308,9 @@ def semantic_context_sensitivity(metadata: Mapping) -> str:
     if any(len(value) > _MAX_CONTEXT_CHARACTERS for value in values):
         return "UNKNOWN"
     text = _normalize(_CAMEL_BOUNDARY.sub(_split_camel_match, " ".join(values)))
-    if _CONTEXT_POLICY["credential"].search(text):
+    if _matches_context_policy("credential", text):
         return "CREDENTIAL"
-    if declared == "SENSITIVE" or _CONTEXT_POLICY["sensitive"].search(text):
+    if declared == "SENSITIVE" or _matches_context_policy("sensitive", text):
         return "SENSITIVE"
     return "STANDARD"
 
@@ -172,8 +335,8 @@ def metadata_contains_sensitive_taxonomy_alias(metadata: Mapping) -> bool:
         if not isinstance(value, str):
             continue
         text = _normalize(_CAMEL_BOUNDARY.sub(_split_camel_match, value))
-        padded = f" {text} "
-        if any(f" {alias} " in padded for alias in _SENSITIVE_ALIASES):
+        if (text and _SENSITIVE_ALIAS_PATTERN is not None
+                and _SENSITIVE_ALIAS_PATTERN.search(text)):
             return True
     return False
 
@@ -188,15 +351,17 @@ def map_semantic_field(metadata: Mapping) -> dict | None:
         text = _normalize(value)
         if not text:
             continue
-        padded = f" {text} "
         candidates = []
-        for item in _FIELDS.values():
-            for alias in item["aliases"]:
-                needle = f" {alias} "
-                start = padded.find(needle)
-                while start >= 0:
-                    candidates.append((item["id"], start + 1, start + len(needle) - 1))
-                    start = padded.find(needle, start + 1)
+        for field_id, alias_patterns in _FIELD_ALIAS_PATTERNS:
+            for alias, pattern in alias_patterns:
+                for match in pattern.finditer(text):
+                    # Compact camel/identifier text must not promote a
+                    # multi-word alias that main only matched with word
+                    # spacing. Single-word aliases and any match spanning a
+                    # rendered-boundary space remain eligible.
+                    if " " in alias and " " not in text[match.start():match.end()]:
+                        continue
+                    candidates.append((field_id, match.start(), match.end()))
         # Only suppress a shorter alias contained in the same phrase (e.g.
         # "address" inside "email address"). Separate concepts stay ambiguous.
         furthest_start, furthest_end = -1, -1

@@ -1,5 +1,9 @@
+from collections.abc import Mapping
 import json
+from pathlib import Path
+import re
 import unittest
+import unicodedata
 from unittest.mock import patch
 
 from services.applications import form_review_providers
@@ -9,6 +13,216 @@ from services.applications.form_review_providers import (
 )
 from services.applications.adapters.workday_forms import WORKDAY_FORM_CAPABILITIES
 from services.applications.workday_dynamic_review import validate_workday_dynamic_review
+
+
+_MAIN_TAXONOMY = json.loads(
+    (Path(__file__).resolve().parents[2] / "contracts"
+     / "semantic_field_taxonomy.v1.json").read_text(encoding="utf-8")
+)
+_MAIN_NORMALIZE = re.compile(r"[^a-z0-9]+")
+_MAIN_COMBINING_MARKS = re.compile(r"[\u0300-\u036f]")
+_MAIN_CAMEL_BOUNDARY = re.compile(r"([a-z0-9])([A-Z])|([A-Z]+)([A-Z][a-z])")
+_MAIN_SOURCES = (
+    "labels", "label", "name", "id", "placeholder", "aria_label", "ariaLabel",
+    "nearby_text", "nearbyText", "section_heading", "sectionHeading",
+    "fieldset_legend", "fieldsetLegend",
+)
+_MAIN_CONTEXT_KEYS = ("nearby_text", "section_heading", "fieldset_legend")
+_MAIN_CREDENTIAL = re.compile(
+    _MAIN_TAXONOMY["context_safety"]["credential_pattern"], re.IGNORECASE)
+_MAIN_SENSITIVE = re.compile(
+    _MAIN_TAXONOMY["context_safety"]["sensitive_pattern"], re.IGNORECASE)
+_MAIN_CREDENTIAL_TYPES = frozenset(
+    value.lower()
+    for value in _MAIN_TAXONOMY["context_safety"]["credential_input_types"]
+)
+
+
+def _main_normalize(value):
+    value = _MAIN_COMBINING_MARKS.sub(
+        "", unicodedata.normalize("NFKD", value))
+    return _MAIN_NORMALIZE.sub(" ", value.lower()).strip()
+
+
+def _main_split_camel(match):
+    first = match.group(1) or match.group(3)
+    second = match.group(2) or match.group(4)
+    return f"{first} {second}"
+
+
+_MAIN_FIELDS = {
+    item["id"]: {
+        "id": item["id"],
+        "classification": item["classification"],
+        "aliases": tuple(_main_normalize(alias) for alias in item["aliases"]),
+    }
+    for item in _MAIN_TAXONOMY["fields"]
+}
+_MAIN_SENSITIVE_ALIASES = tuple(sorted({
+    alias
+    for item in _MAIN_FIELDS.values()
+    if item["classification"] == "sensitive"
+    for alias in item["aliases"]
+    if alias
+}))
+
+
+def _main_metadata_values(metadata):
+    values = []
+    for source in _MAIN_SOURCES:
+        value = metadata.get(source)
+        if isinstance(value, str):
+            values.append(value)
+        elif isinstance(value, (list, tuple)):
+            values.extend(item for item in value if isinstance(item, str))
+    return values
+
+
+def _main_context_sensitivity(metadata):
+    """Frozen copy of main's pre-redesign semantic_context_sensitivity."""
+    if (not isinstance(metadata, Mapping)
+            or metadata.get("unsafe_text_context") is True
+            or metadata.get("unsafeTextContext") is True
+            or metadata.get("ambiguous") is True):
+        return "UNKNOWN"
+    declared = metadata.get("sensitivity", "STANDARD")
+    if not isinstance(declared, str) or declared not in {
+            "STANDARD", "SENSITIVE", "CREDENTIAL"}:
+        return "UNKNOWN"
+    if declared == "CREDENTIAL" or any(
+        isinstance(metadata.get(key), str)
+        and metadata[key].strip().lower() in _MAIN_CREDENTIAL_TYPES
+        for key in ("input_type", "inputType", "type")
+    ):
+        return "CREDENTIAL"
+    values = _main_metadata_values(metadata)
+    options = metadata.get("options", [])
+    if not isinstance(options, (list, tuple)):
+        return "UNKNOWN"
+    for option in options:
+        if isinstance(option, str):
+            values.append(option)
+        elif isinstance(option, Mapping) and isinstance(option.get("label"), str):
+            values.append(option["label"])
+        else:
+            return "UNKNOWN"
+    if any(len(value) > 500 for value in values):
+        return "UNKNOWN"
+    text = _main_normalize(
+        _MAIN_CAMEL_BOUNDARY.sub(_main_split_camel, " ".join(values)))
+    if _MAIN_CREDENTIAL.search(text):
+        return "CREDENTIAL"
+    if declared == "SENSITIVE" or _MAIN_SENSITIVE.search(text):
+        return "SENSITIVE"
+    return "STANDARD"
+
+
+def _main_alias_in_context(metadata):
+    """Frozen copy of main's metadata_contains_sensitive_taxonomy_alias."""
+    if not isinstance(metadata, Mapping):
+        return False
+    values = list(_main_metadata_values(metadata))
+    options = metadata.get("options", [])
+    if isinstance(options, (list, tuple)):
+        for option in options:
+            if isinstance(option, str):
+                values.append(option)
+            elif isinstance(option, Mapping) and isinstance(option.get("label"), str):
+                values.append(option["label"])
+    for value in values:
+        if not isinstance(value, str):
+            continue
+        text = _main_normalize(
+            _MAIN_CAMEL_BOUNDARY.sub(_main_split_camel, value))
+        padded = f" {text} "
+        if any(f" {alias} " in padded for alias in _MAIN_SENSITIVE_ALIASES):
+            return True
+    return False
+
+
+def _main_map_semantic_field(metadata):
+    """Frozen copy of main's pre-redesign map_semantic_field."""
+    sensitivity = _main_context_sensitivity(metadata)
+    if sensitivity not in {"STANDARD", "SENSITIVE"}:
+        return None
+    matches = set()
+    for value in _main_metadata_values(metadata):
+        text = _main_normalize(value)
+        if not text:
+            continue
+        padded = f" {text} "
+        candidates = []
+        for item in _MAIN_FIELDS.values():
+            for alias in item["aliases"]:
+                needle = f" {alias} "
+                start = padded.find(needle)
+                while start >= 0:
+                    candidates.append((
+                        item["id"], start + 1, start + len(needle) - 1))
+                    start = padded.find(needle, start + 1)
+        furthest_start, furthest_end = -1, -1
+        for field_id, start, end in sorted(
+                candidates, key=lambda span: (span[1], -span[2])):
+            if end > furthest_end or (
+                    start == furthest_start and end == furthest_end):
+                matches.add(field_id)
+            if end > furthest_end:
+                furthest_start, furthest_end = start, end
+    if len(matches) != 1:
+        return None
+    field = _MAIN_FIELDS[next(iter(matches))]
+    if sensitivity == "SENSITIVE" and field["classification"] != "sensitive":
+        return None
+    return field
+
+
+def _main_legacy_sensitivity(field):
+    sensitivity = _main_context_sensitivity(field)
+    semantic = _main_map_semantic_field(field)
+    if (sensitivity == "STANDARD" and semantic
+            and semantic["classification"] == "sensitive"):
+        sensitivity = "SENSITIVE"
+    return sensitivity
+
+
+def _main_combine_sensitivity(*values):
+    if "UNKNOWN" in values:
+        return "UNKNOWN"
+    if "CREDENTIAL" in values:
+        return "CREDENTIAL"
+    if "SENSITIVE" in values:
+        return "SENSITIVE"
+    return "STANDARD"
+
+
+def _main_merged_sensitivity(field):
+    """Frozen copy of main's monotonic merged sensitivity for one field."""
+    semantic = _main_map_semantic_field(field)
+    sensitivity = _main_context_sensitivity(field)
+    if (sensitivity == "STANDARD" and semantic
+            and semantic["classification"] == "sensitive"):
+        sensitivity = "SENSITIVE"
+    base = {key: value for key, value in field.items()
+            if key not in _MAIN_CONTEXT_KEYS}
+    base_sensitivity = _main_legacy_sensitivity(base)
+    context = {"input_type": field.get("input_type")}
+    context.update({key: field.get(key) for key in _MAIN_CONTEXT_KEYS
+                    if field.get(key) is not None})
+    context_sensitivity = _main_legacy_sensitivity(context)
+    if _main_alias_in_context(context):
+        context_sensitivity = _main_combine_sensitivity(
+            context_sensitivity, "SENSITIVE")
+    return _main_combine_sensitivity(
+        sensitivity, base_sensitivity, context_sensitivity)
+
+
+def _main_review_reason(metadata):
+    sensitivity = _main_merged_sensitivity(metadata)
+    if sensitivity == "CREDENTIAL":
+        return "CREDENTIAL_FIELD"
+    if sensitivity == "SENSITIVE":
+        return "SENSITIVE_FIELD"
+    return None
 
 
 class ApplicationFormReviewProvidersTests(unittest.TestCase):
@@ -133,6 +347,226 @@ class ApplicationFormReviewProvidersTests(unittest.TestCase):
                     self.assertEqual(report["fields"][0]["review_reason"],
                                      expected_reason)
                     self.assertNotIn(marker, json.dumps(report))
+
+    def test_split_sensitive_context_stays_flagged_across_static_providers(self):
+        routes = (
+            ("greenhouse", self.greenhouse_route),
+            ("lever", self.lever_route),
+            ("recruitee", self.recruitee_route),
+            ("ashby", "https://jobs.ashbyhq.com/fixture/engineering-123"),
+            ("icims", "https://careers-example.icims.com/jobs/6534/hr-it-project-manager/job"),
+            ("generic_html", "https://careers.example/jobs/42"),
+        )
+        contexts = (
+            ("password", "CREDENTIAL_FIELD"),
+            ("pass word", "CREDENTIAL_FIELD"),
+            ("pass<!-- x -->word", "CREDENTIAL_FIELD"),
+            ("Pass<br>word", "CREDENTIAL_FIELD"),
+            ("SSN", "SENSITIVE_FIELD"),
+            ("S SN", "SENSITIVE_FIELD"),
+            ("S<!-- x -->SN", "SENSITIVE_FIELD"),
+            ("S<br>SN", "SENSITIVE_FIELD"),
+        )
+        sources = (
+            ("nearby", "<p>{context}</p>{control}"),
+            ("heading", "<section><h2>{context}</h2>{control}</section>"),
+            ("legend", "<fieldset><legend>{context}</legend>{control}</fieldset>"),
+        )
+        for provider, route_url in routes:
+            for context, expected_reason in contexts:
+                for source, wrapper in sources:
+                    with self.subTest(provider=provider, context=context, source=source):
+                        control = '<input id="q" name="q" type="text">'
+                        html = "<form>" + wrapper.format(
+                            context=context, control=control,
+                        ) + "</form>"
+                        report = analyze_application_form(
+                            provider, html, route_url=route_url,
+                        )
+                        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                        self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                        self.assertEqual(report["fields"][0]["review_reason"],
+                                         expected_reason)
+                        self.assertNotIn(context, json.dumps(report))
+
+    def test_any_boundary_depth_and_taxonomy_aliases_stay_flagged_across_providers(self):
+        routes = (
+            ("greenhouse", self.greenhouse_route),
+            ("lever", self.lever_route),
+            ("recruitee", self.recruitee_route),
+            ("ashby", "https://jobs.ashbyhq.com/fixture/engineering-123"),
+            ("icims",
+             "https://careers-example.icims.com/jobs/6534/hr-it-project-manager/job"),
+            ("generic_html", "https://careers.example/jobs/42"),
+        )
+        contexts = (
+            ("pas<br>sw<br>ord", "CREDENTIAL_FIELD"),
+            ("p<!-- a -->a<br>s<span>s</span>w<!-- b -->ord",
+             "CREDENTIAL_FIELD"),
+            ("api<!-- x --><br>key", "CREDENTIAL_FIELD"),
+            ("s<!-- x -->s<!-- x -->n", "SENSITIVE_FIELD"),
+            ("s<br>s<br>n", "SENSITIVE_FIELD"),
+            ("so<br>cial<!-- x --> se<br>curity num<br>ber",
+             "SENSITIVE_FIELD"),
+            ("da<br>te of<br>bi<br>rth", "SENSITIVE_FIELD"),
+            ("tra<br>vel", "SENSITIVE_FIELD"),
+            ("tr<!-- x -->a<br>vel", "SENSITIVE_FIELD"),
+            ("res<br>ume", "SENSITIVE_FIELD"),
+            ("upload re<br>sum<br>e", "SENSITIVE_FIELD"),
+            ("will<br>ing to tr<!-- x -->avel", "SENSITIVE_FIELD"),
+            ("cover<br> letter", "SENSITIVE_FIELD"),
+        )
+        sources = (
+            ("nearby", "<p>{context}</p>{control}"),
+            ("heading", "<section><h2>{context}</h2>{control}</section>"),
+            ("legend",
+             "<fieldset><legend>{context}</legend>{control}</fieldset>"),
+            ("label", '<label for="q">{context}</label>{control}'),
+        )
+        for provider, route_url in routes:
+            for context, expected_reason in contexts:
+                for source, wrapper in sources:
+                    with self.subTest(provider=provider, context=context,
+                                      source=source):
+                        control = '<input id="q" name="q" type="text">'
+                        html = "<form>" + wrapper.format(
+                            context=context, control=control) + "</form>"
+                        report = analyze_application_form(
+                            provider, html, route_url=route_url)
+                        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                        self.assertEqual(report["reason"],
+                                         "FORM_REQUIRES_HUMAN_REVIEW")
+                        self.assertEqual(report["fields"][0]["review_reason"],
+                                         expected_reason)
+                        self.assertNotIn(context, json.dumps(report))
+
+    def test_classification_is_never_weaker_than_main_across_static_providers(self):
+        routes = (
+            ("greenhouse", self.greenhouse_route),
+            ("lever", self.lever_route),
+            ("recruitee", self.recruitee_route),
+            ("ashby", "https://jobs.ashbyhq.com/fixture/engineering-123"),
+            ("icims",
+             "https://careers-example.icims.com/jobs/6534/hr-it-project-manager/job"),
+            ("generic_html", "https://careers.example/jobs/42"),
+        )
+        sensitive_aliases = sorted({
+            alias
+            for item in _MAIN_TAXONOMY["fields"]
+            if item["classification"] == "sensitive"
+            for alias in item["aliases"]
+        })
+        terms = tuple(dict.fromkeys((
+            "password", "passcode", "credential", "api key", "apikey", "token",
+            "cookie", "secret", "private key", "race", "ethnicity", "gender",
+            "sex", "sexual orientation", "disability", "veteran", "religion",
+            "date of birth", "birth date", "social security number",
+            "social security", "ssn", "national id", "national origin", "age",
+            "marital", "citizenship", "citizen", "work authorization",
+            "eligible to work", "right to work", "visa", "sponsorship",
+            "criminal", "conviction", "felony", "salary expectation",
+            "salary expectations", "conflict of interest",
+            *sensitive_aliases,
+        )))
+        sources = (
+            ("label",
+             lambda term: (
+                 f'<form><label for="q">{term}</label>'
+                 '<input id="q" name="q" type="text"></form>',
+                 {"labels": [term], "name": "q", "id": "q",
+                  "input_type": "text"},
+             )),
+            ("name",
+             lambda term: (
+                 f'<form><input id="q" name="{term.replace(" ", "_")}" '
+                 'type="text"></form>',
+                 {"name": term.replace(" ", "_"), "id": "q",
+                  "input_type": "text"},
+             )),
+            ("heading",
+             lambda term: (
+                 f'<form><section><h2>{term}</h2>'
+                 '<input id="q" name="q" type="text"></section></form>',
+                 {"name": "q", "id": "q", "input_type": "text",
+                  "section_heading": term},
+             )),
+            ("legend",
+             lambda term: (
+                 f'<form><fieldset><legend>{term}</legend>'
+                 '<input id="q" name="q" type="text"></fieldset></form>',
+                 {"name": "q", "id": "q", "input_type": "text",
+                  "fieldset_legend": term},
+             )),
+            ("nearby",
+             lambda term: (
+                 f'<form><p>{term}</p>'
+                 '<input id="q" name="q" type="text"></form>',
+                 {"name": "q", "id": "q", "input_type": "text",
+                  "nearby_text": term},
+             )),
+            ("options",
+             lambda term: (
+                 f'<form><select id="q" name="q">'
+                 f'<option>{term}</option></select></form>',
+                 {"tag": "select", "name": "q", "id": "q",
+                  "input_type": "select", "options": [term]},
+             )),
+        )
+        label_flagged_terms = set()
+        for provider, route_url in routes:
+            for term in terms:
+                for source, build in sources:
+                    if source == "options" and provider == "generic_html":
+                        # Main's generic HTML parser never extracts option
+                        # labels, so it does not flag option-only cases there.
+                        continue
+                    html, metadata = build(term)
+                    baseline = _main_review_reason(metadata)
+                    if baseline not in {"CREDENTIAL_FIELD", "SENSITIVE_FIELD"}:
+                        continue
+                    if source == "label":
+                        label_flagged_terms.add(term)
+                    with self.subTest(provider=provider, term=term,
+                                      source=source, baseline=baseline):
+                        report = analyze_application_form(
+                            provider, html, route_url=route_url)
+                        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                        self.assertEqual(report["reason"],
+                                         "FORM_REQUIRES_HUMAN_REVIEW")
+                        self.assertEqual(report["fields"][0]["review_reason"],
+                                         baseline)
+                        if source != "name":
+                            self.assertNotIn(term, json.dumps(report))
+        # Every sensitive term and taxonomy alias must be flagged by the main
+        # oracle in the label source.
+        self.assertEqual(label_flagged_terms, set(terms))
+
+        legacy_heading_cases = (
+            (
+                '<form><h2>Social Security number</h2>'
+                '<input id="first" name="first" type="text">'
+                '<h2>Contact details</h2>'
+                '<input id="second" name="second" type="text"></form>',
+                ("first", "second"),
+            ),
+            (
+                '<form><input id="before" name="before" type="text">'
+                '<h2>Social Security number</h2>'
+                '<input id="after" name="after" type="text"></form>',
+                ("before", "after"),
+            ),
+        )
+        for provider, route_url in routes:
+            for markup, sensitive_ids in legacy_heading_cases:
+                with self.subTest(provider=provider, markup=markup[:80]):
+                    report = analyze_application_form(
+                        provider, markup, route_url=route_url)
+                    by_id = {field["id"]: field for field in report["fields"]}
+                    for field_id in sensitive_ids:
+                        self.assertEqual(
+                            by_id[field_id]["review_reason"],
+                            "SENSITIVE_FIELD",
+                        )
 
     def test_context_alias_conflict_cannot_demote_sensitive_provider_field(self):
         html = (

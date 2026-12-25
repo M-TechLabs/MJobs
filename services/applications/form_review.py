@@ -97,11 +97,27 @@ class _FormMetadataParser(HTMLParser):
                 self._select = control
         if tag == "option" and self._select is not None:
             self._option = {"parts": []}
+        if tag == "br":
+            self._separate_text()
         self._context.start_tag(tag, values, control=control)
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
         self.handle_endtag(tag)
+
+    def _separate_text(self):
+        for label in self._labels:
+            parts = label["parts"]
+            if parts and not parts[-1].endswith((" ", "\t", "\n", "\r")):
+                parts.append(" ")
+        if self._option is not None:
+            parts = self._option["parts"]
+            if parts and not parts[-1].endswith((" ", "\t", "\n", "\r")):
+                parts.append(" ")
+
+    def handle_comment(self, data):
+        self._separate_text()
+        self._context.boundary()
 
     def handle_data(self, data):
         self._challenge(data)

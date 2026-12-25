@@ -1,5 +1,6 @@
 """Bounded, value-free metadata analysis for synthetic application forms."""
 import json
+import time
 import unittest
 
 from services.applications.form_analysis import (
@@ -178,6 +179,40 @@ class ApplicationFormAnalysisTests(unittest.TestCase):
                 self.assertEqual(field["sensitivity"], "SENSITIVE")
                 self.assertFalse(field["offline_eligible"])
                 self.assertTrue(GreenhouseApplicationAdapter.requires_human_review(analysis))
+
+    def test_boundary_split_sensitive_aliases_and_terms_classify(self):
+        cases = (
+            ("tra vel", "SENSITIVE", "travel"),
+            ("re sume", "SENSITIVE", "resume_upload"),
+            ("will ing to trav el", "SENSITIVE", "travel"),
+            ("work auth ori zation", "SENSITIVE", "work_authorization"),
+            ("pass word", "CREDENTIAL", None),
+            ("s s n", "SENSITIVE", None),
+            ("homepage", "STANDARD", None),
+        )
+        for label, expected, field_id in cases:
+            with self.subTest(label=label):
+                result = analyze_controls([{
+                    "tag": "input", "id": "q", "name": "q",
+                    "input_type": "text", "labels": [label],
+                }])
+                field = result["fields"][0]
+                self.assertEqual(field["sensitivity"], expected)
+                self.assertEqual(field["semantic_field_id"], field_id)
+
+    def test_hundred_long_options_analyze_in_linear_bounded_time(self):
+        options = [(f"{index:03d} " + "word " * 98)[:499]
+                   for index in range(MAX_OPTIONS)]
+        self.assertEqual(len(set(options)), MAX_OPTIONS)
+        started = time.perf_counter()
+        result = analyze_controls([{
+            "tag": "select", "id": "q", "name": "q", "options": options,
+        }])
+        elapsed = time.perf_counter() - started
+
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(len(result["fields"][0]["options"]), MAX_OPTIONS)
+        self.assertLess(elapsed, 1.0)
 
 
 if __name__ == "__main__":
