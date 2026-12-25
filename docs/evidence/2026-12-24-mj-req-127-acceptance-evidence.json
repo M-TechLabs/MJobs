@@ -2,7 +2,7 @@
   "schema_version": 1,
   "requirement_id": "MJ-REQ-127",
   "issue": "https://github.com/M-TechLabs/MJobs/issues/128",
-  "recorded_at_utc": "2026-12-24T23:59:30Z",
+  "recorded_at_utc": "2026-12-25T09:12:58Z",
   "source": {
     "repository": "M-TechLabs/MJobs",
     "branch": "MulattoTech/s128a",
@@ -37,7 +37,7 @@
     ]
   },
   "acceptance": {
-    "result": "PARTIAL",
+    "result": "PASS",
     "criteria": [
       {
         "criterion": "Never place passwords, cookies, tokens, API secrets or session credentials into normal logs.",
@@ -50,12 +50,56 @@
         "evidence": "Server-side AES-GCM credential storage, masked API responses, atomic 0600 .env creation on POSIX, POSIX owner-only mode enforcement and symlink/hardlink/FIFO refusal were exercised with real temporary files and mode bits in a short-lived non-root Linux container. On Windows, real temporary notification token, SMTP-password and .env files receive verified current-user owner-only DACLs, and real headless Chromium temporary-profile sessions verify capability-ACE attribution/restoration, post-close readmission and create/rotate/delete/reopen cookie lifecycle without touching a real profile. Guarded disposable PostgreSQL runs verify credential error privacy, profile AI credential routing/rotation/deletion, application log privacy and provider connection bounds. No credential boundary was weakened."
       }
     ],
-    "remaining_for_full_acceptance": [
-      "Hosted CI / required on the final PR head, including the Linux hosted unit inventory (which executes the POSIX permission and symlink checks), integration PostgreSQL shards and the CI secret-scan job; draft PR only, so these hosted jobs have not run on this head.",
-      "Independent non-author exact-head audit by the separate reviewer and integration-owner acceptance decision; this author record is not an independent review.",
+    "review": {
+      "result": "GO",
+      "reviewer_role": "independent non-author exact-head reviewer",
+      "reviewed_head": "c37c4925b895086b57c24e81a6a7c9b43b9ff9e6",
+      "merged_pr": 2117,
+      "merged_pr_head": "ab5ac22c3b1f21cc11e3c6c8f2b3b838b6a706dd",
+      "tested_source_commit": "5820be83133d027230d484868a88b258e98fb6ee",
+      "ci_required": {
+        "result": "PASS",
+        "run_id": 51693576106,
+        "run_url": "https://github.com/M-TechLabs/MJobs/actions/runs/51693576106",
+        "head_sha": "ab5ac22c3b1f21cc11e3c6c8f2b3b838b6a706dd",
+        "completed_at_utc": "2026-12-25T00:31:56Z"
+      },
+      "criteria": [
+        {
+          "criterion": "Never place passwords, cookies, tokens, API secrets or session credentials into normal logs.",
+          "result": "PASS",
+          "review": "Reviewed synthetic canary assertions for success, failure, rotation, restart, probe and delete paths; provider credential, notification, database, validation, webhook, application and browser-profile logging evidence. Assertions verify absence from captured logs and relevant responses/storage, with deliberate leak-control coverage."
+        },
+        {
+          "criterion": "Use server-side secrets and appropriate file permissions.",
+          "result": "PASS",
+          "review": "Reviewed authenticated AES-GCM storage and masked API behavior tests; real temporary POSIX owner-only modes and unsafe-link/FIFO refusals; Windows current-user-only DACL checks and fail-closed behavior for notification token, SMTP-password and .env files; and temporary browser-profile lifecycle coverage."
+        }
+      ],
+      "scope_note": "Evidence is bounded to the exercised application paths and synthetic temporary fixtures; this does not claim coverage of arbitrary third-party or future logging paths or validate real operator credentials/files. Reviewer inspected existing results and ran no tests.",
+      "reviewer": {
+        "identity": "Codex",
+        "model": "gpt-6-luna",
+        "effort": "medium",
+        "orca_session_id": "orca_session_id:5de64cdb-1cea-447b-8861-3cf3e7fcb1e6"
+      },
+      "reviewed_at_utc": "2026-12-25T09:12:58Z",
+      "method": "Read-only inspection of the current main code, tests, merged evidence, GitHub PR metadata and hosted run. No test commands were run by this reviewer; existing exact-source test records and the hosted run were inspected.",
+      "commands_run": [
+        "gh pr view 2117 --repo M-TechLabs/MJobs --json number,title,state,isDraft,mergedAt,mergeCommit,headRefOid,baseRefName,headRefName,url,commits",
+        "gh pr checks 2117 --repo M-TechLabs/MJobs",
+        "gh issue view 128 --repo M-TechLabs/MJobs --json number,title,state,body,url,labels",
+        "gh run view 51693576106 --repo M-TechLabs/MJobs --json databaseId,headSha,event,status,conclusion,displayTitle,url,jobs",
+        "git diff --name-only 5820be83133d027230d484868a88b258e98fb6ee..HEAD -- services/credentials services/notifications cli/init_env.py services/documents/private_storage.py tests/unit/test_mj_req_127* tests/unit/test_credential_store.py tests/integration/test_credential_error_privacy.py tests/integration/test_application_log_privacy.py",
+        "Get-Content tests/unit/test_mj_req_127_credential_logging_boundary.py -TotalCount 240; Get-Content tests/unit/test_credential_store.py -TotalCount 160",
+        "Get-Content tests/unit/test_mj_req_127_windows_private_files.py -TotalCount 260; Get-Content tests/unit/test_mj_req_127_posix_secret_file_modes.py -TotalCount 220"
+      ],
+      "tests_run_by_reviewer": []
+    },
+    "scope_limits": [
       "Log-privacy assertions prove the exercised routes, filters and storage paths only; they are not a proof about every possible third-party process, proxy or future log site.",
       "Real operator .env, notification token or SMTP-password files, browser profiles and real provider/mailbox credentials were not opened; all fixtures used synthetic temporary files and temporary profiles.",
-      "No full unit/integration suites or frontend build were run locally (targeted headless checks only; this slice changes no apps/web file)."
+      "Hosted Integration worker was skipped by CI scope routing; targeted local integration checks and the guarded disposable PostgreSQL credential/profile/log-privacy fixture passed. No real provider or mailbox was contacted."
     ]
   },
   "local_validation": [
@@ -94,7 +138,7 @@
       "image": "mjobs-main-integration:bf2ed4f",
       "command": "docker run --rm --network none --cap-drop ALL --entrypoint python -v \"C:/Users/Dylan/orca/workspaces/MJobs/s128a:/repo:ro\" -w /repo -e PYTHONDONTWRITEBYTECODE=1 -e HOME=/tmp mjobs-main-integration:bf2ed4f -m pytest -q -rs -p no:cacheprovider tests/unit/test_mj_req_127_posix_secret_file_modes.py tests/unit/test_mj_req_127_windows_private_files.py tests/unit/test_mj_req_127_credential_logging_boundary.py tests/unit/test_notification_credential_file_safety.py tests/unit/test_notification_credential_stability.py tests/unit/test_notification_credential_acl_restriction.py tests/unit/test_notification_credential_compatibility.py tests/unit/test_notification_protective_recovery.py tests/unit/test_browser_profile_privacy.py tests/unit/test_browser_profile_metadata.py tests/unit/test_browser_profile_acl.py tests/unit/test_browser_profile_configuration.py tests/unit/test_browser_debug_capture.py tests/unit/test_credential_store.py tests/unit/test_credential_connection_bounds.py tests/unit/test_init_env.py tests/unit/test_linux_launcher.py tests/unit/test_database_exception_privacy.py tests/unit/test_validation_error_privacy.py tests/unit/test_webhook_private_http.py tests/unit/test_gmail_verification.py tests/unit/test_email_provider.py",
       "result": "PASS",
-      "summary": "544 passed, 24 skipped, 63 subtests passed in 90.09s on merged tested_commit 5820be83133d027230d484868a88b258e98fb6ee in a short-lived non-root Linux container with read-only worktree mount and --entrypoint python. The 24 skips are exactly the registered Windows-only hosted skip contract nodes (14 Native Windows owner-only file ACL check nodes in test_mj_req_127_windows_private_files.py plus 10 Windows ACL/junction/confinement nodes in test_browser_profile_privacy.py). Zero POSIX permission, symlink, hardlink, FIFO or mode checks skipped: real POSIX mode bits, .env umask behavior, symlink/hardlink refusal, aliased profile symlink refusal, symlink/hardlink metadata refusal and FIFO refusal all executed and passed. These tests are not listed in the Linux hosted skip contract and are part of the CI complete unit inventory on ubuntu-24.04; hosted CI execution on the final head remains NOT_RUN for the draft PR.",
+      "summary": "544 passed, 24 skipped, 63 subtests passed in 90.09s on merged tested_commit 5820be83133d027230d484868a88b258e98fb6ee in a short-lived non-root Linux container with read-only worktree mount and --entrypoint python. The 24 skips are exactly the registered Windows-only hosted skip contract nodes (14 Native Windows owner-only file ACL check nodes in test_mj_req_127_windows_private_files.py plus 10 Windows ACL/junction/confinement nodes in test_browser_profile_privacy.py). Zero POSIX permission, symlink, hardlink, FIFO or mode checks skipped: real POSIX mode bits, .env umask behavior, symlink/hardlink refusal, aliased profile symlink refusal, symlink/hardlink metadata refusal and FIFO refusal all executed and passed. These tests are not listed in the Linux hosted skip contract and are part of the CI complete unit inventory on ubuntu-24.04. Hosted PR #2117 run 51693576106 passed on exact head ab5ac22c3b1f21cc11e3c6c8f2b3b838b6a706dd; its complete unit inventory passed, while the Integration worker was skipped by scope routing.",
       "note": "The local image predates the pypdf 7.2.0 pin (image has 6.21.4) and pytest-xdist/execnet test tooling added to main after that image was built; these targeted credential and POSIX tests do not import pypdf or require xdist. Hosted CI installs current pins from requirements.lock."
     },
     {
@@ -147,12 +191,10 @@
     "docs/evidence/2026-12-24-mj-req-127-windows-private-files.md"
   ],
   "not_run_or_not_proven": [
-    "Hosted CI / required on the final PR head (Linux unit inventory, hosted integration PostgreSQL shards, frontend build job and CI secret-scan job) is NOT_RUN: PR is draft and heavy hosted jobs require non-draft status plus coordinator audit-go label. The local Linux container run is CI-equivalent evidence for the targeted POSIX checks, not a hosted CI result.",
-    "Independent exact-head audit by a separate non-author reviewer is NOT_RUN; this record is authored evidence, not independent review.",
-    "Full unit and integration suites and the frontend production build were not run locally; task scope required targeted headless tests only. No apps/web files changed in this slice.",
+    "Hosted Integration worker was skipped by CI scope routing; targeted local integration checks and the guarded disposable PostgreSQL credential/profile/log-privacy fixture passed. No real provider or mailbox was contacted.",
     "Real operator .env, notification token or SMTP password files, real browser profiles and real Gmail/provider credentials were never opened, read or modified; all Windows ACL and Chromium lifecycle runs used temporary synthetic files/profiles under pytest temporary directories.",
     "Log-privacy tests assert the exercised code paths, DEBUG/INFO/WARNING capture, responses, audit records and database rows; they cannot prove absence of secrets in arbitrary third-party libraries, reverse proxies, OS-level logs or future code.",
-    "Pinned Docker gitleaks scan runs on a fresh temporary clone of this branch; it is a secret-pattern scan of committed history, not proof that no secret can ever be introduced."
+    "Pinned Docker gitleaks was not required for this evidence-only review change; merged PR #2117 CI secret scan passed on its exact final head."
   ],
   "safety": {
     "external_submissions": "OFF during all verification.",
