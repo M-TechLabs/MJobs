@@ -1,0 +1,110 @@
+"""Bounded daemon worker calls for synchronous operations that may block.
+
+The caller always returns within its monotonic timeout.  A worker stuck inside a
+native syscall cannot be force-killed in-process, so abandoned work is tracked
+by the caller and any late result is handed to an optional callback on the
+worker thread.  Callers must fail closed for abandoned work and must not reuse
+state that the late operation still owns.
+"""
+from __future__ import annotations
+
+from collections import deque
+import math
+import threading
+
+
+class BoundedCallTimeout(TimeoutError):
+    """The bounded synchronous call did not finish inside its deadline."""
+
+
+class _Job:
+    __slots__ = ("fn", "on_late", "done", "lock", "abandoned", "result", "error")
+
+    def __init__(self, fn, on_late):
+        self.fn = fn
+        self.on_late = on_late
+        self.done = threading.Event()
+        self.lock = threading.Lock()
+        self.abandoned = False
+        self.result = None
+        self.error = None
+
+
+class BoundedCallPool:
+    """Small daemon pool with caller-side deadlines and late-result cleanup."""
+
+    def __init__(self, name, *, max_workers=32):
+        if type(max_workers) is not int or max_workers < 1:
+            raise ValueError("Bounded worker limit must be a positive integer")
+        self._name = name
+        self._max_workers = max_workers
+        self._condition = threading.Condition()
+        self._jobs = deque()
+        self._idle = 0
+        self._workers = 0
+
+    def run(self, fn, timeout, *, on_late=None):
+        if not callable(fn):
+            raise TypeError("Bounded call target must be callable")
+        if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                or not math.isfinite(timeout) or timeout < 0):
+            raise ValueError("Bounded call timeout must be finite and non-negative")
+        if timeout == 0:
+            raise BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
+        job = _Job(fn, on_late)
+        with self._condition:
+            self._jobs.append(job)
+            if self._idle == 0 and self._workers < self._max_workers:
+                self._workers += 1
+                worker = threading.Thread(
+                    target=self._worker_loop,
+                    name=f"{self._name}-{self._workers}",
+                    daemon=True,
+                )
+                worker.start()
+            self._condition.notify()
+        if not job.done.wait(timeout):
+            with job.lock:
+                if not job.done.is_set():
+                    job.abandoned = True
+                    raise BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
+        if job.error is not None:
+            raise job.error
+        return job.result
+
+    def _worker_loop(self):
+        while True:
+            with self._condition:
+                while not self._jobs:
+                    self._idle += 1
+                    try:
+                        self._condition.wait()
+                    finally:
+                        self._idle -= 1
+                job = self._jobs.popleft()
+            self._execute(job)
+
+    @staticmethod
+    def _execute(job):
+        with job.lock:
+            if job.abandoned:
+                job.done.set()
+                return
+        try:
+            result = job.fn()
+        except BaseException as error:  # propagate caller control signals unchanged
+            result = None
+            failure = error
+        else:
+            failure = None
+        with job.lock:
+            late = job.abandoned
+            if not late:
+                job.result = result
+                job.error = failure
+                job.done.set()
+        if late and job.on_late is not None:
+            try:
+                job.on_late(result, failure)
+            except BaseException:
+                pass
