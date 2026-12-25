@@ -105,9 +105,8 @@ change, and the Zoomies pool cache stays off.
 
 ## Start after a reboot
 
-Docker Desktop must be running. Run `pwsh -File ops/local-runners/watchdog.ps1 -Install` once from
-a checkout that stays in place. It sets both switches to `mtl-local`, and the scheduled
-task then starts at each logon.
+Use the [local runner operations checklist](LOCAL_RUNNER_OPS.md) to verify Docker,
+the scheduled tasks and routing after logon.
 
 ## Turn local runners off
 
