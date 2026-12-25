@@ -1,0 +1,280 @@
+{
+  "acceptance_gap": "Before this slice, application detection and validation evidence covered only practice and owned test forms; no repeatable public live-form read-only probe recorded results by provider.",
+  "checked_at_utc": "2026-12-25T14:33:46+00:00",
+  "criteria_not_proven_by_read_only_probe": [
+    "required_fields_are_complete_for_this_applicant",
+    "identity_matches_this_applicant",
+    "contact_information_matches_this_applicant",
+    "selected_resume_is_correct_and_accepted",
+    "selected_cover_letter_is_correct_and_accepted",
+    "all_known_questions_have_correct_answers",
+    "no_mandatory_errors_remain_after_applicant_values_are_entered",
+    "no_hidden_sensitive_question_or_later_captcha_will_appear",
+    "configured_automation_policy_authorizes_submission",
+    "submission_was_accepted_or_completed"
+  ],
+  "done_definition": "For each supplied public provider URL, enforce robots.txt and same-host GET/HEAD only, detect the provider, run its existing analyzer and validator without entering data or submitting, and record sanitized outcomes plus unproven criteria.",
+  "mode": "PUBLIC_READ_ONLY_GET",
+  "requires_submission_to_prove": [
+    "submission_was_accepted_or_completed"
+  ],
+  "results": [
+    {
+      "analysis": {
+        "field_count": null,
+        "reason": "PUBLIC_PAGE_HTTP_ERROR",
+        "status": "NOT_RUN"
+      },
+      "canonical_url": "https://jobs.ashbyhq.com/futurefitai/df12191c-3c81-4750-9a17-4e6f94181599",
+      "criteria_not_proven_by_read_only_probe": [
+        "required_fields_are_complete_for_this_applicant",
+        "identity_matches_this_applicant",
+        "contact_information_matches_this_applicant",
+        "selected_resume_is_correct_and_accepted",
+        "selected_cover_letter_is_correct_and_accepted",
+        "all_known_questions_have_correct_answers",
+        "no_mandatory_errors_remain_after_applicant_values_are_entered",
+        "no_hidden_sensitive_question_or_later_captcha_will_appear",
+        "configured_automation_policy_authorizes_submission",
+        "submission_was_accepted_or_completed"
+      ],
+      "detected_provider": "ashby",
+      "detection": "PASS",
+      "requested_provider": "ashby",
+      "requested_url": "https://jobs.ashbyhq.com/futurefitai/df12191c-3c81-4750-9a17-4e6f94181599",
+      "requires_submission_to_prove": [
+        "submission_was_accepted_or_completed"
+      ],
+      "submission": "NOT_ATTEMPTED",
+      "validation": {
+        "reason": null,
+        "status": "NOT_RUN"
+      }
+    },
+    {
+      "analysis": {
+        "field_count": 0,
+        "reason": "NO_FORM",
+        "status": "UNKNOWN"
+      },
+      "canonical_url": "https://beli.breezy.hr/p/f5e1ac51ce99-software-engineer",
+      "criteria_not_proven_by_read_only_probe": [
+        "required_fields_are_complete_for_this_applicant",
+        "identity_matches_this_applicant",
+        "contact_information_matches_this_applicant",
+        "selected_resume_is_correct_and_accepted",
+        "selected_cover_letter_is_correct_and_accepted",
+        "all_known_questions_have_correct_answers",
+        "no_mandatory_errors_remain_after_applicant_values_are_entered",
+        "no_hidden_sensitive_question_or_later_captcha_will_appear",
+        "configured_automation_policy_authorizes_submission",
+        "submission_was_accepted_or_completed"
+      ],
+      "detected_provider": "breezy",
+      "detection": "PASS",
+      "requested_provider": "breezy",
+      "requested_url": "https://beli.breezy.hr/p/f5e1ac51ce99-software-engineer",
+      "requires_submission_to_prove": [
+        "submission_was_accepted_or_completed"
+      ],
+      "submission": "NOT_ATTEMPTED",
+      "validation": {
+        "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        "status": "REVIEW_REQUIRED"
+      }
+    },
+    {
+      "analysis": {
+        "field_count": 0,
+        "reason": "UNSAFE_TEXT_CONTEXT",
+        "status": "UNKNOWN"
+      },
+      "canonical_url": "https://boards.greenhouse.io/chime/jobs/8662237002",
+      "criteria_not_proven_by_read_only_probe": [
+        "required_fields_are_complete_for_this_applicant",
+        "identity_matches_this_applicant",
+        "contact_information_matches_this_applicant",
+        "selected_resume_is_correct_and_accepted",
+        "selected_cover_letter_is_correct_and_accepted",
+        "all_known_questions_have_correct_answers",
+        "no_mandatory_errors_remain_after_applicant_values_are_entered",
+        "no_hidden_sensitive_question_or_later_captcha_will_appear",
+        "configured_automation_policy_authorizes_submission",
+        "submission_was_accepted_or_completed"
+      ],
+      "detected_provider": "greenhouse",
+      "detection": "PASS",
+      "requested_provider": "greenhouse",
+      "requested_url": "https://job-boards.greenhouse.io/chime/jobs/8662237002",
+      "requires_submission_to_prove": [
+        "submission_was_accepted_or_completed"
+      ],
+      "submission": "NOT_ATTEMPTED",
+      "validation": {
+        "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        "status": "REVIEW_REQUIRED"
+      }
+    },
+    {
+      "analysis": {
+        "field_count": 0,
+        "reason": "UNSAFE_TEXT_CONTEXT",
+        "status": "UNKNOWN"
+      },
+      "canonical_url": "https://jobs.lever.co/curai/46e0dd2f-c1dd-4ca2-9095-5b45f477b656",
+      "criteria_not_proven_by_read_only_probe": [
+        "required_fields_are_complete_for_this_applicant",
+        "identity_matches_this_applicant",
+        "contact_information_matches_this_applicant",
+        "selected_resume_is_correct_and_accepted",
+        "selected_cover_letter_is_correct_and_accepted",
+        "all_known_questions_have_correct_answers",
+        "no_mandatory_errors_remain_after_applicant_values_are_entered",
+        "no_hidden_sensitive_question_or_later_captcha_will_appear",
+        "configured_automation_policy_authorizes_submission",
+        "submission_was_accepted_or_completed"
+      ],
+      "detected_provider": "lever",
+      "detection": "PASS",
+      "requested_provider": "lever",
+      "requested_url": "https://jobs.lever.co/curai/46e0dd2f-c1dd-4ca2-9095-5b45f477b656/apply",
+      "requires_submission_to_prove": [
+        "submission_was_accepted_or_completed"
+      ],
+      "submission": "NOT_ATTEMPTED",
+      "validation": {
+        "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        "status": "REVIEW_REQUIRED"
+      }
+    },
+    {
+      "analysis": {
+        "field_count": 0,
+        "reason": "CHALLENGE_PRESENT",
+        "status": "UNKNOWN"
+      },
+      "canonical_url": "https://advanced.recruitee.com/o/data-engineer",
+      "criteria_not_proven_by_read_only_probe": [
+        "required_fields_are_complete_for_this_applicant",
+        "identity_matches_this_applicant",
+        "contact_information_matches_this_applicant",
+        "selected_resume_is_correct_and_accepted",
+        "selected_cover_letter_is_correct_and_accepted",
+        "all_known_questions_have_correct_answers",
+        "no_mandatory_errors_remain_after_applicant_values_are_entered",
+        "no_hidden_sensitive_question_or_later_captcha_will_appear",
+        "configured_automation_policy_authorizes_submission",
+        "submission_was_accepted_or_completed"
+      ],
+      "detected_provider": "recruitee",
+      "detection": "PASS",
+      "requested_provider": "recruitee",
+      "requested_url": "https://advanced.recruitee.com/o/data-engineer",
+      "requires_submission_to_prove": [
+        "submission_was_accepted_or_completed"
+      ],
+      "submission": "NOT_ATTEMPTED",
+      "validation": {
+        "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        "status": "REVIEW_REQUIRED"
+      }
+    },
+    {
+      "analysis": {
+        "field_count": null,
+        "reason": "ROBOTS_UNAVAILABLE",
+        "status": "NOT_RUN"
+      },
+      "canonical_url": "https://jobs.smartrecruiters.com/cityofnewyork/3743990017084126",
+      "criteria_not_proven_by_read_only_probe": [
+        "required_fields_are_complete_for_this_applicant",
+        "identity_matches_this_applicant",
+        "contact_information_matches_this_applicant",
+        "selected_resume_is_correct_and_accepted",
+        "selected_cover_letter_is_correct_and_accepted",
+        "all_known_questions_have_correct_answers",
+        "no_mandatory_errors_remain_after_applicant_values_are_entered",
+        "no_hidden_sensitive_question_or_later_captcha_will_appear",
+        "configured_automation_policy_authorizes_submission",
+        "submission_was_accepted_or_completed"
+      ],
+      "detected_provider": "smartrecruiters",
+      "detection": "PASS",
+      "requested_provider": "smartrecruiters",
+      "requested_url": "https://jobs.smartrecruiters.com/cityofnewyork/3743990017084126",
+      "requires_submission_to_prove": [
+        "submission_was_accepted_or_completed"
+      ],
+      "submission": "NOT_ATTEMPTED",
+      "validation": {
+        "reason": null,
+        "status": "NOT_RUN"
+      }
+    },
+    {
+      "analysis": {
+        "field_count": 0,
+        "reason": "NO_FORM",
+        "status": "UNKNOWN"
+      },
+      "canonical_url": "https://apply.workable.com/weekday-1/j/504974d4a8",
+      "criteria_not_proven_by_read_only_probe": [
+        "required_fields_are_complete_for_this_applicant",
+        "identity_matches_this_applicant",
+        "contact_information_matches_this_applicant",
+        "selected_resume_is_correct_and_accepted",
+        "selected_cover_letter_is_correct_and_accepted",
+        "all_known_questions_have_correct_answers",
+        "no_mandatory_errors_remain_after_applicant_values_are_entered",
+        "no_hidden_sensitive_question_or_later_captcha_will_appear",
+        "configured_automation_policy_authorizes_submission",
+        "submission_was_accepted_or_completed"
+      ],
+      "detected_provider": "workable",
+      "detection": "PASS",
+      "requested_provider": "workable",
+      "requested_url": "https://apply.workable.com/weekday-1/j/504974D4A8",
+      "requires_submission_to_prove": [
+        "submission_was_accepted_or_completed"
+      ],
+      "submission": "NOT_ATTEMPTED",
+      "validation": {
+        "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+        "status": "REVIEW_REQUIRED"
+      }
+    },
+    {
+      "analysis": {
+        "field_count": 0,
+        "reason": "WORKDAY_DOM_INSPECTION_UNAVAILABLE",
+        "status": "UNKNOWN"
+      },
+      "canonical_url": "https://cisco.wd5.myworkdayjobs.com/en-US/cisco_careers/job/Galway-Ireland/Software-Engineer---App-development_2032132",
+      "criteria_not_proven_by_read_only_probe": [
+        "required_fields_are_complete_for_this_applicant",
+        "identity_matches_this_applicant",
+        "contact_information_matches_this_applicant",
+        "selected_resume_is_correct_and_accepted",
+        "selected_cover_letter_is_correct_and_accepted",
+        "all_known_questions_have_correct_answers",
+        "no_mandatory_errors_remain_after_applicant_values_are_entered",
+        "no_hidden_sensitive_question_or_later_captcha_will_appear",
+        "configured_automation_policy_authorizes_submission",
+        "submission_was_accepted_or_completed"
+      ],
+      "detected_provider": "workday",
+      "detection": "PASS",
+      "requested_provider": "workday",
+      "requested_url": "https://cisco.wd5.myworkdayjobs.com/en-US/cisco_careers/job/Galway-Ireland/Software-Engineer---App-development_2032132",
+      "requires_submission_to_prove": [
+        "submission_was_accepted_or_completed"
+      ],
+      "submission": "NOT_ATTEMPTED",
+      "validation": {
+        "reason": "WORKDAY_DOM_INSPECTION_UNAVAILABLE",
+        "status": "UNKNOWN"
+      }
+    }
+  ],
+  "schema_version": 1
+}
