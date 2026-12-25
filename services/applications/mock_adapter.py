@@ -275,6 +275,24 @@ def _prepared_identity_matches(page, profile, matched_controls):
             and name == profile["name"] and email == profile["email"])
 
 
+_RECEIPT_TIMESTAMP = re.compile(
+    r"^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}"
+    r"(?:\.\d+)?(?:Z|z|(?P<sign>[+-])(?P<offset_hour>\d{2}):(?P<offset_minute>\d{2}))$"
+)
+_MOCK_CONFIRMATION_REFERENCE = re.compile(r"^MOCK-[A-Za-z0-9_-]{1,80}$")
+_MOCK_CONFIRMATION_PREFIXES = (
+    "thank you for applying. application received. application reference: ",
+    "thank you for applying. ",
+    "thank you for applying: ",
+    "application received: ",
+    "we've received your application: ",
+    "confirmation id: ",
+    "application reference: ",
+)
+_APOSTROPHE_TRANSLATION = str.maketrans({
+    "\u2018": "'", "\u2019": "'", "\u02bc": "'",
+    "\uff07": "'", "\u2032": "'",
+})
 MOCK_FORM_MATCH_SELECTORS = {
     "name": 'input[name="name"]',
     "email": 'input[name="email"]',
@@ -517,15 +535,29 @@ def _receipt(client, application, requisition, *, observed_url=None,
             or not isinstance(captured_at, str)):
         return None
     try:
-        timestamp = datetime.fromisoformat(captured_at.replace("Z", "+00:00"))
+        timestamp_match = _RECEIPT_TIMESTAMP.fullmatch(captured_at)
+        if timestamp_match is None:
+            return None
+        offset_hour = timestamp_match.group("offset_hour")
+        offset_minute = timestamp_match.group("offset_minute")
+        if offset_hour is not None and (int(offset_hour) > 23 or int(offset_minute) > 59):
+            return None
+        if captured_at.endswith(("Z", "z")):
+            captured_at = captured_at[:-1] + "+00:00"
+        timestamp = datetime.fromisoformat(captured_at)
     except ValueError:
         return None
     if timestamp.tzinfo is None:
         return None
-    normalized_text = " ".join(confirmation_text.split()).casefold()
-    if not any(phrase in normalized_text for phrase in (
-            "thank you for applying", "application received",
-            "we've received your application", "confirmation id", "application reference")):
+    normalized_text = " ".join(
+        confirmation_text.translate(_APOSTROPHE_TRANSLATION).split()
+    ).casefold()
+    if not _MOCK_CONFIRMATION_REFERENCE.fullmatch(reference):
+        return None
+    if not any(
+        normalized_text == prefix + reference.casefold()
+        for prefix in _MOCK_CONFIRMATION_PREFIXES
+    ):
         return None
     if reference.casefold() not in normalized_text:
         return None

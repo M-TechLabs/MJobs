@@ -124,6 +124,27 @@ known contact prompt. Shared `jobs.dayforcehcm.com` boards, root
 network fetch, browser interaction, or external submission are not implemented.
 Tests: `python -m pytest -q tests/unit/test_dayforce_adapter_contract_361.py`.
 
+## Jobvite review-only adapter (MJ-REQ-122.L03)
+
+`JobviteApplicationAdapter` (`provider="jobvite"`) recognizes only
+`https://jobs.jobvite.com/<tenant>/job/<requisition>` (optional `/apply` and
+tracking query, canonicalized to the job URL) and projects supplied static form
+markup through the shared value-free analyzer. Capabilities declare route
+normalization, form metadata extraction, and human review for uncertainty only;
+document upload, mock fixture upload, live form interaction, and submission are
+false and no action entry points exist. Required, credential, sensitive,
+ambiguous, challenge-protected, and custom-prompt fields remain in review; every
+non-empty label, aria-label, and placeholder must normalize to a known contact
+prompt. Free-form textareas and non-contact or unsupported input controls remain
+in review even with known contact prompts, and markup with unsupported raw-text
+containers fails closed. No network fetch, browser interaction, or external
+submission is implemented. Bounded live read-only validation was NOT_PERFORMED_SITE_RULES:
+the merged terms/robots review
+(`docs/evidence/2026-12-24-mj-req-122-l03-jobvite-live-read.json`) refused any
+automated read because Jobvite's terms bar scraping and robots.txt was
+unavailable (HTTP 404). Tests:
+`python -m pytest -q tests/unit/test_jobvite_adapter_contract_358.py`.
+
 ## SuccessFactors review-only adapter (MJ-REQ-122.L04)
 
 `SuccessFactorsApplicationAdapter` (`provider="successfactors"`) recognizes only

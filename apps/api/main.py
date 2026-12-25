@@ -81,7 +81,7 @@ from apps.api.credential_errors import credential_error_boundary
 from services.credentials.vault import CredentialCipher
 from services.company_discovery.public_client import PublicFetchError
 from services.company_discovery.sources import (list_company_job_sources, set_company_source_watch,
-    list_company_source_view, list_company_source_view_page, set_company_source_pin,
+    list_company_source_view_page, set_company_source_pin,
     set_company_source_enabled, list_company_catalog)
 from services.documents.uploads import MAX_UPLOAD_BYTES, UploadIntegrityError, list_resumes, save_resume, read_resume
 from services.documents.alignment_preview import build_alignment_preview
@@ -1003,6 +1003,7 @@ class JobsListQuery(JobsMembershipQuery):
 
 
 COMPANY_CONTEXT_VIEW_LIMIT = 20
+COMPANY_SOURCE_LEGACY_PAGE_SIZE = 100
 
 
 def _company_sources_pagination_scope(profile_id: str | None) -> str:
@@ -2052,14 +2053,25 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         limit: int | None = Query(default=None, ge=1, le=100),
         cursor: str | None = Query(default=None, min_length=1, max_length=512),
     ):
+        """List company sources, bounded even when cursor pagination is omitted.
+
+        Legacy callers that omit both limit and cursor keep the original
+        {company_sources: [...]} body while the result fits in one 100-row page;
+        once truncated, the response carries explicit total_count/limit/has_more/
+        next_cursor fields so remaining sources stay reachable.
+        """
         from services.company_discovery.company_context import list_company_contexts_page
         paginated = limit is not None or cursor is not None
+        scope = _company_sources_pagination_scope(profile_id)
         if not paginated:
-            rows = list_company_source_view(store, profile_id)
-            total_count = None
+            page_size = COMPANY_SOURCE_LEGACY_PAGE_SIZE
+            offset = 0
+            page = list_company_source_view_page(store, profile_id, limit=page_size, offset=offset)
+            rows = page["company_sources"]
+            total_count = page["total_count"]
+            legacy_truncated = total_count > len(rows)
         else:
             page_size = 40 if limit is None else limit
-            scope = _company_sources_pagination_scope(profile_id)
             offset = _decode_company_sources_cursor(cursor, scope) if cursor is not None else 0
             page = list_company_source_view_page(store, profile_id, limit=page_size, offset=offset)
             rows = page["company_sources"]
@@ -2069,6 +2081,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     409,
                     "Company sources pagination cursor points past available results; refresh the listing",
                 )
+            legacy_truncated = False
         if operation_mode == "FIXTURE" and profile_id:
             from apps.api.fixture_company_monitoring_view import fixture_company_monitoring_view
             for row in rows:
@@ -2081,7 +2094,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 store, row["id"], limit=COMPANY_CONTEXT_VIEW_LIMIT)
             row["company_contexts"] = contexts
             row["company_contexts_truncated"] = truncated
-        if not paginated:
+        if not paginated and not legacy_truncated:
             return {"company_sources": rows}
         has_more = (offset + len(rows)) < total_count
         next_cursor = _encode_company_sources_cursor(scope, offset + len(rows)) if (has_more and rows) else None

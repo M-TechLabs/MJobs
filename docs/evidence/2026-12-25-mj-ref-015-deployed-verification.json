@@ -1,0 +1,130 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-25T02:08:00Z",
+  "issue": 385,
+  "reference_gap_id": "MJ-REF-015",
+  "result": "PARTIAL",
+  "tested_revision": "703041a31433eb08006c2d97c4c59b2ba1b0fc4d",
+  "tested_tree": "fb83d2b7de4dd03e95a49a86f6eff26cf5567124",
+  "files_added": [
+    "tests/integration/test_shared_ai_budget_telemetry_deployed_385.py"
+  ],
+  "scope": [
+    "Adds five opt-in integration proofs for MJ-REF-015 against explicitly disposable loopback PostgreSQL 17 and Redis 7 fixtures: MJOBS_SHARED_ADMISSION_POSTGRES_URL (or MJOBS_TEST_POSTGRES_URL) and MJOBS_AI_REDIS_TEST_URL. Without those variables every test skips as NOT_RUN. Each test class migrates a private PostgreSQL schema with the real Alembic head chain and drops only that schema.",
+    "Deployed PostgreSQL disposition proof: a dispatched released attempt keeps its liability uncertain and blocks acquisition; the operator CLI list, settle and acknowledge workflow applies one atomic integer-USD-micro disposition, rejects a repeated settle without double-charging, preserves full over-liability settled cost, and emits only ledger identifiers, states and micros.",
+    "Deployed PostgreSQL telemetry proof: provider-reported usage.cost settles the shared ledger through an LLMTelemetryEngine using a synthetic httpx.MockTransport response; a safe AI_BUDGET_WARNING event carries no prompt or model; an independent engine connection reads the committed spend and warning gate from PostgreSQL and is refused before any request is sent.",
+    "Deployed Redis/RQ proof: real RQ jobs queued on Redis and executed by a worker subprocess backed by the same PostgreSQL ledger settle estimated cost and block the next RQ job at the task/provider budget with zero requests sent; unknown provider usage leaves an uncertain hold that blocks the next RQ job until an explicit operator settlement unblocks a follow-up RQ job; provider-billed cost, provenance and warnings are sanitized in job receipts with no synthetic prompt.",
+    "On POSIX, the worker bootstrap warms the default telemetry engine and PostgreSQL pool in the RQ worker parent, so each forked work horse must run the registered after-fork reset; the Linux fixture run asserts engine_reset_before_job, child pid differs from the worker parent pid, and child ppid equals the worker parent pid. On Windows RQ runs SimpleWorker in the worker process, so the test asserts that no-fork path instead and still verifies the durable PostgreSQL ledger across separate RQ jobs.",
+    "No product source, planning matrix, progress dashboard, ownership index or external-submission setting was changed. Existing SQLite unit budget/telemetry tests remain the fast regression layer."
+  ],
+  "collision_check": {
+    "basis": "gh pr list --state open (36 PRs) and repository merge queue entries (11) at 2026-12-25T02:06:25Z",
+    "paths": [
+      "tests/integration/test_shared_ai_budget_telemetry_deployed_385.py",
+      "docs/evidence/2026-12-25-mj-ref-015-deployed-verification.json"
+    ],
+    "collisions": []
+  },
+  "environment": {
+    "host_os": "Windows local worktree",
+    "host_python": "3.12.10",
+    "host_packages": {
+      "sqlalchemy": "2.1.10",
+      "psycopg": "3.3.11",
+      "redis": "8.2.1",
+      "rq": "3.1.0",
+      "httpx": "0.29.0",
+      "alembic": "1.20.1"
+    },
+    "docker_server": "29.10.2",
+    "fixture_runner": "tools/dev/prepush.py run_docker_integration (reviewed bounded PostgreSQL 17 + Redis 7 fixture; unique bridge network, ownership labels, TTL/wall-clock bounds, no restarts, tmpfs data, per-service CPU/memory/pids limits, loopback-only published ports, redacted child environment)",
+    "postgres_17_image_id": "sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f",
+    "redis_7_image_id": "sha256:c6eabf748fc7a61dbb5a705c78bcf3d6377b1127a97d0ce965c11c44ba46896f",
+    "linux_fork_container_image": "mjobs-local:spine sha256:cbbfcc9911a69a706a67638f926bebdc3b6e54233e34e7196849288cd5d4aa6f",
+    "linux_fork_container_packages": {
+      "python": "3.12.16",
+      "sqlalchemy": "2.1.1",
+      "psycopg": "3.3.6",
+      "redis": "8.1.0",
+      "rq": "2.12.0",
+      "alembic": "1.20.0"
+    },
+    "provider_transport": "httpx.MockTransport only; no live provider, credential, paid request or external network call",
+    "data": "synthetic prompts and synthetic usage metadata only; temporary private schema and disposable fixture databases"
+  },
+  "runs": [
+    {
+      "kind": "reviewed prepush PostgreSQL 17 + Redis 7 fixture on exact clean tested revision",
+      "command": "python tools/dev/prepush.py --integration --skip-web --integration-target tests/integration/test_shared_ai_budget_telemetry_deployed_385.py --integration-timeout-seconds 300 --budget-seconds 600",
+      "result": "PASS",
+      "targets": 5,
+      "passed": 24,
+      "subtests_passed": 18,
+      "failures": 0,
+      "note": "Includes the four reviewed core cross-platform integration targets plus the new deployed file (5 tests). Steps: diff-check=PASS repository-policy=PASS secret-scan=PASS python-tests=SKIP web=SKIP docker-integration=PASS. Revision line: 703041a31433 (clean). Fixture project mjobs-prepush-90bb3d0026a0 reported Disposed prepush fixture."
+    },
+    {
+      "kind": "targeted deployed integration file on the reviewed host fixture (file-only, Windows SimpleWorker path)",
+      "command": "python -m pytest -q --tb=short tests/integration/test_shared_ai_budget_telemetry_deployed_385.py (launched through tools.dev.prepush.run_docker_integration with a fixture-only command_runner)",
+      "result": "PASS",
+      "passed": 5,
+      "failures": 0,
+      "duration_seconds": 6.98,
+      "note": "Fixture project mjobs-prepush-5cdd38b23014 reported Disposed prepush fixture. Host Python has rq 3.1.0; Windows executes RQ SimpleWorker in the worker process, not os.fork."
+    },
+    {
+      "kind": "real os.fork Linux runner against the same reviewed PostgreSQL 17 + Redis 7 fixture",
+      "command": "python -B -m unittest -v tests.integration.test_shared_ai_budget_telemetry_deployed_385 (inside one-shot mjobs-local:spine container, repository read-only bind mount at tested revision, loopback TCP forwarder to fixture ports, container --rm with exact-name cleanup verification)",
+      "result": "PASS",
+      "passed": 5,
+      "failures": 0,
+      "duration_seconds": 12.781,
+      "note": "Ran 5 tests ... OK with rq 2.12.0 matching requirements pins. POSIX assertions confirmed each RQ job ran in a forked child: engine_reset_before_job=true, child pid != worker parent pid, child ppid == worker parent pid, and the shared PostgreSQL ledger settled/blocked/disposed across jobs. Fixture disposed and the exact-name filter returned no leftover Linux test container."
+    },
+    {
+      "kind": "targeted existing SQLite/unit shared-budget regression on exact tested revision",
+      "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_llm_shared_budget_disposition_385.py tests/unit/test_llm_telemetry_385_shared_budget.py tests/unit/test_sqlite_shared_budget_admission.py",
+      "result": "PASS",
+      "passed": 35,
+      "subtests_passed": 27,
+      "failures": 0,
+      "note": "No PostgreSQL or Redis fixture variables were set for this run; this is the fast unit regression layer only."
+    },
+    {
+      "kind": "no-fixture behavior check",
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_shared_ai_budget_telemetry_deployed_385.py (no MJOBS fixture URLs)",
+      "result": "SKIPPED (NOT_RUN, not a pass)",
+      "skipped": 5,
+      "note": "Confirms the deployed tests are opt-in and never certify deployed behavior without explicit fixture URLs."
+    }
+  ],
+  "validators": [
+    "python -m tools.verification.catalogue: PASS",
+    "python -m tools.verification.progress validate: PASS",
+    "python -m tools.verification.progress_dashboard --check: CURRENT",
+    "python -m tools.verification.reference_provenance: PASS",
+    "python -m tools.ci.check_repository: PASS (0 errors)",
+    "python -m tools.ownership_index --check: PASS (docs/OWNERSHIP_INDEX.json current)",
+    "python -m tools.verification.commit_provenance --commit 703041a31433eb08006c2d97c4c59b2ba1b0fc4d --strict: PASS (1 source file)",
+    "git diff --check: PASS"
+  ],
+  "container_cleanup": {
+    "fixture_projects_disposed": [
+      "mjobs-prepush-90bb3d0026a0",
+      "mjobs-prepush-5cdd38b23014"
+    ],
+    "linux_test_containers_remaining": 0,
+    "prepush_labelled_containers_remaining": 0,
+    "prepush_labelled_networks_remaining": 0,
+    "guard_postgres_profile_containers_remaining": 0,
+    "broad_prune_used": false,
+    "note": "All PostgreSQL 17, Redis 7 and one-shot Linux test containers were removed by their exact fixture/container identity or --rm; post-run Docker filters for com.mjobs.dev.prepush labels and mjobs-ref015-linux names returned no resources. No shared, personal, production, unlabelled or other-project containers were touched."
+  },
+  "limitations_and_remaining": [
+    "MJ-REF-015 stays PARTIAL; this slice changes tests and evidence only and does not update planning matrices, REQUIREMENT_INDEX, PROGRESS_DASHBOARD, PROGRESS_CARD or issue closure.",
+    "Remaining MJ-REF-015 slices are not included: provider invoice reconciliation beyond provider-reported usage.cost (currency conversion, aggregate invoices, tax/credits), persisted fallback-chain configuration and durable_evaluation.py wiring, and the separate matrix/dashboard acceptance update.",
+    "No live provider, paid API, credential, browser/Chromium check, web build, full test suite, guarded full Compose stack, hosted CI / required, hosted integration shard or independent non-author review was run; local gitleaks was NOT_RUN (CI secret-scan remains authoritative; prepush performed its scoped local working-tree/branch-diff scan).",
+    "The Windows host fixture ran the workstation's rq 3.1.0 and SimpleWorker because os.fork is unavailable there; the Linux container rerun with the pinned rq 2.12.0 image dependency provided the real os.fork/reset proof. RQ runs were synthetic local jobs, not live provider workloads.",
+    "External application submission remains OFF and was not enabled or exercised."
+  ]
+}

@@ -991,10 +991,18 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
         start_tls = http_transport._Stream.start_tls
 
         def delayed_transport_exit(stream, *args, **kwargs):
+            entry = time.monotonic()
             try:
                 return start_tls(stream, *args, **kwargs)
             finally:
-                time.sleep(1.2)
+                # Complete the injected exit 2.0 s after start_tls entry, the
+                # clock the oracle uses: above its strict 1.8 s deadline bound
+                # and below its 2.2 s observation window. The production budget
+                # starts earlier, so pre-transport setup delay on a loaded
+                # runner must not shrink the deliberate violation.
+                remaining = entry + 2.0 - time.monotonic()
+                if remaining > 0:
+                    time.sleep(remaining)
 
         with patch.object(http_transport._Stream, "start_tls", delayed_transport_exit):
             with self.assertRaisesRegex(AssertionError, "TLS transport exceeded the operation deadline"):
@@ -1002,12 +1010,27 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
 
     def test_http_deadline_oracle_rejects_delayed_stream_close(self):
         stream_close = http_transport._Stream.close
+        connect_tcp = http_transport._Backend.connect_tcp
+        transport_entries = []
+
+        def record_transport_entry(backend, *args, **kwargs):
+            transport_entries.append(time.monotonic())
+            return connect_tcp(backend, *args, **kwargs)
 
         def delayed_stream_close(stream):
             stream_close(stream)
-            time.sleep(1.2)
+            # Complete the injected close 2.0 s after transport entry, the
+            # clock the oracle uses: above its strict 1.8 s deadline bound and
+            # below its 2.2 s observation window. The production budget starts
+            # earlier, so pre-transport setup delay on a loaded runner must not
+            # shrink the deliberate violation below the assertion threshold.
+            if transport_entries:
+                remaining = transport_entries[0] + 2.0 - time.monotonic()
+                if remaining > 0:
+                    time.sleep(remaining)
 
-        with patch.object(http_transport._Stream, "close", delayed_stream_close):
+        with patch.object(http_transport._Backend, "connect_tcp", record_transport_entry), \
+                patch.object(http_transport._Stream, "close", delayed_stream_close):
             with self.assertRaisesRegex(AssertionError, "HTTP transport exceeded the operation deadline"):
                 self.run_source("body-drip")
 
