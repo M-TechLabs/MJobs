@@ -7,21 +7,31 @@ not inspect employer pages, attach files, or submit applications.
 """
 from collections.abc import Mapping
 
-from services.applications.upload_integrity import UploadSnapshot, snapshot_bytes
+from services.applications.upload_integrity import (
+    MAX_TOTAL_BYTES, UploadSnapshot, snapshot_bytes,
+)
 
 
-_SUPPORTED_KINDS = ("resume", "cover-letter")
+_PREPARED_KINDS = ("resume", "cover-letter")
+_SUPPORTING_KIND = "supporting-document"
+_SUPPORTED_KINDS = (*_PREPARED_KINDS, _SUPPORTING_KIND)
+_MAX_FIELDS = 3
+_MAX_SUPPORTING = 5
+_MAX_SNAPSHOTS = len(_PREPARED_KINDS) + _MAX_SUPPORTING
 
 
 def preflight_workday_uploads(file_fields, snapshots):
     """Validate supported Workday file slots against immutable snapshots.
 
     A resume snapshot is required when a recognized resume slot exists. A
-    cover letter is required only when its recognized slot is required. Every
-    supplied snapshot must match exactly one unambiguous supported slot. The
-    result contains digest-only manifests, never document values or bytes.
+    cover letter is required only when its recognized slot is required. A
+    required supporting-document slot needs at least one snapshot, and up to
+    five distinct supporting documents are accepted in selected order. Every
+    supplied snapshot must match exactly one unambiguous supported slot, and
+    each prepared kind may appear at most once. The result contains
+    digest-only manifests, never document values or bytes.
     """
-    if not isinstance(file_fields, (list, tuple)) or len(file_fields) > 2:
+    if not isinstance(file_fields, (list, tuple)) or len(file_fields) > _MAX_FIELDS:
         raise ValueError("WORKDAY_UPLOAD_FIELDS_INVALID")
     fields = {}
     for field in file_fields:
@@ -34,13 +44,15 @@ def preflight_workday_uploads(file_fields, snapshots):
             raise ValueError("WORKDAY_UPLOAD_FIELDS_INVALID")
         fields[field["kind"]] = field
 
-    if not isinstance(snapshots, (list, tuple)) or len(snapshots) > 2:
+    if not isinstance(snapshots, (list, tuple)) or len(snapshots) > _MAX_SNAPSHOTS:
         raise ValueError("WORKDAY_UPLOAD_SET_INVALID")
     by_kind = {}
+    supporting = []
+    total_bytes = 0
     for snapshot in snapshots:
         if not isinstance(snapshot, UploadSnapshot) or snapshot.kind not in _SUPPORTED_KINDS:
             raise ValueError("WORKDAY_UPLOAD_SET_INVALID")
-        if snapshot.kind in by_kind or snapshot.kind not in fields:
+        if snapshot.kind not in fields:
             raise ValueError("WORKDAY_UPLOAD_SET_INVALID")
         try:
             verified = snapshot_bytes(
@@ -49,12 +61,27 @@ def preflight_workday_uploads(file_fields, snapshots):
             )
         except (TypeError, ValueError):
             raise ValueError("WORKDAY_UPLOAD_SNAPSHOT_INVALID") from None
-        by_kind[snapshot.kind] = verified
+        total_bytes += len(verified.content)
+        if total_bytes > MAX_TOTAL_BYTES:
+            raise ValueError("WORKDAY_UPLOAD_SET_INVALID")
+        if snapshot.kind == _SUPPORTING_KIND:
+            if (len(supporting) >= _MAX_SUPPORTING
+                    or any(item.document_id == verified.document_id for item in supporting)):
+                raise ValueError("WORKDAY_UPLOAD_SET_INVALID")
+            supporting.append(verified)
+        elif snapshot.kind in by_kind:
+            raise ValueError("WORKDAY_UPLOAD_SET_INVALID")
+        else:
+            by_kind[snapshot.kind] = verified
 
     if "resume" in fields and "resume" not in by_kind:
         raise ValueError("WORKDAY_UPLOAD_REQUIRED_MISSING")
     if (fields.get("cover-letter", {}).get("required")
             and "cover-letter" not in by_kind):
         raise ValueError("WORKDAY_UPLOAD_REQUIRED_MISSING")
+    if fields.get(_SUPPORTING_KIND, {}).get("required") and not supporting:
+        raise ValueError("WORKDAY_UPLOAD_REQUIRED_MISSING")
 
-    return [by_kind[kind].manifest() for kind in _SUPPORTED_KINDS if kind in by_kind]
+    manifest = [by_kind[kind].manifest() for kind in _PREPARED_KINDS if kind in by_kind]
+    manifest.extend(item.manifest() for item in supporting)
+    return manifest

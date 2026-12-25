@@ -68,6 +68,14 @@ def _endpoint(tenant, provider='greenhouse'):
         raise PublicFetchError('COMPANY_ATS_ENUMERATION_UNSUPPORTED') from None
 
 
+def route_intent_collector_endpoint(provider, tenant):
+    """Build the canonical endpoint shared by route approval and enrollment."""
+    try:
+        return _endpoint(tenant, provider)
+    except PublicFetchError:
+        raise ValueError('VERIFIED_ROUTE_DISCOVERY_TENANT_CHANGED') from None
+
+
 def _audit_instant(value):
     if not isinstance(value, str):
         raise PublicFetchError('DISCOVERY_ATTEMPT_CHANGED')
