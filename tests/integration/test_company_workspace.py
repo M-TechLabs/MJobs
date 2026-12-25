@@ -147,7 +147,8 @@ class CompanyWorkspaceTests(unittest.TestCase):
         self.assertEqual(body["notes"][0]["text"], "Ask about on-call rotation.")
         self.assertEqual(body["sources"][0]["id"], self.source["id"])
         self.assertEqual(body["source_listing"], {
-            "limit": 100, "total_count": 1, "truncated": False,
+            "limit": 100, "offset": 0, "total_count": 1,
+            "has_more": False, "next_cursor": None, "truncated": False,
         })
         self.assertEqual(body["sources"][0]["last_success"], "2026-10-08T09:55:00Z")
         self.assertNotIn("token=secret", body["sources"][0]["career_url"] or "")
@@ -381,7 +382,8 @@ class CompanyWorkspaceTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in body["sources"]], all_ids)
         self.assertEqual([row["source_id"] for row in body["source_health"]], all_ids)
         self.assertEqual(body["source_listing"], {
-            "limit": 100, "total_count": 100, "truncated": False,
+            "limit": 100, "offset": 0, "total_count": 100,
+            "has_more": False, "next_cursor": None, "truncated": False,
         })
         self.assertEqual(body["source_snapshot"]["source_ids"], all_ids)
 
@@ -419,9 +421,14 @@ class CompanyWorkspaceTests(unittest.TestCase):
         body = response.json()
         self.assertEqual([row["id"] for row in body["sources"]], expected_ids)
         self.assertEqual([row["source_id"] for row in body["source_health"]], expected_ids)
-        self.assertEqual(body["source_listing"], {
-            "limit": 100, "total_count": 101, "truncated": True,
-        })
+        listing = body["source_listing"]
+        self.assertEqual(listing["limit"], 100)
+        self.assertEqual(listing["offset"], 0)
+        self.assertEqual(listing["total_count"], 101)
+        self.assertTrue(listing["has_more"])
+        self.assertTrue(listing["truncated"])
+        self.assertIsInstance(listing["next_cursor"], str)
+        self.assertTrue(listing["next_cursor"])
         self.assertEqual(body["source_snapshot"]["source_ids"], expected_ids)
         self.assertNotIn(omitted_id, [row["id"] for row in body["sources"]])
         self.assertNotIn(omitted_id, [row["source_id"] for row in body["source_health"]])
@@ -430,6 +437,179 @@ class CompanyWorkspaceTests(unittest.TestCase):
         evidence = {row["id"]: row for row in body["discovery_evidence"]}
         self.assertEqual(evidence["profile-event-omitted-source"]["source_id"], omitted_id)
         self.assertEqual(evidence["source-history-omitted-source"]["source_id"], omitted_id)
+
+    def test_workspace_source_cursor_paginates_all_sources_in_deterministic_order(self):
+        bulk_ids = self._add_bulk_sources(6)
+        all_ids = sorted([self.source["id"], *bulk_ids])
+        self.assertEqual(len(all_ids), 7)
+        before = self._database_snapshot()
+        seen = []
+        offsets = []
+        cursor = None
+        while True:
+            params = {"limit": 3}
+            if cursor is not None:
+                params["cursor"] = cursor
+            response = self.client.get(
+                "/profiles/fixture/companies/acme/workspace", params=params,
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            body = response.json()
+            listing = body["source_listing"]
+            self.assertEqual(listing["limit"], 3)
+            self.assertEqual(listing["offset"], len(seen))
+            self.assertEqual(listing["total_count"], 7)
+            page_ids = [row["id"] for row in body["sources"]]
+            self.assertEqual(len(page_ids), min(3, 7 - len(seen)))
+            self.assertEqual(
+                [row["source_id"] for row in body["source_health"]], page_ids,
+            )
+            self.assertEqual(body["source_snapshot"]["source_ids"], page_ids)
+            self.assertTrue(listing["truncated"])
+            seen.extend(page_ids)
+            offsets.append(listing["offset"])
+            if not listing["has_more"]:
+                self.assertIsNone(listing["next_cursor"])
+                break
+            self.assertIsInstance(listing["next_cursor"], str)
+            self.assertTrue(listing["next_cursor"])
+            cursor = listing["next_cursor"]
+        self.assertEqual(seen, all_ids)
+        self.assertEqual(len(seen), len(set(seen)))
+        self.assertEqual(offsets, [0, 3, 6])
+        self.assertEqual(self._database_snapshot(), before)
+
+    def test_workspace_second_source_page_preserves_complete_attribution(self):
+        bulk_ids = self._add_bulk_sources(100)
+        all_ids = sorted([self.source["id"], *bulk_ids])
+        self.assertEqual(len(all_ids), 101)
+        first = self.client.get("/profiles/fixture/companies/acme/workspace")
+        self.assertEqual(first.status_code, 200, first.text)
+        first_body = first.json()
+        self.assertEqual([row["id"] for row in first_body["sources"]], all_ids[:100])
+        cursor = first_body["source_listing"]["next_cursor"]
+        self.assertIsInstance(cursor, str)
+        second_id = all_ids[100]
+        job_id = "job-second-source-page"
+        self._add_matched_job(job_id)
+        with self.store.engine.begin() as connection:
+            for posting_id, source_id in (
+                ("posting-first-page-source", self.source["id"]),
+                ("posting-second-page-source", second_id),
+            ):
+                upsert(connection, m.postings, {
+                    "id": posting_id, "job_id": job_id,
+                    "source": "company-feed:" + source_id,
+                    "source_job_id": posting_id,
+                    "source_url": "https://careers.example/" + posting_id,
+                    "application_url": "https://careers.example/apply/" + posting_id,
+                    "raw": {}, "fetched_at": "2026-10-08T09:00:00Z",
+                })
+            for event_id, source_id in (
+                ("profile-event-first-page-source", self.source["id"]),
+                ("profile-event-second-page-source", second_id),
+            ):
+                upsert(connection, m.audit, {
+                    "id": event_id, "entity_id": "fixture",
+                    "action": "COMPANY_DISCOVERED",
+                    "payload": {"company_id": "acme", "company_source_id": source_id},
+                    "timestamp": "2026-10-08T12:10:00Z",
+                })
+        response = self.client.get(
+            "/profiles/fixture/companies/acme/workspace", params={"cursor": cursor},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual([row["id"] for row in body["sources"]], [second_id])
+        self.assertEqual(
+            [row["source_id"] for row in body["source_health"]], [second_id],
+        )
+        self.assertEqual(body["source_listing"], {
+            "limit": 100, "offset": 100, "total_count": 101,
+            "has_more": False, "next_cursor": None, "truncated": True,
+        })
+        self.assertEqual(body["source_snapshot"]["source_ids"], [second_id])
+        job = next(row for row in body["jobs"] if row["id"] == job_id)
+        self.assertEqual(job["source_ids"], sorted([self.source["id"], second_id]))
+        evidence = {row["id"]: row for row in body["discovery_evidence"]}
+        self.assertEqual(
+            evidence["profile-event-first-page-source"]["source_id"], self.source["id"],
+        )
+        self.assertEqual(
+            evidence["profile-event-second-page-source"]["source_id"], second_id,
+        )
+
+    def test_workspace_rejects_invalid_foreign_and_stale_source_cursors(self):
+        from services.company_discovery.company_workspace import (
+            _encode_source_cursor, _source_cursor_scope,
+        )
+        with self.store.engine.begin() as connection:
+            record_company_discovered(connection, "other", "acme")
+        self._add_bulk_sources(1)
+        invalid = self.client.get(
+            "/profiles/fixture/companies/acme/workspace",
+            params={"cursor": "not-a-valid-cursor"},
+        )
+        self.assertEqual(invalid.status_code, 422, invalid.text)
+        self.assertEqual(invalid.json()["detail"], {
+            "code": "COMPANY_WORKSPACE_SOURCE_CURSOR_INVALID",
+        })
+        first = self.client.get(
+            "/profiles/fixture/companies/acme/workspace", params={"limit": 1},
+        )
+        self.assertEqual(first.status_code, 200, first.text)
+        cursor = first.json()["source_listing"]["next_cursor"]
+        self.assertIsInstance(cursor, str)
+        foreign = self.client.get(
+            "/profiles/other/companies/acme/workspace", params={"cursor": cursor},
+        )
+        self.assertEqual(foreign.status_code, 422, foreign.text)
+        self.assertEqual(foreign.json()["detail"], {
+            "code": "COMPANY_WORKSPACE_SOURCE_CURSOR_INVALID",
+        })
+        changed_limit = self.client.get(
+            "/profiles/fixture/companies/acme/workspace",
+            params={"limit": 2, "cursor": cursor},
+        )
+        self.assertEqual(changed_limit.status_code, 200, changed_limit.text)
+        self.assertEqual(changed_limit.json()["source_listing"]["offset"], 1)
+        stale = self.client.get(
+            "/profiles/fixture/companies/acme/workspace",
+            params={"cursor": _encode_source_cursor(
+                _source_cursor_scope("fixture", "acme"), 50)},
+        )
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(stale.json()["detail"], {
+            "code": "COMPANY_WORKSPACE_SOURCE_CURSOR_OUT_OF_RANGE",
+        })
+        zero = self.client.get(
+            "/profiles/fixture/companies/acme/workspace",
+            params={"cursor": _encode_source_cursor(
+                _source_cursor_scope("fixture", "acme"), 0)},
+        )
+        self.assertEqual(zero.status_code, 422, zero.text)
+        self.assertEqual(zero.json()["detail"], {
+            "code": "COMPANY_WORKSPACE_SOURCE_CURSOR_INVALID",
+        })
+        for value in ("0", "101"):
+            bad_limit = self.client.get(
+                "/profiles/fixture/companies/acme/workspace",
+                params={"limit": value},
+            )
+            self.assertEqual(bad_limit.status_code, 422, bad_limit.text)
+
+    def test_workspace_source_limit_service_validation_rejects_out_of_range(self):
+        from services.company_discovery.company_workspace import build_company_workspace
+
+        for limit in (0, 101, True):
+            with self.subTest(limit=limit):
+                with self.assertRaises(ValueError) as raised:
+                    build_company_workspace(
+                        self.store, "fixture", "acme", source_limit=limit,
+                    )
+                self.assertEqual(
+                    str(raised.exception), "COMPANY_WORKSPACE_SOURCE_LIMIT_INVALID",
+                )
 
     def test_current_blocked_monitor_takes_precedence_over_later_refresh_failure(self):
         with self.store.engine.begin() as connection:

@@ -123,7 +123,10 @@ type WorkspaceSnapshot = {
 
 type SourceListing = {
   limit: number;
+  offset: number;
   total_count: number;
+  has_more: boolean;
+  next_cursor: string | null;
   truncated: boolean;
 };
 
@@ -301,18 +304,42 @@ function parseSourceHealth(value: unknown): SourceHealthEntry {
 function parseSourceListing(value: unknown, listedCount: number): SourceListing {
   if (!isRecord(value)
       || typeof value.limit !== 'number' || !Number.isInteger(value.limit) || value.limit < 1
+      || value.limit > 100
+      || typeof value.offset !== 'number' || !Number.isInteger(value.offset) || value.offset < 0
       || typeof value.total_count !== 'number' || !Number.isInteger(value.total_count)
       || value.total_count < 0
+      || typeof value.has_more !== 'boolean'
       || typeof value.truncated !== 'boolean'
+      || !(value.next_cursor === null
+        || (typeof value.next_cursor === 'string'
+          && value.next_cursor.length > 0
+          && value.next_cursor.length <= 512
+          && !/[\u0000-\u0020\u007f]/.test(value.next_cursor)))
+      || listedCount > value.limit
       || value.total_count < listedCount
+      || value.offset + listedCount > value.total_count
+      || value.has_more !== (value.offset + listedCount < value.total_count)
+      || value.has_more !== (value.next_cursor !== null)
       || value.truncated !== (value.total_count > listedCount)) {
     throw new Error('Company workspace source listing readback was invalid.');
   }
   return {
     limit: value.limit,
+    offset: value.offset,
     total_count: value.total_count,
+    has_more: value.has_more,
+    next_cursor: value.next_cursor,
     truncated: value.truncated,
   };
+}
+
+function formatSourceCount(listing: SourceListing, shownCount: number): string {
+  if (listing.total_count === 0) return pluralize(0, 'source');
+  if (shownCount === 0) return `0 of ${pluralize(listing.total_count, 'source')}`;
+  if (listing.offset === 0 && shownCount === listing.total_count) {
+    return pluralize(shownCount, 'source');
+  }
+  return `Showing ${listing.offset + 1}–${listing.offset + shownCount} of ${pluralize(listing.total_count, 'source')}`;
 }
 
 function parseJob(value: unknown): WorkspaceJob {
@@ -493,6 +520,12 @@ function workspaceErrorMessage(reason: unknown): string {
   if (code === 'COMPANY_WORKSPACE_COMPANY_ID_INVALID') {
     return 'The requested company identifier is invalid.';
   }
+  if (code === 'COMPANY_WORKSPACE_SOURCE_CURSOR_INVALID') {
+    return 'The requested source page cursor is invalid. Reload the workspace.';
+  }
+  if (code === 'COMPANY_WORKSPACE_SOURCE_CURSOR_OUT_OF_RANGE') {
+    return 'The requested source page is no longer available. Reload the workspace.';
+  }
   if (reason instanceof Error && reason.message.trim()) return reason.message;
   return 'Company intelligence workspace could not be loaded.';
 }
@@ -515,6 +548,8 @@ export function CompanyIntelligenceWorkspace({
   const [loading, setLoading] = useState(false);
   const [error, setError] = useState('');
   const [errorScope, setErrorScope] = useState('');
+  const [sourceCursors, setSourceCursors] = useState<Array<string | null>>([null]);
+  const [sourcePageIndex, setSourcePageIndex] = useState(0);
   const sequence = useRef(0);
   const abortRef = useRef<AbortController | null>(null);
   const loadedForRef = useRef('');
@@ -522,7 +557,12 @@ export function CompanyIntelligenceWorkspace({
   const scopeRef = useRef(scopeKey);
   scopeRef.current = scopeKey;
 
-  async function loadWorkspace(targetProfileId: string, targetCompanyId: string) {
+  async function loadWorkspace(
+    targetProfileId: string,
+    targetCompanyId: string,
+    cursor: string | null = null,
+    page?: { cursors: Array<string | null>; index: number },
+  ) {
     const targetScope = `${targetProfileId}\u0000${targetCompanyId}`;
     const expected = ++sequence.current;
     abortRef.current?.abort();
@@ -532,13 +572,19 @@ export function CompanyIntelligenceWorkspace({
     setError('');
     setErrorScope('');
     try {
+      const basePath = `/profiles/${encodeURIComponent(targetProfileId)}/companies/${encodeURIComponent(targetCompanyId)}/workspace`;
+      const path = cursor ? `${basePath}?cursor=${encodeURIComponent(cursor)}` : basePath;
       const value = await api<unknown>(
-        `/profiles/${encodeURIComponent(targetProfileId)}/companies/${encodeURIComponent(targetCompanyId)}/workspace`,
+        path,
         controller ? { signal: controller.signal } : undefined,
       );
       if (sequence.current !== expected || scopeRef.current !== targetScope) return;
       const parsed = parseWorkspace(value, targetProfileId, targetCompanyId);
       if (sequence.current !== expected || scopeRef.current !== targetScope) return;
+      if (page) {
+        setSourceCursors(page.cursors);
+        setSourcePageIndex(page.index);
+      }
       setWorkspace(parsed);
       setLoadedScope(targetScope);
       loadedForRef.current = targetScope;
@@ -562,6 +608,8 @@ export function CompanyIntelligenceWorkspace({
     setError('');
     setErrorScope('');
     loadedForRef.current = '';
+    setSourceCursors([null]);
+    setSourcePageIndex(0);
     return () => {
       sequence.current += 1;
       abortRef.current?.abort();
@@ -576,8 +624,32 @@ export function CompanyIntelligenceWorkspace({
 
   const visibleWorkspace = loadedScope === scopeKey ? workspace : null;
   const visibleError = errorScope === scopeKey ? error : '';
+  const currentSourceCursor = sourceCursors[sourcePageIndex] ?? null;
   const sourceById = new Map((visibleWorkspace?.sources || []).map(source => [source.id, source]));
   const jobTitleById = new Map((visibleWorkspace?.jobs || []).map(job => [job.id, job.title]));
+
+  function previousSourcePage() {
+    if (!visibleWorkspace || sourcePageIndex <= 0 || busy || loading) return;
+    const previousIndex = sourcePageIndex - 1;
+    const previousCursor = sourceCursors[previousIndex] ?? null;
+    void loadWorkspace(profileId, companyId, previousCursor, {
+      cursors: sourceCursors, index: previousIndex,
+    });
+  }
+
+  function nextSourcePage() {
+    if (!visibleWorkspace || busy || loading) return;
+    const nextCursor = visibleWorkspace.source_listing.next_cursor;
+    if (!visibleWorkspace.source_listing.has_more || !nextCursor) return;
+    const nextIndex = sourcePageIndex + 1;
+    const nextCursors = sourceCursors.length > nextIndex
+      ? sourceCursors.slice(0, nextIndex)
+      : [...sourceCursors];
+    nextCursors[nextIndex] = nextCursor;
+    void loadWorkspace(profileId, companyId, nextCursor, {
+      cursors: nextCursors, index: nextIndex,
+    });
+  }
 
   return (
     <section
@@ -599,7 +671,7 @@ export function CompanyIntelligenceWorkspace({
           size="small"
           disabled={busy || loading}
           loading={loading}
-          onClick={() => void loadWorkspace(profileId, companyId)}
+          onClick={() => void loadWorkspace(profileId, companyId, currentSourceCursor)}
         >
           {loading ? 'Loading workspace…' : visibleWorkspace ? 'Reload workspace' : 'Load workspace'}
         </Button>
@@ -627,7 +699,7 @@ export function CompanyIntelligenceWorkspace({
               variant="secondary"
               size="small"
               disabled={busy || loading}
-              onClick={() => void loadWorkspace(profileId, companyId)}
+              onClick={() => void loadWorkspace(profileId, companyId, currentSourceCursor)}
             >
               Retry workspace
             </Button>
@@ -662,9 +734,9 @@ export function CompanyIntelligenceWorkspace({
               <dt>Evidence counts</dt>
               <dd className="num">
                 {pluralize(visibleWorkspace.domains.length, 'verified domain')}
-                {' · '}{visibleWorkspace.source_listing.truncated
-                  ? `Showing ${visibleWorkspace.sources.length} of ${visibleWorkspace.source_listing.total_count} sources`
-                  : pluralize(visibleWorkspace.sources.length, 'source')}
+                {' · '}{formatSourceCount(
+                  visibleWorkspace.source_listing, visibleWorkspace.sources.length,
+                )}
                 {' · '}{pluralize(visibleWorkspace.jobs.length, 'job')}
                 {' · '}{pluralize(visibleWorkspace.applications.length, 'application')}
               </dd>
@@ -756,14 +828,48 @@ export function CompanyIntelligenceWorkspace({
                 })}
               </ul>
             )}
-            {visibleWorkspace.source_listing.truncated && (
-              <p className="muted num" role="status">
-                Showing the first {visibleWorkspace.sources.length} of{' '}
-                {visibleWorkspace.source_listing.total_count} sources
-                {' '}(limit {visibleWorkspace.source_listing.limit});{' '}
-                {visibleWorkspace.source_listing.total_count - visibleWorkspace.sources.length}{' '}
-                more not listed. Job and discovery-evidence attribution still includes all company sources.
-              </p>
+            {(visibleWorkspace.source_listing.has_more
+              || sourcePageIndex > 0
+              || visibleWorkspace.source_listing.total_count > visibleWorkspace.sources.length) && (
+              <div
+                className="company-sources-pagination"
+                role="region"
+                aria-label={`Source listing pagination for ${companyName}`}
+              >
+                <p className="company-sources-pagination-status" role="status" aria-live="polite">
+                  Page {sourcePageIndex + 1} · showing sources{' '}
+                  {visibleWorkspace.sources.length === 0
+                    ? 0
+                    : `${visibleWorkspace.source_listing.offset + 1}–${visibleWorkspace.source_listing.offset + visibleWorkspace.sources.length}`}
+                  {' '}of {visibleWorkspace.source_listing.total_count}
+                  {' · '}Job and discovery-evidence attribution still includes all company sources.
+                </p>
+                <div className="company-sources-pagination-actions">
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    disabled={busy || loading || sourcePageIndex <= 0}
+                    onClick={previousSourcePage}
+                  >
+                    Previous sources
+                  </Button>
+                  <Button
+                    type="button"
+                    variant="secondary"
+                    size="small"
+                    disabled={
+                      busy || loading
+                      || !visibleWorkspace.source_listing.has_more
+                      || !visibleWorkspace.source_listing.next_cursor
+                    }
+                    loading={loading}
+                    onClick={nextSourcePage}
+                  >
+                    {loading ? 'Loading…' : 'Next sources'}
+                  </Button>
+                </div>
+              </div>
             )}
           </section>
 
