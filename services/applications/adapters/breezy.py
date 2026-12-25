@@ -543,18 +543,35 @@ class BreezyApplicationAdapter:
             return {"status": "UNKNOWN", "reason": "FORM_CHANGED"}
         if self._review_required_for_page(page, current):
             return {"status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW"}
+        if check is not None:
+            check()
         try:
             validity = call_bounded_browser_operation(
                 page, page.locator("form"), "evaluate",
-                "form => Array.from(form.querySelectorAll('input:not([type=\"file\"]), select, textarea')).every(node => !node.willValidate || node.validity.valid)",
+                'form => Array.from(form.querySelectorAll('
+                '\'input:not([type="file"]), select, textarea\')).map(node => ({'
+                "validates: Boolean(node.willValidate), "
+                "valid: Boolean(node.validity && node.validity.valid)"
+                "}))",
                 check=check,
             )
         except (OperationCancelled, OperationTimedOut, OperationControlUnavailable):
             raise
         except Exception:
+            if check is not None:
+                check()
             return {"status": "UNKNOWN", "reason": "FORM_VALIDATION_UNAVAILABLE"}
-        return ({"status": "PASS", "reason": None} if validity is True else
-                {"status": "REVIEW_REQUIRED", "reason": "FORM_FIELDS_INVALID"})
+        if check is not None:
+            check()
+        non_file_fields = [field for field in current["fields"]
+                           if (field.get("input_type") or "").casefold() != "file"]
+        if not isinstance(validity, list) or len(validity) != len(non_file_fields):
+            return {"status": "UNKNOWN", "reason": "FORM_CONTROL_COUNT_CHANGED"}
+        if any(not isinstance(item, Mapping)
+               or (item.get("validates") is True and item.get("valid") is not True)
+               for item in validity):
+            return {"status": "REVIEW_REQUIRED", "reason": "FORM_FIELDS_INVALID"}
+        return {"status": "PASS", "reason": None}
 
     def fill_mock_fixture_fields(self, page, analysis, approved_values, *, check=None):
         """Fill exact reviewed ordinary controls on an owned fixture only."""

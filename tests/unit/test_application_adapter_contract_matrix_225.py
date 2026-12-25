@@ -813,6 +813,30 @@ def test_synthetic_validation_stage_proves_contract_for_implemented_adapters(pro
             "status": "UNKNOWN", "reason": "FORM_CHANGED",
         }
 
+        # A control-count mismatch between analysis and validity check fails closed.
+        for validity_entries in (
+            [],
+            [{"validates": True, "valid": True}, {"validates": True, "valid": True}],
+        ):
+            mismatched = _SyntheticFormPage(
+                _contact_controls(), validity_entries,
+                url=f"http://127.0.0.1:8090/ats/native/{provider}/A",
+            )
+            mismatched_analysis = adapter.analyze_page(mismatched)
+            assert adapter.validate_page(mismatched, mismatched_analysis) == {
+                "status": "UNKNOWN", "reason": "FORM_CONTROL_COUNT_CHANGED",
+            }, (provider, validity_entries)
+
+        # Malformed per-control validity entries fail closed as REVIEW_REQUIRED.
+        malformed = _SyntheticFormPage(
+            _contact_controls(), [None],
+            url=f"http://127.0.0.1:8090/ats/native/{provider}/A",
+        )
+        malformed_analysis = adapter.analyze_page(malformed)
+        assert adapter.validate_page(malformed, malformed_analysis) == {
+            "status": "REVIEW_REQUIRED", "reason": "FORM_FIELDS_INVALID",
+        }, provider
+
         # Unknown custom questions and file controls retain each provider's
         # established review policy; Greenhouse's metadata-only acceptance is
         # still not an action, upload or submission permission.
