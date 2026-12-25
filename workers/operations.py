@@ -623,6 +623,15 @@ def check_cancelled(store, operation_id, attempt_count=None, local_cancellation=
             or not row.lease_expires_at or row.lease_expires_at <= now()
             or (attempt_count is not None and row.attempt_count != attempt_count)):
         raise OperationCancelled("Operation no longer authorized to continue")
+    if row.kind == "APPLY_MOCK":
+        from services.applications.automation_mode_gate import automation_mode_value_blocker
+        from services.applications.attempt_history import AttemptConflict
+
+        blocker = automation_mode_value_blocker(
+            row.automation_mode, submit=(row.params or {}).get("submit", False),
+        )
+        if blocker:
+            raise AttemptConflict(blocker)
 
 
 def check_source_transport_cancelled(store, operation_id, attempt_count, local_cancellation, *, timeout):
@@ -679,9 +688,17 @@ def _read_operation_control(store, operation_id):
                         budget = min(previous_busy_timeout, 100)
                         retry_budget = budget - budget // 2
                         connection.exec_driver_sql(f"PRAGMA busy_timeout = {budget // 2}")
+                latest_mode = select(m.application_automation_mode_changes.c.mode).where(
+                    m.application_automation_mode_changes.c.application_id
+                    == m.operations.c.entity_id,
+                ).order_by(
+                    m.application_automation_mode_changes.c.revision.desc(),
+                ).limit(1).scalar_subquery()
                 statement = select(
                     m.operations.c.cancel_requested, m.operations.c.state,
                     m.operations.c.attempt_count, m.operations.c.lease_expires_at,
+                    m.operations.c.kind, m.operations.c.params,
+                    latest_mode.label("automation_mode"),
                 ).where(m.operations.c.id == operation_id)
                 try:
                     return connection.execute(statement).one()
