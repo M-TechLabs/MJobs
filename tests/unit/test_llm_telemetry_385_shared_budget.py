@@ -498,8 +498,11 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
                 telemetry._DEFAULT_ENGINE = None
                 first = telemetry.get_default_telemetry_engine()
                 engines.append(first)
+                # This test measures budget persistence, not SQLite scheduling
+                # latency under parallel CI workers. Keep admission limits intact
+                # while allowing the ledger operation a generous test deadline.
                 self.assertEqual(provider.generate(
-                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=1,
+                    task="job_scoring", model="gpt-4o", prompt="synthetic", timeout_seconds=30,
                 ), "ok")
                 self.assertEqual(len(requests), 1)
                 self.assertAlmostEqual(first.get_summary()["total_cost_usd"], 0.025, places=6)
@@ -534,7 +537,7 @@ class SharedBudgetSettlement385Tests(unittest.TestCase):
                 with self.assertRaises(AIProviderError) as blocked:
                     provider.generate(
                         task="job_scoring", model="gpt-4o",
-                        prompt="synthetic", timeout_seconds=1,
+                        prompt="synthetic", timeout_seconds=30,
                     )
                 self.assertEqual(blocked.exception.code, "AI_PROVIDER_BUDGET_EXCEEDED")
                 self.assertEqual(len(requests), 1)
