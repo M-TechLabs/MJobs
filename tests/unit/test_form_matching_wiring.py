@@ -148,6 +148,27 @@ def test_surrounding_text_tier_resolves_one_control():
     assert result["fields"][0]["control_id"] == "control-0"
 
 
+def test_surrounding_text_tier_uses_extracted_nearby_text():
+    result = _match(
+        "mailing_address", "Mailing address",
+        [_control(nearby_text="  Mailing   address: ", name="custom-field")],
+    )
+    assert result["status"] == "PASS"
+    assert result["fields"][0]["tier"] == SURROUNDING_TEXT
+    assert result["fields"][0]["control_id"] == "control-0"
+
+
+def test_surrounding_text_tier_requires_normalized_full_match():
+    result = _match(
+        "custom_note", "Mailing address",
+        [_control(nearby_text="Mailing address for correspondence", name="custom-field")],
+    )
+    assert result["status"] == "REVIEW_REQUIRED"
+    assert result["fields"][0]["status"] == MANUAL_REVIEW_REQUIRED
+    assert result["fields"][0]["tier"] == VISUAL_OCR_FALLBACK
+    assert result["fields"][0]["control_id"] is None
+
+
 def test_controlled_fuzzy_tier_resolves_one_qualified_control():
     result = _match(
         "custom_note", "Phone Number",
@@ -255,6 +276,8 @@ def test_duplicate_control_assignment_fails_closed():
     [_control(control_id=" bad")],
     [_control(control_id="c1"), _control(control_id="c1")],
     [_control(labels=["x" * 201])],
+    [_control(nearby_text="x" * 201)],
+    [_control(nearby_text="bad\x00text")],
     [_control(adapter_fields=["email"], name="x"), _control(control_id="control-1", value="secret")],
 ])
 def test_malformed_controls_fail_closed(controls):

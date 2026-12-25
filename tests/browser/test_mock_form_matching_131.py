@@ -12,6 +12,11 @@ from sqlalchemy import select
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.applications.form_matching_wiring import (
+    FormMatchEvidenceError,
+    extract_form_match_controls,
+    match_form_fields,
+)
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
@@ -176,6 +181,138 @@ class MockFormMatchingTests(unittest.TestCase):
             self.assertEqual(reviewed["tier"], "VISUAL_OCR_FALLBACK")
             self.assertEqual(reviewed["reason"], "OCR_FALLBACK_UNAVAILABLE")
             self.assertIsNone(reviewed["control_id"])
+
+
+class SurroundingTextExtractionTests(unittest.TestCase):
+    def test_extracts_nearby_text_and_matches_surrounding_text_tier(self):
+        from playwright.sync_api import sync_playwright
+
+        markup = """<!doctype html><html><body>
+        <form method="post" action="/synthetic">
+          <div>
+            <p>Mailing address</p>
+            <input name="mailing" type="text">
+          </div>
+          <div>
+            <label for="named">Full name</label>
+            <input id="named" name="named" type="text" value="Private Person">
+          </div>
+          <div>
+            <span>Phone number</span>
+            <div><input name="legacy-field-2" type="tel"></div>
+          </div>
+          <div><input name="unprobed" type="text"></div>
+          <label>Wrapped label<input name="wrapped" type="text"></label>
+        </form>
+        </body></html>"""
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                page.set_content(markup)
+                controls = extract_form_match_controls(page)
+            finally:
+                browser.close()
+
+        by_name = {control["name"]: control for control in controls}
+        self.assertEqual(by_name["mailing"]["nearby_text"], "Mailing address")
+        self.assertEqual(by_name["mailing"]["labels"], [])
+        self.assertEqual(by_name["named"]["labels"], ["Full name"])
+        self.assertIsNone(by_name["named"]["nearby_text"])
+        self.assertEqual(by_name["legacy-field-2"]["nearby_text"], "Phone number")
+        self.assertIsNone(by_name["unprobed"]["nearby_text"])
+        self.assertEqual(by_name["wrapped"]["labels"], ["Wrapped label"])
+        self.assertIsNone(by_name["wrapped"]["nearby_text"])
+        self.assertNotIn("Private Person", json.dumps(controls))
+
+        result = match_form_fields(
+            [
+                {"field_id": "mailing_address", "label": "Mailing address"},
+                {"field_id": "full_name", "label": "Full name"},
+                {"field_id": "phone_number", "label": "Phone number"},
+            ],
+            controls,
+        )
+        self.assertEqual(result["status"], "PASS")
+        rows = {row["field_id"]: row for row in result["fields"]}
+        self.assertEqual(rows["mailing_address"]["tier"], "SURROUNDING_TEXT")
+        self.assertEqual(rows["mailing_address"]["control_id"], "control-0")
+        self.assertEqual(rows["full_name"]["tier"], "LABELS")
+        self.assertEqual(rows["full_name"]["control_id"], "control-1")
+        self.assertEqual(rows["phone_number"]["tier"], "SURROUNDING_TEXT")
+        self.assertEqual(rows["phone_number"]["control_id"], "control-2")
+
+    def test_ambiguous_surrounding_text_fails_closed(self):
+        from playwright.sync_api import sync_playwright
+
+        markup = """<!doctype html><html><body>
+        <form method="post" action="/synthetic">
+          <div><p>Repeated prompt</p><input name="first"></div>
+          <div><p>Repeated prompt</p><input name="second"></div>
+        </form>
+        </body></html>"""
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                page.set_content(markup)
+                controls = extract_form_match_controls(page)
+            finally:
+                browser.close()
+
+        result = match_form_fields(
+            [{"field_id": "repeated", "label": "Repeated prompt"}],
+            controls,
+        )
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(result["reason"], "AMBIGUOUS_MATCH")
+        self.assertEqual(result["fields"][0]["tier"], "SURROUNDING_TEXT")
+        self.assertIsNone(result["fields"][0]["control_id"])
+
+    def test_nearby_text_does_not_bleed_between_controls_or_across_sections(self):
+        from playwright.sync_api import sync_playwright
+
+        markup = """<!doctype html><html><body>
+        <form method="post" action="/synthetic">
+          <input name="first" type="text">
+          <span>Second field hint</span>
+          <input name="second" type="text">
+          <p>Before section</p>
+          <section><input name="inside" type="text"></section>
+          <p>After section</p>
+        </form>
+        </body></html>"""
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                page.set_content(markup)
+                controls = extract_form_match_controls(page)
+            finally:
+                browser.close()
+
+        by_name = {control["name"]: control for control in controls}
+        self.assertIsNone(by_name["first"]["nearby_text"])
+        self.assertEqual(by_name["second"]["nearby_text"], "Second field hint")
+        self.assertIsNone(by_name["inside"]["nearby_text"])
+
+    def test_oversized_surrounding_text_fails_closed(self):
+        from playwright.sync_api import sync_playwright
+
+        markup = """<!doctype html><html><body>
+        <form method="post" action="/synthetic">
+          <div><p>""" + ("x" * 201) + """</p><input name="field"></div>
+        </form>
+        </body></html>"""
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                page.set_content(markup)
+                with self.assertRaises(FormMatchEvidenceError):
+                    extract_form_match_controls(page)
+            finally:
+                browser.close()
 
 
 if __name__ == "__main__":
