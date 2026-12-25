@@ -269,6 +269,7 @@ class CompanyDiscoveryTriggerMatrix054Tests(unittest.TestCase):
             return httpx.Response(200, json={"name": "Synthetic Employer"})
 
         collect_source(self.store, self.source_id, "fixture", transport=httpx.MockTransport(response))
+        other_collector_id = configure_source(self.store, "other-matrix-tenant")
         with self.store.engine.begin() as connection:
             request = dict(connection.execute(select(m.company_discovery_requests)).mappings().one())
             connection.execute(update(m.matches).where(
@@ -277,7 +278,7 @@ class CompanyDiscoveryTriggerMatrix054Tests(unittest.TestCase):
             ).values(score=92))
             connection.execute(update(m.company_sources).where(
                 m.company_sources.c.id == request["company_source_id"],
-            ).values(collector_source_id=None))
+            ).values(collector_source_id=other_collector_id))
         record_company_domain(self.store, request["company_id"], "matrix-employer.example",
                               "VERIFIED_EXISTING_DOMAIN", ["synthetic explicit verification"])
         profile = self.store.profile("fixture")

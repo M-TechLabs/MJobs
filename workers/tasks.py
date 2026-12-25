@@ -852,10 +852,12 @@ def execute_operation(operation_id, *, registry_module=None,
                             store, primary, profile_version=params.get("profile_version"),
                             check=check, candidate_job_ids=candidate_job_ids,
                             scoring_criteria=search_profile["criteria"],
+                            allow_source_less_discovery=False,
                         )
                     for profile_id in profile_ids[1:]:
                         check()
-                        recalculate(store, profile_id, check=check)
+                        recalculate(store, profile_id, check=check,
+                                    allow_source_less_discovery=False)
                 elif params.get("rescore_only"):
                     # A queued rescore must use approvals current when the worker runs,
                     # so an intervening edit/revocation cannot publish a stale match.
@@ -881,6 +883,7 @@ def execute_operation(operation_id, *, registry_module=None,
                             store, operation["entity_id"], profile_version=params.get("profile_version"),
                             check=check, candidate_job_ids=candidates,
                             scoring_criteria=search_profile["criteria"],
+                            allow_source_less_discovery=False,
                         )
                     else:
                         discovery_jobs = discover(

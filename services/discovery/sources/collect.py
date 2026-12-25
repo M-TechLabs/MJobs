@@ -1248,7 +1248,9 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     raise
                 record_discovery_requests(connection, {entry[2] for entry in pending_candidates}, profile,
                     new_company_ids=new_companies,
-                    **({'aggregator_bootstrap_candidates': bootstrap, **parent_lineage} if bootstrap else {}))
+                    aggregator_bootstrap_candidates=bootstrap,
+                    allow_source_less=collection_operation is None,
+                    **parent_lineage)
             completion = {"jobs_seen": len(normalized), "duplicates": duplicate_postings,
                           "rejected": rejected, "provider": source["provider"],
                           "posting_activity": posting_activity}

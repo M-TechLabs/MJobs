@@ -900,7 +900,7 @@ def _promote_queued_priority(connection, request):
 
 def record_discovery_requests(connection, job_ids, profile=None, *, new_company_ids=(),
                               aggregator_bootstrap_candidates=None, parent_operation_id=None,
-                              parent_operation_attempt=None):
+                              parent_operation_attempt=None, allow_source_less=True):
     """Acquire coalesced request locks in one order after all job/match writes."""
     keys = []
     for job in connection.execute(select(m.jobs).where(m.jobs.c.id.in_(sorted(set(job_ids))))).mappings():
@@ -915,9 +915,11 @@ def record_discovery_requests(connection, job_ids, profile=None, *, new_company_
             keys.append((job['company_id'], '', job['id'], None))
     for company_id, _, job_id, selected in sorted(keys):
         if selected is None:
-            queue_source_less_discovery(connection, job_id, profile, 'HIGH_MATCH_JOB')
+            if parent_operation_id is None and allow_source_less:
+                queue_source_less_discovery(connection, job_id, profile, 'HIGH_MATCH_JOB')
             continue
-        if not has_verified_company_source_binding(connection, job_id):
+        if (allow_source_less and parent_operation_id is None
+                and not has_verified_company_source_binding(connection, job_id)):
             result = queue_source_less_discovery(connection, job_id, profile, 'HIGH_MATCH_JOB')
             if result['status'] in {'QUEUED', 'ALREADY_MONITORED'}:
                 continue
@@ -927,38 +929,43 @@ def record_discovery_requests(connection, job_ids, profile=None, *, new_company_
                 if isinstance(aggregator_bootstrap_candidates, dict) else None,
             parent_operation_id=parent_operation_id,
             parent_operation_attempt=parent_operation_attempt)
-        if request_id is None:
+        if request_id is None and parent_operation_id is None and allow_source_less:
             queue_source_less_discovery(connection, job_id, profile, 'HIGH_MATCH_JOB')
 
 
 def _verified_company_source_binding(connection, job, candidate, source):
     """Require posting, candidate, quality receipt and collector to agree exactly."""
     collector_id = source.get('collector_source_id')
-    if not collector_id:
-        return False
-    collector = connection.execute(select(m.job_sources).where(
-        m.job_sources.c.id == collector_id)).mappings().one_or_none()
     posting = connection.execute(select(m.postings).where(
         m.postings.c.id == candidate['posting_id'])).mappings().one_or_none()
     quality = connection.execute(select(m.source_quality_observations).where(
         m.source_quality_observations.c.id == candidate['quality_observation_id'])).mappings().one_or_none()
     attributes = (candidate.get('normalized') or {}).get('attributes')
+    if (posting is None or quality is None or not isinstance(attributes, dict)
+            or candidate['company_source_id'] not in {None, source['id']}
+            or posting['job_id'] != job['id'] or job['company_id'] != source['company_id']
+            or posting['source_url'] != source['endpoint']
+            or quality['source_endpoint'] != source['endpoint']
+            or not quality['succeeded'] or not quality['available']
+            or attributes.get('source_endpoint') != source['endpoint']):
+        return False
+    if not collector_id:
+        # Explicit company-feed source lineage remains valid without a global
+        # collector; its exact endpoint and successful quality receipt are bound.
+        return candidate['company_source_id'] == source['id'] and quality['company_source_id'] == source['id']
+    collector = connection.execute(select(m.job_sources).where(
+        m.job_sources.c.id == collector_id)).mappings().one_or_none()
     return bool(
         collector is not None and posting is not None and quality is not None
-        and isinstance(attributes, dict)
-        and candidate['company_source_id'] == source['id']
-        and posting['job_id'] == job['id']
-        and job['company_id'] == source['company_id']
-        and posting['source'] == source['endpoint']
         and collector['enabled'] and collector['provider'] == source['provider']
         and collector['tenant'] == source['tenant']
+        and (candidate['company_source_id'] in {None, source['id']})
+        and quality['company_source_id'] in {None, source['id']}
         and quality['configured_source_id'] == collector_id
-        and quality['source_endpoint'] == source['endpoint']
-        and quality['succeeded'] and quality['available']
-        and attributes.get('provider') == source['provider']
-        and attributes.get('tenant') == source['tenant']
-        and attributes.get('source_endpoint') == source['endpoint']
-        and attributes.get('source_id') in {source['id'], collector_id})
+        and attributes.get('provider', source['provider']) == source['provider']
+        and attributes.get('tenant', source['tenant']) == source['tenant']
+        and attributes.get('source_endpoint', source['endpoint']) == source['endpoint']
+        and attributes.get('source_id', source['id']) in {source['id'], collector_id})
 
 
 def has_verified_company_source_binding(connection, job_id):
@@ -1027,6 +1034,16 @@ def queue_source_less_discovery(connection, job_id, profile, reason, *, company_
     resolved = resolve_public_company(None, candidate, connection=connection)
     if resolved['company_id'] != company_id:
         return {'status': 'NOT_QUEUED', 'reason': 'COMPANY_IDENTITY_CONFLICT'}
+    if reason == 'HIGH_MATCH_JOB':
+        completed = connection.execute(select(m.operations.c.id).where(
+            m.operations.c.kind == 'COMPANY_DISCOVER',
+            m.operations.c.entity_id == company_id,
+            m.operations.c.state == 'COMPLETED',
+            m.operations.c.params['profile_id'].as_string() == profile['id'],
+            m.operations.c.params['profile_version'].as_string() == profile['version'],
+        ).limit(1)).scalar_one_or_none()
+        if completed is not None:
+            return {'status': 'NOT_QUEUED', 'reason': 'DISCOVERY_ALREADY_COMPLETED'}
     if _has_healthy_direct_source(connection, company_id, website):
         return {'status': 'ALREADY_MONITORED', 'company_id': company_id, 'operation_id': None,
                 'reason': reason}
