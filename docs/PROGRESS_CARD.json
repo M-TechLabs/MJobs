@@ -2,19 +2,19 @@
   "schema_version": 1,
   "source": "MJobs canonical acceptance matrices; verified checkpoints, not real-time coding activity",
   "original": {
-    "pass": 286,
-    "partial": 49,
-    "not_run": 31,
+    "pass": 289,
+    "partial": 48,
+    "not_run": 29,
     "total": 366,
-    "accepted_percent": 78.1,
+    "accepted_percent": 79.0,
     "as_of": "2026-12-25T11:57:46Z"
   },
   "reference": {
-    "pass": 40,
+    "pass": 41,
     "partial": 14,
-    "not_run": 5,
+    "not_run": 4,
     "total": 59,
-    "accepted_percent": 67.8,
+    "accepted_percent": 69.5,
     "as_of": "2026-12-24T12:46:39Z"
   },
   "milestone": "20261223-mj-req-234-rate-gate-slice",
