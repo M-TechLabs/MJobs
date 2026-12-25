@@ -141,7 +141,6 @@ class ApplicationKitManifestMigrationTests(unittest.TestCase):
             })
             engine = self._engine(url)
             try:
-                head = ScriptDirectory.from_config(config).get_heads()[0]
                 self._upgrade(config, url)
                 self._seed(engine)
                 with patch.dict(os.environ, {"MJOBS_DATABASE_URL": url}), \

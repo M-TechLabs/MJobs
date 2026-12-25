@@ -190,18 +190,13 @@ class GreenhouseAdapter346ContractTests(unittest.TestCase):
     def test_capabilities_are_exact_and_do_not_imply_unsupported_behavior(self):
         declared = self.adapter.capabilities()
         expected = dict(EXPECTED_CAPABILITIES)
-        # PR #1838 (MJ-REQ-224) declares these two fixture-only additions on
-        # its own branch. Keep the public contract exact while not blocking it.
-        for optional in ("mock_fixture_field_fill", "mock_fixture_confirmation"):
-            if optional in declared:
-                expected[optional] = True
         self.assertEqual(declared, expected)
         self.assertEqual(capabilities("greenhouse"), expected)
         registered = get_provider("greenhouse")
         self.assertIsInstance(registered, GreenhouseApplicationAdapter)
         self.assertEqual(registered.capabilities(), expected)
         self.assertTrue(all(type(value) is bool for value in declared.values()))
-        if declared.get("mock_fixture_confirmation"):
+        if "confirmation" in self.adapter.owned_fixture_actions:
             self.assertTrue(callable(
                 getattr(self.adapter, "detect_mock_fixture_confirmation", None),
             ))

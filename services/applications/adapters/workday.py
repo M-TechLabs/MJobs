@@ -37,6 +37,8 @@ class WorkdayApplicationAdapter(LeverApplicationAdapter):
     """Normalize Workday job routes and reuse safe local form-review behavior."""
 
     provider = "workday"
+    # Inherits from Lever; explicitly claims no owned-fixture actions.
+    owned_fixture_actions = frozenset()
 
     def capabilities(self) -> dict[str, bool]:
         """Declare supported review behavior and disabled public actions."""

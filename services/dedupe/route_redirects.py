@@ -25,6 +25,7 @@ ATS_HOSTS = {
     "lever": {"jobs.lever.co", "jobs.eu.lever.co"},
     "ashby": {"jobs.ashbyhq.com"},
     "workable": {"apply.workable.com"},
+    "recruitee": {"*.recruitee.com"},
     "smartrecruiters": {"jobs.smartrecruiters.com"},
     "jobvite": {"jobs.jobvite.com"},
     "icims": {"jobs.icims.com"},
@@ -90,8 +91,9 @@ def _ats_tenant_for_url(host, path, tenants):
             continue
         provider = str(row.get("provider") or "").casefold()
         hosts = ATS_HOSTS.get(provider, set())
-        host_matches = host in hosts or (
-            "*.myworkdayjobs.com" in hosts and host.endswith(".myworkdayjobs.com")
+        host_matches = host in hosts or any(
+            pattern.startswith("*.") and host.endswith(pattern[1:])
+            for pattern in hosts
         )
         identifiers = _tenant_identifiers(row)
         if provider == 'greenhouse':
@@ -114,11 +116,33 @@ def _ats_tenant_for_url(host, path, tenants):
             if matches:
                 return {'provider': provider, 'tenant': tenant}
             continue
+        if provider == 'recruitee':
+            from services.discovery.sources.recruitee import listing_url, tenant_identity
+            tenant = str(row.get('tenant_identifier') or '')
+            try:
+                canonical = tenant_identity(tenant)
+                matches = listing_url(canonical, f'https://{host}{path}')
+            except ValueError:
+                matches = None
+            if host_matches and identifiers and matches is not None:
+                return {'provider': provider, 'tenant': canonical}
+            continue
+        if provider == 'workable':
+            from services.discovery.sources.workable import listing_url, tenant_identifier
+            tenant = str(row.get('tenant_identifier') or '')
+            try:
+                canonical = tenant_identifier(tenant)
+                matches = listing_url(canonical, f'https://{host}{path}')
+            except ValueError:
+                matches = None
+            if host_matches and identifiers and matches is not None:
+                return {'provider': provider, 'tenant': canonical}
+            continue
         tenant = str(row.get("tenant_identifier") or "")
         if not host_matches or not identifiers or not re.fullmatch(
                 r"[A-Za-z0-9][A-Za-z0-9_-]{0,127}", tenant):
             continue
-        if provider in {"ashby", "workable", "smartrecruiters", "jobvite"}:
+        if provider in {"ashby", "smartrecruiters", "jobvite"}:
             if len(path_parts) > 1 and path_parts[1].casefold() == tenant.casefold():
                 return {"provider": provider, "tenant": tenant}
         elif provider == "workday":
@@ -211,8 +235,26 @@ def _canonical_blocked_ats_hint(host, path):
         if len(parts) < 2 or not _SHARED_TENANT_RE.fullmatch(parts[1]):
             return None
         provider = _SHARED_TENANT_PATH_HOSTS[host]
-        tenant = parts[1].casefold()
+        if provider == "workable":
+            from services.discovery.sources.workable import listing_url, tenant_from_url
+            full_url = f"https://{host}{path}"
+            tenant = tenant_from_url(full_url)
+            if tenant is None or listing_url(tenant, full_url) is None:
+                return None
+        else:
+            tenant = parts[1].casefold()
         candidate = urlunsplit(("https", host, path, "", ""))
+    elif host.endswith(".recruitee.com"):
+        from services.discovery.sources.recruitee import listing_url
+        label = host[:-len(".recruitee.com")]
+        try:
+            candidate = listing_url(label, f"https://{host}{path}")
+        except ValueError:
+            candidate = None
+        if candidate is None:
+            return None
+        provider = "recruitee"
+        tenant = label
     else:
         match = _WORKDAY_TENANT_HOST_RE.fullmatch(host)
         if match is None:
