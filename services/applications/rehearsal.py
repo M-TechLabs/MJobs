@@ -15,6 +15,9 @@ from sqlalchemy import select
 
 from packages.persistence import models as m
 from services.applications.form_review_providers import normalize_application_route
+from services.applications.answer_review_gate import (
+    active_application_answer_reviews, review_approves_question,
+)
 from services.documents.answers import match_answer_question
 
 
@@ -89,6 +92,8 @@ def _profile_and_application(store, profile_id, application_id):
             m.applications.c.id.label("application_id"),
             m.applications.c.profile_id,
             m.applications.c.route_id,
+            m.applications.c.profile_version,
+            m.applications.c.document_version,
             m.routes.c.provider,
             m.routes.c.url,
         ).select_from(m.applications.join(
@@ -247,7 +252,16 @@ def _contact_value(profile, key, field_type):
     return value
 
 
-def _approved_answer(profile, key):
+def rehearsal_form_fingerprint(analysis, template_sha256=None):
+    """Identify the exact analyzed form a preview answer review applies to."""
+    encoded = json.dumps({"context": "APPLICATION_REHEARSAL_FORM", "analysis": analysis,
+                          "template_sha256": template_sha256},
+                         sort_keys=True, separators=(",", ":"), ensure_ascii=True)
+    return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
+
+
+def _approved_answer(profile, key, reviews):
+    """``reviews`` are already validated for this application, route and form."""
     question = _ANSWER_QUESTIONS.get(key)
     if question is None:
         return None, "UNKNOWN_FIELD"
@@ -263,6 +277,13 @@ def _approved_answer(profile, key):
         return None, "ANSWER_NOT_VERIFIED"
     if match_answer_question(question, answer.get("question"), minimum_confidence=1.0) is None:
         return None, "ANSWER_NOT_VERIFIED"
+    approved = any(
+        review["question_id"] == key
+        and review_approves_question(review, profile, key, question, {answer["id"]})
+        for review in reviews
+    )
+    if not approved:
+        return None, "ANSWER_REVIEW_REQUIRED"
     value = answer.get("text")
     if not isinstance(value, str) or not value.strip() or len(value) > _MAX_VALUE_LENGTH:
         return None, "ANSWER_NOT_VERIFIED"
@@ -367,6 +388,12 @@ def build_rehearsal(store, profile_id, application_id, *, _controlled=None) -> d
     elif not analysis["fields"]:
         blockers.append("FORM_HAS_NO_REVIEWABLE_FIELDS")
     docs, selected = _documents(store, application, profile["version"], _controlled_fixture=_controlled is not None)
+    reviews = active_application_answer_reviews(
+        store, profile_id, application_id, profile=profile,
+        application=application,
+        metadata_fingerprint=rehearsal_form_fingerprint(
+            analysis, _controlled["template_sha256"] if _controlled is not None else None),
+    )
     preview_fields = []
     for field in analysis["fields"]:
         key = field["name"] or field["id"] or "unidentified_field"
@@ -395,7 +422,7 @@ def build_rehearsal(store, profile_id, application_id, *, _controlled=None) -> d
             if value is not None:
                 source = "CONTACT"
             else:
-                value, reason_code = _approved_answer(profile, key)
+                value, reason_code = _approved_answer(profile, key, reviews)
                 if value is not None:
                     source = "VERIFIED_ANSWER"
 

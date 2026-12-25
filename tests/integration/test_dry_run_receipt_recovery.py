@@ -24,6 +24,10 @@ from workers.operations import (
 from workers.tasks import execute_operation
 from workers.structured_logging import log_operation_finished
 from tests.integration import test_controlled_application_dry_run as controlled_contract
+import pytest
+from tests.answer_approval_fixtures import record_approvals, seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class DryRunReceiptRecoveryTests(unittest.TestCase):
@@ -347,6 +351,7 @@ with patch('services.applications.controlled_dry_run.run_browser',
     tasks.execute_controlled_dry_run = save_then_crash
     tasks.execute_operation(sys.argv[1])
 """
+        record_approvals(self.store, 'fixture')
         crashed = subprocess.run(
             [sys.executable, "-c", crash_script, operation_id], cwd=Path(__file__).parents[2],
             env=environment, capture_output=True, text=True, timeout=45,

@@ -23,6 +23,13 @@ from tests.integration.test_spine import PROFILE
 ROUTE = {"provider": "mock-ats", "tenant": "example", "requisition": "B"}
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import approved_preflight
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 def question(label, path, question_id="legal-question"):
     return {
         "id": question_id,
@@ -222,12 +229,12 @@ class LegalQuestionPreflightTests(unittest.TestCase):
                 self.assertNotIn("NOT_REQUIRED", str(result))
 
     def test_non_legal_question_shape_metadata_is_not_broadened(self):
-        result = self.evaluate(PROFILE, {
+        result = approved_preflight(PROFILE, ROUTE, questionnaire({
             "id": "country-select", "label": "Country of residence", "required": True,
             "requirements": {"answer_ids": ["country"]},
             "tag": "select", "input_type": "select-one",
             "options": ["Synthetic A", "Synthetic B"],
-        })
+        }), {"resume", "cover-letter"})
         self.assertEqual(result["result"], "PASS")
 
     def test_salary_expectations_mapping_fails_closed_for_unsupported_or_unusable_values(self):
@@ -415,10 +422,10 @@ class LegalQuestionPreflightTests(unittest.TestCase):
                 store.engine.dispose()
 
     def test_ordinary_question_mapping_still_works(self):
-        result = self.evaluate(PROFILE, {
+        result = approved_preflight(PROFILE, ROUTE, questionnaire({
             "id": "country", "label": "Country of residence", "required": True,
             "requirements": {"answer_ids": ["country"]},
-        })
+        }), {"resume", "cover-letter"})
         self.assertEqual(result["result"], "PASS")
 
     def test_preflight_persistence_redacts_profile_value_and_unknown_stops_before_browser(self):

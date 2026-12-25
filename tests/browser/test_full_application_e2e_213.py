@@ -13,6 +13,13 @@ from tests.browser.test_mock_run_controls import MockRunBrowserHarness
 from tests.integration.test_spine import PROFILE
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import record_approvals
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
     def seed_workflow(self):
         # A required fixture answer is deliberately withheld so the first
@@ -94,6 +101,7 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
             self.app_id = connection.execute(select(m.applications.c.id).where(
                 m.applications.c.job_id == self.job["id"],
                 m.applications.c.profile_id == "fixture")).scalar_one()
+        record_approvals(self.store, "fixture", self.app_id)
 
         documents = self.context.request.get(
             f"{self.origin}/profiles/fixture/applications/{self.app_id}/documents")
@@ -138,7 +146,7 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
         confirmation = self.page.locator(
             '[aria-label="Answer Bank confirmation for question 1"]')
         confirmation.get_by_label(
-            "I confirm this answer is accurate and may be reused", exact=True).check()
+            "I confirm this answer is accurate and may be suggested for review", exact=True).check()
         with self.page.expect_response(
                 lambda response: response.request.method == "PUT"
                 and response.url == self.origin + "/profiles") as saved:
@@ -162,6 +170,7 @@ class FullApplicationE2EBrowserTests(MockRunBrowserHarness):
         self.assertEqual(resumed.value.json()["document_version"],
                          old_app["document_version"] + 1)
         self.assertGreaterEqual(len(self.client_documents()), len(old_documents) + 2)
+        record_approvals(self.store, "fixture", self.app_id)
 
         # Clear only the terminal browser intent, then validate the current
         # document/profile revision in a fresh dry-run before explicit consent.

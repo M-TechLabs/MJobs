@@ -28,6 +28,13 @@ from workers.tasks import execute_operation
 ROOT = Path(__file__).resolve().parents[2]
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import record_approvals
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 class WorkerBrowserRecoveryTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="mjobs-worker-browser-")
@@ -39,6 +46,7 @@ class WorkerBrowserRecoveryTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE))
         discover(self.store, self.origin, "fixture")
         self.app_id = prepare(self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
+        record_approvals(self.store, "fixture", self.app_id)
         self.env = {"MJOBS_DATABASE_URL":self.store.url, "MJOBS_OUTPUT_DIR":str(self.root),
                     "MJOBS_MOCK_ORIGIN":self.origin, "MJOBS_OPERATION_MODE":"FIXTURE", "PYTHONUTF8":"1"}
 

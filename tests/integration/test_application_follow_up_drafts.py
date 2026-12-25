@@ -18,6 +18,12 @@ from services.tracking.applications import set_application_pipeline_status
 from tests.integration.test_spine import PROFILE
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 class ApplicationFollowUpDraftTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="mjobs-follow-up-drafts-")

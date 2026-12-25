@@ -34,6 +34,12 @@ _MOCK_FORM_LABELS = {
 }
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 def _adapter_fields_for(name):
     """Fields whose adapter-bound selector matches this control name."""
     marker = '[name="%s"]' % name

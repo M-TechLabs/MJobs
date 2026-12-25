@@ -9,6 +9,7 @@ from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store
 import tests.integration.test_application_answer_export as answer_export_fixture
+from tests.answer_approval_fixtures import review_saved_answer
 from tests.integration.test_spine import PROFILE
 
 
@@ -35,6 +36,8 @@ class TestApplicationAnswerAuditPrivacy(unittest.TestCase):
             "confidence": 100,
         }])
         self.assertEqual(fixture.put_profile(profile).status_code, 200)
+        review_saved_answer(fixture.store, "fixture", fixture.application_id,
+                            private_question, "synthetic-private-answer")
         other_profile = dict(PROFILE, id="other", name="Other fixture",
                              email="other@example.test")
         self.assertEqual(fixture.client.put("/profiles", json=other_profile).status_code, 200)

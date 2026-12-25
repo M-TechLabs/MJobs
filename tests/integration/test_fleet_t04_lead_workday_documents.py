@@ -9,6 +9,10 @@ from sqlalchemy import select, update
 from apps.api.main import create_app
 from packages.persistence import models as m
 from tests.integration import test_controlled_application_dry_run as _base
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class WorkdayDocumentFlowTests(unittest.TestCase):

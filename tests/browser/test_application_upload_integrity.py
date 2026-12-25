@@ -22,6 +22,12 @@ from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 class UploadIntegrityBrowserTests(unittest.TestCase):
     def test_file_verification_works_on_insecure_controlled_container_origin(self):
         content = b"%PDF-synthetic container upload"

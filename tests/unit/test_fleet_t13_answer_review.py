@@ -7,6 +7,8 @@ from services.documents.answers import (
     get_answer_confidence_policy,
     save_answer_confidence_policy,
 )
+from services.applications.answer_review_gate import observed_form_answer_reviews
+from tests.answer_approval_fixtures import review_saved_answer
 from tests.integration import test_application_answer_matching_api as answer_fixture
 
 
@@ -37,6 +39,9 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
             "minimum_saved_answer_confidence": 80,
             "minimum_question_match_confidence": 1.0,
         })
+        review_saved_answer(
+            self.store, "fixture", self.fixture.application_id,
+            "How many years of professional experience have you had?", "exact-experience")
         before = self._state_digest()
 
         response = self.client.post(self._url(), json={
@@ -58,6 +63,9 @@ class FleetT13AnswerReviewApiTests(unittest.TestCase):
             policy = get_answer_confidence_policy(reopened, "fixture")
             readback = assess_answer_review(
                 body["question"], persisted_profile["answers"], policy,
+                application_reviews=observed_form_answer_reviews(
+                    reopened, persisted_profile,
+                    reopened.application(self.fixture.application_id)),
             )
             self.assertEqual(readback["fingerprint"], review["fingerprint"])
             self.assertFalse(readback["review_required"])

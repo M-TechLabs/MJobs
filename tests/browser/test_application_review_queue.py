@@ -24,6 +24,11 @@ from services.applications.preflight import (
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import approved_preflight
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -159,7 +164,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                 "verified": True, "user_approved": True,
             }, {
                 "id": "azure-alternate-answer",
-                "question": "Describe your experience managing Azure subscriptions at work.",
+                "question": QUESTION,
                 "text": "An alternate synthetic answer from the profile bank.",
                 "source": "Synthetic alternate profile", "confidence": 91,
                 "verified": True, "user_approved": True,
@@ -300,18 +305,18 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                         "In a synthetic lab, I managed Azure subscriptions and reviewed access scopes.")
                     page.get_by_label("I reviewed this exact answer for this job", exact=True).check()
                     answer_review.get_by_role("button", name="Save to Answer Bank").click()
-                    expect(answer_review.get_by_label("I confirm this answer is accurate and may be reused", exact=True)).to_be_visible()
+                    expect(answer_review.get_by_label("I confirm this answer is accurate and may be suggested for review", exact=True)).to_be_visible()
                     answer_review.get_by_label("Answer bank confidence (%)", exact=True).fill("88")
-                    answer_review.get_by_label("I confirm this answer is accurate and may be reused", exact=True).check()
+                    answer_review.get_by_label("I confirm this answer is accurate and may be suggested for review", exact=True).check()
                     answer_review.get_by_role("textbox", name="Answer", exact=True).fill(
                         "A revised synthetic answer requires a fresh review and reuse confirmation.")
                     expect(answer_review.get_by_label("I reviewed this exact answer for this job")).not_to_be_checked()
-                    expect(answer_review.get_by_label("I confirm this answer is accurate and may be reused", exact=True)).not_to_be_checked()
+                    expect(answer_review.get_by_label("I confirm this answer is accurate and may be suggested for review", exact=True)).not_to_be_checked()
                     expect(answer_review.get_by_role("button", name="Confirm and save to Answer Bank")).to_be_disabled()
                     answer_review.get_by_role("textbox", name="Answer", exact=True).fill(
                         "In a synthetic lab, I managed Azure subscriptions and reviewed access scopes.")
                     answer_review.get_by_label("I reviewed this exact answer for this job").check()
-                    answer_review.get_by_label("I confirm this answer is accurate and may be reused", exact=True).check()
+                    answer_review.get_by_label("I confirm this answer is accurate and may be suggested for review", exact=True).check()
 
                     # Switch the independently reviewed bank choice before selecting
                     # the alternate. Never select two conflicting approved values.
@@ -335,10 +340,10 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     answer_review.get_by_label("I reviewed this exact answer for this job").check()
                     answer_review.get_by_role("button", name="Save to Answer Bank", exact=True).click()
                     expect(answer_review.get_by_label("Answer bank confidence (%)", exact=True)).to_have_value("80")
-                    expect(answer_review.get_by_label("I confirm this answer is accurate and may be reused", exact=True)).not_to_be_checked()
+                    expect(answer_review.get_by_label("I confirm this answer is accurate and may be suggested for review", exact=True)).not_to_be_checked()
                     expect(answer_review.get_by_role("button", name="Confirm and save to Answer Bank")).to_be_disabled()
                     answer_review.get_by_label("Answer bank confidence (%)", exact=True).fill("88")
-                    answer_review.get_by_label("I confirm this answer is accurate and may be reused", exact=True).check()
+                    answer_review.get_by_label("I confirm this answer is accurate and may be suggested for review", exact=True).check()
 
                     # Simulate a concurrent profile edit after the UI's expected version is read.
                     conflict = {"armed": True}
@@ -388,8 +393,14 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     persisted_queue = page.get_by_role("region", name="Application review queue")
                     expect(persisted_queue).not_to_contain_text(QUESTION)
                     page.get_by_role("navigation", name="Main navigation").get_by_role("button", name="Applications", exact=False).click()
-                    page.get_by_role("region", name="Not tracked", exact=True).get_by_role(
-                        "button", name=job["title"], exact=False).click()
+                    # Lookups are ignored until the reselected application's readback lands.
+                    with page.expect_response(lambda response:
+                            urlsplit(response.url).path
+                            == f"/profiles/fixture/applications/{application_id}/tracking"):
+                        page.get_by_role("region", name="Not tracked", exact=True).get_by_role(
+                            "button", name=job["title"], exact=False).click()
+                    page.wait_for_load_state("networkidle")
+                    expect(page.get_by_role("status", name="Application loading")).to_have_count(0)
                     # Historical preflight cannot authorize new reviews. Manual
                     # application-only drafts remain available for local export.
                     answers_panel = page.get_by_role("region", name="Application answers", exact=True)
@@ -603,7 +614,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     },
                 ],
             }
-            sensitive_preflight = build_preflight_result(
+            sensitive_preflight = approved_preflight(
                 fixture_profile,
                 route_row(sensitive_app["route_id"]),
                 sensitive_questionnaire,
@@ -622,7 +633,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
             self.assertTrue(latest_preflight(store, sensitive_app_id)["is_current"])
 
             unsupported_app = store.application(unsupported_app_id)
-            unsupported_preflight = build_preflight_result(
+            unsupported_preflight = approved_preflight(
                 fixture_profile,
                 route_row(unsupported_app["route_id"]),
                 None,
@@ -640,7 +651,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
             self.assertTrue(latest_preflight(store, unsupported_app_id)["is_current"])
 
             metadata_app = store.application(metadata_app_id)
-            metadata_preflight = build_preflight_result(
+            metadata_preflight = approved_preflight(
                 fixture_profile,
                 route_row(metadata_app["route_id"]),
                 None,
@@ -673,7 +684,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     }
                 ],
             }
-            stale_sensitive_preflight = build_preflight_result(
+            stale_sensitive_preflight = approved_preflight(
                 fixture_profile,
                 route_row(stale_sensitive_app["route_id"]),
                 stale_sensitive_questionnaire,
@@ -690,7 +701,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
             self.assertFalse(latest_preflight(store, stale_sensitive_app_id)["is_current"])
 
             stale_auth_app = store.application(stale_auth_app_id)
-            stale_auth_preflight = build_preflight_result(
+            stale_auth_preflight = approved_preflight(
                 fixture_profile,
                 route_row(stale_auth_app["route_id"]),
                 None,
@@ -707,7 +718,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
             self.assertFalse(latest_preflight(store, stale_auth_app_id)["is_current"])
 
             other_app = store.application(other_app_id)
-            other_preflight = build_preflight_result(
+            other_preflight = approved_preflight(
                 other_profile,
                 route_row(other_app["route_id"]),
                 None,

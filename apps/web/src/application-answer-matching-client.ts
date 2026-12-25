@@ -14,10 +14,19 @@ export type ApplicationAnswerMatchCandidate={
   confidence:number;
   verified:boolean;
   user_approved:boolean;
+  /** True only when the user approved this exact text for the asked question. */
+  approved?:boolean;
   method:ApplicationAnswerMatchMethod;
   score:number;
   explanation:string;
+  confidence_tier?:string;
+  confidence_reason?:string;
+  review_required?:boolean;
 };
+
+export type ApplicationAnswerConfidence={tier:string;score:number;reason:string};
+
+export type ApplicationAnswerReviewGate={review_required:boolean;reason:string|null;fingerprint?:string};
 
 export type ApplicationAnswerStoryFactProvenance={fact_id:string;fingerprint:string};
 
@@ -40,6 +49,8 @@ export type ApplicationAnswerMatchResponse={
   application_id:string;
   question:string;
   candidates:ApplicationAnswerMatchCandidate[];
+  answer_confidence?:ApplicationAnswerConfidence;
+  review_gate?:ApplicationAnswerReviewGate;
   /** Optional only for existing view fixtures; the network client requires this field. */
   story_references?:ApplicationAnswerStoryReference[];
 };
@@ -63,11 +74,12 @@ export type ApplicationAnswerSuggestionDraft={
   verified:boolean;
   user_approved:boolean;
   explanation:string;
+  review_required:true;
 };
 
 export type ApplicationAnswerSelectionResult=
   | {ok:true;draft:ApplicationAnswerSuggestionDraft}
-  | {ok:false;reason:'STALE_SCOPE'|'SENSITIVE_QUESTION'|'BELOW_THRESHOLD'|'INVALID_CANDIDATE'};
+  | {ok:false;reason:'STALE_SCOPE'|'SENSITIVE_QUESTION'|'REVIEW_REQUIRED'|'BELOW_THRESHOLD'|'INVALID_CANDIDATE'};
 
 export type ApplicationAnswerSelectionThresholds={minimumConfidence?:number;minimumMatchScore?:number};
 
@@ -188,6 +200,20 @@ export async function matchApplicationAnswers(
     if(!Array.isArray(payload.candidates)||payload.candidates.length>maxCandidates||!payload.candidates.every(isCandidate))
       throw invalidResponse();
     if(!isStoryReferenceList(payload.story_references))throw invalidResponse();
+    let reviewGate:ApplicationAnswerReviewGate|undefined;
+    if('review_gate' in payload){
+      const gate=payload.review_gate;
+      if(!isRecord(gate)||typeof gate.review_required!=='boolean'||
+         !(gate.reason===null||typeof gate.reason==='string')||
+         ('fingerprint' in gate&&gate.fingerprint!==undefined&&
+          (typeof gate.fingerprint!=='string'||!/^[0-9a-f]{64}$/.test(gate.fingerprint))))
+        throw invalidResponse();
+      reviewGate={
+        review_required:gate.review_required,
+        reason:gate.reason as string|null,
+        ...(gate.fingerprint!==undefined?{fingerprint:gate.fingerprint as string}:{}),
+      };
+    }
 
     assertCurrentScope();
     return {
@@ -195,7 +221,13 @@ export async function matchApplicationAnswers(
       profile_id:payload.profile_id,
       application_id:payload.application_id,
       question:payload.question,
-      candidates:payload.candidates.filter(candidate=>!isSensitiveSavedAnswerQuestion(candidate.question)),
+      candidates:payload.candidates.filter(candidate=>
+        !isSensitiveSavedAnswerQuestion(candidate.question)&&
+        !isSensitiveAnswerQuestion(candidate.text)),
+      ...(isRecord(payload.answer_confidence)&&typeof payload.answer_confidence.tier==='string'&&
+          typeof payload.answer_confidence.score==='number'&&typeof payload.answer_confidence.reason==='string'
+        ?{answer_confidence:{tier:payload.answer_confidence.tier,score:payload.answer_confidence.score,reason:payload.answer_confidence.reason}}:{}),
+      ...(reviewGate?{review_gate:reviewGate}:{}),
       story_references:payload.story_references,
     };
   }, fetcher);
@@ -212,6 +244,8 @@ export function selectApplicationAnswerSuggestion(
   if(isSensitiveAnswerQuestion(activeScope.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
   if(!isCandidate(candidate))return {ok:false,reason:'INVALID_CANDIDATE'};
   if(isSensitiveSavedAnswerQuestion(candidate.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
+  if(isSensitiveAnswerQuestion(candidate.text))
+    return {ok:false,reason:'REVIEW_REQUIRED'};
   const minimumConfidence=Math.max(80,thresholds.minimumConfidence??80);
   const minimumMatchScore=Math.max(0.75,thresholds.minimumMatchScore??0.75);
   if(!Number.isFinite(minimumConfidence)||minimumConfidence>100||
@@ -234,5 +268,6 @@ export function selectApplicationAnswerSuggestion(
     verified:candidate.verified,
     user_approved:candidate.user_approved,
     explanation:candidate.explanation,
+    review_required:true,
   }};
 }

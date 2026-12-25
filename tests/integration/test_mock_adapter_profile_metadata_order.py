@@ -13,6 +13,12 @@ from services.applications import browser_profiles
 from services.applications.mock_adapter import apply_mock
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 @pytest.fixture
 def mock_run():
     from tests.integration import test_mock_fixture_context_boundary_295 as source

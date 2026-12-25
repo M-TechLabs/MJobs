@@ -8,6 +8,7 @@ from sqlalchemy import select, update
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
+from tests.answer_approval_fixtures import record_approvals
 from tests.browser.test_mock_run_controls import MockRunBrowserHarness
 from tests.integration.test_spine import PROFILE
 from cli.ui_navigation import navigate_to_tab
@@ -150,6 +151,8 @@ class PipelineScoringJourneyTests(MockRunBrowserHarness):
             self.assertTrue(download.ok)
             saved_document = next(doc for doc in docs if doc["id"] == document["id"])
             self.assertIn(hashlib.sha256(download.body()).hexdigest(), saved_document["sha256"].values())
+        # The user reviews the saved answers for this new application.
+        record_approvals(self.store, "fixture", self.app_id)
         self.panel = self.page.get_by_role("region", name="Recoverable mock run", exact=True)
         expect(self.panel).to_be_visible()
         self.panel.get_by_role("button", name="Run dry-run", exact=True).click()

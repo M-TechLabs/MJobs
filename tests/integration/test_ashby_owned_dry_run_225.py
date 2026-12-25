@@ -35,6 +35,12 @@ from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 def _track_fixture_store_disposal(monkeypatch, fixture_function):
     fixture_globals = fixture_function.__wrapped__.__globals__
     store_class = fixture_globals["Store"]

@@ -30,6 +30,12 @@ _HTML = """<!doctype html><html><body><main><h1>Synthetic fixture</h1>
 <input name="synthetic" value="SYNTHETIC_PRIVATE_VALUE"></main></body></html>"""
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 class _BudgetCheck:
     """Caller-owned deadline and cooperative cancellation oracle."""
     def __init__(self, seconds, *, cancelled=False):

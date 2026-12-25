@@ -46,6 +46,12 @@ CHROMIUM_CONTENT_DEFAULT_SOURCE = (
     "content_browser_client.cc"
 )
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 def derive_chromium_capability_sids():
     """Derive only Chromium's six published network names; never expose SIDs."""
     if os.name != "nt":

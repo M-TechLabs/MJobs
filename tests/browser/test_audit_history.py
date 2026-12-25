@@ -35,6 +35,12 @@ from cli.ui_navigation import navigate_to_tab
 ROOT = Path(__file__).resolve().parents[2]
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 class AuditHistoryBrowserTests(unittest.TestCase):
     def test_activity_history_is_profile_scoped_and_survives_reload(self):
         with tempfile.TemporaryDirectory(prefix="mjobs-audit-history-browser-") as directory:

@@ -80,6 +80,12 @@ EXPECTED_ATTEMPTS = {
 }
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 class CoreDesignPrincipleFlowTests(unittest.TestCase):
     """Prove one durable local flow; do not claim whole-product acceptance."""
 

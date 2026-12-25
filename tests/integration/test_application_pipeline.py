@@ -22,6 +22,12 @@ from services.applications.mock_adapter import apply_mock
 from tests.integration.test_spine import PROFILE
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 @contextmanager
 def owned_profile(profile):
     """Every launch of a saved profile is an owned session. The manual sign-in

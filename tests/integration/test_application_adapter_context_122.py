@@ -6,8 +6,16 @@ from sqlalchemy import select
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications.mock_answer_bindings import bind_mock_answer_slots
+from services.applications.answer_review_gate import active_application_answer_reviews
 from services.applications.owned_ats_execution import _hash
+from services.applications.preflight import latest_preflight
 from tests.integration.test_owned_ats_execution import native_application, run_native
+
+
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 def test_mounted_native_dry_run_reopens_normalized_application_context(native_application):
@@ -57,7 +65,13 @@ def test_mounted_native_dry_run_reopens_normalized_application_context(native_ap
                 "version": by_kind[kind]["version"],
                 "files": by_kind[kind]["sha256"],
             }
-        bindings = bind_mock_answer_slots(profile["answers"])
+        reviews = active_application_answer_reviews(
+            reopened, persisted_application["profile_id"], case["app_id"],
+            profile=profile, application=persisted_application,
+            metadata_fingerprint=latest_preflight(
+                reopened, case["app_id"])["metadata_fingerprint"],
+        )
+        bindings = bind_mock_answer_slots(profile["answers"], reviews)
         assert context["answer_bank"]["slots"] == [
             {"slot": slot, "answer_id": fact.id,
              "text_sha256": hashlib.sha256(fact.text.encode()).hexdigest(),

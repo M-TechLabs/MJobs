@@ -7,6 +7,7 @@ from sqlalchemy import update
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.answers.review import assess_answer_review
+from tests.answer_approval_fixtures import reviews_for
 
 
 QUESTION = "Can you work weekends?"
@@ -23,14 +24,16 @@ def test_answer_review_reopens_and_detects_durable_edit(tmp_path):
                      "user_approved": True, "confidence": 100}],
     })
     original = store.profile("synthetic-t13")
-    pending = assess_answer_review(QUESTION, original["answers"])
+    # The user reviewed the original saved answer for one application.
+    reviews = reviews_for(original["answers"], QUESTION, profile_id="synthetic-t13")
+    pending = assess_answer_review(QUESTION, original["answers"], application_reviews=reviews)
     assert pending["review_required"] is False
     store.engine.dispose()
 
     reopened = Store(uri)
     try:
         current = reopened.profile("synthetic-t13")
-        assert assess_answer_review(QUESTION, current["answers"],
+        assert assess_answer_review(QUESTION, current["answers"], application_reviews=reviews,
                                     expected_fingerprint=pending["fingerprint"]) == pending
 
         # A write interrupted before commit must leave the old snapshot intact.
@@ -44,7 +47,7 @@ def test_answer_review_reopens_and_detects_durable_edit(tmp_path):
                 raise RuntimeError("synthetic interruption")
         intact = reopened.profile("synthetic-t13")
         assert intact["answers"][0]["text"] == "Yes"
-        assert assess_answer_review(QUESTION, intact["answers"],
+        assert assess_answer_review(QUESTION, intact["answers"], application_reviews=reviews,
                                     expected_fingerprint=pending["fingerprint"]) == pending
 
         # A committed user edit clears approval in the real profile store.
@@ -52,10 +55,11 @@ def test_answer_review_reopens_and_detects_durable_edit(tmp_path):
         reopened.save_profile(edited)
         changed = reopened.profile("synthetic-t13")
         assert changed["answers"][0]["user_approved"] is False
-        resumed = assess_answer_review(QUESTION, changed["answers"],
+        resumed = assess_answer_review(QUESTION, changed["answers"], application_reviews=reviews,
                                        expected_fingerprint=pending["fingerprint"])
         assert resumed["reason"] == "CHANGED_ANSWER"
         assert resumed["matches"] == []
-        assert assess_answer_review(QUESTION, changed["answers"])["reason"] == "UNKNOWN_ANSWER"
+        assert assess_answer_review(QUESTION, changed["answers"],
+                                    application_reviews=reviews)["reason"] == "UNKNOWN_ANSWER"
     finally:
         reopened.engine.dispose()

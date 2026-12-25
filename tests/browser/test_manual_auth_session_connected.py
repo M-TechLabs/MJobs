@@ -24,6 +24,12 @@ from tests.integration.test_spine import PROFILE
 ROOT = Path(__file__).resolve().parents[2]
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
                      "Build apps/web before connected browser acceptance")
 class ManualAuthSessionConnectedBrowserTests(unittest.TestCase):

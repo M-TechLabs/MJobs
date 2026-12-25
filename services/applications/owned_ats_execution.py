@@ -36,6 +36,7 @@ from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
     bind_mock_answer_slots,
 )
+from services.documents.answer_approvals import active_answer_approvals
 from services.applications.owned_ats_fixture import (
     OwnedATSFixtureError,
     freeze_fixture,
@@ -291,10 +292,11 @@ def read_native_reviews(connection, application_id, attempt_ids):
     return result
 
 
-def _review_profile(profile, bindings=None):
+def _review_profile(profile, bindings=None, approvals=()):
     """Keep the existing explicit legacy slot fallback, bound to the raw profile."""
     result = deepcopy(profile)
-    bindings = bindings if bindings is not None else bind_mock_answer_slots(profile.get("answers", []))
+    bindings = (bindings if bindings is not None
+                else bind_mock_answer_slots(profile.get("answers", []), approvals))
     reviews = []
     for key, fact in bindings.items():
         answer = next(row for row in result["answers"] if row["id"] == fact.id)
@@ -478,7 +480,9 @@ def execute_native(*, store, application, route, client, root, profile, document
                            "origin": _VIRTUAL_ORIGIN, "page_url": page.url, "template": template,
                            "analysis": analysis, "profile": reviewed_profile,
                            "document_version": application["document_version"],
-                           "documents": list(upload_snapshots.values()), "reviewed_fields": reviewed_fields}
+                           "documents": list(upload_snapshots.values()), "reviewed_fields": reviewed_fields,
+                           "answer_approvals": active_answer_approvals(
+                               store, store.profile(application["profile_id"]))}
                 contract = freeze_fixture(**current)
                 payload = {"attempt_id": attempt_id, "request_id": request_id, "submit": submit,
                            "job_id": application["job_id"], "route_sha256": _hash(route),

@@ -22,6 +22,7 @@ from services.applications.errors import ApplicationValidationError
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_approval_fixtures import record_approvals
 from tests.integration.test_spine import PROFILE
 
 
@@ -336,6 +337,9 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                     discover(store, origin, "fixture")
                     job = next(row for row in store.jobs() if row["requisition"] == "B")
                     app_id = prepare(store, job["id"], "fixture", root)
+                    # The user reviews the answers on the exact form this run serves.
+                    with question_patch:
+                        record_approvals(store, "fixture", app_id)
                     with patch.object(
                             mock_adapter, "sync_playwright",
                             side_effect=lambda: _ObservedPlaywrightManager(recorder)), \

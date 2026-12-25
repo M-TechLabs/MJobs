@@ -14,6 +14,7 @@ from services.applications.preflight import (
 )
 from services.discovery.pipeline import MockClient, discover
 from services.documents.generate import prepare
+from tests.answer_approval_fixtures import approved_preflight
 from tests.integration.test_spine import PROFILE
 
 
@@ -76,7 +77,7 @@ class ApplicationPreflightTests(unittest.TestCase):
             ],
         }
 
-        result = build_preflight_result(PROFILE, {"provider": "mock-ats", "tenant": "example",
+        result = approved_preflight(PROFILE, {"provider": "mock-ats", "tenant": "example",
                                                    "requisition": "B"}, questionnaire, set())
 
         self.assertEqual(result["result"], "PASS")
@@ -129,7 +130,7 @@ class ApplicationPreflightTests(unittest.TestCase):
             ],
         }
 
-        result = build_preflight_result(profile, {"provider": "mock-ats", "tenant": "example",
+        result = approved_preflight(profile, {"provider": "mock-ats", "tenant": "example",
                                                   "requisition": "B"}, questionnaire,
                                        {"resume", "cover-letter"})
 

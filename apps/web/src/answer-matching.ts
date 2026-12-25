@@ -2,6 +2,23 @@ export type AnswerMatchMethod = 'EXACT_NORMALIZATION' | 'FUZZY' | 'CURATED_SEMAN
 
 export type AnswerQuestionMatch = {method:AnswerMatchMethod;score:number};
 
+export type AnswerConfidenceTier =
+  'EXACT_APPROVED' | 'NORMALIZED_APPROVED' | 'STRONG_SEMANTIC' |
+  'FUZZY_APPROVED' | 'GENERATED_FACTUAL' | 'UNKNOWN';
+
+export type AnswerTierThresholds = Record<AnswerConfidenceTier, number>;
+
+export const DEFAULT_ANSWER_TIER_THRESHOLDS: AnswerTierThresholds = {
+  EXACT_APPROVED: 1,
+  NORMALIZED_APPROVED: 0.99,
+  STRONG_SEMANTIC: 0.95,
+  FUZZY_APPROVED: 0.75,
+  GENERATED_FACTUAL: 0.85,
+  UNKNOWN: 0.30,
+};
+
+export type AnswerConfidence = {tier:AnswerConfidenceTier;score:number;reason:string};
+
 export type ReusableAnswerCandidate = {
   id:string;
   question?:string;
@@ -20,6 +37,7 @@ export type SuggestedAnswer = {
 export type AnswerSuggestionPolicy = {
   minimum_saved_answer_confidence:number;
   minimum_question_match_confidence:number;
+  tier_thresholds?:Partial<AnswerTierThresholds>;
 };
 
 const sensitiveQuestion = /\b(race|ethnic\w*|gender|sex|sexual orientation|disabilit\w*|veteran\w*|relig\w*|date of birth|birth date|age|marital|citizenship|citizen|authoriz\w*|work authorization|eligible to work|work eligibility|right to work|visa|sponsorship|criminal|convict\w*|felon\w*|background check|salary expectation\w*|salary range|desired compensation|compensation expectation\w*|non[ -]?compete|conflict\w* of interest|minimum age|attest\w*|certif\w* under penalty)\b/i;
@@ -27,9 +45,43 @@ const sensitiveQuestion = /\b(race|ethnic\w*|gender|sex|sexual orientation|disab
 const abilityNegation = /\b(?:unable|incapable|lack(?:s|ed|ing)?)\b/i;
 const questionNegation = /\b(?:no|not|never|without|neither|nor|unavailable|cannot|can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|couldn['’]t|didn['’]t|doesn['’]t|don['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|hadn['’]t|mustn['’]t)\b/i;
 const fuzzyFillerWords=new Set(['a','an','the','please']);
-const privateOrLegalQuestion = /\b(?:national origin|military service|served in the armed forces|social security(?: number)?|ssn|national id|arrest\w*|expected salary|expected compensation|salary requirements?|restrictive covenants?|legal certifications?|(?:at least |over |under )?\d{1,3}\s*(?:years?\s*(?:of age|old|or older)|\+\s*years?)|permi(?:tted|ssion) to work|allow\w* to work|medical\w*|health(?:care)?\s+(?:condition|status|history)|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
 
-export const isSensitiveAnswerQuestion = (value:string) => sensitiveQuestion.test(value)||privateOrLegalQuestion.test(value);
+const privateOrLegalQuestion = /\b(?:national origin|military service|served in the armed forces|social security(?: number)?|ssn|national id|arrest\w*|expected salary|expected compensation|salary requirements?|restrictive covenants?|legal certifications?|(?:at least |over |under )?\d{1,3}\s*(?:(?:\+\s*)?years?\s*(?:of age|old|or older)|\+\s*years?\b(?!\s+(?:experience|working|work|of\s+(?:[\w.+#/-]+\s+)*(?:experience|working|work))\b))|permi(?:tted|ssion) to work|allow\w* to work|medical\w*|health(?:care)?\s+(?:condition|status|history)|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
+// Keep these bounded lexical concepts aligned with services/answers/review.py:
+// any applicant age/birth question, and any attestation that information is
+// true, accurate, correct or complete.
+const ageOrBirthQuestion = /(?:\bhow\s+old\s+(?:are|were)\s+you\b|\bhow\s+old\s+is\s+(?:the\s+)?(?:applicant|candidate)\b|\bbirth\w*\b|\bdob\b|\bages?\b|\baged\b|\b(?:were|was)\s+you\s+born\b|\byou\s+(?:were|was)\s+born\b|\b(?:are|were)\s+you\s+(?:(?:legally\s+)?(?:an?\s+)?(?:adult|minor)|old\s+enough)\b|(?:\b(?:are|were)\s+you\s+(?:(?:at\s+least|over|under|older\s+than|younger\s+than|above|below)\s+)?(?:[0-9]{1,3}|eighteen|nineteen|twenty(?:[-\s]?one)?)\b(?:\s*(?:\+|plus|or\s+(?:older|younger|more|over)|and\s+over|years?\b))?|\b(?:at\s+least|over|under|older\s+than|younger\s+than|above|below|minimum\s+age(?:\s+of)?)\s+(?:[0-9]{1,3}|eighteen|nineteen|twenty(?:[-\s]?one)?)\b|\b(?:1[0-9]|[2-9][0-9])\s*(?:\+|plus)(?=\s*(?:years?\b|or\s+(?:older|more)\b|[?.!]|$)))(?!\s*(?:years?\s+)?(?:of\s+)?(?:[\w.+#/-]+\s+)*(?:experience|working|work)\b))/i;
+const truthOrAccuracy = '(?:true|truthful|untrue|accurate|inaccurate|correct|incorrect|complete|incomplete|factual|accuracy|correctness|truthfulness)';
+const informationTerms = '(?:information|answers?|responses?|application|details|statements?|particulars)';
+const attestationQuestion = new RegExp(
+  `(?:\\b(?:declar\\w*|swear\\w*|swore|sworn|affirm\\w*|attest\\w*|certif\\w*|acknowledg\\w*|confirm\\w*|agree\\w*|warrant\\w*|represent\\w*|assur\\w*|assert\\w*|vouch\\w*)\\b[\\s\\S]*\\b${truthOrAccuracy}\\b` +
+  `|\\b(?:is|are|was|were)\\s+(?:all\\s+)?(?:the\\s+|your\\s+|my\\s+|our\\s+)?${informationTerms}\\b[\\s\\S]*\\b${truthOrAccuracy}\\b` +
+  `|\\b${informationTerms}\\b[\\s\\S]*\\b(?:is|are|was|were)\\b[\\s\\S]*\\b${truthOrAccuracy}\\b` +
+  `|\\b(?:attest\\w*|certif(?:y|ies)|under\\s+penalty|sworn|affidavit|legal\\s+certif\\w*)\\b` +
+  `|\\b(?:true\\s+and\\s+(?:complete|correct)|accurate\\s+and\\s+complete)\\b)`,
+  'i',
+);
+
+// Bounded restricted personal-content cues, aligned with services/answers/review.py.
+const restrictedFirstPerson = /\b(?:i|i['’]m|i['’]ve|i['’]d|me|my|mine|myself)\b/i;
+const restrictedHealthTopic = /\b(?:hiv|aids|ptsd|post[-\s]?traumatic\s+stress(?:\s+disorder)?|asthma|epilepsy|seizures?|diabetes|cancer\w*|depression|anxiety|adhd|mental\s+(?:health|illness|condition|disorder)|pregnan\w*|hospitaliz\w*|medical\s+(?:condition|history|diagnosis|treatment|issue)|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*|blood\s+pressure|migraines?|disabilit\w*|chronic\s+(?:pain|illness|condition)|fatigue|recovery|symptoms?|tumou?r\w*|chemotherapy|being\s+treated|treated\s+(?:for|with))\b/i;
+const restrictedProfessionalHealthContext = /\b(?:medical\s+software|ehr|emr|electronic\s+health\s+records?|health\s+records?|patients?|clinical|clinic|research|stud(?:y|ies)|trials?|registry|registries|epidemiolog\w*|public\s+health|mental\s+health\s+(?:software|ehr|emr|platforms?|tools?|systems?|records?|data))\b/i;
+const restrictedPayTopic = /\b(?:salary|pay|compensation|wage|income|earnings|day\s+rate|daily\s+rate|hourly\s+rate|weekly\s+rate|monthly\s+rate|annual\s+rate|minimum\s+acceptable\s+salary|total\s+compensation|earn(?:s|ed|ing)?|paid|remuneration|stipend|usd|dollars?)\b/i;
+const restrictedCredentialTopic = /\b(?:attorney|lawyer|cpa|pe\s+license|professional\s+license|licensed\s+(?:attorney|lawyer|cpa|nurse|physician|doctor|therapist|engineer|electrician|plumber|architect|accountant|teacher|pharmacist|social\s+worker|psychologist|dentist|veterinarian|realtor)|licensed\s+to\s+practice|admitted\s+to\s+(?:the\s+)?(?:state\s+)?bar|member\s+of\s+(?:the\s+)?(?:state\s+)?bar|bar\s+(?:admission|membership|exam)|professional\s+certification|legal\s+certifications?|certified\s+public\s+accountant|admitted\s+to\s+practice|(?:i\s+am|i['’]m)\s+(?:an?\s+)?(?:certified|licensed)\b)\b/i;
+const restrictedAgeBirthTopic = /\b(?:born|birthdate|birthday|birth\s+date|date\s+of\s+birth|birth\s+year|year\s+of\s+birth|how\s+old\s+are\s+you|your\s+age|my\s+age|minimum\s+age|age\s+requirement|(?:i\s+am|i['’]m|being|aged?)\s+\d{1,3}\s+years?\s+old|(?:are|were)\s+you\s+\d{1,3}\s+years?\s+old|being\s+(?:1[3-9]|2[0-1])|(?:i\s+am|i['’]m|aged?)\s+\d{1,3}\b(?!\s*(?:years?\s+of\s+experience|years?\s+experienced|people|engineers|projects|servers|users|clients)))\b/i;
+const restrictedCitizenshipTopic = /\b(?:citizenship|citizen|green\s+card|permanent\s+residen\w*|work\s+authorization|authorized\s+to\s+work|eligible\s+to\s+work|right\s+to\s+work|legally\s+authorized|visa|sponsorship|national\s+origin|work\s+permit|residency\s+status|immigration\s+status|nationality|naturalized)\b/i;
+const restrictedFirstPersonCredential = /\b(?:i\s+(?:have|hold|held|possess|obtained|received|earned)|i['’]m)\b[^.!?]{0,40}\b(?:licen[cs]e|licen[cs]ed|certification|certified|credential|degree|diploma|bachelors?|masters?|ph\.?d)\b/i;
+
+export const isRestrictedPersonalContent = (text:string) => {
+  if(typeof text!=='string'||!text.trim()||text.length>4000)return true;
+  if(restrictedCredentialTopic.test(text)||restrictedFirstPersonCredential.test(text))return true;
+  if(restrictedAgeBirthTopic.test(text)||restrictedCitizenshipTopic.test(text))return true;
+  if(restrictedHealthTopic.test(text)&&(restrictedFirstPerson.test(text)||!restrictedProfessionalHealthContext.test(text)))return true;
+  if(restrictedPayTopic.test(text)&&restrictedFirstPerson.test(text))return true;
+  return false;
+};
+
+export const isSensitiveAnswerQuestion = (value:string) => sensitiveQuestion.test(value)||privateOrLegalQuestion.test(value)||ageOrBirthQuestion.test(value)||attestationQuestion.test(value)||isRestrictedPersonalContent(value);
 const isNegatedQuestion = (value:string) => questionNegation.test(value);
 
 // Fold case, spacing and label punctuation; keep everything else. Quotes and
@@ -75,6 +127,17 @@ export const normalizeAnswerQuestion = (value:string) => {
   return normalized;
 };
 
+// Automatic answer reuse is disabled (MJ-REQ-105): always ask for review.
+// These compatibility exports never authorize reuse or mark any question or
+// answer as automatically safe.
+export function classifyAutoReuseQuestion(question:string,fieldType?:unknown):string|null {
+  return null;
+}
+export const isAutoReuseQuestion = (question:string,fieldType?:unknown) => false;
+export const isSafeAutoReuseAnswer = (question:string,answerText:string,fieldType?:unknown) => false;
+export const isAutomaticQuestionAllowed = isAutoReuseQuestion;
+export const isAutomaticFactAllowed = (factText:string) => false;
+
 export const sameAnswerQuestion = (left:string,right:string) => {
   const key=normalizeAnswerQuestion(left);
   return Boolean(key)&&key===normalizeAnswerQuestion(right);
@@ -115,6 +178,61 @@ const semanticQuestionKey = (value:string) => {
     .replace(/(?<![^ ])tech stack(?![^ ])/g,'technology stack'));
 };
 
+// Symbols such as + and #, and non-ASCII letters, can carry meaning. Keep this
+// set identical to the server's sentence punctuation.
+export const answerQuestionKey = (value:string) =>
+  value.toLowerCase().replace(/[\s.,;:?!'"’‘“”()\[\]{}\-–—_*\/…¿¡？！。，：；]+/g,' ').trim();
+
+const onlyPresentationDiffers = (question:string,savedQuestion:string) =>
+  answerQuestionKey(question)===answerQuestionKey(savedQuestion);
+
+/** One deliberate user approval of exact answer text for one question. */
+export type AnswerApproval = {
+  id?:string;
+  question:string;
+  question_key:string;
+  text:string;
+  fact_ids:string[];
+  approved_at?:string;
+};
+
+/** Default deny: only the exact approved text for this question is usable. */
+export function isAnswerApproved(approvals:readonly AnswerApproval[]|undefined,question:string,text:string):boolean {
+  const key=answerQuestionKey(question);
+  if(!key||!text.trim()||!Array.isArray(approvals))return false;
+  return approvals.some(approval=>approval?.question_key===key&&approval.text===text.trim());
+}
+
+export function savedAnswerConfidence(match:AnswerQuestionMatch|null|undefined):AnswerConfidence {
+  if(match&&match.method==='EXACT_NORMALIZATION'&&match.score===1)
+    return {tier:'EXACT_APPROVED',score:1,reason:'IDENTICAL_QUESTION'};
+  if(match&&match.method==='EXACT_NORMALIZATION'&&match.score===0.99)
+    return {tier:'NORMALIZED_APPROVED',score:0.99,reason:'CASE_SPACING_OR_PUNCTUATION_VARIANT'};
+  if(match&&match.method==='CURATED_SEMANTIC'&&match.score===0.95)
+    return {tier:'STRONG_SEMANTIC',score:0.95,reason:'CURATED_PARAPHRASE'};
+  if(match&&match.method==='FUZZY'&&Number.isFinite(match.score)&&match.score>0&&match.score<0.99)
+    return {tier:'FUZZY_APPROVED',score:match.score,reason:'HIGH_WORDING_OVERLAP'};
+  return {tier:'UNKNOWN',score:0.30,reason:'NO_MATCH_EVIDENCE'};
+}
+
+export function normalizeAnswerTierThresholds(value:Partial<AnswerTierThresholds>|undefined):AnswerTierThresholds {
+  const thresholds={...DEFAULT_ANSWER_TIER_THRESHOLDS};
+  if(!value||typeof value!=='object')return thresholds;
+  for(const tier of Object.keys(DEFAULT_ANSWER_TIER_THRESHOLDS) as AnswerConfidenceTier[]) {
+    const configured=value[tier];
+    if(typeof configured==='number'&&Number.isFinite(configured)&&configured>=0&&configured<=1)
+      thresholds[tier]=configured;
+  }
+  return thresholds;
+}
+
+export function answerConfidenceAllowed(confidence:AnswerConfidence,
+  policy:Pick<AnswerSuggestionPolicy,'tier_thresholds'>,):boolean {
+  if(confidence.tier==='UNKNOWN')return false;
+  const thresholds=normalizeAnswerTierThresholds(policy.tier_thresholds);
+  return confidence.score>=thresholds[confidence.tier];
+}
+
 const tokenEditDistance = (left:string[],right:string[]) => {
   let previous=Array.from({length:right.length+1},(_,index)=>index);
   for(let row=1;row<=left.length;row++) {
@@ -139,7 +257,9 @@ export function matchAnswerQuestion(question:string,savedQuestion:string):Answer
   // Edit distance can hide a one-token polarity reversal behind a high score.
   if(isNegatedQuestion(question)!==isNegatedQuestion(savedQuestion))return null;
   if(abilityNegation.test(question)!==abilityNegation.test(savedQuestion))return null;
-  if(normalized===saved)return {method:'EXACT_NORMALIZATION',score:1};
+  // Identical text scores 1.00; a presentation-only variant scores 0.99.
+  if(normalized===saved)return onlyPresentationDiffers(question,savedQuestion)
+    ?{method:'EXACT_NORMALIZATION',score:question.trim()===savedQuestion.trim()?1:0.99}:null;
   if(semanticQuestionKey(question)===semanticQuestionKey(savedQuestion))
     return {method:'CURATED_SEMANTIC',score:0.95};
 
@@ -161,7 +281,8 @@ export function matchAnswerQuestion(question:string,savedQuestion:string):Answer
   return {method:'FUZZY',score};
 }
 
-export function suggestAnswers(question:string,answers:ReusableAnswerCandidate[],policy:AnswerSuggestionPolicy={
+/** Every saved answer that matches this question, approved or not. */
+export function matchingSavedAnswers(question:string,answers:ReusableAnswerCandidate[],policy:AnswerSuggestionPolicy={
   minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.75,
 }):SuggestedAnswer[] {
   if(isSensitiveAnswerQuestion(question))return [];
@@ -172,12 +293,23 @@ export function suggestAnswers(question:string,answers:ReusableAnswerCandidate[]
   const matches=answers.flatMap(answer=>{
     if(!answer.question?.trim()||!answer.text.trim()||!answer.source.trim()||
        answer.verified!==true||answer.user_approved!==true||
-       !Number.isFinite(answer.confidence)||answer.confidence<minimumConfidence||answer.confidence>100)return [];
+       !Number.isFinite(answer.confidence)||answer.confidence<minimumConfidence||answer.confidence>100||
+       isSensitiveAnswerQuestion(answer.question)||isSensitiveAnswerQuestion(answer.text))return [];
     const match=matchAnswerQuestion(question,answer.question);
-    return match&&match.score>=minimumMatch?[{answer,match}]:[];
+    return match&&match.score>=minimumMatch&&answerConfidenceAllowed(savedAnswerConfidence(match),policy)
+      ?[{answer,match}]:[];
   });
-  // Different approved values require review even when the conflicting match
-  // would fall outside the three suggestions shown by the legacy picker.
+  // Differing saved values for the same question are never presented as a
+  // usable choice; the user must resolve the conflict for this application.
   if(new Set(matches.map(({answer})=>answer.text.trim().replace(/\s+/g,' '))).size>1)return [];
-  return matches.sort((left,right)=>right.match.score-left.match.score||left.answer.id.localeCompare(right.answer.id)).slice(0,3);
+  return matches.sort((left,right)=>right.match.score-left.match.score||left.answer.id.localeCompare(right.answer.id));
+}
+
+/**
+ * No saved answer is automatically usable. Suggestions remain advisory via
+ * {@link matchingSavedAnswers} and every one requires explicit application review.
+ */
+export function suggestAnswers(question:string,answers:ReusableAnswerCandidate[],
+  policy?:AnswerSuggestionPolicy,approvals:readonly AnswerApproval[]=[]):SuggestedAnswer[] {
+  return [];
 }

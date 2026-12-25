@@ -35,6 +35,12 @@ APPLICATION_STEPS = [
 ]
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(), "Build apps/web before browser acceptance")
 class AttemptHistoryBrowserTests(unittest.TestCase):
     def test_browser_execution_replay_and_connected_history_survive_restart(self):

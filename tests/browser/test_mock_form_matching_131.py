@@ -15,6 +15,7 @@ from packages.persistence.store import Store
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_approval_fixtures import record_approvals
 from tests.integration.test_spine import PROFILE
 
 
@@ -34,7 +35,9 @@ class MockFormMatchingTests(unittest.TestCase):
     def prepared(self, origin):
         discover(self.store, origin, "fixture")
         job = next(row for row in self.store.jobs() if row["requisition"] == "B")
-        return prepare(self.store, job["id"], "fixture", self.root)
+        app_id = prepare(self.store, job["id"], "fixture", self.root)
+        record_approvals(self.store, "fixture", app_id)
+        return app_id
 
     def matching_events(self, application_id):
         with self.store.engine.connect() as connection:

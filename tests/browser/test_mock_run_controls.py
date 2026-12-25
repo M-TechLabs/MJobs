@@ -30,6 +30,13 @@ from tests.integration.test_spine import PROFILE
 ROOT = Path(__file__).resolve().parents[2]
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import record_approvals
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(), "Build apps/web before connected acceptance")
 class MockRunBrowserHarness(unittest.TestCase):
     def setUp(self):
@@ -40,6 +47,7 @@ class MockRunBrowserHarness(unittest.TestCase):
         self.addCleanup(self.store.engine.dispose)
         self.store.migrate(); self.store.bind_workspace_mode("FIXTURE"); self.store.save_profile(dict(PROFILE))
         self.seed_workflow()
+        record_approvals(self.store, "fixture")
         app = create_app(self.store, self.fixture, self.root, "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
         self.socket = bound_browser_socket()
         self.origin = f"http://127.0.0.1:{self.socket.getsockname()[1]}"
@@ -151,6 +159,7 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         uncertain["user_approved"] = False
         self.store.save_profile(profile)
         self.seed_workflow()
+        record_approvals(self.store, "fixture", self.app_id)
 
         initial_run = self.panel.get_by_role("button", name="Run dry-run", exact=True)
         expect(initial_run).to_be_enabled()
@@ -180,7 +189,7 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         question.get_by_role("button", name="Save to Answer Bank", exact=True).click()
         confirmation = self.page.locator(
             '[aria-label="Answer Bank confirmation for question 1"]')
-        confirmation.get_by_label("I confirm this answer is accurate and may be reused", exact=True).check()
+        confirmation.get_by_label("I confirm this answer is accurate and may be suggested for review", exact=True).check()
         with self.page.expect_response(lambda response:
                 response.request.method == "PUT" and urlsplit(response.url).path == "/profiles") as saved:
             confirmation.get_by_role(
@@ -203,6 +212,10 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         self.assertEqual(current["document_version"], prior_pins["document_version"] + 1)
         self.assertEqual(current["id"], self.app_id)
         self.assertEqual(current["question_preflight"]["is_current"], False)
+        # The user explicitly reviewed the saved answer for this current
+        # application revision; record that per-application approval before
+        # the fresh worker run.
+        record_approvals(self.store, "fixture", self.app_id)
         self.assertEqual(len(self.operations()), 1)
         self.assertEqual(self.operations()[0]["state"], "BLOCKED")
         self.assertGreaterEqual(len(self.client_documents()), len(prior_documents) + 2)

@@ -11,6 +11,7 @@ from sqlalchemy.exc import NoResultFound
 from packages.persistence import models as m
 from packages.persistence.store import now
 from services.answers.review import assess_answer_review, is_review_sensitive_question
+from services.applications.answer_review_gate import preflight_reviewed_answer_ids
 from services.documents.answers import (
     DEFAULT_ANSWER_CONFIDENCE_POLICY,
     validate_answer_confidence_policy,
@@ -183,7 +184,9 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
                            document_kinds: set[str], application_id: str | None = None,
                            expected_answer_review_fingerprints: dict | None = None,
                            answer_confidence_policy: dict | None = None,
-                           review_profile_answers=None) -> dict:
+                           review_profile_answers=None,
+                           answer_approvals=(),
+                           application_answer_reviews=()) -> dict:
     """Evaluate supported structured questions against one immutable profile snapshot."""
     if route.get("provider") != "mock-ats" or route.get("tenant") != "example":
         return _unknown(profile, route, questionnaire, document_kinds, "UNSUPPORTED_ATS")
@@ -273,14 +276,22 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
         if legal_path is not None and control_shape_incompatible:
             return _unknown(profile, route, questionnaire, document_kinds,
                             "UNMAPPED_REQUIRED_QUESTION")
-        mapped_question_answer_ids = set() if mapping is None else {
-            answer_id for answer_id in mapping["answer_ids"]
-            if answer_id in review_answers_by_id
-            and isinstance(review_answers_by_id[answer_id].get("question"), str)
+        mapping_answer_ids = set() if mapping is None else set(mapping["answer_ids"])
+        mapped_question_answer_ids = {
+            answer_id for answer_id in mapping_answer_ids & set(review_answers_by_id)
+            if isinstance(review_answers_by_id[answer_id].get("question"), str)
             and review_answers_by_id[answer_id]["question"].strip()
         }
-        mapped_profile_ids = (set() if mapping is None else
-                              set(mapping["answer_ids"]) & set(normalized_answers_by_id))
+        mapped_profile_ids = mapping_answer_ids & set(normalized_answers_by_id)
+        reviewed_ids = preflight_reviewed_answer_ids(
+            application_answer_reviews, {**profile, "answers": review_answers},
+            question["id"], question["label"], mapping_answer_ids,
+        ) if not review_input_invalid else set()
+        # Every mapped answer that could fill this field needs the user's review
+        # for this application, including legacy rows with no saved question.
+        # Ineligible legacy rows stay plain missing answers below.
+        unreviewed_ids = (mapped_question_answer_ids
+                          | (mapping_answer_ids & answer_ids)) - reviewed_ids
         incomplete_mapped_review = bool(
             review_source_supplied and mapped_profile_ids
             and (review_input_invalid
@@ -295,8 +306,9 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             expected_answer_review_fingerprints is not None
             and mapping is not None and bool(mapping["answer_ids"])
         )
-        if (mapped_question_answer_ids or sensitive_question or incomplete_mapped_review
-                or expected_review_requested):
+        optional_review_failed = False
+        if (mapped_question_answer_ids or unreviewed_ids or sensitive_question
+                or incomplete_mapped_review or expected_review_requested):
             if expected_answer_review_fingerprints is None:
                 expected = None
             elif (isinstance(expected_answer_review_fingerprints, dict)
@@ -310,12 +322,14 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
                 expected = ""
             assessment = assess_answer_review(
                 question["label"], review_answers, effective_answer_policy,
-                expected_fingerprint=expected,
+                expected_fingerprint=expected, approvals=answer_approvals,
+                field_type=question["id"],
+                application_reviews=application_answer_reviews,
             )
             matched_ids = {match["answer_id"] for match in assessment["matches"]}
             missing_mapped_match = bool(mapped_question_answer_ids - matched_ids)
             review_required = (assessment["review_required"] or missing_mapped_match
-                               or incomplete_mapped_review)
+                               or incomplete_mapped_review or bool(unreviewed_ids))
             if incomplete_mapped_review:
                 review_reason = "UNKNOWN_ANSWER"
             elif assessment["reason"] is not None:
@@ -323,7 +337,7 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             elif missing_mapped_match:
                 review_reason = "UNKNOWN_ANSWER"
             else:
-                review_reason = None
+                review_reason = "REVIEW_REQUIRED" if unreviewed_ids else None
             gate = {
                 "question_id": question["id"],
                 "fingerprint": assessment["fingerprint"],
@@ -333,7 +347,7 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             result.setdefault("answer_review", []).append(gate)
             if review_required and question["required"]:
                 reason = ("UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"
-                          if review_reason == "SENSITIVE_QUESTION"
+                          if legal_path is None
                           and _is_unexpected_sensitive_question(question)
                           else "ANSWER_REVIEW_" + review_reason)
                 blocked = _unknown(
@@ -344,6 +358,8 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
                     "question_id": question["id"], "question": question["label"],
                 }]
                 return blocked
+            if review_required and not question["required"]:
+                optional_review_failed = True
         if (question["required"] and _is_unexpected_sensitive_question(question)
                 and legal_path is None):
             sensitive = _unknown(profile, route, questionnaire, document_kinds,
@@ -369,6 +385,9 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
         if question["required"] and not mapped_count:
             return _unknown(profile, route, questionnaire, document_kinds,
                             "UNMAPPED_REQUIRED_QUESTION")
+        if not question["required"] and optional_review_failed:
+            # A review-required answer is never carried into an optional mapping.
+            mapping = {**mapping, "answer_ids": []}
         row = {"question_id": question["id"], "question": question["label"],
                **mapping}
         result["mappings"].append(row)
@@ -710,7 +729,7 @@ def _safe_answer_review_metadata(rows):
     """Keep only value-free answer-review gate evidence in the audit record."""
     allowed_reasons = {
         None, "CHANGED_ANSWER", "UNKNOWN_ANSWER", "SENSITIVE_QUESTION",
-        "CONFLICTING_ANSWERS",
+        "CONFLICTING_ANSWERS", "APPROVAL_REQUIRED", "REVIEW_REQUIRED",
     }
     if not isinstance(rows, list) or len(rows) > MAX_QUESTIONS:
         return []

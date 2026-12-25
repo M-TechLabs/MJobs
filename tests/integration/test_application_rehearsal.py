@@ -12,6 +12,8 @@ from apps.api.application_rehearsal import create_application_rehearsal_router
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now
+from services.applications.answer_review_gate import record_application_answer_review
+from services.applications.rehearsal import rehearsal_form_fingerprint
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
@@ -33,7 +35,14 @@ class ApplicationRehearsalApiTests(unittest.TestCase):
         self.store = Store(self.database_url)
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(deepcopy(PROFILE))
+        profile = deepcopy(PROFILE)
+        profile["answers"].append({
+            "id": "weekends", "question": "Can you work weekends?",
+            "text": "Yes, by prior arrangement.",
+            "source": "fictional-test-profile", "verified": True,
+            "user_approved": True, "confidence": 100,
+        })
+        self.store.save_profile(profile)
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
         job = self.store.jobs("fixture")[0]
@@ -63,9 +72,9 @@ class ApplicationRehearsalApiTests(unittest.TestCase):
         application_id = application_id or self.application_id
         return f"/profiles/{profile_id}/applications/{application_id}/rehearsal"
 
-    def _seed_form_analysis(self):
+    def _seed_form_analysis(self, analysis=None, key="synthetic-form-review"):
         app = self.store.application(self.application_id)
-        analysis = {
+        self.form = analysis = analysis or {
             "status": "ANALYZED",
             "reason": None,
             "fields": [
@@ -73,6 +82,8 @@ class ApplicationRehearsalApiTests(unittest.TestCase):
                  "required": True, "review_reason": None},
                 {"id": "custom_question", "name": "custom_question", "type": "text",
                  "required": True, "review_reason": "AMBIGUOUS_FIELD"},
+                {"id": "weekend_availability", "name": "weekend_availability",
+                 "type": "text", "required": True, "review_reason": None},
             ],
         }
         payload = {
@@ -86,7 +97,7 @@ class ApplicationRehearsalApiTests(unittest.TestCase):
         }
         with self.store.engine.begin() as connection:
             connection.execute(m.audit.insert().values(
-                id=identity("synthetic-form-review", self.application_id),
+                id=identity(key, self.application_id),
                 entity_id=self.application_id,
                 action="APPLICATION_FORM_REVIEW",
                 payload=payload,
@@ -274,6 +285,102 @@ class ApplicationRehearsalApiTests(unittest.TestCase):
         self.assertEqual(response.json()["detail"]["code"], "APPLICATION_REHEARSAL_INVALID_REQUEST")
         self.assertNotIn("PRIVATE_REHEARSAL_PASSWORD", response.text)
         self.assertEqual(self._review_events(), [])
+
+    def _weekend_field(self):
+        response = self.client.get(self._path())
+        self.assertEqual(response.status_code, 200, response.text)
+        return next(item for item in response.json()["fields"]
+                    if item["key"] == "weekend_availability")
+
+    def _record_answer_review(self, *, form=None, application_id=None,
+                              question_id="weekend_availability", fingerprint=None):
+        """The user reviews the saved weekend answer for one exact form."""
+        return record_application_answer_review(
+            self.store, "fixture", application_id or self.application_id,
+            question_id=question_id, question="Can you work weekends?", answer_id="weekends",
+            metadata_fingerprint=fingerprint or rehearsal_form_fingerprint(form or self.form))
+
+    def _assert_not_prefilled(self):
+        field = self._weekend_field()
+        self.assertEqual(field["source"], "UNRESOLVED")
+        self.assertIsNone(field["value"])
+        self.assertEqual(field["reason_code"], "ANSWER_REVIEW_REQUIRED")
+
+    def _assert_prefilled(self):
+        field = self._weekend_field()
+        self.assertEqual(field["source"], "VERIFIED_ANSWER")
+        self.assertEqual(field["value"], "Yes, by prior arrangement.")
+
+    def test_verified_saved_answer_requires_application_review_before_prefill(self):
+        self._assert_not_prefilled()
+        self._record_answer_review()
+        self._assert_prefilled()
+
+    def test_answer_reviewed_for_another_form_is_refused(self):
+        other_form = deepcopy(self.form)
+        other_form["fields"].append({
+            "id": "start_date", "name": "start_date", "type": "date",
+            "required": True, "review_reason": None})
+        self._record_answer_review(form=other_form)
+        self._assert_not_prefilled()
+        # A mock ATS or controlled-template form is another form as well.
+        self._record_answer_review(fingerprint="a" * 64)
+        self._assert_not_prefilled()
+        self._record_answer_review(
+            fingerprint=rehearsal_form_fingerprint(self.form, "b" * 64))
+        self._assert_not_prefilled()
+
+        self._record_answer_review()
+        self._assert_prefilled()
+
+    def test_form_changed_after_review_is_refused(self):
+        self._record_answer_review()
+        self._assert_prefilled()
+        changed = deepcopy(self.form)
+        changed["fields"][0]["required"] = False
+        self._seed_form_analysis(changed, "changed-form")
+        self._assert_not_prefilled()
+
+    def test_answer_reviewed_for_another_application_is_refused(self):
+        other_id = prepare(self.store, self.store.jobs("fixture")[1]["id"], "fixture", self.root)
+        self.assertNotEqual(other_id, self.application_id)
+        self._record_answer_review(application_id=other_id)
+        self._assert_not_prefilled()
+
+    def test_answer_reviewed_for_another_route_is_refused(self):
+        self._record_answer_review()
+        self._assert_prefilled()
+        route_id = self.store.application(self.application_id)["route_id"]
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(m.routes.c.id == route_id)
+                               .values(requisition="another-requisition"))
+        self._assert_not_prefilled()
+
+    def test_answer_reviewed_for_another_question_is_refused(self):
+        self._record_answer_review(question_id="can_work_weekends")
+        self._assert_not_prefilled()
+
+    def test_answer_changed_after_review_is_refused(self):
+        self._record_answer_review()
+        self._assert_prefilled()
+        for change in ({"text": "No."}, {"source": "another-source"}, {"confidence": 90}):
+            with self.subTest(change=change):
+                profile = self.store.profile("fixture")
+                original = deepcopy(profile["answers"])
+                row = next(item for item in profile["answers"] if item["id"] == "weekends")
+                row.update(change)
+                self._replace_answers(profile["answers"])
+                self._assert_not_prefilled()
+                self._replace_answers(original)
+                self._assert_prefilled()
+
+    def _replace_answers(self, answers):
+        """Change stored answer bytes in place, keeping the approval flags set."""
+        version = self.store.profile("fixture")["version"]
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.profile_versions).where(
+                m.profile_versions.c.profile_id == "fixture",
+                m.profile_versions.c.version == version).values(answers=answers))
 
 
 if __name__ == "__main__":

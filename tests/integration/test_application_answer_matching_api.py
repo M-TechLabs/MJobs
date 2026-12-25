@@ -13,6 +13,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_approval_fixtures import review_saved_answer
 from tests.integration.test_spine import PROFILE
 
 
@@ -155,6 +156,8 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         aligned_application_id = prepare(
             self.store, job["id"], "aligned", self.root,
         )
+        review_saved_answer(self.store, "aligned", aligned_application_id,
+                            question, "exact-experience")
         before = self._state_digest()
 
         response = self.client.post(
@@ -214,6 +217,10 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         application_id = prepare(
             self.store, job["id"], "float-confidence", self.root,
         )
+        review_saved_answer(
+            self.store, "float-confidence", application_id,
+            "How many years of professional experience have you had?",
+            "float-confidence-answer")
 
         matched = self.client.post(
             self._url("float-confidence", application_id),

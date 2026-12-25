@@ -21,6 +21,12 @@ from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 class JourneyDocumentProvenanceTests(unittest.TestCase):
     def test_cover_letter_proof_guards_remain_active_under_python_optimization(self):
         script = """

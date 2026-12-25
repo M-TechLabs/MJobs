@@ -26,6 +26,10 @@ from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.operations import claim, request_cancel, recover_expired, check_cancelled, OperationCancelled
 from workers.tasks import execute_operation
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class WorkerLifecycleTests(unittest.TestCase):

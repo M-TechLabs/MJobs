@@ -1,5 +1,6 @@
 import React from 'react';
 import { isSensitiveSavedAnswerQuestion } from './saved-answer-question-policy';
+import { isSensitiveAnswerQuestion } from './answer-matching';
 import {
   selectApplicationAnswerSuggestion,
   type ApplicationAnswerMatchCandidate,
@@ -18,6 +19,8 @@ export type ApplicationAnswerMatchingProps = {
   minimumMatchScore?: number;
   onFindMatches: () => void;
   onSelectDraft: (draft: ApplicationAnswerSuggestionDraft) => void;
+  /** Records the user's approval of this exact text for the current question. */
+  onApprove?: (candidate: ApplicationAnswerMatchCandidate) => void;
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
@@ -38,7 +41,8 @@ const responseScopeMatches = (
 
 const isSelectableCandidate = (candidate: ApplicationAnswerMatchCandidate) =>
   candidate.verified && candidate.user_approved && candidate.confidence >= 80 && candidate.score >= 0.75 &&
-  !isSensitiveSavedAnswerQuestion(candidate.question);
+  !isSensitiveSavedAnswerQuestion(candidate.question) &&
+  !isSensitiveAnswerQuestion(candidate.text);
 
 export function ApplicationAnswerMatching({
   profileId,
@@ -57,7 +61,8 @@ export function ApplicationAnswerMatching({
   const selectionThresholds: ApplicationAnswerSelectionThresholds = { minimumConfidence, minimumMatchScore };
   const scopeMatches = response !== null && responseScopeMatches(response, activeScope);
   const candidates = scopeMatches
-    ? response.candidates.filter(isSelectableCandidate)
+    ? response.candidates.filter(candidate=>isSelectableCandidate(candidate)&&
+        !isSensitiveAnswerQuestion(question))
     : [];
 
   const selectCandidate = (candidate: ApplicationAnswerMatchCandidate) => {
@@ -77,7 +82,7 @@ export function ApplicationAnswerMatching({
     <h3 id="application-answer-matching-heading">Saved answer matches</h3>
     <p className="muted">
       Matches are suggestions based on saved questions. Review the source and answer for this application before using any text.
-      Unreviewed draft: selecting one only adds draft text; it is not saved, approved, or sent.
+      Unreviewed draft: every match requires your review for this application; selecting one only adds draft text, and it is not saved, approved for reuse, or sent.
     </p>
     <button type="button" aria-label="Find saved answer matches" disabled={loading || !profileId || !applicationId || !question.trim()} onClick={onFindMatches}>
       Find saved answer matches
@@ -95,7 +100,7 @@ export function ApplicationAnswerMatching({
         : response !== null && !scopeMatches
           ? <div role="alert"><p>These matches could not be safely matched to this profile, application, and question. Run the lookup again.</p></div>
           : response !== null && candidates.length === 0
-            ? <p className="muted">No eligible saved answer matches were found.</p>
+            ? <><p className="muted">No eligible saved answer matches were found.</p>{response.answer_confidence&&<p className="muted">Confidence: {response.answer_confidence.tier} · {Math.round(response.answer_confidence.score*100)}% · {response.answer_confidence.reason}</p>}</>
             : response !== null
               ? <ol aria-label="Saved answer match candidates">
                 {candidates.map((candidate, index) => {
@@ -104,13 +109,14 @@ export function ApplicationAnswerMatching({
                   return <li key={`${candidate.answer_id}-${index}`} aria-label={`Answer match ${index + 1}`}>
                   <h4>Rank {index + 1}</h4>
                   <p><strong>{methods[candidate.method]}</strong> · match score {Math.round(candidate.score * 100)}%</p>
+                  {candidate.confidence_tier&&<p><strong>Confidence tier:</strong> {candidate.confidence_tier}{candidate.confidence_reason?` · ${candidate.confidence_reason}`:''}</p>}
                   <h5>Why it matched</h5>
                   <p>{candidate.explanation}</p>
                   <p>Matched against saved question: <q>{candidate.question}</q></p>
                   <p><strong>Suggested answer:</strong> {candidate.text}</p>
                   <p><strong>Source:</strong> {candidate.source}</p>
                   <p><strong>Confidence:</strong> {candidate.confidence}% (saved Answer Bank confidence)</p>
-                  <p><strong>Approval status:</strong> Verified and approved for reuse</p>
+                  <p><strong>Review status:</strong> Review required for this application</p>
                   {!meetsThresholds && <p id={thresholdNoteId}>This candidate does not meet the active saved-answer thresholds and cannot be selected.</p>}
                   <button
                     type="button"

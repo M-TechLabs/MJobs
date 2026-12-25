@@ -24,6 +24,13 @@ from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import approved_preflight
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 class MockDynamicReviewTests(unittest.TestCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="mjobs-dynamic-review-")
@@ -88,7 +95,7 @@ class MockDynamicReviewTests(unittest.TestCase):
                                  "input_type": "select-one",
                                  "options": ["United States", "Canada"]})
         profile = self.store.profile(application["profile_id"])
-        preflight = build_preflight_result(profile, route, questionnaire,
+        preflight = approved_preflight(profile, route, questionnaire,
             {"resume", "cover-letter"}, application_id=self.application_id)
         preflight["metadata_fingerprint"] = questionnaire_fingerprint(questionnaire)
         mock_adapter._include_question_shape(

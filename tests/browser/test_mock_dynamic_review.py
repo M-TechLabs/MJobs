@@ -54,6 +54,13 @@ _THREAD_ERROR_CLASS_ENUMS = {
 }
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+from tests.answer_approval_fixtures import approved_preflight, record_approvals
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 def _thread_error_enum(error):
     kind = type(error)
     return _THREAD_ERROR_CLASS_ENUMS.get((kind.__module__, kind.__qualname__), "OTHER")
@@ -373,6 +380,8 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
             route = connection.execute(select(m.routes).where(m.routes.c.id == app["route_id"])).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == route["id"]).values(
                 url=f"{self.fixture}/ats/apply/{route['requisition']}?dynamic=known"))
+        # The user reviews the saved answers again on the form this route now opens.
+        record_approvals(self.store, "fixture", self.app_id)
         self.open_application()
 
     def client_receipt(self, request_id):
@@ -454,6 +463,8 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
                 m.routes.c.id == app["route_id"])).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == route["id"]).values(
                 url=f"{dynamic}/ats/apply/{route['requisition']}"))
+        # The user reviews the saved answers again on the form this route now opens.
+        record_approvals(self.store, "fixture", self.app_id)
 
         from services.applications.mock_adapter import apply_mock
         results, errors = [], []
@@ -505,7 +516,7 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
                 question.update({"type": "select", "tag": "select",
                                  "input_type": "select-one",
                                  "options": ["United States", "Canada"]})
-        preflight = build_preflight_result(self.store.profile("fixture"), route, questionnaire,
+        preflight = approved_preflight(self.store.profile("fixture"), route, questionnaire,
             {"resume", "cover-letter"}, application_id=self.app_id)
         preflight["metadata_fingerprint"] = questionnaire_fingerprint(questionnaire)
         mock_adapter._include_question_shape(
@@ -519,6 +530,9 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
             "document_version": self.store.application(self.app_id)["document_version"],
             "route_id": route["id"]})
         persist_preflight(self.store, self.app_id, preflight)
+        # The user reviews the saved answers on this altered form.
+        record_approvals(self.store, "fixture", self.app_id,
+                         fingerprint=preflight["metadata_fingerprint"])
         observed = observe(self.store, self.app_id, preflight, [{
             "question_id": "region", "id": "region", "name": "region",
             "tag": "select", "input_type": "select-one", "required": False,
@@ -562,6 +576,8 @@ class MockDynamicReviewBrowserTests(flow.MockRunBrowserHarness):
                 m.routes.c.id == app["route_id"])).mappings().one()
             connection.execute(update(m.routes).where(m.routes.c.id == app["route_id"]).values(
                 url=f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known"))
+        # The user reviews the saved answers again on the form this route now opens.
+        record_approvals(self.store, "fixture", self.app_id)
         fixture_url = f"{dynamic}/ats/apply/{route['requisition']}?dynamic=known"
 
         @contextmanager

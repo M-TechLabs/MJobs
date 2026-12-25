@@ -24,6 +24,12 @@ from services.applications.browser_profiles import browser_profile_path
 from tests.integration.test_spine import PROFILE
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 @contextmanager
 def owned_profile(profile):
     """The manual sign-in stand-in uses the same owned-session path as the product."""

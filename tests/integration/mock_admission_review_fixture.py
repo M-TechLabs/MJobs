@@ -20,7 +20,7 @@ from services.applications.preflight import (
     persist_preflight,
     questionnaire_fingerprint,
 )
-
+from tests.answer_approval_fixtures import approved_preflight
 
 _QUESTIONS = (
     ("name", "Name", True, {"profile_paths": ["name"]}),
@@ -108,7 +108,7 @@ def prepare_mock_admission_review(store, application_id, *, request_id):
     if expected.get("status") != "PASS" or observed.get("status") != "PASS":
         raise ValueError("MOCK_ADMISSION_FIXTURE_CLASSIFICATION_UNAVAILABLE")
 
-    preflight = build_preflight_result(
+    preflight = approved_preflight(
         profile, route, questionnaire, {row["kind"] for row in documents},
         application_id=application_id,
     )

@@ -21,6 +21,12 @@ from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 class MockApplicationTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory()
@@ -244,7 +250,8 @@ class MockApplicationTests(unittest.TestCase):
                 optional = next(row for row in questionnaire["questions"]
                                 if row["id"] == "optional_note")
                 optional["options"] = {"malformed": True}
-                legal_preflight_results.append(build_preflight_result(
+                from tests.answer_approval_fixtures import approved_preflight
+                legal_preflight_results.append(approved_preflight(
                     profile, route, questionnaire, {"resume", "cover-letter"},
                     application_id=app_id)["result"])
                 return httpx.Response(response.status_code, json=questionnaire,

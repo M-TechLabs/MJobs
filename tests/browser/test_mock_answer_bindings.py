@@ -13,6 +13,7 @@ from services.applications.mock_adapter import apply_mock
 from services.applications.preflight import latest_preflight
 from services.discovery.pipeline import discover, MockClient
 from services.documents.generate import prepare
+from tests.answer_approval_fixtures import record_approvals
 from tests.integration.test_spine import PROFILE
 
 
@@ -34,7 +35,10 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
             self.store.save_profile(profile)
         discover(self.store, origin, "fixture")
         job = next(row for row in self.store.jobs() if row["requisition"] == "B")
-        return prepare(self.store, job["id"], "fixture", self.root)
+        app_id = prepare(self.store, job["id"], "fixture", self.root)
+        # The user reviews every reviewable saved answer on this exact form.
+        record_approvals(self.store, "fixture", app_id)
+        return app_id
 
     @staticmethod
     def reviewed_answers():
@@ -177,6 +181,8 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
 
             with patch.object(MockClient, "get", add_optional_sensitive_question), \
                     patch("services.applications.mock_adapter.sync_playwright") as browser:
+                # The user reviews the form that is served, including this question.
+                record_approvals(self.store, "fixture", app_id)
                 result = apply_mock(self.store, app_id, origin, self.root)
             receipt = httpx.get(origin + "/ats/receipts/" + app_id).json()
             counts = httpx.get(origin + "/_test/request-counts").json()

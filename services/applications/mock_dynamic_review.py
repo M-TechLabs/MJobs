@@ -10,8 +10,10 @@ import re
 from sqlalchemy import select
 
 from packages.persistence import models as m
+from services.applications.answer_review_gate import active_application_answer_reviews
 from services.applications.mock_answer_bindings import (
-    MOCK_ANSWER_SLOTS, _eligible_fact, bind_mock_answer_slots, same_mock_question,
+    MOCK_ANSWER_SLOTS, _eligible_fact, bind_mock_answer_slots,
+    review_approves_answer, same_mock_question,
 )
 from services.applications.rehearsal_store import (
     RehearsalStoreError, acknowledge_application_rehearsal, get_application_rehearsal,
@@ -67,7 +69,7 @@ def _shape_observations(controls):
     return shapes
 
 
-def _shape_choice_details(profile, preflight, controls):
+def _shape_choice_details(profile, preflight, controls, approvals=()):
     """Project only known, unique row slots into a value-free manual choice."""
     if (not isinstance(preflight, dict) or not isinstance(controls, list)
             or not 1 <= len(controls) <= 20):
@@ -78,7 +80,7 @@ def _shape_choice_details(profile, preflight, controls):
     mappings = preflight.get("mappings")
     if not isinstance(mappings, list):
         return None
-    bindings = bind_mock_answer_slots(profile.get("answers", []))
+    bindings = bind_mock_answer_slots(profile.get("answers", []), approvals)
     candidates = []
     seen_answers = set()
     seen_control_ids, seen_control_names = set(), set()
@@ -137,6 +139,8 @@ def _shape_choice_details(profile, preflight, controls):
         if (answer_id in seen_answers or fact is None
                 or not isinstance(answer_question, str)
                 or not same_mock_question(answer_question, row.get("question", ""))
+                or not review_approves_answer(
+                    approvals, row.get("question"), fact.text, answer_id=answer_id)
                 or not isinstance(row.get("options"), list)
                 or fact.text not in row["options"]):
             return None
@@ -410,13 +414,13 @@ def _shape_authority(preflight):
     return {**preflight, "mappings": result}
 
 
-def _fields(profile, preflight, controls):
+def _fields(profile, preflight, controls, approvals=()):
     """Only exact known, non-sensitive conditional single-select controls qualify."""
     if (not isinstance(preflight, dict) or not isinstance(controls, list)
             or not 1 <= len(controls) <= 20):
         return None
     mappings = preflight.get("mappings", [])
-    bindings = bind_mock_answer_slots(profile.get("answers", []))
+    bindings = bind_mock_answer_slots(profile.get("answers", []), approvals)
     result, seen = [], set()
     for control in controls:
         if not isinstance(control, dict):
@@ -466,11 +470,18 @@ def observe(store, application_id, preflight, controls):
     application = store.application(application_id)
     profile_id = application["profile_id"]
     application, context, profile = _context(store, profile_id, application_id)
+    metadata_fingerprint = preflight.get("metadata_fingerprint")
+    reviews = (active_application_answer_reviews(
+        store, profile_id, application_id, profile=profile,
+        application=application, metadata_fingerprint=metadata_fingerprint,
+    ) if isinstance(metadata_fingerprint, str) and _FINGERPRINT.fullmatch(metadata_fingerprint) else [])
     conditional_controls = [control for control in controls
                             if isinstance(control, dict)
                             and control.get("optional") is not True
                             and control.get("repeatable") is not True]
-    fields = _fields(profile, preflight, conditional_controls) if conditional_controls else None
+    fields = (_fields(profile, preflight, conditional_controls,
+                      reviews)
+              if conditional_controls else None)
     shapes = _shape_observations(controls)
     shape_controls = _shape_control_projection(controls)
     if shapes is None or shape_controls is None:
@@ -518,6 +529,10 @@ def preview(store, profile_id, application_id):
         and _FINGERPRINT.fullmatch(current_preflight["metadata_fingerprint"])
         else None
     )
+    approvals = (active_application_answer_reviews(
+        store, profile_id, application_id, profile=profile,
+        application=application, metadata_fingerprint=current_metadata_fingerprint,
+    ) if current_metadata_fingerprint is not None else [])
     with store.engine.connect() as connection:
         observation = connection.execute(select(m.audit.c.payload).where(
             m.audit.c.entity_id == application_id, m.audit.c.action == ACTION
@@ -545,6 +560,9 @@ def preview(store, profile_id, application_id):
             fact = _eligible_fact(answer)
             if (fact is None or not isinstance(answer.get("question"), str)
                     or not same_mock_question(answer["question"], field["label"])
+                or not review_approves_answer(
+                    approvals, field["label"], fact.text,
+                    answer_id=field["answer_id"])
                     or fact.text not in [item["label"] for item in field["options"]]):
                 blockers.append("MOCK_DYNAMIC_APPROVED_ANSWER_REQUIRED")
                 value = None
@@ -555,7 +573,7 @@ def preview(store, profile_id, application_id):
     if (isinstance(observation, dict) and observation.get("context") == context
             and observation.get("metadata_fingerprint") == current_metadata_fingerprint):
         details = _shape_choice_details(profile, _shape_authority(current_preflight),
-                                         observation.get("shape_controls"))
+                                         observation.get("shape_controls"), approvals)
         if details is not None:
             shape_choice = _shape_candidate(profile_id, application_id, profile["version"],
                                              context, current_metadata_fingerprint, details)
@@ -785,7 +803,12 @@ def shape_choice_matches_current(store, application_id, preflight, controls):
             or not _FINGERPRINT.fullmatch(metadata_fingerprint)
             or metadata_fingerprint != preflight.get("metadata_fingerprint")):
         return False
-    details = _shape_choice_details(profile, _shape_authority(current_preflight), controls)
+    approvals = active_application_answer_reviews(
+        store, profile_id, application_id, profile=profile,
+        application=application, metadata_fingerprint=metadata_fingerprint,
+    )
+    details = _shape_choice_details(profile, _shape_authority(current_preflight), controls,
+                                    approvals)
     if details is None:
         return False
     candidate = _shape_candidate(profile_id, application_id, profile["version"],

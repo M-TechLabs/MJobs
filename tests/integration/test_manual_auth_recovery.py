@@ -9,6 +9,10 @@ from packages.persistence import models as m
 from packages.persistence.store import now
 from tests.integration import test_manual_auth_session as sessions
 from workers.operations import admit_inline
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
 
 
 class ManualAuthRecoveryApiTests(unittest.TestCase):

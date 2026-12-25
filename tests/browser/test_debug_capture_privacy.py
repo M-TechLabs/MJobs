@@ -21,6 +21,12 @@ from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 
 
+import pytest
+from tests.answer_approval_fixtures import seeded_answers_approved  # noqa: F401
+
+pytestmark = pytest.mark.usefixtures("seeded_answers_approved")
+
+
 class DebugCapturePackagePrivacyTests(unittest.TestCase):
     def test_fixture_browser_failure_package_redacts_visual_and_serialized_canaries(self):
         canaries = (
