@@ -14,6 +14,10 @@ from sqlalchemy.orm.exc import NoResultFound
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
+from services.applications.confirmation_detection import (
+    detect_confirmation_indicators,
+    extract_confirmation_capture,
+)
 from services.applications.state_machine import is_transition_allowed
 from services.discovery.pipeline import MockClient
 
@@ -204,6 +208,21 @@ def _route_identity(route):
     return {key: route.get(key) for key in ("provider", "tenant", "requisition", "url")}
 
 
+def _capture_from_receipt(receipt, allowed_url):
+    """Validate the four explicit receipt fields through the provider-neutral contract."""
+    if not isinstance(receipt, dict) or any(
+            receipt.get(key) is None for key in (
+                "timestamp", "confirmation_url", "confirmation_text", "reference_number")):
+        return None
+    return extract_confirmation_capture(
+        receipt["confirmation_text"],
+        confirmation_url=receipt["confirmation_url"],
+        timestamp=receipt["timestamp"],
+        observed_reference=receipt["reference_number"],
+        allowed_url=allowed_url,
+    )
+
+
 def latest_confirmation_check(store, profile_id, application_id, *, operation_mode):
     """Read the latest saved check without contacting the provider or changing state."""
     if operation_mode != "FIXTURE":
@@ -271,6 +290,9 @@ def reconcile_confirmation(store, profile_id, application_id, mock_origin,
         receipt = _receipt(receipt_client, application, route["requisition"])
         from services.applications.owned_ats_execution import validate_native_receipt
         receipt = validate_native_receipt(store, application, route, client.origin, receipt)
+        if isinstance(receipt, dict) and _capture_from_receipt(
+                receipt, client.allowed) is None:
+            receipt = None
         check_unavailable = receipt_client.timed_out
     except TimeoutError:
         # A timeout says nothing about whether the earlier submit was received.
@@ -309,12 +331,19 @@ def reconcile_confirmation(store, profile_id, application_id, mock_origin,
         if isinstance(resolved_receipt, dict):
             public_receipt = {key: resolved_receipt.get(key)
                               for key in ("reference_number", "timestamp")}
+        resolved_capture = _capture_from_receipt(resolved_receipt, client.allowed)
+        detected_indicators = (
+            list(detect_confirmation_indicators(
+                resolved_capture["confirmation_text"]))
+            if resolved_capture is not None else []
+        )
         result = {"check_id": event_id, "profile_id": profile_id,
                   "application_id": application_id,
                   "status": status,
                   "lookup_failure_code": "CONFIRMATION_READ_TIMEOUT" if check_unavailable else None,
                   "application_state": state, "checked_at": timestamp,
                   "confirmation": public_receipt,
+                  "detected_confirmation_indicators": detected_indicators,
                   "provider_receipt_verified": receipt is not None,
                   "confirmation_source": "RECEIPT_LOOKUP" if receipt is not None else (
                       "PREVIOUS_CONFIRMATION" if already_confirmed else "NONE"),
