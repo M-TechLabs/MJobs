@@ -369,9 +369,14 @@ class JobActions193BrowserTests(unittest.TestCase):
                         page.get_by_label("Active profile", exact=True).select_option("fixture")
                         expect(page.get_by_label(
                             "Active profile", exact=True)).to_have_value("fixture")
+                        blacklist_filter = page.get_by_label(
+                            "Show blacklisted companies", exact=True)
+                        # Profile changes reset job filters asynchronously. Wait for that
+                        # reset before enabling the filter for this profile again.
+                        expect(blacklist_filter).not_to_be_checked()
                         page.get_by_label(
                             "Show hidden and not interested", exact=True).check()
-                        page.get_by_label("Show blacklisted companies", exact=True).check()
+                        blacklist_filter.check()
                         fixture_card = page.locator(".job-list .job-card").filter(
                             has_text="Synthetic Profile-Scoped Role")
                         expect(fixture_card).to_have_count(1)
