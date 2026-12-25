@@ -427,6 +427,9 @@ def configure_source(store, tenant, provider="greenhouse", enabled=True, poll_in
     elif provider == "workable":
         from services.discovery.sources.workable import tenant_identifier as workable_tenant_identifier
         tenant = workable_tenant_identifier(tenant)
+    elif provider == "smartrecruiters":
+        from services.discovery.sources.smartrecruiters import tenant_identifier as smartrecruiters_tenant_identifier
+        tenant = smartrecruiters_tenant_identifier(tenant)
     else:
         tenant = str(tenant or "default").strip().casefold()
     values = (poll_interval, concurrency, request_timeout, rate_limit, jitter_seconds)
