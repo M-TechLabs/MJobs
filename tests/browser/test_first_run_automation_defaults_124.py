@@ -22,6 +22,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from packages.domain.safety import SubmissionContext, evaluate_submission
 from services.applications.configuration import configured_submission_policy
+from services.company_discovery.domains import confirm_company_name
 from services.discovery.pipeline import discover
 from services.documents.history import application_documents
 from services.documents.templates import BASE_TEMPLATE
@@ -63,6 +64,10 @@ class FirstRunAutomationDefaults124Tests(unittest.TestCase):
                 connection.execute(update(m.company_sources).values(enabled=False))
             listed_job = store.jobs("fixture")[0]
             job = store.job(listed_job["id"], profile_id="fixture")
+            confirm_company_name(
+                store, job["company_id"], job["company"],
+                profile_id="fixture", job_id=job["id"],
+            )
             self.assertIsInstance(job["match"], dict)
             self.assertEqual(job["match"].get("profile_id"), "fixture")
             self.assertIsNotNone(job["match"].get("score"),

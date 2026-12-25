@@ -72,6 +72,11 @@ export type ProfilePreferences = {
   career_goals: string;
   work_authorization: string;
   sponsorship_needs: string;
+  criminal_history_attestation: string;
+  minimum_age_attestation: string;
+  conflict_of_interest_disclosure: string;
+  legal_certifications: string;
+  non_compete_obligations: string;
   avoid_terms: string[];
   sensitive_answer_policies: SensitiveAnswerPolicyValue;
   company_discovery: CompanyDiscoveryPolicyValue;
@@ -96,6 +101,14 @@ const NAME_FIELDS: ReadonlyArray<{ key: keyof ProfileContact; label: string; aut
   { key: 'last_name', label: 'Last name', autoComplete: 'family-name' },
   { key: 'preferred_name', label: 'Preferred name', autoComplete: 'nickname' },
 ];
+
+const LEGAL_DECLARATIONS = [
+  { key: 'criminal_history_attestation', id: 'profile-criminal-history', label: 'Criminal history declaration' },
+  { key: 'minimum_age_attestation', id: 'profile-minimum-age', label: 'Minimum age declaration' },
+  { key: 'conflict_of_interest_disclosure', id: 'profile-conflicts', label: 'Conflicts of interest disclosure' },
+  { key: 'legal_certifications', id: 'profile-legal-certifications', label: 'Legal certifications' },
+  { key: 'non_compete_obligations', id: 'profile-non-compete', label: 'Non-compete obligations' },
+] as const;
 
 const ADDRESS_FIELDS: ReadonlyArray<{ key: keyof ProfileContact; label: string; autoComplete?: string }> = [
   { key: 'address_line1', label: 'Address line 1', autoComplete: 'address-line1' },
@@ -735,6 +748,28 @@ export function ProfileLedger({
                   <option value="NOT_REQUIRED">Sponsorship not required</option>
                 </select>
               </Field>
+            </div>
+          </div>
+
+          <div className="profile-field-group">
+            <h3>Legal declarations</h3>
+            <p>
+              Optional, in your own words. MJobs never guesses these, and saving one does not approve an
+              application answer or authorize submission. Blank, N/A or unsure wording such as “maybe”
+              or “I think” counts as not declared. To withdraw a declaration, clear it and save.
+            </p>
+            <div className="profile-field-grid">
+              {LEGAL_DECLARATIONS.map(declaration => (
+                <Field key={declaration.key} id={declaration.id} label={declaration.label}>
+                  <input
+                    maxLength={300}
+                    autoComplete="off"
+                    disabled={busy || loadingSelected}
+                    value={editor.preferences?.[declaration.key] || ''}
+                    onChange={event => onPreferenceChange(declaration.key, event.target.value)}
+                  />
+                </Field>
+              ))}
             </div>
           </div>
 

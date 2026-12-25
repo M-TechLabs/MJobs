@@ -28,6 +28,11 @@ from services.documents.failure_status import (
     validate_generated_output_bytes,
     validate_generated_outputs,
 )
+from services.documents.language import (
+    resolve_language_metadata,
+    set_docx_run_language,
+    set_pdf_document_language,
+)
 from services.documents.render import render_pdf
 from services.documents.validation import validate_assertions
 from services.documents.private_storage import (
@@ -479,6 +484,9 @@ def materialize_reviewed_preview(
         "reviewed-cover-letter", application_id,
         expected_base_document_version, target_version,
     )
+    language_metadata = resolve_language_metadata(
+        store, profile["id"], job["id"], application_id=application_id,
+    )
     with store.engine.connect() as identity_connection:
         require_verified_company(company_identity_verified(
             identity_connection, job["id"], job["company_id"], profile["id"],
@@ -491,6 +499,7 @@ def materialize_reviewed_preview(
     paragraphs = generated_paragraphs if reviewed_text is None else text.splitlines()
     context = {
         **generated_context,
+        **language_metadata,
         "review_status": "APPROVED",
         "approval_request_id": request_id,
         "reviewed_preview_sha256": preview_sha256,
@@ -559,7 +568,9 @@ def materialize_reviewed_preview(
         document.styles["Normal"].font.name = "Arial"
         document.styles["Normal"].font.size = Pt(11)
         for text in paragraphs:
-            document.add_paragraph(text)
+            paragraph = document.add_paragraph(text)
+            for run in paragraph.runs:
+                set_docx_run_language(run, language_metadata["document_language"])
         paths = {
             "docx": staging / "cover-letter.docx",
             "pdf": staging / "cover-letter.pdf",
@@ -570,6 +581,7 @@ def materialize_reviewed_preview(
             "\n".join(paragraphs) + "\n", encoding="utf-8", newline="\n",
         ))
         atomic_generate(paths["pdf"], lambda path: render_pdf(path, paragraphs))
+        set_pdf_document_language(paths["pdf"], language_metadata["document_language"])
         validate_generated_outputs(paths)
         record = {
             "id": document_id,

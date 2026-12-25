@@ -29,7 +29,7 @@ from starlette.datastructures import MutableHeaders
 from packages.persistence import models as m
 from packages.persistence.store import ProfileVersionConflict, Store, identity, now
 from packages.domain.operation_mode import parse_operation_mode, operation_mode_from_env
-from packages.domain.profile import ContactDetails, JobPreferences
+from packages.domain.profile import LEGAL_DECLARATION_FIELDS, ContactDetails, JobPreferences
 from apps.api.automation_global_switches import (
     create_automation_global_switches_router,
     require_company_discovery_profile,
@@ -444,6 +444,14 @@ class ApplicationInput(DiscoveryBaseInput):
     include_resume_contact: bool = Field(default=False, strict=True)
     cover_letter_length: Literal["VERY_SHORT", "CONCISE", "NORMAL", "DETAILED"] = "NORMAL"
     cover_letter_style: Literal["professional", "warm", "technical", "direct", "conversational", "formal"] = "professional"
+    source_language: str = Field(
+        default="en", strict=True, min_length=2, max_length=35,
+        pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$",
+    )
+    document_language: str | None = Field(
+        default=None, strict=True, min_length=2, max_length=35,
+        pattern=r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$",
+    )
     tailor_fact_ids: list[Annotated[str,Field(strict=True,min_length=1,max_length=128)]] | None = Field(default=None,min_length=1,max_length=1000)
     tailor_fact_rewrites: list[ResumeFactRewriteInput] | None = Field(default=None,min_length=1,max_length=100)
     expected_profile_version: str | None = Field(default=None,min_length=64,max_length=64)
@@ -1766,6 +1774,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 and 'automation_switches' not in value.preferences.model_fields_set):
             payload['preferences'].pop('automation_switches')
         if 'preferences' in payload:
+            for field in LEGAL_DECLARATION_FIELDS:
+                if field not in value.preferences.model_fields_set:
+                    payload['preferences'].pop(field)
             # The model dump omits default rules, so restore an explicit value:
             # disabled-and-empty must clear saved rules, not look like omission.
             if 'application_rules' in value.preferences.model_fields_set:
@@ -3105,6 +3116,13 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         from services.dedupe.source_values import require_route_review
         from services.documents.tailor import eligible_rows, select_resume_rows, validate_user_rewrites
         from services.documents.errors import PreparationError
+        from services.documents.language import document_language_metadata
+        try:
+            language_metadata = document_language_metadata(
+                value.source_language, value.document_language,
+            )
+        except ValueError as error:
+            raise HTTPException(422, str(error)) from None
         profile = store.profile(value.profile_id)
         require_profile_automation_switch(profile, "application_prep_enabled")
         require_profile_automation_switch(profile, "document_generation_enabled")
@@ -3248,6 +3266,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             "include_resume_contact": value.include_resume_contact,
             "cover_letter_length": value.cover_letter_length,
             "cover_letter_style": value.cover_letter_style,
+            "source_language": language_metadata["source_language"],
+            "document_language": language_metadata["document_language"],
             **({'cover_letter_story_ids': value.cover_letter_story_ids,
                 'cover_letter_story_job_fingerprint': value.expected_job_fingerprint}
                if value.cover_letter_story_ids is not None else {}),

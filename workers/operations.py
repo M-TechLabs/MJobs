@@ -760,7 +760,7 @@ def company_refresh_saved(connection, operation):
         m.audit.c.payload['operation_id'].as_string() == operation['id']).limit(1)).scalar_one_or_none()
     if not isinstance(payload, dict):
         return False
-    if 'ats_endpoint_observation' not in payload:
+    if 'ats_endpoint_observation' not in payload and 'feed_declaration' not in payload:
         return True
     from services.company_discovery.monitoring import _refresh_receipt_observation
     source = connection.execute(select(m.company_sources).where(

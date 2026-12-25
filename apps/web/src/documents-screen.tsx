@@ -1,9 +1,11 @@
-import React, { useMemo, useRef, useState } from 'react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
 import { DocumentArchive, type ArchivableDocument } from './document-archive';
 import { DocumentLibrary, type DocumentLibrarySummary } from './document-library';
 import { AtsResumeCompatibility } from './ats-resume-compatibility';
 import { LinkedInProfileImport } from './linkedin-profile-import';
 import type { Resume } from './resume-library';
+import { LOCALE_STORAGE_KEY, message, supportedLocale, type SupportedLocale } from './i18n/catalog';
+import './documents-screen.css';
 import {
   Button,
   EmptyState,
@@ -33,6 +35,18 @@ export type DocumentsScreenProps = {
   onOpenProfile?: () => void;
 };
 
+function initialLocale(): SupportedLocale {
+  try {
+    const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
+    if (stored) return supportedLocale(stored);
+  } catch { /* Fall through to the browser language when storage is unavailable. */ }
+  try {
+    return supportedLocale(window.navigator.language);
+  } catch {
+    return 'en';
+  }
+}
+
 export function DocumentsScreen({
   profileId,
   profileSaved,
@@ -50,9 +64,21 @@ export function DocumentsScreen({
   onRestoreDocument,
   onOpenProfile,
 }: DocumentsScreenProps) {
+  const [locale, setLocale] = useState<SupportedLocale>(initialLocale);
   const [librarySummary, setLibrarySummary] = useState<DocumentLibrarySummary | null>(null);
   const [archiveFilter, setArchiveFilter] = useState<DocumentArchiveFilter>('all');
   const uploadAnchorRef = useRef<HTMLElement>(null);
+  useEffect(() => {
+    const root = document.documentElement;
+    const previous = root.getAttribute('lang');
+    root.lang = locale;
+    try { window.localStorage.setItem(LOCALE_STORAGE_KEY, locale); }
+    catch { /* Keep the selected locale for this view when storage is unavailable. */ }
+    return () => {
+      if (previous === null) root.removeAttribute('lang');
+      else root.setAttribute('lang', previous);
+    };
+  }, [locale]);
 
   const counts = useMemo(() => {
     const active = archiveDocuments.filter(doc => doc.archivedAt === null).length;
@@ -79,54 +105,65 @@ export function DocumentsScreen({
   }
 
   return (
-    <section id="documents" className="documents-screen" aria-label="Documents screen">
+    <section id="documents" className="documents-screen" aria-label={message(locale, 'documentsScreen')}>
       <PageHeader
         headingLevel={2}
-        title="Resumes and cover letters"
-        description="Review saved versions, download or compare them, upload edited files as new revisions, and archive documents you no longer want active."
+        title={message(locale, 'title')}
+        description={message(locale, 'description')}
         action={
-          profileId && profileSaved ? (
-            <Button variant="primary" onClick={focusUploadForm}>
-              Upload document
-            </Button>
-          ) : undefined
+          <div className="documents-header-actions">
+            <label className="documents-language-control">
+              {message(locale, 'language')}
+              <select
+                aria-label={message(locale, 'language')}
+                value={locale}
+                onChange={event => setLocale(supportedLocale(event.target.value))}
+              >
+                <option value="en">{message(locale, 'english')}</option>
+                <option value="es">{message(locale, 'spanish')}</option>
+              </select>
+            </label>
+            {profileId && profileSaved ? (
+              <Button variant="primary" onClick={focusUploadForm}>{message(locale, 'upload')}</Button>
+            ) : undefined}
+          </div>
         }
       />
 
       {!profileId ? (
         <EmptyState
-          title="No profile selected"
-          reason="Select or create a profile to view its documents."
+          title={message(locale, 'noProfileTitle')}
+          reason={message(locale, 'noProfileReason')}
           action={
             onOpenProfile ? (
               <Button variant="secondary" onClick={onOpenProfile}>
-                Open profile
+                {message(locale, 'openProfile')}
               </Button>
             ) : undefined
           }
         />
       ) : (
         <>
-          <dl className="documents-scope-strip" aria-label="Document inventory summary">
+          <dl className="documents-scope-strip" aria-label={message(locale, 'inventorySummary')}>
             <div>
-              <dt>Uploaded files</dt>
+              <dt>{message(locale, 'uploadedFiles')}</dt>
               <dd className="num">{librarySummary ? librarySummary.uploadedCount : '—'}</dd>
             </div>
             <div>
-              <dt>Generated revisions</dt>
+              <dt>{message(locale, 'generatedRevisions')}</dt>
               <dd className="num">{librarySummary ? librarySummary.generatedCount : '—'}</dd>
             </div>
             <div>
-              <dt>Active in archive</dt>
+              <dt>{message(locale, 'activeInArchive')}</dt>
               <dd className="num">{archiveLoading && !archiveDocuments.length ? '—' : counts.active}</dd>
             </div>
             <div>
-              <dt>Archived</dt>
+              <dt>{message(locale, 'archived')}</dt>
               <dd className="num">{archiveLoading && !archiveDocuments.length ? '—' : counts.archived}</dd>
             </div>
             <div>
-              <dt>Storage policy</dt>
-              <dd>Local only · unverified until reviewed</dd>
+              <dt>{message(locale, 'storagePolicy')}</dt>
+              <dd>{message(locale, 'storageValue')}</dd>
             </div>
           </dl>
 
@@ -146,8 +183,8 @@ export function DocumentsScreen({
 
           {archiveLoading && archiveDocuments.length === 0 && (
             <LedgerSection
-              title="Document archive"
-              description="Loading active and archived document revisions…"
+              title={message(locale, 'archive')}
+              description={message(locale, 'loadingArchive')}
             >
               <SkeletonRows count={3} />
             </LedgerSection>
@@ -156,16 +193,16 @@ export function DocumentsScreen({
           {archiveError && (
             <div className="documents-error-slot">
               <ErrorState
-                title="Could not load the document archive"
+                title={message(locale, 'archiveErrorTitle')}
                 problem={archiveError}
-                recovery="Refresh the document archive to confirm the latest saved revision states."
+                recovery={message(locale, 'archiveErrorRecovery')}
                 action={
                   <Button
                     variant="secondary"
                     disabled={archiveLoading || archiveBusy}
                     onClick={onRefreshArchive}
                   >
-                    Refresh document archive
+                    {message(locale, 'refreshArchive')}
                   </Button>
                 }
               />
@@ -181,8 +218,8 @@ export function DocumentsScreen({
               emptyReason={
                 archiveDocuments.length > 0
                   ? archiveFilter === 'archived'
-                    ? 'No archived document revisions yet.'
-                    : 'No active document revisions match this filter.'
+                    ? message(locale, 'noArchivedRevisions')
+                    : message(locale, 'noActiveRevisions')
                   : undefined
               }
               filterControl={
@@ -190,13 +227,13 @@ export function DocumentsScreen({
                   <div
                     className="documents-filter-group"
                     role="group"
-                    aria-label="Filter archive revisions"
+                    aria-label={message(locale, 'filterArchive')}
                   >
                     {(
                       [
-                        ['all', `All (${counts.total})`],
-                        ['active', `Active (${counts.active})`],
-                        ['archived', `Archived (${counts.archived})`],
+                        ['all', `${message(locale, 'all')} (${counts.total})`],
+                        ['active', `${message(locale, 'active')} (${counts.active})`],
+                        ['archived', `${message(locale, 'archived')} (${counts.archived})`],
                       ] as const
                     ).map(([value, label]) => (
                       <button

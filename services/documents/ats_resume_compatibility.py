@@ -72,9 +72,11 @@ def _profile_valid(profile: object, evidence_content: dict) -> bool:
             or len(profile["evidence"]) > MAX_PROFILE_EVIDENCE):
         return False
     try:
-        date.fromisoformat(profile["effective_from"])
-        date.fromisoformat(profile["expires_on"])
+        effective_from = date.fromisoformat(profile["effective_from"])
+        expires_on = date.fromisoformat(profile["expires_on"])
     except ValueError:
+        return False
+    if effective_from > expires_on:
         return False
     refs = set()
     for source in profile["evidence"]:
@@ -286,6 +288,14 @@ def evaluate_ats_resume_compatibility(
         ],
         "denominator": total_weight,
     } if score is not None else None)
+    referenced_evidence = {
+        ref for signal in signals for ref in signal["evidence_refs"]
+    }
+    evidence_provenance = [
+        {"id": source["id"], "source": source["source"], "sha256": source["sha256"]}
+        for source in sorted(profile["evidence"], key=lambda item: item["id"])
+        if source["id"] in referenced_evidence
+    ]
     return {
         "schema_version": 1,
         "status": "AVAILABLE" if has_known_signal else "UNKNOWN",
@@ -293,7 +303,7 @@ def evaluate_ats_resume_compatibility(
                    "NO_EVALUABLE_SIGNALS" if signals else "PROFILE_HAS_NO_RULES"),
         "provider": provider if provider_verified else None,
         "profile": {"version": profile["version"], "effective_from": profile["effective_from"],
-                    "expires_on": profile["expires_on"]},
+                    "expires_on": profile["expires_on"], "evidence": evidence_provenance},
         "document_sha256": digest,
         "input_sha256_after": hashlib.sha256(document_bytes).hexdigest(),
         "signals": signals,

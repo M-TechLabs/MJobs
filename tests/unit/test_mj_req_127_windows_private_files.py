@@ -12,6 +12,7 @@ from types import SimpleNamespace
 import pytest
 
 from cli import init_env
+from services.applications.debug_capture import capture_browser_failure
 from services.documents import private_storage
 from services.notifications import configuration as subject
 from services.notifications.contract import NotificationError
@@ -184,6 +185,60 @@ def test_init_env_existing_acl_failure_preserves_bytes_and_fails(tmp_path):
             init_env.initialize(existing)
     assert existing.read_bytes() == b"SYNTHETIC_EXISTING_BYTES\n"
     assert list(tmp_path.glob("existing.env.init-*.tmp")) == []
+
+
+def test_debug_capture_directories_and_artifacts_have_private_acls(tmp_path):
+    class Page:
+        url = "https://example.test/apply"
+
+        def locator(self, _selector):
+            return object()
+
+        def screenshot(self, *, path, **_kwargs):
+            from pathlib import Path
+
+            Path(path).write_bytes(b"synthetic-redacted-screenshot")
+
+    root = tmp_path / "debug-captures"
+    target = capture_browser_failure(
+        Page(), root, attempt_id="c" * 32, step="DETECT_FORM",
+        configured_url="https://example.test/apply",
+        error=RuntimeError("SYNTHETIC_PRIVATE_FAILURE"),
+    )
+
+    assert target is not None
+    private_storage.require_private_directory(root)
+    private_storage.require_private_directory(target)
+    assert (target / "screenshot.png").read_bytes() == b"synthetic-redacted-screenshot"
+    for artifact in target.iterdir():
+        _assert_owner_only(artifact)
+
+
+def test_debug_capture_migrates_existing_broad_tree_without_removing_data(tmp_path):
+    root = tmp_path / "debug-captures"
+    private_storage.create_private_directory(root)
+    legacy = root / ("d" * 32)
+    private_storage.create_private_directory(legacy)
+    marker = legacy / "metadata.json"
+    marker.write_bytes(b'{"legacy":"preserved"}\n')
+    _broaden_acl(root)
+    _broaden_acl(legacy)
+    _broaden_acl(marker)
+    with pytest.raises(private_storage.PrivateStorageError):
+        private_storage.require_private_directory(root)
+    assert _acl_state(marker)[0] == "broad"
+
+    target = capture_browser_failure(
+        None, root, attempt_id="e" * 32, step="DETECT_FORM",
+        configured_url="https://example.test/apply",
+        error=RuntimeError("SYNTHETIC_PRIVATE_FAILURE"),
+    )
+
+    assert target is not None
+    assert marker.read_bytes() == b'{"legacy":"preserved"}\n'
+    private_storage.require_private_directory(root)
+    private_storage.require_private_directory(legacy)
+    _assert_owner_only(marker)
 
 
 @pytest.mark.parametrize("kind", ["symlink", "hardlink", "directory"])

@@ -208,6 +208,12 @@ class AtsCompatibilityBuiltInProfileTests(unittest.TestCase):
                     ats_profile_id=BUILTIN_PROFILE_ID, as_of="2026-12-23")
                 self.assertEqual(result["score"], score, result["signals"])
                 self.assertIsNone(result["provider"])
+                self.assertEqual(result["profile"]["evidence"][0]["id"],
+                                 "mjobs-local-parser-contract")
+                self.assertEqual(result["profile"]["evidence"][0]["source"],
+                                 "mjobs://built-in/local-parser-contract/1")
+                self.assertRegex(result["profile"]["evidence"][0]["sha256"],
+                                 r"^[0-9a-f]{64}$")
                 self.assertEqual(result["document_sha256"], hashlib.sha256(content).hexdigest())
                 self.assertTrue(result["document_unchanged"])
                 _, after = read_resume(self.store, self.root, "fixture", stored["id"])

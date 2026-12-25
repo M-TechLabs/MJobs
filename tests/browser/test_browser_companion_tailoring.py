@@ -120,6 +120,7 @@ async def _exercise_tailoring():
             "responsibilities": ["Build reliable services"], "skills": ["TypeScript", "Python"],
             "skill_strengths": {"TypeScript": "REQUIRED", "Python": "PREFERRED"},
             "company_identity": "SOURCE_LISTED", "company_context": None,
+            "company_claims": [],
             "company_context_evidence": {"included": False}, "company_context_caveat": "",
             "job_evidence": {}, "style": body["style"], "length": body["length"],
             "read_only": True, "document_created": False,
@@ -261,8 +262,11 @@ async def _exercise_tailoring():
                 assert method == "POST"
                 cover_review_bodies.append(body)
                 assert last_cover_preview is not None
-                preview_text = last_cover_preview["preview_text"]
-                preview_sha = hashlib.sha256(preview_text.encode("utf-8")).hexdigest()
+                generated_text = last_cover_preview["preview_text"]
+                reviewed_text = body["reviewed_text"]
+                assert isinstance(reviewed_text, str) and reviewed_text.strip()
+                preview_sha = hashlib.sha256(reviewed_text.encode("utf-8")).hexdigest()
+                generated_sha = hashlib.sha256(generated_text.encode("utf-8")).hexdigest()
                 assert body["preview_sha256"] == preview_sha
                 assert body["expected_profile_version"] == PROFILE_VERSION
                 assert body["expected_job_fingerprint"] == COVER_FINGERPRINT
@@ -272,13 +276,13 @@ async def _exercise_tailoring():
                 sha_map = {
                     "docx": "3" * 64,
                     "pdf": "4" * 64,
-                    "txt": hashlib.sha256((preview_text + "\n").encode("utf-8")).hexdigest(),
+                    "txt": hashlib.sha256((reviewed_text + "\n").encode("utf-8")).hexdigest(),
                 }
                 application_documents.append({
                     "id": reviewed_cover_doc_id, "kind": "cover-letter", "version": 2,
                     "application_id": app_id, "profile_id": "fixture", "job_id": "job-7",
                     "profile_version": PROFILE_VERSION,
-                    "preview_text": preview_text, "preview_error": None,
+                    "preview_text": reviewed_text, "preview_error": None,
                     "avoid_list_error": None, "missing_fact_ids": [],
                     "files": {
                         "docx": f"{PROFILE_VERSION}/reviewed-{reviewed_cover_doc_id}/cover-letter.docx",
@@ -288,6 +292,8 @@ async def _exercise_tailoring():
                     "sha256": sha_map,
                     "generation_context": {
                         "review_status": "APPROVED", "base_document_version": 1,
+                        "user_edited": True, "edited_text_sha256": preview_sha,
+                        "generated_preview_sha256": generated_sha,
                         "profile_id": "fixture", "profile_version": PROFILE_VERSION,
                         "job_id": "job-7", "job_fingerprint": COVER_FINGERPRINT,
                         "reviewed_preview_sha256": preview_sha,
@@ -400,7 +406,7 @@ async def _exercise_tailoring():
             assert not any(path.endswith("cover-letter-preview") or "resume-workspace" in path
                            for _, path, _ in api_calls)
 
-            await panel.get_by_role("button", name="Preview cover letter draft", exact=True).click()
+            await panel.get_by_role("button", name="Load cover letter draft", exact=True).click()
             await expect(panel.locator("#cover-result")).to_be_visible()
             await expect(panel.locator("#cover-after")).to_contain_text("professional, normal")
             await expect(panel.locator("#cover-facts")).to_contain_text("fact-sum")
@@ -409,7 +415,7 @@ async def _exercise_tailoring():
             first_cover = await panel.locator("#cover-after").text_content()
             await panel.get_by_label("Cover letter style", exact=True).select_option("warm")
             await panel.get_by_label("Cover letter length", exact=True).select_option("concise")
-            await panel.get_by_role("button", name="Preview cover letter draft", exact=True).click()
+            await panel.get_by_role("button", name="Load cover letter draft", exact=True).click()
             await expect(panel.locator("#cover-after")).to_contain_text("warm, concise")
             await expect(panel.locator("#cover-before")).to_have_text(first_cover)
             await expect(panel.locator("#cover-diff")).to_contain_text("\u2212 Dear hiring manager")
@@ -425,6 +431,17 @@ async def _exercise_tailoring():
             assert not any(method in {"PUT", "DELETE", "PATCH"} for method, _, _ in api_calls)
             panel_text = await page.frame(url=ORIGIN + "/companion/sidepanel.html").locator("body").inner_text()
             assert "onerror" not in panel_text and "__pageCompromised" not in panel_text
+
+            second_cover = await panel.locator("#cover-after").text_content()
+            await expect(panel.locator("#cover-editor")).to_have_value(second_cover)
+            await expect(panel.locator("#cover-edit-preview-button")).to_be_enabled()
+            edited_cover = f"{second_cover}\n\nTypeScript and Python"
+            await panel.locator("#cover-editor").fill(edited_cover)
+            await panel.get_by_role("button", name="Preview edited draft", exact=True).click()
+            await expect(panel.locator("#cover-before")).to_have_text(second_cover)
+            await expect(panel.locator("#cover-after")).to_have_text(edited_cover)
+            await expect(panel.locator("#cover-diff")).to_contain_text("+ TypeScript and Python")
+            await expect(panel.locator("#cover-edit-status")).to_contain_text("Edited draft preview ready.")
 
             await panel.get_by_role("button", name="Load existing application to save", exact=True).click()
             await expect(panel.locator("#cover-approval-fields")).to_be_visible()
@@ -443,6 +460,10 @@ async def _exercise_tailoring():
             assert cover_review_bodies[0]["request_id"].startswith("cover-letter-review:")
             assert cover_review_bodies[0]["style"] == "warm"
             assert cover_review_bodies[0]["length"] == "concise"
+            assert cover_review_bodies[0]["reviewed_text"] == edited_cover
+            assert cover_review_bodies[0]["preview_sha256"] == hashlib.sha256(
+                edited_cover.encode("utf-8")
+            ).hexdigest()
             await expect(panel.locator("#cover-save-button")).to_be_disabled()
             await expect(panel.locator("#cover-reviewed")).to_be_disabled()
 

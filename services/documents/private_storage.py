@@ -422,6 +422,112 @@ def restrict_file_descriptor_to_current_user(descriptor: int) -> None:
                 pass
 
 
+def restrict_directory_path_to_current_user(path: str | Path) -> None:
+    """Protect an existing directory DACL and preserve its descendants.
+
+    The path is opened as a directory reparse-point handle and the DACL update
+    is applied to that exact object. The new protected DACL grants the current
+    user, LocalSystem, and Administrators full control, with child inheritance.
+    Callers must independently bound the path and recurse only into admitted
+    application-owned directories.
+    """
+    if os.name != "nt":
+        return
+    target = Path(path)
+    advapi = kernel = wintypes = None
+    handle_value = None
+    descriptor = None
+    sid_text = None
+    try:
+        advapi, kernel, wintypes = _win32()
+        create_file = kernel.CreateFileW
+        create_file.argtypes = [wintypes.LPCWSTR, wintypes.DWORD, wintypes.DWORD,
+                                wintypes.LPVOID, wintypes.DWORD, wintypes.DWORD,
+                                wintypes.HANDLE]
+        create_file.restype = wintypes.HANDLE
+        handle = create_file(str(target.absolute()), 0x00040000 | 0x00020000 | 0x00000080,
+                             0x00000007, None, 3, 0x02000000 | 0x00200000, None)
+        invalid = ctypes.c_void_p(-1).value
+        handle_value = getattr(handle, "value", handle)
+        if handle_value is None or handle_value == invalid:
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        class ATTRIBUTE_TAG_INFO(ctypes.Structure):
+            _fields_ = [("attributes", wintypes.DWORD), ("tag", wintypes.DWORD)]
+        info = ATTRIBUTE_TAG_INFO()
+        get_info = kernel.GetFileInformationByHandleEx
+        get_info.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.LPVOID,
+                             wintypes.DWORD]
+        get_info.restype = wintypes.BOOL
+        if (not get_info(handle, 9, ctypes.byref(info), ctypes.sizeof(info))
+                or not (info.attributes & 0x10) or info.attributes & 0x400):
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+
+        current_sid = _token_user_sid(advapi, kernel, wintypes)
+        owner_sid, _ = _dacl_sid_sets(handle_value)
+        if owner_sid != current_sid:
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        sid_buffer = ctypes.create_string_buffer(current_sid)
+        sid_text = wintypes.LPWSTR()
+        convert_sid = advapi.ConvertSidToStringSidW
+        convert_sid.argtypes = [wintypes.LPVOID, ctypes.POINTER(wintypes.LPWSTR)]
+        convert_sid.restype = wintypes.BOOL
+        if not convert_sid(sid_buffer, ctypes.byref(sid_text)) or not sid_text:
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        sddl = f"D:P(A;OICI;GA;;;{sid_text.value})(A;OICI;GA;;;SY)(A;OICI;GA;;;BA)"
+        convert_sddl = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW
+        convert_sddl.argtypes = [wintypes.LPCWSTR, wintypes.DWORD,
+                                 ctypes.POINTER(wintypes.LPVOID),
+                                 ctypes.POINTER(wintypes.DWORD)]
+        convert_sddl.restype = wintypes.BOOL
+        descriptor = wintypes.LPVOID()
+        descriptor_size = wintypes.DWORD()
+        if not convert_sddl(sddl, 1, ctypes.byref(descriptor), ctypes.byref(descriptor_size)):
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        present = wintypes.BOOL()
+        dacl = wintypes.LPVOID()
+        defaulted = wintypes.BOOL()
+        get_dacl = advapi.GetSecurityDescriptorDacl
+        get_dacl.argtypes = [wintypes.LPVOID, ctypes.POINTER(wintypes.BOOL),
+                             ctypes.POINTER(wintypes.LPVOID), ctypes.POINTER(wintypes.BOOL)]
+        get_dacl.restype = wintypes.BOOL
+        if (not get_dacl(descriptor, ctypes.byref(present), ctypes.byref(dacl),
+                         ctypes.byref(defaulted)) or not present or not dacl):
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        set_security = advapi.SetSecurityInfo
+        set_security.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.DWORD,
+                                 wintypes.LPVOID, wintypes.LPVOID, wintypes.LPVOID,
+                                 wintypes.LPVOID]
+        set_security.restype = wintypes.DWORD
+        if set_security(wintypes.HANDLE(handle_value), 1, 0x00000004 | 0x80000000,
+                        None, None, dacl, None) != 0:
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+        _check_acl(handle_value, directory=True)
+    except PrivateStorageError:
+        raise
+    except Exception:
+        raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE") from None
+    finally:
+        if kernel is not None and wintypes is not None:
+            try:
+                if descriptor and getattr(descriptor, "value", None):
+                    local_free = kernel.LocalFree
+                    local_free.argtypes = [wintypes.LPVOID]
+                    local_free.restype = wintypes.LPVOID
+                    local_free(descriptor)
+                if sid_text:
+                    local_free = kernel.LocalFree
+                    local_free.argtypes = [wintypes.LPVOID]
+                    local_free.restype = wintypes.LPVOID
+                    local_free(sid_text)
+                if handle_value is not None:
+                    close_handle = kernel.CloseHandle
+                    close_handle.argtypes = [wintypes.HANDLE]
+                    close_handle.restype = wintypes.BOOL
+                    close_handle(wintypes.HANDLE(handle_value))
+            except Exception:
+                pass
+
+
 def require_private_directory(path: str | Path) -> None:
     """Prove the directory itself and its effective grants are owner-private."""
     if os.name != "nt":
