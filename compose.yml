@@ -107,7 +107,7 @@ services:
       MJOBS_PUBLIC_HOST: ${MJOBS_PUBLIC_HOST:-}
       MJOBS_DEPLOY_SHA: ${MJOBS_DEPLOY_SHA:-}
       MJOBS_NOTIFICATIONS_ENABLED: ${MJOBS_NOTIFICATIONS_ENABLED-0}
-    command: [python, -m, uvicorn, apps.api.main:create_from_env, --factory, --host, 0.0.0.0, --port, '8000']
+    command: [python, -m, uvicorn, apps.api.main:create_from_env, --factory, --host, 0.0.0.0, --port, '8000', --no-access-log]
     ports: ['127.0.0.1:${MJOBS_PORT:-18700}:8000']
     networks: [private, ui, source-egress]
     restart: unless-stopped
