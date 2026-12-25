@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
@@ -95,6 +96,21 @@ from workers.dispatch import enqueue_operation
 from workers.operations import (
     NON_RETRYABLE_KINDS, QUEUES, OperationActionError, request_cancel, retry_dead_letter, discard_dead_letter,
 )
+
+
+class _SuppressHttpAccessLog(logging.Filter):
+    """Drop HTTP access log records so request lines never reach normal logs."""
+
+    def filter(self, record):
+        return False
+
+
+def install_http_access_log_guard():
+    """Idempotently suppress HTTP access logs for every launcher path."""
+    access_logger = logging.getLogger("uvicorn.access")
+    if not any(isinstance(existing, _SuppressHttpAccessLog)
+               for existing in access_logger.filters):
+        access_logger.addFilter(_SuppressHttpAccessLog())
 
 
 class FactInput(BaseModel):
@@ -1121,6 +1137,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                company_context_client_factory=None,
                company_context_router_factory=None,
                agent_registry_factory=None):
+    install_http_access_log_guard()
     from services.applications.configuration import configured_submission_policy
     submission_policy = configured_submission_policy()
     from services.applications.browser_profiles import configured_browser_profile

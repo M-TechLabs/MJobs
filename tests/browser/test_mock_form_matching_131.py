@@ -13,6 +13,7 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications.form_matching_wiring import (
+    FormMatchEvidenceError,
     extract_form_match_controls,
     match_form_fields,
 )
@@ -454,6 +455,175 @@ class ExplicitNearbyTextBrowserTests(unittest.TestCase):
         self.assertEqual(result["reason"], "OCR_FALLBACK_UNAVAILABLE")
         self.assertEqual(result["fields"][0]["status"], "MANUAL_REVIEW_REQUIRED")
         self.assertIsNone(result["fields"][0]["control_id"])
+
+
+class FallbackOrderBrowserTests(unittest.TestCase):
+    """Headless browser checks across fallback tiers 1-7 and fail-closed bounds."""
+
+    def _extract(self, html, selector_contract=None):
+        from playwright.sync_api import sync_playwright
+
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                page.set_content(html)
+                return extract_form_match_controls(
+                    page, selector_contract=selector_contract)
+            finally:
+                browser.close()
+
+    def _extract_and_match(self, html, field_specs, selector_contract=None):
+        controls = self._extract(html, selector_contract=selector_contract)
+        return controls, match_form_fields(field_specs, controls)
+
+    def test_aria_roles_explicit_and_implicit_roles_match_and_non_form_role_is_ignored(self):
+        html = """
+        <form>
+          <input name="ignored_role" role="presentation" aria-label="Contact Email">
+          <input name="explicit_combo" role="combobox" aria-label="Contact Email">
+          <textarea name="implicit_notes" aria-label="Project Notes"></textarea>
+        </form>
+        """
+        controls, result = self._extract_and_match(
+            html,
+            [
+                {"field_id": "contact", "label": "Contact Email"},
+                {"field_id": "notes", "label": "Project Notes"},
+            ],
+        )
+
+        self.assertEqual(controls[0]["role"], "presentation")
+        self.assertEqual(controls[1]["role"], "combobox")
+        self.assertEqual(controls[2]["role"], "textbox")
+        self.assertEqual(result["status"], "PASS")
+        by_id = {row["field_id"]: row for row in result["fields"]}
+        self.assertEqual(by_id["contact"]["tier"], "ARIA_ROLES")
+        self.assertEqual(by_id["contact"]["control_id"], "control-1")
+        self.assertEqual(by_id["notes"]["tier"], "ARIA_ROLES")
+        self.assertEqual(by_id["notes"]["control_id"], "control-2")
+
+    def test_semantic_dom_matches_id_when_higher_tiers_absent(self):
+        html = """
+        <form>
+          <input id="remote_preference" name="field_1">
+        </form>
+        """
+        _, result = self._extract_and_match(
+            html, [{"field_id": "remote_preference", "label": "Work location"}])
+
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["fields"][0]["tier"], "SEMANTIC_DOM")
+        self.assertEqual(result["fields"][0]["control_id"], "control-0")
+
+    def test_aria_labelledby_precedes_describedby_and_joins_unique_ids(self):
+        html = """
+        <form>
+          <span id="part-1">Additional</span>
+          <span id="part-2">context</span>
+          <p id="desc-1">Ignored description</p>
+          <input name="field_a" aria-labelledby="part-1 part-1 part-2" aria-describedby="desc-1">
+        </form>
+        """
+        controls, result = self._extract_and_match(
+            html, [{"field_id": "custom_note", "label": "Additional context"}])
+
+        self.assertEqual(controls[0]["nearby_text"], "Additional context")
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["fields"][0]["tier"], "SURROUNDING_TEXT")
+        self.assertEqual(result["fields"][0]["control_id"], "control-0")
+
+    def test_oversized_explicit_aria_text_fails_extraction_closed(self):
+        oversized = "a" * 201
+        html = f"""
+        <form>
+          <p id="too-long">{oversized}</p>
+          <input name="field_a" aria-describedby="too-long">
+        </form>
+        """
+        with self.assertRaises(FormMatchEvidenceError) as ctx:
+            self._extract(html)
+        self.assertEqual(str(ctx.exception), "INVALID_MATCH_EVIDENCE")
+
+    def test_placeholder_matches_at_surrounding_text_tier(self):
+        html = """
+        <form>
+          <input name="custom_x" placeholder="Additional context">
+        </form>
+        """
+        _, result = self._extract_and_match(
+            html, [{"field_id": "custom_note", "label": "Additional context"}])
+
+        self.assertEqual(result["status"], "PASS")
+        self.assertEqual(result["fields"][0]["tier"], "SURROUNDING_TEXT")
+        self.assertEqual(result["fields"][0]["control_id"], "control-0")
+
+    def test_controlled_fuzzy_unique_and_ambiguous_in_browser(self):
+        unique_html = """
+        <form>
+          <label for="p1">Phone Numbers</label>
+          <input id="p1" name="x1">
+        </form>
+        """
+        _, unique_result = self._extract_and_match(
+            unique_html, [{"field_id": "custom_note", "label": "Phone Number"}])
+        self.assertEqual(unique_result["status"], "PASS")
+        self.assertEqual(unique_result["fields"][0]["tier"], "CONTROLLED_FUZZY")
+        self.assertEqual(unique_result["fields"][0]["control_id"], "control-0")
+
+        ambiguous_html = """
+        <form>
+          <label for="p1">Phone Numbers</label>
+          <input id="p1" name="x1">
+          <label for="p2">Phone Numberr</label>
+          <input id="p2" name="x2">
+        </form>
+        """
+        _, amb_result = self._extract_and_match(
+            ambiguous_html, [{"field_id": "custom_note", "label": "Phone Number"}])
+        self.assertEqual(amb_result["status"], "REVIEW_REQUIRED")
+        self.assertEqual(amb_result["reason"], "AMBIGUOUS_FUZZY_MATCH")
+        self.assertEqual(amb_result["fields"][0]["status"], "MANUAL_REVIEW_REQUIRED")
+        self.assertEqual(amb_result["fields"][0]["tier"], "CONTROLLED_FUZZY")
+        self.assertIsNone(amb_result["fields"][0]["control_id"])
+
+    def test_selector_contract_wins_over_all_lower_tiers_and_unmatched_fails_closed(self):
+        html = """
+        <form>
+          <input id="selector_box" name="other_0">
+          <label for="label_box">Target Field</label>
+          <input id="label_box" name="other_1">
+          <input id="aria_box" name="other_2" role="textbox" aria-label="Target Field">
+          <input id="semantic_box" name="target_field">
+          <span id="near-target">Target Field</span>
+          <input id="near_box" name="other_4" aria-labelledby="near-target">
+          <input id="unmatched_box" name="completely_unrelated">
+        </form>
+        """
+        _, result = self._extract_and_match(
+            html,
+            [
+                {"field_id": "target_field", "label": "Target Field"},
+                {"field_id": "missing_field", "label": "No Evidence Anywhere"},
+            ],
+            selector_contract={"target_field": "#selector_box"},
+        )
+
+        by_id = {row["field_id"]: row for row in result["fields"]}
+        self.assertEqual(by_id["target_field"]["status"], "MATCHED")
+        self.assertEqual(by_id["target_field"]["tier"], "STABLE_ADAPTER_SELECTORS")
+        self.assertEqual(by_id["target_field"]["control_id"], "control-0")
+        self.assertEqual(by_id["missing_field"]["status"], "MANUAL_REVIEW_REQUIRED")
+        self.assertEqual(by_id["missing_field"]["tier"], "VISUAL_OCR_FALLBACK")
+        self.assertEqual(by_id["missing_field"]["reason"], "OCR_FALLBACK_UNAVAILABLE")
+        self.assertIsNone(by_id["missing_field"]["control_id"])
+        self.assertEqual(result["status"], "REVIEW_REQUIRED")
+
+    def test_invalid_css_selector_in_contract_fails_extraction_closed(self):
+        html = "<form><input name='a'></form>"
+        with self.assertRaises(FormMatchEvidenceError) as ctx:
+            self._extract(html, selector_contract={"a": ":::invalid"})
+        self.assertEqual(str(ctx.exception), "INVALID_MATCH_EVIDENCE")
 
 
 if __name__ == "__main__":
