@@ -2075,7 +2075,7 @@ function App() {
     const stable=(value:object)=>JSON.stringify(Object.fromEntries(Object.entries(value).sort(([a],[b])=>a.localeCompare(b))));
     const nonMatchingPreferences = new Set([
       'avoid_terms', 'sensitive_answer_policies', 'company_discovery',
-      'application_route_preference', 'form_preparation_enabled',
+      'application_route_preference', 'application_channel_policy', 'form_preparation_enabled',
       'criminal_history_attestation', 'minimum_age_attestation', 'conflict_of_interest_disclosure',
       'legal_certifications', 'non_compete_obligations',
     ]);
