@@ -1655,7 +1655,10 @@ class Store:
 
     def applications(self, profile_id=None):
         with self.engine.connect() as connection:
-            statement = select(m.applications, m.jobs.c.title, m.companies.c.name.label("company"), m.routes.c.url.label("application_url")).join(m.jobs,
+            statement = select(m.applications, m.jobs.c.title, m.companies.c.name.label("company"),
+                m.routes.c.url.label("application_url"),
+                m.routes.c.provider.label("route_provider"),
+                m.routes.c.tenant.label("route_tenant")).join(m.jobs,
                 m.jobs.c.id == m.applications.c.job_id).join(m.companies, m.companies.c.id == m.jobs.c.company_id).join(m.routes, m.routes.c.id == m.applications.c.route_id)
             if profile_id:
                 statement = statement.where(m.applications.c.profile_id == profile_id)

@@ -196,6 +196,9 @@ class DistinctApplicationChannelPreparationTests(DistinctApplicationsFixture):
             listed = reopened.applications("fixture")
             self.assertEqual(len(listed), 2)
             self.assertEqual({row["id"] for row in listed}, {legacy_id, channel_id})
+            listed_by_id = {row["id"]: row for row in listed}
+            self.assertEqual(listed_by_id[legacy_id]["route_provider"], "job-board")
+            self.assertEqual(listed_by_id[channel_id]["route_provider"], "lever")
         finally:
             reopened.engine.dispose()
 
