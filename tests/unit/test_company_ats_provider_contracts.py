@@ -51,8 +51,22 @@ def test_contract_registry_is_immutable_and_unknown_vendors_are_not_enrolled():
         "https://apply.workable.com/api/v1/widget/accounts/example")
     assert _endpoint("example", "recruitee") == (
         "https://example.recruitee.com/api/offers")
+    assert _endpoint("example", "smartrecruiters") == (
+        "https://api.smartrecruiters.com/v1/companies/example/postings")
     with pytest.raises(PublicFetchError, match="COMPANY_ATS_ENUMERATION_UNSUPPORTED"):
         _endpoint("example", "synthetic")
+
+
+@pytest.mark.parametrize("provider,tenant,endpoint", [
+    ("greenhouse", "example", "https://boards-api.greenhouse.io/v1/boards/example/jobs"),
+    ("lever", "global:example", "https://api.lever.co/v0/postings/example"),
+    ("recruitee", "example", "https://example.recruitee.com/api/offers"),
+    ("workable", "example", "https://apply.workable.com/api/v1/widget/accounts/example"),
+    ("smartrecruiters", "example",
+     "https://api.smartrecruiters.com/v1/companies/example/postings"),
+])
+def test_recorded_provider_endpoints_build_from_contracts(provider, tenant, endpoint):
+    assert _endpoint(tenant, provider) == endpoint
 
 
 @pytest.mark.parametrize("provider,html,tenant,job_payload", [
@@ -92,6 +106,17 @@ def test_contract_registry_is_immutable_and_unknown_vendors_are_not_enrolled():
             "company_name": "Acme", "location": "Remote",
             "careers_url": "https://acme.recruitee.com/o/platform-engineer"}]},
     ),
+    (
+        "smartrecruiters",
+        '<a href="https://jobs.smartrecruiters.com/acme/12345-platform-engineer">Jobs</a>',
+        "acme",
+        {"id": "12345", "name": "Engineer",
+         "company": {"identifier": "acme", "name": "Acme"},
+         "releasedDate": "2026-12-01T10:00:00Z",
+         "applyUrl": "https://jobs.smartrecruiters.com/acme/12345-engineer",
+         "location": {"city": "Remote", "country": "US"},
+         "jobAd": {"sections": {"jobDescription": {"text": "Python role"}}}},
+    ),
 ])
 def test_contract_extracts_synthetic_tenant_and_collects_through_registered_adapter(
         provider, html, tenant, job_payload):
@@ -104,6 +129,12 @@ def test_contract_extracts_synthetic_tenant_and_collects_through_registered_adap
     def respond(request):
         if provider == "greenhouse" and request.url.path == "/v1/boards/acme":
             return httpx.Response(200, json={"name": "Acme"})
+        if provider == "smartrecruiters" and request.url.path.endswith("/postings"):
+            job = job_payload
+            return httpx.Response(200, json={
+                "limit": 50, "offset": 0, "totalFound": 1,
+                "content": [{"id": job["id"], "name": job["name"],
+                             "company": job["company"]}]})
         return httpx.Response(200, json=job_payload)
 
     adapter = source_adapter(
@@ -124,6 +155,7 @@ def test_contract_extracts_synthetic_tenant_and_collects_through_registered_adap
     ("lever", "https://jobs.eu.lever.co/acme"),
     ("workable", "https://apply.workable.com/acme"),
     ("recruitee", "https://acme.recruitee.com/o/platform-engineer"),
+    ("smartrecruiters", "https://jobs.smartrecruiters.com/acme/12345-platform-engineer"),
 ])
 def test_authoritative_registered_ats_api_precedes_an_advertised_job_feed(provider, board_url):
     careers = "https://employer.example/careers"
