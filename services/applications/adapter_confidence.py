@@ -395,6 +395,7 @@ def _record(provider: str, revision: str) -> FixtureCapabilityRecord:
             "human_review_for_uncertainty": (
                 "tests/unit/test_greenhouse_adapter_346.py",
                 "tests/unit/test_greenhouse_application_adapter.py",
+                "tests/unit/test_application_adapter_contract_matrix_225.py",
             ),
             "mock_fixture_upload": (
                 "tests/browser/test_owned_ats_fixture.py",
@@ -426,6 +427,7 @@ def _record(provider: str, revision: str) -> FixtureCapabilityRecord:
             "human_review_for_uncertainty": (
                 "tests/unit/test_lever_adapter_347.py",
                 "tests/unit/test_lever_application_adapter.py",
+                "tests/unit/test_application_adapter_contract_matrix_225.py",
             ),
             "mock_fixture_upload": (
                 "tests/browser/test_owned_ats_fixture.py",
@@ -455,6 +457,7 @@ def _record(provider: str, revision: str) -> FixtureCapabilityRecord:
             ),
             "human_review_for_uncertainty": (
                 "tests/unit/test_ashby_application_adapter.py",
+                "tests/unit/test_application_adapter_contract_matrix_225.py",
             ),
             "mock_fixture_upload": (
                 "tests/integration/test_ashby_owned_dry_run_225.py",
@@ -488,14 +491,14 @@ def _record(provider: str, revision: str) -> FixtureCapabilityRecord:
 FIXTURE_CAPABILITY_RECORDS: Mapping[str, FixtureCapabilityRecord] = MappingProxyType({
     "ashby": _record(
         "ashby",
-        "dc17d17d37d27c298b8f7cbe07ceac968c50ba7a3041e01fc71d1fca5f2e7dd0",
+        "ab2514c0775a48e43d41e3b8362f91caf3841d31a158e2d7a3097ff166f819a6",
     ),
     "greenhouse": _record(
         "greenhouse",
-        "6ca21e0f88a7945ebb2dc358f783edf005abf4ce16f3b78cc03716290f26eb0d",
+        "42392d564260f63139eeb452434222ace61a8dd6d14c4cb8713283f6a378ad99",
     ),
     "lever": _record(
         "lever",
-        "9f471ad84708d2a82883fdbb00681f49cb7476b117a86ba7e38e2f92ff789414",
+        "c981f38218a73ddb0949b733ef38721b69377ce70911ec63ef0a35fefceb0ba4",
     ),
 })

@@ -91,6 +91,10 @@ class AutoSubmitRuleApiTests(unittest.TestCase):
                 id=uuid4().hex, entity_id=self.application_id,
                 action="APPLICATION_QUESTION_PREFLIGHT", payload=payload, timestamp=now()))
 
+    def _captcha_observation(self, detected):
+        return auto_submit_facts.record_captcha_observation(
+            self.store, "fixture", self.application_id, detected=detected)
+
     def _get(self):
         response = self.client.get(
             f"/profiles/fixture/applications/{self.application_id}/auto-submit-rule")
@@ -117,6 +121,41 @@ class AutoSubmitRuleApiTests(unittest.TestCase):
         self.assertEqual(source["basis"], "SOURCE_AUTOSUBMIT_DISABLED")
         self.assertEqual(criteria["match_score"]["basis"], "CURRENT_MATCH")
         self.assertIs(criteria["duplicate_application"]["value"], False)
+
+    def test_current_captcha_free_observation_is_persisted_and_positive(self):
+        observation_id = self._captcha_observation(False)
+        row = self._row(m.audit, m.audit.c.id, observation_id)
+        self.assertEqual(row["action"], "APPLICATION_CAPTCHA_OBSERVATION")
+        criterion = self._get()[1]["captcha"]
+        self.assertIs(criterion["value"], False)
+        self.assertIs(criterion["passed"], True)
+        self.assertIsNone(criterion["reason"])
+        self.assertEqual(criterion["basis"], "CURRENT_CAPTCHA_OBSERVATION")
+
+    def test_current_detected_captcha_fails_closed(self):
+        self._captcha_observation(True)
+        criterion = self._get()[1]["captcha"]
+        self.assertIs(criterion["value"], True)
+        self.assertIs(criterion["passed"], False)
+        self.assertEqual(criterion["reason"], "RULE_FAILED")
+
+    def test_missing_captcha_observation_remains_unknown(self):
+        criterion = self._get()[1]["captcha"]
+        self.assertIsNone(criterion["value"])
+        self.assertIs(criterion["passed"], False)
+        self.assertEqual(criterion["reason"], "RULE_FACT_UNKNOWN")
+        self.assertEqual(criterion["basis"], "NO_CAPTCHA_OBSERVATION")
+
+    def test_stale_captcha_observation_becomes_unknown(self):
+        self._captcha_observation(False)
+        application = self._application()
+        self._set(document_version=application["document_version"] + 1)
+        criterion = self._get()[1]["captcha"]
+        self.assertIsNone(criterion["value"])
+        self.assertIs(criterion["passed"], False)
+        self.assertEqual(criterion["reason"], "RULE_FACT_UNKNOWN")
+        self.assertEqual(
+            criterion["basis"], "STALE_OR_INVALID_CAPTCHA_OBSERVATION")
 
     def test_route_adapter_confidence_uses_derived_verified_score(self):
         self._set_route_provider("greenhouse")
