@@ -77,7 +77,7 @@ def source_quality(connection, *, configured_source_id=None, company_source_id=N
         collector = connection.execute(select(m.job_sources).where(m.job_sources.c.id == configured_source_id)).mappings().one()
         if collector['provider'] == 'greenhouse':
             endpoint = f"https://boards-api.greenhouse.io/v1/boards/{collector['tenant']}/jobs"
-        elif collector['provider'] in {'recruitee', 'workable'}:
+        elif collector['provider'] in {'recruitee', 'smartrecruiters', 'workable'}:
             from services.discovery.sources.registry import source_adapter
             try:
                 endpoint = source_adapter({'provider': collector['provider'],
