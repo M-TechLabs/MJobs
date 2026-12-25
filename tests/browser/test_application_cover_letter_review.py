@@ -19,6 +19,7 @@ from fixtures.browser_ports import bound_browser_socket
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.company_discovery.fixture_identity import confirm_fixture_company_identity
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
@@ -41,6 +42,8 @@ class ApplicationCoverLetterReviewBrowserTests(unittest.TestCase):
         with fixture_server() as fixture:
             discover(self.store, fixture, "fixture")
         self.job = next(row for row in self.store.jobs("fixture") if row["requisition"] == "B")
+        confirm_fixture_company_identity(
+            self.store, "fixture", self.job["id"], self.job["company"])
         self.application_id = prepare(self.store, self.job["id"], "fixture", self.output)
         self.base = self.store.application(self.application_id)
         self.base_documents = self._documents()
