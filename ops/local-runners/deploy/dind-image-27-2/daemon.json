@@ -1,0 +1,1 @@
+{ "dns": ["192.168.65.7"], "registry-mirrors": ["http://mjobs-docker-mirror:5000"], "insecure-registries": ["mjobs-docker-mirror:5000", "mjobs-layer-cache:5000"] }
