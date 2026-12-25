@@ -33,7 +33,6 @@ _DOCUMENT_HELPERS = {
     "screening_answers": ("services.documents.answers",),
 }
 _PARSERS = {
-    "services.discovery.sources.ashby.Ashby",
     "services.discovery.sources.greenhouse.Greenhouse",
     "services.discovery.sources.lever.Lever",
     "services.discovery.sources.remotive.Remotive",
@@ -118,7 +117,7 @@ def _parser_helper_names(module):
     # helpers listed above.
     inherited = ("services.discovery.sources.greenhouse",) if module in {
         "services.discovery.sources.lever", "services.discovery.sources.recruitee",
-        "services.discovery.sources.ashby", "services.discovery.sources.smartrecruiters",
+        "services.discovery.sources.smartrecruiters",
         "services.discovery.sources.workable",
     } else ()
     return (module, *inherited, *_PARSER_HELPERS)

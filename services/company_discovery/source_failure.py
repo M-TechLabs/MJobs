@@ -28,7 +28,7 @@ from workers.dispatch import enqueue_operation
 
 
 FIRST_PARTY_PROVIDERS = frozenset({
-    "ashby", "greenhouse", "lever", "recruitee", "smartrecruiters", "workable",
+    "greenhouse", "lever", "recruitee", "smartrecruiters", "workable",
 })
 STRUCTURAL_FAILURES = frozenset({
     "SOURCE_HTTP_404",

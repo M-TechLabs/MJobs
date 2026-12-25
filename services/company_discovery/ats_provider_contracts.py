@@ -5,7 +5,7 @@ enrolled as public ATS inventories, and each contract names the existing
 tenant evidence, endpoint builder, parser adapter, and collector key.
 
 The current local contract scope is Greenhouse, region-qualified Lever,
-Ashby, Recruitee, SmartRecruiters and Workable board links because each has an
+Recruitee, SmartRecruiters and Workable board links because each has an
 explicit tenant parser and bounded source adapter. This registry records code support only; it
 contains no observed employer tenant or live-provider qualification.
 """
@@ -106,13 +106,6 @@ class PublicATSProviderRegistry:
 
 
 PUBLIC_ATS_PROVIDER_REGISTRY = PublicATSProviderRegistry((
-    PublicATSProviderContract(
-        provider_id="ashby",
-        tenant_evidence="services.ats_detection.board_links.ashby_board_tenants",
-        endpoint_builder="services.company_discovery.ats_enrollment._ashby_endpoint",
-        parser_adapter="services.discovery.sources.ashby.Ashby",
-        collector_key="ashby",
-    ),
     PublicATSProviderContract(
         provider_id="greenhouse",
         tenant_evidence="services.ats_detection.board_links.greenhouse_board_tenants",

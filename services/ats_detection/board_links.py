@@ -183,16 +183,11 @@ def _path_board_tenants(page_url, html, host, *, tags=('a', 'iframe', 'script'))
     return tenants
 
 
-def ashby_board_tenants(page_url, html, *, tags=('a', 'iframe', 'script')):
-    return _path_board_tenants(page_url, html, 'jobs.ashbyhq.com', tags=tags)
-
-
 def smartrecruiters_board_tenants(page_url, html, *, tags=('a', 'iframe', 'script')):
     return _path_board_tenants(page_url, html, 'jobs.smartrecruiters.com', tags=tags)
 
 
 BOARD_TENANT_PARSERS = {
-    'ashby': ashby_board_tenants,
     'greenhouse': greenhouse_board_tenants,
     'lever': lever_board_tenants,
     'recruitee': recruitee_board_tenants,

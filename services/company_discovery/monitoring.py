@@ -71,9 +71,6 @@ def _verify_fetch_timeout():
 
 
 def _board_tenant(provider, tenant):
-    if provider == 'ashby':
-        from services.discovery.sources.ashby import tenant_identifier
-        return tenant_identifier(tenant)
     if provider == 'greenhouse':
         from services.discovery.sources.greenhouse import tenant_identifier
         return tenant_identifier(tenant)
@@ -1245,13 +1242,7 @@ def _validate_board_api_payload(response, source):
         payload = json.loads(response.text)
     except (TypeError, ValueError):
         raise PublicFetchError('MONITOR_ATS_PARSER_CHANGED') from None
-    if provider == 'ashby':
-        if (not isinstance(payload, dict) or payload.get('apiVersion') != '1'
-                or not isinstance(payload.get('jobs'), list) or len(payload['jobs']) > 1000):
-            raise PublicFetchError('MONITOR_ATS_PARSER_CHANGED')
-        from services.discovery.sources.ashby import Ashby
-        adapter, rows = Ashby(tenant), payload['jobs']
-    elif provider == 'smartrecruiters':
+    if provider == 'smartrecruiters':
         if (not isinstance(payload, dict) or not isinstance(payload.get('content'), list)
                 or len(payload['content']) > 50 or type(payload.get('totalFound')) is not int
                 or payload['totalFound'] < len(payload['content'])):

@@ -53,11 +53,6 @@ def _workable_endpoint(tenant):
     return endpoint(tenant)
 
 
-def _ashby_endpoint(tenant):
-    from services.discovery.sources.ashby import endpoint
-    return endpoint(tenant)
-
-
 def _smartrecruiters_endpoint(tenant):
     from services.discovery.sources.smartrecruiters import endpoint
     return endpoint(tenant)
