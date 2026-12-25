@@ -25,7 +25,9 @@ from services.company_discovery.verified_route_intents import (
 from tests.integration.test_spine import PROFILE
 
 
-NEW_PROVIDERS = ("ashby", "workable", "smartrecruiters", "jobvite", "workday")
+NEW_PROVIDERS = (
+    "ashby", "workable", "smartrecruiters", "jobvite", "workday", "recruitee",
+)
 ROUTE_FIELDS = ("id", "job_id", "company_id", "provider", "tenant", "requisition", "url")
 
 
@@ -114,6 +116,7 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
             "smartrecruiters": "jobs.smartrecruiters.com",
             "jobvite": "jobs.jobvite.com",
             "workday": "routesave.myworkdayjobs.com",
+            "recruitee": "routesave.recruitee.com",
             "icims": "jobs.icims.com",
         }[provider]
         return {
@@ -179,10 +182,10 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
             )
 
     def test_verified_route_providers_persist_exact_reviewed_intent_provenance(self):
-        self.assertEqual(COLLECTOR_PROVIDERS, {"greenhouse", "lever"})
+        self.assertEqual(COLLECTOR_PROVIDERS, {"greenhouse", "lever", "workable"})
         self.assertEqual(DISCOVERY_PROVIDERS, {
             "greenhouse", "lever", "ashby", "workable",
-            "smartrecruiters", "jobvite", "workday",
+            "smartrecruiters", "jobvite", "workday", "recruitee",
         })
         source = self.route_record("route-save-aggregator")
         for provider in NEW_PROVIDERS:
@@ -260,7 +263,9 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
                 self.assertEqual(readback.json()["state"], "NEEDS_ORIGIN_REVIEW")
                 self.assertEqual(readback.json()["provider"], provider)
                 self.assertEqual(readback.json()["tenant"], "routesave")
-                self.assertFalse(readback.json()["can_approve"])
+                self.assertEqual(
+                    readback.json()["can_approve"], provider in COLLECTOR_PROVIDERS,
+                )
                 self.assertIsNone(readback.json()["outcome"])
                 self.assertEqual(listed.status_code, 200, listed.text)
                 self.assertEqual(
@@ -269,11 +274,14 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
                 )
 
                 with self.client() as client:
-                    approve = client.post(
-                        f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
-                        f"{request_id}/approve",
-                        json={"expected_profile_version": self.profile_version, "revision": 1},
-                    )
+                    approve = None
+                    if provider not in COLLECTOR_PROVIDERS:
+                        approve = client.post(
+                            f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                            f"{request_id}/approve",
+                            json={"expected_profile_version": self.profile_version,
+                                  "revision": 1},
+                        )
                     dismiss = client.post(
                         f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
                         f"{request_id}/dismiss",
@@ -284,9 +292,10 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
                         f"{request_id}/dismiss",
                         json={"expected_profile_version": self.profile_version, "revision": 1},
                     )
-                self.assertEqual(approve.status_code, 409, approve.text)
-                self.assertEqual(approve.json()["detail"],
-                                 "VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED")
+                if approve is not None:
+                    self.assertEqual(approve.status_code, 409, approve.text)
+                    self.assertEqual(approve.json()["detail"],
+                                     "VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED")
                 self.assertEqual(dismiss.status_code, 200, dismiss.text)
                 self.assertEqual(dismiss.json()["state"], "DISMISSED")
                 self.assertEqual(dismiss.json()["revision"], 2)
@@ -351,6 +360,7 @@ class RouteSaveDiscoveryProvider57Tests(unittest.TestCase):
             "smartrecruiters": "https://jobs.smartrecruiters.com/other/jobs/77",
             "jobvite": "https://jobs.jobvite.com/other/jobs/77",
             "workday": "https://other.myworkdayjobs.com/routesave/jobs/77",
+            "recruitee": "https://other.recruitee.com/routesave/jobs/77",
         }
         for provider in NEW_PROVIDERS:
             with self.subTest(provider=provider):
