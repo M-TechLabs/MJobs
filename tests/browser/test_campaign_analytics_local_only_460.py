@@ -1,6 +1,7 @@
 """Mounted #460 readback of synthetic targets in a read-only SQLite fixture."""
 
 from contextlib import contextmanager
+import json
 from pathlib import Path
 import re
 from urllib.parse import urlsplit
@@ -30,6 +31,85 @@ READBACK_PATHS = {
     "/settings", "/source-candidates", "/sources", f"/profiles/{PROFILE_ID}", ANALYTICS_PATH,
     f"/profiles/{PROFILE_ID}/search-profile-suggestions",
 }
+STARTUP_PROBE = """
+if (window === window.top) {
+  console.debug('mjobs-460-context ' + Number(window.isSecureContext) +
+    Number(typeof window.crypto?.randomUUID === 'function'));
+  document.addEventListener('DOMContentLoaded', () => {
+    const root = document.getElementById('root');
+    console.debug('mjobs-460-dom ' + Number(Boolean(root)) +
+      Number(Boolean(root?.firstElementChild)) +
+      Number(Boolean(document.getElementById('active-profile'))));
+  }, {once: true});
+}
+"""
+
+
+@contextmanager
+def _diagnostic_receipt(tmp_path):
+    receipt = {
+        "startup": {}, "page_errors": {}, "failed_requests": {}, "responses": {}, "blocked": {},
+        "checks": dict.fromkeys(("navigation", "active_profile", "analytics", "no_submission"), "NOT_REACHED"),
+    }
+    try:
+        yield receipt
+    finally:
+        try:
+            (tmp_path / "startup-diagnostics.json").write_text(json.dumps(receipt, indent=2) + "\n", encoding="utf-8")
+        except OSError:
+            # An unavailable diagnostic sink must not mask the fixture result.
+            pass
+
+
+def _increment(counts, kind):
+    counts[kind] = min(counts.get(kind, 0) + 1, 255)
+
+
+def _observe_startup(page, receipt):
+    def request_kind(request):
+        url = urlsplit(request.url)
+        if f"{url.scheme}://{url.netloc}" != BROWSER_ORIGIN:
+            return "off_origin"
+        if url.path == ANALYTICS_PATH:
+            return "analytics"
+        if url.path == "/":
+            return "document"
+        if url.path.startswith("/assets/"):
+            return {"script": "script", "stylesheet": "stylesheet"}.get(request.resource_type, "other_asset")
+        return "other_readback"
+
+    def observe_console(message):
+        if message.type != "debug":
+            return
+        text = message.text
+        context = re.fullmatch(r"mjobs-460-context ([01])([01])", text)
+        if context:
+            receipt["startup"]["secure_context"] = context[1] == "1"
+            receipt["startup"]["uuid_available"] = context[2] == "1"
+        dom = re.fullmatch(r"mjobs-460-dom ([01])([01])([01])", text)
+        if dom:
+            receipt["startup"]["domcontentloaded"] = {
+                "root_present": dom[1] == "1", "root_has_child": dom[2] == "1", "active_profile_present": dom[3] == "1",
+            }
+
+    def observe_error(error):
+        message = str(error)[:256]
+        kind = "uuid_unavailable" if "randomUUID is not a function" in message else "other"
+        _increment(receipt["page_errors"], kind)
+
+    def observe_response(response):
+        kind = request_kind(response.request)
+        facts = receipt["responses"].setdefault(kind, {})
+        _increment(facts, "count")
+        facts["last_status"] = response.status
+        if response.status >= 400:
+            _increment(facts, "http_errors")
+
+    page.on("console", observe_console)
+    page.on("pageerror", observe_error)
+    page.on("requestfailed", lambda request: _increment(receipt["failed_requests"], request_kind(request)))
+    page.on("response", observe_response)
+    page.add_init_script(STARTUP_PROBE)
 
 
 def _record_prepared_applications(store):
@@ -117,8 +197,9 @@ def test_loopback_readback_returns_exact_synthetic_campaign_records(tmp_path):
 
 @pytest.mark.skipif(not (DIST / "index.html").is_file(), reason="Build apps/web before browser acceptance")
 def test_mounted_campaign_distinguishes_synthetic_mock_from_real_target(tmp_path):
-    with _campaign_readback(tmp_path) as (store, client):
+    with _diagnostic_receipt(tmp_path) as receipt, _campaign_readback(tmp_path) as (store, client):
         blocked_requests = []
+        checks = receipt["checks"]
 
         with sync_playwright() as playwright:
             assert client.get("/settings").raise_for_status().json()["external_submission_enabled"] is False
@@ -126,8 +207,12 @@ def test_mounted_campaign_distinguishes_synthetic_mock_from_real_target(tmp_path
             def serve_readback(route):
                 request = route.request
                 url = urlsplit(request.url)
-                if f"{url.scheme}://{url.netloc}" != BROWSER_ORIGIN or request.method != "GET":
-                    blocked_requests.append((request.method, url.path))
+                off_origin = f"{url.scheme}://{url.netloc}" != BROWSER_ORIGIN
+                if off_origin or request.method != "GET":
+                    kind = "off_origin" if off_origin else "write"
+                    if kind not in blocked_requests:
+                        blocked_requests.append(kind)
+                    _increment(receipt["blocked"], kind)
                     route.abort()
                 elif url.path in {"/ready", "/readiness"}:
                     # Keep readiness from probing Redis or an employer fixture.
@@ -145,8 +230,14 @@ def test_mounted_campaign_distinguishes_synthetic_mock_from_real_target(tmp_path
                 context.route("**/*", serve_readback)
                 page = context.new_page()
                 page.add_init_script(f"localStorage.setItem('mjobs-profile', '{PROFILE_ID}')")
+                _observe_startup(page, receipt)
+                checks["navigation"] = "STARTED"
                 page.goto(BROWSER_ORIGIN, wait_until="domcontentloaded")
+                checks["navigation"] = "PASS"
+                checks["active_profile"] = "STARTED"
                 expect(page.get_by_label("Active profile", exact=True)).to_have_value(PROFILE_ID)
+                checks["active_profile"] = "PASS"
+                checks["analytics"] = "STARTED"
                 page.get_by_role("button", name="Sources", exact=True).click()
                 mount = page.locator("section.ledger-section").filter(has=page.get_by_role(
                     "heading", name="Scheduled search profiles", exact=True,
@@ -174,9 +265,11 @@ def test_mounted_campaign_distinguishes_synthetic_mock_from_real_target(tmp_path
                     expect(mock.get_by_text("Local-only mock", exact=True)).to_be_visible()
                     expect(real).to_be_visible()
                     expect(real.get_by_text("Local-only mock", exact=True)).to_have_count(0)
+                checks["analytics"] = "PASS"
             finally:
                 browser.close()
 
+        checks["no_submission"] = "STARTED"
         assert blocked_requests == []
         with store.engine.connect() as connection:
             assert connection.execute(m.attempts.select()).first() is None
@@ -185,3 +278,4 @@ def test_mounted_campaign_distinguishes_synthetic_mock_from_real_target(tmp_path
                 ("app-mock", "job-mock", "MOCK", "PREPARED"), ("app-real", "job-real", "REAL", "PREPARED"),
             ]
             assert all(row["submitted_at"] is None and row["confirmation"] is None for row in rows)
+        checks["no_submission"] = "PASS"
