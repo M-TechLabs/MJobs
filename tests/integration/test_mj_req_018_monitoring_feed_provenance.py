@@ -28,7 +28,7 @@ from services.company_discovery.monitoring import (
     queue_verify,
     source_version,
 )
-from services.company_discovery.public_client import PublicCompanyClient
+from services.company_discovery.public_client import PublicCompanyClient, PublicFetchError
 from services.company_discovery.sources import upsert_company_job_source
 from services.discovery.search_profiles import save_search_profile
 from tests.integration.test_spine import PROFILE
@@ -134,16 +134,21 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
         with httpx.MockTransport(respond) as transport:
             return transport.handle_request(httpx.Request("GET", url))
 
-    def _run_operation(self, operation_id):
+    def _run_operation(self, operation_id, *, documentation_failure=None):
+        def fetch_documentation(url, _check):
+            if documentation_failure is not None:
+                raise documentation_failure
+            return SimpleNamespace(
+                url=url,
+                text=(f'<a href="https://employer.example/jobs.json">'
+                      "Employer public feed</a>"),
+            )
+
         with patch.dict(os.environ, self.env), patch.object(
             PublicCompanyClient, "_request_once", side_effect=self._fetch
         ), patch(
             "services.company_discovery.monitoring._fetch_external_feed_documentation",
-            side_effect=lambda url, _check: SimpleNamespace(
-                url=url,
-                text=(f'<a href="https://employer.example/jobs.json">'
-                      "Employer public feed</a>"),
-            ),
+            side_effect=fetch_documentation,
         ):
             return execute_operation(operation_id)
 
@@ -270,6 +275,55 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
             ["RESPONSE_MEDIA_TYPE_MISMATCH"],
         )
 
+    def test_verify_and_refresh_downgrade_when_external_documentation_fetch_fails(self):
+        operations = (
+            (
+                "COMPANY_SOURCE_VERIFIED",
+                lambda: queue_verify(
+                    self.store,
+                    self.source["id"],
+                    "fixture",
+                    source_version(self.source),
+                    1,
+                    "verify-docs-fetch-failure",
+                ),
+            ),
+            (
+                "COMPANY_SOURCE_REFRESHED",
+                lambda: queue_refresh(self.store, self.source["id"], "fixture"),
+            ),
+        )
+        for action, queue in operations:
+            with self.subTest(action=action):
+                queued = queue()
+                result = self._run_operation(
+                    queued["operation_id"],
+                    documentation_failure=PublicFetchError("ROBOTS_DENIED"),
+                )
+                self.assertEqual(result["status"], "COMPLETED", result)
+
+                declaration = self._latest_audit_payload(action)["feed_declaration"]
+                self.assertFalse(declaration["endpoint_documentation_verified"])
+                self.assertTrue(declaration["same_origin_declaration_verified"])
+                self.assertFalse(declaration["external_documentation_verified"])
+                self.assertEqual(
+                    declaration["external_documentation_url"], self.documentation_url
+                )
+                self.assertEqual(
+                    declaration["verification"]["status"], "COMPANY_DECLARED"
+                )
+                self.assertEqual(
+                    declaration["verification"]["precedence_tier"],
+                    "PUBLIC_STRUCTURED_JSON",
+                )
+                self.assertEqual(
+                    declaration["verification"]["precedence_order"], 4
+                )
+                self.assertEqual(
+                    declaration["verification"]["reasons"],
+                    ["EXTERNAL_DOCUMENTATION_UNVERIFIED"],
+                )
+
     def test_helper_ignores_missing_declaration_and_reads_case_insensitive_header(self):
         request = httpx.Request("GET", "https://employer.example/jobs.json")
         response = httpx.Response(
@@ -320,6 +374,23 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
                 "reasons": [],
             },
         }
+
+    def _valid_external_declaration(self):
+        declaration = copy.deepcopy(self._valid_declaration())
+        declaration.update({
+            "same_origin_declaration_verified": True,
+            "external_documentation_url": self.documentation_url,
+            "external_documentation_verified": True,
+        })
+        declaration["verification"].update({
+            "basis": "SAME_ORIGIN_EXTERNAL_DOCUMENTATION_AND_OBSERVED_FORMAT",
+            "external_documentation_url": self.documentation_url,
+            "external_documentation_basis": "EXACT_ENDPOINT_REFERENCE",
+            "external_documentation_redirect_chain": [
+                self.documentation_url, self.documentation_url,
+            ],
+        })
+        return declaration
 
     def test_validator_rejects_invalid_tiers_orders_and_nested_strings(self):
         self.assertTrue(_valid_feed_declaration_receipt(self._valid_declaration()))
@@ -376,6 +447,77 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertFalse(_valid_feed_declaration_receipt(candidate))
 
+    def test_validator_requires_intact_allowlisted_external_documentation_redirect_evidence(self):
+        valid = self._valid_external_declaration()
+        self.assertTrue(_valid_feed_declaration_receipt(valid))
+
+        def mutated(fn):
+            sample = copy.deepcopy(valid)
+            fn(sample)
+            return sample
+
+        invalid_cases = [
+            ("missing redirect chain", mutated(lambda d: d["verification"].pop(
+                "external_documentation_redirect_chain"))),
+            ("null redirect chain", mutated(lambda d: d["verification"].update(
+                external_documentation_redirect_chain=None))),
+            ("string redirect chain", mutated(lambda d: d["verification"].update(
+                external_documentation_redirect_chain=self.documentation_url))),
+            ("empty redirect chain", mutated(lambda d: d["verification"].update(
+                external_documentation_redirect_chain=[]))),
+            ("oversized redirect chain", mutated(lambda d: d["verification"].update(
+                external_documentation_redirect_chain=[self.documentation_url] * 13))),
+            ("off-list redirect hop", mutated(lambda d: d["verification"].update(
+                external_documentation_redirect_chain=[
+                    self.documentation_url,
+                    "https://docs.greenhouse.io/job-board.html",
+                    self.documentation_url,
+                ]))),
+            ("chain start mismatch", mutated(lambda d: d["verification"].update(
+                external_documentation_redirect_chain=[
+                    "https://docs.github.com/en/rest/activity/feeds",
+                    self.documentation_url,
+                ]))),
+            ("chain end mismatch", mutated(lambda d: d["verification"].update(
+                external_documentation_redirect_chain=[
+                    self.documentation_url,
+                    "https://docs.github.com/en/rest/activity/feeds",
+                ]))),
+            ("missing proof url", mutated(lambda d: d["verification"].pop(
+                "external_documentation_url"))),
+            ("mismatched proof url", mutated(lambda d: d["verification"].update(
+                external_documentation_url="https://docs.github.com/en/rest/activity/feeds"))),
+            ("wrong proof basis", mutated(lambda d: d["verification"].update(
+                external_documentation_basis="NONE"))),
+            ("missing declaration proof url", mutated(lambda d: d.update(
+                external_documentation_url=None))),
+            ("malformed external verified flag", mutated(lambda d: d.update(
+                external_documentation_verified="yes"))),
+            ("unconfirmed same-origin declaration", mutated(lambda d: d.update(
+                same_origin_declaration_verified=False))),
+            ("control character in intermediate redirect hop", mutated(
+                lambda d: d["verification"].update(
+                    external_documentation_redirect_chain=[
+                        self.documentation_url,
+                        "https://docs.github.com/en/rest/activity/feeds\n",
+                        self.documentation_url,
+                    ],
+                ))),
+            ("control character in final redirect hop and proof url", mutated(
+                lambda d: d["verification"].update(
+                    external_documentation_redirect_chain=[
+                        self.documentation_url,
+                        "https://docs.github.com/en/rest/activity/feeds\n",
+                    ],
+                    external_documentation_url=(
+                        "https://docs.github.com/en/rest/activity/feeds\n"
+                    ),
+                ))),
+        ]
+        for label, candidate in invalid_cases:
+            with self.subTest(label=label):
+                self.assertFalse(_valid_feed_declaration_receipt(candidate))
+
     def test_verify_and_refresh_receipt_readers_reject_tampered_feed_declaration(self):
         # Verify receipt path
         verify_q = queue_verify(
@@ -409,6 +551,57 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
             tampered = copy.deepcopy(row["payload"])
             tampered["feed_declaration"]["verification"]["precedence_tier"] = "EVIL_TIER"
             tampered["feed_declaration"]["verification"]["basis"] = "X" * 500
+            c.execute(update(m.audit).where(m.audit.c.id == row["id"]).values(payload=tampered))
+            op = dict(c.execute(select(m.operations).where(
+                m.operations.c.id == refresh_q["operation_id"])).mappings().one())
+            valid, observation = _refresh_receipt_observation(tampered, op, dict(self.source))
+            self.assertFalse(valid)
+            self.assertIsNone(observation)
+            self.assertFalse(company_refresh_saved(c, op))
+
+    def test_verify_and_refresh_receipt_readers_reject_external_receipt_missing_redirect_chain(self):
+        verify_q = queue_verify(
+            self.store,
+            self.source["id"],
+            "fixture",
+            source_version(self.source),
+            1,
+            "verify-missing-redirect-proof",
+        )
+        self.assertEqual(
+            self._run_operation(verify_q["operation_id"])["status"], "COMPLETED"
+        )
+        with self.store.engine.begin() as c:
+            row = c.execute(select(m.audit).where(
+                m.audit.c.entity_id == self.source["id"],
+                m.audit.c.action == "COMPANY_SOURCE_VERIFIED",
+                m.audit.c.payload["request_id"].as_string()
+                == "verify-missing-redirect-proof",
+            )).mappings().one()
+            tampered = copy.deepcopy(row["payload"])
+            tampered["feed_declaration"]["verification"].pop(
+                "external_documentation_redirect_chain"
+            )
+            c.execute(update(m.audit).where(m.audit.c.id == row["id"]).values(payload=tampered))
+            op = dict(c.execute(select(m.operations).where(
+                m.operations.c.id == verify_q["operation_id"])).mappings().one())
+            _, spec = _validated_verify_authority(c, op)
+            self.assertIsNone(_read_verify_receipt(c, op, spec))
+
+        refresh_q = queue_refresh(self.store, self.source["id"], "fixture")
+        self.assertEqual(
+            self._run_operation(refresh_q["operation_id"])["status"], "COMPLETED"
+        )
+        with self.store.engine.begin() as c:
+            row = c.execute(select(m.audit).where(
+                m.audit.c.entity_id == self.source["id"],
+                m.audit.c.action == "COMPANY_SOURCE_REFRESHED",
+                m.audit.c.payload["operation_id"].as_string() == refresh_q["operation_id"],
+            )).mappings().one()
+            tampered = copy.deepcopy(row["payload"])
+            tampered["feed_declaration"]["verification"].pop(
+                "external_documentation_redirect_chain"
+            )
             c.execute(update(m.audit).where(m.audit.c.id == row["id"]).values(payload=tampered))
             op = dict(c.execute(select(m.operations).where(
                 m.operations.c.id == refresh_q["operation_id"])).mappings().one())
