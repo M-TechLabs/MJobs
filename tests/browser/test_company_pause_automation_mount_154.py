@@ -23,7 +23,7 @@ import uvicorn
 from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
 from packages.persistence import models as m
-from packages.persistence.store import Store, identity
+from packages.persistence.store import Store, identity, now as store_now
 from services.audit_history import record_company_discovered
 from services.company_discovery.monitoring import (
     configure_monitoring,
@@ -98,6 +98,7 @@ class CompanyPauseAutomationMount154BrowserTests(unittest.TestCase):
         })
         target_company_id = identity("public-company-origin", "https://employer.example")
         other_company_id = identity("public-company-origin", "https://other.example")
+        fixture_profile_version = store.profile("fixture")["version"]
         with store.engine.begin() as connection:
             connection.execute(m.companies.insert().values(
                 id=target_company_id, name="Pause Automation Fixture Employer", domain="",
@@ -116,6 +117,13 @@ class CompanyPauseAutomationMount154BrowserTests(unittest.TestCase):
                 company_id=target_company_id, provider="GREENHOUSE",
                 tenant="example", requisition="PAUSE-154",
                 url="https://employer.example/jobs/PAUSE-154",
+            ))
+            connection.execute(m.applications.insert().values(
+                id="pause-app-154", job_id="pause-job-154",
+                route_id="pause-route-154", profile_id="fixture",
+                profile_version=fixture_profile_version, state="QUEUED",
+                target="MOCK", fact_ids=[], trace=[], document_version=1,
+                confirmation=None, created_at=store_now(), submitted_at=None,
             ))
 
         source_a = upsert_company_job_source(
@@ -165,7 +173,9 @@ class CompanyPauseAutomationMount154BrowserTests(unittest.TestCase):
         baseline_sources = _table_rows(store, m.company_sources)
         baseline_monitoring = _table_rows(store, m.company_source_monitoring)
         baseline_operations = _table_rows(store, m.operations)
+        baseline_applications = _table_rows(store, m.applications)
         self.assertEqual([row["id"] for row in baseline_operations], [queued_refresh["operation_id"]])
+        self.assertTrue(all(row["enabled"] for row in baseline_sources))
 
         environment = {
             "MJOBS_DATABASE_URL": database_url,
@@ -196,6 +206,25 @@ class CompanyPauseAutomationMount154BrowserTests(unittest.TestCase):
 
                 settings_before = client.get("/settings").json()
                 self.assertIs(settings_before["external_submission_enabled"], False)
+                policy_before = client.get(
+                    "/profiles/fixture/source-submission-policy").json()
+                self.assertIs(policy_before["external_submission_enabled"], False)
+                manual_mode_before = client.get(
+                    "/profiles/fixture/applications/pause-app-154/automation-mode").json()
+                self.assertIsNone(manual_mode_before["mode"])
+                self.assertEqual(manual_mode_before["revision"], 0)
+                self.assertIs(manual_mode_before["external_submission_enabled"], False)
+                self.assertEqual(
+                    next(option for option in manual_mode_before["available_modes"]
+                         if option["mode"] == "MANUAL")["available"],
+                    True,
+                )
+                self.assertEqual(
+                    next(option for option in manual_mode_before["available_modes"]
+                         if option["mode"] == "AUTO_SUBMIT"),
+                    {"mode": "AUTO_SUBMIT", "available": False,
+                     "reason": "EXTERNAL_SUBMISSION_DISABLED"},
+                )
 
                 with sync_playwright() as playwright:
                     browser = playwright.chromium.launch(headless=True)
@@ -235,6 +264,11 @@ class CompanyPauseAutomationMount154BrowserTests(unittest.TestCase):
                         page.get_by_role("button", name="Automation", exact=True).click()
                         automation = page.get_by_role("region", name="Automation overview")
                         expect(automation).to_be_visible()
+                        scope_label = automation.locator('.automation-company-pause-scope')
+                        expect(scope_label).to_be_visible()
+                        expect(scope_label).to_contain_text("Company-wide pause")
+                        expect(automation).to_contain_text(
+                            "These rows are preferences, not submission consent")
                         expect(automation).to_contain_text("External submission OFF")
                         expect(automation).to_contain_text(
                             "Company-wide pause stops every source and queued automation")
@@ -311,7 +345,18 @@ class CompanyPauseAutomationMount154BrowserTests(unittest.TestCase):
                         self.assertEqual(_table_rows(store, m.company_sources), baseline_sources)
                         self.assertEqual(_table_rows(store, m.company_source_monitoring), baseline_monitoring)
                         self.assertEqual(_table_rows(store, m.operations), baseline_operations)
+                        self.assertEqual(_table_rows(store, m.applications), baseline_applications)
                         self.assertEqual(client.get("/settings").json(), settings_before)
+                        self.assertEqual(
+                            client.get("/profiles/fixture/source-submission-policy").json(),
+                            policy_before,
+                        )
+                        self.assertEqual(
+                            client.get(
+                                "/profiles/fixture/applications/pause-app-154/automation-mode",
+                            ).json(),
+                            manual_mode_before,
+                        )
                         self.assertEqual(pending_job_task_reminders(store, "fixture"), reminders_before)
                         self.assertEqual(
                             queue_due_job_task_reminders(store, "fixture", at=now),
@@ -465,7 +510,18 @@ class CompanyPauseAutomationMount154BrowserTests(unittest.TestCase):
                         self.assertEqual(_table_rows(store, m.company_sources), baseline_sources)
                         self.assertEqual(_table_rows(store, m.company_source_monitoring), baseline_monitoring)
                         self.assertEqual(_table_rows(store, m.operations), baseline_operations)
+                        self.assertEqual(_table_rows(store, m.applications), baseline_applications)
                         self.assertEqual(client.get("/settings").json(), settings_before)
+                        self.assertEqual(
+                            client.get("/profiles/fixture/source-submission-policy").json(),
+                            policy_before,
+                        )
+                        self.assertEqual(
+                            client.get(
+                                "/profiles/fixture/applications/pause-app-154/automation-mode",
+                            ).json(),
+                            manual_mode_before,
+                        )
                         self.assertEqual(pending_job_task_reminders(store, "fixture"), reminders_before)
                         self.assertEqual(
                             queue_due_job_task_reminders(store, "fixture", at=now),

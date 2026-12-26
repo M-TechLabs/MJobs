@@ -30,6 +30,16 @@ async function settle(ticks = 12) {
   });
 }
 
+function deferred<T>() {
+  let resolve!: (value: T) => void;
+  let reject!: (reason?: unknown) => void;
+  const promise = new Promise<T>((res, rej) => {
+    resolve = res;
+    reject = rej;
+  });
+  return { promise, resolve, reject };
+}
+
 function baseProps(overrides: Partial<AutomationScreenConnectedProps> = {}): AutomationScreenConnectedProps {
   return {
     profileId: 'profile-a',
@@ -108,10 +118,208 @@ describe('connected Automation company pause', () => {
     const table = getByRole(container, 'table', { name: 'Company discovery schedule' });
     expect(table.textContent).toContain('Company paused');
     expect(table.textContent).toContain('PAUSED');
+    expect(container.textContent).toContain('Company-wide pause');
     expect(container.textContent).toContain('associated profiles');
     expect(container.textContent).toContain('Source-level pauses, monitoring settings');
     expect(container.textContent).toContain('External submission remains OFF');
     expect(pauseButton('Resume all automation for Example Systems')).toBeTruthy();
+  });
+
+  it('ignores an original profile read that resolves after an A to B to A activation', async () => {
+    const originalRead = deferred<unknown>();
+    let profileAGets = 0;
+    let saved = stateFor('profile-a', 'company/a', false, 7);
+    const request = vi.fn(async (path: string, init?: RequestInit) => {
+      if (path.startsWith('/profiles/profile-a/')) {
+        if (init?.method === 'PUT') {
+          const body = JSON.parse(String(init.body)) as { paused: boolean; expected_revision: number };
+          expect(body).toEqual({ paused: true, expected_revision: 7 });
+          saved = { ...saved, paused: body.paused, revision: body.expected_revision + 1 };
+          return saved;
+        }
+        profileAGets += 1;
+        if (profileAGets === 1) return originalRead.promise;
+        return saved;
+      }
+      if (path.startsWith('/profiles/profile-b/')) {
+        return stateFor('profile-b', 'company/a', false, 0);
+      }
+      throw new Error(`unexpected request ${path}`);
+    });
+    await render(baseProps({ request, profileId: 'profile-a' }));
+    expect(pauseButton('Pause all automation for Example Systems').disabled).toBe(true);
+
+    await act(async () => root!.render(
+      <AutomationScreenConnected {...baseProps({ request, profileId: 'profile-b' })} />,
+    ));
+    await settle();
+    expect(pauseButton('Pause all automation for Example Systems').disabled).toBe(false);
+
+    await act(async () => root!.render(
+      <AutomationScreenConnected {...baseProps({ request, profileId: 'profile-a' })} />,
+    ));
+    await settle();
+    expect(profileAGets).toBe(2);
+    expect(pauseButton('Pause all automation for Example Systems').disabled).toBe(false);
+
+    await act(async () => {
+      originalRead.resolve(stateFor('profile-a', 'company/a', true, 1));
+      for (let index = 0; index < 12; index += 1) await Promise.resolve();
+    });
+    await settle();
+    const table = getByRole(container, 'table', { name: 'Company discovery schedule' });
+    expect(table.textContent).not.toContain('Company paused');
+    expect(pauseButton('Pause all automation for Example Systems').disabled).toBe(false);
+
+    await act(async () => fireEvent.click(
+      pauseButton('Pause all automation for Example Systems'),
+    ));
+    await settle();
+    const putBodies = request.mock.calls
+      .filter(([, init]) => init?.method === 'PUT')
+      .map(([, init]) => JSON.parse(String(init?.body)));
+    expect(putBodies).toEqual([{ paused: true, expected_revision: 7 }]);
+    expect(table.textContent).toContain('Company paused');
+  });
+
+  it('refreshes the live associated peer after a pending shared company write settles', async () => {
+    let shared = stateFor('profile-a', 'company/a', false, 0);
+    const delayedPut = deferred<unknown>();
+    const peerInitialRead = deferred<unknown>();
+    let profileAGets = 0;
+    let profileBGets = 0;
+    let puts = 0;
+    const request = vi.fn(async (path: string, init?: RequestInit) => {
+      const profileId = path.includes('/profiles/profile-b/') ? 'profile-b' : 'profile-a';
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body)) as { paused: boolean; expected_revision: number };
+        if (body.paused) {
+          expect(body).toEqual({ paused: true, expected_revision: 0 });
+          return delayedPut.promise.then(() => {
+            shared = { ...shared, paused: true, revision: 1 };
+            return stateFor('profile-a', shared.company_id, true, 1);
+          });
+        }
+        expect(body).toEqual({ paused: false, expected_revision: 1 });
+        shared = { ...shared, paused: false, revision: 2 };
+        return stateFor('profile-b', shared.company_id, false, 2);
+      }
+      if (profileId === 'profile-a') profileAGets += 1;
+      else {
+        profileBGets += 1;
+        if (profileBGets === 1) return peerInitialRead.promise;
+      }
+      return stateFor(profileId, shared.company_id, shared.paused, shared.revision);
+    });
+    await render(baseProps({ request, profileId: 'profile-a' }));
+    const table = getByRole(container, 'table', { name: 'Company discovery schedule' });
+    await act(async () => fireEvent.click(
+      pauseButton('Pause all automation for Example Systems'),
+    ));
+    await settle(4);
+    expect(puts).toBe(1);
+    expect(profileAGets).toBe(1);
+
+    await act(async () => root!.render(
+      <AutomationScreenConnected {...baseProps({ request, profileId: 'profile-b' })} />,
+    ));
+    await settle();
+    expect(profileBGets).toBe(1);
+    expect(table.textContent).not.toContain('Company paused');
+    expect(pauseButton('Pause all automation for Example Systems').disabled).toBe(true);
+
+    await act(async () => {
+      delayedPut.resolve(undefined);
+      for (let index = 0; index < 30; index += 1) await Promise.resolve();
+    });
+    await settle();
+    expect(puts).toBe(1);
+    expect(profileBGets).toBe(2);
+    expect(table.textContent).toContain('Company paused');
+    expect(table.textContent).not.toContain('could not be confirmed');
+    expect(table.querySelector('[role="alert"]')).toBeNull();
+    await act(async () => {
+      peerInitialRead.resolve(stateFor('profile-b', 'company/a', false, 0));
+      for (let index = 0; index < 12; index += 1) await Promise.resolve();
+    });
+    await settle();
+    expect(profileBGets).toBe(2);
+    expect(table.textContent).toContain('Company paused');
+    const resume = pauseButton('Resume all automation for Example Systems');
+    expect(resume.disabled).toBe(false);
+
+    await act(async () => fireEvent.click(resume));
+    await settle();
+    expect(puts).toBe(2);
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT').map(
+      ([, init]) => JSON.parse(String(init?.body)),
+    )).toEqual([
+      { paused: true, expected_revision: 0 },
+      { paused: false, expected_revision: 1 },
+    ]);
+    expect(table.textContent).toContain('Enabled');
+  });
+
+  it('does not apply a stale write completion after an A to B to A activation or report a failure', async () => {
+    let shared = stateFor('profile-a', 'company/a', false, 0);
+    const delayedPut = deferred<unknown>();
+    let profileAGets = 0;
+    let puts = 0;
+    const request = vi.fn(async (path: string, init?: RequestInit) => {
+      const profileId = path.includes('/profiles/profile-b/') ? 'profile-b' : 'profile-a';
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body)) as { paused: boolean; expected_revision: number };
+        if (puts === 1) {
+          expect(body).toEqual({ paused: true, expected_revision: 0 });
+          return delayedPut.promise;
+        }
+        expect(body).toEqual({ paused: true, expected_revision: 4 });
+        shared = { ...shared, paused: true, revision: 5 };
+        return stateFor('profile-a', shared.company_id, true, 5);
+      }
+      if (profileId === 'profile-a') profileAGets += 1;
+      return stateFor(profileId, shared.company_id, shared.paused, shared.revision);
+    });
+    await render(baseProps({ request, profileId: 'profile-a' }));
+    await act(async () => fireEvent.click(
+      pauseButton('Pause all automation for Example Systems'),
+    ));
+    await settle(4);
+    expect(puts).toBe(1);
+    expect(profileAGets).toBe(1);
+
+    await act(async () => root!.render(
+      <AutomationScreenConnected {...baseProps({ request, profileId: 'profile-b' })} />,
+    ));
+    await settle();
+    await act(async () => root!.render(
+      <AutomationScreenConnected {...baseProps({ request, profileId: 'profile-a' })} />,
+    ));
+    await settle();
+    expect(profileAGets).toBe(2);
+    shared = stateFor('profile-a', 'company/a', false, 4);
+    await act(async () => {
+      delayedPut.resolve(stateFor('profile-a', 'company/a', true, 1));
+      for (let index = 0; index < 30; index += 1) await Promise.resolve();
+    });
+    await settle();
+    expect(puts).toBe(1);
+    expect(profileAGets).toBe(3);
+    const table = getByRole(container, 'table', { name: 'Company discovery schedule' });
+    expect(table.textContent).toContain('Enabled');
+    expect(table.textContent).not.toContain('Company paused');
+    expect(table.textContent).not.toContain('could not be confirmed');
+    expect(table.querySelector('[role="alert"]')).toBeNull();
+    expect(pauseButton('Pause all automation for Example Systems').disabled).toBe(false);
+
+    await act(async () => fireEvent.click(
+      pauseButton('Pause all automation for Example Systems'),
+    ));
+    await settle();
+    expect(puts).toBe(2);
+    expect(table.textContent).toContain('Company paused');
   });
 
   it('shows a per-profile refusal without offering a toggle after switching profiles', async () => {
