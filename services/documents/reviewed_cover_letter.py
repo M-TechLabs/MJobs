@@ -10,7 +10,6 @@ import re
 import shutil
 import stat
 from pathlib import Path
-from pathlib import PurePosixPath
 from uuid import uuid4
 
 from docx import Document
@@ -102,13 +101,20 @@ def _safe_rmtree(path: Path, *, boundary_root: Path, ignore_errors: bool = False
     shutil.rmtree(path, ignore_errors=ignore_errors)
 
 
+def _artifact_parts(relative: object) -> list[str]:
+    """Validate stored slash-separated names before native path normalization."""
+    if not isinstance(relative, str) or any(c in relative for c in ("\\", ":", "\x00")):
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
+    parts = relative.split("/")
+    # Empty components include rooted paths. Windows can strip trailing dots
+    # and spaces, so reject those aliases as well as literal dot segments.
+    if any(part in ("", ".", "..") or part.endswith((".", " ")) for part in parts):
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
+    return parts
+
+
 def _saved_artifact_path(application_root: Path, relative: object) -> Path:
-    if not isinstance(relative, str) or not relative or "\\" in relative:
-        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
-    parts = Path(relative).parts
-    if Path(relative).is_absolute() or any(part in ("", ".", "..") for part in parts):
-        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
-    path = application_root.joinpath(*parts)
+    path = application_root.joinpath(*_artifact_parts(relative))
     if _has_reparse_component(path):
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
     try:
@@ -160,10 +166,7 @@ def _windows_handle_info(handle, *, directory: bool) -> str:
 
 def _read_confined_artifact_windows(application_root: Path, relative: str) -> bytes:
     """Read through checked Windows handles rooted at the configured path."""
-    parts = PurePosixPath(relative).parts
-    if (not parts or "\\" in relative or relative.startswith("/")
-            or any(part in ("", ".", "..") for part in parts)):
-        raise ValueError("artifact path is invalid")
+    parts = _artifact_parts(relative)
 
     import ctypes
     import msvcrt
@@ -238,10 +241,7 @@ def _read_confined_artifact_windows(application_root: Path, relative: str) -> by
 
 def _read_confined_artifact_posix(application_root: Path, relative: str) -> bytes:
     """Read a saved artifact through a no-follow descriptor-relative walk."""
-    parts = PurePosixPath(relative).parts
-    if (not parts or "\\" in relative or relative.startswith("/")
-            or any(part in ("", ".", "..") for part in parts)):
-        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
+    parts = _artifact_parts(relative)
 
     nofollow = getattr(os, "O_NOFOLLOW", None)
     directory_flag = getattr(os, "O_DIRECTORY", None)
