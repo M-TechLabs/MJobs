@@ -1,4 +1,5 @@
 """Mounted read-only decision brief over persisted revisions and profile facts (#464)."""
+from contextlib import contextmanager
 from copy import deepcopy
 from pathlib import Path
 import tempfile
@@ -438,6 +439,30 @@ class JobDecisionBriefApiTests(unittest.TestCase):
                       [row["text"] for row in body["requirements"]])
         self.assertIn("Maintain production services.",
                       [row["text"] for row in body["responsibilities"]])
+
+    def test_job_parsing_reads_settings_without_nested_snapshot_checkouts(self):
+        self._seed_job("job-snapshot")
+        self.store.save_ai_task_settings("fixture", {
+            "job_parsing": {"provider": "ollama", "model": "synthetic-parser"},
+        })
+        read_snapshot = self.store.read_snapshot
+        checkouts = []
+
+        @contextmanager
+        def monitored_snapshot():
+            with read_snapshot() as connection:
+                with patch.object(self.store.engine, "connect",
+                                  wraps=self.store.engine.connect) as connect:
+                    try:
+                        yield connection
+                    finally:
+                        checkouts.append(connect.call_count)
+
+        with patch.object(self.store, "read_snapshot", monitored_snapshot):
+            response = self.client.get(self._url("job-snapshot"))
+        self.assertEqual(checkouts, [0])
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"]["code"], "AUTOMATION_AI_PROCESSING_DISABLED")
 
     def test_job_parsing_setting_reaches_summary_consumer(self):
         self._opt_in_ai_processing()

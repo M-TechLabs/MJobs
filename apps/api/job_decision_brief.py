@@ -25,11 +25,11 @@ def _error(status_code: int, code: str):
     raise HTTPException(status_code=status_code, detail={"code": code})
 
 
-def _job_parsing_router(store, profile: dict, profile_id: str):
+def _job_parsing_router(store, profile: dict, profile_id: str, *, connection):
     """Return an opt-in router only after the profile AI Processing gate."""
     try:
         configuration = AITaskConfiguration.from_mapping(
-            store.ai_task_settings(profile_id),
+            store.ai_task_settings(profile_id, connection=connection),
         )
         selection = configuration.for_task(AITask.JOB_PARSING)
     except Exception:
@@ -58,7 +58,7 @@ def create_job_decision_brief_router(store) -> APIRouter:
             try:
                 brief = build_persisted_job_decision_brief_complete(
                     connection, profile, job_id,
-                    router=_job_parsing_router(store, profile, profile_id),
+                    router=_job_parsing_router(store, profile, profile_id, connection=connection),
                 )
             except JobDecisionBriefSourceError as error:
                 _error(error.status_code, error.code)
