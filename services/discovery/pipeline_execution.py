@@ -338,6 +338,23 @@ def record_pipeline_tracking(
     }
 
 
+def _has_reviewed_preparation(connection, profile_id, params, evaluation_ids):
+    """A reviewed application can be prepared without ever starting a mock run."""
+    if not evaluation_ids:
+        return False
+    run_id = m.audit.c.payload["preparation_config"]["ai_evaluation_run_id"].as_string()
+    jobs = connection.execute(
+        select(m.applications.c.job_id)
+        .join(m.audit, m.audit.c.entity_id == m.applications.c.id)
+        .where(
+            m.applications.c.profile_id == profile_id,
+            m.audit.c.action == "DOCUMENTS_PREPARED",
+            run_id.in_(evaluation_ids),
+        ).distinct()
+    ).scalars()
+    return any(_job_linked_to_discovery(connection, job_id, params) for job_id in jobs)
+
+
 def read_pipeline_flow(store, profile_id: str, discovery_operation_id: str) -> dict:
     """Return durable stage status from discovery through tracking for one pipeline run."""
     params = _parent(store, profile_id, discovery_operation_id)
@@ -386,6 +403,11 @@ def read_pipeline_flow(store, profile_id: str, discovery_operation_id: str) -> d
                     .where(m.operations.c.id.in_(op_ids))
                 ).mappings()
             }
+        completed_evaluations = {
+            event["operation_id"] for event in eval_events
+            if isinstance(event.get("operation_id"), str)
+            and op_states.get(event["operation_id"]) == "COMPLETED"
+        }
         app_ids = sorted({
             event["application_id"]
             for event in (*run_events, *tracking_events)
@@ -402,6 +424,9 @@ def read_pipeline_flow(store, profile_id: str, discovery_operation_id: str) -> d
                     )
                 ).mappings()
             }
+
+        prepared = bool(applications) or _has_reviewed_preparation(
+            connection, profile_id, params, completed_evaluations)
 
     evaluations = [
         {
@@ -495,8 +520,8 @@ def read_pipeline_flow(store, profile_id: str, discovery_operation_id: str) -> d
         "tracking": tracking,
         "stage_status": {
             "discovery": True,
-            "evaluation": any(item["state"] == "COMPLETED" for item in evaluations),
-            "preparation": bool(applications),
+            "evaluation": bool(completed_evaluations),
+            "preparation": prepared,
             "form_fill": form_fill_done,
             "validation": validation_done,
             "confirmation": bool(confirmations) and confirmation_verified,
