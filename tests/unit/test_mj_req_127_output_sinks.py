@@ -60,9 +60,54 @@ def test_provider_echo_cannot_reach_http_handlers(tmp_path, operation, capsys):
         for records in (direct.records, ancestor.records, drain(queued)):
             assert "unrelated-after-request" in payload(records)
             assert f"{requests[0].method} HTTP/1.1 401 Unauthorized" in payload(records)
+            assert "gmail.googleapis.com" not in payload(records)
             assert CANARY not in payload(records)
     output = capsys.readouterr()
     assert CANARY not in output.out + output.err
+
+
+@pytest.mark.parametrize("change", [
+    {}, {"scheme": "http"}, {"port": 8443}, {"username": CANARY},
+    {"host": "gmail.googleapis.com.synthetic.invalid"},
+    {"path": "/" + CANARY}, {"query": CANARY.encode()}, {"fragment": CANARY},
+])
+def test_gmail_marker_requires_unmodified_message_listing(caplog, change):
+    seen = []
+
+    def reply(request):
+        seen.append(request)
+        if len(seen) == 1:
+            return httpx.Response(200, json={
+                "access_token": CANARY, "token_type": "Bearer", "scope": gmail.GMAIL_READONLY_SCOPE,
+            })
+        return httpx.Response(200, json={"messages": [], "private": CANARY},
+                              headers={"Set-Cookie": "session=" + CANARY},
+                              extensions={"reason_phrase": CANARY.encode()})
+
+    def rewrite(request):
+        if request.method == "GET":
+            request.url = request.url.copy_with(**change)
+
+    def factory(**kwargs):
+        return httpx.Client(transport=httpx.MockTransport(reply),
+                            event_hooks={"request": [rewrite]}, **kwargs)
+
+    mailbox = gmail.GmailReadonlyMailbox(
+        client_id=CANARY, client_secret=CANARY, refresh_token=CANARY, client_factory=factory,
+    )
+    with caplog.at_level(logging.DEBUG):
+        assert mailbox.scan() == {"headers_scanned": 0, "candidates": []}
+    assert len(seen) == 2 and seen[1].headers["Authorization"] == "Bearer " + CANARY
+    records = payload(caplog.records)
+    assert "GET HTTP/1.1 200 OK" in records
+    assert CANARY not in records
+    for part in ("synthetic.invalid", "oauth2.googleapis.com", "/gmail/v1", "maxResults", "newer_than"):
+        assert part not in records
+    markers = [r for r in caplog.records if "gmail.googleapis.com" in r.getMessage()]
+    assert [r.getMessage() for r in markers] == ([] if change else [
+        "Gmail message listing provider=gmail.googleapis.com",
+    ])
+    assert all(not r.args for r in markers)
 
 
 @pytest.mark.parametrize("method,version,status,expected", [

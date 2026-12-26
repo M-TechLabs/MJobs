@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from email.utils import getaddresses, parsedate_to_datetime
 from html.parser import HTMLParser
 import json
+import logging
 import re
 import time
 from typing import Any, Mapping, Sequence
@@ -155,6 +156,12 @@ class GmailReadonlyMailbox:
                 method, url, params=params, data=data, headers=headers,
                 timeout=httpx.Timeout(min(MAX_REQUEST_SECONDS, remaining)),
             ) as response:
+                # Only the fixed listing route identifies Gmail. Never log the
+                # request URL, message IDs, query parameters or response text.
+                if (method == "GET" and url == _MESSAGES_ENDPOINT
+                        and response.request.method == "GET"
+                        and response.request.url == httpx.URL(_MESSAGES_ENDPOINT, params=params)):
+                    logging.getLogger(__name__).info("Gmail message listing provider=gmail.googleapis.com")
                 return self._json(response, deadline)
         except GmailMailboxError:
             raise
