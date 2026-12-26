@@ -1,12 +1,13 @@
 """Project persisted job, source and profile rows into a decision brief.
 
-The projection is deterministic and read-only. It selects only documented
-persisted lineage: the canonical job, its latest immutable description
-revision, the revision's posting candidate (when present) or a deterministically
-chosen posting with an immutable snapshot, the current profile facts, and the
-current profile-scoped match row. External description text is never executed
-or treated as instructions; it is segmented into exact source quotes whose
-pointers must resolve back to the immutable source snapshot.
+The projection reads only documented persisted lineage: the canonical job, its
+latest immutable description revision, the revision's posting candidate (when
+present) or a deterministically chosen posting with an immutable snapshot, the
+current profile facts, and the current profile-scoped match row. It is
+deterministic unless the caller injects a configured job-parsing router, whose
+failures fall back to the deterministic summary. External description text is
+never executed or treated as instructions; it is segmented into exact source
+quotes whose pointers must resolve back to the immutable source snapshot.
 """
 from __future__ import annotations
 
@@ -16,6 +17,7 @@ from typing import Any
 from sqlalchemy import select
 
 from packages.persistence import models as m
+from services.ai.tasks import AITaskRouter
 from services.matching.job_decision_brief import build_job_decision_brief
 from services.matching.job_decision_support import (
     STRUCTURED_REQUIREMENT_FIELDS,
@@ -199,6 +201,7 @@ def _quote_inputs(job: Mapping[str, Any]):
 
 def build_persisted_job_decision_brief(
     connection, profile: Mapping[str, Any], job_id: str,
+    *, router: AITaskRouter | None = None,
 ) -> dict[str, Any]:
     """Load one read-consistent persisted source/profile/match brief."""
     profile_id = profile.get("id")
@@ -233,5 +236,6 @@ def build_persisted_job_decision_brief(
         profile_version=profile_version,
         match_snapshot=match,
         truncated_sections=truncated,
+        router=router,
         **sections,
     )

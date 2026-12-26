@@ -15,8 +15,11 @@ additional provider call is needed for historical readback.
 The job-description summary (`services/matching/job_description_summary.py`) is
 a second quote-only consumer. A provider returns statement numbers and sections,
 never text; invalid output is discarded whole in favour of the deterministic
-summary. It uses the `job_parsing` task, sends no profile data, and no route
-injects a router into it yet.
+summary. It uses the `job_parsing` task and sends no profile data. The decision
+brief route injects a router only for an enabled saved `job_parsing` selection;
+the profile AI Processing switch is checked before router creation, refusing
+with `AUTOMATION_AI_PROCESSING_DISABLED` when OFF, while disabled selections and
+provider failures keep the deterministic summary.
 
 ## Boundaries
 

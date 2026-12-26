@@ -512,10 +512,10 @@ class Store:
         with self.engine.connect() as connection:
             return [dict(row) for row in connection.execute(select(m.profiles).order_by(m.profiles.c.name)).mappings()]
 
-    def ai_task_settings(self, profile_id):
-        """Return explicitly stored non-secret selections for one existing profile."""
-        self.profile(profile_id)
-        with self.engine.connect() as connection:
+    def ai_task_settings(self, profile_id, *, connection=None):
+        """Read non-secret selections for an existing profile in the caller's snapshot if supplied."""
+        with (self.engine.connect() if connection is None else nullcontext(connection)) as connection:
+            self.profile(profile_id, connection=connection)
             rows = connection.execute(
                 select(m.ai_task_settings.c.task, m.ai_task_settings.c.provider,
                        m.ai_task_settings.c.model)
