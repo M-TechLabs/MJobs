@@ -8,6 +8,7 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlsplit
 from zoneinfo import ZoneInfo
 
@@ -20,6 +21,8 @@ from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket, run_owned_browser_server
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity
+from services.company_discovery.sources import upsert_company_job_source
+from services.discovery.company_feed import import_company_feed_jobs
 from tests.integration.test_spine import PROFILE
 
 
@@ -249,6 +252,44 @@ class DailyReviewInboxConnectedBrowserTests(unittest.TestCase):
 
             before = self._application_operation_state(store)
             self.assertEqual(before, ([], []))
+            next_midnight = self._run_mounted_review_snooze_reload_witness(
+                root=root,
+                store=store,
+                before=before,
+                reviewed_job_id=reviewed_job_id,
+                reviewed_title="Synthetic Reviewed Systems Engineer",
+                snoozed_job_id=snoozed_job_id,
+                snoozed_title="Synthetic Snoozed Systems Engineer",
+                company_name="Synthetic Review Employer",
+                reviewed_texts=(
+                    "New match",
+                    "Python matches approved evidence",
+                    "Synthetic fixture board",
+                    "salary not provided",
+                ),
+            )
+
+            resources.close()
+
+            reopened = Store(f"sqlite:///{database.as_posix()}")
+            try:
+                decisions = read_review_decisions(reopened, "fixture", [reviewed_job_id, snoozed_job_id])
+                self.assertEqual(decisions[reviewed_job_id]["status"], "REVIEWED")
+                self.assertEqual(decisions[snoozed_job_id]["status"], "SNOOZED")
+                self.assertEqual(datetime.fromisoformat(decisions[snoozed_job_id]["snooze_until"]), next_midnight)
+                self.assertEqual(read_review_decisions(reopened, "other-profile",
+                                                       [reviewed_job_id, snoozed_job_id]), {})
+                self.assertEqual(self._application_operation_state(reopened), before)
+            finally:
+                reopened.engine.dispose()
+
+    def _run_mounted_review_snooze_reload_witness(
+        self, *, root, store, before, reviewed_job_id, reviewed_title,
+        snoozed_job_id, snoozed_title, company_name, reviewed_texts,
+        snoozed_texts=(),
+    ):
+        self.assertEqual(before, ([], []))
+        with ExitStack() as resources:
             app = create_app(store, "http://127.0.0.1:1", root,
                              "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
             sock = bound_browser_socket()
@@ -314,17 +355,17 @@ class DailyReviewInboxConnectedBrowserTests(unittest.TestCase):
                 page.get_by_role("button", name="Review Queue", exact=False).click()
                 inbox = page.get_by_role("region", name="Daily matched jobs inbox", exact=True)
                 reviewed_item = inbox.get_by_role(
-                    "article", name="Synthetic Reviewed Systems Engineer at Synthetic Review Employer", exact=True,
+                    "article", name=f"{reviewed_title} at {company_name}", exact=True,
                 )
                 snoozed_item = inbox.get_by_role(
-                    "article", name="Synthetic Snoozed Systems Engineer at Synthetic Review Employer", exact=True,
+                    "article", name=f"{snoozed_title} at {company_name}", exact=True,
                 )
                 expect(reviewed_item).to_be_visible()
-                expect(reviewed_item).to_contain_text("New match")
-                expect(reviewed_item).to_contain_text("Python matches approved evidence")
-                expect(reviewed_item).to_contain_text("Synthetic fixture board")
-                expect(reviewed_item).to_contain_text("salary not provided")
+                for text in reviewed_texts:
+                    expect(reviewed_item).to_contain_text(text)
                 expect(snoozed_item).to_be_visible()
+                for text in snoozed_texts:
+                    expect(snoozed_item).to_contain_text(text)
                 expect(inbox.get_by_role("article")).to_have_count(2)
 
                 with page.expect_response(lambda response:
@@ -373,16 +414,142 @@ class DailyReviewInboxConnectedBrowserTests(unittest.TestCase):
                 self.assertEqual(page_errors, [])
 
             resources.close()
+        return next_midnight
+
+    def test_collector_path_review_decision_persists_after_reload_without_duplicate_events(self):
+        with tempfile.TemporaryDirectory(prefix="mjobs-review-inbox-collector-461-") as directory, ExitStack() as resources:
+            root = Path(directory)
+            database = root / "daily-review-inbox.sqlite"
+            store = Store(f"sqlite:///{database.as_posix()}")
+            resources.callback(store.engine.dispose)
+            store.migrate()
+            store.bind_workspace_mode("FIXTURE")
+            store.save_profile(dict(PROFILE))
+            store.save_profile({**PROFILE, "id": "other-profile", "name": "Other synthetic profile",
+                                "email": "other@example.invalid"})
+            with store.engine.begin() as connection:
+                connection.execute(m.companies.insert(), {
+                    "id": "collector-company", "name": "Collector Employer",
+                    "domain": "example.invalid", "parent_company_id": None,
+                    "relationship_type": None,
+                })
+            source = upsert_company_job_source(
+                store, company_id="collector-company", provider="rss",
+                tenant_identifier="collector-tenant",
+                public_api_url="https://collector.example.invalid/jobs.json",
+                collection_strategy="PUBLIC_JSON",
+            )
+            items = [
+                {"id": "collector-job-1", "title": "Python Platform Engineer",
+                 "description": "Build Python systems.", "location": "Remote",
+                 "url": "/jobs/collector-job-1"},
+                {"id": "collector-job-2", "title": "Python Snoozed Platform Engineer",
+                 "description": "Build Python systems.", "location": "Remote",
+                 "url": "/jobs/collector-job-2"},
+            ]
+            fixed_event_time = NOW.isoformat()
+            imported = []
+            with patch("services.discovery.company_feed.now", return_value=fixed_event_time), \
+                    patch("services.audit_history.now", return_value=fixed_event_time):
+                for _ in range(2):
+                    count = import_company_feed_jobs(
+                        store, company_id="collector-company", source_id=source["id"],
+                        provider="rss", tenant="collector-tenant", endpoint=source["endpoint"],
+                        strategy="PUBLIC_JSON", items=items, profile_id="fixture",
+                        fetch_available=True,
+                    )
+                    imported.append(count)
+                    self.assertEqual(count, 2)
+            self.assertEqual(imported, [2, 2])
+
+            profile = store.profile("fixture")
+            with store.engine.connect() as connection:
+                job_rows = [dict(row) for row in connection.execute(select(m.jobs).where(
+                    m.jobs.c.company_id == "collector-company").order_by(m.jobs.c.title)).mappings()]
+                self.assertEqual(len(job_rows), 2)
+                by_title = {row["title"]: row["id"] for row in job_rows}
+                reviewed_job_id = by_title["Python Platform Engineer"]
+                snoozed_job_id = by_title["Python Snoozed Platform Engineer"]
+                matches = [dict(row) for row in connection.execute(select(m.matches).where(
+                    m.matches.c.profile_id == "fixture")).mappings()]
+                self.assertEqual(len(matches), 2)
+                self.assertEqual({row["job_id"] for row in matches},
+                                 {reviewed_job_id, snoozed_job_id})
+                self.assertTrue(all(row["score"] is not None and row["score"] > 0 for row in matches))
+                expected_audit_ids = {
+                    identity("profile-audit", "MATCH_SCORED", "fixture", job_id, profile["version"])
+                    for job_id in (reviewed_job_id, snoozed_job_id)
+                }
+                audits = [dict(row) for row in connection.execute(select(m.audit).where(
+                    m.audit.c.entity_id == "fixture",
+                    m.audit.c.action == "MATCH_SCORED",
+                )).mappings()]
+                self.assertEqual(len(audits), 2)
+                self.assertEqual({row["id"] for row in audits}, expected_audit_ids)
+                self.assertEqual({row["payload"]["job_id"] for row in audits},
+                                 {reviewed_job_id, snoozed_job_id})
+                self.assertTrue(all(row["payload"]["profile_version"] == profile["version"]
+                                    for row in audits))
+                self.assertTrue(all(row["timestamp"] == fixed_event_time for row in audits))
+                postings = list(connection.execute(select(m.postings).where(
+                    m.postings.c.job_id.in_([reviewed_job_id, snoozed_job_id]))).mappings())
+                self.assertEqual(len(postings), 2)
+                decisions_before = list(connection.execute(select(m.audit).where(
+                    m.audit.c.action == "DAILY_REVIEW_DECISION")).mappings())
+                self.assertEqual(decisions_before, [])
+
+            before = self._application_operation_state(store)
+            self.assertEqual(before, ([], []))
+            next_midnight = self._run_mounted_review_snooze_reload_witness(
+                root=root,
+                store=store,
+                before=before,
+                reviewed_job_id=reviewed_job_id,
+                reviewed_title="Python Platform Engineer",
+                snoozed_job_id=snoozed_job_id,
+                snoozed_title="Python Snoozed Platform Engineer",
+                company_name="Collector Employer",
+                reviewed_texts=("New match", "Python", "company-feed:"),
+            )
+
+            resources.close()
 
             reopened = Store(f"sqlite:///{database.as_posix()}")
             try:
                 decisions = read_review_decisions(reopened, "fixture", [reviewed_job_id, snoozed_job_id])
                 self.assertEqual(decisions[reviewed_job_id]["status"], "REVIEWED")
                 self.assertEqual(decisions[snoozed_job_id]["status"], "SNOOZED")
-                self.assertEqual(datetime.fromisoformat(decisions[snoozed_job_id]["snooze_until"]), next_midnight)
+                self.assertEqual(datetime.fromisoformat(decisions[snoozed_job_id]["snooze_until"]),
+                                 next_midnight)
                 self.assertEqual(read_review_decisions(reopened, "other-profile",
                                                        [reviewed_job_id, snoozed_job_id]), {})
                 self.assertEqual(self._application_operation_state(reopened), before)
+                with reopened.engine.connect() as connection:
+                    jobs_after = list(connection.execute(select(m.jobs.c.id).where(
+                        m.jobs.c.company_id == "collector-company")).mappings())
+                    matches_after = list(connection.execute(select(m.matches.c.job_id).where(
+                        m.matches.c.profile_id == "fixture")).mappings())
+                    audits_after = [dict(row) for row in connection.execute(select(m.audit).where(
+                        m.audit.c.entity_id == "fixture",
+                        m.audit.c.action == "MATCH_SCORED",
+                    )).mappings()]
+                    decision_audits = [dict(row) for row in connection.execute(select(m.audit).where(
+                        m.audit.c.action == "DAILY_REVIEW_DECISION",
+                    )).mappings()]
+                    postings_after = list(connection.execute(select(m.postings.c.id).where(
+                        m.postings.c.job_id.in_([reviewed_job_id, snoozed_job_id]))).mappings())
+                self.assertEqual(len(jobs_after), 2)
+                self.assertEqual(len(matches_after), 2)
+                self.assertEqual(len(audits_after), 2)
+                self.assertEqual({row["id"] for row in audits_after}, expected_audit_ids)
+                self.assertEqual(len(decision_audits), 2)
+                self.assertEqual({row["entity_id"] for row in decision_audits}, {
+                    identity("daily-review-inbox", "fixture", reviewed_job_id),
+                    identity("daily-review-inbox", "fixture", snoozed_job_id),
+                })
+                self.assertEqual({row["payload"]["status"] for row in decision_audits},
+                                 {"REVIEWED", "SNOOZED"})
+                self.assertEqual(len(postings_after), 2)
             finally:
                 reopened.engine.dispose()
 
