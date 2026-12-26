@@ -97,17 +97,39 @@ def test_gmail_marker_requires_unmodified_message_listing(caplog, change):
     )
     with caplog.at_level(logging.DEBUG):
         assert mailbox.scan() == {"headers_scanned": 0, "candidates": []}
-    assert len(seen) == 2 and seen[1].headers["Authorization"] == "Bearer " + CANARY
+    assert len(seen) == 2 and seen[1].method == "GET"
+    assert seen[1].headers["Authorization"] == "Bearer " + CANARY
+    expected_url = httpx.URL(
+        "https://gmail.googleapis.com/gmail/v1/users/me/messages",
+        params={"q": "newer_than:1d", "maxResults": gmail.MAX_MESSAGES_PER_SCAN},
+    ).copy_with(**change)
+    request_url = seen[1].url
+    assert (request_url.scheme, request_url.host, request_url.port,
+            request_url.username, request_url.password, request_url.path,
+            request_url.query, request_url.fragment) == (
+        expected_url.scheme, expected_url.host, expected_url.port,
+        expected_url.username, expected_url.password, expected_url.path,
+        expected_url.query, expected_url.fragment,
+    )
     records = payload(caplog.records)
     assert "GET HTTP/1.1 200 OK" in records
     assert CANARY not in records
     for part in ("synthetic.invalid", "oauth2.googleapis.com", "/gmail/v1", "maxResults", "newer_than"):
         assert part not in records
-    markers = [r for r in caplog.records if "gmail.googleapis.com" in r.getMessage()]
-    assert [r.getMessage() for r in markers] == ([] if change else [
-        "Gmail message listing provider=gmail.googleapis.com",
+    marker = "Gmail message listing provider=gmail.googleapis.com"
+    marker_records = [
+        r for r in caplog.records if r.name == gmail.__name__ and r.msg == marker
+    ]
+    assert [
+        (r.name, r.levelno, r.msg, r.args) for r in marker_records
+    ] == ([] if change else [
+        (gmail.__name__, logging.INFO, marker, ()),
     ])
-    assert all(not r.args for r in markers)
+    expected_messages = [
+        "Private HTTP POST HTTP/1.1 200 OK",
+        "Private HTTP GET HTTP/1.1 200 OK",
+    ] + ([] if change else [marker])
+    assert sorted(record.getMessage() for record in caplog.records) == sorted(expected_messages)
 
 
 @pytest.mark.parametrize("method,version,status,expected", [
