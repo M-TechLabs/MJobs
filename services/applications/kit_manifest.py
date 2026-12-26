@@ -1,16 +1,9 @@
-"""Read and persist Application Kit manifests from saved local records.
-
-The preview builder reads the application's current documents, the profile's
-career facts and the saved job, then delegates to the pure
-``build_application_kit_manifest``. Explicit preparation persists an immutable,
-versioned snapshot; repeated preparation with identical inputs reuses that
-version. Nothing here generates documents or authorizes a submission or send.
-Missing artifacts are reported as ``missing`` rather than invented.
-"""
+"""Preview, generate and persist review-only Application Kits."""
 from __future__ import annotations
 
 import hashlib
 import json
+import re
 
 from sqlalchemy import select
 
@@ -96,7 +89,8 @@ def _job_fingerprint(store, connection, job: dict, profile_id: str) -> str:
 
 
 def _build_manifest_on_connection(store, connection, profile_id: str,
-                                  application_id: str, application=None) -> dict:
+                                  application_id: str, application=None,
+                                  generation_failures=None) -> dict:
     if application is None:
         application = _load_application(connection, profile_id, application_id)
     job = _load_job(connection, application_id, application["job_id"])
@@ -114,18 +108,22 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
     job_fingerprint = _job_fingerprint(store, connection, dict(job), profile_id)
 
     artifacts = {}
+    generation_failures = dict(generation_failures or {})
     for document in documents:
         context = document["generation_context"]
         recorded = context.get("job_fingerprint") if isinstance(context, dict) else None
-        artifacts[_DOCUMENT_KINDS[document["kind"]]] = {
+        name = _DOCUMENT_KINDS[document["kind"]]
+        # Another request may have completed a missing document while this
+        # request's preparation was rejected as stale.
+        generation_failures.pop(name, None)
+        artifacts[name] = {
             "artifact_id": document["id"],
             "version": document["version"],
             "profile_id": profile_id,
             "profile_version": document["profile_version"],
             "job_id": application["job_id"],
-            # Saved documents do not yet record the job snapshot they were built
-            # from; an absent value is reported as unsupported, never assumed.
             "job_fingerprint": recorded if isinstance(recorded, str) else "",
+            "sha256": document["sha256"],
             "source_facts": [
                 {"fact_id": fact_id,
                  "fingerprint": catalog.get(fact_id, {}).get("fingerprint", "absent")}
@@ -143,7 +141,7 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
     return build_application_kit_manifest(
         profile={"id": profile_id, "version": profile["version"]},
         job={"id": application["job_id"], "fingerprint": job_fingerprint},
-        artifacts=artifacts, source_facts=catalog,
+        artifacts=artifacts, source_facts=catalog, generation_failures=generation_failures,
     )
 
 
@@ -164,7 +162,8 @@ def _present_persisted(row) -> dict:
     }
 
 
-def prepare_application_kit_manifest_for_application(store, profile_id: str, application_id: str) -> dict:
+def prepare_application_kit_manifest_for_application(store, profile_id: str, application_id: str,
+                                                    *, generation_failures=None) -> dict:
     """Persist an immutable manifest version, reusing an identical latest version.
 
     SQLite uses an immediate write transaction and PostgreSQL locks the profile
@@ -188,7 +187,8 @@ def prepare_application_kit_manifest_for_application(store, profile_id: str, app
         application = _load_application(
             connection, profile_id, application_id, lock=True)
         manifest = _build_manifest_on_connection(
-            store, connection, profile_id, application_id, application=application)
+            store, connection, profile_id, application_id, application=application,
+            generation_failures=generation_failures)
         if (manifest.get("mode") != "PREPARATION_ONLY"
                 or manifest.get("submission_authorized") is not False
                 or manifest.get("send_authorized") is not False):
@@ -300,9 +300,22 @@ def _draft_answers_artifact(document, *, profile_id: str, job_id: str) -> dict:
         "profile_version": document["profile_version"],
         "job_id": job_id,
         "job_fingerprint": recorded_job if isinstance(recorded_job, str) else "",
+        "sha256": document["sha256"],
         "source_facts": [],
         "answers": answers,
     }
+
+
+def _follow_up_draft(store, profile_id, application, job):
+    return application_follow_up_draft(store, profile_id, {
+        "id": application["id"], "job_id": application["job_id"],
+        "title": job["title"], "company": job["company"],
+    })
+
+
+def _follow_up_bytes(candidate):
+    return (f"{candidate['email_subject']}\n\n{candidate['email_body']}\n\n"
+            f"{candidate['dm_body']}\n").encode("utf-8")
 
 
 def _follow_up_artifact(store, profile_id, application, job, *, profile_version,
@@ -314,16 +327,13 @@ def _follow_up_artifact(store, profile_id, application, job, *, profile_version,
     is the only source fact. It is user-reported and unverified, so the
     artifact is always review_required. Absent when no draft is eligible.
     """
-    draft = application_follow_up_draft(store, profile_id, {
-        "id": application["id"], "job_id": application["job_id"],
-        "title": job["title"], "company": job["company"],
-    })
+    draft = _follow_up_draft(store, profile_id, application, job)
     if draft is None:
         return None
-    _candidate, status_sequence, draft_id, _reported_at = draft
+    candidate, status_sequence, draft_id, _reported_at = draft
     fact_id = f"status-event:{status_sequence}"
     fingerprint = hashlib.sha256(_canonical_json([
-        fact_id, _candidate["attribution"], _candidate["reported_at"], draft_id,
+        fact_id, candidate["attribution"], candidate["reported_at"], draft_id,
     ]).encode("utf-8")).hexdigest()
     catalog[fact_id] = {"profile_id": profile_id, "fingerprint": fingerprint,
                         "status": "PENDING"}
@@ -334,9 +344,101 @@ def _follow_up_artifact(store, profile_id, application, job, *, profile_version,
         "profile_version": profile_version,
         "job_id": application["job_id"],
         "job_fingerprint": job_fingerprint,
+        "sha256": {"txt": hashlib.sha256(_follow_up_bytes(candidate)).hexdigest()},
         "source_facts": [{"fact_id": fact_id, "fingerprint": fingerprint}],
     }
 
 
 def _canonical_json(value) -> str:
     return json.dumps(value, ensure_ascii=False, separators=(",", ":"), sort_keys=True)
+
+
+def read_kit_follow_up(store, profile_id, application_id, manifest_version):
+    """Serve only the exact draft identified by the selected manifest."""
+    with store.engine.connect() as connection:
+        row = _persisted_row(connection, profile_id, application_id, manifest_version)
+        artifact = row["manifest"]["artifacts"]["follow_up"]
+        expected = artifact.get("sha256", {}).get("txt")
+        if expected is None:
+            raise ApplicationKitManifestNotFound(application_id)
+        application = _load_application(connection, profile_id, application_id)
+        job = _load_job(connection, application_id, application["job_id"])
+        draft = _follow_up_draft(store, profile_id, application, job)
+        if (draft is None or draft[2] != artifact["artifact_id"]
+                or _job_fingerprint(store, connection, job, profile_id) != artifact["job_fingerprint"]):
+            raise ValueError("APPLICATION_KIT_FOLLOW_UP_CHANGED")
+        content = _follow_up_bytes(draft[0])
+        if hashlib.sha256(content).hexdigest() != expected:
+            raise ValueError("APPLICATION_KIT_FOLLOW_UP_CHANGED")
+        return content
+
+
+def generate_application_kit(store, profile_id, application_id, output_dir, *,
+                             answers, application_registry=None):
+    """Generate missing material through the existing local preparation services."""
+    from services.automation.global_switches import require_global_switch
+    from services.documents.answers import export_answers
+    from services.documents.errors import PreparationError
+    from services.documents.generate import application_preparation_config, prepare
+
+    with store.engine.connect() as connection:
+        application = dict(_load_application(connection, profile_id, application_id))
+        profile = store.profile(profile_id, connection=connection)
+        job = _load_job(connection, application_id, application["job_id"])
+        fingerprint = _job_fingerprint(store, connection, job, profile_id)
+        existing = set(connection.execute(select(m.documents.c.kind).where(
+            m.documents.c.application_id == application_id,
+            m.documents.c.version == application["document_version"],
+            m.documents.c.kind.in_(tuple(_DOCUMENT_KINDS)),
+        )).scalars())
+    require_global_switch(profile, "application_prep_enabled")
+    require_global_switch(profile, "document_generation_enabled")
+    if not re.fullmatch(r"[0-9a-f]{64}", application_id):
+        raise PreparationError("APPLICATION_KIT_INVALID_ID", "Invalid application identifier")
+
+    def validate_inputs(connection, current_profile, current_application):
+        current_job = _load_job(connection, application_id, current_application["job_id"])
+        require_global_switch(current_profile, "application_prep_enabled")
+        require_global_switch(current_profile, "document_generation_enabled")
+        if (profile["version"] != current_profile["version"]
+                or current_application["profile_id"] != profile_id
+                or current_application["route_id"] != application["route_id"]
+                or _job_fingerprint(store, connection, current_job, profile_id) != fingerprint):
+            raise PreparationError("APPLICATION_KIT_INPUTS_CHANGED", "Reload the application kit")
+        return fingerprint
+
+    failures = {}
+    missing = _DOCUMENT_KINDS.keys() - existing
+    if missing:
+        try:
+            if application["state"] != "PREPARED":
+                raise PreparationError("APPLICATION_KIT_STATE_BLOCKED",
+                                       "The application cannot be changed by kit generation")
+            if not existing and not application["fact_ids"] and application["document_version"] == 1:
+                config = {"route_mode": "THIS_ROUTE", "route_id": application["route_id"],
+                          "tailor_resume": True}
+            else:
+                config = application_preparation_config(store, application)
+            prepare(
+                store, application["job_id"], profile_id, output_dir, **config,
+                profile_version=profile["version"], application_registry=application_registry,
+                kit_job_fingerprint=fingerprint,
+                reprepare_expected={
+                    "application_id": application_id,
+                    "document_version": application["document_version"],
+                    "application_profile_version": application["profile_version"],
+                    "profile_version": profile["version"],
+                    "state": application["state"],
+                },
+            )
+        except (PreparationError, OSError) as error:
+            code = error.code if isinstance(error, PreparationError) else "DOCUMENT_GENERATION_FAILED"
+            failures.update({_DOCUMENT_KINDS[kind]: code for kind in missing})
+    if answers:
+        try:
+            export_answers(store, application_id, output_dir, answers,
+                           kit_input_snapshot=validate_inputs)
+        except (ValueError, OSError):
+            failures["draft_answers"] = "ANSWER_EXPORT_FAILED"
+    return prepare_application_kit_manifest_for_application(
+        store, profile_id, application_id, generation_failures=failures)
