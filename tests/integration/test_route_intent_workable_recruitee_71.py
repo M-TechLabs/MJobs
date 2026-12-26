@@ -1,4 +1,4 @@
-"""Reviewed route-intent admission for Workable and Recruitee (issue #71).
+"""Reviewed route-intent admission for Workable, Recruitee and SmartRecruiters.
 
 Synthetic fixtures only. Redirect resolution is either mocked or uses local
 transport doubles; sockets, subprocesses and queue enqueue are trapped.
@@ -19,6 +19,7 @@ from sqlalchemy import func, select
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
+from services.dedupe.route_redirects import RouteRedirectProbeClient
 from tests.integration.test_spine import PROFILE
 
 
@@ -50,7 +51,7 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
                 "url": "https://board.example/jobs/req-7",
             })
             upsert(connection, m.matches, {
-                "id": "route-save-match",
+                "id": identity("route-save-job", self.profile["id"], self.profile_version),
                 "job_id": "route-save-job", "profile_id": self.profile["id"],
                 "profile_version": self.profile_version, "score": 91,
                 "missing": [], "components": {},
@@ -117,7 +118,7 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
         with self.store.engine.connect() as connection:
             return connection.execute(select(func.count()).select_from(table)).scalar_one()
 
-    def execute_workable_operation(self, operation_id):
+    def execute_ats_operation(self, operation_id, listing_url, responses):
         root = self.root
         from workers.tasks import execute_operation
 
@@ -125,7 +126,7 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
         careers = (
             '<html><title>Route Save Employer Careers</title>'
             '<h1>Route Save Employer</h1>'
-            '<a href="https://apply.workable.com/routesave/j/abc123">Open roles</a>'
+            f'<a href="{listing_url}">Open roles</a>'
             '</html>'
         )
         pages = {
@@ -144,27 +145,15 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
                 history=(), status_code=200, headers={"content-type": "text/html"},
             )
 
-        raw_job = {
-            "title": "Synthetic Systems Engineer", "shortcode": "ABC123",
-            "employment_type": "Full-time", "telecommuting": True,
-            "url": "https://apply.workable.com/j/ABC123",
-            "application_url": "https://apply.workable.com/j/ABC123/apply",
-            "published_on": "2026-12-16T00:00:00+00:00",
-            "country": "United Kingdom", "city": "London",
-            "description": "<p>Build and support synthetic systems.</p>",
-            "requirements": "<p>Python and SQL.</p>",
-        }
         ats_calls = []
 
         def fake_ats_transport(request):
+            url = str(request.url.copy_with(query=None))
             ats_calls.append(str(request.url))
-            if request.url.host != "apply.workable.com":
-                raise AssertionError(f"unexpected fictional ATS host: {request.url.host}")
-            if request.url.path == "/api/v1/widget/accounts/routesave":
-                return httpx.Response(
-                    200, json={"name": "Route Save Employer", "jobs": [raw_job]},
-                )
-            raise AssertionError(f"unexpected Workable request: {request.url}")
+            self.assertEqual(request.method, "GET")
+            if url not in responses:
+                raise AssertionError(f"unexpected ATS request: {request.url}")
+            return httpx.Response(200, json=responses[url])
 
         class FakeClient:
             def close(self):
@@ -195,33 +184,101 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
         return outcome, employer_calls, ats_calls
 
     def test_workable_route_intent_approves_and_enrolls_bounded_collector(self):
-        self.add_tenant("workable")
-        result = {
-            "status": "RESOLVED_ATS_ROUTE",
-            "candidate_url": "https://apply.workable.com/routesave/j/abc123",
-            "provider": "workable", "tenant": "routesave",
+        raw_job = {
+            "title": "Synthetic Systems Engineer", "shortcode": "ABC123",
+            "employment_type": "Full-time", "telecommuting": True,
+            "url": "https://apply.workable.com/j/ABC123",
+            "application_url": "https://apply.workable.com/j/ABC123/apply",
+            "published_on": "2026-12-16T00:00:00+00:00",
+            "country": "United Kingdom", "city": "London",
+            "description": "<p>Build and support synthetic systems.</p>",
+            "requirements": "<p>Python and SQL.</p>",
         }
-        saved = self.save_route(result, "workable-route-intent")
+        listing = "https://apply.workable.com/routesave/j/abc123"
+        endpoint = "https://apply.workable.com/api/v1/widget/accounts/routesave"
+        self.assert_redirect_enrolls("workable", listing, endpoint, {
+            endpoint: {"name": "Route Save Employer", "jobs": [raw_job]},
+        })
+
+    def test_recruitee_redirect_approval_queues_once_and_enrolls_bounded_collector(self):
+        listing = "https://routesave.recruitee.com/o/platform-engineer"
+        endpoint = "https://routesave.recruitee.com/api/offers"
+        self.assert_redirect_enrolls("recruitee", listing, endpoint, {
+            endpoint + "/": {"offers": [{
+                "id": 77, "slug": "platform-engineer", "title": "Platform Engineer",
+                "company_name": "Route Save Employer", "careers_url": listing,
+                "status": "published", "description": "Build synthetic systems.", "location": "Remote",
+            }]},
+        })
+
+    def test_smartrecruiters_redirect_approval_queues_once_and_enrolls_bounded_collector(self):
+        listing = "https://jobs.smartrecruiters.com/routesave/743999123456789-role"
+        endpoint = "https://api.smartrecruiters.com/v1/companies/routesave/postings"
+        self.assert_redirect_enrolls("smartrecruiters", listing, endpoint, {
+            endpoint: {"content": [{"id": "77"}], "totalFound": 1, "limit": 50, "offset": 0},
+            endpoint + "/77": {
+                "id": "77", "name": "Platform Engineer", "applyUrl": listing,
+                "company": {"identifier": "routesave", "name": "Route Save Employer"},
+                "releasedDate": "2026-12-16T00:00:00Z",
+                "location": {"city": "Remote", "country": "US"},
+                "jobAd": {"sections": {"jobDescription": {"text": "Required skills: Python and SQL. This role is remote worldwide."}}},
+            },
+        }, route_tenant="RouteSave")
+
+    def assert_redirect_enrolls(self, provider, listing, endpoint, responses, *, route_tenant="routesave"):
+        self.add_tenant(provider, tenant=route_tenant)
+        source_url = "https://board.example/jobs/req-7"
+        redirects = []
+
+        def redirect_request(_client, url, _deadline):
+            redirects.append(url)
+            if url == source_url:
+                return httpx.Response(302, headers={"location": listing},
+                                      request=httpx.Request("GET", url))
+            if url == listing:
+                return httpx.Response(200, request=httpx.Request("GET", url))
+            raise AssertionError(f"unexpected redirect request: {url}")
+
+        with patch.object(RouteRedirectProbeClient, "_load_robots"), \
+                patch.object(RouteRedirectProbeClient, "_robots_for", return_value=None), \
+                patch.object(RouteRedirectProbeClient, "_request_once", redirect_request), \
+                patch("services.company_discovery.public_client.MIN_REQUEST_INTERVAL", 0):
+            with self.client() as client:
+                saved = client.post(self.route_save_path(), json={
+                    "profile_id": self.profile["id"],
+                    "expected_profile_version": self.profile_version,
+                    "request_id": f"{provider}-route-intent",
+                })
+        self.assertEqual(redirects, [source_url, listing])
         self.assertEqual(saved.status_code, 201, saved.text)
         self.assertTrue(saved.json()["created"])
         route = saved.json()["route"]
-        self.assertEqual(route["provider"], "workable")
-        self.assertEqual(route["tenant"], "routesave")
+        self.assertEqual(route["provider"], provider)
+        self.assertEqual(route["tenant"], route_tenant)
         self.assertEqual(route["authority"], "VERIFIED_ATS")
         intent = saved.json()["verified_route_discovery_intent"]
         self.assertEqual(intent["state"], "NEEDS_ORIGIN_REVIEW")
-        self.assertEqual(intent["provider"], "workable")
-        self.assertEqual(intent["tenant"], "routesave")
+        self.assertEqual(intent["provider"], provider)
+        self.assertEqual(intent["tenant"], route_tenant)
 
+        self.assertFalse(intent["can_approve"])
+        self.assertIsNone(intent["operation_id"])
+        self.assertEqual(self.count(m.operations), 0)
+        self.assertEqual(self.count(m.company_sources), 0)
         with self.client() as client:
             readback = client.get(
                 f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
-                "workable-route-intent",
+                f"{provider}-route-intent",
                 params={"expected_profile_version": self.profile_version},
             )
             approved = client.post(
                 f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
-                "workable-route-intent/approve",
+                f"{provider}-route-intent/approve",
+                json={"expected_profile_version": self.profile_version, "revision": 1},
+            )
+            replay = client.post(
+                f"/profiles/{self.profile['id']}/verified-route-discovery-intents/"
+                f"{provider}-route-intent/approve",
                 json={"expected_profile_version": self.profile_version, "revision": 1},
             )
         self.assertEqual(readback.status_code, 200, readback.text)
@@ -229,6 +286,8 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
         self.assertTrue(readback.json()["can_approve"])
         self.assertEqual(approved.status_code, 200, approved.text)
         self.assertEqual(approved.json()["state"], "QUEUED")
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), approved.json())
         operation_id = approved.json()["operation_id"]
         self.assertTrue(operation_id)
         self.assertEqual(self.count(m.operations), 1)
@@ -237,24 +296,25 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
             operation = connection.execute(select(m.operations).where(
                 m.operations.c.id == operation_id)).mappings().one()
         self.assertEqual(operation["kind"], "COMPANY_DISCOVER")
-        self.assertEqual(operation["params"]["candidate"]["ats_provider"], "workable")
-        self.assertEqual(operation["params"]["candidate"]["ats_tenant"], "routesave")
+        self.assertEqual(operation["params"]["trigger_reason"], "NEW_ATS_TENANT")
+        self.assertEqual(operation["params"]["candidate"]["ats_provider"], provider)
+        self.assertEqual(operation["params"]["candidate"]["ats_tenant"], route_tenant)
         self.assertEqual(
             operation["params"]["candidate"]["application_url"],
-            "https://apply.workable.com/routesave/j/abc123",
+            listing,
         )
 
-        outcome, employer_calls, ats_calls = self.execute_workable_operation(operation_id)
+        outcome, employer_calls, ats_calls = self.execute_ats_operation(
+            operation_id, listing, responses,
+        )
         self.assertEqual(outcome["status"], "COMPLETED", outcome)
         self.assertEqual(
             employer_calls,
             ["https://routesave.example", "https://routesave.example/careers"],
         )
-        endpoint = "https://apply.workable.com/api/v1/widget/accounts/routesave"
-        self.assertTrue(ats_calls)
-        self.assertTrue(
-            all(url == endpoint or url.startswith(endpoint + "?") for url in ats_calls),
-            ats_calls,
+        self.assertEqual(
+            {str(httpx.URL(url).copy_with(query=None)) for url in ats_calls},
+            set(responses),
         )
         with self.store.engine.connect() as connection:
             operation = connection.execute(select(m.operations).where(
@@ -264,7 +324,7 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
             )).mappings().one()
             sources = connection.execute(select(m.company_sources).where(
                 m.company_sources.c.company_id == "route-save-company",
-                m.company_sources.c.provider == "workable",
+                m.company_sources.c.provider == provider,
                 m.company_sources.c.tenant == "routesave",
             )).mappings().all()
             receipts = connection.execute(select(m.audit).where(
@@ -274,6 +334,26 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
             postings = connection.execute(select(m.postings).where(
                 m.postings.c.source == endpoint,
             )).mappings().all()
+        with self.store.engine.connect() as connection:
+            discovery_count = connection.execute(select(func.count()).select_from(m.operations)
+                .where(m.operations.c.kind == "COMPANY_DISCOVER",
+                       m.operations.c.params["trigger_reason"].as_string() == "NEW_ATS_TENANT")
+            ).scalar_one()
+            saved_route = connection.execute(select(m.routes).where(
+                m.routes.c.id == intent["destination_route_id"],
+            )).mappings().one()
+            source_route = connection.execute(select(m.routes).where(
+                m.routes.c.id == intent["source_route_id"],
+            )).mappings().one()
+            approval_count = connection.execute(select(func.count()).select_from(m.audit)
+                .where(m.audit.c.action == "VERIFIED_ROUTE_DISCOVERY_INTENT_APPROVED",
+                       m.audit.c.entity_id == intent["id"])
+            ).scalar_one()
+        self.assertEqual(approval_count, 1)
+        self.assertEqual(source_route["url"], source_url)
+        self.assertEqual(saved_route["url"], listing)
+        self.assertEqual(saved_route["tenant"], route_tenant)
+        self.assertEqual(discovery_count, 1)
         self.assertEqual(operation["state"], "COMPLETED")
         self.assertEqual(intent_row["operation_id"], operation_id)
         self.assertEqual(len(sources), 1)
@@ -281,7 +361,7 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
         self.assertEqual(source["endpoint"], endpoint)
         self.assertEqual(source["public_api_url"], endpoint)
         self.assertEqual(source["collection_strategy"], "API")
-        self.assertEqual(source["collector_source_id"], identity("workable", "routesave"))
+        self.assertEqual(source["collector_source_id"], identity(provider, "routesave"))
         self.assertTrue(source["discovered_automatically"])
         self.assertIsNotNone(source["ats_tenant_id"])
         self.assertEqual(len(receipts), 1)
@@ -289,7 +369,7 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
         self.assertEqual(receipt["entity_id"], "route-save-company")
         for key, value in {
             "company_source_id": source["id"],
-            "provider": "workable",
+            "provider": provider,
             "tenant": "routesave",
             "careers_url": "https://routesave.example/careers",
             "endpoint": endpoint,
@@ -303,12 +383,18 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
             with self.subTest(key=key):
                 self.assertEqual(receipt["payload"].get(key), value)
         self.assertEqual(len(postings), 1)
+        if provider == "smartrecruiters":
+            self.assertEqual(postings[0]["job_id"], "route-save-job")
         self.assertEqual(
             postings[0]["application_url"],
-            "https://apply.workable.com/routesave/j/abc123",
+            listing,
         )
 
-    def test_recruitee_route_save_persists_review_intent_without_collector_admission(self):
+    def test_recruitee_route_save_persists_review_intent_without_verified_origin(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_domains.update().where(
+                m.company_domains.c.id == "route-save-domain",
+            ).values(verified=False))
         self.add_tenant("recruitee")
         result = {
             "status": "RESOLVED_ATS_ROUTE",
@@ -348,7 +434,7 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
         self.assertEqual(approved.status_code, 409, approved.text)
         self.assertEqual(
             approved.json()["detail"],
-            "VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED",
+            "VERIFIED_ROUTE_DISCOVERY_EMPLOYER_ORIGIN_UNPROVEN",
         )
         self.assertEqual(self.count(m.verified_route_discovery_intents), 1)
         self.assertEqual(self.count(m.operations), 0)
@@ -376,7 +462,11 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
         self.assertEqual(self.count(m.verified_route_discovery_intents), 0)
         self.assertEqual(self.count(m.operations), 0)
 
-    def test_smartrecruiters_route_save_persists_review_intent_without_collector_admission(self):
+    def test_smartrecruiters_route_save_persists_review_intent_without_verified_origin(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_domains.update().where(
+                m.company_domains.c.id == "route-save-domain",
+            ).values(verified=False))
         self.add_tenant("smartrecruiters")
         result = {
             "status": "RESOLVED_ATS_ROUTE",
@@ -414,7 +504,7 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
         self.assertEqual(approved.status_code, 409, approved.text)
         self.assertEqual(
             approved.json()["detail"],
-            "VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED",
+            "VERIFIED_ROUTE_DISCOVERY_EMPLOYER_ORIGIN_UNPROVEN",
         )
         self.assertEqual(self.count(m.verified_route_discovery_intents), 1)
         self.assertEqual(self.count(m.operations), 0)
@@ -424,6 +514,30 @@ class WorkableRecruiteeRouteIntent71Tests(unittest.TestCase):
             )).mappings().one()
         self.assertEqual(row["state"], "NEEDS_ORIGIN_REVIEW")
         self.assertIsNone(row["operation_id"])
+
+    def test_smartrecruiters_tenant_outside_collector_contract_stays_review_only(self):
+        tenant = "a" * 81
+        self.add_tenant("smartrecruiters", tenant=tenant)
+        request_id = "smartrecruiters-unsupported-tenant"
+        saved = self.save_route({
+            "status": "RESOLVED_ATS_ROUTE",
+            "candidate_url": f"https://jobs.smartrecruiters.com/{tenant}/77-role",
+            "provider": "smartrecruiters", "tenant": tenant,
+        }, request_id)
+        self.assertEqual(saved.status_code, 201, saved.text)
+        path = f"/profiles/{self.profile['id']}/verified-route-discovery-intents/{request_id}"
+        with self.client() as client:
+            readback = client.get(path, params={"expected_profile_version": self.profile_version})
+            approved = client.post(path + "/approve", json={
+                "expected_profile_version": self.profile_version, "revision": 1,
+            })
+        self.assertEqual(readback.status_code, 200, readback.text)
+        self.assertEqual(readback.json()["state"], "NEEDS_ORIGIN_REVIEW")
+        self.assertFalse(readback.json()["can_approve"])
+        self.assertEqual(approved.status_code, 409, approved.text)
+        self.assertEqual(approved.json()["detail"], "VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED")
+        self.assertEqual(self.count(m.operations), 0)
+        self.assertEqual(self.count(m.company_sources), 0)
 
     def test_smartrecruiters_route_save_rejects_cross_tenant_path(self):
         self.add_tenant("smartrecruiters")

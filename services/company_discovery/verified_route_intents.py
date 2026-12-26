@@ -35,7 +35,7 @@ DISCOVERY_PROVIDERS = frozenset({
     "recruitee",
 })
 COLLECTOR_PROVIDERS = frozenset({
-    "greenhouse", "lever", "workable",
+    "greenhouse", "lever", "recruitee", "smartrecruiters", "workable",
 })
 
 
@@ -156,12 +156,22 @@ def _load_bound_context(connection, store, *, profile_id, profile_version,
             or qualified_tenant.get("provider") != provider
             or qualified_tenant.get("tenant") != tenant_id):
         raise ValueError("VERIFIED_ROUTE_DISCOVERY_DESTINATION_UNVERIFIED")
-    collector_supported = provider in COLLECTOR_PROVIDERS
+    collector_tenant = tenant_id
+    if provider == "smartrecruiters":
+        from services.discovery.sources.smartrecruiters import tenant_identifier
+
+        # Keep the exact stored route and intent spelling for provenance.
+        # Board enrollment uses the collector's canonical tenant identifier.
+        try:
+            collector_tenant = tenant_identifier(tenant_id)
+        except ValueError:
+            collector_tenant = None
+    collector_supported = provider in COLLECTOR_PROVIDERS and collector_tenant is not None
     if collector_supported:
         from services.company_discovery.ats_enrollment import (
             route_intent_collector_endpoint,
         )
-        collector_endpoint = route_intent_collector_endpoint(provider, tenant_id)
+        collector_endpoint = route_intent_collector_endpoint(provider, collector_tenant)
     else:
         collector_endpoint = None
     return {
@@ -174,6 +184,7 @@ def _load_bound_context(connection, store, *, profile_id, profile_version,
         "tenant": tenant_id,
         "tenant_record_id": tenant["id"],
         "destination_url": destination["url"],
+        "collector_tenant": collector_tenant,
         "collector_endpoint": collector_endpoint,
         "collector_supported": collector_supported,
         "company_id": job["company_id"],
@@ -323,7 +334,7 @@ def create_verified_route_discovery_intent(
     monitored = connection.execute(select(m.company_sources.c.id).where(
         m.company_sources.c.company_id == context["company_id"],
         m.company_sources.c.provider == context["provider"],
-        m.company_sources.c.tenant == context["tenant"],
+        m.company_sources.c.tenant == (context["collector_tenant"] or context["tenant"]),
     ).limit(1)).scalar_one_or_none()
     if monitored is not None:
         return {"status": "ALREADY_MONITORED", "intent": None}
@@ -435,10 +446,11 @@ def _lock_tenant_after_domain(connection, context, *, lock):
 
 
 def _typed_enrollment_receipt(connection, row, operation_row, context, *, lock):
+    collector_tenant = context["collector_tenant"]
     source_query = select(m.company_sources).where(
         m.company_sources.c.company_id == row["company_id"],
         m.company_sources.c.provider == row["provider"],
-        m.company_sources.c.tenant == row["tenant"],
+        m.company_sources.c.tenant == collector_tenant,
     ).order_by(m.company_sources.c.id)
     initial_sources = connection.execute(source_query).mappings().all()
     if lock:
@@ -469,7 +481,7 @@ def _typed_enrollment_receipt(connection, row, operation_row, context, *, lock):
     expected = {
         "company_source_id": source["id"],
         "provider": row["provider"],
-        "tenant": row["tenant"],
+        "tenant": collector_tenant,
         "discovery_request_id": row["id"],
         "discovery_operation_id": row["operation_id"],
         "verified_route_intent_id": row["id"],
@@ -500,13 +512,13 @@ def _typed_enrollment_receipt(connection, row, operation_row, context, *, lock):
     tenant_record = connection.execute(select(m.company_ats_tenants).where(
         m.company_ats_tenants.c.id == source["ats_tenant_id"],
     )).mappings().one_or_none() if source["ats_tenant_id"] else None
-    if (collector is None or collector["id"] != identity(row["provider"], row["tenant"])
+    if (collector is None or collector["id"] != identity(row["provider"], collector_tenant)
             or collector["provider"] != row["provider"]
-            or collector["tenant"] != row["tenant"] or not collector["enabled"]
+            or collector["tenant"] != collector_tenant or not collector["enabled"]
             or collector["strategy"] != "API" or tenant_record is None
             or tenant_record["company_id"] != row["company_id"]
             or tenant_record["provider"] != row["provider"]
-            or tenant_record["tenant_identifier"] != row["tenant"]):
+            or tenant_record["tenant_identifier"] != collector_tenant):
         raise ValueError("DISCOVERY_ENROLLMENT_RECEIPT_CHANGED")
     return {
         "company_source_id": source["id"],
@@ -776,7 +788,7 @@ def approve_verified_route_discovery_intent(
     monitored_id = connection.execute(select(m.company_sources.c.id).where(
         m.company_sources.c.company_id == row["company_id"],
         m.company_sources.c.provider == row["provider"],
-        m.company_sources.c.tenant == row["tenant"],
+        m.company_sources.c.tenant == context["collector_tenant"],
     ).limit(1)).scalar_one_or_none()
     timestamp = now()
     if monitored_id is not None:
@@ -922,7 +934,7 @@ def authorize_verified_route_discovery_intent(
         "revision": row["revision"],
         "fingerprint": row["fingerprint"],
         "provider": row["provider"],
-        "tenant": row["tenant"],
+        "tenant": context["collector_tenant"],
         "source_route_id": row["source_route_id"],
         "destination_route_id": row["destination_route_id"],
         "destination_url": context["destination_url"],

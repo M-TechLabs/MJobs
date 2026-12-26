@@ -305,10 +305,10 @@ class CompanyDiscoveryTriggerMatrix054Tests(unittest.TestCase):
         self.assertIn("VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED", source)
         collectorless = verified_route_intents.DISCOVERY_PROVIDERS - verified_route_intents.COLLECTOR_PROVIDERS
         self.assertEqual(verified_route_intents.COLLECTOR_PROVIDERS, {
-            "greenhouse", "lever", "workable",
+            "greenhouse", "lever", "recruitee", "smartrecruiters", "workable",
         })
         self.assertEqual(collectorless, {
-            "ashby", "smartrecruiters", "jobvite", "workday", "recruitee",
+            "ashby", "jobvite", "workday",
         })
 
     def test_every_spec_reason_is_classified(self):
