@@ -3,16 +3,16 @@ import {classifyAnswerQuestion,isSensitiveAnswerQuestion,matchAnswerQuestion,sug
 import legalQuestionSensitivity from '../../../tests/fixtures/legal_question_sensitivity.json';
 
 describe('application answer question matching',()=>{
-  it('requires an exact contact label and ignores previous marks',()=>{
+  it('holds contact labels and ignores previous marks',()=>{
     expect(classifyAnswerQuestion('Which programming tools did you use?')).toBe('UNKNOWN');
     expect(classifyAnswerQuestion('Tell us more about yourself')).toBe('UNKNOWN');
     expect(matchAnswerQuestion('Tell us more about yourself','Tell us more about yourself')).toBeNull();
     expect(matchAnswerQuestion('Tell us more about yourself','Tell us more about yourself',['Tell us more about yourself'])).toBeNull();
     expect(matchAnswerQuestion('Tell us more about yourself?','Tell us more about yourself',['Tell us more about yourself'])).toBeNull();
     expect(classifyAnswerQuestion('Are you authorized to work?',['Are you authorized to work?'])).toBe('SENSITIVE');
-    expect(classifyAnswerQuestion('Country')).toBe('ORDINARY');
-    expect(classifyAnswerQuestion('Country',['Country'])).toBe('ORDINARY');
-    expect(matchAnswerQuestion('Country','Country',['Country'])?.method).toBe('EXACT_NORMALIZATION');
+    expect(classifyAnswerQuestion('Country')).toBe('UNKNOWN');
+    expect(classifyAnswerQuestion('Country',['Country'])).toBe('UNKNOWN');
+    expect(matchAnswerQuestion('Country','Country',['Country'])).toBeNull();
     expect(classifyAnswerQuestion('Please confirm the information in your profile is current',
       ['Please confirm the information in your profile is current'])).toBe('SENSITIVE');
   });
@@ -517,7 +517,7 @@ describe('application answer question matching',()=>{
     expect(classifyAnswerQuestion('Approved fixture answer')).toBe('UNKNOWN');
   });
 
-  it('suggests only eligible answers and rejects near matches',()=>{
+  it('holds eligible answers and rejects near matches',()=>{
     const bank=[
       {id:'fuzzy',question:'Country, please?',text:'Canada',source:'synthetic profile',confidence:91,verified:true,user_approved:true},
       {id:'exact',question:'Country',text:'Canada',source:'synthetic profile',confidence:88,verified:true,user_approved:true},
@@ -525,9 +525,7 @@ describe('application answer question matching',()=>{
       {id:'low-confidence',question:'Country',text:'uncertain',source:'synthetic profile',confidence:79,verified:true,user_approved:true},
     ];
     const suggestions=suggestAnswers('Country',bank);
-    expect(suggestions.map(item=>[item.answer.id,item.match.method,item.match.score])).toEqual([
-      ['exact','EXACT_NORMALIZATION',1],
-    ]);
+    expect(suggestions).toEqual([]);
     expect(suggestAnswers('Are you authorized to work in the US?',bank)).toEqual([]);
     expect(suggestAnswers('Have you ever been convicted of a crime?',bank)).toEqual([]);
   });

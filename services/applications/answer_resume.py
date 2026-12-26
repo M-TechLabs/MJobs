@@ -100,10 +100,7 @@ def read_review(store, profile_id, application_id, question_id):
             "reason": preflight.get("reason") or "Required answer needs review.",
             "supported": True,
         },
-        "answer_bank": [
-            _public_answer(row) for row in profile.get("answers", [])
-            if match_answer_question(question, row.get("question")) is not None
-        ],
+        "answer_bank": [],
     }
 
 

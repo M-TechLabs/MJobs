@@ -418,7 +418,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
             finally:
                 store.engine.dispose()
 
-    def test_ordinary_question_mapping_still_works(self):
+    def test_phone_mapping_cannot_supply_a_saved_answer(self):
         ordinary_question = "Phone"
         profile = {
             **PROFILE,
@@ -431,7 +431,9 @@ class LegalQuestionPreflightTests(unittest.TestCase):
             "id": "remote", "label": ordinary_question, "required": True,
             "requirements": {"answer_ids": ["remote"]},
         })
-        self.assertEqual(result["result"], "PASS")
+        self.assertEqual(result["result"], "UNKNOWN")
+        self.assertEqual(result["missing"], [{"question_id": "remote", "question": "Phone"}])
+        self.assertTrue(result["answer_review"][0]["review_required"])
 
     def test_preflight_persistence_redacts_profile_value_and_unknown_stops_before_browser(self):
         sensitive_value = "SYNTHETIC_LEGAL_PROFILE_VALUE_DO_NOT_PERSIST"

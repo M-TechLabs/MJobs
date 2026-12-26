@@ -41,16 +41,15 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
             dockerfile,
         )
 
-    def test_contact_labels_are_the_complete_reuse_list(self):
+    def test_every_label_requires_one_use_approval(self):
         from services.answers.legal_question_patterns import SAFE_ANSWER_QUESTIONS
-        self.assertEqual(SAFE_ANSWER_QUESTIONS, {"name", "email", "phone", "country"})
-        for label in SAFE_ANSWER_QUESTIONS:
+        self.assertEqual(SAFE_ANSWER_QUESTIONS, set())
+        for label in ("Name", "Email", "Phone", "Country"):
             for variant in (label.upper(), f" {label}? * ", f"* {label}:", label + "*"):
-                self.assertEqual(match_answer_question(label, variant),
-                                 {"method": "EXACT_NORMALIZATION", "score": 1.0})
-            for other in SAFE_ANSWER_QUESTIONS - {label}:
+                self.assertIsNone(match_answer_question(label, variant))
+            for other in {"Name", "Email", "Phone", "Country"} - {label}:
                 self.assertIsNone(match_answer_question(label, other))
-        for question in [*FIXTURE["one_use_questions"], "Approved fixture answer",
+        for question in ["Name", "Email", "Phone", "Country", *FIXTURE["one_use_questions"], "Approved fixture answer",
                          "Remote role", "Email address", "E-mail", "Count ry",
                          "Country (required)", "Country**", "Country\n", "Country/"]:
             with self.subTest(question=question):
@@ -243,13 +242,13 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                 self.assertIsNone(match_answer_question(
                     question, question, reviewed_ordinary_questions=[question]))
 
-    def test_exact_country_works_independently_of_marks_and_variations_stay_held(self):
+    def test_exact_country_is_held_independently_of_marks_and_variations_stay_held(self):
         country = "Country"
-        self.assertEqual(classify_question(country), "ORDINARY")
-        self.assertEqual(classify_question(country, [country]), "ORDINARY")
-        self.assertEqual(match_answer_question(
+        self.assertEqual(classify_question(country), "UNKNOWN")
+        self.assertEqual(classify_question(country, [country]), "UNKNOWN")
+        self.assertIsNone(match_answer_question(
             country, country, reviewed_ordinary_questions=[country],
-        ), {"method": "EXACT_NORMALIZATION", "score": 1.0})
+        ))
         for question in (
             "Are you legally authorized to work?",
             "Have you ever been convicted of a crime?",

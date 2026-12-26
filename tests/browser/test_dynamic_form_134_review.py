@@ -41,7 +41,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 from tests.answer_review_fixtures import (
-    build_preflight_reviews,
+    build_preflight_reviews, confirm_fixture_questions,
     profile_with_exact_country_marked_ordinary,
     record_mock_slot_reviews,
 )
@@ -459,13 +459,16 @@ class DynamicForm134FixtureTests(unittest.TestCase):
                 application_id="synthetic-134",
             )
             self.assertEqual(wording_hold["reason"], "ANSWER_REVIEW_UNKNOWN_QUESTION")
-            self.assertEqual(wording_hold["missing"][0]["question_id"], "optional-details")
-            # Exercise the independent unmapped-control guard with a safe label.
+            self.assertIn("optional-details", {row["question_id"] for row in wording_hold["missing"]})
+            # Even an approved label must still satisfy the independent mapping guard.
             unmapped = copy.deepcopy(questions)
             next(q for q in unmapped["questions"] if q["id"] == "optional-details")["label"] = "Phone"
             result = build_preflight_result(
                 self._profile(), route, unmapped,
                 {"resume", "cover-letter"}, application_id="synthetic-134",
+                owner_approved_answers={a.scope.question_id: a for a in confirm_fixture_questions(
+                    self._profile(), "synthetic-134", route, unmapped,
+                    values={"optional-details": "synthetic"})},
             )
             self.assertEqual(result["result"], "UNKNOWN")
             self.assertEqual(result["reason"], "UNMAPPED_REQUIRED_QUESTION")
@@ -490,12 +493,13 @@ class DynamicForm134FixtureTests(unittest.TestCase):
             route = {"provider": "mock-ats", "tenant": "example", "requisition": "B",
                      "url": origin + "/ats/apply/B"}
             profile = self._profile()
-            reviews = build_preflight_reviews(profile, "synthetic-134-late", route, questions)
-            self.assertIn("country", {review["question_id"] for review in reviews})
+            approvals = confirm_fixture_questions(profile, "synthetic-134-late", route, questions)
+            reviews = {item.scope.question_id: item for item in approvals}
+            self.assertIn("country", reviews)
             unmarked = build_preflight_result(
                 PROFILE, route, questions, {"resume", "cover-letter"},
                 application_id="synthetic-134-late",
-                reviewed_answers=[r for r in reviews if r["question_id"] != "country"],
+                owner_approved_answers={key: r for key, r in reviews.items() if key != "country"},
             )
             self.assertEqual(unmarked["result"], "UNKNOWN")
             self.assertTrue(any(row["question_id"] == "country" and row["review_required"]
@@ -503,7 +507,7 @@ class DynamicForm134FixtureTests(unittest.TestCase):
             self.assertIn("country", {row["question_id"] for row in unmarked["missing"]})
             result = build_preflight_result(
                 profile, route, questions, {"resume", "cover-letter"},
-                application_id="synthetic-134-late", reviewed_answers=reviews,
+                application_id="synthetic-134-late", owner_approved_answers=reviews,
             )
             self.assertEqual(result["result"], "PASS")
             html = httpx.get(origin + "/ats/apply/B?dynamic=late").text

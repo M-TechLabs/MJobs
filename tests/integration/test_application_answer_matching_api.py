@@ -185,7 +185,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                 self.assertEqual(body.get("candidates", []), [])
                 self.assertNotIn("Private held value", response.text)
 
-    def test_exact_candidates_are_ranked_reviewed_and_advisory(self):
+    def test_even_aligned_exact_candidates_remain_held(self):
         question = "Country"
         aligned_profile = dict(
             PROFILE,
@@ -228,26 +228,17 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         self.assertEqual(body["profile_id"], "aligned")
         self.assertEqual(body["application_id"], aligned_application_id)
         self.assertEqual(body["question"], question)
-        self.assertFalse(body["review_gate"]["review_required"])
-        self.assertIsNone(body["review_gate"]["reason"])
-        candidates = body["candidates"]
-        self.assertEqual([item["answer_id"] for item in candidates],
-                         ["exact-experience", "fuzzy-experience"])
-        self.assertEqual([item["method"] for item in candidates],
-                         ["EXACT_NORMALIZATION", "EXACT_NORMALIZATION"])
-        self.assertEqual([item["score"] for item in candidates], [1.0, 1.0])
-        for candidate in candidates:
-            self.assertTrue(candidate["verified"])
-            self.assertTrue(candidate["user_approved"])
-            self.assertGreaterEqual(candidate["confidence"], 80)
-            self.assertTrue(candidate["source"])
-            self.assertTrue(candidate["explanation"])
+        self.assertTrue(body["review_gate"]["review_required"])
+        self.assertEqual(body["review_gate"]["reason"], "UNKNOWN_QUESTION")
+        self.assertEqual(body["candidates"], [])
+        self.assertEqual(body["story_references"], [])
+        self.assertNotIn("A shared synthetic answer", response.text)
         self.assertNotIn("selected", body)
         self.assertNotIn("approved", body)
         self.assertNotIn("export", body)
         self.assertEqual(self._state_digest(), before)
 
-    def test_public_profile_put_float_confidence_is_read_back_and_matchable(self):
+    def test_public_profile_put_float_confidence_is_read_back_but_held(self):
         profile = dict(
             PROFILE,
             id="float-confidence",
@@ -284,13 +275,9 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
 
         self.assertEqual(matched.status_code, 200, matched.text)
         body = matched.json()
-        self.assertFalse(body["review_gate"]["review_required"])
-        self.assertEqual(
-            [candidate["answer_id"] for candidate in body["candidates"]],
-            ["float-confidence-answer"],
-        )
-        self.assertIs(type(body["candidates"][0]["confidence"]), float)
-        self.assertEqual(body["candidates"][0]["confidence"], 100.0)
+        self.assertTrue(body["review_gate"]["review_required"])
+        self.assertEqual(body["candidates"], [])
+        self.assertNotIn("float-confidence-answer", matched.text)
 
     def test_conflicting_answer_values_are_review_gated_and_not_returned(self):
         before = self._state_digest()

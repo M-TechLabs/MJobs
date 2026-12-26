@@ -151,9 +151,6 @@ export async function matchApplicationAnswers(
     const classification=classifyAnswerQuestion(scope.question);
     if(classification==='SENSITIVE')
       throw new AnswerMatchClientError('SENSITIVE_QUESTION','Sensitive or legally significant questions do not receive reusable answer suggestions.');
-    if(classification==='UNKNOWN')
-      throw new AnswerMatchClientError('QUESTION_REVIEW_REQUIRED','Review this exact question before using saved answers.');
-
     const assertCurrentScope=()=>{
       let activeScope:ApplicationAnswerMatchScope;
       try { activeScope=getActiveScope(); }
@@ -198,10 +195,9 @@ export async function matchApplicationAnswers(
       profile_id:payload.profile_id,
       application_id:payload.application_id,
       question:payload.question,
-      candidates:payload.candidates.filter(candidate=>
-        !isSensitiveSavedAnswerQuestion(candidate.question)&&
-        isExactAnswerCandidate(scope.question,candidate)),
-      story_references:payload.story_references,
+      // Never forward a stale server's suggestions or story references.
+      candidates:[],
+      story_references:[],
     };
   }, fetcher);
 }
@@ -221,14 +217,8 @@ export function selectApplicationAnswerSuggestion(
   if(!responseScope||!activeScope||!sameScope(responseScope,activeScope))return {ok:false,reason:'STALE_SCOPE'};
   const classification=classifyAnswerQuestion(activeScope.question);
   if(classification==='SENSITIVE')return {ok:false,reason:'SENSITIVE_QUESTION'};
-  if(classification==='UNKNOWN')return {ok:false,reason:'QUESTION_REVIEW_REQUIRED'};
   if(!isCandidate(candidate))return {ok:false,reason:'INVALID_CANDIDATE'};
   if(isSensitiveSavedAnswerQuestion(candidate.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
-  const candidateClassification=classifyAnswerQuestion(candidate.question);
-  if(candidateClassification==='SENSITIVE')return {ok:false,reason:'SENSITIVE_QUESTION'};
-  if(candidateClassification==='UNKNOWN')return {ok:false,reason:'QUESTION_REVIEW_REQUIRED'};
-  if(!isExactAnswerCandidate(activeScope.question,candidate))
-    return {ok:false,reason:'QUESTION_REVIEW_REQUIRED'};
   const minimumConfidence=Math.max(80,thresholds.minimumConfidence??80);
   const minimumMatchScore=Math.max(0.75,thresholds.minimumMatchScore??0.75);
   if(!Number.isFinite(minimumConfidence)||minimumConfidence>100||
@@ -236,20 +226,5 @@ export function selectApplicationAnswerSuggestion(
      !candidate.verified||!candidate.user_approved||candidate.confidence<minimumConfidence||candidate.score<minimumMatchScore)
     return {ok:false,reason:'BELOW_THRESHOLD'};
 
-  return {ok:true,draft:{
-    answer_id:candidate.answer_id,
-    text:candidate.text,
-    profile_id:responseScope.profileId,
-    application_id:responseScope.applicationId,
-    question:responseScope.question,
-    reviewed:false,
-    method:candidate.method,
-    score:candidate.score,
-    saved_question:candidate.question,
-    source:candidate.source,
-    confidence:candidate.confidence,
-    verified:candidate.verified,
-    user_approved:candidate.user_approved,
-    explanation:candidate.explanation,
-  }};
+  return {ok:false,reason:'QUESTION_REVIEW_REQUIRED'};
 }

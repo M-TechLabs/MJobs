@@ -34,7 +34,7 @@ from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import MockClient, discover
 from tests.answer_review_fixtures import (
     profile_with_exact_country_marked_ordinary,
-    record_mock_slot_reviews,
+    fixture_approvals,
 )
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -265,7 +265,6 @@ class SubmitOnceAllSources148BrowserTests(unittest.TestCase):
         self.assertEqual(prep_result["status"], "COMPLETED", prep_result)
 
         app_id = first["application_id"]
-        record_mock_slot_reviews(self.store, app_id, self.origin)
         return app_id
 
     def _session(self, op_id, app_id):
@@ -327,10 +326,17 @@ class SubmitOnceAllSources148BrowserTests(unittest.TestCase):
             with patch("services.applications.mock_adapter.sync_playwright", side_effect=guarded):
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     worker_results = list(pool.map(worker_run, range(2)))
+                self.assertEqual(self.store.application(app_id)["state"], "REVIEW_REQUIRED")
+                self.assertEqual(submit_requests, [])
+                self.assertEqual(self._submit_count(), 0)
+                apply_mock(self.store, app_id, self.origin, self.root, submit=True,
+                           owner_approval=fixture_approvals(self.store, app_id, self.origin, submit=True))
 
             self.assertEqual(len(submit_requests), 1)
             self.assertEqual(self._submit_count(), 1)
-            self.assertTrue(any(r["status"] == "COMPLETED" for r in worker_results), worker_results)
+            self.assertEqual([r["error_category"] for r in worker_results if r["status"] == "BLOCKED"],
+                             ["REVIEW_REQUIRED"], worker_results)
+            self.assertFalse(any(r["status"] == "COMPLETED" for r in worker_results))
             self.assertEqual(self.store.application(app_id)["state"], "CONFIRMED")
 
             # Restart the app (fresh Store + fresh TestClient) and replay submission.
@@ -399,6 +405,7 @@ class SubmitOnceAllSources148BrowserTests(unittest.TestCase):
                     apply_mock(
                         self.store, app_id, self.origin, self.root,
                         submit=True, request_id=request_id,
+                        owner_approval=fixture_approvals(self.store, app_id, self.origin, submit=True),
                         fixture_browser_session=self._session(request_id, app_id),
                     )
 
@@ -482,6 +489,7 @@ class SubmitOnceAllSources148BrowserTests(unittest.TestCase):
                     apply_mock(
                         self.store, app_id, self.origin, self.root,
                         submit=True, request_id=request_id,
+                        owner_approval=fixture_approvals(self.store, app_id, self.origin, submit=True),
                         fixture_browser_session=self._session(request_id, app_id),
                     )
 

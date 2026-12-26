@@ -136,3 +136,47 @@ def record_ordinary_mock_slot_reviews(store, application_id, origin, **kwargs):
     return record_mock_slot_reviews(
         store, application_id, origin, slots=slots, **kwargs,
     )
+
+def confirm_fixture_questions(profile, application_id, route, questionnaire, *, submit=False,
+                              values=None):
+    """Exercise real single-use challenges on synthetic data, with no screen headers."""
+    from services.applications.owner_answer_approval import OwnerAnswerApprovalRegistry, OwnerAnswerScope
+
+    answers = {"name": "Alex Fixture", "email": "alex@example.test",
+               "country": "United States", "remote": "2025550123",
+               "fixture_question": "alex@example.test", **(values or {})}
+    required = tuple(
+        OwnerAnswerScope(profile["id"], application_id, route.get("id"), profile.get("version"),
+                         questionnaire_fingerprint(questionnaire), q["id"], q["label"])
+        for q in questionnaire["questions"] if q["required"] and q["id"] in answers
+    )
+    registry = OwnerAnswerApprovalRegistry()
+    assert required
+    for index, scope in enumerate(required):
+        value = answers[scope.question_id]
+        challenge = registry.issue(scope, value)
+        confirmed, remaining = registry.confirm_for_attempt(
+            challenge, scope, value, required=required, submit=submit,
+        )
+        assert registry.consume(challenge, scope, value) is None
+        assert remaining == [q.question_id for q in required[index + 1:]]
+        assert bool(confirmed) == (not remaining)
+    return confirmed
+
+
+def fixture_approvals(store, application_id, origin, *, submit=False, values=None):
+    from services.applications.mock_adapter import _read_questionnaire
+    from services.discovery.pipeline import MockClient
+
+    application = store.application(application_id)
+    assert application["target"] == "MOCK" and application["profile_id"] == "fixture"
+    with store.engine.connect() as connection:
+        route = dict(connection.execute(select(m.routes).where(
+            m.routes.c.id == application["route_id"])).mappings().one())
+    client = MockClient(origin)
+    try:
+        questionnaire = _read_questionnaire(client, route)
+    finally:
+        client.close()
+    return confirm_fixture_questions(store.profile("fixture"), application_id, route,
+                                     questionnaire, submit=submit, values=values)

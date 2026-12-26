@@ -27,13 +27,6 @@ def same_mock_question(left: str, right: str) -> bool:
     return bool(key) and key == normalize_mock_question(right)
 
 
-def _matches_slot(answer: dict, label: str) -> bool:
-    question = answer.get("question")
-    if isinstance(question, str) and question.strip():
-        return same_mock_question(question, label)
-    return False
-
-
 def _eligible_fact(answer: dict) -> Fact | None:
     if (not isinstance(answer.get("id"), str) or not _ANSWER_ID.fullmatch(answer["id"])
             or not isinstance(answer.get("text"), str) or not answer["text"].strip()
@@ -52,48 +45,10 @@ def _eligible_fact(answer: dict) -> Fact | None:
 
 
 def bind_mock_answer_slots(answers) -> dict[str, Fact]:
-    """Return only unique, reviewed exact-question answers for supported mock slots.
-
-    Missing or mismatched question text cannot bind by ID. Ambiguous or ineligible
-    candidates produce no binding, so callers must leave that question unresolved.
-    """
-    if not isinstance(answers, (list, tuple)):
-        return {}
-    bindings = {}
-    for slot_id, label in MOCK_ANSWER_SLOTS.items():
-        candidates = [answer for answer in answers
-                      if isinstance(answer, dict) and _matches_slot(answer, label)]
-        if len(candidates) != 1:
-            continue
-        fact = _eligible_fact(candidates[0])
-        if fact is not None:
-            bindings[slot_id] = fact
-    counts = {}
-    for fact in bindings.values():
-        counts[fact.id] = counts.get(fact.id, 0) + 1
-    bindings = {slot_id: fact for slot_id, fact in bindings.items()
-                if counts[fact.id] == 1}
-    return bindings
+    """Saved answers, even if previously reviewed, never supply form values."""
+    return {}
 
 
 def preflight_profile_answers(profile: dict, bindings: dict[str, Fact]) -> dict:
-    """Exclude invalid slot candidates and keep unique accepted values in preflight input."""
-    answers = profile.get("answers", [])
-    slot_labels = {normalize_mock_question(label) for label in MOCK_ANSWER_SLOTS.values()}
-    slot_ids = set(MOCK_ANSWER_SLOTS)
-    kept = []
-    for answer in answers if isinstance(answers, list) else []:
-        if not isinstance(answer, dict):
-            continue
-        question = answer.get("question")
-        belongs_to_slot = (answer.get("id") in slot_ids
-                           or (isinstance(question, str)
-                               and normalize_mock_question(question) in slot_labels))
-        if not belongs_to_slot:
-            kept.append(answer)
-    kept.extend({
-        "id": fact.id, "text": fact.text, "source": fact.source,
-        "verified": fact.verified, "user_approved": fact.user_approved,
-        "confidence": fact.confidence,
-    } for fact in bindings.values())
-    return {**profile, "answers": kept}
+    """Preflight never receives one-use values or a reusable answer bank."""
+    return {**profile, "answers": []}

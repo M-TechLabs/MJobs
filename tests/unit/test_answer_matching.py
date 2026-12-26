@@ -36,10 +36,10 @@ class AnswerMatchingTests(unittest.TestCase):
             "Which cloud platforms have you worked with in Lackawanna County?",
         ))
 
-    def test_exact_normalization_matches_only_case_and_punctuation_variants(self):
+    def test_exact_normalization_cannot_release_country(self):
         result = self.matcher()("Country?", "COUNTRY!")
 
-        self.assertEqual(result, {"method": "EXACT_NORMALIZATION", "score": 1.0})
+        self.assertIsNone(result)
 
     def test_symbols_and_non_ascii_letters_keep_different_subjects_apart(self):
         match = self.matcher()
@@ -90,7 +90,7 @@ class AnswerMatchingTests(unittest.TestCase):
                                      == answers.normalize_question(right), expected_same)
                     if left in ("*Country", "Country*") and right == "Country":
                         for pair in ((left, right), (right, left)):
-                            self.assertEqual(self.matcher()(*pair), {"method": "EXACT_NORMALIZATION", "score": 1.0})
+                            self.assertIsNone(self.matcher()(*pair))
                     elif not expected_same:
                         self.assertIsNone(self.matcher()(left, right))
                         self.assertIsNone(self.matcher()(right, left))

@@ -10,9 +10,9 @@ const application = (overrides:Partial<ReviewQueueApplication> = {}):ReviewQueue
 });
 
 describe('application review queue',()=>{
-  it('shows the complete reuse list without a marking action',()=>{
+  it('requires approval for every question without a marking action',()=>{
     const html=renderToStaticMarkup(<ApplicationReviewQueue profileId="profile-a" applications={[]} onReview={vi.fn()}/>);
-    expect(html).toContain('Name, Email, Phone, Country');
+    expect(html).toContain('Every question requires');
     expect(html).toContain('one-time approval');
     expect(html).not.toContain('Remember this exact wording as ordinary');
   });

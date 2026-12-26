@@ -1,4 +1,4 @@
-"""cli.mock_e2e reviews its saved answers for the application before it submits."""
+"""Unattended CLI attempts stop at owner review."""
 import os
 from pathlib import Path
 import tempfile
@@ -81,24 +81,25 @@ class MockE2EApplicationReviewTests(unittest.TestCase):
             return connection.execute(select(m.audit.c.payload).where(
                 m.audit.c.action == ACTION)).scalars().all()
 
-    def test_saved_answers_are_reviewed_for_this_application_before_submit(self):
+    def test_saved_answers_never_release_the_cli_application(self):
         evidence = mock_e2e.run(self.origin)
-        self.assertEqual(evidence["result"], "PASS")
+        self.assertEqual(evidence["result"], "BLOCKED")
+        self.assertIsNone(evidence["confirmation"])
+        self.assertEqual(set(evidence["held_question_ids"]), {"name", "email", "remote", "fixture_question"})
         self.assertEqual(self.screen_actions, [])
         saved = self.store.profile(self.store.profiles()[0]["id"])
         self.assertNotIn("reviewed_ordinary_questions", saved["preferences"])
         self.assertNotIn("country", {row["id"] for row in saved["answers"]})
-        reviews = self.reviews()
-        self.assertEqual({row["question_id"] for row in reviews},
-                         {"fixture_question", "remote"})
-        self.assertEqual(len({row["application_id"] for row in reviews}), 1)
+        self.assertEqual(self.reviews(), [])
 
     def test_submit_without_a_recorded_review_stays_blocked(self):
-        # The review endpoint answers normally but saves nothing.
         with patch("services.applications.answer_review_gate.record_application_answer_review",
-                   return_value={}), \
-                self.assertRaisesRegex(RuntimeError, "Operation failed: REVIEW_REQUIRED"):
-            mock_e2e.run(self.origin)
+                   return_value={}) as review:
+            evidence = mock_e2e.run(self.origin)
+        self.assertEqual(evidence["result"], "BLOCKED")
+        self.assertIsNone(evidence["confirmation"])
+        review.assert_not_called()
+        self.assertEqual(self.screen_actions, [])
         self.assertEqual(self.reviews(), [])
         with self.store.engine.connect() as connection:
             self.assertEqual(connection.execute(select(m.attempts.c.id)).all(), [])

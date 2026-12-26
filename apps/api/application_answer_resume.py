@@ -1,4 +1,6 @@
 """Public exact-binding API for a reviewed mock-application resume."""
+from dataclasses import replace
+
 from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import select
@@ -82,7 +84,7 @@ def create_application_answer_resume_router(store, operation_mode, mock_origin=N
             )).mappings().one_or_none()
         if route_row is None:
             raise AttemptConflict("APPLICATION_ANSWER_REVIEW_STALE")
-        return OwnerAnswerScope(
+        scope = OwnerAnswerScope(
             profile_id=profile_id,
             application_id=application_id,
             route_id=application["route_id"],
@@ -91,6 +93,13 @@ def create_application_answer_resume_router(store, operation_mode, mock_origin=N
             question_id=question_id,
             question=question,
         )
+        required = tuple(
+            replace(scope, question_id=row["question_id"], question=row["question"])
+            for row in preflight["missing"]
+        )
+        if len({key.question_id for key in required}) != len(required):
+            raise AttemptConflict("APPLICATION_ANSWER_REVIEW_STALE")
+        return scope, required
 
     @router.get(
         "/profiles/{profile_id}/applications/{application_id}"
@@ -151,7 +160,7 @@ def create_application_answer_resume_router(store, operation_mode, mock_origin=N
         require_fixture()
         require_owner_screen_action(request, "confirm-held-answer")
         try:
-            scope = current_owner_scope(profile_id, application_id, value.question_id)
+            scope, _ = current_owner_scope(profile_id, application_id, value.question_id)
         except NoResultFound:
             raise HTTPException(404, {"code": "APPLICATION_NOT_FOUND"}) from None
         except AttemptConflict as error:
@@ -175,14 +184,22 @@ def create_application_answer_resume_router(store, operation_mode, mock_origin=N
         if challenge_scope is None:
             raise HTTPException(409, {"code": "OWNER_APPROVAL_USED_OR_EXPIRED"})
         try:
-            current = current_owner_scope(
+            current, required = current_owner_scope(
                 profile_id, application_id, challenge_scope.question_id,
             )
         except (NoResultFound, AttemptConflict):
-            current = None
-        approval = owner_challenges.consume(value.challenge_id, current, value.answer)
-        if approval is None:
+            current, required = None, ()
+        confirmed = owner_challenges.confirm_for_attempt(
+            value.challenge_id, current, value.answer, required=required, submit=value.submit,
+        )
+        if confirmed is None:
             raise HTTPException(409, {"code": "OWNER_APPROVAL_VOID_OR_USED"})
+        approvals, remaining = confirmed
+        response = {"application_id": application_id, "route_id": current.route_id,
+                    "question_id": current.question_id, "form_fingerprint": current.form_fingerprint,
+                    "external_submission_enabled": False, "remaining_question_ids": remaining}
+        if remaining:
+            return {**response, "state": "REVIEW_REQUIRED"}
         if mock_origin is None or output_dir is None:
             raise HTTPException(409, {"code": "OWNER_APPROVAL_EXECUTION_UNAVAILABLE"})
         from services.applications.mock_adapter import apply_mock
@@ -190,12 +207,8 @@ def create_application_answer_resume_router(store, operation_mode, mock_origin=N
             store, application_id, mock_origin, output_dir,
             submit=value.submit,
             request_id="owner-" + value.challenge_id[:48],
-            owner_approval=approval,
+            owner_approval=approvals,
         )
-        return {"application_id": application_id, "state": result.get("state"),
-                "route_id": approval.scope.route_id,
-                "question_id": approval.scope.question_id,
-                "form_fingerprint": approval.scope.form_fingerprint,
-                "external_submission_enabled": False}
+        return {**response, "state": result.get("state")}
 
     return router

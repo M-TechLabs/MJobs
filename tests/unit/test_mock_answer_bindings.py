@@ -20,11 +20,10 @@ def answer(answer_id, question="Country", **overrides):
 
 
 class MockAnswerBindingTests(unittest.TestCase):
-    def test_random_id_binds_only_to_one_exact_known_question(self):
+    def test_random_id_cannot_bind_even_one_exact_known_question(self):
         result = bind_mock_answer_slots([answer("ui-random-country-id")])
 
-        self.assertEqual(set(result), {"country"})
-        self.assertEqual(result["country"].id, "ui-random-country-id")
+        self.assertEqual(result, {})
 
     def test_legacy_fixed_id_without_question_is_held(self):
         self.assertEqual(bind_mock_answer_slots([answer("country", question=None)]), {})
@@ -70,8 +69,8 @@ class MockAnswerBindingTests(unittest.TestCase):
                     answer("random", confidence=confidence),
                 ]))
 
-    def test_confidence_at_80_is_eligible(self):
-        self.assertIn("country", bind_mock_answer_slots([
+    def test_confidence_at_80_is_still_held(self):
+        self.assertNotIn("country", bind_mock_answer_slots([
             answer("random", confidence=80),
         ]))
 
@@ -80,11 +79,11 @@ class MockAnswerBindingTests(unittest.TestCase):
             answer("bad answer id"),
         ]))
 
-    def test_exact_normalization_is_allowed_but_near_match_is_not_fuzzy(self):
+    def test_exact_and_near_matches_are_both_held(self):
         exact = bind_mock_answer_slots([answer("exact", question=" COUNTRY! ")])
         near = bind_mock_answer_slots([answer("near", question="Country preference")])
 
-        self.assertIn("country", exact)
+        self.assertNotIn("country", exact)
         self.assertNotIn("country", near)
 
     def test_sensitive_and_legal_questions_do_not_bind_to_any_mock_slot(self):

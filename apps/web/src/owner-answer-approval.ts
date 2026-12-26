@@ -3,6 +3,7 @@ import type { ApplicationAnswerReview } from './application-review-answers';
 export type OwnerAnswerApprovalResult = {
   application_id:string;
   state:string;
+  remaining_question_ids?:string[];
   question_id:string;
   form_fingerprint:string;
   external_submission_enabled:false;
@@ -66,6 +67,8 @@ export async function confirmHeldAnswerOnce(
   ));
   if(result.application_id!==applicationId||result.question_id!==review.question.question_id
       ||result.form_fingerprint!==review.form_fingerprint||result.external_submission_enabled!==false
+      ||(result.remaining_question_ids!==undefined&&(!Array.isArray(result.remaining_question_ids)
+        ||result.remaining_question_ids.some(id=>typeof id!=='string'||!/^[A-Za-z0-9_-]{1,80}$/.test(id))))
       ||typeof result.state!=='string')
     throw new Error('Owner confirmation did not match this exact held question and application.');
   return result as OwnerAnswerApprovalResult;

@@ -23,7 +23,7 @@ from services.documents.generate import prepare
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 from tests.answer_review_fixtures import (
     profile_with_exact_country_marked_ordinary,
-    record_mock_slot_reviews,
+    fixture_approvals,
 )
 from tests.integration.test_spine import PROFILE
 
@@ -43,12 +43,13 @@ class ConfirmationRecoveryBrowserTests(unittest.TestCase):
             verify_discovered_jobs(store)
             job = store.jobs("fixture")[0]
             app_id = prepare(store, job["id"], "fixture", root)
-            record_mock_slot_reviews(store, app_id, fixture)
+            approvals = fixture_approvals(store, app_id, fixture, submit=True)
             # The fictional provider receives one submission; the caller cannot
             # verify its response and must preserve uncertainty across restart.
             with patch("services.applications.mock_adapter._receipt", return_value=None):
                 with self.assertRaisesRegex(ValueError, "receipt missing or invalid"):
-                    apply_mock(store, app_id, fixture, root, submit=True, request_id="lost-confirmation")
+                    apply_mock(store, app_id, fixture, root, submit=True, request_id="lost-confirmation",
+                               owner_approval=approvals)
             self.assertEqual(store.application(app_id)["state"], "SUBMISSION_UNCONFIRMED")
             original_history = read_attempt_history(store, "fixture", app_id)
             self.assertEqual(original_history["attempts"][0]["state"], "SUBMISSION_UNCONFIRMED")

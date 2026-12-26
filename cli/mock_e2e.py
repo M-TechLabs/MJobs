@@ -154,7 +154,7 @@ def run(api_url, evidence_path=None):
         repeated_documents = call("GET", documents_path)["documents"]
         if [row["id"] for row in repeated_documents] != [row["id"] for row in documents]:
             raise RuntimeError("Preparation retry changed generated documents")
-        # Confirm saved profile answers do not auto-fill without a per-application review.
+        # An unattended run cannot approve even one contact field.
         preflight_run = call(
             "POST",
             "/profiles/" + profile["id"] + "/applications/" + application["id"] + "/mock-run",
@@ -163,38 +163,22 @@ def run(api_url, evidence_path=None):
         wait_terminal(preflight_run["operation_id"], expected_states=("BLOCKED",))
         blocked = call("GET", "/profiles/" + profile["id"] + "/applications/" + application["id"])
         preflight = blocked.get("question_preflight") or {}
+        held = {row["question_id"] for row in preflight.get("missing", [])}
         if (blocked.get("state") != "REVIEW_REQUIRED"
-                or preflight.get("reason") != "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED"
-                or not preflight.get("metadata_fingerprint")):
-            raise RuntimeError("Expected unreviewed saved answers to require per-application review")
-        form_fingerprint = preflight["metadata_fingerprint"]
-        for question_id, label in (
-            ("remote", "Phone"),
-            ("fixture_question", "Email"),
-        ):
-            call(
-                "POST",
-                "/profiles/" + profile["id"] + "/applications/" + application["id"] + "/answers/review",
-                json={
-                    "question_id": question_id,
-                    "question": label,
-                    "answer_id": question_id,
-                    "form_fingerprint": form_fingerprint,
-                },
-            )
-        request = call("POST", "/profiles/" + profile["id"] + "/applications/" + application["id"] + "/mock-run", json={"submit": True})
-        wait(request["operation_id"])
-        confirmed = call("GET", "/profiles/" + profile["id"] + "/applications/" + application["id"])
-        if confirmed["state"] != "CONFIRMED" or not confirmed["confirmation"]:
-            raise RuntimeError("No verified fictional mock submission confirmation")
-        # Repeat the exact operation and assert no new operation/application.
-        again = call("POST", "/profiles/" + profile["id"] + "/applications/" + application["id"] + "/mock-run", json={"submit": True})
+                or not {"name", "email", "remote", "fixture_question"} <= held
+                or not preflight.get("metadata_fingerprint") or blocked.get("confirmation")):
+            raise RuntimeError("Expected one-time owner approval for every required question")
+        path = "/profiles/" + profile["id"] + "/applications/" + application["id"] + "/mock-run"
+        request = call("POST", path, json={"submit": True})
+        wait_terminal(request["operation_id"], expected_states=("BLOCKED",))
+        again = call("POST", path, json={"submit": True})
         if again["operation_id"] != request["operation_id"]:
             raise RuntimeError("Operation identity changed on retry")
-        wait(again["operation_id"])
-        if call("GET", "/profiles/" + profile["id"] + "/applications/" + application["id"])["confirmation"]["submission_count"] != 1:
-            raise RuntimeError("Duplicate fictional submission detected")
-        evidence = {"result": "PASS", "target": "PostgreSQL/Redis/RQ controlled mock application spine",
+        wait_terminal(again["operation_id"], expected_states=("BLOCKED",))
+        current = call("GET", path.removesuffix("/mock-run"))
+        if current["state"] != "REVIEW_REQUIRED" or current.get("confirmation"):
+            raise RuntimeError("Unattended attempt escaped owner review")
+        evidence = {"result": "BLOCKED", "target": "one-time owner approval required",
             "timestamp": __import__("datetime").datetime.now(__import__("datetime").timezone.utc).isoformat(),
             "command": "python -m cli.mock_e2e --api " + api_url, "application_id": application["id"],
             "operation_id": request["operation_id"], "profile_id": profile["id"], "canonical_jobs": len(jobs),
@@ -202,7 +186,7 @@ def run(api_url, evidence_path=None):
                 key: preparation_operation.get(key)
                 for key in ("id", "kind", "state", "attempt_count", "started_at", "completed_at")},
             "documents": document_summaries,
-            "confirmation": confirmed["confirmation"], "trace": confirmed["trace"], "external_submission_enabled": False}
+            "confirmation": None, "trace": current["trace"], "held_question_ids": sorted(held), "external_submission_enabled": False}
         if evidence_path:
             target = Path(evidence_path)
             target.parent.mkdir(parents=True, exist_ok=True)
@@ -216,4 +200,5 @@ if __name__ == "__main__":
     parser.add_argument("--api", default="http://127.0.0.1:18700")
     parser.add_argument("--evidence")
     args = parser.parse_args()
-    run(args.api, args.evidence)
+    if run(args.api, args.evidence)["result"] == "BLOCKED":
+        raise SystemExit(2)

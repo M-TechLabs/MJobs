@@ -73,31 +73,31 @@ unchanged. To start it at sign-in, add `-IncludeWatchdog` (default off, current 
    do not change existing files. Preparing again after an edit creates a new
    revision while retaining the old revision. Confirmed or active submissions
    cannot have their history replaced.
-5. **Run dry-run** fills and validates the local two-page mock form, uploads the
-   prepared files, and stops before submission. Inspect `DRY_RUN_COMPLETE` and
-   `STOP_BEFORE_SUBMIT` in the tracking evidence.
-6. To test fictional confirmation, check **I approve one fictional mock
-   submission**, then choose **Submit to local mock**. The local receipt has a
-   submission count of one. Repeated requests reuse the durable operation.
+5. Choose **Run dry-run**. Check for the local **REVIEW_REQUIRED** state
+   and the full set of required questions. The queue cannot confirm answers.
+6. To test fictional confirmation, follow the one-time approval steps below.
+   The final confirmation runs one local mock attempt. Check that the local
+   receipt has a submission count of one.
 7. Reload the page or restart the fictional workspace with `docker compose --profile fixture restart`. The selected profile,
    document revisions, application history, and receipt remain available.
 
 ### Saved answers and one-time approval
 
-The complete list of questions eligible for saved answer reuse in 1.0 is
-**Name**, **Email**, **Phone**, and **Country**. Both labels must match the
-same entry in full. Case, surrounding spaces, trailing punctuation
-(`.`, `?`, `!`, `:`, `,`, `;`) and one required-field asterisk at either edge
-are ignored. For example, `COUNTRY? *` matches `Country`. **Country of residence**,
-**Email address**, **E-mail** and **Name and date of birth** stay held.
+Every required application question needs one-time owner approval, including
+**Name**, **Email**, **Phone** and **Country**. Saved answers, approved stories,
+profile values and historical ordinary marks cannot answer them. There is no
+marking action. Optional questions stay blank. File uploads and application IDs
+carry no answers and still undergo their own checks.
 
-Open the Review Queue to see the list. Saved answers still require the
-existing approval, confidence and per-application review checks. The default
-fictional form requires a separate review for Country. Every other question
-requires one-time approval for the current application and wording. No saved
-answer can release a legal, eligibility, permit, sponsorship, history,
-demographic or attestation question. Previous ordinary marks, including
-screen-reviewed and imported marks, are ignored. There is no marking action.
+Run a local mock preflight. Under **ATS question preflight**, choose **Review this
+question** for each missing field, enter the answer and confirm it for this
+application. Confirm repeated labels separately by field ID. The final
+confirmation starts one local mock attempt. A change of form, profile, wording
+or application requires fresh approvals. Each confirmation expires after two
+minutes and is lost on restart. A queue worker cannot use it. Neither the
+one-time answer nor a digest derived from it is recorded in the profile,
+documents, operation queue or audit. Separate manually authored TXT exports
+are saved documents and cannot include one-time drafts.
 
 Only the owner may use the one-time approval screen. Agents, workers and
 scripts must never imitate it. A program running under Dylan's Windows
@@ -105,10 +105,9 @@ account could forge the browser headers checked by the server. Stronger
 verification is tracked in [issue #2259](https://github.com/M-TechLabs/MJobs/issues/2259)
 for after 1.0.
 
-The controlled CLI `ordinary-only` synthetic form omits Country and its
-dependent region. It reviews Phone and Email for that application without
-sending owner-screen headers. The standard fixture retains Country and
-its separate review. File uploads and application IDs carry no saved answers.
+The controlled CLI fixture named ordinary-only omits Country and its
+dependent region. Its remaining questions also stop at review. CLI and
+verification tools never send owner-screen headers.
 
 ## Use your own profile and real public listings
 

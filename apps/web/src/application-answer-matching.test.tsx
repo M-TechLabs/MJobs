@@ -68,54 +68,14 @@ const baseProps: ApplicationAnswerMatchingProps = {
 };
 
 describe('application answer matching picker', () => {
-  it('renders the client candidate as a suggested answer with confidence, provenance, and review status', () => {
-    const markup = renderToStaticMarkup(
-      <ApplicationAnswerMatching {...baseProps} response={response} />,
-    );
-
-    expect(markup).toContain('aria-label="Answer match 1"');
-    expect(markup).toContain('Rank 1');
-    expect(markup).toContain('Exact normalized match');
-    expect(markup).toContain('100%');
-    expect(markup).toContain(candidate.explanation);
-    expect(markup).toContain(candidate.question);
-    expect(markup).toContain(candidate.text);
-    expect(markup).toContain('<strong>Suggested answer:</strong>');
-    expect(markup).toContain('<strong>Confidence:</strong> 94%');
-    expect(markup).toContain(candidate.source);
-    expect(markup).toContain('Verified and approved for reuse');
-    expect(markup).toContain('Confidence:</strong> 94% (saved Answer Bank confidence)');
-    expect(markup).toContain('Unreviewed draft');
-    expect(markup).not.toContain('Export');
+  it('withholds an exact saved candidate and cannot select it as a draft', () => {
+    const props = { ...baseProps, response };
+    const markup = renderToStaticMarkup(<ApplicationAnswerMatching {...props} />);
+    for (const value of [candidate.text, candidate.explanation, candidate.source, 'Select answer as draft', 'Export'])
+      expect(markup).not.toContain(value);
+    expect(findButtons(ApplicationAnswerMatching(props))
+      .some(button => button.props['aria-label'] === 'Select answer as draft: Canada')).toBe(false);
     expect(baseProps.onSelectDraft).not.toHaveBeenCalled();
-  });
-
-  it('creates a fresh unreviewed draft only after explicit selection', () => {
-    const onSelectDraft = vi.fn<(draft: ApplicationAnswerSuggestionDraft) => void>();
-    const props = { ...baseProps, response, onSelectDraft };
-    const selectButton = findButtons(ApplicationAnswerMatching(props))
-      .find(button => button.props['aria-label'] === 'Select answer as draft: Canada');
-
-    expect(selectButton).toBeDefined();
-    expect(onSelectDraft).not.toHaveBeenCalled();
-    selectButton?.props.onClick?.();
-
-    expect(onSelectDraft).toHaveBeenCalledExactlyOnceWith({
-      answer_id: candidate.answer_id,
-      text: candidate.text,
-      profile_id: scope.profileId,
-      application_id: scope.applicationId,
-      question: scope.question,
-      reviewed: false,
-      method: candidate.method,
-      score: candidate.score,
-      saved_question: candidate.question,
-      source: candidate.source,
-      confidence: candidate.confidence,
-      verified: true,
-      user_approved: true,
-      explanation: candidate.explanation,
-    });
   });
 
   it('disables explicit selection below the active profile thresholds and keeps the candidate unreviewed', () => {
@@ -128,8 +88,8 @@ describe('application answer matching picker', () => {
         .find(button => button.props['aria-label'] === 'Select answer as draft: Canada');
 
       expect(markup).toContain('Unreviewed draft');
-      expect(markup).toContain('This candidate does not meet the active saved-answer thresholds and cannot be selected.');
-      expect(selectButton?.props.disabled).toBe(true);
+      expect(markup).not.toContain(candidate.text);
+      expect(selectButton).toBeUndefined();
       selectButton?.props.onClick?.();
       expect(onSelectDraft).not.toHaveBeenCalled();
     }
@@ -210,7 +170,7 @@ describe('application answer matching picker', () => {
     'What is your race?',
     'Are you legally authorized to work in the United States?',
     'Do you have a medical condition?',
-  ])('hides sensitive saved prompts without hiding an eligible ordinary candidate: %s', question => {
+  ])('hides sensitive saved prompts and the previously eligible candidate: %s', question => {
     const sensitiveCandidate = {
       ...candidate, answer_id: 'private-answer', question,
       text: 'Private synthetic answer', source: 'Private synthetic source',
@@ -231,16 +191,12 @@ describe('application answer matching picker', () => {
     expect(markup).not.toContain(sensitiveCandidate.text);
     expect(markup).not.toContain(sensitiveCandidate.source);
     expect(markup).not.toContain(sensitiveCandidate.explanation);
-    expect(markup).toContain(candidate.text);
-    expect(markup).toContain('Rank 1');
+    expect(markup).not.toContain(candidate.text);
+    expect(markup).not.toContain('Rank 1');
     expect(markup).not.toContain('Rank 2');
-    expect(selectButtons).toHaveLength(1);
+    expect(selectButtons).toHaveLength(0);
     expect(onSelectDraft).not.toHaveBeenCalled();
     expect(onFindMatches).not.toHaveBeenCalled();
-    selectButtons[0].props.onClick?.();
-    expect(onSelectDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      answer_id: candidate.answer_id, saved_question: candidate.question, reviewed: false,
-    }));
   });
 
   it.each([

@@ -5,7 +5,6 @@ import re
 
 from services.answers.legal_question_patterns import (
     ALWAYS_HELD_QUESTION_PATTERNS,
-    SAFE_ANSWER_QUESTIONS,
     SENSITIVE_TERMS,
     matches_legal_question_wording,
     legal_question_classes,
@@ -24,13 +23,8 @@ def valid_question_text(question: object) -> bool:
 
 
 def safe_question_key(question: object) -> str:
-    """Only complete contact labels can match. Never normalize internal text."""
-    if not valid_question_text(question) or question.count("*") > 1:
-        return ""
-    label = question.strip(" ").removeprefix("*").removesuffix("*").strip(" ")
-    label = label.rstrip(".?!,:;").rstrip(" ")
-    key = label.lower() if label.isascii() else ""
-    return key if key in SAFE_ANSWER_QUESTIONS else ""
+    """No application question is eligible for answer reuse in 1.0."""
+    return ""
 
 
 _MEDICAL = re.compile(
@@ -106,7 +100,7 @@ def _is_professional_medical_software_question(question):
 
 def is_sensitive_question(question: object) -> bool:
     """Recognize private, demographic, legal and salary wording without inference."""
-    return isinstance(question, str) and not safe_question_key(question) and bool(
+    return isinstance(question, str) and question.strip(" .?!,:;*").lower() != "country" and bool(
         SENSITIVE_TERMS.search(question) or _MEDICAL.search(question)
         or _PERSONAL_HEALTH_CONTEXT.search(question)
         or matches_legal_question_wording(question)
@@ -126,8 +120,6 @@ def is_always_held_question(question: object) -> bool:
 
 def classify_question(question: object, reviewed_ordinary_questions=()) -> str:
     """Old review marks are inert, including marks with owner-screen proof."""
-    if safe_question_key(question):
-        return "ORDINARY"
     if valid_question_text(question) and (is_always_held_question(question) or is_sensitive_question(question)):
         return "SENSITIVE"
     return "UNKNOWN"

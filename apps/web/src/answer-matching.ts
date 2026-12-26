@@ -1,16 +1,9 @@
 import legalQuestionClassifier from '../../../contracts/legal_question_classifier.v1.json' with { type: 'json' };
 
 export const safeAnswerQuestions = Object.freeze(legalQuestionClassifier.safe_answer_questions);
-const keys = new Set(safeAnswerQuestions.map(label => label.toLowerCase()));
-
-// Mirror safe_question_key. Never use the bank's broader duplicate detection here.
-export function safeQuestionKey(value: string): string {
-  if (typeof value !== 'string' || value.length > 2000 || value.indexOf('*') !== value.lastIndexOf('*')) return '';
-  const label = value.replace(/^ +| +$/g, '').replace(/^\*|\*$/g, '').replace(/^ +| +$/g, '')
-    .replace(/[.?!,:;]+$/, '').replace(/ +$/, '');
-  if (/[^A-Za-z]/.test(label)) return '';
-  const key = label.toLowerCase();
-  return keys.has(key) ? key : '';
+// Historical marks and contact labels confer no authority.
+export function safeQuestionKey(_value: string): string {
+  return '';
 }
 
 export type AnswerMatchMethod = 'EXACT_NORMALIZATION' | 'FUZZY' | 'CURATED_SEMANTIC';
@@ -60,11 +53,10 @@ const alwaysHeldQuestionPatterns = [
 // prompt policy applies the professional-software exception separately.
 const medicalQuestion = /\b(?:medical(?!\s+software\b)\w*|health(?:care)?\s+(?:condition|status|history)|(?:your|my)\s+(?:own\s+)?blood\s+pressure|diagnos\w*|illness\w*|disease\w*|medication\w*|treatment\w*)\b/i;
 // Check ability wording independently so "not unable" still differs from "unable".
-export const isSensitiveAnswerQuestion = (value:string) => !safeQuestionKey(value) &&
+export const isSensitiveAnswerQuestion = (value:string) => !/^ *country[ .?!,:;*]*$/i.test(value) &&
   (sharedSensitiveQuestion.test(value)||medicalQuestion.test(value)||sharedLegalQuestionPatterns.some(pattern=>pattern.test(value)));
 export type AnswerQuestionClassification='SENSITIVE'|'ORDINARY'|'UNKNOWN';
 export function classifyAnswerQuestion(value:string,_legacyMarks:readonly string[]=[]):AnswerQuestionClassification {
-  if(safeQuestionKey(value))return 'ORDINARY';
   if(isSensitiveAnswerQuestion(value)||alwaysHeldQuestionPatterns.some(pattern=>pattern.test(value)))return 'SENSITIVE';
   return 'UNKNOWN';
 }
@@ -113,9 +105,8 @@ export const normalizeAnswerQuestion = (value:string) => {
 };
 
 export const sameAnswerQuestion = (left:string,right:string) => {
-  // Never replace a held bank row just because the broader duplicate key
-  // drops a suffix such as "(required)" from the question.
-  if(safeQuestionKey(left)||safeQuestionKey(right))return matchAnswerQuestion(left,right)!==null;
+  // Preserve distinct bank labels such as "Country (required)" when editing.
+  if (/\(required\)/i.test(left)!==/\(required\)/i.test(right))return false;
   const key=normalizeAnswerQuestion(left);
   return Boolean(key)&&key===normalizeAnswerQuestion(right);
 };
@@ -126,27 +117,11 @@ export const replaceBankAnswer = <T extends {question?:string}>(answers:T[],answ
 
 export function matchAnswerQuestion(question:string,savedQuestion:string,
   _legacyMarks:readonly string[]=[]):AnswerQuestionMatch|null {
-  const key=safeQuestionKey(question);
-  return key && key===safeQuestionKey(savedQuestion)?{method:'EXACT_NORMALIZATION',score:1}:null;
+  return null;
 }
 
 export function suggestAnswers(question:string,answers:ReusableAnswerCandidate[],policy:AnswerSuggestionPolicy={
   minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.75,
 },reviewedOrdinaryQuestions:readonly string[]=[]):SuggestedAnswer[] {
-  if(!safeQuestionKey(question))return [];
-  const minimumConfidence=policy.minimum_saved_answer_confidence;
-  const minimumMatch=policy.minimum_question_match_confidence;
-  if(!Number.isInteger(minimumConfidence)||minimumConfidence<80||minimumConfidence>100||
-     !Number.isFinite(minimumMatch)||minimumMatch<0.75||minimumMatch>1)return [];
-  const matches=answers.flatMap(answer=>{
-    if(!answer.question?.trim()||!answer.text.trim()||!answer.source.trim()||
-       answer.verified!==true||answer.user_approved!==true||
-       !Number.isFinite(answer.confidence)||answer.confidence<minimumConfidence||answer.confidence>100)return [];
-    const match=matchAnswerQuestion(question,answer.question,reviewedOrdinaryQuestions);
-    return match&&match.score>=minimumMatch?[{answer,match}]:[];
-  });
-  // Different approved values require review even when the conflicting match
-  // would fall outside the three suggestions shown by the legacy picker.
-  if(new Set(matches.map(({answer})=>answer.text.trim().replace(/\s+/g,' '))).size>1)return [];
-  return matches.sort((left,right)=>right.match.score-left.match.score||left.answer.id.localeCompare(right.answer.id)).slice(0,3);
+  return [];
 }

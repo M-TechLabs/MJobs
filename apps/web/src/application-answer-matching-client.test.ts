@@ -26,16 +26,13 @@ const apiResponse={profile_id:scope.profileId,application_id:scope.applicationId
 afterEach(()=>vi.unstubAllGlobals());
 
 describe('application answer matching API client',()=>{
-  it('posts only the question to the encoded profile and application path and retains advisory explanations',async()=>{
+  it('posts only the question to the encoded profile and application path and drops stale suggestions and stories',async()=>{
     const fetchMock=vi.fn<typeof fetch>().mockResolvedValue(Response.json(apiResponse));
     vi.stubGlobal('fetch',fetchMock);
 
     const result=await matchApplicationAnswers(scope,()=>scope);
 
-    expect(result).toEqual({scope,...apiResponse,candidates:[candidates[0]]});
-    expect(result.candidates.map(({method,score,question,source,explanation})=>[method,score,question,source,explanation])).toEqual([
-      ['EXACT_NORMALIZATION',1,'Country?','Reviewed career profile answer','Question text is exactly normalized.'],
-    ]);
+    expect(result).toEqual({scope,...apiResponse,candidates:[],story_references:[]});
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
       '/profiles/profile%2Fone/applications/application%20two/answers/match',
@@ -54,7 +51,7 @@ describe('application answer matching API client',()=>{
   it('accepts an empty candidate list with the original scope intact',async()=>{
     vi.stubGlobal('fetch',vi.fn<typeof fetch>().mockResolvedValue(Response.json({...apiResponse,candidates:[]})));
 
-    await expect(matchApplicationAnswers(scope,()=>scope)).resolves.toEqual({scope,...apiResponse,candidates:[]});
+    await expect(matchApplicationAnswers(scope,()=>scope)).resolves.toEqual({scope,...apiResponse,candidates:[],story_references:[]});
   });
 
   it('rejects response profile, application, or question bindings that differ from the request',async()=>{
@@ -85,14 +82,14 @@ describe('application answer matching API client',()=>{
       .rejects.toMatchObject({name:'AnswerMatchClientError',code:'INVALID_RESPONSE',message:'The answer suggestion service returned an invalid response.'});
   });
 
-  it('preserves exact story reference text and fact provenance without converting them into answer candidates',async()=>{
+  it('withholds stale story text and provenance from held questions',async()=>{
     vi.stubGlobal('fetch',vi.fn<typeof fetch>().mockResolvedValue(Response.json(apiResponse)));
 
     const result=await matchApplicationAnswers(scope,()=>scope);
 
-    expect(result.story_references).toEqual(storyReferences);
-    expect(result.candidates).toEqual([candidates[0]]);
-    expect(result.story_references[0].text).not.toBe(result.candidates[0].text);
+    expect(result.story_references).toEqual([]);
+    expect(result.candidates).toEqual([]);
+    expect(JSON.stringify(result)).not.toContain(storyReferences[0].text);
   });
 
   it('rejects omitted or malformed story references instead of silently dropping them',async()=>{
@@ -186,28 +183,24 @@ describe('application answer matching API client',()=>{
     expect(fetchMock).not.toHaveBeenCalled();
   });
 
-  it('only prepares an unreviewed draft on explicit selection and fails closed after scope changes',async()=>{
+  it('refuses an injected draft on explicit selection and fails closed after scope changes',async()=>{
     const fetchMock=vi.fn<typeof fetch>().mockResolvedValue(Response.json(apiResponse));
     vi.stubGlobal('fetch',fetchMock);
     const result=await matchApplicationAnswers(scope,()=>scope);
 
-    expect(selectApplicationAnswerSuggestion(result.candidates[0],result.scope,scope)).toEqual({ok:true,draft:{
-      answer_id:'exact-1',text:'Canada',profile_id:scope.profileId,application_id:scope.applicationId,
-      question:scope.question,reviewed:false,method:'EXACT_NORMALIZATION',score:1,
-      saved_question:'Country?',source:'Reviewed career profile answer',confidence:97,
-      explanation:'Question text is exactly normalized.',verified:true,user_approved:true,
-    }});
+    expect(selectApplicationAnswerSuggestion(candidates[0],result.scope,scope))
+      .toEqual({ok:false,reason:'QUESTION_REVIEW_REQUIRED'});
     expect(selectApplicationAnswerSuggestion(
-      result.candidates[0],result.scope,{...scope,applicationId:'application-2'},
+      candidates[0],result.scope,{...scope,applicationId:'application-2'},
     )).toEqual({ok:false,reason:'STALE_SCOPE'});
     expect(selectApplicationAnswerSuggestion(
-      result.candidates[0],result.scope,scope,{minimumConfidence:98,minimumMatchScore:0.97},
+      candidates[0],result.scope,scope,{minimumConfidence:98,minimumMatchScore:0.97},
     )).toEqual({ok:false,reason:'BELOW_THRESHOLD'});
     expect(selectApplicationAnswerSuggestion(
-      {...result.candidates[0],verified:false},result.scope,scope,
+      {...candidates[0],verified:false},result.scope,scope,
     )).toEqual({ok:false,reason:'BELOW_THRESHOLD'});
     expect(selectApplicationAnswerSuggestion(
-      {...result.candidates[0],user_approved:false},result.scope,scope,
+      {...candidates[0],user_approved:false},result.scope,scope,
     )).toEqual({ok:false,reason:'BELOW_THRESHOLD'});
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe('/profiles/profile%2Fone/applications/application%20two/answers/match');
@@ -226,8 +219,8 @@ describe('application answer matching API client',()=>{
 
     const result=await matchApplicationAnswers(scope,()=>scope);
 
-    expect(result.candidates).toEqual([candidates[0]]);
-    expect(result.story_references).toEqual(storyReferences);
+    expect(result.candidates).toEqual([]);
+    expect(result.story_references).toEqual([]);
     expect(result.scope).toEqual(scope);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][1]).toMatchObject({method:'POST',body:JSON.stringify({question:scope.question})});

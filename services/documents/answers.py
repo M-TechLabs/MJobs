@@ -235,15 +235,12 @@ def _requires_individual_answer_review(question):
 
 def match_answer_question(question, saved_question, minimum_confidence=0.75, *,
                           reviewed_ordinary_questions=()):
-    """Return an exact whole-label match only for the shared contact list."""
+    """No stored answer can supply a held application question in 1.0."""
     if (isinstance(minimum_confidence, bool)
             or not isinstance(minimum_confidence, (int, float))
             or not 0.75 <= minimum_confidence <= 1):
         raise ValueError("ANSWER_CONFIDENCE_POLICY_INVALID")
-    key = safe_question_key(question)
-    if not key or key != safe_question_key(saved_question):
-        return None
-    return {"method": "EXACT_NORMALIZATION", "score": 1.0}
+    return None
 
 
 def _recover_private_answer_export(path, content, digest):

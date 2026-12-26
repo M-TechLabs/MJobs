@@ -17,7 +17,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
-from tests.answer_review_fixtures import record_ordinary_mock_slot_reviews
+from tests.answer_review_fixtures import fixture_approvals
 
 
 class OwnerAnswerApprovalApiTests(unittest.TestCase):
@@ -131,6 +131,29 @@ class OwnerAnswerApprovalApiTests(unittest.TestCase):
         )
         self.assertEqual(queued.status_code, 422, queued.text)
 
+    def test_exact_country_saved_review_and_queue_cannot_authorize_a_fill(self):
+        self.persist_country_hold(self.application_id, "Country")
+        path = f"/profiles/fixture/applications/{self.application_id}"
+        review = self.client.get(path + "/answer-review-resumes/questions/country")
+        self.assertEqual(review.status_code, 200, review.text)
+        self.assertEqual(review.json()["answer_bank"], [])
+        reviewed = self.client.post(path + "/answers/review", json={
+            "question_id": "country", "answer_id": "country", "question": "Country",
+            "form_fingerprint": self.form_fingerprint,
+        })
+        self.assertEqual(reviewed.status_code, 422, reviewed.text)
+        queued = self.client.post(path + "/answer-review-resumes", json={
+            "request_id": "held-country", "question_id": "country", "answer_id": "country",
+            "question_fingerprint": review.json()["question"]["fingerprint"],
+            "form_fingerprint": self.form_fingerprint,
+            "expected_profile_version": review.json()["profile_version"],
+        })
+        self.assertEqual(queued.status_code, 409, queued.text)
+        self.assertEqual(queued.json()["detail"]["code"], "APPLICATION_ANSWER_NOT_APPROVED")
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.operations.c.id)).all(), [])
+            self.assertEqual(connection.execute(select(m.attempts.c.id)).all(), [])
+
     def test_owner_screen_approval_is_exact_one_use_and_never_updates_answer_bank(self):
         initial_answers = deepcopy(self.store.profile("fixture")["answers"])
         created = self.challenge()
@@ -150,7 +173,7 @@ class OwnerAnswerApprovalApiTests(unittest.TestCase):
         self.assertEqual(replay.status_code, 409, replay.text)
         self.assertEqual(replay.json()["detail"]["code"], "OWNER_APPROVAL_USED_OR_EXPIRED")
         self.assertEqual(apply.call_count, 1)
-        approval = apply.call_args.kwargs["owner_approval"]
+        approval, = apply.call_args.kwargs["owner_approval"]
         self.assertTrue(approval.matches(
             profile_id="fixture", application_id=self.application_id,
             route_id=self.store.application(self.application_id)["route_id"],
@@ -240,35 +263,44 @@ class OwnerAnswerApprovalApiTests(unittest.TestCase):
         self.assertTrue(preflight["is_current"])
         held = [row for row in preflight["missing"] if row["question_id"] == "country"]
         self.assertEqual(len(held), 1)
-        record_ordinary_mock_slot_reviews(
-            self.store, self.application_id, self.origin,
-        )
-        preflight = latest_preflight(self.store, self.application_id)
-        application = self.store.application(self.application_id)
-        profile = self.store.profile("fixture")
-        challenge_path, approval_path = self.paths()
-        created = self.client.post(challenge_path, headers=self.headers, json={
-            "question_id": "country", "question": held[0]["question"],
-            "form_fingerprint": preflight["metadata_fingerprint"],
-            "expected_profile_version": profile["version"],
-            "answer": "United States",
-        })
-        self.assertEqual(created.status_code, 201, created.text)
-
-        confirmed = self.client.post(approval_path, headers=self.headers, json={
-            "challenge_id": created.json()["challenge_id"],
-            "answer": "United States", "submit": True,
-        })
-
-        self.assertEqual(confirmed.status_code, 200, confirmed.text)
-        self.assertEqual(confirmed.json()["application_id"], application["id"])
-        self.assertFalse(confirmed.json()["external_submission_enabled"])
-        self.assertEqual(self.store.profile("fixture")["answers"], initial_answers)
-        with self.store.engine.connect() as connection:
-            audit = connection.execute(select(m.audit.c.payload).where(
-                m.audit.c.entity_id == self.application_id,
-            )).scalars().all()
-        self.assertNotIn("United States", str(audit))
+        self.assertEqual({row["question_id"] for row in preflight["missing"]},
+                         {"name", "email", "country", "remote", "fixture_question"})
+        before = {row["question_id"]: row["fingerprint"] for row in preflight["answer_review"]}
+        from services.applications.owner_answer_approval import answer_fingerprint
+        values = {"name": "One Use Fixture", "email": "once-only@example.test",
+                  "country": "United States"}
+        approvals = fixture_approvals(self.store, self.application_id, self.origin,
+                                     submit=True, values=values)
+        result = apply_mock(self.store, self.application_id, self.origin, self.root,
+                            submit=True, owner_approval=approvals)
+        self.assertEqual(result["state"], "CONFIRMED")
+        reopened = Store(str(self.store.engine.url))
+        try:
+            self.assertEqual(reopened.profile("fixture")["answers"], initial_answers)
+            with reopened.engine.connect() as connection:
+                audit = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == self.application_id,
+                )).scalars().all()
+                records = [row for table in m.metadata.sorted_tables
+                           for row in connection.execute(select(table)).mappings()]
+            self.assertTrue(audit)
+            for event in audit:
+                if not isinstance(event, dict):
+                    continue
+                for gate in event.get("answer_review", []):
+                    self.assertEqual(gate["fingerprint"], before[gate["question_id"]])
+            for value in values.values():
+                self.assertNotIn(value, str(audit))
+                self.assertNotIn(answer_fingerprint(value), str(records))
+            for value in (values["name"], values["email"]):
+                self.assertNotIn(value, str(records))
+            after = latest_preflight(reopened, self.application_id)
+            self.assertEqual(after["result"], "PASS")
+            self.assertEqual(before, {row["question_id"]: row["fingerprint"]
+                                      for row in after["answer_review"]})
+            self.assertTrue(all(not row["review_required"] for row in after["answer_review"]))
+        finally:
+            reopened.engine.dispose()
 
 
 if __name__ == "__main__":

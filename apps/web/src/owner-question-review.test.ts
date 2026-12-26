@@ -4,16 +4,14 @@ import {classifyAnswerQuestion, matchAnswerQuestion, suggestAnswers} from './ans
 import examples from '../../../tests/fixtures/legal_question_sensitivity.json' with { type: 'json' };
 
 describe('fixed contact-label policy',()=>{
-  it('matches only the complete label on both sides',()=>{
-    expect(safeAnswerQuestions).toEqual(['Name','Email','Phone','Country']);
-    for(const label of safeAnswerQuestions){
+  it('holds every contact label',()=>{
+    expect(safeAnswerQuestions).toEqual([]);
+    for(const label of ['Name','Email','Phone','Country']){
       for(const spelling of [label.toUpperCase(), ' '+label+'? * ', '* '+label+':',label+'*'])
-        expect(matchAnswerQuestion(spelling,label)).toEqual({method:'EXACT_NORMALIZATION',score:1});
-      for(const other of safeAnswerQuestions.filter(item=>item!==label))
-        expect(matchAnswerQuestion(label,other)).toBeNull();
+        expect(matchAnswerQuestion(spelling,label)).toBeNull();
     }
   });
-  it.each([...examples.one_use_questions,'Email address','E-mail','Count ry','Country (required)',
+  it.each(['Name','Email','Phone','Country',...examples.one_use_questions,'Email address','E-mail','Count ry','Country (required)',
     'Country**','Country\\n','Country/','Remote role','Approved fixture answer'])('holds %s even with historical marks',question=>{
     expect(safeQuestionKey(question)).toBe('');
     expect(classifyAnswerQuestion(question,[question])).not.toBe('ORDINARY');

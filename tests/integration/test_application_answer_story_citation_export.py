@@ -67,6 +67,22 @@ class ApplicationAnswerStoryCitationExportTests(unittest.TestCase):
         self.store.engine.dispose()
         self.temp.cleanup()
 
+    def test_held_matching_with_approved_story_never_conflicts_or_returns_references(self):
+        for question in ("Describe a project", "Country", "Email"):
+            for expected in ({}, {"expected_fingerprint": "f" * 64}):
+                with self.subTest(question=question, expected=expected):
+                    response = self.client.post(self.export_url.replace("/export", "/match"),
+                                                json={"question": question, **expected})
+                    self.assertEqual(response.status_code, 200, response.text)
+                    body = response.json()
+                    self.assertTrue(body["review_gate"]["review_required"])
+                    if expected:
+                        self.assertEqual(body["review_gate"]["reason"], "CHANGED_ANSWER")
+                    self.assertEqual(body["story_references"], [])
+                    self.assertEqual(body["candidates"], [])
+                    self.assertNotIn(self.story["story_id"], response.text)
+                    self.assertNotIn("Maintained synthetic", response.text)
+
     def test_export_persists_provenance_only_citation_in_profile_scoped_history(self):
         response = self.client.post(self.export_url, json={
             "profile_id": "fixture",

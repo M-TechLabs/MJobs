@@ -54,32 +54,16 @@ import { JobDetailFacts } from './job-detail-facts';
 import { JobDecisionBrief } from './job-decision-brief';
 import { JobDetailActivity, type JobDetailActivityClient } from './job-detail-activity';
 import { JobSourceFilter } from './job-source-filter';
-import { classifyAnswerQuestion, isSensitiveAnswerQuestion, safeAnswerQuestions, suggestAnswers } from './answer-matching';
-import { ApplicationAnswerMatching } from './application-answer-matching';
+import { isSensitiveAnswerQuestion } from './answer-matching';
 import { confirmHeldAnswerOnce } from './owner-answer-approval';
-import {
-  createApplicationAnswerResumeClient,
-  hasBoundReviewScope,
-  resumeAndRevalidateAnswer,
-  type ApplicationAnswerReview,
-  type AnswerSaveReadback,
-  type ReviewedAnswer,
-} from './application-review-answers';
-import { ApplicationStoryReferenceWorkspace, type ApplicationStoryCitation } from './application-story-reference-workspace';
+import { hasBoundReviewScope, type ApplicationAnswerReview } from './application-review-answers';
 import { ApplicationJobTasks, JobTasks, type JobTaskApplicationOption } from './job-tasks';
 import { jobTasksClient } from './job-tasks-client';
 import { TaskReminderList } from './task-reminder-list';
 import { JobRiskSignalsPanel, type JobRiskSignalsResponse } from './job-risk-signals';
 import { RecruiterClassificationCard, type RecruiterClassification } from './recruiter-classification';
-import {
-  matchApplicationAnswers,
-  isRetryableAnswerMatchError,
-  type ApplicationAnswerMatchResponse,
-  type ApplicationAnswerSuggestionDraft,
-} from './application-answer-matching-client';
 import { ApplicationReviewQueue, selectApplicationReviewItems, type ReviewQueueApplication } from './application-review-queue';
 import { DailyReviewInboxConnected } from './daily-review-inbox-connected';
-import { replaceBankAnswer } from './answer-matching';
 import { ApplicationAdapterKnowledgePanel } from './application-adapter-knowledge';
 import { ApplicationPreviewConfidence } from './application-preview-confidence';
 import { ApplicationFollowUpReadback, type ApplicationFollowUpReadbackIdentity } from './application-follow-up-readback';
@@ -203,7 +187,6 @@ const applicationPriorityClient = createApplicationPriorityClient();
 const matchFeedbackClient = createMatchFeedbackClient();
 const companyPreferenceClient = createCompanyPreferenceClient();
 const companySaveClient = createCompanySaveClient();
-const applicationAnswerResumeClient = createApplicationAnswerResumeClient();
 const getApplicationPriority = (profileId:string,jobId:string) => applicationPriorityClient.load(profileId,jobId);
 const multipageApplicationPages:ApplicationMultipagePage[]=[
   {id:'contact',title:'Contact information',fields:[
@@ -237,9 +220,8 @@ type JobTracking = {disposition:'ACTIVE'|'SAVED'|'HIDDEN'|'NOT_INTERESTED';notes
 type JobRoutePlan = {distinct_count:number;all_options:{preferred_route:{authority:string}}[];destination_explanation?:RouteExplanationData|null};
 type Job = SalaryFields & {id:string; company_id:string; title:string; company:string; provider:string; location:string; remote_type:string; description:string; skills:string[]; alignment_fingerprint?:string; cover_letter_preview_fingerprint?:string; application_url:string; match_score:number|null; match_components?:Match['components']|null; application_priority_score?:number|null; application_priority_band?:'UNKNOWN'|'LOW'|'NORMAL'|'HIGH'; posting_count:number; posting_sources?:string[];search_evidence?:{remote_residence?:RemoteResidenceEvidence;work_arrangement?:string|null}; routes?:{id:string;provider:string;tenant:string;url:string;preferred_by_profile?:boolean;authority?:'VERIFIED_EMPLOYER'|'VERIFIED_ATS'|'TRUSTED_INTEGRATED_BOARD'|'DIRECT_EMPLOYER'|'AGGREGATOR'|'UNKNOWN';canonical_ats_identity?:{company_id:string;provider:string;tenant:string;requisition:string};adapter_knowledge?:{provider:string|null;adapter_status:'FIXTURE_ONLY'|'UNSUPPORTED'|'REVIEW_REQUIRED'|'UNKNOWN';external_submission_enabled:boolean};direct_employer_resolution?:{status:'ATS_CANDIDATE_FOUND'|'UNRESOLVED'|'AMBIGUOUS'|'NOT_AGGREGATOR';source_route_id:string;candidate_route_ids:string[]}}[]; tracking?:JobTracking; application?:{id:string;profile_id:string;job_id:string;title:string;company:string;state:string;target:string;document_version:number;pipeline_status?:string|null;pipeline_attribution?:string|null}|null; attributes:SalaryFields & {fictional?:boolean; captured_at?:string; source_type?:string; company_identity?:string; skill_evidence?:string; reported_posted_at?:string|null; certifications?:{id:string;name:string;strength:'REQUIRED'|'PREFERRED'|'NICE_TO_HAVE'|'UNKNOWN'}[]; salary?:{min:number;max:number;currency:string;period:string}[]; salary_source?:string; last_collected_at?:string; source_resolution?:SourceValueResolution|null}; match?:Match|null; match_explanation?:MatchExplanationProjection|null; postings?:{source:string;source_job_id:string;source_url?:string;application_url?:string;fetched_at:string;raw?:{submitted_fields?:{application_url?:string;reference_url?:string;source_details?:Record<string,unknown>}};snapshots:{sha256:string;retrieved_at:string}[]}[]};
 type ApplicationTracking = {status:string|null;attribution:'USER_REPORTED'|'EXTERNAL_USER_REPORTED'|null;notes:{id:string;text:string;sequence:number;timestamp:string}[];external_reports?:{source:string;applied_at:string;application_url?:string;sequence:number;timestamp:string}[];history:{type:'status'|'note'|'external_application';status?:string;attribution?:string;text?:string;source?:string;applied_at?:string;sequence:number;timestamp:string}[]};
-type Application = {id:string; title:string; company:string; state:string; target:string; job_id:string; profile_id:string; route_id?:string; route_choices?:{route_id:string;underlying_key:string;requested_mode:string;state:string}[]; route_explanation?:RouteExplanationData|null; adapter_knowledge?:{provider:string|null;tenant_identifier:string|null;basis:string;adapter_status:string;external_submission_enabled:boolean}; document_version:number; profile_version:string; fact_ids:string[]; trace:string[]; confirmation:Record<string,unknown>|null; question_preflight?:{result:'PASS'|'FAIL'|'UNKNOWN';reason:string|null;observed_at:string;is_current?:boolean|null;missing:{question_id:string;question:string;fact_ids?:string[];answer_ids?:string[];profile_paths?:string[];document_kinds?:string[];application_context?:string[]}[]}|null; review_blockers?:ReviewQueueApplication['review_blockers']; pipeline_status?:string|null; pipeline_attribution?:string|null; external_reports?:{source:string;applied_at:string;application_url?:string;sequence:number;timestamp:string}[]; answer_bank?:Answer[]; attempts?:{id:string;state:string;started_at:string;steps:string[]}[]};
-type AnswerConfidencePolicy = {minimum_saved_answer_confidence:number;minimum_question_match_confidence:number};
-type AnswerDraft = {question:string;text:string;answer_id?:string;reviewed:boolean;resumeReview?:ApplicationAnswerReview;savedReadback?:AnswerSaveReadback;storyCitation?:ApplicationStoryCitation;bankConfidence?:number;bankConsent?:boolean;matchResponse?:ApplicationAnswerMatchResponse|null;matchRequestId?:string;matchLoading?:boolean;matchError?:string;matchRetryable?:boolean};
+type Application = {id:string; title:string; company:string; state:string; target:string; job_id:string; profile_id:string; route_id?:string; route_choices?:{route_id:string;underlying_key:string;requested_mode:string;state:string}[]; route_explanation?:RouteExplanationData|null; adapter_knowledge?:{provider:string|null;tenant_identifier:string|null;basis:string;adapter_status:string;external_submission_enabled:boolean}; document_version:number; profile_version:string; fact_ids:string[]; trace:string[]; confirmation:Record<string,unknown>|null; question_preflight?:{result:'PASS'|'FAIL'|'UNKNOWN';reason:string|null;observed_at:string;is_current?:boolean|null;missing:{question_id:string;question:string;fact_ids?:string[];answer_ids?:string[];profile_paths?:string[];document_kinds?:string[];application_context?:string[]}[]}|null; review_blockers?:ReviewQueueApplication['review_blockers']; pipeline_status?:string|null; pipeline_attribution?:string|null; external_reports?:{source:string;applied_at:string;application_url?:string;sequence:number;timestamp:string}[];  attempts?:{id:string;state:string;started_at:string;steps:string[]}[]};
+type AnswerDraft = {question:string;text:string;reviewed:boolean;resumeReview?:ApplicationAnswerReview};
 type Doc = GeneratedDocument;
 const jobDetailActivityClient: JobDetailActivityClient = {
   readTracking: (profileId, applicationId) => api<ApplicationTracking>(`/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}/tracking`),
@@ -332,7 +314,6 @@ const defaultAITaskSettings = ():AITaskSettings => Object.fromEntries(
   aiTaskRows.map(({key})=>[key,{provider:'disabled',model:null}])
 ) as AITaskSettings;
 const defaultAICostPolicy = ():AICostPolicy => ({minimum_score:75,max_input_candidates:5000,max_ai_candidates:75,max_document_candidates:20});
-const defaultAnswerConfidencePolicy = ():AnswerConfidencePolicy => ({minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.75});
 const newFact = ():Fact => ({id:crypto.randomUUID(),kind:'skill',text:'',source:'',confidence:100,verified:false,user_approved:false});
 const newAnswer = ():Answer => ({id:crypto.randomUUID(),question:'',text:'',source:'Manual entry',confidence:100,verified:false,user_approved:false});
 const newProfile = ():Profile => ({id:crypto.randomUUID(),name:'',email:'',facts:[],answers:[],contact:{},preferences:{}});
@@ -558,9 +539,6 @@ function App() {
   const [applicationNoteRequestId,setApplicationNoteRequestId]=useState(()=>crypto.randomUUID());
   const applicationStatusRequestIds=useRef(new Map<string,string>());
   const [answerDrafts,setAnswerDrafts]=useState<AnswerDraft[]>([]);
-  const [answerConfidencePolicy,setAnswerConfidencePolicy]=useState<AnswerConfidencePolicy>(defaultAnswerConfidencePolicy);
-  const [answerConfidencePolicyDraft,setAnswerConfidencePolicyDraft]=useState<AnswerConfidencePolicy>(defaultAnswerConfidencePolicy);
-  const [answerConfidencePolicyProfileId,setAnswerConfidencePolicyProfileId]=useState('');
   const [docs,setDocs]=useState<Doc[]>([]);
   const [documentArchive,setDocumentArchive]=useState<ArchivableDocument[]>([]);
   const [documentArchiveLoading,setDocumentArchiveLoading]=useState(false);
@@ -1358,15 +1336,6 @@ function App() {
     });
     return ()=>{if(reviewQueueSequence.current===sequence)reviewQueueSequence.current++;};
   },[tab,profileId,apps]);
-  useEffect(()=>{
-    let current=true;const selected=profileId;const defaults=defaultAnswerConfidencePolicy();
-    setAnswerConfidencePolicy(defaults);setAnswerConfidencePolicyDraft(defaults);setAnswerConfidencePolicyProfileId('');
-    if(!selected)return()=>{current=false;};
-    void api<{policy:AnswerConfidencePolicy}>(`/profiles/${encodeURIComponent(selected)}/application-answer-confidence-thresholds`)
-      .then(result=>{if(current&&profileRef.current===selected){setAnswerConfidencePolicy(result.policy);setAnswerConfidencePolicyDraft(result.policy);setAnswerConfidencePolicyProfileId(selected);}})
-      .catch(error=>{if(current&&profileRef.current===selected)setError(String(error));});
-    return()=>{current=false;};
-  },[profileId]);
   useEffect(() => {const sequence=++editorSequence.current;++appSequence.current;profileBaselineRef.current=null;localStorage.setItem('mjobs-profile',profileId);setApplicationLoading(null);setSearchProfiles([]);setHistoryReopen(null);setSearchProfilesLoadedFor('');searchSelectionHydratedProfile.current='';clearSearchScheduleDrafts();setSelectedSearchProfileId('');setJobSourceId('');setShowDismissed(false);setShowBlacklisted(false);setApplicationPipelineStatus('');setApplicationCapability('');setDetail(null);setSelectedApp(null);setRequestedApplicationReadback(null);setSuccessfulApplicationReadback(null);setApplicationTracking(null);setApplicationStatusDraft('');setApplicationNoteDraft('');setApplicationNoteRequestId(crypto.randomUUID());externalCaptureRequestId.current=crypto.randomUUID();setExternalCompany('');setExternalTitle('');setExternalUrl('');setExternalDescription('');setExternalAppliedAt(localDateTimeInput());setDocs([]);setResumes([]);setApps([]);setOps([]);resetCompanySourcesPagination();setAITaskSettings(defaultAITaskSettings());setAITaskFallbacks({});setAISettingsProfileId('');setAISettingsReadError(null);setAISettingsLoading(!!profileId);void refresh(profileId).catch(e=>setError(String(e)));if(profileId){void api<Profile>('/profiles/'+encodeURIComponent(profileId)).then(p=>{if(sequence===editorSequence.current&&p.id===profileRef.current){const loaded={...p,contact:p.contact||{},preferences:p.preferences||{},facts:(p.facts||[]).map(f=>({...f,id:f.fact_id||f.id}))};setEditor(loaded);profileBaselineRef.current=loaded;}}).catch(e=>setError(String(e)));void api<{resumes:Resume[]}>('/profiles/'+encodeURIComponent(profileId)+'/resumes').then(r=>{if(sequence===editorSequence.current&&profileId===profileRef.current)setResumes(r.resumes);}).catch(e=>setError(String(e)));void api<{tasks:AITaskSettings;fallback_capabilities:AITaskFallbacks}>(`/profiles/${encodeURIComponent(profileId)}/ai-task-settings`).then(r=>{if(sequence===editorSequence.current&&profileId===profileRef.current){setAITaskSettings(r.tasks);setAITaskFallbacks(r.fallback_capabilities);setAISettingsProfileId(profileId);}}).catch(e=>{if(sequence===editorSequence.current&&profileId===profileRef.current)setAISettingsReadError({profileId,message:e instanceof Error?e.message:String(e)});}).finally(()=>{if(sequence===editorSequence.current)setAISettingsLoading(false);});}else setAISettingsLoading(false);},[profileId]);
   useEffect(()=>{
     if(!profileId||searchProfilesLoadedFor!==profileId||searchSelectionHydratedProfile.current===profileId)return;
@@ -1821,9 +1790,7 @@ function App() {
   async function showApp(id:string,summary?:Pick<Application,'id'|'profile_id'|'title'|'company'>,navigate=true) {
     const sequence=++appSequence.current;const trackingSequence=++applicationTrackingSequence.current;const selected=profileRef.current;
     if(!selected)return;
-    // A new readback invalidates advisory matches, even when the same application returns.
-    setAnswerDrafts(rows=>rows.map(row=>({...row,matchRequestId:undefined,matchResponse:null,
-      matchLoading:false,matchError:'',matchRetryable:false})));
+    setAnswerDrafts(rows=>rows.filter(row=>!row.resumeReview));
     // Explicit selection wins over a still-pending restored selection.
     if(navigate)applicationRestoreProfile.current=selected;
     const readback={sequence,profileId:selected,applicationId:id};
@@ -1831,7 +1798,7 @@ function App() {
     setApplicationLoading({sequence,profileId:selected,id});
     try {
     const listSummary=summary||apps.find(row=>row.id===id);
-    const [application,documents,answerBank,tracking]=await Promise.all([api<Application>('/profiles/'+encodeURIComponent(selected)+'/applications/'+encodeURIComponent(id)),api<{documents:Doc[]}>('/profiles/'+encodeURIComponent(selected)+'/applications/'+encodeURIComponent(id)+'/documents'),api<{answers:Answer[]}>('/profiles/'+encodeURIComponent(selected)+'/applications/'+encodeURIComponent(id)+'/answers'),api<ApplicationTracking>('/profiles/'+encodeURIComponent(selected)+'/applications/'+encodeURIComponent(id)+'/tracking')]);
+    const [application,documents,tracking]=await Promise.all([api<Application>('/profiles/'+encodeURIComponent(selected)+'/applications/'+encodeURIComponent(id)),api<{documents:Doc[]}>('/profiles/'+encodeURIComponent(selected)+'/applications/'+encodeURIComponent(id)+'/documents'),api<ApplicationTracking>('/profiles/'+encodeURIComponent(selected)+'/applications/'+encodeURIComponent(id)+'/tracking')]);
     if(sequence!==appSequence.current||selected!==profileRef.current||application.profile_id!==selected||application.id!==id)return;
     const answerExport=documents.documents.filter(document=>document.kind==='application-answer-export').sort((left,right)=>right.version-left.version)[0];
     let answerText:string|null=null;
@@ -1840,7 +1807,7 @@ function App() {
     localStorage.setItem(`mjobs-selected-application:${selected}`,id);applicationRestoreProfile.current=selected;
     const sameEditScope=selectedAppRef.current?.id===id&&selectedAppRef.current?.profile_id===selected;
     const previousStatus=applicationTrackingRef.current?.status||'';
-    setSelectedApp({...listSummary,...application,title:application.title||listSummary?.title||'',company:application.company||listSummary?.company||'',answer_bank:answerBank.answers});
+    setSelectedApp({...listSummary,...application,title:application.title||listSummary?.title||'',company:application.company||listSummary?.company||''});
     // Readback refreshes saved data, but must not erase newer local edits.
     // A pristine status follows the server; a user-selected stage stays local.
     if(trackingSequence===applicationTrackingSequence.current){
@@ -2077,66 +2044,11 @@ function App() {
       Object.entries(preferences).filter(([key])=>!nonMatchingPreferences.has(key)));
     return JSON.stringify(factProjection(clean.facts))!==JSON.stringify(factProjection(baseline.facts))||stable(matchingPreferences(clean.preferences))!==stable(matchingPreferences(baseline.preferences||{}));
   }
-  async function findApplicationAnswerMatches(index:number) {
-    const draft=answerDraftsRef.current[index];
-    const application=selectedAppRef.current;
-    const selectedProfile=profileRef.current;
-    if(!draft||!application||!selectedProfile||!draft.question.trim()||classifyAnswerQuestion(draft.question)!=='ORDINARY'||
-      !hasCurrentApplicationReadback(selectedProfile,application.id))return;
-    if(answerConfidencePolicyProfileId!==selectedProfile){
-      setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index?{...row,matchError:'Load the active profile answer thresholds before looking up reusable answers.',matchRetryable:false}:row));
-      return;
-    }
-    const requestScope={profileId:selectedProfile,applicationId:application.id,question:draft.question};
-    const requestId=crypto.randomUUID();
-    // Readback identity changes on application refresh; ordinary tab navigation
-    // keeps the same context and must still let a pending lookup settle.
-    const requestReadback=requestedApplicationReadbackRef.current;
-    const isCurrentApplication=()=>requestedApplicationReadbackRef.current===requestReadback&&
-      profileRef.current===selectedProfile&&selectedAppRef.current?.id===application.id&&
-      hasCurrentApplicationReadback(selectedProfile,application.id);
-    // An edit, removal or newer request retires this row identity. Comparing the
-    // question alone would accept an older response after an A -> B -> A edit.
-    const updateRequest=(change:Partial<AnswerDraft>)=>{
-      if(!isCurrentApplication())return;
-      setAnswerDrafts(rows=>!isCurrentApplication()?rows:rows.map(row=>
-        row.matchRequestId===requestId?{...row,...change}:row));
-    };
-    setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index&&row.question===draft.question?
-      {...row,matchRequestId:requestId,matchResponse:null,matchLoading:true,matchError:'',matchRetryable:false}:row));
-    const getActiveScope=()=>({
-      profileId:profileRef.current,
-      applicationId:selectedAppRef.current?.id||'',
-      question:answerDraftsRef.current[index]?.question||'',
-    });
-    try {
-      const response=await matchApplicationAnswers(requestScope,getActiveScope);
-      updateRequest({matchResponse:response});
-    } catch (failure) {
-      updateRequest({matchResponse:null,matchError:failure instanceof Error?failure.message:'Could not load saved answer matches.',
-        matchRetryable:isRetryableAnswerMatchError(failure)});
-    } finally {
-      updateRequest({matchLoading:false});
-    }
-  }
-  function applyApplicationAnswerSuggestion(index:number,suggestion:ApplicationAnswerSuggestionDraft) {
-    const draft=answerDraftsRef.current[index];
-    if(!draft||!hasCurrentApplicationReadback(suggestion.profile_id,suggestion.application_id)||
-      profileRef.current!==suggestion.profile_id||selectedAppRef.current?.id!==suggestion.application_id||
-      draft.question!==suggestion.question||isSensitiveAnswerQuestion(draft.question)||!suggestion.verified||!suggestion.user_approved||
-      suggestion.confidence<answerConfidencePolicy.minimum_saved_answer_confidence||
-      suggestion.score<answerConfidencePolicy.minimum_question_match_confidence)return;
-    setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index&&row.question===suggestion.question?{
-      ...row,text:suggestion.text,answer_id:suggestion.answer_id,savedReadback:undefined,reviewed:false,bankConsent:false,bankConfidence:undefined,
-    }:row));
-  }
   async function exportAnswers() {
     if(!selectedApp||!profileId)throw new Error('Select an application and profile before exporting answers');
-    const items=answerDrafts.map(({question,text,answer_id,reviewed})=>({question,text,...(answer_id?{answer_id}:{}),reviewed}));
-    const citations=answerDrafts.flatMap((draft,item_index)=>draft.storyCitation? [{
-      item_index,story_id:draft.storyCitation.story_id,revision:draft.storyCitation.revision,
-      fact_provenance:draft.storyCitation.fact_provenance,
-    }]:[]);
+    if(answerDrafts.some(row=>row.resumeReview))throw new Error('One-time answers cannot be exported.');
+    const items=answerDrafts.map(({question,text,reviewed})=>({question,text,reviewed}));
+    const citations:never[]=[];
     const result=await api<{document_id:string;story_citation_count:number}>(`/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(selectedApp.id)}/answers/export`,{method:'POST',body:JSON.stringify({profile_id:profileId,items,citations})});
     await showApp(selectedApp.id);setNotice(`Reviewed answer export saved as document ${result.document_id.slice(0,10)}.`);
   }
@@ -2152,9 +2064,7 @@ function App() {
   async function refreshReviewedCoverLetter(outcome:'APPROVED'|'PREPARED',applicationId:string,version:number,selectionSequence:number) {
     const selectedProfile=profileRef.current;
     if(!selectedProfile||!hasCurrentApplicationReadback(selectedProfile,applicationId)||appSequence.current!==selectionSequence)return;
-    if(outcome==='PREPARED')setAnswerDrafts(rows=>rows.map(row=>({...row,answer_id:undefined,reviewed:false,
-      bankConsent:false,bankConfidence:undefined,storyCitation:undefined,
-      matchRequestId:undefined,matchResponse:null,matchError:'',matchLoading:false,matchRetryable:false})));
+    if(outcome==='PREPARED')setAnswerDrafts([]);
     const refresh=showApp(applicationId,undefined,false);const refreshSequence=appSequence.current;
     await refresh;
     if(profileRef.current!==selectedProfile||selectedAppRef.current?.id!==applicationId||appSequence.current!==refreshSequence)return;
@@ -2178,14 +2088,12 @@ function App() {
     if(profileRef.current!==selectedProfile||appSequence.current!==sequence)return;
     // Keep draft text visible, but require a fresh acknowledgement for the new
     // immutable preparation snapshot and its current answer bank.
-    setAnswerDrafts(rows=>rows.map(row=>({...row,answer_id:undefined,reviewed:false,
-      bankConsent:false,bankConfidence:undefined,storyCitation:undefined,
-      matchRequestId:undefined,matchResponse:null,matchError:'',matchLoading:false,matchRetryable:false})));
+    setAnswerDrafts([]);
     await showApp(selectedApplication,undefined,false);
     setNotice(`Current application documents are revision ${refreshed.document_version} for the saved profile. Earlier document revisions and audit history remain available. Run a local dry run to create a fresh ATS question preflight for this revision. Nothing was submitted.`);
   }
   function editAnswerQuestion(index:number,question:string) {
-    setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,question,text:row.answer_id?'':row.text,answer_id:undefined,resumeReview:undefined,savedReadback:undefined,reviewed:false,storyCitation:undefined,bankConsent:false,bankConfidence:undefined,matchRequestId:undefined,matchResponse:null,matchError:'',matchLoading:false,matchRetryable:false}:row));
+    setAnswerDrafts(rows=>rows.map((row,i)=>i===index&&!row.resumeReview?{question,text:row.text,reviewed:false}:row));
   }
   async function reviewPreflightQuestion(item:{question_id:string;question:string}) {
     if(!selectedApp||!profileId)throw new Error('Select an application and profile before reviewing a required question.');
@@ -2194,65 +2102,10 @@ function App() {
     if(profileRef.current!==selectedProfile||selectionSequence!==appSequence.current||selectedAppRef.current?.id!==selectedApplication)return;
     if(!hasBoundReviewScope(review,selectedProfile,selectedApplication,item.question_id)||review.question.text!==item.question)
       throw new Error('The required question changed while its review was loading. Reload the application before continuing.');
-    const existing=answerDrafts.findIndex(row=>row.question===item.question);
-    if(existing>=0){setAnswerDrafts(rows=>rows.map((row,index)=>index===existing?{...row,resumeReview:review,savedReadback:undefined}:row));document.getElementById(`application-answer-question-${existing}`)?.focus();return;}
-    setAnswerDrafts(rows=>rows.some(row=>row.question===item.question)?rows:[...rows,{question:item.question,text:'',reviewed:false,resumeReview:review}]);
+    // Never seed an owner answer from another field, story or earlier draft.
+    setAnswerDrafts(rows=>[...rows.filter(row=>row.resumeReview?.question.question_id!==item.question_id),
+      {question:item.question,text:'',reviewed:false,resumeReview:review}]);
     setNotice('Required question added to this application’s answer review.');
-  }
-  async function saveReviewedAnswerToBank(index:number) {
-    const draft=answerDrafts[index];
-    if(!draft||!selectedApp||!profileId)throw new Error('Select an application and profile before saving an answer.');
-    if(classifyAnswerQuestion(draft.question)!=='ORDINARY')throw new Error('This answer requires one-time approval for this application.');
-    if(!draft.question.trim()||!draft.text.trim()||!draft.reviewed)throw new Error('Review the exact question and answer for this application first.');
-    if(!draft.bankConsent||!Number.isInteger(draft.bankConfidence)||draft.bankConfidence!<0||draft.bankConfidence!>100)throw new Error('Confirm accuracy and future reuse, then choose a confidence from 0 to 100.');
-    const selectedProfile=profileId;const selectedApplication=selectedApp.id;const selectionSequence=appSequence.current;
-    const current=await api<Profile>('/profiles/'+encodeURIComponent(selectedProfile));
-    if(profileRef.current!==selectedProfile||selectionSequence!==appSequence.current||selectedApp?.id!==selectedApplication)return;
-    const summary=apps.find(row=>row.id===selectedApplication);
-    const answer:Answer={id:crypto.randomUUID(),question:draft.question.trim(),text:draft.text.trim(),source:`Reviewed for ${summary?.company||selectedApp.company||'application'} — ${summary?.title||selectedApp.title||selectedApplication}`,confidence:draft.bankConfidence!,verified:true,user_approved:true};
-    // Replace an exact normalized bank question with a new version identity. The profile store
-    // deliberately revokes approval when an existing answer is substantively edited.
-    const answers=replaceBankAnswer(current.answers,answer);
-    const payload={id:current.id,name:current.name,email:current.email,...(current.version?{expected_version:current.version}:{}),contact:current.contact||{},preferences:current.preferences||{},facts:(current.facts||[]).map(({id,fact_id,kind,text,source,confidence,verified,user_approved})=>({id:fact_id||id,kind,text,source,confidence,verified,user_approved})),answers:answers.map(({id,question,text,source,confidence,verified,user_approved})=>({id,question,text,source,confidence,verified,user_approved}))};
-    try{await api('/profiles',{method:'PUT',body:JSON.stringify(payload)});}catch(error){if(error instanceof Error&&/409|conflict|profile changed/i.test(error.message))throw new Error('Profile changed while this answer was being saved. Your answer was not added; confirm the current profile, then review and save again.');throw error;}
-    const saved=await api<Profile>('/profiles/'+encodeURIComponent(selectedProfile));
-    if(profileRef.current!==selectedProfile||selectionSequence!==appSequence.current||selectedApp?.id!==selectedApplication)return;
-    const persisted=saved.answers.find(row=>row.id===answer.id&&row.user_approved===true&&row.verified===true&&row.question===answer.question&&row.text===answer.text);
-    if(!persisted||!saved.version)throw new Error('The saved answer was not confirmed by the durable Answer Bank readback. Review and save it again.');
-    const savedReadback:AnswerSaveReadback={answer:persisted as ReviewedAnswer,profile_version:saved.version,external_submission:'OFF'};
-    setSelectedApp(currentApp=>currentApp?.id===selectedApplication?{...currentApp,answer_bank:saved.answers||[]}:currentApp);
-    setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index?{...row,answer_id:answer.id,savedReadback,bankConsent:false}:row));
-    setNotice(`Reviewed answer saved to this profile's Answer Bank at ${answer.confidence}% confidence. It still requires review for each application.`);
-  }
-  async function resumeReviewedAnswer(index:number) {
-    const draft=answerDrafts[index];
-    if(!draft||!selectedApp||!profileId||!draft.resumeReview||!draft.savedReadback)
-      throw new Error('Save and read back the exact reviewed answer before resuming this application.');
-    if(selectedApp.profile_id!==profileId||selectedApp.profile_version!==draft.savedReadback.profile_version)
-      throw new Error('Resume and prepare the current saved profile revision before continuing.');
-    if(selectedApp.question_preflight?.is_current!==true)
-      throw new Error('Run a local dry run to create a fresh ATS question preflight for this revision before resuming.');
-    // Obtain current form evidence from the scoped review endpoint before
-    // submitting. A changed question/form requires explicit new review.
-    const selectedProfile=profileId;const selectedApplication=selectedApp.id;const selectionSequence=appSequence.current;
-    const currentReview=await api<ApplicationAnswerReview>( '/profiles/'+encodeURIComponent(profileId)+'/applications/'+encodeURIComponent(selectedApp.id)+'/answer-review-resumes/questions/'+encodeURIComponent(draft.resumeReview.question.question_id));
-    if(!hasBoundReviewScope(currentReview,profileId,selectedApp.id,draft.resumeReview.question.question_id)||
-      currentReview.profile_version!==draft.savedReadback.profile_version||
-      currentReview.form_fingerprint!==draft.resumeReview.form_fingerprint||
-      currentReview.question.fingerprint!==draft.resumeReview.question.fingerprint||
-      currentReview.question.text!==draft.resumeReview.question.text)
-      throw new Error('The form or reviewed question changed. Review the current question again before resuming.');
-    if(profileRef.current!==selectedProfile||appSequence.current!==selectionSequence||selectedAppRef.current?.id!==selectedApplication)
-      throw new Error('The active profile or application changed. Reload it before continuing.');
-    const activeDraft=answerDraftsRef.current[index];
-    if(activeDraft?.resumeReview!==draft.resumeReview||activeDraft?.savedReadback!==draft.savedReadback||
-      activeDraft.question!==draft.question||activeDraft.text!==draft.text)
-      throw new Error('The reviewed answer changed. Review and save it again before resuming.');
-    await resumeAndRevalidateAnswer(applicationAnswerResumeClient,selectedProfile,selectedApplication,currentReview,draft.savedReadback,crypto.randomUUID());
-    if(profileRef.current!==selectedProfile||selectionSequence!==appSequence.current||selectedAppRef.current?.id!==selectedApplication)return;
-    await showApp(selectedApplication,undefined,false);
-    await refresh(selectedProfile);
-    setNotice('Fresh application validation passed for the exact approved answer and current form. The paused mock application resumed locally. Nothing was submitted.');
   }
   async function confirmHeldAnswerForApplication(index:number) {
     const draft=answerDrafts[index];
@@ -2275,6 +2128,7 @@ function App() {
     const activeDraft=answerDraftsRef.current[index];
     if(profileRef.current!==selectedProfile||appSequence.current!==selectionSequence
         ||selectedAppRef.current?.id!==selectedApplication
+        ||activeDraft?.resumeReview?.question.question_id!==review.question.question_id
         ||activeDraft?.question!==draft.question||activeDraft?.text!==draft.text
         ||activeDraft?.reviewed!==true)
       throw new Error('The selected application or answer changed. Review it again before confirming.');
@@ -2283,22 +2137,12 @@ function App() {
     );
     if(profileRef.current!==selectedProfile||appSequence.current!==selectionSequence
         ||selectedAppRef.current?.id!==selectedApplication)return;
-    setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index
-      ?{...row,text:'',answer_id:undefined,resumeReview:undefined,savedReadback:undefined,reviewed:false}
-      :row));
+    setAnswerDrafts(rows=>rows.filter((_,rowIndex)=>rowIndex!==index));
     await showApp(selectedApplication,undefined,false);
     await refresh(selectedProfile);
-    setNotice(`One-use owner approval was consumed for ${review.question.text}. Application state: ${result.state}. The answer was not saved to the Answer Bank; another use requires a new screen confirmation.`);
-  }
-  async function saveAnswerConfidencePolicy() {
-    if(!profileId||answerConfidencePolicyProfileId!==profileId)throw new Error('Load the active profile confidence settings before saving.');
-    const selected=profileId;
-    const result=await api<{policy:AnswerConfidencePolicy}>(`/profiles/${encodeURIComponent(selected)}/application-answer-confidence-thresholds`,{
-      method:'PUT',body:JSON.stringify(answerConfidencePolicyDraft),
-    });
-    if(profileRef.current!==selected)return;
-    setAnswerConfidencePolicy(result.policy);setAnswerConfidencePolicyDraft(result.policy);
-    setNotice('Application answer thresholds saved for this profile. Existing answer approval and per-application review requirements remain in effect.');
+    setNotice(result.remaining_question_ids?.length
+      ?'Answer confirmed for this attempt. Still to confirm within two minutes — '+result.remaining_question_ids.join(', ')
+      :'One-time confirmation consumed. Current local application state is '+result.state+'.');
   }
   function setContact(key:keyof Contact,value:string) { setEditor(current=>({...current,contact:{...current.contact,[key]:value}})); }
   function setPreference(key:keyof Preferences,value:unknown) { setEditor(current=>({...current,preferences:{...current.preferences,[key]:value}})); }
@@ -3443,106 +3287,26 @@ function App() {
           <div className="toolbar">
             <div>
               <h3>Application answers</h3>
-              <p>Saved answers are available only for {safeAnswerQuestions.join(', ')}. Review each match for this application. Every other question needs your one-time approval. Nothing is filled into or submitted to an employer.</p>
+              <p>Every application question requires your one-time approval. Open each required question in the preflight below. Saved answers and stories cannot fill these fields.</p>
             </div>
             <button type="button" onClick={()=>setAnswerDrafts(rows=>[...rows,{question:'',text:'',reviewed:false}])}>Add question</button>
           </div>
-          <section className="panel" aria-label="Application answer confidence thresholds">
-            <h3>Reusable answer confidence thresholds</h3>
-            <p>These profile settings can make answer reuse more selective. They never approve an answer or permit sensitive or legal answers to be reused.</p>
-            {answerConfidencePolicyProfileId!==profileId?<p role="status">Loading the active profile's answer thresholds…</p>:<>
-              <div className="two-col">
-                <label>Minimum saved answer confidence (%)<input aria-label="Minimum saved answer confidence" type="number" min={80} max={100} step={1} value={answerConfidencePolicyDraft.minimum_saved_answer_confidence} disabled={!!busy} onChange={event=>setAnswerConfidencePolicyDraft(current=>({...current,minimum_saved_answer_confidence:Number(event.target.value)}))}/></label>
-                <label>Minimum question match confidence (%)<input aria-label="Minimum question match confidence" type="number" min={75} max={100} step={1} value={Math.round(answerConfidencePolicyDraft.minimum_question_match_confidence*100)} disabled={!!busy} onChange={event=>setAnswerConfidencePolicyDraft(current=>({...current,minimum_question_match_confidence:Number(event.target.value)/100}))}/></label>
-              </div>
-              <p className="muted">Current thresholds: answer {answerConfidencePolicy.minimum_saved_answer_confidence}%; question match {Math.round(answerConfidencePolicy.minimum_question_match_confidence*100)}%. Changes apply after saving. The supported range preserves the existing 80% answer and 75% question-match floors.</p>
-              <button type="button" disabled={!!busy||!profileId||JSON.stringify(answerConfidencePolicyDraft)===JSON.stringify(answerConfidencePolicy)} onClick={()=>void action('Saving answer thresholds',saveAnswerConfidencePolicy)}>Save answer thresholds</button>
-            </>}
-          </section>
           {answerDrafts.map((draft,index)=>{
-            const sensitive=isSensitiveAnswerQuestion(draft.question);
-            const classification=classifyAnswerQuestion(draft.question);
-            const held=classification!=='ORDINARY';
-            const suggestions=held||answerConfidencePolicyProfileId!==profileId?[]:suggestAnswers(draft.question,selectedApp.answer_bank||[],answerConfidencePolicy).filter(({answer,match})=>answer.confidence>=answerConfidencePolicy.minimum_saved_answer_confidence&&match.score>=answerConfidencePolicy.minimum_question_match_confidence);
-            const selected=suggestions.find(item=>item.answer.id===draft.answer_id);
             return <fieldset className="fact" key={index}>
-              <legend>Question {index+1}</legend>
-              <label>Employer question<textarea id={`application-answer-question-${index}`} maxLength={2000} value={draft.question} onChange={e=>editAnswerQuestion(index,e.target.value)}/></label>
-              {sensitive&&<p className="safety">Sensitive or legal question: enter your answer for this application. Reusable answers are not suggested.</p>}
-              {!sensitive&&classification==='UNKNOWN'&&<p className="safety">Enter an answer for this application only. This question requires one-time approval.</p>}
-              {!held&&<ApplicationAnswerMatching
-                profileId={profileId}
-                applicationId={selectedApp.id}
-                question={draft.question}
-                response={draft.matchResponse||null}
-                loading={!!draft.matchLoading}
-                error={draft.matchError||null}
-                minimumConfidence={answerConfidencePolicy.minimum_saved_answer_confidence}
-                minimumMatchScore={answerConfidencePolicy.minimum_question_match_confidence}
-                onFindMatches={()=>void findApplicationAnswerMatches(index)}
-                onRetry={draft.matchRetryable?()=>void findApplicationAnswerMatches(index):undefined}
-                onSelectDraft={suggestion=>applyApplicationAnswerSuggestion(index,suggestion)}
-              />}
-              {!held&&<ApplicationStoryReferenceWorkspace
-                key={`${profileId}:${selectedApp.id}:${draft.question}`}
-                profile_id={profileId}
-                application_id={selectedApp.id}
-                question={draft.question}
-                client={{
-                  load: async scope => {
-                    const response = await matchApplicationAnswers(
-                      {
-                        profileId: scope.profile_id,
-                        applicationId: scope.application_id,
-                        question: scope.question,
-                      },
-                      () => ({
-                        profileId: scope.profile_id,
-                        applicationId: scope.application_id,
-                        question: scope.question,
-                      }),
-                    );
-                    return {
-                      profile_id: response.profile_id,
-                      application_id: response.application_id,
-                      question: response.question,
-                      story_references: response.story_references,
-                    };
-                  },
-                }}
-                onCitationChange={citation=>setAnswerDrafts(rows=>rows.map((row,rowIndex)=>{
-                  if(rowIndex!==index||row.question!==draft.question)return row;
-                  if(!citation)return {...row,storyCitation:undefined};
-                  if(citation.profile_id!==profileId||citation.application_id!==selectedApp.id||
-                    citation.question!==row.question)return row;
-                  return {...row,storyCitation:citation};
-                }))}
-              />}
-              {draft.storyCitation&&<p className="muted">The reviewed story and fact references will be retained with this answer’s export. They do not change answer text or enter the TXT file.</p>}
-              {draft.answer_id&&!selected&&<p className="safety">The selected reusable answer no longer meets the active profile's saved confidence thresholds. Choose another eligible answer or replace this text with a manually reviewed answer.</p>}
-              {selected&&<div className="provenance" aria-label={`Selected reusable answer for question ${index+1}`}>
-                <p>Exact contact label · match score {Math.round(selected.match.score*100)}% · saved-answer confidence {selected.answer.confidence}%</p>
-                <p>Saved question: {selected.answer.question} · Provenance: {selected.answer.source}</p>
-                <p>Selected draft only. Review this exact answer for the application before export.</p>
+              <legend>Question {index+1} {draft.resumeReview?.question.question_id}</legend>
+              <label>Employer question<textarea id={'application-answer-question-'+index} maxLength={2000} readOnly={!!draft.resumeReview} value={draft.question} onChange={e=>editAnswerQuestion(index,e.target.value)}/></label>
+              {isSensitiveAnswerQuestion(draft.question)&&<p className="safety">Sensitive or legal question. Enter your answer for this application only.</p>}
+              <label>Answer<textarea autoComplete="off" maxLength={10000} value={draft.text} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,text:e.target.value,reviewed:false}:row))}/></label>
+              <label className="consent"><input type="checkbox" checked={draft.reviewed} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,reviewed:e.target.checked}:row))}/> I reviewed this exact answer for this job</label>
+              {draft.resumeReview&&<div className="provenance" aria-label={'One-use owner approval for '+draft.resumeReview.question.question_id}>
+                <p>Confirm this answer for this application only. The last required confirmation runs one local mock submission. Each confirmation expires after two minutes.</p>
+                <button type="button" className="primary" disabled={!!busy||!draft.reviewed||!draft.text.trim()||selectedApp.target!=='MOCK'||operationMode!=='FIXTURE'||selectedApp.question_preflight?.is_current!==true} onClick={()=>void action('Confirming held answer once for this application',()=>confirmHeldAnswerForApplication(index))}>Confirm and continue this mock application once</button>
               </div>}
-              {!held&&!draft.answer_id&&suggestions.length>0&&<div className="provenance" aria-label={`Reusable answer suggestions for question ${index+1}`}>
-                <p>Suggested saved answers. These scores compare question text with exact normalization, bounded edit distance, or a small local synonym list; they do not judge answer meaning.</p>
-                {suggestions.map(({answer,match})=><div key={answer.id}>
-                  <p>Exact contact label · match score {Math.round(match.score*100)}% · saved-answer confidence {answer.confidence}%</p>
-                  <p>Saved question: {answer.question} · Provenance: {answer.source}</p>
-                  <button type="button" onClick={()=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,text:answer.text,answer_id:answer.id,savedReadback:undefined,reviewed:false,bankConsent:false,bankConfidence:undefined}:row))}>Use saved answer (review required)</button>
-                </div>)}
-              </div>}
-              <label>Answer<textarea maxLength={10000} value={draft.text} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,text:e.target.value,answer_id:undefined,savedReadback:undefined,reviewed:false,bankConsent:false}:row))}/></label>
-              <label className="consent"><input type="checkbox" checked={draft.reviewed} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,reviewed:e.target.checked,bankConsent:e.target.checked?row.bankConsent:false}:row))}/> I reviewed this exact answer for this job</label>
-              {held&&draft.resumeReview&&<div className="provenance" aria-label={`One-use owner approval for question ${index+1}`}><p>This question stays held until you confirm the exact wording and answer here. Confirmation runs one current local mock submission for this application only; it does not save the answer to the Answer Bank, and another use needs another confirmation.</p><button type="button" className="primary" disabled={!!busy||!draft.reviewed||!draft.text.trim()||selectedApp.target!=='MOCK'||operationMode!=='FIXTURE'||selectedApp.question_preflight?.is_current!==true} onClick={()=>void action('Confirming held answer once for this application',()=>confirmHeldAnswerForApplication(index))}>Confirm and continue this mock application once</button></div>}
-              {!held&&<><button type="button" disabled={!!busy||!draft.reviewed||!draft.question.trim()||!draft.text.trim()} onClick={()=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConfidence:80,bankConsent:false}:row))}>Save to Answer Bank</button>{draft.bankConfidence!==undefined&&<div className="provenance" aria-label={`Answer Bank confirmation for question ${index+1}`}><p>This is a separate profile-level save. Confirm the answer is accurate and suitable for future reuse. It will remain subject to per-application review.</p><label>Answer bank confidence (%)<input aria-label="Answer bank confidence (%)" type="number" min={0} max={100} step={1} value={draft.bankConfidence} disabled={!!busy} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConfidence:Number(e.target.value)}:row))}/></label><label className="consent"><input aria-label="I confirm this answer is accurate and may be reused" type="checkbox" checked={!!draft.bankConsent} disabled={!!busy} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,bankConsent:e.target.checked}:row))}/> I confirm this answer is accurate and may be reused</label><button type="button" disabled={!!busy||!draft.reviewed||!draft.text.trim()||!draft.question.trim()||!draft.bankConsent||!Number.isInteger(draft.bankConfidence)||draft.bankConfidence<0||draft.bankConfidence>100} onClick={()=>void action('Saving reviewed answer to Answer Bank',()=>saveReviewedAnswerToBank(index))}>Confirm and save to Answer Bank</button></div>}</>}
-              {draft.resumeReview&&draft.savedReadback&&<div className="provenance" aria-label={`Resume validation for question ${index+1}`}><p>The exact approved answer was read back from the Answer Bank. Continue runs a fresh local form preflight and must match this application, question, answer, and form before the page continues.</p><button type="button" className="primary" disabled={!!busy||selectedApp.profile_version!==draft.savedReadback.profile_version||selectedApp.question_preflight?.is_current!==true} onClick={()=>void action('Resuming application with fresh validation',()=>resumeReviewedAnswer(index))}>Continue</button>{selectedApp.profile_version!==draft.savedReadback.profile_version&&<p role="status">Prepare the current saved profile revision before continuing.</p>}{selectedApp.question_preflight?.is_current!==true&&<p role="status">Run a local dry run to create a fresh ATS question preflight before continuing.</p>}</div>}
               <button type="button" className="quiet" onClick={()=>setAnswerDrafts(rows=>rows.filter((_,i)=>i!==index))}>Remove question</button>
             </fieldset>;
           })}
-          {answerDrafts.length>0&&<button className="primary" disabled={!!busy||answerConfidencePolicyProfileId!==profileId||!answerDrafts.every(row=>row.question.trim()&&row.text.trim()&&row.reviewed&&(!row.answer_id||suggestAnswers(row.question,selectedApp.answer_bank||[],answerConfidencePolicy).some(({answer,match})=>answer.id===row.answer_id&&answer.confidence>=answerConfidencePolicy.minimum_saved_answer_confidence&&match.score>=answerConfidencePolicy.minimum_question_match_confidence)))} onClick={()=>void action('Saving reviewed answer export',exportAnswers)}>Save reviewed answers and export TXT</button>}
-          <p className="muted">Unreviewed answers, missing text, and saved answers below the supported match threshold are blocked. Earlier exports remain available in document history.</p>
+          {answerDrafts.length>0&&!answerDrafts.some(row=>row.resumeReview)&&<button className="primary" disabled={!!busy||!answerDrafts.every(row=>row.question.trim()&&row.text.trim()&&row.reviewed)} onClick={()=>void action('Saving reviewed answer export',exportAnswers)}>Save reviewed answers and export TXT</button>}
+          <p className="muted">Only separate manual drafts can be exported. One-time answers stay out of documents and the Answer Bank.</p>
         </section>
         {profileId&&selectedApp.profile_id===profileId&&<GmailVerificationPanel profileId={profileId} applicationId={selectedApp.id} disabled={!!busy||applicationReadbackBlocked}/>}
         {selectedApp.target==='MOCK'?(operationMode==='FIXTURE'?(['AUTH_REQUIRED','USER_INTERVENTION_REQUIRED'].includes(selectedApp.state)?<ManualMockAuthentication applicationId={selectedApp.id} applicationState={selectedApp.state as 'AUTH_REQUIRED'|'USER_INTERVENTION_REQUIRED'} company={selectedApp.company} title={selectedApp.title} signInPending={busy==='Opening MOCK sign-in'} rerunPending={busy==='Rerunning MOCK application'} heldOperations={ops.filter(op=>op.kind==='MANUAL_AUTH'&&op.entity_id===selectedApp.id&&(op.state==='RUNNING'||(op.state==='BLOCKED'&&op.error==='BROWSER_RELEASE_UNCONFIRMED'))).map(op=>op.id)} recoveryPending={busy==='Recovering closed browser'} onRecover={(applicationId,operationId)=>void recoverManualMockBrowser(applicationId,operationId)} onStartSignIn={applicationId=>void openManualMockSignIn(applicationId)} onRerun={applicationId=>void rerunAfterManualMockSignIn(applicationId)}/>:<MockRunControls profileId={profileId||''} applicationId={selectedApp.id} applicationState={selectedApp.state} disabled={!!busy} onRefresh={async()=>{await showApp(selectedApp.id,undefined,false);await refresh(profileRef.current);}}/>):<p className="safety">Fictional application actions are disabled in personal mode.</p>):<p className="safety">Manual preparation only. Review the documents and use the employer’s own application page.</p>}

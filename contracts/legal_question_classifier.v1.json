@@ -32,5 +32,5 @@
     "demographic_faith": "\\b(?:what\\s+faith\\s+(?:do\\s+you\\s+practice|are\\s+you)|which\\s+faith\\s+(?:do\\s+you\\s+practice|are\\s+you)|how\\s+do\\s+you\\s+identify\\s+(?:racially|ethnically)|what\\s+is\\s+your\\s+ethnic\\s+identity)\\b",
     "restrictive_covenant": "\\b(?:(?:restrictive\\s+employment\\s+covenants?|employment\\s+restrictions?\\s+after\\s+(?:leaving|termination)|post[- ]employment\\s+(?:non[- ]compete|restrictions?)|employment\\s+restrictions?\\s+(?:apply|limit|prevent)\\b[^?.!]{0,60}\\bafter\\s+(?:you\\s+)?(?:leave|leaving|termination)|(?:agreement|contract|clause|covenant|restriction|employer)\\b[^?.!]{0,90}\\b(?:prevent|restrict|limit|prohibit|bar|stop)\\w*\\b[^?.!]{0,80}\\b(?:work|employment|join\\w*|position|role|compet\\w*|employer))\\b)"
   },
-  "safe_answer_questions": ["Name", "Email", "Phone", "Country"]
+  "safe_answer_questions": []
 }

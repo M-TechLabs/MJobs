@@ -8,7 +8,6 @@ import {
 } from './ui/components';
 import './review-queue.css';
 import {classifyAnswerQuestion} from './answer-matching';
-import {safeAnswerQuestions} from './owner-question-review';
 
 type MissingQuestion = {
   question_id:string;
@@ -223,7 +222,7 @@ export function ApplicationReviewQueue({applications,profileId,onReview,operatio
       reason="Select a profile to view its applications needing review."
     />:<>
       {loading&&<QueueLoadingRows label="Loading saved application review details…"/>}
-      <p>Saved answers can match only these exact labels: <strong>{safeAnswerQuestions.join(', ')}</strong>. Other questions require your one-time approval for each application.</p>
+      <p>Every question requires one-time approval for this application. Saved answers and stories are never reused.</p>
       {heldQuestions.size>0&&<section aria-label="Held questions for user review" className="review-queue-held-questions">
         <h3>Questions held for your review</h3>
         <p>Identical wording is grouped once; each application remains independently queued.</p>
