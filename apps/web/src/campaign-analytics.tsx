@@ -146,6 +146,49 @@ function observationalRate(numerator: number | null, denominator: number): strin
   return `${((numerator / denominator) * 100).toFixed(1)}% (${numerator}/${denominator})`;
 }
 
+type StageCohortStatus =
+  | {status: 'aligned'}
+  | {status: 'outside'; outside: number}
+  | {status: 'unverified'};
+
+function eventStageCohort(
+  campaign: CampaignAnalyticsGroup,
+  records: CampaignFunnelEvent[],
+  count: number,
+): StageCohortStatus {
+  if (count === 0) return {status: 'aligned'};
+  if (records.length !== count
+      || campaign.drilldown.applications.length !== campaign.applications) {
+    return {status: 'unverified'};
+  }
+  const applicationIds = new Set(
+    campaign.drilldown.applications.map(item => item.application_id),
+  );
+  const outside = records.filter(
+    record => !applicationIds.has(record.application_id),
+  ).length;
+  return outside === 0
+    ? {status: 'aligned'}
+    : {status: 'outside', outside};
+}
+
+function cohortRate(
+  label: string,
+  numerator: number,
+  denominator: number,
+  cohort: StageCohortStatus,
+): string {
+  if (cohort.status === 'unverified') {
+    return `unverified (drill-through truncated)`;
+  }
+  if (cohort.status === 'outside') {
+    const plural = cohort.outside === 1 ? '' : 's';
+    const subject = cohort.outside === 1 ? 'an application' : 'applications';
+    return `not comparable (${cohort.outside} ${label}${plural} from ${subject} created outside this window)`;
+  }
+  return observationalRate(numerator, denominator);
+}
+
 function shortConfigVersion(version: string | null): string | null {
   if (!version) return null;
   return version.length > 19 ? `${version.slice(0, 15)}…` : version;
@@ -169,6 +212,25 @@ function coverageLabel(coverage: CampaignAnalyticsGroup['attribution_coverage'])
 
 function CampaignGroupCard({campaign}: {campaign: CampaignAnalyticsGroup}) {
   const [selectedStage, setSelectedStage] = useState<FunnelStage>('all');
+  const responseCohort = eventStageCohort(
+    campaign, campaign.drilldown.responses, campaign.responses,
+  );
+  const interviewCohort = eventStageCohort(
+    campaign, campaign.drilldown.interviews, campaign.interviews,
+  );
+  const offerCohort = eventStageCohort(
+    campaign, campaign.drilldown.outcomes.offers, campaign.outcomes.offers,
+  );
+  const rejectionCohort = eventStageCohort(
+    campaign, campaign.drilldown.outcomes.rejections, campaign.outcomes.rejections,
+  );
+  const withdrawalCohort = eventStageCohort(
+    campaign, campaign.drilldown.outcomes.withdrawals, campaign.outcomes.withdrawals,
+  );
+  const applicationDenominator = (cohort: StageCohortStatus) =>
+    campaign.applications > 0 && cohort.status === 'aligned'
+      ? `${campaign.applications} apps`
+      : null;
   const stages: StageSpec[] = [
     {
       key: 'qualified_matches',
@@ -190,35 +252,35 @@ function CampaignGroupCard({campaign}: {campaign: CampaignAnalyticsGroup}) {
       key: 'responses',
       label: 'Responses',
       count: campaign.responses,
-      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      denominator: applicationDenominator(responseCohort),
       displayed: campaign.drilldown.responses.length,
     },
     {
       key: 'interviews',
       label: 'Interviews',
       count: campaign.interviews,
-      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      denominator: applicationDenominator(interviewCohort),
       displayed: campaign.drilldown.interviews.length,
     },
     {
       key: 'offers',
       label: 'Offers',
       count: campaign.outcomes.offers,
-      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      denominator: applicationDenominator(offerCohort),
       displayed: campaign.drilldown.outcomes.offers.length,
     },
     {
       key: 'rejections',
       label: 'Rejections',
       count: campaign.outcomes.rejections,
-      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      denominator: applicationDenominator(rejectionCohort),
       displayed: campaign.drilldown.outcomes.rejections.length,
     },
     {
       key: 'withdrawals',
       label: 'Withdrawals',
       count: campaign.outcomes.withdrawals,
-      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      denominator: applicationDenominator(withdrawalCohort),
       displayed: campaign.drilldown.outcomes.withdrawals.length,
     },
     {
@@ -247,8 +309,8 @@ function CampaignGroupCard({campaign}: {campaign: CampaignAnalyticsGroup}) {
   const visibleDisplayed = activeStageSpec ? activeStageSpec.displayed : totalDisplayed;
   const visibleExpected = activeStageSpec ? activeStageSpec.count : totalExpected;
   const qualifiedRate = observationalRate(campaign.qualified_matches, campaign.sample_sizes.match_results);
-  const responseRate = observationalRate(campaign.responses, campaign.applications);
-  const interviewRate = observationalRate(campaign.interviews, campaign.applications);
+  const responseRate = cohortRate('response', campaign.responses, campaign.applications, responseCohort);
+  const interviewRate = cohortRate('interview', campaign.interviews, campaign.applications, interviewCohort);
   const unknownOutcomeRate = observationalRate(campaign.outcomes.unknown, campaign.applications);
 
   return <article className="fact">

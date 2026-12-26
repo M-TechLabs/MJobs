@@ -44,6 +44,17 @@ job's recorded `attributes.source_id` when it is valid, otherwise `UNKNOWN`.
   `outcomes.offers` / `rejections` / `withdrawals` / `unknown`) and a
   `truncated` flag when any list exceeds the 500-record display bound. Counts
   remain exact when a display list is truncated.
+- Window filtering is per stage and never treated as a shared cohort.
+  `applications` counts attributed applications created in the window, while
+  `responses`, `interviews` and outcome events count explicit events that
+  occurred in the window on any attributed application, including applications
+  created outside it. `qualified_matches` / `match_results` and
+  `outcomes.unknown` are same-cohort counts within their group. The panel
+  derives response/interview rates and application denominators only when the
+  counted event records all belong to applications created in the window;
+  otherwise it shows the event counts without an application denominator and
+  labels the rate not comparable (or unverified when the bounded drill-through
+  records are incomplete).
 - Out-of-window application rows never create a campaign/source group by
   themselves; groups require an in-window discovery run, match capture or
   attributed application/stage event. An empty window therefore returns no

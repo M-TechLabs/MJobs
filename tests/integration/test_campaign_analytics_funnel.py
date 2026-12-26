@@ -1084,6 +1084,68 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
                     self.assertLessEqual(
                         record["occurred_at"], "2026-10-11T12:00:00.000000+00:00")
 
+    def test_narrow_window_keeps_application_and_event_cohorts_independent(self):
+        self._job("job-old", "feed-a")
+        self._application("app-old", "job-old", created_at="2026-10-08T12:00:00Z")
+        self._receipt("app-old", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T12:00:00Z")
+        self._tracking("app-old", "RECRUITER_CONTACT", "2026-10-10T09:00:00Z",
+                       1, "old-response")
+        self._tracking("app-old", "INTERVIEW", "2026-10-10T10:00:00Z",
+                       2, "old-interview")
+        self._job("job-old-2", "feed-a")
+        self._application("app-old-2", "job-old-2",
+                          created_at="2026-10-08T13:00:00Z")
+        self._receipt("app-old-2", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T13:00:00Z")
+        self._tracking("app-old-2", "RECRUITER_CONTACT", "2026-10-10T09:05:00Z",
+                       1, "old2-response")
+        self._job("job-new", "feed-a")
+        self._application("app-new", "job-new", created_at="2026-10-10T08:00:00Z")
+        self._receipt("app-new", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-10T08:00:00Z")
+
+        report, = self._report("2026-10-10T00:00:00Z",
+                               "2026-10-10T23:59:59Z")["campaigns"]
+        self.assertEqual((report["campaign_id"], report["source"]),
+                         ("campaign-a", "feed-a"))
+        # Applications are filtered by creation time; events by occurrence time.
+        self.assertEqual(report["applications"], 1)
+        self.assertEqual(report["responses"], 2)
+        self.assertEqual(report["interviews"], 1)
+        self.assertEqual(report["outcomes"], {
+            "offers": 0, "rejections": 0, "withdrawals": 0, "unknown": 1,
+        })
+        self.assertEqual(report["sample_sizes"]["applications"], 1)
+        self.assertEqual(report["sample_sizes"]["raw_application_events"], 3)
+        self.assertEqual(
+            report["sample_sizes"]["deduplicated_application_events"], 3)
+        self.assertEqual(
+            [item["application_id"] for item in
+             report["drilldown"]["applications"]],
+            ["app-new"],
+        )
+        self.assertEqual(
+            [item["application_id"] for item in
+             report["drilldown"]["responses"]],
+            ["app-old", "app-old-2"],
+        )
+        self.assertEqual(
+            [item["application_id"] for item in
+             report["drilldown"]["interviews"]],
+            ["app-old"],
+        )
+        # Event-time stage records can belong to applications created before
+        # the window, so a response/application ratio would mix cohorts.
+        application_ids = {
+            item["application_id"] for item in
+            report["drilldown"]["applications"]
+        }
+        self.assertNotIn(
+            report["drilldown"]["responses"][0]["application_id"],
+            application_ids,
+        )
+
 
 class CampaignFunnelProducerTests(unittest.TestCase):
     def setUp(self):
