@@ -115,8 +115,7 @@ def exercise(report, root, timeout):
         store = Store(db)
         store.migrate()
         store.bind_workspace_mode("FIXTURE")
-        # This synthetic form is ordinary-only: Country is absent so readiness
-        # never forges or automates an owner-screen ordinary-question mark.
+        # The controlled form uses Phone and Email. It never requests owner approval.
         profile = dict(
             PROFILE, id="verification-" + report["invocation_id"],
             answers=[row for row in PROFILE["answers"] if row["id"] != "country"],

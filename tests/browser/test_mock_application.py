@@ -699,7 +699,7 @@ class MockApplicationTests(unittest.TestCase):
             self.assertEqual(observed, {
                 "name": "Alex Fixture",
                 "email": "alex@example.test",
-                "answer": "Controlled fictional test application.",
+                "answer": "alex@example.test",
             })
 
     def test_revoked_answers_stop_before_browser_or_submission(self):

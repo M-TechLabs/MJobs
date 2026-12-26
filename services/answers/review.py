@@ -56,13 +56,8 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
     bindings = [{field: _snapshot_value(row.get(field)) for field in _BINDING_FIELDS} for row in rows]
     # Canonical row order makes database readback ordering immaterial.
     encoded_rows = sorted(json.dumps(row, sort_keys=True, ensure_ascii=True) for row in bindings)
-    reviewed_phrases = sorted(
-        item for item in reviewed_ordinary_questions
-        if type(item) is str and item and len(item) <= 2000
-    ) if isinstance(reviewed_ordinary_questions, (list, tuple, set, frozenset)) else []
-    encoded = json.dumps({"schema": 2, "question": question if valid_question else None,
+    encoded = json.dumps({"schema": 3, "question": question if valid_question else None,
                           "answers": encoded_rows, "policy": policy,
-                          "reviewed_ordinary_questions": reviewed_phrases,
                           "valid_rows": valid_rows}, sort_keys=True, ensure_ascii=True)
     fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
@@ -77,7 +72,7 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
         return decision("CHANGED_ANSWER")
     if not valid_question or not valid_rows:
         return decision("UNKNOWN_ANSWER")
-    question_class = classify_question(question, reviewed_phrases)
+    question_class = classify_question(question)
     if question_class == "SENSITIVE":
         return decision("SENSITIVE_QUESTION")
     if question_class == "UNKNOWN":
@@ -94,16 +89,8 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
                 or not math.isfinite(row["confidence"])
                 or not policy["minimum_saved_answer_confidence"] <= row["confidence"] <= 100):
             continue
-        saved_class = classify_question(row["question"], reviewed_phrases)
-        if saved_class not in {"ORDINARY", "REVIEWED_ORDINARY"}:
-            continue
-        if ((question_class == "REVIEWED_ORDINARY"
-             or saved_class == "REVIEWED_ORDINARY")
-                and question != row["question"]):
-            continue
         match = match_answer_question(
             question, row["question"], policy["minimum_question_match_confidence"],
-            reviewed_ordinary_questions=reviewed_phrases,
         )
         if match is None:
             continue

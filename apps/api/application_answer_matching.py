@@ -7,7 +7,6 @@ import re
 from fastapi import APIRouter, Body, HTTPException
 from sqlalchemy.exc import NoResultFound
 
-from services.answers.question_sensitivity import provenanced_reviewed_ordinary_questions
 from services.answers.review import assess_answer_review, is_review_sensitive_question
 from services.answers.explicit_value_policy import recognize_explicit_question
 from services.career_profile.story_bank import StoryBankError, list_stories
@@ -17,13 +16,11 @@ from services.documents.tailor import target_fingerprint
 
 _EXPLANATIONS = {
     "EXACT_NORMALIZATION": "The saved question matches after case and punctuation normalization.",
-    "CURATED_SEMANTIC": "The saved question matches a curated ordinary paraphrase.",
-    "FUZZY": "The saved question meets the configured high-confidence wording threshold.",
 }
 _MAX_CANDIDATES = 3
 
 
-def _candidate_matches(question, profile_answers, policy, reviewed_ordinary_questions=()):
+def _candidate_matches(question, profile_answers, policy):
     candidates = []
     if not isinstance(profile_answers, (list, tuple)):
         return candidates
@@ -52,7 +49,6 @@ def _candidate_matches(question, profile_answers, policy, reviewed_ordinary_ques
             question,
             saved_question,
             minimum_confidence=policy["minimum_question_match_confidence"],
-            reviewed_ordinary_questions=reviewed_ordinary_questions,
         )
         if match is None:
             continue
@@ -170,7 +166,7 @@ def create_application_answer_matching_router(store) -> APIRouter:
                 and (not isinstance(payload["expected_fingerprint"], str)
                      or re.fullmatch(r"[0-9a-f]{64}", payload["expected_fingerprint"]) is None)):
             raise HTTPException(422, {"code": "ANSWER_MATCH_INVALID_REVIEW_FINGERPRINT"})
-        question = payload["question"].strip()
+        question = payload["question"].strip(" ")
         explicit_question = recognize_explicit_question(question)
         if is_review_sensitive_question(question) and explicit_question is None:
             raise HTTPException(422, {
@@ -202,25 +198,24 @@ def create_application_answer_matching_router(store) -> APIRouter:
         job_fingerprint = target_fingerprint(job)
 
         policy = answer_service.get_answer_confidence_policy(store, profile_id)
-        reviewed_ordinary_questions = provenanced_reviewed_ordinary_questions(profile)
         answer_review = assess_answer_review(
             question,
             profile.get("answers", []),
             policy,
             expected_fingerprint=payload.get("expected_fingerprint"),
-            reviewed_ordinary_questions=reviewed_ordinary_questions,
         )
         matching_answer_ids = {
             match["answer_id"] for match in answer_review["matches"]
         }
         candidates = _candidate_matches(
-            question, profile.get("answers", []), policy, reviewed_ordinary_questions)
+            question, profile.get("answers", []), policy)
         if answer_review["review_required"]:
             candidates = []
         else:
             candidates = [candidate for candidate in candidates
                           if candidate["answer_id"] in matching_answer_ids]
-        story_references = _story_reference_rows(store, profile_id)
+        story_references = ([] if answer_review["reason"] in {"UNKNOWN_QUESTION", "SENSITIVE_QUESTION"}
+                            else _story_reference_rows(store, profile_id))
 
         try:
             current_profile = store.profile(profile_id)
@@ -244,7 +239,6 @@ def create_application_answer_matching_router(store) -> APIRouter:
             current_profile.get("answers", []),
             current_policy,
             expected_fingerprint=answer_review["fingerprint"],
-            reviewed_ordinary_questions=provenanced_reviewed_ordinary_questions(current_profile),
         )
         if current_answer_review["reason"] == "CHANGED_ANSWER":
             raise HTTPException(

@@ -31,7 +31,7 @@ from packages.persistence import models as m
 from packages.persistence.store import ProfileVersionConflict, Store, identity, now
 from packages.domain.operation_mode import parse_operation_mode, operation_mode_from_env
 from packages.domain.profile import LEGAL_DECLARATION_FIELDS, ContactDetails, JobPreferences
-from apps.api.owner_screen import require_owner_screen_action
+from apps.api.answer_question_review import public_profile
 from apps.api.automation_global_switches import (
     create_automation_global_switches_router,
     require_company_discovery_profile,
@@ -356,32 +356,6 @@ class ProfileInput(BaseModel):
     expected_version: str | None = Field(default=None, min_length=64, max_length=64)
     contact: ContactDetails = Field(default_factory=ContactDetails)
     preferences: JobPreferences = Field(default_factory=JobPreferences)
-
-
-def public_profile(profile: dict) -> dict:
-    """Return the owner-visible profile with only provenanced ordinary marks active."""
-    from services.answers.question_sensitivity import (
-        provenanced_reviewed_ordinary_questions,
-        unprovenanced_reviewed_ordinary_questions,
-    )
-
-    data = dict(profile)
-    preferences = data.get("preferences")
-    if isinstance(preferences, dict):
-        prefs = dict(preferences)
-        effective = provenanced_reviewed_ordinary_questions(profile)
-        ignored = unprovenanced_reviewed_ordinary_questions(profile)
-        prefs.pop("reviewed_ordinary_question_proofs", None)
-        if effective:
-            prefs["reviewed_ordinary_questions"] = effective
-        else:
-            prefs.pop("reviewed_ordinary_questions", None)
-        data["preferences"] = prefs
-        if ignored:
-            data["ordinary_question_reviews"] = {
-                "ignored_reviewed_ordinary_questions": ignored,
-            }
-    return data
 
 
 class AITaskSettingsInput(BaseModel):
@@ -1358,8 +1332,6 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_browser_job_extraction_router(store))
     from apps.api.application_answer_matching import create_application_answer_matching_router
     app.include_router(create_application_answer_matching_router(store))
-    from apps.api.answer_question_review import create_ordinary_question_review_router
-    app.include_router(create_ordinary_question_review_router(store))
     from apps.api.application_answer_resume import create_application_answer_resume_router
     app.include_router(create_application_answer_resume_router(
         store, operation_mode, mock_origin=mock_origin, output_dir=output_dir,
@@ -1931,7 +1903,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         return {'cancelled': row['cancel_requested'], 'operation_id': operation_id, 'state': row['state']}
 
     @app.put("/profiles")
-    def profile(value: ProfileInput, request: Request):
+    def profile(value: ProfileInput):
         payload = value.model_dump()
         payload.pop('expected_version', None)
         for optional in ('contact', 'preferences'):
@@ -1961,35 +1933,6 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 and 'source_submission_policy'
                 not in value.preferences.model_fields_set):
             payload['preferences'].pop('source_submission_policy')
-        ordinary_additions = []
-        if 'preferences' in payload:
-            from services.answers.question_sensitivity import (
-                can_mark_question_ordinary_from_screen,
-                provenanced_reviewed_ordinary_questions,
-            )
-            preferences = payload['preferences']
-            preferences.pop('reviewed_ordinary_question_proofs', None)
-            if 'reviewed_ordinary_question_proofs' in value.preferences.model_fields_set:
-                # Provenance is server-owned, even during a screen action.
-                raise HTTPException(403, {'code': 'OWNER_SCREEN_PROOF_READ_ONLY'})
-            if 'reviewed_ordinary_questions' in value.preferences.model_fields_set:
-                desired = value.preferences.reviewed_ordinary_questions
-                try:
-                    existing_profile = store.profile(value.id)
-                except NoResultFound:
-                    existing_profile = None
-                effective = provenanced_reviewed_ordinary_questions(existing_profile)
-                if desired != effective:
-                    require_owner_screen_action(request, 'mark-question-ordinary')
-                    if not all(map(can_mark_question_ordinary_from_screen, desired)):
-                        raise HTTPException(422, {
-                            'code': 'ANSWER_QUESTION_CANNOT_BE_MARKED_ORDINARY',
-                        })
-                    preferences['reviewed_ordinary_questions'] = desired
-                    ordinary_additions = [q for q in desired if q not in effective]
-                else:
-                    # Echoing the visible list must preserve inactive legacy entries.
-                    preferences.pop('reviewed_ordinary_questions', None)
         incoming_preferences = payload.get('preferences')
         incoming_switches = (
             incoming_preferences.get('automation_switches')
@@ -2015,7 +1958,6 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             version = store.save_profile(
                 payload, expected_version=value.expected_version,
                 require_expected_version=True,
-                owner_screen_ordinary_questions=ordinary_additions,
             )
         except ProfileVersionConflict as exc:
             raise HTTPException(409, str(exc)) from exc
@@ -3724,7 +3666,6 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         application = store.application(application_id)
         if application["profile_id"] != profile_id:
             raise NoResultFound("Application is not owned by this profile")
-        profile = store.profile(profile_id)
         # A configured response is meaningful only when this question names
         # one distinct sensitive category. The broader classifier used by
         # safety gates remains conservative for compound questions.
@@ -3739,12 +3680,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             "other_voluntary_demographics": "OTHER_VOLUNTARY_DEMOGRAPHIC",
         }
         profile_category = category_keys.get(category) if category else None
-        policies = (profile.get("preferences") or {}).get("sensitive_answer_policies", {})
-        stored_policy = policies.get(profile_category) if profile_category else None
-        policy = dict(stored_policy) if isinstance(stored_policy, dict) else None
-        if policy is not None and policy.get("response") is None:
-            policy.pop("response", None)
-        proposal = resolve_sensitive_answer(category, {category: policy} if policy else {})
+        # Retain category metadata for old clients, never return a saved demographic response.
+        proposal = resolve_sensitive_answer(category, {})
         return {"category": profile_category, **proposal}
 
     @app.post("/profiles/{profile_id}/applications/{application_id}/answers/export", status_code=201)

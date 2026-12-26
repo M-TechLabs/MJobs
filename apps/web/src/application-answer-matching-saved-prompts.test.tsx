@@ -31,7 +31,7 @@ function findButtons(node: ReactNode): ReactElement<{
 const ordinaryScope: ApplicationAnswerMatchScope = {
   profileId: 'saved-prompt-profile',
   applicationId: 'saved-prompt-application',
-  question: 'Which clinical software have you used?',
+  question: 'Country',
 };
 
 const savedCandidate = (question: string): ApplicationAnswerMatchCandidate => ({
@@ -42,8 +42,8 @@ const savedCandidate = (question: string): ApplicationAnswerMatchCandidate => ({
   confidence: 98,
   verified: true,
   user_approved: true,
-  method: 'FUZZY',
-  score: 0.9,
+  method: 'EXACT_NORMALIZATION',
+  score: 1,
   explanation: 'Synthetic high-confidence saved-question match.',
 });
 
@@ -140,16 +140,15 @@ const privateQuestions = [
 ];
 
 describe('saved answer prompt boundaries', () => {
-  it.each(professionalQuestions)('preserves a professional saved question across all three gates: %s', async question => {
-    const scope = { ...ordinaryScope, question: question.replace(/medical software/gi, 'clinical software') };
+  it.each(professionalQuestions)('holds a professional saved question across all three gates: %s', async question => {
+    const scope = ordinaryScope;
     const candidate = savedCandidate(question);
     const response = responseFor(scope, [candidate]);
     const fetcher = vi.fn<typeof fetch>().mockResolvedValue(Response.json(response));
 
     const result = await matchApplicationAnswers(scope, () => scope, fetcher);
-    expect(result.candidates).toEqual([candidate]);
-    expect(selectApplicationAnswerSuggestion(candidate, response.scope, scope))
-      .toMatchObject({ ok: true, draft: { saved_question: question, text: candidate.text, reviewed: false } });
+    expect(result.candidates).toEqual([]);
+    expect(selectApplicationAnswerSuggestion(candidate, response.scope, scope).ok).toBe(false);
     expect(fetcher).toHaveBeenCalledTimes(1);
     expect(fetcher.mock.calls[0][1]).toMatchObject({ method: 'POST', body: JSON.stringify({ question: scope.question }) });
 
@@ -161,15 +160,10 @@ describe('saved answer prompt boundaries', () => {
     const markup = renderToStaticMarkup(<ApplicationAnswerMatching {...props} />);
     const buttons = findButtons(ApplicationAnswerMatching(props))
       .filter(button => button.props['aria-label']?.startsWith('Select answer as draft:'));
-    expect(markup).toContain(question);
-    expect(markup).toContain(candidate.text);
-    expect(buttons).toHaveLength(1);
-    expect(buttons[0].props.disabled).toBe(false);
+    expect(markup).not.toContain(question);
+    expect(markup).not.toContain(candidate.text);
+    expect(buttons).toHaveLength(0);
     expect(onSelectDraft).not.toHaveBeenCalled();
-    buttons[0].props.onClick?.();
-    expect(onSelectDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      saved_question: question, text: candidate.text, reviewed: false,
-    }));
   });
 
   it.each(privateQuestions)('withholds a private or ambiguous saved prompt across all three gates: %s', async question => {

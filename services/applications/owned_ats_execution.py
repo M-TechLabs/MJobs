@@ -310,14 +310,11 @@ def read_native_reviews(connection, application_id, attempt_ids):
 
 
 def _review_profile(profile, bindings=None):
-    """Keep the existing explicit legacy slot fallback, bound to the raw profile."""
+    """Bind only answers with their own saved label. Never infer a question from an ID."""
     result = deepcopy(profile)
     bindings = bindings if bindings is not None else bind_mock_answer_slots(profile.get("answers", []))
     reviews = []
     for key, fact in bindings.items():
-        answer = next(row for row in result["answers"] if row["id"] == fact.id)
-        if answer.get("question") is None and answer["id"] == key:
-            answer["question"] = MOCK_ANSWER_SLOTS[key]
         reviews.append({"field_key": key, "answer_id": fact.id})
     return result, reviews
 

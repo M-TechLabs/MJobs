@@ -50,11 +50,11 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
             {"id": "ui-country-answer-1", "question": "Country", "text": "United States",
              "source": "User-reviewed fixture", "verified": True,
              "user_approved": True, "confidence": 95},
-            {"id": "ui-remote-answer-2", "question": "Remote role", "text": "yes",
+            {"id": "ui-remote-answer-2", "question": "Phone", "text": "2025550123",
              "source": "User-reviewed fixture", "verified": True,
              "user_approved": True, "confidence": 95},
-            {"id": "ui-fixture-answer-3", "question": "Approved fixture answer",
-             "text": "Controlled fictional test application.",
+            {"id": "ui-fixture-answer-3", "question": "Email",
+             "text": "alex@example.test",
              "source": "User-reviewed fixture", "verified": True,
              "user_approved": True, "confidence": 95},
         ]
@@ -91,7 +91,7 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
         self.assertEqual(mapped["country"], ["ui-country-answer-1"])
         self.assertEqual(mapped["remote"], ["ui-remote-answer-2"])
         self.assertEqual(mapped["fixture_question"], ["ui-fixture-answer-3"])
-        self.assertNotIn("Controlled fictional test application.", json.dumps(report))
+        self.assertNotIn("alex@example.test", json.dumps(report))
 
     def test_ambiguous_duplicate_question_binding_stops_before_browser(self):
         answers = [*PROFILE["answers"],
@@ -99,7 +99,8 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
                     "id": "ui-country-answer-duplicate", "text": "Canada"}]
         with fixture_server() as origin:
             _, report = self.assert_review_before_browser(origin, dict(PROFILE, answers=answers))
-        self.assertEqual(report["result"], "FAIL")
+        self.assertEqual(report["result"], "UNKNOWN")
+        self.assertEqual(report["reason"], "ANSWER_REVIEW_CONFLICTING_ANSWERS")
         self.assertEqual(report["missing"][0]["question_id"], "country")
         self.assertNotIn("Canada", json.dumps(report))
 
@@ -110,7 +111,7 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
             _, report = self.assert_review_before_browser(origin, dict(PROFILE, answers=answers))
         self.assertEqual(report["result"], "FAIL")
         self.assertIn("remote", {row["question_id"] for row in report["missing"]})
-        self.assertNotIn("yes", json.dumps(report))
+        self.assertNotIn("2025550123", json.dumps(report))
 
     def test_edit_invalidated_question_answer_does_not_bind(self):
         edited = [

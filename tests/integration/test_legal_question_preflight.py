@@ -58,7 +58,13 @@ class LegalQuestionPreflightTests(unittest.TestCase):
             profile, ROUTE, metadata, {"resume", "cover-letter"}, application_id="app-legal",
             reviewed_answers=build_preflight_reviews(profile, "app-legal", ROUTE, metadata))
 
-    def test_explicit_work_authorization_and_sponsorship_mappings_are_supported_without_echo(self):
+    def assert_held(self, result):
+        self.assertEqual(result["result"], "UNKNOWN")
+        self.assertEqual(result["mappings"], [])
+        self.assertEqual(result["answer_review"][0]["reason"], "SENSITIVE_QUESTION")
+        self.assertTrue(result["answer_review"][0]["review_required"])
+
+    def test_explicit_work_authorization_and_sponsorship_mappings_stay_held_without_echo(self):
         authorization = "Authorized to work in the United States"
         sponsorship = "NOT_REQUIRED"
         profile = self.profile(authorization, sponsorship)
@@ -70,16 +76,12 @@ class LegalQuestionPreflightTests(unittest.TestCase):
             profile, question("Will you require sponsorship?",
                               "preferences.sponsorship_needs", "sponsorship"))
 
-        self.assertEqual(authorization_result["result"], "PASS")
-        self.assertEqual(sponsorship_result["result"], "PASS")
-        self.assertEqual(authorization_result["mappings"][0]["profile_paths"],
-                         ["preferences.work_authorization"])
-        self.assertEqual(sponsorship_result["mappings"][0]["profile_paths"],
-                         ["preferences.sponsorship_needs"])
+        self.assert_held(authorization_result)
+        self.assert_held(sponsorship_result)
         self.assertNotIn(authorization, str(authorization_result))
         self.assertNotIn(sponsorship, str(sponsorship_result))
 
-    def test_exact_salary_expectations_mapping_is_supported_without_echo(self):
+    def test_exact_salary_expectations_mapping_stays_held_without_echo(self):
         salary = "USD 90000-110000 annually"
         profile = self.profile()
         profile["preferences"]["salary_expectations"] = salary
@@ -88,9 +90,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
             "What are your salary expectations?", "preferences.salary_expectations",
             "salary-expectations"))
 
-        self.assertEqual(result["result"], "PASS")
-        self.assertEqual(result["mappings"][0]["profile_paths"],
-                         ["preferences.salary_expectations"])
+        self.assert_held(result)
         self.assertNotIn(salary, str(result))
 
     def test_salary_expectations_rejects_incompatible_explicit_field_shapes(self):
@@ -121,7 +121,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
                 self.assertEqual(result["mappings"], [])
                 self.assertNotIn(profile["preferences"]["salary_expectations"], str(result))
 
-    def test_salary_expectations_accepts_normal_absent_and_null_shape_metadata(self):
+    def test_salary_expectations_stay_held_with_normal_absent_and_null_shape_metadata(self):
         profile = self.profile()
         profile["preferences"]["salary_expectations"] = "USD 90000-110000 annually"
         cases = (
@@ -136,17 +136,17 @@ class LegalQuestionPreflightTests(unittest.TestCase):
             item.update(shape)
             with self.subTest(shape=shape):
                 result = self.evaluate(profile, item)
-                self.assertEqual(result["result"], "PASS")
+                self.assert_held(result)
                 self.assertNotIn(profile["preferences"]["salary_expectations"], str(result))
 
-    def test_salary_expectations_accepts_explicit_text_input_shape(self):
+    def test_salary_expectations_stay_held_with_explicit_text_input_shape(self):
         profile = self.profile()
         profile["preferences"]["salary_expectations"] = "USD 90000-110000 annually"
         item = question("What are your salary expectations?",
                         "preferences.salary_expectations", "salary-text")
         item.update(tag="input", input_type="text")
         result = self.evaluate(profile, item)
-        self.assertEqual(result["result"], "PASS")
+        self.assert_held(result)
         self.assertNotIn(profile["preferences"]["salary_expectations"], str(result))
 
     def test_work_authorization_rejects_incompatible_explicit_field_shapes(self):
@@ -177,7 +177,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
                 self.assertEqual(result["mappings"], [])
                 self.assertNotIn(authorization, str(result))
 
-    def test_work_authorization_accepts_matching_typed_and_untyped_controls(self):
+    def test_work_authorization_stays_held_with_matching_typed_and_untyped_controls(self):
         authorization = "SYNTHETIC_AUTHORIZATION_VALUE_DO_NOT_ECHO"
         profile = self.profile(work_authorization=authorization)
         cases = (
@@ -193,12 +193,10 @@ class LegalQuestionPreflightTests(unittest.TestCase):
             item.update(shape)
             with self.subTest(shape=shape):
                 result = self.evaluate(profile, item)
-                self.assertEqual(result["result"], "PASS")
-                self.assertEqual(result["mappings"][0]["profile_paths"],
-                                 ["preferences.work_authorization"])
+                self.assert_held(result)
                 self.assertNotIn(authorization, str(result))
 
-    def test_sponsorship_rejects_incompatible_field_shapes_and_accepts_typed_controls(self):
+    def test_sponsorship_rejects_incompatible_field_shapes_and_holds_typed_controls(self):
         profile = self.profile(sponsorship_needs="NOT_REQUIRED")
         for tag, input_type, options in (("input", "file", []),
                                          ("input", "checkbox", []),
@@ -221,9 +219,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
             item.update(shape)
             with self.subTest(shape=shape):
                 result = self.evaluate(profile, item)
-                self.assertEqual(result["result"], "PASS")
-                self.assertEqual(result["mappings"][0]["profile_paths"],
-                                 ["preferences.sponsorship_needs"])
+                self.assert_held(result)
                 self.assertNotIn("NOT_REQUIRED", str(result))
 
     def test_demographic_question_stays_held_even_with_select_metadata(self):
@@ -274,7 +270,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
             with self.subTest(value=value):
                 result = self.evaluate(self.profile(work_authorization=value), item)
                 self.assertEqual(result["result"], "UNKNOWN")
-                self.assertEqual(result["reason"], "LEGAL_PROFILE_VALUE_UNAVAILABLE")
+                self.assertEqual(result["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
                 self.assertEqual(result["missing"], [{
                     "question_id": "legal-question",
                     "question": "Are you authorized to work in the United States?",
@@ -283,7 +279,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
         result = self.evaluate(self.profile(sponsorship_needs="NOT_SPECIFIED"), question(
             "Will you require sponsorship?", "preferences.sponsorship_needs"))
         self.assertEqual(result["result"], "UNKNOWN")
-        self.assertEqual(result["reason"], "LEGAL_PROFILE_VALUE_UNAVAILABLE")
+        self.assertEqual(result["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
 
     def test_unrelated_or_mismapped_legal_attestations_remain_unknown(self):
         profile = self.profile()
@@ -423,7 +419,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
                 store.engine.dispose()
 
     def test_ordinary_question_mapping_still_works(self):
-        ordinary_question = "Have you used Linux services?"
+        ordinary_question = "Phone"
         profile = {
             **PROFILE,
             "answers": [
@@ -592,7 +588,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
                 client.close()
                 store.engine.dispose()
 
-    def test_explicit_value_audit_round_trip_contains_mapping_but_not_value(self):
+    def test_explicit_value_audit_round_trip_contains_hold_but_not_value(self):
         sensitive_value = "SYNTHETIC_LEGAL_PROFILE_VALUE_DO_NOT_PERSIST"
         with tempfile.TemporaryDirectory() as directory:
             store = Store(f"sqlite:///{(Path(directory) / 'test.db').as_posix()}")
@@ -605,9 +601,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
             reopened = Store(store.url)
             try:
                 stored = latest_preflight(reopened, "synthetic-application")
-                self.assertEqual(stored["result"], "PASS")
-                self.assertEqual(stored["mappings"][0]["profile_paths"],
-                                 ["preferences.work_authorization"])
+                self.assert_held(stored)
                 self.assertNotIn(sensitive_value, str(stored))
                 with reopened.engine.connect() as connection:
                     payload = connection.execute(

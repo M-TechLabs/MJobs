@@ -1,10 +1,10 @@
 import { isRequestTimeout, withRequestDeadline } from './api';
-import {classifyAnswerQuestion} from './answer-matching';
+import {classifyAnswerQuestion,matchAnswerQuestion} from './answer-matching';
 import {isSensitiveSavedAnswerQuestion} from './saved-answer-question-policy';
 
 export type ApplicationAnswerMatchMethod='EXACT_NORMALIZATION'|'FUZZY'|'CURATED_SEMANTIC';
 
-export type ApplicationAnswerMatchScope={profileId:string;applicationId:string;question:string;reviewedOrdinaryQuestions?:readonly string[]};
+export type ApplicationAnswerMatchScope={profileId:string;applicationId:string;question:string};
 
 export type ApplicationAnswerMatchCandidate={
   answer_id:string;
@@ -90,9 +90,7 @@ const methods=new Set<ApplicationAnswerMatchMethod>(['EXACT_NORMALIZATION','FUZZ
 const invalidResponse=()=>new AnswerMatchClientError('INVALID_RESPONSE','The answer suggestion service returned an invalid response.');
 const staleScope=()=>new AnswerMatchClientError('STALE_SCOPE','This suggestion request belongs to an earlier application question.');
 const sameScope=(left:ApplicationAnswerMatchScope,right:ApplicationAnswerMatchScope)=>
-  left.profileId===right.profileId&&left.applicationId===right.applicationId&&left.question===right.question&&
-  (left.reviewedOrdinaryQuestions||[]).length===(right.reviewedOrdinaryQuestions||[]).length&&
-  (left.reviewedOrdinaryQuestions||[]).every((item,index)=>item===(right.reviewedOrdinaryQuestions||[])[index]);
+  left.profileId===right.profileId&&left.applicationId===right.applicationId&&left.question===right.question;
 
 const isRecord=(value:unknown):value is Record<string,unknown>=>typeof value==='object'&&value!==null&&!Array.isArray(value);
 const isText=(value:unknown):value is string=>typeof value==='string'&&value.trim().length>0;
@@ -150,7 +148,7 @@ export async function matchApplicationAnswers(
   return withRequestDeadline(async fetcher => {
     if(!isText(scope?.profileId)||!isText(scope?.applicationId)||!isText(scope?.question))
       throw new AnswerMatchClientError('INVALID_REQUEST','Choose an application and enter a question before requesting suggestions.');
-    const classification=classifyAnswerQuestion(scope.question,scope.reviewedOrdinaryQuestions);
+    const classification=classifyAnswerQuestion(scope.question);
     if(classification==='SENSITIVE')
       throw new AnswerMatchClientError('SENSITIVE_QUESTION','Sensitive or legally significant questions do not receive reusable answer suggestions.');
     if(classification==='UNKNOWN')
@@ -202,10 +200,15 @@ export async function matchApplicationAnswers(
       question:payload.question,
       candidates:payload.candidates.filter(candidate=>
         !isSensitiveSavedAnswerQuestion(candidate.question)&&
-        ['ORDINARY','REVIEWED_ORDINARY'].includes(classifyAnswerQuestion(candidate.question,scope.reviewedOrdinaryQuestions))),
+        isExactAnswerCandidate(scope.question,candidate)),
       story_references:payload.story_references,
     };
   }, fetcher);
+}
+
+export function isExactAnswerCandidate(question:string,candidate:ApplicationAnswerMatchCandidate):boolean {
+  return candidate.method==='EXACT_NORMALIZATION' && candidate.score===1 &&
+    matchAnswerQuestion(question,candidate.question)!==null;
 }
 
 /** Explicit click handler helper: returns only a bound, unreviewed draft proposal. */
@@ -216,15 +219,15 @@ export function selectApplicationAnswerSuggestion(
   thresholds:ApplicationAnswerSelectionThresholds={},
 ):ApplicationAnswerSelectionResult {
   if(!responseScope||!activeScope||!sameScope(responseScope,activeScope))return {ok:false,reason:'STALE_SCOPE'};
-  const classification=classifyAnswerQuestion(activeScope.question,activeScope.reviewedOrdinaryQuestions);
+  const classification=classifyAnswerQuestion(activeScope.question);
   if(classification==='SENSITIVE')return {ok:false,reason:'SENSITIVE_QUESTION'};
   if(classification==='UNKNOWN')return {ok:false,reason:'QUESTION_REVIEW_REQUIRED'};
   if(!isCandidate(candidate))return {ok:false,reason:'INVALID_CANDIDATE'};
   if(isSensitiveSavedAnswerQuestion(candidate.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
-  const candidateClassification=classifyAnswerQuestion(candidate.question,activeScope.reviewedOrdinaryQuestions);
+  const candidateClassification=classifyAnswerQuestion(candidate.question);
   if(candidateClassification==='SENSITIVE')return {ok:false,reason:'SENSITIVE_QUESTION'};
   if(candidateClassification==='UNKNOWN')return {ok:false,reason:'QUESTION_REVIEW_REQUIRED'};
-  if((classification==='REVIEWED_ORDINARY'||candidateClassification==='REVIEWED_ORDINARY')&&activeScope.question!==candidate.question)
+  if(!isExactAnswerCandidate(activeScope.question,candidate))
     return {ok:false,reason:'QUESTION_REVIEW_REQUIRED'};
   const minimumConfidence=Math.max(80,thresholds.minimumConfidence??80);
   const minimumMatchScore=Math.max(0.75,thresholds.minimumMatchScore??0.75);

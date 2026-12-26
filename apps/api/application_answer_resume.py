@@ -15,7 +15,6 @@ from services.applications.owner_answer_approval import (
 from services.applications.preflight import latest_preflight
 from services.answers.question_sensitivity import (
     classify_question,
-    provenanced_reviewed_ordinary_questions,
 )
 
 
@@ -74,9 +73,8 @@ def create_application_answer_resume_router(store, operation_mode, mock_origin=N
         if len(rows) != 1:
             raise AttemptConflict("OWNER_APPROVAL_QUESTION_NOT_HELD")
         question = rows[0].get("question")
-        reviewed = provenanced_reviewed_ordinary_questions(profile)
         if (not isinstance(question, str)
-                or classify_question(question, reviewed) not in {"SENSITIVE", "UNKNOWN"}):
+                or classify_question(question) not in {"SENSITIVE", "UNKNOWN"}):
             raise AttemptConflict("OWNER_APPROVAL_QUESTION_NOT_HELD")
         with store.engine.connect() as connection:
             route_row = connection.execute(select(m.routes).where(

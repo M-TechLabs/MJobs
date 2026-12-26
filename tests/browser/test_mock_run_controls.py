@@ -154,7 +154,7 @@ class MockRunControlsBrowserTests(MockRunBrowserHarness):
         # durable until the user explicitly starts a new reviewed run.
         profile = copy.deepcopy(PROFILE)
         uncertain = next(row for row in profile["answers"] if row["id"] == "fixture_question")
-        uncertain["question"] = "Approved fixture answer"
+        uncertain["question"] = "Email"
         uncertain["verified"] = False
         uncertain["user_approved"] = False
         profile_with_exact_country_marked_ordinary(self.store, profile)

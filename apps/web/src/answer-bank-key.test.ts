@@ -6,11 +6,21 @@ describe('Answer Bank question identity',()=>{
   it('follows the key table shared with the backend',()=>{
     for(const [left,right] of cases.different){
       expect(normalizeAnswerQuestion(left),`${left} | ${right}`).not.toBe(normalizeAnswerQuestion(right));
-      expect(matchAnswerQuestion(left,right)).toBeNull();
-      expect(matchAnswerQuestion(right,left)).toBeNull();
+      if((left==='*Country'||left==='Country*')&&right==='Country'){
+        expect(matchAnswerQuestion(left,right)).toEqual({method:'EXACT_NORMALIZATION',score:1});
+        expect(matchAnswerQuestion(right,left)).toEqual({method:'EXACT_NORMALIZATION',score:1});
+      }else{
+        expect(matchAnswerQuestion(left,right)).toBeNull();
+        expect(matchAnswerQuestion(right,left)).toBeNull();
+      }
     }
     for(const [left,right] of cases.same)
       expect(normalizeAnswerQuestion(left),`${left} | ${right}`).toBe(normalizeAnswerQuestion(right));
+  });
+
+  it('never replaces a held question with a similar contact label',()=>{
+    const bank=[{id:'held',question:'Country (required)'},{id:'exact',question:'Country*'}];
+    expect(replaceBankAnswer(bank,{id:'current',question:'COUNTRY?'}).map(row=>row.id)).toEqual(['held','current']);
   });
 
   it('keeps rows about different subjects when saving or deduplicating',()=>{

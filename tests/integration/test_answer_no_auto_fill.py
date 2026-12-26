@@ -39,7 +39,6 @@ from services.applications.rehearsal_store import acknowledge_application_rehear
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.answer_review_fixtures import (
-    approve_held_mock_question_from_owner_screen,
     record_ordinary_mock_slot_reviews,
     record_mock_slot_reviews,
 )
@@ -57,8 +56,8 @@ class AnswerNoAutoFillTests(unittest.TestCase):
         profile = copy.deepcopy(PROFILE)
         profile["answers"].append({
             "id": "weekends",
-            "question": "Can you work weekends?",
-            "text": "Yes, by prior arrangement.",
+            "question": "Name?",
+            "text": "Alex Fixture",
             "source": "fictional-test-profile",
             "verified": True,
             "user_approved": True,
@@ -97,7 +96,7 @@ class AnswerNoAutoFillTests(unittest.TestCase):
             route=self.route,
             form_fingerprint=self.form_fingerprint,
             question_id="weekends",
-            question="Can you work weekends?",
+            question="Name?",
             answer=answer,
         )
         params.update(overrides)
@@ -107,7 +106,7 @@ class AnswerNoAutoFillTests(unittest.TestCase):
         questionnaire = {
             "provider": "mock-ats", "tenant": "example", "requisition": "B", "revision": 1,
             "questions": [
-                {"id": "weekends", "label": "Can you work weekends?", "required": True,
+                {"id": "weekends", "label": "Name?", "required": True,
                  "requirements": {"answer_ids": ["weekends"]}},
                 {"id": "country", "label": "Country", "required": True,
                  "requirements": {"answer_ids": ["country"]}},
@@ -118,20 +117,20 @@ class AnswerNoAutoFillTests(unittest.TestCase):
             application_id=self.application_id,
         )
         self.assertEqual(result["result"], "UNKNOWN")
-        self.assertEqual(result["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
+        self.assertEqual(result["reason"], "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED")
         self.assertEqual({row["question_id"] for row in result["answer_review"]}, {"country", "weekends"})
         self.assertTrue(all(row["review_required"] is True for row in result["answer_review"]))
         review_by_id = {row["question_id"]: row for row in result["answer_review"]}
         self.assertEqual(review_by_id["weekends"]["reason"], "APPLICATION_REVIEW_REQUIRED")
-        self.assertEqual(review_by_id["country"]["reason"], "SENSITIVE_QUESTION")
+        self.assertEqual(review_by_id["country"]["reason"], "APPLICATION_REVIEW_REQUIRED")
         self.assertNotIn("United States", str(result))
-        self.assertNotIn("Yes, by prior arrangement.", str(result))
+        self.assertNotIn("Alex Fixture", str(result))
 
     def test_preflight_passes_only_with_exact_matching_per_application_reviews(self):
         questionnaire = {
             "provider": "mock-ats", "tenant": "example", "requisition": "B", "revision": 1,
             "questions": [
-                {"id": "weekends", "label": "Can you work weekends?", "required": True,
+                {"id": "weekends", "label": "Name?", "required": True,
                  "requirements": {"answer_ids": ["weekends"]}},
                 {"id": "country", "label": "Country", "required": True,
                  "requirements": {"answer_ids": ["country"]}},
@@ -141,7 +140,7 @@ class AnswerNoAutoFillTests(unittest.TestCase):
         reviews = [
             build_review_record(
                 profile_id="fixture", application_id=self.application_id, route=self.route,
-                form_fingerprint=fp, question_id="weekends", question="Can you work weekends?",
+                form_fingerprint=fp, question_id="weekends", question="Name?",
                 answer=next(row for row in self.profile["answers"] if row["id"] == "weekends"),
             ),
         ]
@@ -150,7 +149,7 @@ class AnswerNoAutoFillTests(unittest.TestCase):
             application_id=self.application_id, reviewed_answers=reviews,
         )
         self.assertEqual(result["result"], "UNKNOWN")
-        self.assertEqual(result["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
+        self.assertEqual(result["reason"], "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED")
         self.assertEqual(result["missing"][0]["question"], "Country")
 
     def test_review_mismatch_on_any_of_six_bound_fields_is_rejected(self):
@@ -160,14 +159,14 @@ class AnswerNoAutoFillTests(unittest.TestCase):
             review, self.profile,
             application_id=self.application_id, route=self.route,
             form_fingerprint=self.form_fingerprint, question_id="weekends",
-            question_label="Can you work weekends?", mapping_ids=["weekends"],
+            question_label="Name?", mapping_ids=["weekends"],
         ))
         # 1. Application mismatch
         self.assertFalse(review_matches_question(
             review, self.profile,
             application_id="different-app", route=self.route,
             form_fingerprint=self.form_fingerprint, question_id="weekends",
-            question_label="Can you work weekends?", mapping_ids=["weekends"],
+            question_label="Name?", mapping_ids=["weekends"],
         ))
         # 2. Route mismatch (url, id, requisition)
         for mutation in ({"url": self.route["url"] + "?v=2"}, {"id": "other-route"}, {"requisition": "A"}):
@@ -175,27 +174,27 @@ class AnswerNoAutoFillTests(unittest.TestCase):
                 review, self.profile,
                 application_id=self.application_id, route={**self.route, **mutation},
                 form_fingerprint=self.form_fingerprint, question_id="weekends",
-                question_label="Can you work weekends?", mapping_ids=["weekends"],
+                question_label="Name?", mapping_ids=["weekends"],
             ))
         # 3. Form fingerprint mismatch
         self.assertFalse(review_matches_question(
             review, self.profile,
             application_id=self.application_id, route=self.route,
             form_fingerprint="b" * 64, question_id="weekends",
-            question_label="Can you work weekends?", mapping_ids=["weekends"],
+            question_label="Name?", mapping_ids=["weekends"],
         ))
         # 4. Question id mismatch
         self.assertFalse(review_matches_question(
             review, self.profile,
             application_id=self.application_id, route=self.route,
             form_fingerprint=self.form_fingerprint, question_id="weekends_alt",
-            question_label="Can you work weekends?", mapping_ids=["weekends"],
+            question_label="Name?", mapping_ids=["weekends"],
         ))
         # 5. Question text mismatch (wording, case, punctuation)
         for other_question in (
             "Are you available to work weekends?",
-            "can you work weekends?",
-            "Can you work weekends",
+            "name?",
+            "Name",
         ):
             self.assertFalse(review_matches_question(
                 review, self.profile,
@@ -220,7 +219,7 @@ class AnswerNoAutoFillTests(unittest.TestCase):
                 review, mutated_profile,
                 application_id=self.application_id, route=self.route,
                 form_fingerprint=self.form_fingerprint, question_id="weekends",
-                question_label="Can you work weekends?", mapping_ids=["weekends"],
+                question_label="Name?", mapping_ids=["weekends"],
             ))
         self.assertNotEqual(answer["text"], "")
 
@@ -241,14 +240,18 @@ class AnswerNoAutoFillTests(unittest.TestCase):
                     self.assertEqual(paused["state"], "REVIEW_REQUIRED")
                     preflight = latest_preflight(store, app_id)
                     self.assertEqual(preflight["reason"],
-                                     "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
+                                     "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED")
                     # Nothing was opened or filled: no attempt exists and the trace
                     # never reached the browser.
                     self.assertEqual(self._attempts(store, app_id), 0)
                     self.assertNotIn("NAVIGATE", paused.get("trace") or [])
 
                     record_ordinary_mock_slot_reviews(store, app_id, origin)
-                    approved = approve_held_mock_question_from_owner_screen(
+                    self.assertEqual(apply_mock(store, app_id, origin, root)["state"], "REVIEW_REQUIRED")
+                    self.assertEqual(self._attempts(store, app_id), 0)
+                    self.assertEqual(latest_preflight(store, app_id)["missing"][0]["question"], "Country")
+                    record_mock_slot_reviews(store, app_id, origin, slots={"country": "Country"})
+                    approved = apply_mock(
                         store, app_id, origin, root, submit=False,
                     )
                     self.assertEqual(approved["state"], "DRY_RUN_COMPLETE",
@@ -268,6 +271,7 @@ class AnswerNoAutoFillTests(unittest.TestCase):
             held = apply_mock(self.store, self.application_id, origin, self.root,
                               submit=False)
             self.assertEqual(held["state"], "REVIEW_REQUIRED")
+            record_mock_slot_reviews(self.store, self.application_id, origin, slots={"country": "Country"})
             original = mock_adapter._preflight
 
             def preflight_then_lose_reviews(*args, **kwargs):
@@ -280,7 +284,7 @@ class AnswerNoAutoFillTests(unittest.TestCase):
             with patch.object(mock_adapter, "_preflight", preflight_then_lose_reviews), \
                     patch.object(mock_adapter, "sync_playwright",
                                  side_effect=AssertionError("browser must not open")):
-                stopped = approve_held_mock_question_from_owner_screen(
+                stopped = apply_mock(
                     self.store, self.application_id, origin, self.root, submit=False,
                 )
         self.assertEqual(stopped["state"], "REVIEW_REQUIRED")
@@ -295,7 +299,7 @@ class AnswerNoAutoFillTests(unittest.TestCase):
             "document_version": self.application["document_version"],
             "route_id": self.application["route_id"],
             "metadata_fingerprint": self.form_fingerprint, "mappings": [],
-            "missing": [{"question_id": "weekends", "question": "Can you work weekends?"}],
+            "missing": [{"question_id": "weekends", "question": "Name?"}],
         })
         review = read_review(self.store, "fixture", self.application_id, "weekends")
         self.assertEqual(active_application_answer_reviews(
@@ -316,7 +320,7 @@ class AnswerNoAutoFillTests(unittest.TestCase):
                            row["question_id"], row["question"], row["answer_id"])
                           for row in recorded],
                          [(self.application_id, self.route["id"], self.form_fingerprint,
-                           "weekends", "Can you work weekends?", "weekends")])
+                           "weekends", "Name?", "weekends")])
 
     def test_review_api_is_value_free_rejects_sensitive_and_scopes_to_profile(self):
         client = TestClient(create_app(
@@ -326,12 +330,12 @@ class AnswerNoAutoFillTests(unittest.TestCase):
             url = f"/profiles/fixture/applications/{self.application_id}/answers/review"
             created = client.post(url, json={
                 "question_id": "weekends",
-                "question": "Can you work weekends?",
+                "question": "Name?",
                 "answer_id": "weekends",
                 "form_fingerprint": self.form_fingerprint,
             })
             self.assertEqual(created.status_code, 201, created.text)
-            self.assertNotIn("Yes, by prior arrangement.", created.text)
+            self.assertNotIn("Alex Fixture", created.text)
 
             with self.store.engine.connect() as connection:
                 audit_rows = connection.execute(select(m.audit.c.payload).where(
@@ -339,7 +343,7 @@ class AnswerNoAutoFillTests(unittest.TestCase):
                     m.audit.c.action == ACTION,
                 )).scalars().all()
             self.assertEqual(len(audit_rows), 1)
-            self.assertNotIn("Yes, by prior arrangement.", str(audit_rows[0]))
+            self.assertNotIn("Alex Fixture", str(audit_rows[0]))
 
             listed = client.get(f"/profiles/fixture/applications/{self.application_id}/answers/reviews")
             self.assertEqual(listed.status_code, 200, listed.text)
@@ -349,7 +353,7 @@ class AnswerNoAutoFillTests(unittest.TestCase):
                 f"/profiles/other/applications/{self.application_id}/answers/review",
                 json={
                     "question_id": "weekends",
-                    "question": "Can you work weekends?",
+                    "question": "Name?",
                     "answer_id": "weekends",
                     "form_fingerprint": self.form_fingerprint,
                 },
@@ -366,16 +370,20 @@ class AnswerNoAutoFillTests(unittest.TestCase):
         finally:
             client.close()
 
-    def test_practice_run_shows_the_saved_answer_but_cannot_fill_until_reviewed(self):
+    def test_practice_run_holds_weekend_availability_even_with_a_saved_answer(self):
         with self.store.engine.begin() as connection:
             connection.execute(update(m.routes).where(
                 m.routes.c.id == self.application["route_id"],
             ).values(provider="greenhouse", tenant="example", requisition="12345",
                      url="https://boards.greenhouse.io/example/jobs/12345"))
+        practice = copy.deepcopy(self.profile)
+        practice["answers"][-1].update(question="Can you work weekends?", text="Yes, by prior arrangement.")
+        self.store.save_profile(practice)
         preview = controlled_dry_run.reviewed_preview(self.store, "fixture", self.application_id)
         shown = next(field for field in preview["fields"]
                      if field["key"] == "weekend_availability")
-        self.assertEqual(shown["value"], "Yes, by prior arrangement.")
+        self.assertIsNone(shown["value"])
+        self.assertEqual(shown["source"], "UNRESOLVED")
         self.assertIsNone(preview["latest_review"])
         with self.assertRaises(controlled_dry_run.ControlledDryRunError) as refused:
             controlled_dry_run.queue(self.store, "fixture", self.application_id,
@@ -387,7 +395,7 @@ class AnswerNoAutoFillTests(unittest.TestCase):
         acknowledge_application_rehearsal(
             self.store, "fixture", self.application_id, "practice-review",
             preview["fingerprint"], True, preview_builder=controlled_dry_run.preview)
-        changed = copy.deepcopy(self.profile)
+        changed = copy.deepcopy(practice)
         next(row for row in changed["answers"] if row["id"] == "weekends")["text"] = "No."
         self.store.save_profile(changed)
         self.assertNotEqual(
@@ -398,7 +406,7 @@ class AnswerNoAutoFillTests(unittest.TestCase):
         record_application_answer_review(
             self.store, "fixture", self.application_id,
             question_id="weekends",
-            question="Can you work weekends?",
+            question="Name?",
             answer_id="weekends",
             form_fingerprint=self.form_fingerprint,
             route=self.route,

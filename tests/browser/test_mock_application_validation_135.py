@@ -527,10 +527,10 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         self.assertEqual(
             mappings["application-id"]["application_context"], ["application_id"])
         self.assertEqual(review_fields["country"], "United States")
-        self.assertEqual(review_fields["remote"], "yes")
+        self.assertEqual(review_fields["remote"], "2025550123")
         self.assertEqual(submit_fields["application_id"], [run["app_id"]])
         self.assertEqual(
-            submit_fields["answer"], ["Controlled fictional test application."])
+            submit_fields["answer"], ["alex@example.test"])
 
         # 7. no mandatory field errors
         receipts = self._audits(run, "APPLICATION_FORM_CLASSIFICATION_RECEIPT")

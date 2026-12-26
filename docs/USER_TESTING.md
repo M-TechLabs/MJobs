@@ -82,30 +82,33 @@ unchanged. To start it at sign-in, add `-IncludeWatchdog` (default off, current 
 7. Reload the page or restart the fictional workspace with `docker compose --profile fixture restart`. The selected profile,
    document revisions, application history, and receipt remain available.
 
-### Ordinary questions in the Review Queue
+### Saved answers and one-time approval
 
-The default fictional form still asks **Country**. It stays held until you
-review that exact wording in the Review Queue. Legal, eligibility and
-attestation questions cannot be marked ordinary. A saved ordinary mark
-does not approve an answer or authorize submission.
+The complete list of questions eligible for saved answer reuse in 1.0 is
+**Name**, **Email**, **Phone**, and **Country**. Both labels must match the
+same entry in full. Case, surrounding spaces, trailing punctuation
+(`.`, `?`, `!`, `:`, `,`, `;`) and one required-field asterisk at either edge
+are ignored. For example, `COUNTRY? *` matches `Country`. **Country of residence**,
+**Email address**, **E-mail** and **Name and date of birth** stay held.
 
-**Saved wording that is not active** lists the exact questions that lack a
-valid local screen review, including restored marks. Restoring a backup
-does not activate any of them. Review each eligible wording individually.
-Profile edits cannot supply proof, and a queued answer review cannot mark
-a question ordinary.
+Open the Review Queue to see the list. Saved answers still require the
+existing approval, confidence and per-application review checks. The default
+fictional form requires a separate review for Country. Every other question
+requires one-time approval for the current application and wording. No saved
+answer can release a legal, eligibility, permit, sponsorship, history,
+demographic or attestation question. Previous ordinary marks, including
+screen-reviewed and imported marks, are ignored. There is no marking action.
 
-Only use the screen yourself. Agents, workers and scripts must never imitate
-the screen action. The server checks the browser origin, fetch context and
-action header. A program running under Dylan's Windows account could still
-forge those headers. Stronger user verification is tracked in
-[issue #2259](https://github.com/M-TechLabs/MJobs/issues/2259) for after 1.0.
+Only the owner may use the one-time approval screen. Agents, workers and
+scripts must never imitate it. A program running under Dylan's Windows
+account could forge the browser headers checked by the server. Stronger
+verification is tracked in [issue #2259](https://github.com/M-TechLabs/MJobs/issues/2259)
+for after 1.0.
 
-For controlled CLI verification, select the synthetic `ordinary-only` mock
-scenario when starting the disposable fixture. It omits Country and its
-dependent region. The CLI reviews **Remote role** and **Approved fixture
-answer** for the application without sending screen headers. The standard
-Country hold and native-provider evidence requirements remain separate.
+The controlled CLI `ordinary-only` synthetic form omits Country and its
+dependent region. It reviews Phone and Email for that application without
+sending owner-screen headers. The standard fixture retains Country and
+its separate review. File uploads and application IDs carry no saved answers.
 
 ## Use your own profile and real public listings
 

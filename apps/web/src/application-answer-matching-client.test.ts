@@ -8,8 +8,8 @@ import {
 } from './application-answer-matching-client';
 
 const candidates:ApplicationAnswerMatchCandidate[]=[
-  {answer_id:'exact-1',question:'How many years of experience?',text:'Seven years.',source:'Reviewed career profile answer',confidence:97,verified:true,user_approved:true,method:'EXACT_NORMALIZATION',score:1,explanation:'Question text is exactly normalized.'},
-  {answer_id:'fuzzy-1',question:'How many years of experience do you have?',text:'Seven years.',source:'Reviewed career profile answer',confidence:94,verified:true,user_approved:true,method:'FUZZY',score:0.82,explanation:'Question wording is a bounded fuzzy match.'},
+  {answer_id:'exact-1',question:'Country?',text:'Canada',source:'Reviewed career profile answer',confidence:97,verified:true,user_approved:true,method:'EXACT_NORMALIZATION',score:1,explanation:'Question text is exactly normalized.'},
+  {answer_id:'fuzzy-1',question:'How many years of experience do you have?',text:'Canada',source:'Reviewed career profile answer',confidence:94,verified:true,user_approved:true,method:'FUZZY',score:0.82,explanation:'Question wording is a bounded fuzzy match.'},
   {answer_id:'semantic-1',question:'Can you work weekends?',text:'Yes, with notice.',source:'Reviewed application answer',confidence:93,verified:true,user_approved:true,method:'CURATED_SEMANTIC',score:0.95,explanation:'Question wording matches the curated weekend availability paraphrase.'},
 ];
 
@@ -18,7 +18,7 @@ const storyReferences=[
 ];
 
 const scope:ApplicationAnswerMatchScope={
-  profileId:'profile/one',applicationId:'application two',question:'Are you available to work weekends?',
+  profileId:'profile/one',applicationId:'application two',question:'Country',
 };
 
 const apiResponse={profile_id:scope.profileId,application_id:scope.applicationId,question:scope.question,candidates,story_references:storyReferences};
@@ -32,17 +32,23 @@ describe('application answer matching API client',()=>{
 
     const result=await matchApplicationAnswers(scope,()=>scope);
 
-    expect(result).toEqual({scope,...apiResponse});
+    expect(result).toEqual({scope,...apiResponse,candidates:[candidates[0]]});
     expect(result.candidates.map(({method,score,question,source,explanation})=>[method,score,question,source,explanation])).toEqual([
-      ['EXACT_NORMALIZATION',1,'How many years of experience?','Reviewed career profile answer','Question text is exactly normalized.'],
-      ['FUZZY',0.82,'How many years of experience do you have?','Reviewed career profile answer','Question wording is a bounded fuzzy match.'],
-      ['CURATED_SEMANTIC',0.95,'Can you work weekends?','Reviewed application answer','Question wording matches the curated weekend availability paraphrase.'],
+      ['EXACT_NORMALIZATION',1,'Country?','Reviewed career profile answer','Question text is exactly normalized.'],
     ]);
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock).toHaveBeenCalledWith(
       '/profiles/profile%2Fone/applications/application%20two/answers/match',
       expect.objectContaining({method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:scope.question})}),
     );
+  });
+
+  it('rejects cross-field, fuzzy and semantic candidates at readback and selection',async()=>{
+    const rejected=[{...candidates[0],question:'Phone'},
+      {...candidates[1],question:'Country'}, {...candidates[2],question:'Country'}];
+    const fetcher=vi.fn<typeof fetch>().mockResolvedValue(Response.json({...apiResponse,candidates:rejected}));
+    expect((await matchApplicationAnswers(scope,()=>scope,fetcher)).candidates).toEqual([]);
+    for(const candidate of rejected)expect(selectApplicationAnswerSuggestion(candidate,scope,scope).ok).toBe(false);
   });
 
   it('accepts an empty candidate list with the original scope intact',async()=>{
@@ -85,7 +91,7 @@ describe('application answer matching API client',()=>{
     const result=await matchApplicationAnswers(scope,()=>scope);
 
     expect(result.story_references).toEqual(storyReferences);
-    expect(result.candidates).toEqual(candidates);
+    expect(result.candidates).toEqual([candidates[0]]);
     expect(result.story_references[0].text).not.toBe(result.candidates[0].text);
   });
 
@@ -185,23 +191,23 @@ describe('application answer matching API client',()=>{
     vi.stubGlobal('fetch',fetchMock);
     const result=await matchApplicationAnswers(scope,()=>scope);
 
-    expect(selectApplicationAnswerSuggestion(result.candidates[2],result.scope,scope)).toEqual({ok:true,draft:{
-      answer_id:'semantic-1',text:'Yes, with notice.',profile_id:scope.profileId,application_id:scope.applicationId,
-      question:scope.question,reviewed:false,method:'CURATED_SEMANTIC',score:0.95,
-      saved_question:'Can you work weekends?',source:'Reviewed application answer',confidence:93,
-      explanation:'Question wording matches the curated weekend availability paraphrase.',verified:true,user_approved:true,
+    expect(selectApplicationAnswerSuggestion(result.candidates[0],result.scope,scope)).toEqual({ok:true,draft:{
+      answer_id:'exact-1',text:'Canada',profile_id:scope.profileId,application_id:scope.applicationId,
+      question:scope.question,reviewed:false,method:'EXACT_NORMALIZATION',score:1,
+      saved_question:'Country?',source:'Reviewed career profile answer',confidence:97,
+      explanation:'Question text is exactly normalized.',verified:true,user_approved:true,
     }});
     expect(selectApplicationAnswerSuggestion(
-      result.candidates[2],result.scope,{...scope,applicationId:'application-2'},
+      result.candidates[0],result.scope,{...scope,applicationId:'application-2'},
     )).toEqual({ok:false,reason:'STALE_SCOPE'});
     expect(selectApplicationAnswerSuggestion(
-      result.candidates[2],result.scope,scope,{minimumConfidence:95,minimumMatchScore:0.97},
+      result.candidates[0],result.scope,scope,{minimumConfidence:98,minimumMatchScore:0.97},
     )).toEqual({ok:false,reason:'BELOW_THRESHOLD'});
     expect(selectApplicationAnswerSuggestion(
-      {...result.candidates[2],verified:false},result.scope,scope,
+      {...result.candidates[0],verified:false},result.scope,scope,
     )).toEqual({ok:false,reason:'BELOW_THRESHOLD'});
     expect(selectApplicationAnswerSuggestion(
-      {...result.candidates[2],user_approved:false},result.scope,scope,
+      {...result.candidates[0],user_approved:false},result.scope,scope,
     )).toEqual({ok:false,reason:'BELOW_THRESHOLD'});
     expect(fetchMock).toHaveBeenCalledTimes(1);
     expect(fetchMock.mock.calls[0][0]).toBe('/profiles/profile%2Fone/applications/application%20two/answers/match');
@@ -214,13 +220,13 @@ describe('application answer matching API client',()=>{
   ])('withholds a sensitive saved prompt from an ordinary lookup: %s',async question=>{
     const sensitiveCandidate={...candidates[0],question,text:'Private synthetic answer',source:'Private synthetic source'};
     const fetchMock=vi.fn<typeof fetch>().mockResolvedValue(Response.json({
-      ...apiResponse,candidates:[sensitiveCandidate,candidates[2]],
+      ...apiResponse,candidates:[sensitiveCandidate,candidates[0]],
     }));
     vi.stubGlobal('fetch',fetchMock);
 
     const result=await matchApplicationAnswers(scope,()=>scope);
 
-    expect(result.candidates).toEqual([candidates[2]]);
+    expect(result.candidates).toEqual([candidates[0]]);
     expect(result.story_references).toEqual(storyReferences);
     expect(result.scope).toEqual(scope);
     expect(fetchMock).toHaveBeenCalledTimes(1);
@@ -245,7 +251,7 @@ describe('application answer matching API client',()=>{
     'Which clinical software have you used at work?',
     'Which programming languages have you used?',
     'Which color palettes have you used for interface design?',
-  ])('retains an ordinary professional saved prompt and explicit draft selection: %s',async question=>{
+  ])('withholds a professional prompt outside the fixed contact list: %s',async question=>{
     const ordinaryCandidate={...candidates[2],question};
     vi.stubGlobal('fetch',vi.fn<typeof fetch>().mockResolvedValue(Response.json({
       ...apiResponse,candidates:[ordinaryCandidate],
@@ -253,9 +259,8 @@ describe('application answer matching API client',()=>{
 
     const result=await matchApplicationAnswers(scope,()=>scope);
 
-    expect(result.candidates).toEqual([ordinaryCandidate]);
-    expect(selectApplicationAnswerSuggestion(result.candidates[0],result.scope,scope))
-      .toMatchObject({ok:true,draft:{saved_question:question,text:ordinaryCandidate.text,reviewed:false}});
+    expect(result.candidates).toEqual([]);
+    expect(selectApplicationAnswerSuggestion(ordinaryCandidate,scope,scope).ok).toBe(false);
   });
 
 });

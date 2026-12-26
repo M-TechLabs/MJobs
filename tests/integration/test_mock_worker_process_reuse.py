@@ -39,13 +39,13 @@ class MockWorkerProcessReuseTests(unittest.TestCase):
         )
         fixture_answer.update({
             "text": "Unreviewed synthetic response.",
-            "question": "Approved fixture answer",
+            "question": "Email",
             "verified": False,
             "user_approved": False,
             "confidence": 0,
         })
         remote_answer = next(row for row in profile["answers"] if row["id"] == "remote")
-        remote_answer["question"] = "Remote role"
+        remote_answer["question"] = "Phone"
         self.store.save_profile(profile)
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
@@ -168,7 +168,7 @@ class MockWorkerProcessReuseTests(unittest.TestCase):
             "answer_review_question_ids": answer_review_ids,
         }
 
-    def test_demographic_question_stays_held_after_other_answer_review(self):
+    def test_country_stays_held_after_other_contact_answers_are_reviewed(self):
         with fixture_server() as origin:
             self.origin = origin
             application = self.store.application(self.application_id)
@@ -178,7 +178,7 @@ class MockWorkerProcessReuseTests(unittest.TestCase):
                     m.routes.c.id == application["route_id"],
                 ).values(url=f"{origin}/ats/apply/{job['requisition']}"))
             record_mock_slot_reviews(self.store, self.application_id, origin,
-                                     slots={"remote": "Remote role"})
+                                     slots={"remote": "Phone"})
 
             app = create_app(self.store, origin, self.root, operation_mode="FIXTURE")
             endpoint = f"/profiles/fixture/applications/{self.application_id}/mock-run"
@@ -223,7 +223,7 @@ class MockWorkerProcessReuseTests(unittest.TestCase):
                         profile["answers"].append({
                             "id": "reviewed-fixture-question",
                             "text": ui_e2e.REVIEWED_FIXTURE_ANSWER,
-                            "question": "Approved fixture answer",
+                            "question": "Email",
                             "source": "User-reviewed fixture",
                             "verified": True,
                             "user_approved": True,
@@ -263,7 +263,7 @@ class MockWorkerProcessReuseTests(unittest.TestCase):
                 )
                 # The answers changed, so the current ones are reviewed for this application.
                 record_mock_slot_reviews(self.store, self.application_id, origin,
-                                         slots={"remote": "Remote role"})
+                                         slots={"remote": "Phone", "fixture_question": "Email"})
                 self.assertEqual(client.get(endpoint + "s/before-answer-review").json()["state"],
                                  "BLOCKED")
                 self.assertEqual(client.get("/operations/" + initial_operation_id).json()["state"],
@@ -287,12 +287,12 @@ class MockWorkerProcessReuseTests(unittest.TestCase):
                     f"/profiles/fixture/applications/{self.application_id}"
                 ).json()
                 self.assertEqual(dry_app["question_preflight"]["result"], "UNKNOWN")
-                self.assertEqual(dry_app["question_preflight"]["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
+                self.assertEqual(dry_app["question_preflight"]["reason"], "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED")
                 self.assertEqual(dry_app["question_preflight"]["answer_review"][0]["question_id"], "country")
                 self.assertTrue(dry_app["question_preflight"]["is_current"])
                 self.assertEqual(dry_app["question_preflight"]["missing"], [{
                     "question_id": "country", "question": "Country",
-                    "fact_ids": [], "answer_ids": [], "profile_paths": [],
+                    "fact_ids": [], "answer_ids": ["country"], "profile_paths": [],
                     "document_kinds": [], "application_context": [],
                 }])
                 self.assertFalse(client.get("/health").json()["external_submission_enabled"])

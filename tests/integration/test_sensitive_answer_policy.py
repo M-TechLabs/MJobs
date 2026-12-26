@@ -156,7 +156,7 @@ class SensitiveAnswerPolicyIntegrationTests(unittest.TestCase):
             f"/profiles/fixture/applications/{self.application_id}/answers")
         self.assertNotIn(secret, str(bank_after_export.json()))
 
-    def test_suggestion_uses_only_the_active_profile_explicit_policy_without_side_effects(self):
+    def test_suggestion_never_reuses_configured_demographic_answers(self):
         profile = self.client.get("/profiles/fixture").json()
         profile["preferences"]["sensitive_answer_policies"] = {
             "RACE_ETHNICITY": {"mode": "PREFER_NOT_TO_ANSWER"},
@@ -177,9 +177,8 @@ class SensitiveAnswerPolicyIntegrationTests(unittest.TestCase):
         self.assertEqual(configured.status_code, 200, configured.text)
         self.assertEqual(configured.json(), {
             "category": "SEX_GENDER",
-            "response": "SYNTHETIC_USER_CONFIGURED_RESPONSE_6f96",
-            "mode": "USE_CONFIGURED_RESPONSE",
-            "source": "PROFILE_CONFIGURATION",
+            "response": "",
+            "mode": "ALWAYS_REQUIRE_REVIEW",
             "review_required": True,
         })
 
@@ -190,9 +189,8 @@ class SensitiveAnswerPolicyIntegrationTests(unittest.TestCase):
         self.assertEqual(prefer_not.status_code, 200, prefer_not.text)
         self.assertEqual(prefer_not.json(), {
             "category": "RACE_ETHNICITY",
-            "response": "Prefer not to answer",
-            "mode": "PREFER_NOT_TO_ANSWER",
-            "source": "PROFILE_CONFIGURATION",
+            "response": "",
+            "mode": "ALWAYS_REQUIRE_REVIEW",
             "review_required": True,
         })
 
@@ -209,9 +207,8 @@ class SensitiveAnswerPolicyIntegrationTests(unittest.TestCase):
         self.assertEqual(demographic.status_code, 200, demographic.text)
         self.assertEqual(demographic.json(), {
             "category": "RACE_ETHNICITY",
-            "response": race_response,
-            "mode": "USE_CONFIGURED_RESPONSE",
-            "source": "PROFILE_CONFIGURATION",
+            "response": "",
+            "mode": "ALWAYS_REQUIRE_REVIEW",
             "review_required": True,
         })
 

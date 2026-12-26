@@ -106,7 +106,7 @@ class ProfileAICredentialTests(unittest.TestCase):
         self.assertIn('Deterministic match score: ' + str(candidate['deterministic_score']) + '/100', prompt)
         self.assertLessEqual(len(prompt), disclosure['text_limits']['prompt'])
         for private_value in ('alex@example.test', 'Alex Fixture',
-                              'Controlled fictional test application.', self.secret, self.environment_secret):
+                              'alex@example.test', self.secret, self.environment_secret):
             self.assertNotIn(private_value, prompt)
         history = self.client.get('/profiles/fixture/ai-cost-plan/evaluations').json()['runs']
         self.assertEqual(history[0]['provider_access'], preview['provider_access'])

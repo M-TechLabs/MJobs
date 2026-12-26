@@ -26,7 +26,6 @@ from packages.domain.profile import (
     AutomationGlobalSwitches,
     ContactDetails,
     JobPreferences,
-    OWNER_SCREEN_ORDINARY_PROOF,
     LEGAL_DECLARATION_FIELDS,
 )
 from packages.domain.operation_mode import WorkspaceModeError, parse_operation_mode
@@ -220,8 +219,7 @@ class Store:
                 f"Database is bound to {row}; requested {mode}. Use a separate Compose project")
 
     def save_profile(self, profile, expected_version=None, require_expected_version=False,
-                     expected_automation_version=None,
-                     owner_screen_ordinary_questions=None):
+                     expected_automation_version=None):
         if not all(isinstance(profile.get(field), str) and profile[field].strip() for field in ("id", "name", "email")):
             raise ValueError("Profile identity/contact fields are required")
         if not isinstance(profile.get("facts"), list) or len(profile["facts"]) > 200:
@@ -241,9 +239,6 @@ class Store:
         previous_preferences = previous.get('preferences', {})
         if not isinstance(previous_preferences, dict):
             previous_preferences = {}
-        previous_reviewed = previous_preferences.get('reviewed_ordinary_questions', [])
-        if not isinstance(previous_reviewed, list):
-            previous_reviewed = []
         incoming_preferences = profile.get('preferences', previous_preferences)
         automation_switches_supplied = (
             isinstance(incoming_preferences, dict)
@@ -296,27 +291,11 @@ class Store:
             incoming_discovery = dict(incoming_discovery)
             incoming_discovery['lever_employer_verification'] = previous_discovery['lever_employer_verification']
             incoming_preferences['company_discovery'] = incoming_discovery
-        from services.answers.question_sensitivity import (
-            can_mark_question_ordinary_from_screen,
-            provenanced_reviewed_ordinary_questions,
-        )
-        previous_effective = set(provenanced_reviewed_ordinary_questions(previous))
         if isinstance(incoming_preferences, dict):
             incoming_preferences = dict(incoming_preferences)
             incoming_preferences.pop('reviewed_ordinary_question_proofs', None)
-            if previous_reviewed and 'reviewed_ordinary_questions' not in incoming_preferences:
-                incoming_preferences['reviewed_ordinary_questions'] = list(previous_reviewed)
+            incoming_preferences.pop('reviewed_ordinary_questions', None)
         profile['preferences'] = JobPreferences.model_validate(incoming_preferences).model_dump()
-        stored_reviewed = profile['preferences'].get('reviewed_ordinary_questions', [])
-        newly_reviewed = set(owner_screen_ordinary_questions or ())
-        trusted_proofs = {
-            question: OWNER_SCREEN_ORDINARY_PROOF
-            for question in stored_reviewed
-            if question in previous_effective or (
-                question in newly_reviewed and can_mark_question_ordinary_from_screen(question))
-        }
-        if trusted_proofs:
-            profile['preferences']['reviewed_ordinary_question_proofs'] = trusted_proofs
         from packages.domain.employer_verification import normalize_activation
         from packages.domain.lever_employer_verification import normalize_lever_activation
         discovery = profile['preferences']['company_discovery']
@@ -524,6 +503,9 @@ class Store:
             if 'preferences' in data and not isinstance(data['preferences'], dict):
                 raise ValueError("Stored profile preferences must be a mapping")
             data.setdefault('preferences', JobPreferences().model_dump())
+            # Historical snapshots may contain screen marks. They have no authority in 1.0.
+            data['preferences'].pop('reviewed_ordinary_questions', None)
+            data['preferences'].pop('reviewed_ordinary_question_proofs', None)
             data['preferences'].setdefault('form_preparation_enabled', True)
             data['preferences'].setdefault(
                 'source_submission_policy',

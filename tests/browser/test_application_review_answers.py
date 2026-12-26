@@ -37,10 +37,10 @@ from workers.tasks import execute_operation
 
 ROOT = Path(__file__).resolve().parents[2]
 QUESTION_ID = "fixture_question"
-QUESTION = "Approved fixture answer"
+QUESTION = "Email"
 SENSITIVE_QUESTION_ID = "legal-authorization-review"
 SENSITIVE_QUESTION = "Are you legally authorized to work in the United States?"
-MANUAL_ANSWER = "Controlled fictional test application."
+MANUAL_ANSWER = "alex@example.test"
 CONCURRENT_ANSWER_ID = "concurrent-version-change"
 
 
@@ -97,11 +97,11 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                 {"id": "synthetic-country", "question": "Country",
                  "text": "United States", "source": "User-reviewed fixture",
                  "verified": True, "user_approved": True, "confidence": 95},
-                {"id": "synthetic-remote", "question": "Remote role",
-                 "text": "yes", "source": "User-reviewed fixture",
+                {"id": "synthetic-remote", "question": "Phone",
+                 "text": "2025550123", "source": "User-reviewed fixture",
                  "verified": True, "user_approved": True, "confidence": 95},
-                {"id": "synthetic-fixture-answer", "question": "Approved fixture answer",
-                 "text": "Controlled fictional test application.",
+                {"id": "synthetic-fixture-answer", "question": "Email",
+                 "text": "alex@example.test",
                  "source": "User-reviewed fixture", "verified": True,
                  "user_approved": True, "confidence": 95},
             ]

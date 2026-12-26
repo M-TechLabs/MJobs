@@ -1,47 +1,24 @@
 import {describe, expect, it} from 'vitest';
-import {markQuestionOrdinaryFromOwnerScreen} from './owner-question-review';
+import {safeAnswerQuestions, safeQuestionKey} from './owner-question-review';
+import {classifyAnswerQuestion, matchAnswerQuestion, suggestAnswers} from './answer-matching';
+import examples from '../../../tests/fixtures/legal_question_sensitivity.json' with { type: 'json' };
 
-describe('owner ordinary-question screen action',()=>{
-  it('sends the explicit screen action header and exact wording',async()=>{
-    const calls:Array<{url:string;init?:RequestInit}>=[];
-    const request:typeof fetch=async(input,init)=>{
-      const url=new URL(input instanceof Request?input.url:String(input),'http://local.test');
-      calls.push({url:url.pathname,init});
-      return Response.json({
-        profile_id:'profile-a',
-        profile_version:'v2',
-        question_fingerprint:'a'.repeat(64),
-        classification:'REVIEWED_ORDINARY',
-        changed:true,
-      });
-    };
-    const result=await markQuestionOrdinaryFromOwnerScreen(
-      request,'profile-a','Tell us more about your approach','v1',
-    );
-    expect(calls).toHaveLength(1);
-    expect(calls[0].url).toBe('/profiles/profile-a/answer-question-reviews/ordinary');
-    expect(calls[0].init?.method).toBe('POST');
-    expect(calls[0].init?.headers).toMatchObject({
-      'X-MJobs-Owner-Screen-Action':'mark-question-ordinary',
-    });
-    expect(JSON.parse(String(calls[0].init?.body))).toEqual({
-      question:'Tell us more about your approach',
-      expected_profile_version:'v1',
-    });
-    expect(result.changed).toBe(true);
-    expect(result.classification).toBe('REVIEWED_ORDINARY');
+describe('fixed contact-label policy',()=>{
+  it('matches only the complete label on both sides',()=>{
+    expect(safeAnswerQuestions).toEqual(['Name','Email','Phone','Country']);
+    for(const label of safeAnswerQuestions){
+      for(const spelling of [label.toUpperCase(), ' '+label+'? * ', '* '+label+':',label+'*'])
+        expect(matchAnswerQuestion(spelling,label)).toEqual({method:'EXACT_NORMALIZATION',score:1});
+      for(const other of safeAnswerQuestions.filter(item=>item!==label))
+        expect(matchAnswerQuestion(label,other)).toBeNull();
+    }
   });
-
-  it('refuses a response for another profile or missing version',async()=>{
-    const request:typeof fetch=async()=>Response.json({
-      profile_id:'profile-b',profile_version:'v2',
-      question_fingerprint:'a'.repeat(64),classification:'REVIEWED_ORDINARY',changed:true,
-    });
-    await expect(markQuestionOrdinaryFromOwnerScreen(
-      request,'profile-a','Country','v1',
-    )).rejects.toThrow();
-    await expect(markQuestionOrdinaryFromOwnerScreen(
-      request,'profile-a','Country','',
-    )).rejects.toThrow();
+  it.each([...examples.one_use_questions,'Email address','E-mail','Count ry','Country (required)',
+    'Country**','Country\\n','Country/','Remote role','Approved fixture answer'])('holds %s even with historical marks',question=>{
+    expect(safeQuestionKey(question)).toBe('');
+    expect(classifyAnswerQuestion(question,[question])).not.toBe('ORDINARY');
+    expect(matchAnswerQuestion(question,question,[question])).toBeNull();
+    expect(suggestAnswers(question,[{question,id:'saved',source:'fixture',text:'private',
+      verified:true,user_approved:true,confidence:100}],undefined,[question])).toEqual([]);
   });
 });

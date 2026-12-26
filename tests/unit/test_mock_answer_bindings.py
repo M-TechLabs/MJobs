@@ -26,11 +26,8 @@ class MockAnswerBindingTests(unittest.TestCase):
         self.assertEqual(set(result), {"country"})
         self.assertEqual(result["country"].id, "ui-random-country-id")
 
-    def test_legacy_fixed_id_without_question_remains_eligible(self):
-        result = bind_mock_answer_slots([answer("country", question=None)])
-
-        self.assertEqual(set(result), {"country"})
-        self.assertEqual(result["country"].text, "United States")
+    def test_legacy_fixed_id_without_question_is_held(self):
+        self.assertEqual(bind_mock_answer_slots([answer("country", question=None)]), {})
 
     def test_legacy_fixed_id_with_wrong_question_is_not_a_fallback(self):
         candidate = answer("country", question="What is your preferred shift?")
@@ -42,7 +39,7 @@ class MockAnswerBindingTests(unittest.TestCase):
 
     def test_duplicate_exact_candidates_are_ambiguous(self):
         result = bind_mock_answer_slots([
-            answer("country", question=None), answer("ui-country-2"),
+            answer("country", question="Country"), answer("ui-country-2"),
         ])
 
         self.assertNotIn("country", result)
@@ -50,7 +47,7 @@ class MockAnswerBindingTests(unittest.TestCase):
     def test_ids_reused_across_different_slots_are_rejected(self):
         result = bind_mock_answer_slots([
             answer("remote", question="Country"),
-            answer("remote", question=None, text="yes"),
+            answer("remote", question="Phone", text="2025550123"),
         ])
 
         self.assertEqual(result, {})

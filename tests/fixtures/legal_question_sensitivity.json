@@ -1,4 +1,26 @@
 {
+  "one_use_questions": [
+    "How old will you be on your first day?",
+    "Do you have a valid permit to perform this job?",
+    "Do you have any interests that would conflict with this role?",
+    "Will you have had your 18th birthday by your start date?",
+    "Do you need a permit for this software position?",
+    "Would your outside work conflict with this software role?",
+    "Will you reach adulthood before onboarding?",
+    "Does your current visa allow paid employment here?",
+    "Is a licence needed for you to take this position?",
+    "Would your side business compete with our team?",
+    "Country of citizenship",
+    "Country of residence",
+    "Country where authorized to work",
+    "Name and date of birth",
+    "Email history",
+    "Phone to confirm eligibility",
+    "Do you require an employer sponsor?",
+    "I declare my answers accurate.",
+    "What is your ethnicity?",
+    "Do you hold a second job?"
+  ],
   "hard_hold_questions": [
     "Will you be 18 by your start date?",
     "Do you currently have a valid permit to work in Canada?",

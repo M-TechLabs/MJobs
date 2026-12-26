@@ -169,8 +169,8 @@ def run(api_url, evidence_path=None):
             raise RuntimeError("Expected unreviewed saved answers to require per-application review")
         form_fingerprint = preflight["metadata_fingerprint"]
         for question_id, label in (
-            ("remote", "Remote role"),
-            ("fixture_question", "Approved fixture answer"),
+            ("remote", "Phone"),
+            ("fixture_question", "Email"),
         ):
             call(
                 "POST",

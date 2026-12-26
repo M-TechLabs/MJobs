@@ -34,6 +34,7 @@ SYNTHETIC_PROFILE = {
     "answers": [
         {
             "id": key,
+            "question": {"country": "Country", "remote": "Phone", "fixture_question": "Email"}[key],
             "text": value,
             "source": "fictional-test-profile",
             "verified": True,
@@ -42,8 +43,8 @@ SYNTHETIC_PROFILE = {
         }
         for key, value in (
             ("country", "United States"),
-            ("remote", "yes"),
-            ("fixture_question", "Controlled fictional test application."),
+            ("remote", "2025550123"),
+            ("fixture_question", "alex@example.test"),
         )
     ],
     "facts": [

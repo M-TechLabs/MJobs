@@ -56,10 +56,10 @@ ROOT = Path(__file__).resolve().parents[2]
 # bytes for the default fictional fixture, including the encrypted-session
 # workflow's default route.
 BASELINE_SHA256 = {
-    "/ats/questions/B": "4ec18a80bf0b4c357833a0e4dc0810bc0f370b1d9c48fecb44840542cd3b5eeb",
-    "/ats/apply/B": "f78e3211729b0d414ed87b437d66a34b0f5e8999fcc86e455f9f618ce3cc8699",
-    "/ats/apply/B?flow=onepage": "ba13b892a945a249369ab3a21a85edeb6ed45e0abb681e4f40bb13a4a7ab8f43",
-    "/ats/questions/A": "0aae7688b86dbc810e2934f3d2b24f95846e896d8900bb39eac17951f605a185",
+    "/ats/questions/B": "86980011f2b1b582b2d899ecd6b9950af4ca414f1fcad8e0ce057ab7d233c901",
+    "/ats/apply/B": "f3485e761cc84a09b1428d5149aacc200c9183abd426e29a75a52b7d6e3875ae",
+    "/ats/apply/B?flow=onepage": "502b16cf0f2771b9fabda11f3a86bf146daaf44490315f66d73bf19a21f603aa",
+    "/ats/questions/A": "a9030d18c99664276d97ecdd40bfa8f8feb8b4c68df19257f4c0c98fadb40965",
 }
 
 
@@ -388,12 +388,6 @@ def _reopen_outer_ui(test):
 def _post_review_profile(store, *, optional_details=False):
     profile_with_exact_country_marked_ordinary(store, PROFILE)
     profile = store.profile("fixture")
-    if optional_details:
-        # Reach the unmapped-field guard after the wording guard. The required
-        # optional-section control still has no answer, mapping or fill consent.
-        profile["preferences"]["reviewed_ordinary_questions"].append("Optional details")
-        store.save_profile(profile, owner_screen_ordinary_questions=["Optional details"])
-        profile = store.profile("fixture")
     return profile
 
 
@@ -466,8 +460,11 @@ class DynamicForm134FixtureTests(unittest.TestCase):
             )
             self.assertEqual(wording_hold["reason"], "ANSWER_REVIEW_UNKNOWN_QUESTION")
             self.assertEqual(wording_hold["missing"][0]["question_id"], "optional-details")
+            # Exercise the independent unmapped-control guard with a safe label.
+            unmapped = copy.deepcopy(questions)
+            next(q for q in unmapped["questions"] if q["id"] == "optional-details")["label"] = "Phone"
             result = build_preflight_result(
-                self._profile(optional_details=True), route, questions,
+                self._profile(), route, unmapped,
                 {"resume", "cover-letter"}, application_id="synthetic-134",
             )
             self.assertEqual(result["result"], "UNKNOWN")
@@ -497,9 +494,12 @@ class DynamicForm134FixtureTests(unittest.TestCase):
             self.assertIn("country", {review["question_id"] for review in reviews})
             unmarked = build_preflight_result(
                 PROFILE, route, questions, {"resume", "cover-letter"},
-                application_id="synthetic-134-late", reviewed_answers=reviews,
+                application_id="synthetic-134-late",
+                reviewed_answers=[r for r in reviews if r["question_id"] != "country"],
             )
             self.assertEqual(unmarked["result"], "UNKNOWN")
+            self.assertTrue(any(row["question_id"] == "country" and row["review_required"]
+                                for row in unmarked["answer_review"]))
             self.assertIn("country", {row["question_id"] for row in unmarked["missing"]})
             result = build_preflight_result(
                 profile, route, questions, {"resume", "cover-letter"},
@@ -974,7 +974,7 @@ class DynamicForm134MountedTests(flow.MockRunBrowserHarness):
                              trust_env=False).json()
         self.assertEqual(readback["latest_shape_review"]["choice"], receipt["choice"])
         self.assertNotIn("United States", repr(receipt))
-        self.assertNotIn("yes", repr(receipt))
+        self.assertNotIn("2025550123", repr(receipt))
         self.assertEqual(httpx.get(dynamic + "/_test/known-row-counts", trust_env=False).json(),
                          {"row_fills": 0})
         self.assertEqual(httpx.get(dynamic + "/_test/request-counts", trust_env=False).json(),

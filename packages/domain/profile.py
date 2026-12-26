@@ -24,7 +24,6 @@ LEGAL_DECLARATION_FIELDS = (
 # through the owner screen action. Clients cannot create this marker through a
 # normal profile save; Store.save_profile only preserves existing trusted marks
 # and stamps new ones from the explicit screen-gated API path.
-OWNER_SCREEN_ORDINARY_PROOF = "owner_screen_action:mark-question-ordinary:v1"
 AvoidTerm = Annotated[str, Field(min_length=1, max_length=120)]
 SensitiveAnswerCategory = Literal[
     'RACE_ETHNICITY',
@@ -204,12 +203,6 @@ class JobPreferences(BaseModel):
     sensitive_answer_policies: dict[SensitiveAnswerCategory, 'SensitiveAnswerPolicy'] = Field(
         default_factory=dict, max_length=6,
     )
-    # User-confirmed exact wording is an ordinary classification override only;
-    # legal/sensitive signals always take precedence in the shared classifier.
-    reviewed_ordinary_questions: list[Annotated[str, Field(min_length=1, max_length=2000)]] = Field(
-        default_factory=list, max_length=500,
-    )
-    reviewed_ordinary_question_proofs: dict[str, str] = Field(default_factory=dict)
     company_discovery: CompanyDiscoveryPreferences = Field(default_factory=CompanyDiscoveryPreferences)
     automation_switches: AutomationGlobalSwitches = Field(default_factory=AutomationGlobalSwitches)
     application_rules: ApplicationRuleSettings = Field(default_factory=ApplicationRuleSettings)
@@ -229,24 +222,6 @@ class JobPreferences(BaseModel):
             raise ValueError('Legal declarations cannot contain control or hidden characters')
         return value
 
-    @field_validator('reviewed_ordinary_questions')
-    @classmethod
-    def validate_reviewed_ordinary_questions(cls, value):
-        if (len(value) != len(set(value))
-                or any(not item.strip() or not item.isprintable() for item in value)):
-            raise ValueError('Reviewed ordinary question wording must be unique, printable, and non-empty')
-        return value
-
-    @model_validator(mode='after')
-    def validate_reviewed_ordinary_question_proofs(self):
-        proofs = self.reviewed_ordinary_question_proofs
-        if len(proofs) > 500 or any(
-                question not in self.reviewed_ordinary_questions
-                or proof != OWNER_SCREEN_ORDINARY_PROOF
-                for question, proof in proofs.items()):
-            raise ValueError('Reviewed ordinary question provenance is invalid')
-        return self
-
     def sensitive_answer_policy_for(self, category: SensitiveAnswerCategory) -> 'SensitiveAnswerPolicy':
         """Return the stored policy or the safe review-required default."""
         return self.sensitive_answer_policies.get(category, SensitiveAnswerPolicy())
@@ -258,10 +233,6 @@ class JobPreferences(BaseModel):
         data = handler(self)
         if data.get('application_rules') == {'enabled': False, 'rules': []}:
             data.pop('application_rules', None)
-        if data.get('reviewed_ordinary_questions') == []:
-            data.pop('reviewed_ordinary_questions', None)
-        if data.get('reviewed_ordinary_question_proofs') == {}:
-            data.pop('reviewed_ordinary_question_proofs', None)
         return data
 
     @field_validator('avoid_terms')

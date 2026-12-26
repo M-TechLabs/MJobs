@@ -20,8 +20,7 @@ from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.answer_review_fixtures import (
-    approve_held_mock_question_from_owner_screen,
-    record_ordinary_mock_slot_reviews,
+    record_mock_slot_reviews,
 )
 from tests.integration.mock_admission_review_fixture import _CONFIRMATION, _PRE_REVIEW
 from tests.integration.test_spine import PROFILE
@@ -33,8 +32,8 @@ from tests.integration.verified_company_fixture import verify_discovered_jobs
 _MOCK_FORM_LABELS = {
     "name": "Name", "email": "Email", "resume": "Resume", "cover": "Cover letter",
     "supporting": "Supporting documents", "country": "Country",
-    "remote": "Remote role", "reviewed": "Documents reviewed",
-    "application_id": "Application ID", "answer": "Approved fixture answer",
+    "remote": "Phone", "reviewed": "Documents reviewed",
+    "application_id": "Application ID", "answer": "Email",
     "confirmed": "Confirm fictional test submission",
 }
 
@@ -277,7 +276,7 @@ class AmbiguousSubmission145Tests(unittest.TestCase):
         verify_discovered_jobs(self.store)
         self.job = next(job for job in self.store.jobs("fixture") if job["requisition"] == "B")
         self.app_id = prepare(self.store, self.job["id"], "fixture", self.root)
-        record_ordinary_mock_slot_reviews(self.store, self.app_id, self.origin)
+        record_mock_slot_reviews(self.store, self.app_id, self.origin)
 
     def tearDown(self):
         self.fixture.__exit__(None, None, None)
@@ -288,7 +287,7 @@ class AmbiguousSubmission145Tests(unittest.TestCase):
         page = _FakePage()
         with patch("services.applications.mock_adapter.sync_playwright", return_value=_FakePlaywright(page)):
             with self.assertRaisesRegex(RuntimeError, "Target page, context or browser has been closed"):
-                approve_held_mock_question_from_owner_screen(
+                apply_mock(
                     self.store, self.app_id, self.origin, self.root,
                     submit=True,
                 )
@@ -363,7 +362,7 @@ class AmbiguousSubmission145Tests(unittest.TestCase):
                 f"{self.origin}/ats/submit/{self.job['requisition']}",
                 data={
                     "application_id": self.app_id,
-                    "answer": "Controlled fictional test application.",
+                    "answer": "alex@example.test",
                     "confirmed": "on",
                 },
                 trust_env=False,
@@ -374,7 +373,7 @@ class AmbiguousSubmission145Tests(unittest.TestCase):
         with patch("services.applications.mock_adapter.sync_playwright", return_value=_FakePlaywright(page)), \
                 patch("services.applications.mock_adapter._receipt", return_value=None):
             with self.assertRaisesRegex(RuntimeError, "Target page, context or browser has been closed"):
-                approve_held_mock_question_from_owner_screen(
+                apply_mock(
                     self.store, self.app_id, self.origin, self.root,
                     submit=True,
                 )

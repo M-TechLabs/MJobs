@@ -27,7 +27,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE, answers=[
             {
                 "id": "exact-experience",
-                "question": "How many years of professional experience have you had?",
+                "question": "Country",
                 "text": "I have five years of synthetic professional experience.",
                 "source": "Synthetic user-authored example",
                 "verified": True,
@@ -35,7 +35,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                 "confidence": 95,
             }, {
                 "id": "fuzzy-experience",
-                "question": "How many years of professional experience have you had, please?",
+                "question": "COUNTRY? *",
                 "text": "A synthetic answer for a fuzzy wording match.",
                 "source": "Synthetic user-authored example",
                 "verified": True,
@@ -59,7 +59,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                 "confidence": 92,
             }, {
                 "id": "unapproved-experience",
-                "question": "How many years of professional experience have you had?",
+                "question": "Country",
                 "text": "Synthetic response that has not been approved.",
                 "source": "Synthetic user-authored example",
                 "verified": True,
@@ -67,7 +67,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                 "confidence": 100,
             }, {
                 "id": "low-confidence-experience",
-                "question": "How many years of professional experience have you had?",
+                "question": "Country",
                 "text": "Synthetic response below the reuse confidence threshold.",
                 "source": "Synthetic user-authored example",
                 "verified": True,
@@ -124,7 +124,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         )
         return rows, files
 
-    def test_reviewing_one_grouped_held_question_propagates_to_every_application(self):
+    def test_retired_marks_never_release_grouped_questions_across_applications(self):
         question = "Tell us more about your approach"
         profile = self.store.profile("fixture")
         profile["answers"].append({
@@ -149,23 +149,44 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         refused = self.client.post(
             "/profiles/fixture/answer-question-reviews/ordinary",
             json={"question": question, "expected_profile_version": version})
-        self.assertEqual(refused.status_code, 403, refused.text)
+        self.assertIn(refused.status_code, (404, 405), refused.text)
         self.assertEqual(self.store.profile("fixture")["version"], version)
         # Test readback from an isolated post-review snapshot. No screen request.
         profile = self.store.profile("fixture")
         profile["preferences"]["reviewed_ordinary_questions"] = [question]
-        self.store.save_profile(profile, owner_screen_ordinary_questions=[question])
+        self.store.save_profile(profile)
 
         for application_id in application_ids:
             with self.subTest(application_id=application_id):
                 resumed = self.client.post(self._url(application_id=application_id),
                                            json={"question": question})
                 self.assertEqual(resumed.status_code, 200, resumed.text)
-                self.assertEqual([row["answer_id"] for row in resumed.json()["candidates"]],
-                                 ["grouped-held-answer"])
+                self.assertTrue(resumed.json()["review_gate"]["review_required"])
+                self.assertEqual(resumed.json()["candidates"], [])
 
-    def test_exact_and_fuzzy_candidates_are_ranked_reviewed_and_advisory(self):
-        question = "How many years of professional experience have you had?"
+    def test_reviewer_examples_and_fresh_wording_never_offer_a_saved_answer(self):
+        import json
+        questions = json.loads((Path(__file__).parents[1] / "fixtures" /
+                                "legal_question_sensitivity.json").read_text(encoding="utf-8"))["one_use_questions"]
+        profile = self.store.profile("fixture")
+        profile["answers"] = [
+            {"id": f"held-{i}", "question": question, "text": "Private held value",
+             "verified": True, "user_approved": True, "source": "fixture", "confidence": 100}
+            for i, question in enumerate(questions)
+        ]
+        self.store.save_profile(profile)
+        for question in questions:
+            with self.subTest(question=question):
+                response = self.client.post(self._url(), json={"question": question})
+                self.assertIn(response.status_code, (200, 422))
+                body = response.json()
+                gate = body.get("detail", body)["review_gate"]
+                self.assertTrue(gate["review_required"])
+                self.assertEqual(body.get("candidates", []), [])
+                self.assertNotIn("Private held value", response.text)
+
+    def test_exact_candidates_are_ranked_reviewed_and_advisory(self):
+        question = "Country"
         aligned_profile = dict(
             PROFILE,
             id="aligned",
@@ -174,7 +195,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
             answers=[
                 {
                     "id": "exact-experience",
-                    "question": "How many years of professional experience have you had?",
+                    "question": "Country",
                     "text": "A shared synthetic answer for comparison.",
                     "source": "Synthetic user-authored example",
                     "verified": True,
@@ -182,7 +203,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
                     "confidence": 95,
                 }, {
                     "id": "fuzzy-experience",
-                    "question": "How many years of professional experience have you had, please?",
+                    "question": "COUNTRY? *",
                     "text": "A shared synthetic answer for comparison.",
                     "source": "Synthetic user-authored example",
                     "verified": True,
@@ -213,8 +234,8 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         self.assertEqual([item["answer_id"] for item in candidates],
                          ["exact-experience", "fuzzy-experience"])
         self.assertEqual([item["method"] for item in candidates],
-                         ["EXACT_NORMALIZATION", "FUZZY"])
-        self.assertEqual([item["score"] for item in candidates], [1.0, 0.9])
+                         ["EXACT_NORMALIZATION", "EXACT_NORMALIZATION"])
+        self.assertEqual([item["score"] for item in candidates], [1.0, 1.0])
         for candidate in candidates:
             self.assertTrue(candidate["verified"])
             self.assertTrue(candidate["user_approved"])
@@ -235,7 +256,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
             facts=PROFILE["facts"],
             answers=[{
                 "id": "float-confidence-answer",
-                "question": "How many years of professional experience have you had?",
+                "question": "Country",
                 "text": "A synthetic answer saved through the public profile API.",
                 "source": "Synthetic user-authored example",
                 "verified": True,
@@ -258,7 +279,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
 
         matched = self.client.post(
             self._url("float-confidence", application_id),
-            json={"question": "How many years of professional experience have you had?"},
+            json={"question": "Country"},
         )
 
         self.assertEqual(matched.status_code, 200, matched.text)
@@ -275,7 +296,7 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         before = self._state_digest()
 
         response = self.client.post(self._url(), json={
-            "question": "How many years of professional experience have you had?",
+            "question": "Country",
         })
 
         self.assertEqual(response.status_code, 200, response.text)
@@ -287,18 +308,15 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         self.assertNotIn("fuzzy wording match", response.text)
         self.assertEqual(self._state_digest(), before)
 
-    def test_curated_semantic_match_has_fixed_safe_explanation(self):
+    def test_curated_semantic_match_stays_held(self):
         response = self.client.post(self._url(), json={
             "question": "Which IT service management tools have you used?",
         })
 
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
-        self.assertEqual([item["answer_id"] for item in body["candidates"]], ["semantic-itsm"])
-        self.assertEqual(body["candidates"][0]["method"], "CURATED_SEMANTIC")
-        self.assertEqual(body["candidates"][0]["score"], 0.95)
-        self.assertEqual(body["candidates"][0]["explanation"],
-                         "The saved question matches a curated ordinary paraphrase.")
+        self.assertEqual(body["candidates"], [])
+        self.assertTrue(body["review_gate"]["review_required"])
 
     def test_crm_semantic_match_is_advisory_and_does_not_change_application_state(self):
         before = self._state_digest()
@@ -309,11 +327,8 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
 
         self.assertEqual(response.status_code, 200, response.text)
         body = response.json()
-        self.assertEqual([item["answer_id"] for item in body["candidates"]], ["semantic-crm"])
-        self.assertEqual(body["candidates"][0]["method"], "CURATED_SEMANTIC")
-        self.assertEqual(body["candidates"][0]["score"], 0.95)
-        self.assertEqual(body["candidates"][0]["text"],
-                         "I have used synthetic customer management systems.")
+        self.assertEqual(body["candidates"], [])
+        self.assertTrue(body["review_gate"]["review_required"])
         self.assertNotIn("selected", body)
         self.assertNotIn("approved", body)
         self.assertNotIn("export", body)
@@ -322,13 +337,13 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
     def test_cross_profile_application_and_missing_profile_fail_closed(self):
         before = self._state_digest()
         cross_profile = self.client.post(self._url("other"), json={
-            "question": "How many years of professional experience have you had?",
+            "question": "Country",
         })
         self.assertEqual(cross_profile.status_code, 404, cross_profile.text)
         self.assertNotIn("exact-experience", cross_profile.text)
 
         missing_profile = self.client.post(self._url("missing-profile"), json={
-            "question": "How many years of professional experience have you had?",
+            "question": "Country",
         })
         self.assertEqual(missing_profile.status_code, 404, missing_profile.text)
         self.assertEqual(self._state_digest(), before)

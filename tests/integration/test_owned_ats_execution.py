@@ -474,7 +474,7 @@ def test_queued_review_rejects_changed_inputs_without_post(native_application, c
         case["faults"]["html_change"] = ("<form ", '<form data-intervention="CAPTCHA" ')
     elif change in {"question", "sensitive"}:
         label = "Another question" if change == "question" else "Social security number"
-        case["faults"]["html_change"] = ("Approved fixture answer", label)
+        case["faults"]["html_change"] = ('aria-label="Email" name="fixture_question"', f'aria-label="{label}" name="fixture_question"')
     elif change == "profile":
         profile = case["store"].profile("fixture")
         profile["answers"][-1]["text"] = "Changed after approval."

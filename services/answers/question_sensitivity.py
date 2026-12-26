@@ -3,10 +3,9 @@ from __future__ import annotations
 
 import re
 
-from packages.domain.profile import OWNER_SCREEN_ORDINARY_PROOF
 from services.answers.legal_question_patterns import (
     ALWAYS_HELD_QUESTION_PATTERNS,
-    ORDINARY_QUESTION_PATTERNS,
+    SAFE_ANSWER_QUESTIONS,
     SENSITIVE_TERMS,
     matches_legal_question_wording,
     legal_question_classes,
@@ -24,45 +23,14 @@ def valid_question_text(question: object) -> bool:
     )
 
 
-def can_mark_question_ordinary_from_screen(question: object) -> bool:
-    """Screen marking cannot release legal, eligibility or attestation holds."""
-    return valid_question_text(question) and not is_always_held_question(question)
-
-
-def provenanced_reviewed_ordinary_questions(profile) -> list[str]:
-    """Return only exact wordings approved through the owner screen action.
-
-    Legacy, imported or otherwise unprovenanced wordings are ignored at runtime
-    and never released even if a proof was copied onto a hard-held question.
-    """
-    preferences = profile.get("preferences") if isinstance(profile, dict) else None
-    if not isinstance(preferences, dict):
-        return []
-    reviewed = preferences.get("reviewed_ordinary_questions", [])
-    proofs = preferences.get("reviewed_ordinary_question_proofs", {})
-    if not isinstance(reviewed, list) or not isinstance(proofs, dict):
-        return []
-    return [
-        question for question in reviewed
-        if (type(question) is str
-            and proofs.get(question) == OWNER_SCREEN_ORDINARY_PROOF
-            and can_mark_question_ordinary_from_screen(question))
-    ]
-
-
-def unprovenanced_reviewed_ordinary_questions(profile) -> list[str]:
-    """Return stored exact wording marks that are ignored because they lack screen provenance."""
-    preferences = profile.get("preferences") if isinstance(profile, dict) else None
-    if not isinstance(preferences, dict):
-        return []
-    reviewed = preferences.get("reviewed_ordinary_questions", [])
-    if not isinstance(reviewed, list):
-        return []
-    provenanced = set(provenanced_reviewed_ordinary_questions(profile))
-    return [
-        question for question in reviewed
-        if type(question) is str and question not in provenanced
-    ]
+def safe_question_key(question: object) -> str:
+    """Only complete contact labels can match. Never normalize internal text."""
+    if not valid_question_text(question) or question.count("*") > 1:
+        return ""
+    label = question.strip(" ").removeprefix("*").removesuffix("*").strip(" ")
+    label = label.rstrip(".?!,:;").rstrip(" ")
+    key = label.lower() if label.isascii() else ""
+    return key if key in SAFE_ANSWER_QUESTIONS else ""
 
 
 _MEDICAL = re.compile(
@@ -138,7 +106,7 @@ def _is_professional_medical_software_question(question):
 
 def is_sensitive_question(question: object) -> bool:
     """Recognize private, demographic, legal and salary wording without inference."""
-    return isinstance(question, str) and bool(
+    return isinstance(question, str) and not safe_question_key(question) and bool(
         SENSITIVE_TERMS.search(question) or _MEDICAL.search(question)
         or _PERSONAL_HEALTH_CONTEXT.search(question)
         or matches_legal_question_wording(question)
@@ -157,21 +125,9 @@ def is_always_held_question(question: object) -> bool:
 
 
 def classify_question(question: object, reviewed_ordinary_questions=()) -> str:
-    """Classify question reuse fail-closed; reviewed phrases are exact only.
-
-    Sensitive wording always wins over a saved user classification. Unrecognized
-    wording remains UNKNOWN until the user marks that exact question ordinary.
-    """
-    if not valid_question_text(question):
-        return "UNKNOWN"
-    if is_always_held_question(question):
-        return "SENSITIVE"
-    if (isinstance(reviewed_ordinary_questions, (list, tuple, set, frozenset))
-            and any(type(item) is str and item == question
-                    for item in reviewed_ordinary_questions)):
-        return "REVIEWED_ORDINARY"
-    if is_sensitive_question(question):
-        return "SENSITIVE"
-    if any(pattern.search(question) for pattern in ORDINARY_QUESTION_PATTERNS):
+    """Old review marks are inert, including marks with owner-screen proof."""
+    if safe_question_key(question):
         return "ORDINARY"
+    if valid_question_text(question) and (is_always_held_question(question) or is_sensitive_question(question)):
+        return "SENSITIVE"
     return "UNKNOWN"

@@ -13,7 +13,6 @@ from packages.persistence.store import now
 from services.answers.review import assess_answer_review, is_review_sensitive_question
 from services.answers.question_sensitivity import (
     classify_question,
-    provenanced_reviewed_ordinary_questions,
 )
 from services.answers.legal_question_patterns import (
     LEGAL_QUESTION_CLASSES,
@@ -197,7 +196,6 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
     missing = []
     unreviewed_missing = []
     seen = set()
-    reviewed_ordinary_questions = provenanced_reviewed_ordinary_questions(profile)
     for question in questionnaire["questions"]:
         if (not isinstance(question, dict)
                 or not isinstance(question.get("id"), str)
@@ -244,10 +242,17 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             and (review_input_invalid
                  or mapped_profile_ids - set(review_answers_by_id))
         )
-        question_class = classify_question(question["label"], reviewed_ordinary_questions)
+        question_class = classify_question(question["label"])
+        # File uploads and application identifiers carry no answer text.
+        structural_control = bool(
+            mapping and not mapping["answer_ids"] and not mapping["profile_paths"] and not mapping["fact_ids"]
+            and (question["label"], mapping["document_kinds"], mapping["application_context"]) in (
+                ("Resume", ["resume"], []), ("Cover letter", ["cover-letter"], []),
+                ("Application ID", [], ["application_id"]),
+            )
+        )
         held_question = (
-            question["required"]
-            and legal_path is None
+            question["required"] and not structural_control
             and question_class in {"SENSITIVE", "UNKNOWN"}
         )
         owner_approval = (owner_approved_answers.get(question["id"])
@@ -307,7 +312,6 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             assessment = assess_answer_review(
                 question["label"], review_answers, effective_answer_policy,
                 expected_fingerprint=expected,
-                reviewed_ordinary_questions=reviewed_ordinary_questions,
             )
             legacy_unreviewed = bool(
                 not mapped_question_answer_ids
@@ -359,7 +363,7 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
                         "question_id": question["id"], "question": question["label"],
                     }]
                     return blocked
-        if (not owner_approved and question_class != "REVIEWED_ORDINARY"
+        if (not owner_approved and question_class != "ORDINARY"
                 and question["required"]
                 and _is_unexpected_sensitive_question(question)
                 and legal_path is None):
@@ -382,6 +386,9 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             if question["required"]:
                 return _unknown(profile, route, questionnaire, document_kinds,
                                 "UNMAPPED_REQUIRED_QUESTION")
+            continue
+        if not question["required"] and question_class != "ORDINARY" and not structural_control:
+            # Optional prompts may be left blank, never mapped to stored values.
             continue
         mapped_count = sum(map(len, mapping.values()))
         if question["required"] and not mapped_count:

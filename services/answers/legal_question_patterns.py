@@ -42,9 +42,7 @@ ALWAYS_HELD_QUESTION_PATTERNS = tuple(
     for name, pattern in _RULES.get("fallback_sensitive_signals", {}).items()
     if name in _ALWAYS_HELD_FALLBACK_KEYS
 ) + tuple(pattern for name, pattern in _PATTERNS.items() if name != "sensitive_terms")
-ORDINARY_QUESTION_PATTERNS = tuple(
-    _compile_rule(pattern) for pattern in _RULES.get("ordinary_signals", {}).values()
-)
+SAFE_ANSWER_QUESTIONS = frozenset(label.lower() for label in _RULES["safe_answer_questions"])
 
 SENSITIVE_TERMS = _PATTERNS["sensitive_terms"]
 AGE_QUESTION = _PATTERNS["age"]

@@ -5,20 +5,20 @@ import math
 import re
 
 from packages.domain.safety import Fact
-from services.documents.answers import normalize_question
+from services.answers.question_sensitivity import safe_question_key
 
 
 MOCK_ANSWER_SLOTS = {
     "country": "Country",
-    "remote": "Remote role",
-    "fixture_question": "Approved fixture answer",
+    "remote": "Phone",
+    "fixture_question": "Email",
 }
 _ANSWER_ID = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 
 
 def normalize_mock_question(value: str) -> str:
     """Use the shared question key; do not apply semantic or fuzzy matching."""
-    return normalize_question(value)
+    return safe_question_key(value)
 
 
 def same_mock_question(left: str, right: str) -> bool:
@@ -27,11 +27,11 @@ def same_mock_question(left: str, right: str) -> bool:
     return bool(key) and key == normalize_mock_question(right)
 
 
-def _matches_slot(answer: dict, slot_id: str, label: str) -> bool:
+def _matches_slot(answer: dict, label: str) -> bool:
     question = answer.get("question")
     if isinstance(question, str) and question.strip():
         return same_mock_question(question, label)
-    return answer.get("id") == slot_id and question is None
+    return False
 
 
 def _eligible_fact(answer: dict) -> Fact | None:
@@ -54,8 +54,7 @@ def _eligible_fact(answer: dict) -> Fact | None:
 def bind_mock_answer_slots(answers) -> dict[str, Fact]:
     """Return only unique, reviewed exact-question answers for supported mock slots.
 
-    Legacy fixed IDs remain usable only when they have no saved question. A saved
-    different question always defeats that ID fallback. Ambiguous or ineligible
+    Missing or mismatched question text cannot bind by ID. Ambiguous or ineligible
     candidates produce no binding, so callers must leave that question unresolved.
     """
     if not isinstance(answers, (list, tuple)):
@@ -63,7 +62,7 @@ def bind_mock_answer_slots(answers) -> dict[str, Fact]:
     bindings = {}
     for slot_id, label in MOCK_ANSWER_SLOTS.items():
         candidates = [answer for answer in answers
-                      if isinstance(answer, dict) and _matches_slot(answer, slot_id, label)]
+                      if isinstance(answer, dict) and _matches_slot(answer, label)]
         if len(candidates) != 1:
             continue
         fact = _eligible_fact(candidates[0])

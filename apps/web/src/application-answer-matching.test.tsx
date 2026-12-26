@@ -33,20 +33,20 @@ function findButtons(node: ReactNode): ReactElement<{
 const scope: ApplicationAnswerMatchScope = {
   profileId: 'profile-1',
   applicationId: 'application-1',
-  question: 'Are you available to work weekends?',
+  question: 'Country',
 };
 
 const candidate: ApplicationAnswerMatchCandidate = {
   answer_id: 'answer-1',
-  question: 'Can you work weekends?',
-  text: 'Yes, with advance notice.',
+  question: 'COUNTRY?',
+  text: 'Canada',
   source: 'Reviewed profile answer',
   confidence: 94,
   verified: true,
   user_approved: true,
-  method: 'CURATED_SEMANTIC',
-  score: 0.95,
-  explanation: 'Question wording matches the curated weekend availability paraphrase.',
+  method: 'EXACT_NORMALIZATION',
+  score: 1,
+  explanation: 'The contact labels match exactly.',
 };
 
 const response: ApplicationAnswerMatchResponse = {
@@ -75,8 +75,8 @@ describe('application answer matching picker', () => {
 
     expect(markup).toContain('aria-label="Answer match 1"');
     expect(markup).toContain('Rank 1');
-    expect(markup).toContain('Curated semantic match');
-    expect(markup).toContain('95%');
+    expect(markup).toContain('Exact normalized match');
+    expect(markup).toContain('100%');
     expect(markup).toContain(candidate.explanation);
     expect(markup).toContain(candidate.question);
     expect(markup).toContain(candidate.text);
@@ -94,7 +94,7 @@ describe('application answer matching picker', () => {
     const onSelectDraft = vi.fn<(draft: ApplicationAnswerSuggestionDraft) => void>();
     const props = { ...baseProps, response, onSelectDraft };
     const selectButton = findButtons(ApplicationAnswerMatching(props))
-      .find(button => button.props['aria-label'] === 'Select answer as draft: Yes, with advance notice.');
+      .find(button => button.props['aria-label'] === 'Select answer as draft: Canada');
 
     expect(selectButton).toBeDefined();
     expect(onSelectDraft).not.toHaveBeenCalled();
@@ -119,13 +119,13 @@ describe('application answer matching picker', () => {
   });
 
   it('disables explicit selection below the active profile thresholds and keeps the candidate unreviewed', () => {
-    const stricterThresholds = [{ minimumConfidence: 95 }, { minimumMatchScore: 0.96 }];
+    const stricterThresholds = [{ minimumConfidence: 95 }, { minimumMatchScore: 1.01 }];
     for (const thresholds of stricterThresholds) {
       const onSelectDraft = vi.fn<(draft: ApplicationAnswerSuggestionDraft) => void>();
       const props = { ...baseProps, response, ...thresholds, onSelectDraft };
       const markup = renderToStaticMarkup(<ApplicationAnswerMatching {...props} />);
       const selectButton = findButtons(ApplicationAnswerMatching(props))
-        .find(button => button.props['aria-label'] === 'Select answer as draft: Yes, with advance notice.');
+        .find(button => button.props['aria-label'] === 'Select answer as draft: Canada');
 
       expect(markup).toContain('Unreviewed draft');
       expect(markup).toContain('This candidate does not meet the active saved-answer thresholds and cannot be selected.');
@@ -247,7 +247,7 @@ describe('application answer matching picker', () => {
     'Which clinical software have you used at work?',
     'Which programming languages have you used?',
     'Which color palettes have you used for interface design?',
-  ])('keeps an ordinary professional saved prompt visible and selectable: %s', question => {
+  ])('withholds professional wording outside the contact list: %s', question => {
     const ordinaryCandidate = { ...candidate, question };
     const onSelectDraft = vi.fn<(draft: ApplicationAnswerSuggestionDraft) => void>();
     const props = {
@@ -259,13 +259,9 @@ describe('application answer matching picker', () => {
     const selectButtons = findButtons(ApplicationAnswerMatching(props))
       .filter(button => button.props['aria-label']?.startsWith('Select answer as draft:'));
 
-    expect(markup).toContain(question);
-    expect(selectButtons).toHaveLength(1);
-    expect(selectButtons[0].props.disabled).toBe(false);
-    selectButtons[0].props.onClick?.();
-    expect(onSelectDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      answer_id: candidate.answer_id, saved_question: question, reviewed: false,
-    }));
+    expect(markup).not.toContain(question);
+    expect(selectButtons).toHaveLength(0);
+    expect(onSelectDraft).not.toHaveBeenCalled();
   });
 
 });

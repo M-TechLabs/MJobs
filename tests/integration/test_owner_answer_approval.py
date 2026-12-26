@@ -28,7 +28,7 @@ class OwnerAnswerApprovalApiTests(unittest.TestCase):
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
         self.store.save_profile(deepcopy(PROFILE))
-        self.fixture = fixture_server()
+        self.fixture = fixture_server(scenario="held-country")
         self.origin = self.fixture.__enter__()
         discover(self.store, self.origin, "fixture")
         verify_discovered_jobs(self.store)
@@ -40,7 +40,7 @@ class OwnerAnswerApprovalApiTests(unittest.TestCase):
             self.store, self.other_job["id"], "fixture", self.root,
         )
         self.form_fingerprint = "a" * 64
-        self.persist_country_hold(self.application_id, "Country")
+        self.persist_country_hold(self.application_id, "Country of residence")
         self.client = TestClient(create_app(
             self.store, self.origin, self.root,
             "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
@@ -76,7 +76,7 @@ class OwnerAnswerApprovalApiTests(unittest.TestCase):
         base = f"/profiles/fixture/applications/{application_id}"
         return base + "/owner-answer-challenges", base + "/owner-answer-approvals"
 
-    def challenge(self, application_id=None, *, wording="Country",
+    def challenge(self, application_id=None, *, wording="Country of residence",
                   answer="United States", headers=None):
         application_id = application_id or self.application_id
         application = self.store.application(application_id)
@@ -91,9 +91,13 @@ class OwnerAnswerApprovalApiTests(unittest.TestCase):
         return response
 
     def test_only_screen_context_can_create_challenge_and_queue_endpoint_rejects_approval(self):
+        review = self.client.get(
+            f"/profiles/fixture/applications/{self.application_id}/answer-review-resumes/questions/country")
+        self.assertEqual(review.status_code, 200, review.text)
+        self.assertEqual(review.json()["answer_bank"], [])
         challenge_path, _ = self.paths()
         direct = self.client.post(challenge_path, json={
-            "question_id": "country", "question": "Country",
+            "question_id": "country", "question": "Country of residence",
             "form_fingerprint": self.form_fingerprint,
             "expected_profile_version": self.store.profile("fixture")["version"],
                 "answer": "United States",
@@ -106,7 +110,7 @@ class OwnerAnswerApprovalApiTests(unittest.TestCase):
                 non_screen = self.client.post(challenge_path, headers={
                     "X-MJobs-Actor": actor,
                 }, json={
-                    "question_id": "country", "question": "Country",
+                    "question_id": "country", "question": "Country of residence",
                     "form_fingerprint": self.form_fingerprint,
                     "expected_profile_version": self.store.profile("fixture")["version"],
                     "answer": "United States",
@@ -152,7 +156,7 @@ class OwnerAnswerApprovalApiTests(unittest.TestCase):
             route_id=self.store.application(self.application_id)["route_id"],
             profile_version=self.store.profile("fixture")["version"],
             form_fingerprint=self.form_fingerprint, question_id="country",
-            question="Country", answer="United States",
+            question="Country of residence", answer="United States",
         ))
         self.assertEqual(self.store.profile("fixture")["answers"], initial_answers)
         with self.store.engine.connect() as connection:
@@ -173,7 +177,7 @@ class OwnerAnswerApprovalApiTests(unittest.TestCase):
         self.assertEqual(apply.call_count, 0)
 
         changed = self.challenge()
-        self.persist_country_hold(self.application_id, "Country of residence")
+        self.persist_country_hold(self.application_id, "Country of citizenship")
         _, approval_path = self.paths()
         with patch("services.applications.mock_adapter.apply_mock") as apply:
             wrong_wording = self.client.post(approval_path, headers=self.headers, json={
@@ -183,8 +187,8 @@ class OwnerAnswerApprovalApiTests(unittest.TestCase):
         self.assertEqual(wrong_wording.status_code, 409, wrong_wording.text)
         self.assertEqual(apply.call_count, 0)
 
-        self.persist_country_hold(self.application_id, "Country")
-        changed_answer = self.challenge(self.application_id, wording="Country")
+        self.persist_country_hold(self.application_id, "Country of residence")
+        changed_answer = self.challenge(self.application_id, wording="Country of residence")
         with patch("services.applications.mock_adapter.apply_mock") as apply:
             wrong_answer = self.client.post(approval_path, headers=self.headers, json={
                 "challenge_id": changed_answer.json()["challenge_id"],
@@ -194,9 +198,9 @@ class OwnerAnswerApprovalApiTests(unittest.TestCase):
         self.assertEqual(wrong_answer.json()["detail"]["code"], "OWNER_APPROVAL_VOID_OR_USED")
         self.assertEqual(apply.call_count, 0)
 
-        changed_form = self.challenge(self.application_id, wording="Country")
+        changed_form = self.challenge(self.application_id, wording="Country of residence")
         self.persist_country_hold(
-            self.application_id, "Country", form_fingerprint="b" * 64,
+            self.application_id, "Country of residence", form_fingerprint="b" * 64,
         )
         with patch("services.applications.mock_adapter.apply_mock") as apply:
             wrong_form = self.client.post(approval_path, headers=self.headers, json={
@@ -208,7 +212,7 @@ class OwnerAnswerApprovalApiTests(unittest.TestCase):
 
     def test_a_pending_held_application_does_not_block_another_application(self):
         first = self.challenge(self.application_id)
-        self.persist_country_hold(self.other_application_id, "Country")
+        self.persist_country_hold(self.other_application_id, "Country of residence")
         second = self.challenge(self.other_application_id)
         _, other_path = self.paths(self.other_application_id)
         with patch("services.applications.mock_adapter.apply_mock",

@@ -7,7 +7,8 @@ import {
   StatusChip,
 } from './ui/components';
 import './review-queue.css';
-import {classifyAnswerQuestion, isAlwaysHeldAnswerQuestion} from './answer-matching';
+import {classifyAnswerQuestion} from './answer-matching';
+import {safeAnswerQuestions} from './owner-question-review';
 
 type MissingQuestion = {
   question_id:string;
@@ -191,7 +192,7 @@ function itemSummaryChips(item:ReviewQueueItem):React.ReactNode {
   return null;
 }
 
-export function ApplicationReviewQueue({applications,profileId,onReview,onMarkOrdinary,ignoredOrdinaryQuestions=[],operationMode=null,loading=false,loadError=false}:{applications:ReviewQueueApplication[];profileId:string;onReview:(applicationId:string)=>void;onMarkOrdinary?:(question:string)=>void;ignoredOrdinaryQuestions?:string[];operationMode?:OperationMode;loading?:boolean;loadError?:boolean}) {
+export function ApplicationReviewQueue({applications,profileId,onReview,operationMode=null,loading=false,loadError=false}:{applications:ReviewQueueApplication[];profileId:string;onReview:(applicationId:string)=>void;operationMode?:OperationMode;loading?:boolean;loadError?:boolean}) {
   const pending=selectApplicationReviewItems(applications,profileId,operationMode);
   const heldQuestions=new Map<string,{count:number;applicationId:string;classification:'UNKNOWN'|'SENSITIVE'}>();
   for(const item of pending)for(const question of item.preflight?.missing||[]){
@@ -222,16 +223,7 @@ export function ApplicationReviewQueue({applications,profileId,onReview,onMarkOr
       reason="Select a profile to view its applications needing review."
     />:<>
       {loading&&<QueueLoadingRows label="Loading saved application review details…"/>}
-      {ignoredOrdinaryQuestions.length>0&&<section aria-label="Ignored ordinary question marks" className="review-queue-held-questions">
-        <h3>Saved wording that is not active</h3>
-        <p>These previously saved wordings are ignored because they were not approved through this owner screen. Legal, eligibility, and attestation questions can never be marked ordinary.</p>
-        <ul>{ignoredOrdinaryQuestions.map(question=><li key={question}>
-          <p><strong>{question}</strong></p>
-          {isAlwaysHeldAnswerQuestion(question)
-            ?<p>This legal, eligibility, or attestation wording cannot be marked ordinary.</p>
-            :onMarkOrdinary&&<Button type="button" variant="secondary" onClick={()=>onMarkOrdinary(question)}>Remember this exact wording as ordinary</Button>}
-        </li>)}</ul>
-      </section>}
+      <p>Saved answers can match only these exact labels: <strong>{safeAnswerQuestions.join(', ')}</strong>. Other questions require your one-time approval for each application.</p>
       {heldQuestions.size>0&&<section aria-label="Held questions for user review" className="review-queue-held-questions">
         <h3>Questions held for your review</h3>
         <p>Identical wording is grouped once; each application remains independently queued.</p>
@@ -240,7 +232,6 @@ export function ApplicationReviewQueue({applications,profileId,onReview,onMarkOr
           <Button type="button" variant="secondary" onClick={()=>onReview(group.applicationId)}>
             {group.classification==='SENSITIVE'?'Review legal or attestation question':'Review exact wording'}
           </Button>
-          {!isAlwaysHeldAnswerQuestion(question)&&onMarkOrdinary&&<Button type="button" variant="secondary" onClick={()=>onMarkOrdinary(question)}>Remember this exact wording as ordinary</Button>}
         </li>)}</ul>
       </section>}
       {loadError&&<ErrorState

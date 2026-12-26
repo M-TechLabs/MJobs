@@ -20,7 +20,7 @@ from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
 
-def metadata(label="Remote role"):
+def metadata(label="Phone"):
     return {"provider": "mock-ats", "tenant": "example", "requisition": "B", "revision": 1,
             "questions": [{"id": "remote", "label": label, "required": True,
                            "type": "text", "requirements": {"answer_ids": ["remote"]}}]}
@@ -32,7 +32,7 @@ def worker_workspace(tmp_path):
         store = Store(f"sqlite:///{(tmp_path / 'worker.db').as_posix()}")
         store.migrate()
         profile = deepcopy(PROFILE)
-        labels = {"country": "Country", "remote": "Remote role", "fixture_question": "Approved fixture answer"}
+        labels = {"country": "Country", "remote": "Phone", "fixture_question": "Email"}
         for row in profile["answers"]:
             row["question"] = labels[row["id"]]
         yield store, origin, tmp_path, profile
@@ -62,7 +62,7 @@ def test_worker_gate_survives_slot_normalization(worker_workspace, scenario):
     save_answer_confidence_policy(store, "fixture", {
         "minimum_saved_answer_confidence": 95, "minimum_question_match_confidence": 0.75,
     })
-    questions = metadata("What is your social security number?" if scenario == "sensitive" else "Remote role")
+    questions = metadata("What is your social security number?" if scenario == "sensitive" else "Phone")
     with patch.object(mock_adapter, "_read_questionnaire", return_value=questions), \
          patch.object(mock_adapter, "sync_playwright", side_effect=AssertionError("browser must not start")) as browser:
         result = mock_adapter.apply_mock(store, application_id, origin, root, submit=False)
@@ -86,7 +86,7 @@ def test_policy_failure_or_change_blocks_browser_admission(worker_workspace, fai
     store, origin, root, profile = worker_workspace
     application_id = prepared(worker_workspace, profile)
     record_mock_slot_reviews(store, application_id, origin, questionnaire=metadata(),
-                             slots={"remote": "Remote role"})
+                             slots={"remote": "Phone"})
 
     def change_policy():
         save_answer_confidence_policy(store, "fixture", {
@@ -152,7 +152,7 @@ def test_public_profile_api_numeric_confidence_reaches_passed_worker_preflight(w
         job = next(row for row in store.jobs() if row["requisition"] == "B")
         application_id = prepare(store, job["id"], "fixture", root)
         record_mock_slot_reviews(store, application_id, origin, questionnaire=metadata(),
-                                 slots={"remote": "Remote role"})
+                                 slots={"remote": "Phone"})
         application = store.application(application_id)
         with store.engine.connect() as connection:
             route = dict(connection.execute(select(m.routes).where(

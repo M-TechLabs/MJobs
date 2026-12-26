@@ -27,7 +27,6 @@ from packages.persistence import models as m
 from packages.persistence.store import now
 from services.answers.question_sensitivity import (
     classify_question,
-    provenanced_reviewed_ordinary_questions,
 )
 from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
 from services.documents.answers import match_answer_question
@@ -108,18 +107,6 @@ def answer_digest(answer) -> str | None:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def _answer_matches_question(answer, question, reviewed_ordinary_questions=()) -> bool:
-    saved_question = answer.get("question")
-    if isinstance(saved_question, str) and saved_question.strip():
-        return match_answer_question(
-            question, saved_question,
-            reviewed_ordinary_questions=reviewed_ordinary_questions,
-        ) is not None
-    # Older saved answers carry no question. The review itself then names the
-    # exact question, and the form must still map that question to this answer.
-    return saved_question is None
-
-
 def _eligible_answer(profile, question_id, question, answer_id):
     if not isinstance(question_id, str) or not _ID.fullmatch(question_id):
         return None
@@ -127,9 +114,7 @@ def _eligible_answer(profile, question_id, question, answer_id):
         return None
     if not isinstance(question, str) or not normalized(question):
         return None
-    reviewed_ordinary_questions = provenanced_reviewed_ordinary_questions(profile)
-    if classify_question(question, reviewed_ordinary_questions) not in {
-            "ORDINARY", "REVIEWED_ORDINARY"}:
+    if classify_question(question) != "ORDINARY":
         return None
     answers = profile.get("answers", []) if isinstance(profile, dict) else []
     if not isinstance(answers, list):
@@ -149,12 +134,7 @@ def _eligible_answer(profile, question_id, question, answer_id):
             or not math.isfinite(confidence)
             or not 0 <= confidence <= 100):
         return None
-    saved_question = answer.get("question")
-    if (saved_question is not None
-            and classify_question(saved_question, reviewed_ordinary_questions) not in {
-                "ORDINARY", "REVIEWED_ORDINARY"}):
-        return None
-    if not _answer_matches_question(answer, question, reviewed_ordinary_questions):
+    if match_answer_question(question, answer.get("question")) is None:
         return None
     return answer
 
@@ -194,8 +174,7 @@ def _current_route(connection, application):
 
 
 def build_review_record(*, profile_id, application_id, route, form_fingerprint,
-                        question_id, question, answer, reviewed_at=None,
-                        reviewed_ordinary_questions=()) -> dict:
+                        question_id, question, answer, reviewed_at=None) -> dict:
     """Build one validated, value-free review record (also useful for pure unit tests)."""
     route_sha = route_fingerprint(route)
     if route_sha is None:
@@ -205,8 +184,7 @@ def build_review_record(*, profile_id, application_id, route, form_fingerprint,
     if not isinstance(question_id, str) or not _ID.fullmatch(question_id):
         raise ValueError("APPLICATION_ANSWER_REVIEW_INVALID")
     clean_question = normalized(question)
-    if classify_question(clean_question, reviewed_ordinary_questions) not in {
-            "ORDINARY", "REVIEWED_ORDINARY"}:
+    if classify_question(question) != "ORDINARY":
         raise ValueError("APPLICATION_ANSWER_REVIEW_INVALID")
     digest = answer_digest(answer)
     if digest is None or not isinstance(answer.get("id"), str) or not _ID.fullmatch(answer["id"]):
@@ -268,9 +246,6 @@ def record_application_answer_review(store, profile_id, application_id, *,
         question_id=question_id,
         question=question,
         answer=answer,
-        reviewed_ordinary_questions=(
-            provenanced_reviewed_ordinary_questions(profile)
-        ),
     )
     identity_keys = _REVIEW_KEYS - {"reviewed_at"}
 
@@ -374,9 +349,7 @@ def review_matches_question(review, profile, *, application_id, route,
             or not _HASH.fullmatch(form_fingerprint)):
         return False
     clean_question = normalized(question_label)
-    reviewed_ordinary_questions = provenanced_reviewed_ordinary_questions(profile)
-    if classify_question(clean_question, reviewed_ordinary_questions) not in {
-            "ORDINARY", "REVIEWED_ORDINARY"}:
+    if classify_question(question_label) != "ORDINARY":
         return False
     if review["application_id"] != application_id:
         return False

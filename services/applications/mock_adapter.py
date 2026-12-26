@@ -683,7 +683,11 @@ def _preflight(store, application, route, profile, document_kinds, client,
                 or scope.route_id != route.get("id")
                 or scope.profile_version != profile.get("version")
                 or scope.form_fingerprint != metadata_fingerprint
-                or MOCK_ANSWER_SLOTS.get(scope.question_id) != scope.question
+                or (MOCK_ANSWER_SLOTS.get(scope.question_id) != scope.question
+                    and (scope.question_id, scope.question) != ("country", "Country of residence"))
+                or not isinstance(questionnaire, dict)
+                or [q.get("label") for q in questionnaire.get("questions", [])
+                    if isinstance(q, dict) and q.get("id") == scope.question_id] != [scope.question]
                 or not owner_approval.matches(
                     profile_id=scope.profile_id,
                     application_id=scope.application_id,
@@ -703,6 +707,11 @@ def _preflight(store, application, route, profile, document_kinds, client,
             store.transition(application["id"], [application["state"]], "REVIEW_REQUIRED",
                              "OWNER_APPROVAL_VOID")
             return result
+        # This exact, transient answer is independent of all reusable slot bindings.
+        # Preserve the real question label and the original form fingerprint.
+        for row in preflight_questionnaire["questions"]:
+            if row["id"] == scope.question_id:
+                row["requirements"]["answer_ids"] = [scope.question_id]
         owner_approved_answers[scope.question_id] = {
             "question": scope.question,
             "answer_id": scope.question_id,
@@ -1269,6 +1278,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             store._audit(connection, application_id, 'COVER_LETTER_VALIDATED_BEFORE_USE',
                          {'validator': VALIDATOR, 'document_id': letter['id'], 'sha256': letter['sha256']})
         answer_bindings = bind_mock_answer_slots(profile.get("answers", []))
+        if owner_approval is not None:
+            # A one-use response has no saved question and cannot enter the matcher.
+            answer_bindings[scope.question_id] = Fact(**ephemeral)
         from services.applications.owned_ats_fixture import OwnedATSFixtureError
         try:
             preflight = _preflight(
@@ -1708,8 +1720,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                         persist_preflight(store, application_id, updated)
                     finish_step("COMPLETED")
                     start_step("ANSWER_STANDARD")
-                    if answer["remote"] != "yes":
-                        raise ValueError("Unresolved mandatory remote answer")
+                    if answer["remote"] != "2025550123":
+                        raise ValueError("Unresolved mandatory phone answer")
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
                     _matched_locator(page, main_controls, "remote").check()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))

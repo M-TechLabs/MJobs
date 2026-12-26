@@ -145,8 +145,8 @@ def test_mock_server_ashby_fixture_form_is_opt_in_and_rejects_post():
         assert "<iframe" not in page.text.lower()
         assert 'type="submit"' not in page.text.lower()
         for label in (
-            "Name", "Email", "Country", "Remote role", "Resume",
-            "Cover letter", "Approved fixture answer",
+            "Name", "Email", "Country", "Phone", "Resume",
+            "Cover letter", "Email",
         ):
             assert f'aria-label="{label}"' in page.text
 
@@ -515,9 +515,9 @@ def test_review_bindings_select_ashby_policy_only_for_ashby():
 def test_ashby_fails_closed_on_unknown_sensitive_barrier_and_invalid_controls(ashby_application, change):
     case = ashby_application
     if change == "unknown":
-        case["faults"]["html_change"] = ("Approved fixture answer", "Another unapproved question")
+        case["faults"]["html_change"] = ('aria-label="Email" name="fixture_question"', 'aria-label="Another unapproved question" name="fixture_question"')
     elif change == "sensitive":
-        case["faults"]["html_change"] = ("Approved fixture answer", "Social security number")
+        case["faults"]["html_change"] = ('aria-label="Email" name="fixture_question"', 'aria-label="Social security number" name="fixture_question"')
     elif change == "barrier":
         case["faults"]["html_change"] = ("<form ", '<form data-intervention="CAPTCHA" ')
     else:

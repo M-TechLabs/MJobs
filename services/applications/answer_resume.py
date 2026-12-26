@@ -16,7 +16,6 @@ from services.applications.preflight import latest_preflight
 from services.applications.run_requests import queue_mock_run, read_mock_run
 from services.answers.question_sensitivity import (
     classify_question,
-    provenanced_reviewed_ordinary_questions,
 )
 from services.documents.answers import match_answer_question
 
@@ -51,7 +50,7 @@ def _question(preflight, question_id):
     matches = [row for group in ("missing", "mappings")
                for row in preflight.get(group, [])
                if row.get("question_id") == question_id]
-    questions = {_normalized(row.get("question")) for row in matches
+    questions = {row.get("question") for row in matches
                  if _normalized(row.get("question"))}
     if len(questions) != 1:
         raise AttemptConflict("APPLICATION_ANSWER_REVIEW_UNAVAILABLE")
@@ -64,11 +63,9 @@ def _answer(profile, answer_id, question):
     if len(matches) != 1:
         raise AttemptConflict("APPLICATION_ANSWER_NOT_APPROVED")
     answer = matches[0]
-    reviewed = provenanced_reviewed_ordinary_questions(profile)
     if (answer.get("user_approved") is not True or not answer.get("text", "").strip()
-            or classify_question(question, reviewed) not in {"ORDINARY", "REVIEWED_ORDINARY"}
-            or match_answer_question(question, answer.get("question"),
-                                     reviewed_ordinary_questions=reviewed) is None):
+            or classify_question(question) != "ORDINARY"
+            or match_answer_question(question, answer.get("question")) is None):
         raise AttemptConflict("APPLICATION_ANSWER_NOT_APPROVED")
     return answer
 
@@ -103,7 +100,10 @@ def read_review(store, profile_id, application_id, question_id):
             "reason": preflight.get("reason") or "Required answer needs review.",
             "supported": True,
         },
-        "answer_bank": [_public_answer(row) for row in profile.get("answers", [])],
+        "answer_bank": [
+            _public_answer(row) for row in profile.get("answers", [])
+            if match_answer_question(question, row.get("question")) is not None
+        ],
     }
 
 

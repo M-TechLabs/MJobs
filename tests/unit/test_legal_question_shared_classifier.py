@@ -5,7 +5,7 @@ import unittest
 
 from services.answers.legal_question_patterns import legal_question_classes
 from services.answers.question_sensitivity import (
-    can_mark_question_ordinary_from_screen, classify_question, is_sensitive_question,
+    classify_question, is_sensitive_question,
 )
 from services.answers.review import assess_answer_review, is_review_sensitive_question
 from services.applications.preflight import build_preflight_result
@@ -41,8 +41,34 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
             dockerfile,
         )
 
-    def test_exact_mock_fixture_answer_label_is_ordinary(self):
-        self.assertEqual(classify_question("Approved fixture answer"), "ORDINARY")
+    def test_contact_labels_are_the_complete_reuse_list(self):
+        from services.answers.legal_question_patterns import SAFE_ANSWER_QUESTIONS
+        self.assertEqual(SAFE_ANSWER_QUESTIONS, {"name", "email", "phone", "country"})
+        for label in SAFE_ANSWER_QUESTIONS:
+            for variant in (label.upper(), f" {label}? * ", f"* {label}:", label + "*"):
+                self.assertEqual(match_answer_question(label, variant),
+                                 {"method": "EXACT_NORMALIZATION", "score": 1.0})
+            for other in SAFE_ANSWER_QUESTIONS - {label}:
+                self.assertIsNone(match_answer_question(label, other))
+        for question in [*FIXTURE["one_use_questions"], "Approved fixture answer",
+                         "Remote role", "Email address", "E-mail", "Count ry",
+                         "Country (required)", "Country**", "Country\n", "Country/"]:
+            with self.subTest(question=question):
+                row = {"question": question, "id": "held", "text": SECRET, "source": "fixture",
+                       "verified": True, "user_approved": True, "confidence": 100}
+                plain = assess_answer_review(question, [row])
+                marked = assess_answer_review(question, [row], reviewed_ordinary_questions=[question])
+                self.assertEqual(plain, marked)
+                self.assertTrue(marked["review_required"])
+                self.assertEqual(marked["matches"], [])
+                self.assertIsNone(match_answer_question(question, question))
+                result = build_preflight_result(
+                    {**PROFILE, "answers": [row]}, ROUTE, questionnaire({
+                        "id": "held", "label": question, "required": True,
+                        "requirements": {"answer_ids": ["held"]},
+                    }), {"resume", "cover-letter"})
+                self.assertNotEqual(result["result"], "PASS")
+                self.assertEqual(result["mappings"], [])
 
     def test_shared_sensitivity_table_matches_python_answer_gates(self):
         for label in sensitive_questions():
@@ -61,9 +87,7 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
             with self.subTest(label=label):
                 self.assertFalse(is_sensitive_question(label))
                 self.assertFalse(is_review_sensitive_question(label))
-                self.assertEqual(match_answer_question(label, label), {
-                    "method": "EXACT_NORMALIZATION", "score": 1.0,
-                })
+                self.assertIsNone(match_answer_question(label, label))
         for attestation in attestations:
             self.assertEqual(classify_question(attestation), "SENSITIVE")
             self.assertIsNone(match_answer_question(attestation, attestation))
@@ -183,12 +207,12 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                 self.assertEqual(result["result"], "UNKNOWN", result)
                 self.assertEqual(result["mappings"], [])
 
-    def test_exact_review_override_never_fuzzes_and_never_releases_sensitive_question(self):
+    def test_retired_review_override_never_matches_and_never_releases_sensitive_question(self):
         phrase = "Tell us more about your approach"
         self.assertIsNone(match_answer_question(phrase, phrase))
-        self.assertEqual(match_answer_question(
+        self.assertIsNone(match_answer_question(
             phrase, phrase, reviewed_ordinary_questions=[phrase],
-        ), {"method": "EXACT_NORMALIZATION", "score": 1.0})
+        ))
         self.assertIsNone(match_answer_question(
             phrase + "?", phrase, reviewed_ordinary_questions=[phrase],
         ))
@@ -199,13 +223,12 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
 
     def test_current_possession_alone_is_not_an_ordinary_topic(self):
         self.assertEqual(classify_question("Do you currently have a valid credential?"), "UNKNOWN")
-        self.assertEqual(classify_question("What position do you currently have?"), "ORDINARY")
-        self.assertEqual(classify_question("What is your preferred start date?"), "ORDINARY")
+        self.assertEqual(classify_question("What position do you currently have?"), "UNKNOWN")
+        self.assertEqual(classify_question("What is your preferred start date?"), "UNKNOWN")
 
     def test_legal_holds_precede_ordinary_signals_and_exact_review(self):
         for question in FIXTURE["hard_hold_questions"]:
             with self.subTest(question=question):
-                self.assertFalse(can_mark_question_ordinary_from_screen(question))
                 answer = {"id": "synthetic", "question": question, "text": SECRET,
                           "verified": True, "user_approved": True, "confidence": 100,
                           "source": "Synthetic fixture"}
@@ -220,10 +243,10 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                 self.assertIsNone(match_answer_question(
                     question, question, reviewed_ordinary_questions=[question]))
 
-    def test_exact_country_mark_can_be_ordinary_but_hard_holds_cannot(self):
+    def test_exact_country_works_independently_of_marks_and_variations_stay_held(self):
         country = "Country"
-        self.assertEqual(classify_question(country), "SENSITIVE")
-        self.assertEqual(classify_question(country, [country]), "REVIEWED_ORDINARY")
+        self.assertEqual(classify_question(country), "ORDINARY")
+        self.assertEqual(classify_question(country, [country]), "ORDINARY")
         self.assertEqual(match_answer_question(
             country, country, reviewed_ordinary_questions=[country],
         ), {"method": "EXACT_NORMALIZATION", "score": 1.0})
@@ -259,8 +282,9 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                     result = build_preflight_result(
                         profile, ROUTE, questionnaire(item), {"resume", "cover-letter"},
                     )
-                    self.assertEqual(result["result"], "PASS", result)
-                    self.assertEqual(result["mappings"][0]["profile_paths"], [path])
+                    self.assertEqual(result["result"], "UNKNOWN", result)
+                    self.assertEqual(result["mappings"], [])
+                    self.assertTrue(result["answer_review"][0]["review_required"])
                     self.assertNotIn(SECRET, str(result))
 
     def test_optional_sensitive_questions_mapped_to_email_fail_closed(self):
@@ -303,7 +327,7 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                 self.assertEqual(result["mappings"], [])
                 self.assertNotIn(SECRET, str(result))
 
-    def test_ordinary_minor_current_pay_and_unicode_experience_questions_pass(self):
+    def test_experience_questions_cannot_reuse_an_email_mapping(self):
         labels = (
             "Describe a minor production incident you resolved.",
             "How do you handle minor bugs during a release?",
@@ -326,15 +350,15 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
                     {**PROFILE, "email": "fixture@example.test"},
                     ROUTE, questionnaire(item), {"resume", "cover-letter"},
                 )
-                self.assertEqual(result["result"], "PASS", result)
-                self.assertEqual(result["mappings"][0]["profile_paths"], ["email"])
+                self.assertEqual(result["result"], "UNKNOWN", result)
+                self.assertEqual(result["mappings"], [])
 
-    def test_application_id_context_wordings_are_ordinary(self):
+    def test_application_ids_are_not_reusable_answers(self):
         labels = ("Application ID", "What is the application ID?",
                   "Enter the application ID")
         for label in labels:
             with self.subTest(label=label):
-                self.assertEqual(classify_question(label), "ORDINARY")
+                self.assertEqual(classify_question(label), "UNKNOWN")
 
     def test_salary_expectation_paraphrases_fail_closed(self):
         labels = (
