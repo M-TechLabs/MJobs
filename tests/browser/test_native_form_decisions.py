@@ -91,6 +91,56 @@ def test_context_does_not_supply_an_untrusted_match(page, markup):
 
 
 @pytest.mark.parametrize("provider", ["greenhouse", "lever", "ashby"])
+def test_absent_owned_signals_hold_tier7_without_ocr_or_interaction(page, provider, monkeypatch):
+    from services.applications import form_ocr
+
+    def forbidden(*args, **kwargs):
+        raise AssertionError("OCR and submission paths must not run for absent signals")
+
+    monkeypatch.setattr(form_ocr, "execute_form_ocr", forbidden)
+    monkeypatch.setattr(form_ocr, "local_form_ocr_capability", forbidden)
+    monkeypatch.setattr(native, "record_mock_application_submitted", forbidden)
+    route = {"provider": provider, "path": "/ats/native/" + provider + "/A"}
+    action = route["path"] + ("/dry-run" if provider == "ashby" else "/submit")
+    submit_button = ("" if provider == "ashby"
+                     else '<button type="submit">Submit owned fixture</button>')
+    page.set_content(
+        f'<form method="post" enctype="multipart/form-data" action="{action}">'
+        '<input name="opaque_control" type="text" value="UNCHANGED">'
+        f"{submit_button}</form>"
+    )
+    page.evaluate("""() => {
+        window.__owned = {interaction: false, submit: false};
+        const form = document.querySelector("form");
+        form.addEventListener("submit", () => { window.__owned.submit = true; });
+        const button = form.querySelector("button");
+        if (button) button.addEventListener("click", () => {
+            window.__owned.interaction = true;
+        });
+        form.querySelector("input").addEventListener("input", () => {
+            window.__owned.interaction = true;
+        });
+    }""")
+    adapter = native._adapter({"provider": provider})
+    result = native.review_native_form_matches(page, adapter, check=lambda: None)
+    assert set(result) == {"status", "fields"}
+    assert result["status"] == "REVIEW_REQUIRED"
+    assert result["fields"]
+    assert all(set(row) == {"field_id", "tier", "status", "reason", "control_id"}
+               for row in result["fields"])
+    assert all(row["tier"] == "VISUAL_OCR_FALLBACK"
+               and row["status"] == "MANUAL_REVIEW_REQUIRED"
+               and row["reason"] == "OCR_FALLBACK_UNAVAILABLE"
+               and row["control_id"] is None
+               for row in result["fields"])
+    with pytest.raises(OwnedATSFixtureError, match="OWNED_ATS_FORM_REVIEW_REQUIRED"):
+        native._observe(page, route, lambda: None)
+    assert page.locator('[name="opaque_control"]').input_value() == "UNCHANGED"
+    assert page.url == "about:blank"
+    assert page.evaluate("window.__owned") == {"interaction": False, "submit": False}
+
+
+@pytest.mark.parametrize("provider", ["greenhouse", "lever", "ashby"])
 def test_review_stops_native_observation_before_fill(page, provider):
     route = {"provider": provider, "path": "/ats/native/" + provider + "/B"}
     action = route["path"] + ("/dry-run" if provider == "ashby" else "/submit")
