@@ -19,13 +19,19 @@ from apps.api.main import create_app
 from cli.ui_navigation import navigate_to_tab
 from fixtures.browser_ports import bound_browser_socket
 from packages.persistence import models as m
-from packages.persistence.store import Store, identity, upsert
+from packages.persistence.store import Store
+from tests.integration.enrolled_application_channels_fixture import (
+    GREENHOUSE_ROUTE,
+    JOB_ID,
+    LEVER_ROUTE,
+    ROUTES,
+    enroll_channel_boards,
+    seed_linked_job,
+)
 from tests.integration.test_spine import PROFILE
-from tests.integration.verified_company_fixture import verify_job_company
 from workers.tasks import execute_operation
 
 ROOT = Path(__file__).resolve().parents[2]
-LEVER_REQUISITION = "123e4567-e89b-12d3-a456-426614174000"
 
 
 @unittest.skipUnless(
@@ -47,79 +53,10 @@ class DistinctApplicationChannelsBrowserTests(unittest.TestCase):
         self.store.bind_workspace_mode("FIXTURE")
         self.profile = deepcopy(PROFILE)
         self.store.save_profile(self.profile)
-        self.company_id = "company-148-browser"
-        self.job_id = identity("distinct-channels-148-browser", "platform-engineer")
-        self.route_gh = "route-gh-148-browser"
-        self.route_lever = "route-lever-148-browser"
-        with self.store.engine.begin() as connection:
-            upsert(connection, m.companies, {
-                "id": self.company_id,
-                "name": "Distinct Channel Co",
-                "domain": "acme.test",
-            })
-            upsert(connection, m.company_domains, {
-                "id": "domain-148-browser",
-                "company_id": self.company_id,
-                "domain": "acme.test",
-                "verified": True,
-                "confidence": 1.0,
-                "verification_method": "MANUAL",
-                "first_seen_at": "2026-01-01T00:00:00Z",
-                "evidence": ["https://acme.test"],
-            })
-            for tenant_id, provider, tenant in (
-                ("tenant-gh-148-browser", "greenhouse", "acme"),
-                ("tenant-lever-148-browser", "lever", "global:acme"),
-            ):
-                upsert(connection, m.company_ats_tenants, {
-                    "id": tenant_id,
-                    "company_id": self.company_id,
-                    "provider": provider,
-                    "tenant_identifier": tenant,
-                    "organization_identifier": tenant,
-                    "board_identifier": tenant,
-                    "confidence": 0.95,
-                    "evidence": [f"https://{provider}.example/{tenant}"],
-                    "first_seen_at": "2026-01-01T00:00:00Z",
-                    "last_seen_at": "2026-01-01T00:00:00Z",
-                })
-            upsert(connection, m.jobs, {
-                "id": self.job_id,
-                "company_id": self.company_id,
-                "requisition": "424242",
-                "title": "Platform Engineer 148",
-                "description": "Build synthetic Python and SQL services.",
-                "skills": ["Python", "SQL"],
-                "location": "Remote",
-                "remote_type": "REMOTE",
-                "attributes": {},
-            })
-            for route_id, provider, tenant, requisition, url in (
-                (
-                    self.route_gh,
-                    "greenhouse",
-                    "acme",
-                    "424242",
-                    "https://job-boards.greenhouse.io/acme/jobs/424242",
-                ),
-                (
-                    self.route_lever,
-                    "lever",
-                    "global:acme",
-                    LEVER_REQUISITION,
-                    f"https://jobs.lever.co/acme/{LEVER_REQUISITION.upper()}/apply",
-                ),
-            ):
-                upsert(connection, m.routes, {
-                    "id": route_id,
-                    "job_id": self.job_id,
-                    "company_id": self.company_id,
-                    "provider": provider,
-                    "tenant": tenant,
-                    "requisition": requisition,
-                    "url": url,
-                })
-        verify_job_company(self.store, self.store.job(self.job_id))
+        self.job_id = JOB_ID
+        self.route_gh, self.route_lever = GREENHOUSE_ROUTE, LEVER_ROUTE
+        profile_id = str(self.profile["id"])
+        seed_linked_job(self.store, profile_id, ROUTES)
         self.env = patch.dict(os.environ, {
             "MJOBS_DATABASE_URL": self.store.url,
             "MJOBS_OUTPUT_DIR": str(self.root),
@@ -129,6 +66,11 @@ class DistinctApplicationChannelsBrowserTests(unittest.TestCase):
         })
         self.env.start()
         self.addCleanup(self.env.stop)
+        enrollments = enroll_channel_boards(self.store, profile_id)
+        self.assertEqual(
+            {row["provider"]: row["jobs_imported"] for row in enrollments},
+            {"greenhouse": 1, "lever": 1},
+        )
 
     def _start_server(self):
         app = create_app(
