@@ -1,5 +1,6 @@
 import React from 'react';
 import { EmptyState, StatusChip } from './ui/components';
+import { useLocale } from './i18n/locale-context';
 
 export type ArchivableDocument = {
   id: string;
@@ -31,34 +32,33 @@ export function DocumentArchive({
   filterControl?: React.ReactNode;
   emptyReason?: string;
 }) {
+  const { t } = useLocale();
+  const copy = t.documentArchive;
   return (
-    <section className="ledger-section document-archive" aria-label="Document archive">
+    <section className="ledger-section document-archive" aria-label={copy.title}>
       <div className="ledger-section-heading">
         <div>
-          <h2>Document archive</h2>
-          <p>
-            Archive keeps a document revision in your history while removing it from active
-            documents. Review the document and its scope before choosing an action.
-          </p>
+          <h2>{copy.title}</h2>
+          <p>{copy.description}</p>
         </div>
         {filterControl && <div className="ledger-section-action">{filterControl}</div>}
       </div>
       {!documents.length ? (
         <EmptyState
-          title="No revisions shown"
-          reason={emptyReason || 'No resumes or cover letters are available to archive.'}
+          title={copy.emptyTitle}
+          reason={emptyReason || copy.emptyReason}
         />
       ) : (
-        <ul className="documents-archive-list" aria-label="Resumes and cover letters">
+        <ul className="documents-archive-list" aria-label={copy.listAria}>
           {documents.map(document => {
             const scope = [
-              document.applicationId && `application ${document.applicationId}`,
-              document.revisionId && `revision ${document.revisionId}`,
+              document.applicationId && `${copy.application} ${document.applicationId}`,
+              document.revisionId && `${copy.revision} ${document.revisionId}`,
             ]
               .filter(Boolean)
               .join(' · ');
             const archived = document.archivedAt !== null;
-            const actionName = `${archived ? 'Restore' : 'Archive'} ${document.kind} ${document.label}`;
+            const actionName = `${archived ? copy.restoreVerb : copy.archiveVerb} ${document.kind} ${document.label}`;
             return (
               <li
                 key={`${document.profileId}:${document.applicationId || ''}:${document.revisionId || document.id}`}
@@ -79,12 +79,12 @@ export function DocumentArchive({
                       variant={archived ? 'stale' : 'current'}
                       icon={archived ? 'clock' : 'check'}
                     >
-                      <strong>{archived ? 'Archived' : 'Active'}</strong>
+                      <strong>{archived ? copy.archived : copy.active}</strong>
                     </StatusChip>
                     <p className="documents-archive-detail">
                       {archived
-                        ? `archived ${archivedDate(document.archivedAt!)}`
-                        : 'available in active documents'}
+                        ? `${copy.archivedPrefix} ${archivedDate(document.archivedAt!)}`
+                        : copy.availableActive}
                     </p>
                   </div>
                   <div className="documents-archive-action">
@@ -92,10 +92,10 @@ export function DocumentArchive({
                       type="button"
                       className="ui-button ui-button-secondary ui-button-small"
                       disabled={busy}
-                      aria-label={actionName + ` for profile ${document.profileId}`}
+                      aria-label={actionName + ` ${copy.forProfile} ${document.profileId}`}
                       onClick={() => (archived ? onRestore(document) : onArchive(document))}
                     >
-                      {archived ? 'Restore after review' : 'Archive after review'}
+                      {archived ? copy.restoreAction : copy.archiveAction}
                     </button>
                   </div>
                 </article>

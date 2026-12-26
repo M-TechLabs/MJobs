@@ -3,6 +3,8 @@ import {ApplicationKitReview} from './application-kit-review';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import {initializeTheme, ResponsiveThemeControl} from './theme';
+import { supportedLocale } from './i18n/catalog';
+import { LocaleProvider, useLocale } from './i18n/locale-context';
 import {safeExternalHref} from './safe-external-url';
 import { withRequestDeadline, api, eligible, requestWithDeadline, terminal } from './api';
 import { type AIEvaluationUsage } from './ai-cost-funnel';
@@ -2536,8 +2538,9 @@ function App() {
   function handleJobsListKeyDown(event:React.KeyboardEvent<HTMLDivElement>) {
     moveJobsListFocus(event);
   }
+  const { locale, setLocale, t } = useLocale();
   return <div className="layout" data-operation-mode={operationMode||'LOADING'}>
-    <a className="skip-link" href="#main-content">Skip to main content</a>
+    <a className="skip-link" href="#main-content">{t.common.skipToContent}</a>
     <MainNavigation
       tab={tab}
       jobsCount={jobs.length}
@@ -2546,7 +2549,7 @@ function App() {
       servicesStatus={ready?.status||'checking'}
       onNavigate={(next,anchor)=>{pendingNavigationAnchor.current=anchor||'';setTab(next);}}
     />
-    <main id="main-content" tabIndex={-1}><header className="app-topbar"><div className="topbar-page"><h1>{tabTitle(tab)}</h1><div className="service-state"><span className={'status '+(ready?.status==='ready'?'good':'warn')}><Icon name="service" size={14}/>{ready?.status==='ready'?'Services ready':'Services '+(ready?.status||'checking')}</span></div></div><div className="profile-switch"><label htmlFor="active-profile">Active profile</label><select id="active-profile" disabled={!!busy} value={profileId} onChange={e=>switchProfile(e.target.value)}><option value="">Select a profile</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="quiet" disabled={!!busy} onClick={()=>{++editorSequence.current;switchProfile('');profileBaselineRef.current=null;setEditor(newProfile());setTab('Profile');}}>New profile</button><ResponsiveThemeControl servicesStatus={ready?.status||'checking'}/><div className="persistent-safety"><Icon name="shield" size={16}/><span><strong>Manual review only</strong><small>External submission OFF</small></span></div></div></header>
+    <main id="main-content" tabIndex={-1}><header className="app-topbar"><div className="topbar-page"><h1>{t.nav.titles[tab] ?? tabTitle(tab)}</h1><div className="service-state"><span className={'status '+(ready?.status==='ready'?'good':'warn')}><Icon name="service" size={14}/>{ready?.status==='ready'?t.common.servicesReady:ready?.status==='degraded'?t.common.servicesDegraded:ready?.status==='unavailable'?t.common.servicesUnavailable:t.common.servicesChecking}</span></div></div><div className="profile-switch"><label htmlFor="active-profile">{t.common.activeProfile}</label><select id="active-profile" disabled={!!busy} value={profileId} onChange={e=>switchProfile(e.target.value)}><option value="">{t.common.selectProfile}</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="quiet" disabled={!!busy} onClick={()=>{++editorSequence.current;switchProfile('');profileBaselineRef.current=null;setEditor(newProfile());setTab('Profile');}}>{t.common.newProfile}</button><label className="documents-language-control">{t.common.language}<select aria-label={t.common.language} value={locale} onChange={e=>setLocale(supportedLocale(e.target.value))}><option value="en">{t.common.english}</option><option value="es">{t.common.spanish}</option></select></label><ResponsiveThemeControl servicesStatus={ready?.status||'checking'}/><div className="persistent-safety"><Icon name="shield" size={16}/><span><strong>{t.common.manualReviewOnly}</strong><small>{t.common.externalSubmissionOff}</small></span></div></div></header>
       <FirstRunWizard
         key={profileId||'new-profile'}
         profileId={profileId}
@@ -2577,12 +2580,12 @@ function App() {
           });
         }}
       />
-      {contentTab!=='Dashboard'&&contentTab!=='Pipeline'&&contentTab!=='Analytics'&&contentTab!=='AI Settings'&&contentTab!=='Automation'&&contentTab!=='Review Queue'&&<div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>}
-      {error&&<div role="alert" className="alert"><strong>Action needs attention</strong><p>{error}</p></div>}
+      {contentTab!=='Dashboard'&&contentTab!=='Pipeline'&&contentTab!=='Analytics'&&contentTab!=='AI Settings'&&contentTab!=='Automation'&&contentTab!=='Review Queue'&&<div className="safety">{t.common.safetyBanner}</div>}
+      {error&&<div role="alert" className="alert"><strong>{t.common.actionNeedsAttention}</strong><p>{error}</p></div>}
       {notice&&<div role="status" className="notice">{notice}</div>}
       {profileId&&opsProfileId===profileId&&<OperationNotifications key={`activity:${profileId}`} profileId={profileId} enabled={notificationsEnabled} operations={ops} loadError={notificationReadError}/>}
       {profileId&&desktopNotificationSnapshot?.profileId===profileId&&<DesktopNotifications key={`desktop:${profileId}`} profileId={profileId} enabled={notificationsEnabled} operations={desktopNotificationSnapshot.operations} loadError={notificationReadError}/>}
-      {busy&&<div role="status" className="notice">{busy}… {activeOp&&<button className="quiet" onClick={()=>void api('/operations/'+activeOp+'/cancel',{method:'POST'}).then(()=>setNotice('Cancellation requested.')).catch(e=>setError(String(e)))}>Cancel operation</button>}</div>}
+      {busy&&<div role="status" className="notice">{busy}… {activeOp&&<button className="quiet" onClick={()=>void api('/operations/'+activeOp+'/cancel',{method:'POST'}).then(()=>setNotice(t.common.cancellationRequested)).catch(e=>setError(String(e)))}>{t.common.cancelOperation}</button>}</div>}
       {contentTab==='Dashboard'&&<div id="dashboard"><DashboardOverview
         profileId={profileId}
         profileName={activeProfileName}
@@ -3658,4 +3661,4 @@ function App() {
   </div>;
 }
 initializeTheme();
-createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
+createRoot(document.getElementById('root')!).render(<React.StrictMode><LocaleProvider><App/></LocaleProvider></React.StrictMode>);

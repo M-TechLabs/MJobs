@@ -1,5 +1,6 @@
 import React from 'react';
 import { DashboardMetricsView } from './dashboard-metrics';
+import { useLocale } from './i18n/locale-context';
 import type { DashboardMetricsResponse } from './dashboard-metrics-client';
 import { formatJobSalarySummary, type JobSalaryData } from './job-salary';
 import { formatMatchScore } from './match-category';
@@ -139,15 +140,17 @@ export function DashboardOverview({
   onOpenSources,
   onOpenProfile,
 }: DashboardOverviewProps) {
+  const { t } = useLocale();
+  const copy = t.dashboard;
   const enabledSourcesCount = sources.filter(source => source.enabled).length;
 
   const primaryAction = reviewQueueCount > 0
-    ? { label: `Review queue (${reviewQueueCount})`, onClick: onOpenReviewQueue }
+    ? { label: `${copy.reviewQueueAction} (${reviewQueueCount})`, onClick: onOpenReviewQueue }
     : !profileId
-      ? { label: 'Set up profile', onClick: onOpenProfile }
+      ? { label: copy.setupProfile, onClick: onOpenProfile }
       : jobs.length > 0
-        ? { label: 'Open jobs', onClick: onOpenJobs }
-        : { label: 'Manage sources', onClick: onOpenSources };
+        ? { label: copy.openJobs, onClick: onOpenJobs }
+        : { label: copy.manageSources, onClick: onOpenSources };
 
   const nextJobs = [...jobs]
     .sort((left, right) => {
@@ -171,32 +174,32 @@ export function DashboardOverview({
   return <div className="dashboard-overview">
     <PageHeader
       headingLevel={2}
-      title="Dashboard overview"
+      title={copy.title}
       description={profileId
-        ? `Workspace totals alongside outcomes and matches for ${profileName || 'the selected profile'}.`
-        : 'Workspace counts only. Select a profile to see match scores and profile-scoped outcomes.'}
+        ? `${copy.descriptionWithProfilePrefix} ${profileName || copy.selectedProfileFallback}.`
+        : copy.descriptionNoProfile}
       action={<Button variant="primary" onClick={primaryAction.onClick}>{primaryAction.label}</Button>}
     />
 
-    <dl className="dashboard-scope-strip" aria-label="Workspace and profile scope summary">
+    <dl className="dashboard-scope-strip" aria-label={copy.scopeSummaryAria}>
       <div>
-        <dt>Active profile</dt>
-        <dd>{profileId ? (profileName || 'Selected') : 'None selected'}</dd>
+        <dt>{copy.activeProfile}</dt>
+        <dd>{profileId ? (profileName || copy.selected) : copy.noneSelected}</dd>
       </div>
       <div>
-        <dt>{profileId ? 'Visible jobs (profile)' : 'Visible jobs (workspace)'}</dt>
+        <dt>{profileId ? copy.visibleJobsProfile : copy.visibleJobsWorkspace}</dt>
         <dd className="num">{jobs.length}</dd>
       </div>
       <div>
-        <dt>Applications</dt>
+        <dt>{copy.applications}</dt>
         <dd className="num">{applicationsCount}</dd>
       </div>
       <div>
-        <dt>Awaiting review</dt>
+        <dt>{copy.awaitingReview}</dt>
         <dd className="num">{reviewQueueCount}</dd>
       </div>
       <div>
-        <dt>Enabled sources</dt>
+        <dt>{copy.enabledSources}</dt>
         <dd className="num">{enabledSourcesCount}</dd>
       </div>
     </dl>
@@ -207,20 +210,20 @@ export function DashboardOverview({
     />
 
     <LedgerSection
-      title="Next in this search"
+      title={copy.nextInSearch}
       description={profileId
-        ? 'Highest-ranked roles from your current jobs list. Open a row to review evidence and details.'
-        : 'Roles currently loaded in this workspace. Select a profile to rank them against approved facts.'}
-      action={jobs.length > 0 ? <Button variant="quiet" onClick={onOpenJobs}>Open all jobs</Button> : undefined}
+        ? copy.nextInSearchProfile
+        : copy.nextInSearchWorkspace}
+      action={jobs.length > 0 ? <Button variant="quiet" onClick={onOpenJobs}>{copy.openAllJobs}</Button> : undefined}
     >
       {nextJobs.length === 0
         ? <EmptyState
-          title="No jobs loaded yet"
-          reason="Enable a source or capture a job manually to populate your search ledger."
-          action={<Button variant="secondary" onClick={onOpenJobs}>Open jobs</Button>}
+          title={copy.noJobsTitle}
+          reason={copy.noJobsReason}
+          action={<Button variant="secondary" onClick={onOpenJobs}>{copy.openJobs}</Button>}
         />
-        : <RecordTable label="Next roles to review">
-          <RecordHeader columns={['Role and company', 'Match', 'Pay', 'Source']} />
+        : <RecordTable label={copy.nextRolesAria}>
+          <RecordHeader columns={[copy.colRoleAndCompany, copy.colMatch, copy.colPay, copy.colSource]} />
           {nextJobs.map(job => {
             const grade = gradeForScore(job.match_score);
             const salary = formatJobSalarySummary(job);
@@ -240,10 +243,10 @@ export function DashboardOverview({
               <RecordCell>
                 {grade
                   ? <StatusChip variant="grade" gradeLevel={grade.level}>{grade.label}</StatusChip>
-                  : <StatusChip variant="attribute">Not scored</StatusChip>}
+                  : <StatusChip variant="attribute">{copy.notScored}</StatusChip>}
               </RecordCell>
               <RecordCell>
-                <span className="dashboard-cell-pay num">{salary || 'Pay not listed'}</span>
+                <span className="dashboard-cell-pay num">{salary || copy.payNotListed}</span>
               </RecordCell>
               <RecordCell>
                 <span className="dashboard-cell-source muted">{sourceSummaryLabel(job)}</span>
@@ -254,9 +257,9 @@ export function DashboardOverview({
     </LedgerSection>
 
     <LedgerSection
-      title="Recent source activity"
-      description="Latest status and observed batch counts from configured discovery sources."
-      action={sources.length > 0 ? <Button variant="quiet" onClick={onOpenSources}>Manage sources</Button> : undefined}
+      title={copy.recentSourceActivity}
+      description={copy.recentSourceActivityDesc}
+      action={sources.length > 0 ? <Button variant="quiet" onClick={onOpenSources}>{copy.manageSources}</Button> : undefined}
     >
       {recentSources.length === 0
         ? <EmptyState

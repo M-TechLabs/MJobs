@@ -1,10 +1,11 @@
-import React, { useEffect, useMemo, useRef, useState } from 'react';
+import React, { useMemo, useRef, useState } from 'react';
 import { DocumentArchive, type ArchivableDocument } from './document-archive';
 import { DocumentLibrary, type DocumentLibrarySummary } from './document-library';
 import { AtsResumeCompatibility } from './ats-resume-compatibility';
 import { LinkedInProfileImport } from './linkedin-profile-import';
 import type { Resume } from './resume-library';
-import { LOCALE_STORAGE_KEY, message, supportedLocale, type SupportedLocale } from './i18n/catalog';
+import { message, supportedLocale } from './i18n/catalog';
+import { LocaleProvider, useLocale } from './i18n/locale-context';
 import './documents-screen.css';
 import {
   Button,
@@ -35,19 +36,19 @@ export type DocumentsScreenProps = {
   onOpenProfile?: () => void;
 };
 
-function initialLocale(): SupportedLocale {
-  try {
-    const stored = window.localStorage.getItem(LOCALE_STORAGE_KEY);
-    if (stored) return supportedLocale(stored);
-  } catch { /* Fall through to the browser language when storage is unavailable. */ }
-  try {
-    return supportedLocale(window.navigator.language);
-  } catch {
-    return 'en';
+export function DocumentsScreen(props: DocumentsScreenProps) {
+  const { hasProvider } = useLocale();
+  if (hasProvider) {
+    return <DocumentsScreenContent {...props} />;
   }
+  return (
+    <LocaleProvider>
+      <DocumentsScreenContent {...props} />
+    </LocaleProvider>
+  );
 }
 
-export function DocumentsScreen({
+function DocumentsScreenContent({
   profileId,
   profileSaved,
   resumes,
@@ -64,21 +65,10 @@ export function DocumentsScreen({
   onRestoreDocument,
   onOpenProfile,
 }: DocumentsScreenProps) {
-  const [locale, setLocale] = useState<SupportedLocale>(initialLocale);
+  const { locale, setLocale } = useLocale();
   const [librarySummary, setLibrarySummary] = useState<DocumentLibrarySummary | null>(null);
   const [archiveFilter, setArchiveFilter] = useState<DocumentArchiveFilter>('all');
   const uploadAnchorRef = useRef<HTMLElement>(null);
-  useEffect(() => {
-    const root = document.documentElement;
-    const previous = root.getAttribute('lang');
-    root.lang = locale;
-    try { window.localStorage.setItem(LOCALE_STORAGE_KEY, locale); }
-    catch { /* Keep the selected locale for this view when storage is unavailable. */ }
-    return () => {
-      if (previous === null) root.removeAttribute('lang');
-      else root.setAttribute('lang', previous);
-    };
-  }, [locale]);
 
   const counts = useMemo(() => {
     const active = archiveDocuments.filter(doc => doc.archivedAt === null).length;
@@ -96,7 +86,7 @@ export function DocumentsScreen({
     const section = uploadAnchorRef.current;
     if (!section) return;
     const target = section.querySelector<HTMLElement>(
-      'select[aria-label="Document type"], input[type="file"]',
+      'select[data-upload-kind="true"], select[aria-label="Document type"], input[type="file"]',
     );
     if (typeof section.scrollIntoView === 'function') {
       section.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
