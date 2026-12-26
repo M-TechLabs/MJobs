@@ -17,6 +17,7 @@ def test_valid_fields():
     assert _validate_request_id("user-confirm-1") == "user-confirm-1"
     assert _validate_confirmed_at("2026-12-25T12:00:00Z") == "2026-12-25T12:00:00Z"
     assert _validate_confirmed_at("2026-12-25T12:00:00z") == "2026-12-25T12:00:00z"
+    assert _validate_confirmed_at("2026-12-25 12:00:00Z") == "2026-12-25 12:00:00Z"
     assert _validate_confirmed_at("2026-12-25T06:00:00-06:00") == "2026-12-25T06:00:00-06:00"
     assert _validate_confirmation_url("https://jobs.example.com/applied/123") == "https://jobs.example.com/applied/123"
     assert _validate_confirmation_text("  Your application was received.  ") == "Your application was received."
@@ -35,6 +36,10 @@ def test_rejects_invalid_request_id(bad_id):
         "",
         "   ",
         "2026-12-25T12:00:00",
+        "2026-12-25\ud80012:00:00Z",
+        "2026-12-25\udfff12:00:00Z",
+        "2026-12-25X12:00:00Z",
+        "2026-12-25\u00a012:00:00Z",
         "2026-12-25",
         "not-a-date",
         "2026-12-25T12:00:00Z" + " " * 60,

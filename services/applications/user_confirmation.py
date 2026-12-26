@@ -56,10 +56,12 @@ def _validate_request_id(request_id: object) -> str:
 def _validate_confirmed_at(value: object) -> str:
     if not isinstance(value, str) or len(value) > _MAX_TIMESTAMP_LENGTH:
         raise UserConfirmationValidationError("USER_CONFIRMATION_TIMESTAMP_INVALID")
-    if _CONTROL.search(value):
+    if _CONTROL.search(value) or _contains_surrogate(value):
         raise UserConfirmationValidationError("USER_CONFIRMATION_TIMESTAMP_INVALID")
     trimmed = value.strip()
-    if not trimmed:
+    # fromisoformat accepts arbitrary Unicode separators. Limit the separator
+    # after an ISO calendar or week date while leaving date/time parsing to it.
+    if not re.match(r"[0-9]{4}-?(?:[0-9]{2}-?[0-9]{2}|W[0-9]{2}(?:-?[0-9])?)[T ]", trimmed):
         raise UserConfirmationValidationError("USER_CONFIRMATION_TIMESTAMP_INVALID")
     candidate = trimmed[:-1] + "+00:00" if trimmed.endswith(("Z", "z")) else trimmed
     try:

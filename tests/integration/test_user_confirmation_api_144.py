@@ -244,6 +244,23 @@ class UserConfirmationApiTests(unittest.TestCase):
                     ).all()
                 self.assertEqual(rows, [])
 
+    def test_invalid_timestamp_cannot_poison_replay_or_latest(self):
+        payload = self._payload(confirmed_at="2026-12-25\ud80012:30:00Z")
+        with TestClient(self.client.app, raise_server_exceptions=False) as client:
+            attempts = [
+                client.post(self.path, content=json.dumps(payload), headers={"Content-Type": "application/json"})
+                for _ in range(2)
+            ]
+            latest = client.get(f"{self.path}/latest")
+        with self.store.engine.connect() as connection:
+            rows = connection.execute(
+                select(m.audit.c.id).where(m.audit.c.action == USER_CONFIRMATION_ACTION)
+            ).all()
+        self.assertEqual(([r.status_code for r in attempts], latest.status_code, len(rows)), ([422, 422], 200, 0))
+        for response in attempts:
+            self.assertEqual(response.json()["detail"]["code"], "USER_CONFIRMATION_TIMESTAMP_INVALID")
+        self.assertEqual(latest.json(), {"result": None})
+
     def test_latest_rejects_a_stored_surrogate_record_without_server_error(self):
         created = self.client.post(self.path, json=self._payload())
         self.assertEqual(created.status_code, 200)
@@ -252,14 +269,23 @@ class UserConfirmationApiTests(unittest.TestCase):
             row = connection.execute(
                 select(m.audit.c.payload).where(m.audit.c.id == confirmation_id)
             ).scalar_one()
-            row["confirmation_text"] = "stored\ud800value"
-            connection.execute(
-                m.audit.update().where(m.audit.c.id == confirmation_id).values(payload=row)
-            )
-
-        latest = self.client.get(f"{self.path}/latest")
-        self.assertEqual(latest.status_code, 409)
-        self.assertEqual(latest.json()["detail"]["code"], "USER_CONFIRMATION_RECORD_INVALID")
+        for field, value in (
+            ("confirmation_text", "stored\ud800value"),
+            ("confirmed_at", "2026-12-25\ud80012:30:00Z"),
+            ("recorded_at", "2026-12-25\udfff12:30:00Z"),
+        ):
+            with self.subTest(field=field):
+                with self.store.engine.begin() as connection:
+                    connection.execute(
+                        m.audit.update().where(m.audit.c.id == confirmation_id).values(payload={**row, field: value})
+                    )
+                latest = self.client.get(f"{self.path}/latest")
+                self.assertEqual(latest.status_code, 409)
+                self.assertEqual(latest.json()["detail"]["code"], "USER_CONFIRMATION_RECORD_INVALID")
+                if field == "recorded_at":
+                    replay = self.client.post(self.path, json=self._payload())
+                    self.assertEqual(replay.status_code, 409)
+                    self.assertEqual(replay.json()["detail"]["code"], "USER_CONFIRMATION_RECORD_INVALID")
 
     def test_real_externally_applied_application_records_user_confirmation(self):
         with self.store.engine.begin() as connection:
