@@ -266,7 +266,15 @@ def _bounded_atomic_json(path, value, deadline):
 
 
 def _atomic_json(path, value):
-    """Write a complete JSON artifact or leave no partial destination behind."""
+    _atomic_artifact(path, (json.dumps(value, indent=2) + "\n").encode("utf-8"))
+
+
+def _write_screenshot(path, data):
+    _atomic_artifact(path, data)
+
+
+def _atomic_artifact(path, data):
+    """Restrict the temporary descriptor before writing any artifact bytes."""
     temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
     descriptor = None
     temporary_created = False
@@ -275,10 +283,10 @@ def _atomic_json(path, value):
         descriptor = os.open(temporary, flags, 0o600)
         temporary_created = True
         _restrict_capture_descriptor(descriptor)
-        stream = os.fdopen(descriptor, "w", encoding="utf-8", newline="\n")
+        stream = os.fdopen(descriptor, "wb")
         descriptor = None
         with stream:
-            stream.write(json.dumps(value, indent=2) + "\n")
+            stream.write(data)
         os.replace(temporary, path)
     finally:
         if descriptor is not None:
@@ -354,19 +362,18 @@ def _restrict_existing_capture_tree(root, checkpoint=None):
             raise DebugCaptureFilesystemLimit("DEBUG_CAPTURE_TREE_LIMIT")
         _restrict_capture_directory(directory)
         with os.scandir(directory) as entries:
-            children = list(entries)
-        for child in children:
-            if checkpoint is not None:
-                checkpoint()
-            visited += 1
-            if visited > MAX_FILESYSTEM_TREE_ENTRIES:
-                raise DebugCaptureFilesystemLimit("DEBUG_CAPTURE_TREE_LIMIT")
-            if child.is_symlink():
-                continue
-            if child.is_dir(follow_symlinks=False):
-                pending.append(Path(child.path))
-            elif child.is_file(follow_symlinks=False):
-                _restrict_capture_file(child.path)
+            for child in entries:
+                if checkpoint is not None:
+                    checkpoint()
+                visited += 1
+                if visited > MAX_FILESYSTEM_TREE_ENTRIES:
+                    raise DebugCaptureFilesystemLimit("DEBUG_CAPTURE_TREE_LIMIT")
+                if child.is_symlink():
+                    continue
+                if child.is_dir(follow_symlinks=False):
+                    pending.append(Path(child.path))
+                elif child.is_file(follow_symlinks=False):
+                    _restrict_capture_file(child.path)
 
 
 def _ensure_capture_root(path, checkpoint=None):
@@ -665,20 +672,22 @@ def _prune_debug_captures_impl(capture_root, *, now, checkpoint, deadline):
         raise ValueError("Debug capture retention clock must include a timezone")
     managed = []
     scanned = 0
-    for child in root.iterdir():
-        tick()
-        scanned += 1
-        if scanned > MAX_PRUNE_SCAN_ENTRIES:
-            break
-        if not _ATTEMPT_RE.fullmatch(child.name) or child.is_symlink() or not child.is_dir():
-            continue
-        try:
-            if child.resolve(strict=True).parent != resolved_root:
+    with os.scandir(root) as entries:
+        for entry in entries:
+            child = Path(entry.path)
+            tick()
+            scanned += 1
+            if scanned > MAX_PRUNE_SCAN_ENTRIES:
+                break
+            if not _ATTEMPT_RE.fullmatch(child.name) or child.is_symlink() or not child.is_dir():
                 continue
-            modified = datetime.fromtimestamp(child.stat().st_mtime, timezone.utc)
-        except OSError:
-            continue
-        managed.append((modified, child))
+            try:
+                if child.resolve(strict=True).parent != resolved_root:
+                    continue
+                modified = datetime.fromtimestamp(child.stat().st_mtime, timezone.utc)
+            except OSError:
+                continue
+            managed.append((modified, child))
     removed = []
     cutoff = current.astimezone(timezone.utc) - timedelta(days=CAPTURE_RETENTION_DAYS)
     keep = []
@@ -777,7 +786,9 @@ def capture_browser_failure(page, capture_root, *, attempt_id, step, configured_
         target = root / attempt_id
         _run_filesystem_step(
             lambda: _create_capture_attempt(target), deadline,
-            on_late=lambda _result, _error: _remove_empty_attempt_quietly(target),
+            on_late=lambda _result, error: (
+                _remove_empty_attempt_quietly(target) if error is None else None
+            ),
         )
         target_created = True
         checkpoint()
@@ -825,24 +836,22 @@ def capture_browser_failure(page, capture_root, *, attempt_id, step, configured_
             screenshot = target / "screenshot.png"
             screenshot_timeout_ms = checkpoint()
             try:
-                capture_redacted_screenshot(
-                    page, screenshot, timeout_ms=screenshot_timeout_ms, full_page=False,
+                data = capture_redacted_screenshot(
+                    page, None, timeout_ms=screenshot_timeout_ms, full_page=False,
                     deadline=deadline,
                 )
-                _run_filesystem_step(
-                    lambda: _restrict_capture_file(screenshot), deadline,
-                )
-                screenshot_bytes = _run_filesystem_step(
-                    lambda: screenshot.stat().st_size, deadline,
-                )
-                if screenshot_bytes > MAX_SCREENSHOT_BYTES:
-                    _run_filesystem_step(
-                        lambda: screenshot.unlink(), deadline,
-                        on_late=lambda _result, _error: _unlink_quietly(screenshot),
-                    )
+                if not isinstance(data, bytes) or not data:
+                    raise ValueError("Missing screenshot bytes")
+                if len(data) > MAX_SCREENSHOT_BYTES:
                     screenshot_status = "OMITTED_SIZE_LIMIT"
                 else:
+                    _run_filesystem_step(
+                        lambda: _write_screenshot(screenshot, data), deadline,
+                        on_late=lambda _result, _error: _unlink_quietly(screenshot),
+                    )
                     screenshot_status = "CAPTURED"
+            except DebugCaptureFilesystemTimeout:
+                raise
             except Exception:
                 screenshot_status = "FAILED"
                 _run_filesystem_cleanup(

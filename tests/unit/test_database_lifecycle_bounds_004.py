@@ -48,9 +48,33 @@ class _Control:
     def connection_class(self):
         control = self
 
+        class ControlledCursor(sqlite3.Cursor):
+            def execute(self, *args, **kwargs):
+                if "worker_operations.cancel_requested" in args[0].lower():
+                    control.wait("control_read")
+                control.wait("execute")
+                return super().execute(*args, **kwargs)
+
+            def executemany(self, *args, **kwargs):
+                control.wait("executemany")
+                return super().executemany(*args, **kwargs)
+
+            def fetchone(self):
+                control.wait("fetchone")
+                return super().fetchone()
+
+            def fetchmany(self, *args):
+                control.wait("fetchmany")
+                return super().fetchmany(*args)
+
+            def fetchall(self):
+                control.wait("fetchall")
+                return super().fetchall()
+
         class ControlledConnection(sqlite3.Connection):
             def cursor(self, *args, **kwargs):
                 control.wait("cursor")
+                kwargs.setdefault("factory", ControlledCursor)
                 return super().cursor(*args, **kwargs)
 
             def rollback(self):
@@ -132,6 +156,96 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         self.control.unstall("connect")
         with self.store.engine.connect() as connection:
             self.assertEqual(connection.execute(text("select 1")).scalar_one(), 1)
+
+    def test_first_dialect_initialization_shares_connect_deadline(self):
+        self._timeout_patch("DATABASE_CONNECT_TIMEOUT_SECONDS", .1)
+        entered, release = self.control.stall("initialize")
+        original = self.store.engine.dialect.initialize
+
+        def initialize(connection):
+            self.control.wait("initialize")
+            return original(connection)
+
+        with mock.patch.object(self.store.engine.dialect, "initialize", initialize):
+            started = time.monotonic()
+            try:
+                with self.assertRaisesRegex(DatabaseOperationTimeout, "DATABASE_CONNECT_TIMEOUT"):
+                    with self.store.engine.connect():
+                        self.fail("late initialization yielded a connection")
+                self._assert_bounded(started, .35)
+                self.assertTrue(entered.is_set())
+                self.assertEqual(self.control.close_count, 0)
+            finally:
+                release.set()
+            self.assertTrue(self.control.close_event.wait(2))
+        with self.store.engine.connect() as fresh:
+            self.assertEqual(fresh.exec_driver_sql("select 1").scalar(), 1)
+
+    def test_queued_timeouts_close_every_connection_after_worker_drains(self):
+        pool = bounds_module.BoundedCallPool("test-queued-cleanup", max_workers=1)
+        bounds = self.store.database_bounds
+        self._timeout_patch("DATABASE_NETWORK_TIMEOUT_SECONDS", .05)
+        entered, release = threading.Event(), threading.Event()
+        self.addCleanup(release.set)
+        connections = [mock.Mock(spec=sqlite3.Connection) for _ in range(5)]
+        with mock.patch.object(bounds, "_pool_worker", pool):
+            def stall():
+                entered.set()
+                release.wait(5)
+
+            with self.assertRaises(bounds_module.BoundedCallTimeout):
+                pool.run(stall, .1)
+            self.assertTrue(entered.is_set())
+            for raw in connections:
+                with self.assertRaisesRegex(DatabaseOperationTimeout, "DATABASE_NETWORK_TIMEOUT"):
+                    self.store.engine.dialect.do_commit(raw)
+                raw.close.assert_not_called()
+            release.set()
+            pool.run(lambda: None, 2)
+        for raw in connections:
+            raw.commit.assert_not_called()
+            raw.close.assert_called_once_with()
+            self.assertFalse(bounds._is_abandoned(raw))
+
+    def test_network_cursor_execution_and_result_reads_are_bounded(self):
+        self._timeout_patch("DATABASE_NETWORK_TIMEOUT_SECONDS", .1)
+        for stage in ("cursor", "execute", "executemany", "fetchone", "fetchmany", "fetchall"):
+            with self.subTest(stage=stage), self.store.engine.connect() as connection:
+                connection.exec_driver_sql("create temporary table tmp_read (x integer)")
+                self.control.close_event.clear()
+                entered, release = self.control.stall(stage)
+                started = time.monotonic()
+                try:
+                    with self.assertRaisesRegex(DatabaseOperationTimeout, "DATABASE_NETWORK_TIMEOUT"):
+                        if stage == "executemany":
+                            connection.exec_driver_sql("insert into tmp_read values (?)", [(1,), (2,)])
+                        else:
+                            result = connection.execute(text("select 1 union all select 2"))
+                            if stage.startswith("fetch"):
+                                getattr(result, stage)()
+                    self._assert_bounded(started, .5)
+                    self.assertTrue(entered.is_set())
+                    self.assertTrue(connection.invalidated)
+                    self.assertFalse(self.control.close_event.is_set())
+                finally:
+                    self.control.unstall(stage)
+                self.assertTrue(self.control.close_event.wait(2))
+        with self.store.engine.connect() as fresh:
+            self.assertEqual(fresh.execute(text("select 1")).scalar_one(), 1)
+
+    def test_stalled_operation_control_statement_fails_closed(self):
+        self.store.migrate()
+        self._timeout_patch("DATABASE_NETWORK_TIMEOUT_SECONDS", .1)
+        entered, release = self.control.stall("control_read")
+        self.addCleanup(release.set)
+        started = time.monotonic()
+        with self.assertRaises(OperationControlUnavailable):
+            check_cancelled(self.store, "missing-operation", 1)
+        self._assert_bounded(started, .5)
+        self.assertTrue(entered.is_set())
+        self.assertEqual(self.store.engine.pool.checkedout(), 0)
+        release.set()
+        self.assertTrue(self.control.close_event.wait(2))
 
     def test_pre_ping_stall_is_bounded_and_pool_recovers_without_waiting(self):
         self.store.migrate()

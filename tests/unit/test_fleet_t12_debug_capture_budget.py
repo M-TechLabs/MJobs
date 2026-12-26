@@ -1,7 +1,6 @@
 """Synthetic budget, cancellation, privacy and recovery tests for T12 capture."""
 import json
 import math
-from pathlib import Path
 
 import pytest
 
@@ -56,7 +55,8 @@ class _Page:
         self.screenshots.append(kwargs)
         if self.screenshot_error is not None:
             raise self.screenshot_error
-        Path(kwargs["path"]).write_bytes(b"synthetic-redacted-screenshot")
+        assert "path" not in kwargs
+        return b"synthetic-redacted-screenshot"
 
 
 def _capture(page, root, attempt_id, error, check):
@@ -211,13 +211,13 @@ def test_post_screenshot_one_shot_cancellation_is_not_screenshot_failure(
     check = CancelAfterScreenshot()
     written = []
 
-    def write_masked_screenshot(_page, path, **_kwargs):
-        path.write_bytes(b"synthetic-masked-png")
+    def write_masked_screenshot(path, data):
+        path.write_bytes(data)
         written.append(path)
         check.cancel_next = True
 
     monkeypatch.setattr(
-        "services.applications.debug_capture.capture_redacted_screenshot",
+        "services.applications.debug_capture._write_screenshot",
         write_masked_screenshot,
     )
     original_args = primary.args

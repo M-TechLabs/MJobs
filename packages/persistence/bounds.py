@@ -1,13 +1,13 @@
 """Bounded synchronous database lifecycle operations (MJ-REQ-004).
 
-SQLAlchemy's synchronous DBAPI connect, pre-ping, commit/rollback reset and
+SQLAlchemy's synchronous DBAPI connect, pre-ping, execute/fetch, reset and
 close/terminate calls can block indefinitely on DNS, TCP/TLS, a stalled peer or
 a driver lock.  The Store keeps its existing pool selection and capacity
 behavior, while this module adds finite bounds to those lifecycle stages:
 
-* connection creation and PostgreSQL session configuration run in a bounded
+* connection creation, dialect initialization and session setup run in a bounded
   daemon worker; a connection that arrives after the deadline is closed later;
-* pre-ping, rollback/reset, commit and close/terminate run in bounded daemon
+* cursor creation, execution, fetches, pre-ping, reset, commit and close run in daemon
   workers; a timed-out connection is condemned and detached so the pool creates
   a fresh bounded connection instead of reusing blocked state;
 * PostgreSQL sessions receive server-side statement, lock and idle-in-transaction
@@ -65,6 +65,15 @@ class _BoundedPoolMixin:
         if bounds is not None:
             self._mjobs_database_bounds = bounds
 
+    def _create_connection(self):
+        # Keep pool capacity waiting and SingletonThreadPool thread ownership
+        # on the caller. The record factory includes SQLAlchemy's connect
+        # listeners, first-use mutex, dialect probes and initialization reset.
+        bounds = getattr(self, "_mjobs_database_bounds", None)
+        if bounds is None:
+            return super()._create_connection()
+        return bounds.create_record(super()._create_connection)
+
     def dispose(self):
         bounds = getattr(self, "_mjobs_database_bounds", None)
         if bounds is None:
@@ -94,6 +103,50 @@ def bounded_pool_class(base_class):
     return bounded
 
 
+class _BoundedCursor:
+    """Keep DBAPI execution and result transport under the same ownership rule."""
+
+    _network_methods = frozenset({
+        "execute", "executemany", "fetchone", "fetchmany", "fetchall",
+        "nextset", "scroll", "close",
+    })
+
+    def __init__(self, bounds, connection, cursor):
+        self._bounds = bounds
+        self._connection = connection
+        self._cursor = cursor
+        self._expired = False
+
+    def __getattr__(self, name):
+        method = getattr(self._cursor, name)
+        if name not in self._network_methods:
+            return method
+
+        def call(*args, **kwargs):
+            if self._expired:
+                if name == "close":
+                    return None
+                raise DatabaseOperationTimeout("DATABASE_NETWORK_TIMEOUT")
+            try:
+                result = self._bounds.network_call(
+                    self._connection, lambda: method(*args, **kwargs),
+                )
+            except DatabaseOperationTimeout:
+                self._expired = True
+                raise
+            return self if result is self._cursor else result
+
+        return call
+
+    @property
+    def arraysize(self):
+        return self._cursor.arraysize
+
+    @arraysize.setter
+    def arraysize(self, value):
+        self._cursor.arraysize = value
+
+
 class DatabaseBounds:
     """Install finite lifecycle deadlines on one SQLAlchemy engine dialect/pool."""
 
@@ -104,8 +157,10 @@ class DatabaseBounds:
         self._pool_worker = _DATABASE_POOL
         self._lock = threading.Lock()
         self._abandoned = {}
+        self._creating = threading.local()
         self._install_creator()
         self._install_dialect_methods()
+        self._install_execution_context()
         engine._mjobs_database_bounds = self
 
     # -- abandoned connection ownership -----------------------------------
@@ -145,6 +200,25 @@ class DatabaseBounds:
                 pass
 
     # -- connection creation (connect/DNS/network) ------------------------
+    def create_record(self, factory):
+        def create():
+            self._creating.active = True
+            try:
+                return factory()
+            finally:
+                self._creating.active = False
+
+        def discard(record, _error):
+            if record is not None:
+                record.close()
+
+        try:
+            return self._pool_worker.run(
+                create, DATABASE_CONNECT_TIMEOUT_SECONDS, on_late=discard,
+            )
+        except BoundedCallTimeout:
+            raise DatabaseOperationTimeout("DATABASE_CONNECT_TIMEOUT") from None
+
     def _install_creator(self):
         pool = self.engine.pool
         original_invoke = pool._invoke_creator
@@ -162,6 +236,11 @@ class DatabaseBounds:
                         pass
                     raise
                 return connection
+
+            # Initial creation already owns the entire connect deadline.
+            # An invalidated record may also reconnect in place.
+            if getattr(bounds._creating, "active", False):
+                return connect_once()
 
             def close_late_connection(connection, _failure):
                 if connection is not None:
@@ -205,6 +284,51 @@ class DatabaseBounds:
             if previous_autocommit is False:
                 connection.autocommit = False
 
+    def _install_execution_context(self):
+        bounds = self
+
+        class BoundedExecutionContext(self.dialect.execution_ctx_cls):
+            def create_cursor(self):
+                create = super().create_cursor
+                if getattr(bounds._creating, "active", False):
+                    return create()
+                connection = self.root_connection
+                cursor = bounds.network_call(connection, create)
+                return _BoundedCursor(bounds, connection, cursor)
+
+        self.dialect.execution_ctx_cls = BoundedExecutionContext
+
+    def network_call(self, connection, invoke):
+        raw = connection.connection.dbapi_connection
+        return self._run_owned(
+            raw, connection, invoke, DATABASE_NETWORK_TIMEOUT_SECONDS,
+            "DATABASE_NETWORK_TIMEOUT",
+        )
+
+    def _run_owned(self, raw, owner, invoke, timeout, code, *, silent=False):
+        detached = threading.Event()
+
+        def late_cleanup(_result, failure):
+            # The driver may return between expiry and invalidate(). Never
+            # release the marker before the caller has relinquished ownership.
+            detached.wait()
+            if silent and failure is None:
+                self._release_abandoned(raw)  # close already completed
+            else:
+                self._late_close(raw)
+
+        try:
+            return self._pool_worker.run(invoke, timeout, on_late=late_cleanup)
+        except BoundedCallTimeout:
+            try:
+                self._abandon(raw)
+                if owner is not None:
+                    self._detach_without_blocking_close(owner)
+            finally:
+                detached.set()
+            if not silent:
+                raise DatabaseOperationTimeout(code) from None
+
     # -- dialect lifecycle calls ------------------------------------------
     def _install_dialect_methods(self):
         dialect = self.dialect
@@ -216,6 +340,8 @@ class DatabaseBounds:
         bounds = self
 
         def wrapper(connection, *args, **kwargs):
+            if getattr(bounds._creating, "active", False):
+                return original(connection, *args, **kwargs)
             raw = _raw_connection(connection)
             if bounds._is_abandoned(raw):
                 if name == "do_ping":
@@ -241,18 +367,8 @@ class DatabaseBounds:
             def invoke():
                 return original(connection, *args, **kwargs)
 
-            def late_cleanup(_result, _failure):
-                bounds._late_close(raw)
-
-            try:
-                return bounds._pool_worker.run(invoke, timeout, on_late=late_cleanup)
-            except BoundedCallTimeout:
-                bounds._abandon(raw)
-                if name in {"do_rollback", "do_commit"}:
-                    bounds._detach_without_blocking_close(connection)
-                if silent:
-                    return None
-                raise DatabaseOperationTimeout(code) from None
+            owner = connection if name in {"do_rollback", "do_commit"} else None
+            return bounds._run_owned(raw, owner, invoke, timeout, code, silent=silent)
 
         wrapper.__name__ = f"bounded_{name}"
         return wrapper

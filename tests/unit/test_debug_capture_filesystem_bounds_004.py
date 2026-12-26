@@ -157,6 +157,59 @@ class DebugCaptureFilesystemBoundsTests(unittest.TestCase):
             time.sleep(.01)
         self.assertFalse(target.exists(), "late cleanup did not complete")
 
+    def test_tree_limit_stops_consuming_the_directory_iterator(self):
+        child = mock.Mock()
+        child.is_symlink.return_value = True
+        consumed = []
+
+        def children():
+            for index in range(10_000):
+                consumed.append(index)
+                yield child
+
+        with mock.patch.object(debug_capture, "_restrict_capture_directory"), \
+                mock.patch.object(os, "scandir") as scan:
+            scan.return_value.__enter__.return_value = children()
+            with self.assertRaises(debug_capture.DebugCaptureFilesystemLimit):
+                debug_capture._restrict_existing_capture_tree(self.root)
+        self.assertLessEqual(len(consumed), debug_capture.MAX_FILESYSTEM_TREE_ENTRIES)
+
+    def test_screenshot_bytes_written_off_browser_thread_under_capture_deadline(self):
+        page = mock.Mock(url="https://example.test/apply")
+        owner = threading.get_ident()
+        entered, release, finished = threading.Event(), threading.Event(), threading.Event()
+        threads = []
+
+        def screenshot(**kwargs):
+            threads.append(threading.get_ident())
+            return b"synthetic-redacted"
+
+        def stalled_write(*args):
+            threads.append(threading.get_ident())
+            entered.set()
+            release.wait(5)
+            finished.set()
+            raise OSError("synthetic write failure")
+
+        page.screenshot.side_effect = screenshot
+        with mock.patch.object(debug_capture, "_write_screenshot", stalled_write):
+            started = time.monotonic()
+            try:
+                result = capture_browser_failure(
+                    page, self.root, attempt_id="9" * 32, step="DETECT_FORM",
+                    configured_url=page.url, error=RuntimeError("synthetic"), check=_Budget(.7),
+                )
+                self._assert_bounded(started, 1.15)
+                self.assertIsNone(result)
+                self.assertTrue(entered.is_set())
+                self.assertNotIn("path", page.screenshot.call_args.kwargs)
+                self.assertEqual(threads[0], owner)
+                self.assertNotEqual(threads[1], owner)
+            finally:
+                release.set()
+            self.assertTrue(finished.wait(2))
+        self.assertFalse((self.root / ("9" * 32) / "metadata.json").exists())
+
     def test_existing_tree_migration_entry_cap_fails_closed_without_data_loss(self):
         self.root.mkdir(parents=True)
         markers = []

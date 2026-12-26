@@ -3,7 +3,8 @@
 The caller always returns within its monotonic timeout.  A worker stuck inside a
 native syscall cannot be force-killed in-process, so abandoned work is tracked
 by the caller and any late result is handed to an optional callback on the
-worker thread.  Callers must fail closed for abandoned work and must not reuse
+worker thread. Queued jobs that expire before starting invoke that callback
+with (None, BoundedCallTimeout). Callers must fail closed for abandoned work and must not reuse
 state that the late operation still owns.
 """
 from __future__ import annotations
@@ -54,7 +55,7 @@ class BoundedCallPool:
         job = _Job(fn, on_late)
         with self._condition:
             self._jobs.append(job)
-            if self._idle == 0 and self._workers < self._max_workers:
+            if len(self._jobs) > self._idle and self._workers < self._max_workers:
                 self._workers += 1
                 worker = threading.Thread(
                     target=self._worker_loop,
@@ -87,16 +88,20 @@ class BoundedCallPool:
     @staticmethod
     def _execute(job):
         with job.lock:
-            if job.abandoned:
-                job.done.set()
-                return
-        try:
-            result = job.fn()
-        except BaseException as error:  # propagate caller control signals unchanged
+            skipped = job.abandoned
+        if skipped:
+            # Never start expired work (especially a commit), but release
+            # resources already owned by the caller when it queued the job.
             result = None
-            failure = error
+            failure = BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
         else:
-            failure = None
+            try:
+                result = job.fn()
+            except BaseException as error:  # propagate control signals unchanged
+                result = None
+                failure = error
+            else:
+                failure = None
         with job.lock:
             late = job.abandoned
             if not late:

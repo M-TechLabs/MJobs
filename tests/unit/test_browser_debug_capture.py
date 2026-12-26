@@ -167,7 +167,8 @@ class BrowserDebugCaptureTests(unittest.TestCase):
 
             def screenshot(self, **kwargs):
                 self.screenshots.append(kwargs)
-                Path(kwargs["path"]).write_bytes(b"synthetic-redacted-png")
+                assert "path" not in kwargs
+                return b"synthetic-redacted-png"
 
         now = datetime(2026, 10, 7, 15, tzinfo=timezone.utc)
         page = Page()
