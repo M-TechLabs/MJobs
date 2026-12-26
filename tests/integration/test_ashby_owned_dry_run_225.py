@@ -167,10 +167,10 @@ def ashby_application(tmp_path):
         store = Store(f"sqlite:///{(tmp_path / 'ashby.db').as_posix()}")
         store.migrate()
         store.bind_workspace_mode("FIXTURE")
-        profile = profile_with_exact_country_marked_ordinary(PROFILE)
+        profile = deepcopy(PROFILE)
         for row in profile["answers"]:
             row["question"] = MOCK_ANSWER_SLOTS[row["id"]]
-        store.save_profile(profile)
+        profile_with_exact_country_marked_ordinary(store, profile)
         faults = {"posts": 0}
         server_app = create_mock_app(tmp_path / "receipts.json", scenario="native-ashby")
 
@@ -234,7 +234,7 @@ def run_ashby_dry_run(case, request_id):
 
 def save_answers_and_reprepare(case, answers):
     current_profile = case["store"].profile("fixture")
-    profile = profile_with_exact_country_marked_ordinary(PROFILE)
+    profile = deepcopy(PROFILE)
     profile.update(
         name=current_profile["name"],
         email=current_profile["email"],

@@ -82,6 +82,31 @@ unchanged. To start it at sign-in, add `-IncludeWatchdog` (default off, current 
 7. Reload the page or restart the fictional workspace with `docker compose --profile fixture restart`. The selected profile,
    document revisions, application history, and receipt remain available.
 
+### Ordinary questions in the Review Queue
+
+The default fictional form still asks **Country**. It stays held until you
+review that exact wording in the Review Queue. Legal, eligibility and
+attestation questions cannot be marked ordinary. A saved ordinary mark
+does not approve an answer or authorize submission.
+
+**Saved wording that is not active** lists the exact questions that lack a
+valid local screen review, including restored marks. Restoring a backup
+does not activate any of them. Review each eligible wording individually.
+Profile edits cannot supply proof, and a queued answer review cannot mark
+a question ordinary.
+
+Only use the screen yourself. Agents, workers and scripts must never imitate
+the screen action. The server checks the browser origin, fetch context and
+action header. A program running under Dylan's Windows account could still
+forge those headers. Stronger user verification is tracked in
+[issue #2259](https://github.com/M-TechLabs/MJobs/issues/2259) for after 1.0.
+
+For controlled CLI verification, select the synthetic `ordinary-only` mock
+scenario when starting the disposable fixture. It omits Country and its
+dependent region. The CLI reviews **Remote role** and **Approved fixture
+answer** for the application without sending screen headers. The standard
+Country hold and native-provider evidence requirements remain separate.
+
 ## Use your own profile and real public listings
 
 Choose **New profile** and enter your contact details and career facts. Use a

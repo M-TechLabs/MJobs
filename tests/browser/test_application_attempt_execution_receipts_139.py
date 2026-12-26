@@ -35,7 +35,7 @@ class ApplicationAttemptReceiptBrowserTests(unittest.TestCase):
             cleanup.callback(store.engine.dispose)
             store.migrate()
             store.bind_workspace_mode("FIXTURE")
-            store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
+            profile_with_exact_country_marked_ordinary(store, PROFILE)
             discover(store, fixture, "fixture")
             verify_discovered_jobs(store)
             job = store.jobs("fixture")[0]

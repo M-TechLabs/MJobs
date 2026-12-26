@@ -277,6 +277,9 @@ def _draft_answers_artifact(document, *, profile: dict, profile_id: str, job_id:
     the job snapshot or fact fingerprints, so those stay unsupported.
     """
     from services.documents.answers import _requires_individual_answer_review
+    from services.answers.question_sensitivity import provenanced_reviewed_ordinary_questions
+
+    reviewed = provenanced_reviewed_ordinary_questions(profile)
 
     context = document["generation_context"]
     items = context.get("items") if isinstance(context, dict) else None
@@ -290,7 +293,6 @@ def _draft_answers_artifact(document, *, profile: dict, profile_id: str, job_id:
         if not isinstance(answer_id, str) or not answer_id:
             answer_id = f"{document['id']}#{index + 1}"
         question = item.get("question")
-        reviewed = profile.get("preferences", {}).get("reviewed_ordinary_questions", [])
         sensitive = isinstance(question, str) and _requires_individual_answer_review(question, reviewed)
         answers.append({"answer_id": answer_id, "version": document["version"],
                         "sensitive": sensitive})

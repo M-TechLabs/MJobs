@@ -41,7 +41,7 @@ class MockDynamicReviewTests(unittest.TestCase):
         profile["answers"].append({"id": "state", "question": "State or province",
             "text": "Oklahoma", "source": "fictional-test-profile", "verified": True,
             "user_approved": True, "confidence": 100})
-        self.store.save_profile(profile_with_exact_country_marked_ordinary(profile))
+        profile_with_exact_country_marked_ordinary(self.store, profile)
         self.fixture = fixture_server()
         self.origin = self.fixture.__enter__()
         discover(self.store, self.origin, "fixture")

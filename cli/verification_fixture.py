@@ -82,7 +82,6 @@ def exercise(report, root, timeout):
         from services.discovery.sources.registry import source_adapter
         from services.applications.mock_adapter import apply_mock
         from tests.integration.test_spine import PROFILE
-        from tests.answer_review_fixtures import profile_with_exact_country_marked_ordinary
         from tests.integration.verified_company_fixture import verify_job_company
         from workers.tasks import execute_operation
 
@@ -116,12 +115,14 @@ def exercise(report, root, timeout):
         store = Store(db)
         store.migrate()
         store.bind_workspace_mode("FIXTURE")
-        # This readiness fixture tests a successful local dry run, not the
-        # Country hold; model the explicit exact-wording owner mark in its profile.
-        profile = profile_with_exact_country_marked_ordinary(
-            dict(PROFILE, id="verification-" + report["invocation_id"]))
+        # This synthetic form is ordinary-only: Country is absent so readiness
+        # never forges or automates an owner-screen ordinary-question mark.
+        profile = dict(
+            PROFILE, id="verification-" + report["invocation_id"],
+            answers=[row for row in PROFILE["answers"] if row["id"] != "country"],
+        )
         receipt_file = root / "receipts.json"
-        with fixture_server(receipt_file=receipt_file) as origin:
+        with fixture_server(receipt_file=receipt_file, scenario="ordinary-only") as origin:
             require(urlsplit(origin).hostname == "127.0.0.1", "fixture must bind loopback")
             with httpx.Client(timeout=5, trust_env=False, follow_redirects=False) as fixture:
                 require(fixture.get(origin + "/health").json() == {"status": "ok", "mode": "MOCK"},
@@ -299,6 +300,8 @@ def exercise(report, root, timeout):
                     questionnaire = fixture.get(origin + "/ats/questions/B").json()
                     reviewed_slots = bind_mock_answer_slots(store.profile(profile["id"])["answers"])
                     for slot_id, label in MOCK_ANSWER_SLOTS.items():
+                        if slot_id == "country":
+                            continue
                         call("POST", app_path + "/answers/review", json={
                             "question_id": slot_id, "question": label,
                             "answer_id": reviewed_slots[slot_id].id,

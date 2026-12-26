@@ -7,6 +7,7 @@ import re
 from fastapi import APIRouter, Body, HTTPException
 from sqlalchemy.exc import NoResultFound
 
+from services.answers.question_sensitivity import provenanced_reviewed_ordinary_questions
 from services.answers.review import assess_answer_review, is_review_sensitive_question
 from services.answers.explicit_value_policy import recognize_explicit_question
 from services.career_profile.story_bank import StoryBankError, list_stories
@@ -201,11 +202,7 @@ def create_application_answer_matching_router(store) -> APIRouter:
         job_fingerprint = target_fingerprint(job)
 
         policy = answer_service.get_answer_confidence_policy(store, profile_id)
-        preferences = profile.get("preferences") if isinstance(profile, dict) else None
-        reviewed_ordinary_questions = (
-            preferences.get("reviewed_ordinary_questions", [])
-            if isinstance(preferences, dict) else []
-        )
+        reviewed_ordinary_questions = provenanced_reviewed_ordinary_questions(profile)
         answer_review = assess_answer_review(
             question,
             profile.get("answers", []),
@@ -247,10 +244,7 @@ def create_application_answer_matching_router(store) -> APIRouter:
             current_profile.get("answers", []),
             current_policy,
             expected_fingerprint=answer_review["fingerprint"],
-                reviewed_ordinary_questions=(
-                    (current_profile.get("preferences") or {}).get(
-                        "reviewed_ordinary_questions", [])
-                ),
+            reviewed_ordinary_questions=provenanced_reviewed_ordinary_questions(current_profile),
         )
         if current_answer_review["reason"] == "CHANGED_ANSWER":
             raise HTTPException(

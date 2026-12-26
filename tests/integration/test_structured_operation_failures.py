@@ -50,8 +50,7 @@ class StructuredFailureTests(unittest.TestCase):
         self.url = self.database_url
         self.cleanup.callback(self.store.engine.dispose)
         self.store.bind_workspace_mode('FIXTURE')
-        profile = profile_with_exact_country_marked_ordinary(PROFILE)
-        self.store.save_profile(profile)
+        profile = profile_with_exact_country_marked_ordinary(self.store, PROFILE)
         self.store.save_profile({**profile, 'id': 'other'})
         discover(self.store, self.origin, 'fixture')
         verify_discovered_jobs(self.store)

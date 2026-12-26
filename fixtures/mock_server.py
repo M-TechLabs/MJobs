@@ -30,7 +30,8 @@ _NATIVE_SYNTHETIC_PERSONAS = (
 def create_mock_app(receipt_file=None, *, scenario="baseline"):
     scenarios = {"baseline", "coverage", "native-greenhouse", "native-lever",
                  "native-ashby", "dynamic-134", "dynamic-134-late",
-                 "dynamic-134-interactive", "dynamic-134-known-rows"}
+                 "dynamic-134-interactive", "dynamic-134-known-rows",
+                 "ordinary-only"}
     if not isinstance(scenario, str) or scenario not in scenarios:
         raise ValueError("Unknown fictional fixture scenario")
     dynamic_scenario = scenario == "dynamic-134"
@@ -146,34 +147,47 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
         return question_schema(requisition, selected)
 
     def question_schema(requisition, dynamic=None):
-        schema = {
-            "provider": "mock-ats", "tenant": "example", "requisition": requisition,
-            "revision": 1,
-            "questions": [
-                {"id": "name", "label": "Name", "required": True,
-                 "requirements": {"profile_paths": ["name"]}},
-                {"id": "email", "label": "Email", "required": True,
-                 "requirements": {"profile_paths": ["email"]}},
-                {"id": "resume", "label": "Resume", "required": True,
-                 "requirements": {"document_kinds": ["resume"]}},
-                {"id": "cover-letter", "label": "Cover letter", "required": True,
-                 "requirements": {"document_kinds": ["cover-letter"]}},
+        ordinary_only = scenario == "ordinary-only"
+        questions = [
+            {"id": "name", "label": "Name", "required": True,
+             "requirements": {"profile_paths": ["name"]}},
+            {"id": "email", "label": "Email", "required": True,
+             "requirements": {"profile_paths": ["email"]}},
+            {"id": "resume", "label": "Resume", "required": True,
+             "requirements": {"document_kinds": ["resume"]}},
+            {"id": "cover-letter", "label": "Cover letter", "required": True,
+             "requirements": {"document_kinds": ["cover-letter"]}},
+        ]
+        if not ordinary_only:
+            questions.append(
                 {"id": "country", "label": "Country", "required": True,
                  "requirements": {"answer_ids": ["country"]}},
-                {"id": "remote", "label": "Remote role", "required": True,
-                 "requirements": {"answer_ids": ["remote"]}},
-                {"id": "fixture_question", "label": "Approved fixture answer", "required": True,
-                 "requirements": {"answer_ids": ["fixture_question"]}},
-                {"id": "application-id", "label": "Application ID", "required": True,
-                 "requirements": {"application_context": ["application_id"]}},
-                {"id": "optional_note", "label": "Optional note", "required": False,
-                 "requirements": {"answer_ids": ["optional_note"]}},
+            )
+        questions.extend([
+            {"id": "remote", "label": "Remote role", "required": True,
+             "requirements": {"answer_ids": ["remote"]}},
+            {"id": "fixture_question", "label": "Approved fixture answer", "required": True,
+             "requirements": {"answer_ids": ["fixture_question"]}},
+            {"id": "application-id", "label": "Application ID", "required": True,
+             "requirements": {"application_context": ["application_id"]}},
+            {"id": "optional_note", "label": "Optional note", "required": False,
+             "requirements": {"answer_ids": ["optional_note"]}},
+        ])
+        if not ordinary_only:
+            questions.append(
                 {"id": "region", "label": "State or province", "required": False,
                  "tag": "select", "options": ["Oklahoma", "Texas"],
                  "condition": {"question_id": "country", "equals": "United States"},
                  "requirements": {"answer_ids": ["state"]}},
-            ],
+            )
+        schema = {
+            "provider": "mock-ats", "tenant": "example", "requisition": requisition,
+            "revision": 1,
+            "questions": questions,
         }
+        if ordinary_only:
+            schema["fixture_mode"] = "ordinary-only"
+            return schema
         if dynamic in {"optional", "repeatable", "optional_repeatable", "interactive", "known-rows"}:
             country = next(question for question in schema["questions"]
                            if question["id"] == "country")
@@ -407,6 +421,11 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
         review_query = escape("?" + "&".join(review_params), quote=True) if review_params else ""
         form_route = "onepage" if one_page else "review"
         extra_country = '<option>Canada</option>' if dynamic_mode or one_page else ""
+        country_control = (
+            "" if scenario == "ordinary-only" else
+            f'<label for="country">Country</label><select id="country" name="country" required>'
+            f'<option value="">Choose</option><option>United States</option>{extra_country}</select>'
+        )
         submission_fields = '''<label>Application ID<input name="application_id" required></label>
         <label>Approved fixture answer<textarea name="answer" required></textarea></label>
         <label><input name="confirmed" type="checkbox" required>Confirm fictional test submission</label>''' if one_page else ""
@@ -417,7 +436,7 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
         <label>Resume<input name="resume" type="file" accept=".pdf" required></label>
         <label>Cover letter<input name="cover" type="file" accept=".pdf" required></label>
         <label>Supporting documents<input name="supporting" type="file" accept=".pdf,.docx,.txt" multiple></label>
-        <label for="country">Country</label><select id="country" name="country" required><option value="">Choose</option><option>United States</option>{extra_country}</select>
+        {country_control}
         {f'<section id="conditional-field" hidden>{dynamic_field}</section>' if dynamic_mode in {"known", "unknown"} else ''}{optional_section}{repeatable_group}{late_fields}{interactive_fields}
         <label>Remote role<input type="radio" name="remote" value="yes" required>Yes</label>
         <label><input name="reviewed" type="checkbox" required>Documents reviewed</label>
@@ -561,9 +580,12 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
 
     async def validate_document_fields(form, dynamic_mode):
         """Shared fictional form validation; never publish a receipt here."""
-        if not all(form.get(field) for field in ("name", "email", "resume", "cover", "country", "remote", "reviewed")):
+        required_fields = ("name", "email", "resume", "cover", "remote", "reviewed")
+        if scenario != "ordinary-only":
+            required_fields += ("country",)
+        if not all(form.get(field) for field in required_fields):
             return "Validation failed", []
-        active_condition = form.get("country") == "United States"
+        active_condition = scenario != "ordinary-only" and form.get("country") == "United States"
         if active_condition and dynamic_mode == "known" and form.get("region") != "Oklahoma":
             return "Dependent field validation failed", []
         if active_condition and dynamic_mode == "unknown" and not form.get("unlisted"):

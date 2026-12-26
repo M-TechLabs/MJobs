@@ -28,7 +28,7 @@ class ApplicationSupportingDocumentTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'supporting-docs.db').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
         self.store.save_profile({**PROFILE, "id": "other", "email": "other@example.invalid"})
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")

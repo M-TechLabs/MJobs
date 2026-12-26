@@ -33,7 +33,7 @@ class ApplicationRunRequestTests(unittest.TestCase):
         self.root = Path(self.temp.name)
         self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
         self.store.migrate(); self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
             verify_discovered_jobs(self.store)

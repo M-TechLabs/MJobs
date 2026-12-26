@@ -144,13 +144,16 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
             self.assertEqual(held.json()["review_gate"]["reason"], "UNKNOWN_QUESTION")
             self.assertEqual(held.json()["candidates"], [])
 
-        profile_version = self.store.profile("fixture")["version"]
-        reviewed = self.client.post(
+        version = self.store.profile("fixture")["version"]
+        refused = self.client.post(
             "/profiles/fixture/answer-question-reviews/ordinary",
-            json={"question": question, "expected_profile_version": profile_version},
-        )
-        self.assertEqual(reviewed.status_code, 200, reviewed.text)
-        self.assertTrue(reviewed.json()["changed"])
+            json={"question": question, "expected_profile_version": version})
+        self.assertEqual(refused.status_code, 403, refused.text)
+        self.assertEqual(self.store.profile("fixture")["version"], version)
+        # Test readback from an isolated post-review snapshot. No screen request.
+        profile = self.store.profile("fixture")
+        profile["preferences"]["reviewed_ordinary_questions"] = [question]
+        self.store.save_profile(profile, owner_screen_ordinary_questions=[question])
 
         for application_id in application_ids:
             with self.subTest(application_id=application_id):

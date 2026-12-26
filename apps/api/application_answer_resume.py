@@ -5,6 +5,7 @@ from sqlalchemy import select
 from sqlalchemy.orm.exc import NoResultFound
 
 from packages.persistence import models as m
+from apps.api.owner_screen import require_owner_screen_action
 from services.applications.answer_resume import admit_resume, read_resume, read_review
 from services.applications.attempt_history import AttemptConflict
 from services.applications.owner_answer_approval import (
@@ -12,7 +13,10 @@ from services.applications.owner_answer_approval import (
     OwnerAnswerScope,
 )
 from services.applications.preflight import latest_preflight
-from services.answers.question_sensitivity import classify_question
+from services.answers.question_sensitivity import (
+    classify_question,
+    provenanced_reviewed_ordinary_questions,
+)
 
 
 class AnswerResumeInput(BaseModel):
@@ -54,17 +58,6 @@ def create_application_answer_resume_router(store, operation_mode, mock_origin=N
     def conflict(error):
         raise HTTPException(409, {"code": error.code}) from None
 
-    def require_owner_screen_action(request):
-        # This is a same-origin screen-action gate, not an OS-backed identity
-        # credential. A different local process under the same user can spoof
-        # browser headers, so the local single-user guarantee is necessarily
-        # limited to refusing requests without this screen context.
-        expected_origin = f"{request.url.scheme}://{request.url.netloc}"
-        if (request.headers.get("origin") != expected_origin
-                or request.headers.get("sec-fetch-site") != "same-origin"
-                or request.headers.get("x-mjobs-owner-screen-action") != "confirm-held-answer"):
-            raise HTTPException(403, {"code": "OWNER_SCREEN_ACTION_REQUIRED"})
-
     def current_owner_scope(profile_id, application_id, question_id):
         application = store.application(application_id)
         if application.get("profile_id") != profile_id:
@@ -81,9 +74,7 @@ def create_application_answer_resume_router(store, operation_mode, mock_origin=N
         if len(rows) != 1:
             raise AttemptConflict("OWNER_APPROVAL_QUESTION_NOT_HELD")
         question = rows[0].get("question")
-        preferences = profile.get("preferences") if isinstance(profile, dict) else None
-        reviewed = (preferences.get("reviewed_ordinary_questions", [])
-                    if isinstance(preferences, dict) else [])
+        reviewed = provenanced_reviewed_ordinary_questions(profile)
         if (not isinstance(question, str)
                 or classify_question(question, reviewed) not in {"SENSITIVE", "UNKNOWN"}):
             raise AttemptConflict("OWNER_APPROVAL_QUESTION_NOT_HELD")
@@ -160,7 +151,7 @@ def create_application_answer_resume_router(store, operation_mode, mock_origin=N
     def owner_answer_challenge(profile_id: str, application_id: str,
                                value: OwnerAnswerChallengeInput, request: Request):
         require_fixture()
-        require_owner_screen_action(request)
+        require_owner_screen_action(request, "confirm-held-answer")
         try:
             scope = current_owner_scope(profile_id, application_id, value.question_id)
         except NoResultFound:
@@ -181,7 +172,7 @@ def create_application_answer_resume_router(store, operation_mode, mock_origin=N
     def owner_answer_confirm(profile_id: str, application_id: str,
                              value: OwnerAnswerConfirmationInput, request: Request):
         require_fixture()
-        require_owner_screen_action(request)
+        require_owner_screen_action(request, "confirm-held-answer")
         challenge_scope = owner_challenges.scope(value.challenge_id)
         if challenge_scope is None:
             raise HTTPException(409, {"code": "OWNER_APPROVAL_USED_OR_EXPIRED"})

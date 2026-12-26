@@ -31,7 +31,7 @@ class ManualAuthSessionApiTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{self.database.as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
         self.store.save_profile({**PROFILE, "id": "other", "name": "Other Profile"})
         self.fixture = fixture_server()
         self.origin = self.fixture.__enter__()

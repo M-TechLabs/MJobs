@@ -37,7 +37,7 @@ class MockBrowserProfileRefusalTests(unittest.TestCase):
         self.addCleanup(self.store.engine.dispose)
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
         discover(self.store, self.fixture, "fixture")
         verify_discovered_jobs(self.store)
         job = self.store.jobs("fixture")[0]

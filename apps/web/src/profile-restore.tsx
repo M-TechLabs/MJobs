@@ -45,6 +45,7 @@ const WARNING_LABELS: Record<string, string> = {
   COMPANY_DISCOVERY_HISTORY_ARCHIVED: 'Company discovery records were recovered as read-only history.',
   DISCOVERY_HISTORY_REFERENCES_INCOMPLETE: 'Some historical job references were not present in the backup.',
   DISCOVERY_HISTORY_METADATA_PARTIAL: 'Some discovery history metadata was missing from this older backup.',
+  ORDINARY_QUESTION_MARKS_REQUIRE_SCREEN_REVIEW: 'Imported ordinary-question marks stay inactive. Review each wording in the Review Queue. Legal, eligibility and attestation questions remain held.',
 };
 
 const OMITTED_SECTION_LABELS: Record<string, string> = {
@@ -161,9 +162,13 @@ export async function submitProfileRestore(
 ): Promise<RestoreRequestResult> {
   if (!confirmed) return { ok: false, reason: 'confirmation_required' };
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
+    if (backupHasOrdinaryQuestionMarks(backup)) {
+      headers['X-MJobs-Owner-Screen-Action'] = 'mark-question-ordinary';
+    }
     const response = await request('/profile-restores', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ backup, request_id: requestId, expected_fingerprint: expectedFingerprint, confirmed: true }),
     });
     if (!isRecord(response) || !isBoundedString(response.profile_id, 128) || response.request_id !== requestId) {
@@ -173,6 +178,19 @@ export async function submitProfileRestore(
   } catch {
     return { ok: false, reason: 'invalid_response' };
   }
+}
+
+function backupHasOrdinaryQuestionMarks(backup: RestoreBackup): boolean {
+  const versions = backup.profile_versions;
+  if (!Array.isArray(versions)) return false;
+  return versions.some(version => {
+    if (!isRecord(version) || !isRecord(version.contact) || !isRecord(version.contact.preferences)) return false;
+    const preferences = version.contact.preferences;
+    const marks = preferences.reviewed_ordinary_questions;
+    if (Array.isArray(marks) && marks.length > 0) return true;
+    const proofs = preferences.reviewed_ordinary_question_proofs;
+    return isRecord(proofs) && Object.keys(proofs).length > 0;
+  });
 }
 
 export type ProfileRestorePreviewCardProps = {

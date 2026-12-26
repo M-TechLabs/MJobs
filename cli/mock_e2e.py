@@ -117,7 +117,10 @@ def run(api_url, evidence_path=None):
         health = call("GET", "/health")
         if health.get("external_submission_enabled") is not False or health.get("mode") not in ("MOCK", "LOCAL_FIRST"):
             raise RuntimeError("Expected local mode and external submission OFF")
-        profile = dict(PROFILE, id="e2e-fictional-" + uuid4().hex[:12])
+        profile = dict(
+            PROFILE, id="e2e-fictional-" + uuid4().hex[:12],
+            answers=[row for row in PROFILE["answers"] if row["id"] != "country"],
+        )
         call("PUT", "/profiles", json=profile)
         discovery = call("POST", "/discovery", json={"profile_id": profile["id"]})
         wait(discovery["operation_id"])
@@ -166,7 +169,6 @@ def run(api_url, evidence_path=None):
             raise RuntimeError("Expected unreviewed saved answers to require per-application review")
         form_fingerprint = preflight["metadata_fingerprint"]
         for question_id, label in (
-            ("country", "Country"),
             ("remote", "Remote role"),
             ("fixture_question", "Approved fixture answer"),
         ):

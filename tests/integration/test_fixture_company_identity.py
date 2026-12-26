@@ -33,7 +33,7 @@ class FixtureCompanyIdentityTests(unittest.TestCase):
         self.addCleanup(self.store.engine.dispose)
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
 
     def test_exact_name_confirmation_and_rediscovery_keep_cover_letters_available(self):
         with fixture_server() as origin:
@@ -127,7 +127,7 @@ class FixtureCompanyIdentityTests(unittest.TestCase):
             self.addCleanup(personal_store.engine.dispose)
             personal_store.migrate()
             personal_store.bind_workspace_mode("PERSONAL")
-            personal_store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
+            profile_with_exact_country_marked_ordinary(personal_store, PROFILE)
             discover(personal_store, origin, "fixture")
             with TestClient(create_app(
                 personal_store, origin, personal_root, operation_mode="PERSONAL",

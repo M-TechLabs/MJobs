@@ -345,9 +345,9 @@ def _expected_questionnaire(questionnaire: object, fixture_mode: str | None):
         by_id[question_id] = question
 
     if fixture_mode == "ordinary-only":
-        # This explicit analyzer fixture lets local admission tests exercise
-        # post-preflight guards without inventing a saved answer for Country.
-        # The mock adapter never selects this mode from route input.
+        # Only the explicit reduced fixture omits Country and its dependent
+        # region. The adapter selects it from the fingerprinted questionnaire,
+        # never from route input.
         expected_ids = ((set(_QUESTION_CONTROLS) - {"country"})
                         | set(_OPTIONAL_QUESTION_ABSENCE))
     else:

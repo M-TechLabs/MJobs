@@ -221,9 +221,12 @@ def _review_payload_matches(request, profile, answer, upload_snapshots):
     expected_text = {
         "name": profile.get("name"),
         "email": profile.get("email"),
-        "country": answer.get("country"),
         "remote": answer.get("remote"),
     }
+    if answer.get("country") is not None:
+        expected_text["country"] = answer.get("country")
+    elif "country" in fields:
+        return False
     if (any(not isinstance(value, str) or fields.get(key) != value
             for key, value in expected_text.items())
             or not isinstance(fields.get("reviewed"), str)
@@ -774,13 +777,18 @@ def _preflight(store, application, route, profile, document_kinds, client,
     result["_answer_confidence_policy"] = policy
     dynamic_modes = parse_qs(urlsplit(route.get("url", "")).query).get("dynamic", [])
     if not dynamic_modes:
-        fixture_mode = None
+        fixture_mode = ("ordinary-only"
+                        if questionnaire.get("fixture_mode") == "ordinary-only" else None)
     elif len(dynamic_modes) == 1 and dynamic_modes[0] in {"known", "unknown"}:
         fixture_mode = dynamic_modes[0]
     else:
         fixture_mode = "unknown"
     result["_form_analysis"] = analyze_visible_questionnaire(
         questionnaire, fixture_mode=fixture_mode)
+    # The reduced fixture must match the full ordinary-only schema. A missing
+    # Country control in any other questionnaire is still a failure.
+    if fixture_mode == "ordinary-only" and result["_form_analysis"].get("status") == "PASS":
+        result["_ordinary_only"] = True
     return result
 
 
@@ -999,6 +1007,8 @@ def _form_match_field_specs(preflight, page_name):
     specs = []
     for entry in plan:
         if "question_id" in entry:
+            if entry["question_id"] == "country" and preflight.get("_ordinary_only"):
+                continue
             label = labels.get(entry["question_id"])
         else:
             label = entry.get("label")
@@ -1304,12 +1314,16 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             return store.application(application_id)
         # Question-aware reusable-answer metadata is outside the legacy mock
         # form's Fact contract; only its original safety fields reach policy.
-        if any(slot_id not in answer_bindings for slot_id in MOCK_ANSWER_SLOTS):
+        if preflight.get("_ordinary_only"):
+            answer_bindings = {k: v for k, v in answer_bindings.items() if k != "country"}
+        mock_slots = [slot for slot in MOCK_ANSWER_SLOTS
+                      if slot != "country" or not preflight.get("_ordinary_only")]
+        if any(slot_id not in answer_bindings for slot_id in mock_slots):
             store.transition(application_id, [store.application(application_id)["state"]],
                              "REVIEW_REQUIRED", "QUESTION_PREFLIGHT_FAIL")
             return store.application(application_id)
-        answers = [answer_bindings[slot_id] for slot_id in MOCK_ANSWER_SLOTS]
-        answer = {slot_id: answer_bindings[slot_id].text for slot_id in MOCK_ANSWER_SLOTS}
+        answers = [answer_bindings[slot_id] for slot_id in mock_slots]
+        answer = {slot_id: answer_bindings[slot_id].text for slot_id in mock_slots}
         facts = select_verified_facts([Fact(id=row["fact_id"], **{key: row[key] for key in ("text", "source", "verified", "user_approved", "confidence")})
                                       for row in profile["facts"]], application["fact_ids"])
         from services.applications.upload_integrity import (
@@ -1477,8 +1491,8 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
             route = application_context.route
             documents = [application_context.resume, application_context.cover_letter]
             answer_bindings = application_context.answer_bank
-            answers = [answer_bindings[slot_id] for slot_id in MOCK_ANSWER_SLOTS]
-            answer = {slot_id: answer_bindings[slot_id].text for slot_id in MOCK_ANSWER_SLOTS}
+            answers = [answer_bindings[slot_id] for slot_id in mock_slots]
+            answer = {slot_id: answer_bindings[slot_id].text for slot_id in mock_slots}
             if native is not None:
                 return execute_native(
                     context=application_context, store=store, application=application, route=route,
@@ -1618,7 +1632,9 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                             "reason": "DYNAMIC_FORM_STATE_UNAVAILABLE",
                             "question_id": "dynamic-form",
                         })
-                    _matched_locator(page, main_controls, "country").select_option(label=answer["country"])
+                    if answer.get("country") is not None:
+                        _matched_locator(page, main_controls, "country").select_option(
+                            label=answer["country"])
                     dynamic_result = _inspect_dynamic_controls(page, initial_controls, preflight)
                     if dynamic_result is None:
                         return _record_dynamic_review(store, application_id, preflight, {

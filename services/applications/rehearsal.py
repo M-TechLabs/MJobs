@@ -261,7 +261,10 @@ def _approved_answer(profile, key):
             or type(answer.get("confidence")) is not int
             or answer["confidence"] < 80):
         return None, "ANSWER_NOT_VERIFIED"
-    reviewed = profile.get("preferences", {}).get("reviewed_ordinary_questions", [])
+    from services.answers.question_sensitivity import (
+        provenanced_reviewed_ordinary_questions,
+    )
+    reviewed = provenanced_reviewed_ordinary_questions(profile)
     if match_answer_question(question, answer.get("question"), minimum_confidence=1.0,
                              reviewed_ordinary_questions=reviewed) is None:
         return None, "ANSWER_NOT_VERIFIED"

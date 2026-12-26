@@ -41,7 +41,7 @@ ALWAYS_HELD_QUESTION_PATTERNS = tuple(
     _compile_rule(pattern)
     for name, pattern in _RULES.get("fallback_sensitive_signals", {}).items()
     if name in _ALWAYS_HELD_FALLBACK_KEYS
-)
+) + tuple(pattern for name, pattern in _PATTERNS.items() if name != "sensitive_terms")
 ORDINARY_QUESTION_PATTERNS = tuple(
     _compile_rule(pattern) for pattern in _RULES.get("ordinary_signals", {}).values()
 )

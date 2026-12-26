@@ -261,7 +261,11 @@ def _source_profile(payload):
         _fail("RESTORE_LINKAGE_INVALID")
     try:
         contact = ContactDetails.model_validate(snapshot.get("contact"), strict=True).model_dump()
-        preferences = JobPreferences.model_validate(snapshot.get("preferences"), strict=True).model_dump()
+        raw_preferences = snapshot.get("preferences")
+        if isinstance(raw_preferences, dict):
+            raw_preferences = dict(raw_preferences)
+            raw_preferences.pop("reviewed_ordinary_question_proofs", None)
+        preferences = JobPreferences.model_validate(raw_preferences, strict=True).model_dump()
     except (ValidationError, TypeError, ValueError):
         _fail("RESTORE_PROFILE_INVALID")
     return source_id, {"name": name, "email": email}, version, by_version, contact, preferences
@@ -361,7 +365,11 @@ def _version_snapshots(versions, current_version):
         raw = _object(row.get("contact"))
         try:
             contact = ContactDetails.model_validate(raw.get("contact"), strict=True).model_dump()
-            preferences = JobPreferences.model_validate(raw.get("preferences"), strict=True).model_dump()
+            raw_preferences = raw.get("preferences")
+            if isinstance(raw_preferences, dict):
+                raw_preferences = dict(raw_preferences)
+                raw_preferences.pop("reviewed_ordinary_question_proofs", None)
+            preferences = JobPreferences.model_validate(raw_preferences, strict=True).model_dump()
         except (ValidationError, TypeError, ValueError):
             _fail("RESTORE_PROFILE_INVALID")
         # Imported snapshots are never an activation grant for final
@@ -1413,6 +1421,7 @@ def _validate_restored_capacity(payload, result):
 
 def _validated(payload):
     normalized, canonical = _normalize_payload(payload)
+    marks_present = backup_has_ordinary_marks(normalized)
     source_id, source_profile, current_version, versions, contact, preferences = _source_profile(normalized)
     source_schema_version = normalized["schema_version"]
     current_facts, facts_by_version, all_facts = _facts(normalized, source_id, current_version, versions)
@@ -1450,6 +1459,9 @@ def _validated(payload):
         for category in ("RACE_ETHNICITY", "RELIGION", "SEX_GENDER", "DISABILITY",
                          "VETERAN_STATUS", "OTHER_VOLUNTARY_DEMOGRAPHIC")
     }
+    # Backup contents never establish local owner approval. Retain the exact
+    # inactive wording for the Review Queue, including any hard holds.
+    preferences.pop("reviewed_ordinary_question_proofs", None)
     try:
         preferences = JobPreferences.model_validate(preferences, strict=True).model_dump()
     except (ValidationError, TypeError, ValueError):
@@ -1457,6 +1469,8 @@ def _validated(payload):
 
     fingerprint = hashlib.sha256(canonical).hexdigest()
     warnings = ["AUTOMATION_NOT_RESTORED"]
+    if marks_present:
+        warnings.append("ORDINARY_QUESTION_MARKS_REQUIRE_SCREEN_REVIEW")
     if source_schema_version == LEGACY_BACKUP_SCHEMA_VERSION:
         warnings.append("APPLICATION_TRACKING_NOT_RESTORED")
     if current_facts:
@@ -1539,6 +1553,31 @@ def preview_profile_restore(payload) -> dict:
         "warnings": list(result["warnings"]),
         "omitted_sections": list(result["omitted_sections"]),
     }
+
+
+def backup_has_ordinary_marks(payload) -> bool:
+    """Return True when a backup stores ordinary-question wording or provenance."""
+    if not isinstance(payload, dict):
+        return False
+    versions = payload.get("profile_versions")
+    if not isinstance(versions, list):
+        return False
+    for row in versions:
+        if not isinstance(row, dict):
+            continue
+        contact = row.get("contact")
+        if not isinstance(contact, dict):
+            continue
+        preferences = contact.get("preferences")
+        if not isinstance(preferences, dict):
+            continue
+        marks = preferences.get("reviewed_ordinary_questions")
+        if isinstance(marks, list) and marks:
+            return True
+        proofs = preferences.get("reviewed_ordinary_question_proofs")
+        if isinstance(proofs, dict) and proofs:
+            return True
+    return False
 
 
 def build_restore_plan(payload, new_profile_id: str) -> dict:

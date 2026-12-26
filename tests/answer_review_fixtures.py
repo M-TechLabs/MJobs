@@ -22,15 +22,14 @@ from services.applications.mock_answer_bindings import (
 from services.applications.preflight import questionnaire_fingerprint
 
 
-def profile_with_exact_country_marked_ordinary(profile):
-    """Model the owner's exact-wording ordinary mark for unrelated workflows."""
+def profile_with_exact_country_marked_ordinary(store, profile):
+    """Seed an isolated test database at the post-review state, without HTTP."""
     result = deepcopy(profile)
-    preferences = dict(result.get("preferences") or {})
-    reviewed = list(preferences.get("reviewed_ordinary_questions", []))
+    preferences = result.setdefault("preferences", {})
+    reviewed = preferences.setdefault("reviewed_ordinary_questions", [])
     if "Country" not in reviewed:
         reviewed.append("Country")
-    preferences["reviewed_ordinary_questions"] = reviewed
-    result["preferences"] = preferences
+    store.save_profile(result, owner_screen_ordinary_questions=["Country"])
     return result
 
 

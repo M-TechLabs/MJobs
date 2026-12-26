@@ -19,6 +19,7 @@ from packages.persistence.profile_restore import (
     ProfileRestoreInvalidPlan,
     apply_profile_restore,
 )
+from apps.api.owner_screen import require_owner_screen_action
 
 
 _MAX_REQUEST_BYTES = 5 * 1024 * 1024 + 8192
@@ -94,6 +95,9 @@ def create_profile_restore_router(store, output_dir) -> APIRouter:
     @router.post("/profile-restores")
     async def restore(request: Request):
         value = await _body(request, _RestoreRequest)
+        from services.profile_restore import backup_has_ordinary_marks
+        if backup_has_ordinary_marks(value.backup):
+            require_owner_screen_action(request, "mark-question-ordinary")
         try:
             preview_profile_restore, build_restore_plan = _service_functions()
             preview_value = preview_profile_restore(value.backup)

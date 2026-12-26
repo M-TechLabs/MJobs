@@ -35,7 +35,7 @@ class OperationLogContextTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'context.db').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
         self.server = fixture_server()
         self.origin = self.server.__enter__()
         discover(self.store, self.origin, "fixture")

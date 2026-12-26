@@ -42,8 +42,7 @@ def test_native_auth_barrier_persists_progress_allows_manual_signin_lookup_and_r
         profile = deepcopy(PROFILE)
         for row in profile["answers"]:
             row["question"] = MOCK_ANSWER_SLOTS[row["id"]]
-        profile = profile_with_exact_country_marked_ordinary(profile)
-        store.save_profile(profile)
+        profile = profile_with_exact_country_marked_ordinary(store, profile)
 
         state = {"auth_expired": False, "posts": 0}
         server_app = create_mock_app(tmp_path / "receipts.json", scenario="native-" + provider)

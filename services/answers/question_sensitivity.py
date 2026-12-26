@@ -3,6 +3,7 @@ from __future__ import annotations
 
 import re
 
+from packages.domain.profile import OWNER_SCREEN_ORDINARY_PROOF
 from services.answers.legal_question_patterns import (
     ALWAYS_HELD_QUESTION_PATTERNS,
     ORDINARY_QUESTION_PATTERNS,
@@ -11,6 +12,57 @@ from services.answers.legal_question_patterns import (
     legal_question_classes,
 )
 from services.documents.sensitive_answer_policy import classify_sensitive_category
+
+
+def valid_question_text(question: object) -> bool:
+    """Return True for bounded, non-blank question wording without control characters."""
+    return (
+        isinstance(question, str)
+        and bool(question.strip())
+        and len(question) <= 2000
+        and all(character.isprintable() or character.isspace() for character in question)
+    )
+
+
+def can_mark_question_ordinary_from_screen(question: object) -> bool:
+    """Screen marking cannot release legal, eligibility or attestation holds."""
+    return valid_question_text(question) and not is_always_held_question(question)
+
+
+def provenanced_reviewed_ordinary_questions(profile) -> list[str]:
+    """Return only exact wordings approved through the owner screen action.
+
+    Legacy, imported or otherwise unprovenanced wordings are ignored at runtime
+    and never released even if a proof was copied onto a hard-held question.
+    """
+    preferences = profile.get("preferences") if isinstance(profile, dict) else None
+    if not isinstance(preferences, dict):
+        return []
+    reviewed = preferences.get("reviewed_ordinary_questions", [])
+    proofs = preferences.get("reviewed_ordinary_question_proofs", {})
+    if not isinstance(reviewed, list) or not isinstance(proofs, dict):
+        return []
+    return [
+        question for question in reviewed
+        if (type(question) is str
+            and proofs.get(question) == OWNER_SCREEN_ORDINARY_PROOF
+            and can_mark_question_ordinary_from_screen(question))
+    ]
+
+
+def unprovenanced_reviewed_ordinary_questions(profile) -> list[str]:
+    """Return stored exact wording marks that are ignored because they lack screen provenance."""
+    preferences = profile.get("preferences") if isinstance(profile, dict) else None
+    if not isinstance(preferences, dict):
+        return []
+    reviewed = preferences.get("reviewed_ordinary_questions", [])
+    if not isinstance(reviewed, list):
+        return []
+    provenanced = set(provenanced_reviewed_ordinary_questions(profile))
+    return [
+        question for question in reviewed
+        if type(question) is str and question not in provenanced
+    ]
 
 
 _MEDICAL = re.compile(
@@ -110,10 +162,7 @@ def classify_question(question: object, reviewed_ordinary_questions=()) -> str:
     Sensitive wording always wins over a saved user classification. Unrecognized
     wording remains UNKNOWN until the user marks that exact question ordinary.
     """
-    if (not isinstance(question, str) or not question.strip()
-            or len(question) > 2000
-            or any(not character.isprintable() and not character.isspace()
-                   for character in question)):
+    if not valid_question_text(question):
         return "UNKNOWN"
     if is_always_held_question(question):
         return "SENSITIVE"

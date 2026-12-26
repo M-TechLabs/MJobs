@@ -25,7 +25,10 @@ from sqlalchemy import select
 
 from packages.persistence import models as m
 from packages.persistence.store import now
-from services.answers.question_sensitivity import classify_question
+from services.answers.question_sensitivity import (
+    classify_question,
+    provenanced_reviewed_ordinary_questions,
+)
 from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
 from services.documents.answers import match_answer_question
 
@@ -124,11 +127,7 @@ def _eligible_answer(profile, question_id, question, answer_id):
         return None
     if not isinstance(question, str) or not normalized(question):
         return None
-    preferences = profile.get("preferences") if isinstance(profile, dict) else None
-    reviewed_ordinary_questions = (
-        preferences.get("reviewed_ordinary_questions", [])
-        if isinstance(preferences, dict) else []
-    )
+    reviewed_ordinary_questions = provenanced_reviewed_ordinary_questions(profile)
     if classify_question(question, reviewed_ordinary_questions) not in {
             "ORDINARY", "REVIEWED_ORDINARY"}:
         return None
@@ -270,7 +269,7 @@ def record_application_answer_review(store, profile_id, application_id, *,
         question=question,
         answer=answer,
         reviewed_ordinary_questions=(
-            (profile.get("preferences") or {}).get("reviewed_ordinary_questions", [])
+            provenanced_reviewed_ordinary_questions(profile)
         ),
     )
     identity_keys = _REVIEW_KEYS - {"reviewed_at"}
@@ -375,9 +374,7 @@ def review_matches_question(review, profile, *, application_id, route,
             or not _HASH.fullmatch(form_fingerprint)):
         return False
     clean_question = normalized(question_label)
-    reviewed_ordinary_questions = (
-        (profile.get("preferences") or {}).get("reviewed_ordinary_questions", [])
-    )
+    reviewed_ordinary_questions = provenanced_reviewed_ordinary_questions(profile)
     if classify_question(clean_question, reviewed_ordinary_questions) not in {
             "ORDINARY", "REVIEWED_ORDINARY"}:
         return False

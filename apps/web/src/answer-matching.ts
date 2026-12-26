@@ -37,6 +37,9 @@ const sharedLegalQuestionPatterns = [
     .map(([, pattern]) => pattern),
 ].map(compileQuestionPattern);
 const alwaysHeldQuestionPatterns = [
+  ...Object.entries(legalQuestionClassifier.patterns)
+    .filter(([name])=>name!=='sensitive_terms')
+    .map(([,pattern])=>pattern),
   ...Object.values(legalQuestionClassifier.legal_classes),
   ...Object.entries(legalQuestionClassifier.fallback_sensitive_signals ?? {})
     .filter(([name])=>!['demographic_country','demographic_faith'].includes(name))
@@ -50,10 +53,11 @@ const abilityNegation = /\b(?:unable|incapable|lack(?:s|ed|ing)?)\b/i;
 const questionNegation = /\b(?:no|not|never|without|neither|nor|unavailable|cannot|can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|couldn['’]t|didn['’]t|doesn['’]t|don['’]t|isn['’]t|aren['’]t|wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|hadn['’]t|mustn['’]t)\b/i;
 const fuzzyFillerWords=new Set(['a','an','the','please']);
 export const isSensitiveAnswerQuestion = (value:string) => sharedSensitiveQuestion.test(value)||medicalQuestion.test(value)||sharedLegalQuestionPatterns.some(pattern=>pattern.test(value));
+export const isAlwaysHeldAnswerQuestion = (value:string) => alwaysHeldQuestionPatterns.some(pattern=>pattern.test(value));
 export type AnswerQuestionClassification='SENSITIVE'|'ORDINARY'|'REVIEWED_ORDINARY'|'UNKNOWN';
 export function classifyAnswerQuestion(value:string,reviewedOrdinaryQuestions:readonly string[]=[]):AnswerQuestionClassification {
   if(typeof value!=='string'||!value.trim()||value.length>2000||/[\u0000-\u0008\u000e-\u001f\u007f-\u009f]/u.test(value))return 'UNKNOWN';
-  if(alwaysHeldQuestionPatterns.some(pattern=>pattern.test(value)))return 'SENSITIVE';
+  if(isAlwaysHeldAnswerQuestion(value))return 'SENSITIVE';
   if(reviewedOrdinaryQuestions.some(question=>question===value))return 'REVIEWED_ORDINARY';
   if(isSensitiveAnswerQuestion(value))return 'SENSITIVE';
   if(sharedOrdinaryQuestionPatterns.some(pattern=>pattern.test(value)))return 'ORDINARY';

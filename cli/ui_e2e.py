@@ -1524,7 +1524,6 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
     def record_mock_slot_reviews(target_profile_id, target_application_id, form_fingerprint):
         current_profile = request("/profiles/" + target_profile_id)
         for slot_id, label in (
-            ("country", "Country"),
             ("remote", "Remote role"),
             ("fixture_question", "Approved fixture answer"),
         ):
@@ -1926,7 +1925,6 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 new_fact_editor.get_by_label("I verified this fact", exact=True).check()
                 new_fact_editor.get_by_label("I approve its use in documents", exact=True).check()
                 for question, answer_text in (
-                    ("Country", "United States"),
                     ("Remote role", "yes"),
                     ("Approved fixture answer", "Controlled fictional test application."),
                 ):
@@ -1941,17 +1939,17 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                         answer_editor.get_by_label("I approve exact reuse for this question", exact=True).check()
                 save_profile()
                 profile = request("/profiles/" + profile_id)
-                assert len(profile["answers"]) == 3
+                assert len(profile["answers"]) == 2
                 answer_by_question = {row["question"]: row for row in profile["answers"]}
-                assert {"Country", "Remote role", "Approved fixture answer"} == set(answer_by_question)
+                assert {"Remote role", "Approved fixture answer"} == set(answer_by_question)
                 assert all(answer_by_question[question]["verified"]
                            and answer_by_question[question]["user_approved"]
                            and answer_by_question[question]["confidence"] == 100
-                           for question in ("Country", "Remote role"))
+                           for question in ("Remote role",))
                 assert not answer_by_question["Approved fixture answer"]["verified"]
                 assert not answer_by_question["Approved fixture answer"]["user_approved"]
                 assert not {row["id"] for row in profile["answers"]} & {"country", "remote", "fixture_question"}
-                actions.append({"action": "UI saves two explicitly approved synthetic answers and keeps the required mock-form answer unreviewed for later question review", "result": "PASS"})
+                actions.append({"action": "UI saves one explicitly approved synthetic answer and keeps the required mock-form answer unreviewed for later question review", "result": "PASS"})
                 skill_fact_ids = assert_onboarding_profile_facts(profile, pending_fact_ids)
                 python_fact_id = skill_fact_ids["Python"]
                 sql_fact_id = skill_fact_ids["SQL"]

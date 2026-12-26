@@ -116,8 +116,8 @@ class ApplicationWorkerCrashTests(unittest.TestCase):
         self.store.bind_workspace_mode("FIXTURE")
         self.profile_id = "pg-crash-" + uuid4().hex[:16]
         profile = profile_with_exact_country_marked_ordinary(
+            self.store,
             dict(PROFILE, id=self.profile_id, email=f"{self.profile_id}@example.test"))
-        self.store.save_profile(profile)
         discover(self.store, self.origin, self.profile_id)
         verify_discovered_jobs(self.store)
         job = self.store.jobs(self.profile_id)[0]

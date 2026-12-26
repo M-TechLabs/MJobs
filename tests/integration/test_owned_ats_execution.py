@@ -106,8 +106,7 @@ def native_application(tmp_path, request):
         profile = deepcopy(PROFILE)
         for row in profile["answers"]:
             row["question"] = MOCK_ANSWER_SLOTS[row["id"]]
-        profile = profile_with_exact_country_marked_ordinary(profile)
-        store.save_profile(profile)
+        profile = profile_with_exact_country_marked_ordinary(store, profile)
         faults = {"posts": 0}
         server_app = create_mock_app(tmp_path / "receipts.json", scenario="native-" + request.param)
 

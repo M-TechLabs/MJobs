@@ -1,5 +1,4 @@
 """cli.mock_e2e reviews its saved answers for the application before it submits."""
-from copy import deepcopy
 import os
 from pathlib import Path
 import tempfile
@@ -24,7 +23,7 @@ from workers.tasks import execute_operation
 class MockE2EApplicationReviewTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="mjobs-mock-e2e-")))
-        fixture = self.enterContext(fixture_server())
+        fixture = self.enterContext(fixture_server(scenario="ordinary-only"))
         self.store = Store(f"sqlite:///{(self.root / 'e2e.db').as_posix()}")
         self.addCleanup(self.store.engine.dispose)
         self.store.migrate()
@@ -34,6 +33,15 @@ class MockE2EApplicationReviewTests(unittest.TestCase):
             "MJOBS_OUTPUT_DIR": str(self.root), "MJOBS_MOCK_ORIGIN": fixture}))
         app = create_app(self.store, fixture, self.root, "redis://127.0.0.1:1/0",
                          operation_mode="FIXTURE")
+        self.screen_actions = []
+
+        @app.middleware("http")
+        async def observe_screen_actions(request, call_next):
+            if ("x-mjobs-owner-screen-action" in request.headers
+                    or request.url.path.endswith("/answer-question-reviews/ordinary")):
+                self.screen_actions.append(request.url.path)
+            return await call_next(request)
+
         socket = bound_browser_socket()
         self.origin = f"http://127.0.0.1:{socket.getsockname()[1]}"
         self.server = uvicorn.Server(uvicorn.Config(app, log_level="error"))
@@ -73,23 +81,16 @@ class MockE2EApplicationReviewTests(unittest.TestCase):
             return connection.execute(select(m.audit.c.payload).where(
                 m.audit.c.action == ACTION)).scalars().all()
 
-    def run_with_explicit_country_ordinary_mark(self):
-        # Preserve this worker-flow test's original per-application review
-        # assertions by modeling the owner's exact-wording ordinary decision.
-        # Other tests exercise Country's default held state and one-use path.
-        profile = deepcopy(mock_e2e.PROFILE)
-        preferences = dict(profile.get("preferences") or {})
-        preferences["reviewed_ordinary_questions"] = ["Country"]
-        profile["preferences"] = preferences
-        with patch.object(mock_e2e, "PROFILE", profile):
-            return mock_e2e.run(self.origin)
-
     def test_saved_answers_are_reviewed_for_this_application_before_submit(self):
-        evidence = self.run_with_explicit_country_ordinary_mark()
+        evidence = mock_e2e.run(self.origin)
         self.assertEqual(evidence["result"], "PASS")
+        self.assertEqual(self.screen_actions, [])
+        saved = self.store.profile(self.store.profiles()[0]["id"])
+        self.assertNotIn("reviewed_ordinary_questions", saved["preferences"])
+        self.assertNotIn("country", {row["id"] for row in saved["answers"]})
         reviews = self.reviews()
         self.assertEqual({row["question_id"] for row in reviews},
-                         {"country", "fixture_question", "remote"})
+                         {"fixture_question", "remote"})
         self.assertEqual(len({row["application_id"] for row in reviews}), 1)
 
     def test_submit_without_a_recorded_review_stays_blocked(self):
@@ -97,7 +98,7 @@ class MockE2EApplicationReviewTests(unittest.TestCase):
         with patch("services.applications.answer_review_gate.record_application_answer_review",
                    return_value={}), \
                 self.assertRaisesRegex(RuntimeError, "Operation failed: REVIEW_REQUIRED"):
-            self.run_with_explicit_country_ordinary_mark()
+            mock_e2e.run(self.origin)
         self.assertEqual(self.reviews(), [])
         with self.store.engine.connect() as connection:
             self.assertEqual(connection.execute(select(m.attempts.c.id)).all(), [])

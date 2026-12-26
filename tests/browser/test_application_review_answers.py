@@ -105,13 +105,12 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
                  "source": "User-reviewed fixture", "verified": True,
                  "user_approved": True, "confidence": 95},
             ]
-            profile = profile_with_exact_country_marked_ordinary(profile)
-            store.save_profile(profile)
+            profile = profile_with_exact_country_marked_ordinary(store, profile)
             other_profile = deepcopy(PROFILE)
             other_profile.update(id="other-profile", name="Other synthetic applicant",
                                  email="other@example.invalid", answers=[])
             store.save_profile(other_profile)
-            review_profile = profile_with_exact_country_marked_ordinary(PROFILE)
+            review_profile = deepcopy(PROFILE)
             review_profile.update(
                 id="ordinary-review", name="Ordinary review applicant",
                 email="ordinary-review@example.invalid",
@@ -120,7 +119,8 @@ class ApplicationReviewAnswersBrowserTests(unittest.TestCase):
             )
             self.assertFalse(any(row.get("question") == QUESTION
                                  for row in review_profile["answers"]))
-            store.save_profile(review_profile)
+            review_profile = profile_with_exact_country_marked_ordinary(
+                store, review_profile)
 
             # The fixture server is loopback-only and serves synthetic postings; the
             # browser below blocks every origin other than its isolated local API.

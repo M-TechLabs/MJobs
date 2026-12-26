@@ -49,8 +49,8 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
             url = f"sqlite:///{(root / 'test.db').as_posix()}"
             store = Store(url)
             cleanup.callback(store.engine.dispose)
-            store.migrate(); store.bind_workspace_mode("FIXTURE"); store.save_profile(
-                profile_with_exact_country_marked_ordinary(PROFILE))
+            store.migrate(); store.bind_workspace_mode("FIXTURE")
+            profile_with_exact_country_marked_ordinary(store, PROFILE)
             discover(store, fixture, "fixture")
             verify_discovered_jobs(store)
             job = store.jobs("fixture")[0]
@@ -201,8 +201,8 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
             root = Path(directory)
             store = Store(f"sqlite:///{(root / 'test.db').as_posix()}")
             try:
-                store.migrate(); store.bind_workspace_mode("FIXTURE"); store.save_profile(
-                    profile_with_exact_country_marked_ordinary(PROFILE))
+                store.migrate(); store.bind_workspace_mode("FIXTURE")
+                profile_with_exact_country_marked_ordinary(store, PROFILE)
                 discover(store, fixture, "fixture")
                 verify_discovered_jobs(store)
                 app_id = prepare(store, store.jobs("fixture")[0]["id"], "fixture", root)

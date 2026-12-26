@@ -10,6 +10,17 @@ const application = (overrides:Partial<ReviewQueueApplication> = {}):ReviewQueue
 });
 
 describe('application review queue',()=>{
+  it('lists inactive wording and offers only an eligible exact review',()=>{
+    const mark=vi.fn();
+    const html=renderToStaticMarkup(<ApplicationReviewQueue profileId="profile-a" applications={[]}
+      ignoredOrdinaryQuestions={['Country','Are you eligible for this position?',
+        'Do you certify these responses are accurate?','Are you legally permitted to be employed here?']}
+      onReview={vi.fn()} onMarkOrdinary={mark}/>);
+    expect(html).toContain('Country');
+    expect(html).toContain('Are you eligible for this position?');
+    expect(html.match(/Remember this exact wording as ordinary/g)).toHaveLength(1);
+    expect(mark).not.toHaveBeenCalled();
+  });
   it('groups identical held wording once and offers exact-only ordinary review for uncertain prompts',()=>{
     const html=renderToStaticMarkup(<ApplicationReviewQueue profileId="profile-a" applications={[
       application({id:'held-a',question_preflight:{result:'UNKNOWN',reason:'UNKNOWN_QUESTION',is_current:true,missing:[{question_id:'q1',question:'Tell us more about your approach'}]}}),

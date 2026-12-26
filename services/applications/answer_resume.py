@@ -14,7 +14,10 @@ from services.applications.answer_review_gate import record_application_answer_r
 from services.applications.attempt_history import AttemptConflict
 from services.applications.preflight import latest_preflight
 from services.applications.run_requests import queue_mock_run, read_mock_run
-from services.answers.question_sensitivity import classify_question
+from services.answers.question_sensitivity import (
+    classify_question,
+    provenanced_reviewed_ordinary_questions,
+)
 from services.documents.answers import match_answer_question
 
 
@@ -61,7 +64,7 @@ def _answer(profile, answer_id, question):
     if len(matches) != 1:
         raise AttemptConflict("APPLICATION_ANSWER_NOT_APPROVED")
     answer = matches[0]
-    reviewed = profile.get("preferences", {}).get("reviewed_ordinary_questions", [])
+    reviewed = provenanced_reviewed_ordinary_questions(profile)
     if (answer.get("user_approved") is not True or not answer.get("text", "").strip()
             or classify_question(question, reviewed) not in {"ORDINARY", "REVIEWED_ORDINARY"}
             or match_answer_question(question, answer.get("question"),

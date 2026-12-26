@@ -72,8 +72,7 @@ class RouteAttemptConcurrencyTests(unittest.TestCase):
         for profile_id in ('fixture', 'fixture-other'):
             profile = deepcopy(PROFILE)
             profile['id'] = profile_id
-            profile = profile_with_exact_country_marked_ordinary(profile)
-            self.store.save_profile(profile)
+            profile = profile_with_exact_country_marked_ordinary(self.store, profile)
             discover(self.store, self.origin, profile_id)
         # Verify once after all discovery: verification rewrites posting sources,
         # which a later discovery of the same fixture would reject.

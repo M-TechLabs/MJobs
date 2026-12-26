@@ -34,7 +34,7 @@ class MockApplicationTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
 
     def tearDown(self):
         self.store.engine.dispose()
@@ -42,7 +42,7 @@ class MockApplicationTests(unittest.TestCase):
 
     def prepared(self, origin, profile=None):
         if profile is not None:
-            self.store.save_profile(profile_with_exact_country_marked_ordinary(profile))
+            profile_with_exact_country_marked_ordinary(self.store, profile)
         discover(self.store, origin, "fixture")
         verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs() if row["requisition"] == "B")

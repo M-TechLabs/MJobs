@@ -20,6 +20,11 @@ LEGAL_DECLARATION_FIELDS = (
     'legal_certifications',
     'non_compete_obligations',
 )
+# Server-managed provenance marker for exact question wording that was approved
+# through the owner screen action. Clients cannot create this marker through a
+# normal profile save; Store.save_profile only preserves existing trusted marks
+# and stamps new ones from the explicit screen-gated API path.
+OWNER_SCREEN_ORDINARY_PROOF = "owner_screen_action:mark-question-ordinary:v1"
 AvoidTerm = Annotated[str, Field(min_length=1, max_length=120)]
 SensitiveAnswerCategory = Literal[
     'RACE_ETHNICITY',
@@ -204,6 +209,7 @@ class JobPreferences(BaseModel):
     reviewed_ordinary_questions: list[Annotated[str, Field(min_length=1, max_length=2000)]] = Field(
         default_factory=list, max_length=500,
     )
+    reviewed_ordinary_question_proofs: dict[str, str] = Field(default_factory=dict)
     company_discovery: CompanyDiscoveryPreferences = Field(default_factory=CompanyDiscoveryPreferences)
     automation_switches: AutomationGlobalSwitches = Field(default_factory=AutomationGlobalSwitches)
     application_rules: ApplicationRuleSettings = Field(default_factory=ApplicationRuleSettings)
@@ -231,6 +237,16 @@ class JobPreferences(BaseModel):
             raise ValueError('Reviewed ordinary question wording must be unique, printable, and non-empty')
         return value
 
+    @model_validator(mode='after')
+    def validate_reviewed_ordinary_question_proofs(self):
+        proofs = self.reviewed_ordinary_question_proofs
+        if len(proofs) > 500 or any(
+                question not in self.reviewed_ordinary_questions
+                or proof != OWNER_SCREEN_ORDINARY_PROOF
+                for question, proof in proofs.items()):
+            raise ValueError('Reviewed ordinary question provenance is invalid')
+        return self
+
     def sensitive_answer_policy_for(self, category: SensitiveAnswerCategory) -> 'SensitiveAnswerPolicy':
         """Return the stored policy or the safe review-required default."""
         return self.sensitive_answer_policies.get(category, SensitiveAnswerPolicy())
@@ -244,6 +260,8 @@ class JobPreferences(BaseModel):
             data.pop('application_rules', None)
         if data.get('reviewed_ordinary_questions') == []:
             data.pop('reviewed_ordinary_questions', None)
+        if data.get('reviewed_ordinary_question_proofs') == {}:
+            data.pop('reviewed_ordinary_question_proofs', None)
         return data
 
     @field_validator('avoid_terms')

@@ -448,9 +448,10 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
             # the same transaction as the profile-row lock. A substantive profile
             # edit must wait until this export commits.
             profile = store.profile(profile_id, connection=connection)
-            reviewed_ordinary_questions = (
-                (profile.get("preferences") or {}).get("reviewed_ordinary_questions", [])
+            from services.answers.question_sensitivity import (
+                provenanced_reviewed_ordinary_questions,
             )
+            reviewed_ordinary_questions = provenanced_reviewed_ordinary_questions(profile)
             if require_profile_gate is not None:
                 # Evaluated under the profile-row lock so a concurrent switch edit cannot race it.
                 require_profile_gate(profile)

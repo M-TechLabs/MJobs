@@ -105,7 +105,7 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
         self.store = self._new_store()
         self.store.bind_workspace_mode("FIXTURE")
         for profile_id in PROFILE_IDS:
-            profile = profile_with_exact_country_marked_ordinary(PROFILE)
+            profile = deepcopy(PROFILE)
             profile.update({
                 "id": profile_id,
                 "name": f"Alex {profile_id.title()}",
@@ -113,7 +113,7 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
             })
             next(answer for answer in profile["answers"]
                  if answer["id"] == "fixture_question")["text"] = PRIVATE_SENTINEL
-            self.store.save_profile(profile)
+            profile_with_exact_country_marked_ordinary(self.store, profile)
 
     def tearDown(self):
         self.store.engine.dispose()
@@ -400,13 +400,13 @@ class CoreDesignPrincipleFlowTests(unittest.TestCase):
                          json.dumps(attempt_audits_after, sort_keys=True))
 
     def test_owned_mock_submission_receipt_survives_reopen(self):
-        profile = profile_with_exact_country_marked_ordinary(PROFILE)
+        profile = deepcopy(PROFILE)
         profile.update({
             "id": "submitted",
             "name": "Alex Submitted",
             "email": "submitted@example.test",
         })
-        self.store.save_profile(profile)
+        profile_with_exact_country_marked_ordinary(self.store, profile)
 
         with fixture_server() as origin:
             discover(self.store, origin, "submitted")

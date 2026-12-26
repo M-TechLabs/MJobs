@@ -41,7 +41,7 @@ class WorkerBrowserRecoveryTests(unittest.TestCase):
         self.origin = self.fixture_context.__enter__()
         self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
         self.store.migrate(); self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(profile_with_exact_country_marked_ordinary(PROFILE))
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
         discover(self.store, self.origin, "fixture")
         verify_discovered_jobs(self.store)
         self.app_id = prepare(self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
