@@ -129,6 +129,13 @@ def _in_window(moment, start, end):
     return (start is None or moment >= start) and (end is None or moment <= end)
 
 
+def _configuration_version(snapshot):
+    criteria = snapshot.get("criteria") if snapshot else None
+    config = criteria.get("campaign_configuration") if isinstance(criteria, dict) else None
+    value = config.get("configuration_version") if isinstance(config, dict) else None
+    return value if isinstance(value, str) and _CONFIGURATION_VERSION.fullmatch(value) else None
+
+
 def _history_rows(connection, profile_id):
     rows = connection.execute(
         select(m.audit.c.timestamp, m.audit.c.payload).where(
@@ -149,6 +156,16 @@ def _history_rows(connection, profile_id):
             snapshot = None
         source = run.get("source")
         source = source if isinstance(source, str) and source.strip() else "UNKNOWN"
+        source_label = None
+        if snapshot is not None and isinstance(snapshot.get("source_ids"), list):
+            # The worker stores provider:tenant in history. Only join that label
+            # to a configured source when its identity is in the captured scope.
+            provider, separator, tenant = source.partition(":")
+            if separator and provider and tenant and source not in snapshot["source_ids"]:
+                configured_id = identity(provider, tenant)
+                if configured_id in snapshot["source_ids"]:
+                    source_label = source
+                    source = configured_id
         events.append({
             "timestamp": row["timestamp"],
             "moment": _parse_utc(row["timestamp"]),
@@ -156,6 +173,7 @@ def _history_rows(connection, profile_id):
             "campaign_id": campaign_id,
             "snapshot": snapshot,
             "source": source,
+            "source_label": source_label,
         })
     return events
 
@@ -493,13 +511,25 @@ def _application_events(connection, profile_id, apps_by_id, start, end):
     return raw_events
 
 
-def _public_event(event):
+def _public_event(event, configuration_version):
     return {
+        "event_id": event["raw_id"],
         "application_id": event["application_id"],
         "record_kind": event["record_kind"],
         "kind": event["kind"],
         "occurred_at": event["occurred_at"],
         "attribution": event["attribution"],
+        "campaign_configuration_version": configuration_version,
+    }
+
+
+def _public_run(event):
+    run = event["run"]
+    return {
+        **{field: run.get(field) for field in (
+            "run_id", "finished_at", "status", "results", "new_jobs", "duplicates",
+        )},
+        "campaign_configuration_version": _configuration_version(event["snapshot"]),
     }
 
 
@@ -556,6 +586,8 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
     configurations = defaultdict(dict)
     group_configurations = defaultdict(dict)
     window_group_configurations = defaultdict(dict)
+    version_configurations = defaultdict(dict)
+    group_source_labels = {}
     campaign_names = {}
     all_time_names = {}
     group_names = {}
@@ -569,6 +601,10 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
         configurations[campaign_id][encoded] = snapshot
         group = (campaign_id, event["source"])
         group_configurations[group][encoded] = snapshot
+        if version := _configuration_version(snapshot):
+            version_configurations[(campaign_id, version)][encoded] = snapshot
+        if event["source_label"]:
+            group_source_labels[group] = event["source_label"]
         if _in_window(event["moment"], start, end):
             window_group_configurations[group][encoded] = snapshot
         if snapshot.get("name"):
@@ -598,6 +634,7 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
                 "rejections": [],
                 "withdrawals": [],
                 "raw_events": 0,
+                "application_versions": set(),
                 "outcome_app_ids": set(),
                 "window_app_ids": set(),
             }
@@ -644,6 +681,7 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
             "_sort": (row["created_moment"], row["id"]),
         })
         entry["window_app_ids"].add(row["id"])
+        entry["application_versions"].add(lineage[row["id"]]["configuration_version"])
 
     deduplicated = defaultdict(dict)
     for event in stage_events:
@@ -673,7 +711,9 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
     }
     for key, entry in buckets.items():
         for (application_id, stage), (_, event) in deduplicated.get(key, {}).items():
-            entry[stage_fields[stage]].append(_public_event(event))
+            version = lineage[application_id]["configuration_version"]
+            entry[stage_fields[stage]].append(_public_event(event, version))
+            entry["application_versions"].add(version)
 
     reports = []
     for (campaign_id, source), entry in sorted(
@@ -711,6 +751,9 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
             report_configurations = group_configurations[group]
         else:
             report_configurations = configurations.get(campaign_id, {}) if campaign_id else {}
+        report_configurations = dict(report_configurations)
+        for version in sorted(entry["application_versions"] - {None}):
+            report_configurations.update(version_configurations.get((campaign_id, version), {}))
         report_name = (
             window_group_names.get(group)
             or group_names.get(group)
@@ -748,6 +791,7 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
             if item["application_id"] not in outcome_app_ids
         ]
         outcome_unknown = len(unknown_outcomes)
+        drilldown_runs, truncated_runs = _bounded(events)
         drilldown_matches, truncated_matches = _bounded(matches)
         drilldown_applications, truncated_apps = _bounded(public_applications)
         drilldown_responses, truncated_responses = _bounded(responses)
@@ -774,6 +818,7 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
             "campaign_id": campaign_id,
             "campaign_name": report_name,
             "source": source,
+            **({"source_label": group_source_labels[group]} if group in group_source_labels else {}),
             "sample_sizes": {
                 "search_runs": sample_size,
                 "runs_with_new_job_counts": len(known_counts),
@@ -809,6 +854,8 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
             "time_series": time_series,
             "attribution_coverage": coverage,
             "drilldown": {
+                "search_runs": [_public_run(event) for event in drilldown_runs],
+                "search_runs_truncated": truncated_runs,
                 "qualified_matches": drilldown_matches,
                 "applications": drilldown_applications,
                 "responses": drilldown_responses,

@@ -495,6 +495,8 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
         )
         # Duplicate status and outcome events collapse to the earliest explicit event.
         self.assertEqual(feed_a["drilldown"]["responses"], [{
+            "event_id": identity("application-tracking-event", "fixture", "app-1", "app1-response-1"),
+            "campaign_configuration_version": CONFIG_V1,
             "application_id": "app-1",
             "record_kind": "PIPELINE_STATUS",
             "kind": "RECRUITER_CONTACT",
@@ -502,6 +504,8 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
             "attribution": "USER_REPORTED",
         }])
         self.assertEqual(feed_a["drilldown"]["interviews"], [{
+            "event_id": identity("application-tracking-event", "fixture", "app-1", "app1-interview-1"),
+            "campaign_configuration_version": CONFIG_V1,
             "application_id": "app-1",
             "record_kind": "PIPELINE_STATUS",
             "kind": "INTERVIEW",
@@ -509,6 +513,8 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
             "attribution": "USER_REPORTED",
         }])
         self.assertEqual(feed_a["drilldown"]["outcomes"]["offers"], [{
+            "event_id": identity("application-tracking-event", "fixture", "app-1", "app1-offer"),
+            "campaign_configuration_version": CONFIG_V1,
             "application_id": "app-1",
             "record_kind": "PIPELINE_STATUS",
             "kind": "OFFER",
@@ -516,6 +522,8 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
             "attribution": "USER_REPORTED",
         }])
         self.assertEqual(feed_a["drilldown"]["outcomes"]["rejections"], [{
+            "event_id": identity("application-tracking-event", "fixture", "app-2", "app2-rejection-1"),
+            "campaign_configuration_version": CONFIG_V2,
             "application_id": "app-2",
             "record_kind": "PIPELINE_STATUS",
             "kind": "REJECTED",

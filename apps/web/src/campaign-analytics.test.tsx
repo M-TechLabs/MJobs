@@ -19,6 +19,7 @@ const report = (profile_id: string, overrides: Partial<CampaignAnalyticsReport> 
     time_series: [{date: '2026-01-02', search_runs: 2, runs_with_new_job_counts: 2, known_new_jobs: 0, discovered_jobs: 0}],
     attribution_coverage: 'DISCOVERY_ONLY',
     drilldown: {
+      search_runs: [], search_runs_truncated: false,
       qualified_matches: [], applications: [], responses: [], interviews: [],
       outcomes: {offers: [], rejections: [], withdrawals: [], unknown: []}, truncated: false,
     },
@@ -253,6 +254,7 @@ describe('CampaignAnalytics', () => {
       },
       attribution_coverage: 'DISCOVERY_AND_FUNNEL',
       drilldown: {
+        ...base.drilldown,
         qualified_matches: [{job_id: 'job-1', evaluated_at: '2026-10-08T10:00:00.000000+00:00', score: 80}],
         applications: [
           {
@@ -269,17 +271,20 @@ describe('CampaignAnalytics', () => {
           },
         ],
         responses: [{
+          event_id: 'response-1', campaign_configuration_version: configVersion,
           application_id: 'app-1', record_kind: 'PIPELINE_STATUS',
           kind: 'RECRUITER_CONTACT', occurred_at: '2026-10-10T09:00:00.000000+00:00',
           attribution: 'USER_REPORTED',
         }],
         interviews: [{
+          event_id: 'interview-1', campaign_configuration_version: configVersion,
           application_id: 'app-1', record_kind: 'PIPELINE_STATUS',
           kind: 'INTERVIEW', occurred_at: '2026-10-11T09:00:00.000000+00:00',
           attribution: 'USER_REPORTED',
         }],
         outcomes: {
           offers: [{
+            event_id: 'offer-1', campaign_configuration_version: configVersion,
             application_id: 'app-1', record_kind: 'PIPELINE_STATUS',
             kind: 'OFFER', occurred_at: '2026-10-12T09:00:00.000000+00:00',
             attribution: 'USER_REPORTED',
