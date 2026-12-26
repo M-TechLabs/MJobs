@@ -845,6 +845,14 @@
   overflow-wrap: anywhere;
 }
 
+.campaign-search-run-details {
+  margin-block-start: var(--space-3);
+}
+
+.campaign-search-run-details summary {
+  cursor: pointer;
+}
+
 @media (max-width: 780px) {
   .campaign-funnel-row,
   .campaign-daily-row {

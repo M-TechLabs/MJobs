@@ -17,6 +17,7 @@ from sqlalchemy import case, func, select, union
 from packages.persistence import models as m
 from packages.persistence import resume_workspace as _resume_workspace  # registers its table
 from packages.persistence.store import identity
+from services.applications.user_confirmation import REPORT_LABEL, active_report_ids
 from packages.persistence.resume_outcomes import (
     bindings as resume_outcome_bindings,
     events as resume_outcome_events,
@@ -39,7 +40,7 @@ _JOB_COLUMNS = (
 )
 _APPLICATION_COLUMNS = (
     "id", "job_id", "title", "company", "state", "target", "provider",
-    "application_url", "created_at", "submitted_at",
+    "application_url", "created_at", "submitted_at", "receipt_attribution",
 )
 _EXCLUDED_KEY_PARTS = (
     "password", "credential", "secret", "token", "cookie", "browser", "session",
@@ -330,8 +331,11 @@ def _applications(connection, profile_id):
         m.applications.c.created_at, m.applications.c.id,
     ).limit(MAX_EXPORT_ROWS + 1)
     rows = _collect_rows(connection, statement)
+    reported = active_report_ids(connection, profile_id, (row["id"] for row in rows))
     for row in rows:
         row["application_url"] = _safe_url(row.get("application_url"))
+        if row["id"] in reported:
+            row["receipt_attribution"] = REPORT_LABEL
     return rows
 
 

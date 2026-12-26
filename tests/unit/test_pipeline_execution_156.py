@@ -159,6 +159,41 @@ class PipelineExecutionSafeguardsTests(unittest.TestCase):
     def _track_url(self, profile_id="fixture", op_id=None, app_id=None):
         return f"/profiles/{profile_id}/pipeline/{op_id or self.discover_op}/applications/{app_id or self.app_id}/track"
 
+    def test_prepared_application_requires_matching_completed_evaluation_and_source(self):
+        def stages():
+            return read_pipeline_flow(self.store, "fixture", self.discover_op)["stage_status"]
+
+        evaluation = "reviewed-run-156"
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.operations, {
+                "id": evaluation, "kind": "AI_EVALUATE_QUEUED", "entity_id": "fixture",
+                "params": {}, "state": "QUEUED", "error": None, "updated_at": now(),
+            })
+            self.store._audit(connection, self.discover_op, "PIPELINE_EVALUATION_REQUESTED", {
+                "profile_id": "fixture", "operation_id": evaluation,
+            })
+            self.store._audit(connection, self.app_id, "DOCUMENTS_PREPARED", {
+                "preparation_config": {"ai_evaluation_run_id": evaluation},
+            })
+        self.assertFalse(stages()["preparation"])
+        with self.store.engine.begin() as connection:
+            connection.execute(m.operations.update().where(
+                m.operations.c.id == evaluation).values(state="COMPLETED"))
+            connection.execute(m.audit.update().where(
+                m.audit.c.action == "DOCUMENTS_PREPARED", m.audit.c.entity_id == self.app_id,
+            ).values(payload={"preparation_config": {"ai_evaluation_run_id": "another-run"}}))
+        self.assertTrue(stages()["evaluation"])
+        self.assertFalse(stages()["preparation"])
+        with self.store.engine.begin() as connection:
+            self.store._audit(connection, self.app_id, "DOCUMENTS_PREPARED", {
+                "preparation_config": {"ai_evaluation_run_id": evaluation},
+            })
+        self.assertTrue(stages()["preparation"])
+        with self.store.engine.begin() as connection:
+            connection.execute(m.operations.update().where(
+                m.operations.c.id == self.discover_op).values(params={"source_id": "other-board"}))
+        self.assertFalse(stages()["preparation"])
+
     def test_submit_requires_explicit_confirmation_and_keeps_external_off(self):
         denied = self.app_client.post(
             self._mock_run_url(),

@@ -98,17 +98,23 @@ def test_native_route_never_selects_a_public_provider_url():
 
 @pytest.fixture(params=["greenhouse", "lever"])
 def native_application(tmp_path, request):
+    yield from _native_application(tmp_path, request.param)
+
+
+def _native_application(tmp_path, provider, preferences=None):
     store = None
     try:
         store = Store(f"sqlite:///{(tmp_path / 'native.db').as_posix()}")
         store.migrate()
         store.bind_workspace_mode("FIXTURE")
         profile = deepcopy(PROFILE)
+        if preferences is not None:
+            profile["preferences"] = preferences
         for row in profile["answers"]:
             row["question"] = MOCK_ANSWER_SLOTS[row["id"]]
         profile = profile_with_exact_country_marked_ordinary(store, profile)
         faults = {"posts": 0}
-        server_app = create_mock_app(tmp_path / "receipts.json", scenario="native-" + request.param)
+        server_app = create_mock_app(tmp_path / "receipts.json", scenario="native-" + provider)
 
         @server_app.middleware("http")
         async def fault_injection(request, call_next):
@@ -125,7 +131,7 @@ def native_application(tmp_path, request):
                             headers={key: value for key, value in response.headers.items() if key != "content-length"})
 
         with patch("fixtures.mock_server.create_mock_app", return_value=server_app), \
-                fixture_server(receipt_file=tmp_path / "receipts.json", scenario="native-" + request.param) as origin:
+                fixture_server(receipt_file=tmp_path / "receipts.json", scenario="native-" + provider) as origin:
             discover(store, origin, "fixture")
             verify_discovered_jobs(store)
             job = next(row for row in store.jobs("fixture") if row["requisition"] == "B")
@@ -133,7 +139,7 @@ def native_application(tmp_path, request):
             record_mock_slot_reviews(store, app_id, origin)
             with TestClient(create_app(store, origin, tmp_path, operation_mode="FIXTURE")) as client:
                 yield {"store": store, "origin": origin, "root": tmp_path, "app_id": app_id,
-                       "client": client, "provider": request.param, "job_id": job["id"], "faults": faults}
+                       "client": client, "provider": provider, "job_id": job["id"], "faults": faults}
     finally:
         if store is not None:
             store.engine.dispose()

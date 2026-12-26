@@ -354,6 +354,16 @@ def resolve_job_values(connection, job_id, *, at, seen_at=None, profile=None):
         # an unambiguous existing route without granting the collector write ownership.
         routes = connection.execute(select(m.routes).where(m.routes.c.job_id == job_id)
             .with_for_update()).mappings().all()
+        if len(routes) > 1 and winner['authority'] == 'VERIFIED_ATS' and winner['application_url']:
+            # A reviewed redirect can leave the aggregator route alongside the
+            # collector's exact posting route. Use the winner's identity for
+            # attribution, while keeping every route read-only in this branch.
+            normalized = winner['normalized']
+            routes = [item for item in routes
+                      if item['provider'] == normalized['attributes']['provider']
+                      and item['tenant'] == normalized['attributes']['tenant']
+                      and item['requisition'] == normalized['requisition']
+                      and item['url'] == winner['application_url']]
         if len(routes) != 1:
             raise ValueError('SOURCE_VALUE_ROUTE_REVIEW_REQUIRED')
         route = routes[0]

@@ -15,6 +15,9 @@ from typing import Literal, Annotated
 from urllib.parse import unquote, urlsplit
 from uuid import uuid4
 
+from apps.api.application_kit_manifest_routes import (
+    ApplicationAnswerItem, create_application_kit_manifest_router,
+)
 from fastapi import Depends, FastAPI, HTTPException, Request, Query
 from fastapi.exceptions import RequestValidationError
 from fastapi.responses import JSONResponse, FileResponse, Response
@@ -637,20 +640,6 @@ class SourceCandidateCaptureInput(BaseModel):
         return self
 
 
-class ApplicationAnswerItem(BaseModel):
-    model_config = ConfigDict(strict=True, extra="forbid")
-    question: str = Field(min_length=1, max_length=2000)
-    text: str = Field(min_length=1, max_length=10000)
-    answer_id: str | None = Field(default=None, min_length=1, max_length=128)
-    reviewed: bool
-
-    @model_validator(mode='after')
-    def explicit_review_and_text(self):
-        if not self.reviewed or not self.question.strip() or not self.text.strip():
-            raise ValueError('Every answer must contain user text and deliberate review')
-        return self
-
-
 class ApplicationAnswerStoryFactProvenanceInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     fact_id: str = Field(min_length=1, max_length=128)
@@ -1232,8 +1221,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     app.include_router(create_application_multipage_state_router(store))
     from apps.api.application_supporting_documents import create_application_supporting_documents_router
     app.include_router(create_application_supporting_documents_router(store))
-    from apps.api.application_kit_manifest_routes import create_application_kit_manifest_router
-    app.include_router(create_application_kit_manifest_router(store))
+    app.include_router(create_application_kit_manifest_router(
+        store, output_dir, application_registry))
     from apps.api.application_attempt_history import create_application_attempt_history_router
     app.include_router(create_application_attempt_history_router(store))
     from apps.api.application_auto_submit_rule import create_application_auto_submit_rule_router

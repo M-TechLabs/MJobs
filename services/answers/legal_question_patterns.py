@@ -44,6 +44,7 @@ ALWAYS_HELD_QUESTION_PATTERNS = tuple(
 ) + tuple(pattern for name, pattern in _PATTERNS.items() if name != "sensitive_terms")
 SAFE_ANSWER_QUESTIONS = frozenset(label.lower() for label in _RULES["safe_answer_questions"])
 
+MANUAL_DRAFT_EXCLUSIONS = _compile_rule(_RULES["manual_draft_exclusions"])
 SENSITIVE_TERMS = _PATTERNS["sensitive_terms"]
 AGE_QUESTION = _PATTERNS["age"]
 CERTIFICATION_QUESTION = _PATTERNS["certification"]

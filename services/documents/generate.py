@@ -503,7 +503,7 @@ def _resolved_role_lens(store, profile, job, profile_id, role_lens_id,
     }
 
 
-def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=None, route_mode="DEFAULT", route_id=None, tailor_resume=False, tailor_fact_ids=None, tailor_fact_rewrites=None, include_resume_contact=False, cover_letter_style="professional", cover_letter_length="normal", resume_page_target=None, resume_page_fit_job_fingerprint=None, role_lens_id=None, expected_role_lens_version=None, cover_letter_story_ids=None, cover_letter_story_job_fingerprint=None, resume_story_ids=None, resume_story_job_fingerprint=None, expected_job_fingerprint=None, ai_evaluation_run_id=None, reprepare_expected=None, preserve_fact_ids=None, resolved_route_id=None, reviewed_cover_letter_document_id=None, reviewed_cover_letter_sha256=None, ai_resume_review=None, source_language="en", document_language=None, campaign_id=None, campaign_configuration_version=None, application_registry=None):
+def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=None, route_mode="DEFAULT", route_id=None, tailor_resume=False, tailor_fact_ids=None, tailor_fact_rewrites=None, include_resume_contact=False, cover_letter_style="professional", cover_letter_length="normal", resume_page_target=None, resume_page_fit_job_fingerprint=None, role_lens_id=None, expected_role_lens_version=None, cover_letter_story_ids=None, cover_letter_story_job_fingerprint=None, resume_story_ids=None, resume_story_job_fingerprint=None, expected_job_fingerprint=None, ai_evaluation_run_id=None, reprepare_expected=None, preserve_fact_ids=None, resolved_route_id=None, reviewed_cover_letter_document_id=None, reviewed_cover_letter_sha256=None, ai_resume_review=None, source_language="en", document_language=None, campaign_id=None, campaign_configuration_version=None, application_registry=None, kit_job_fingerprint=None):
     language_metadata = document_language_metadata(source_language, document_language)
     if ((reviewed_cover_letter_document_id is None)
             != (reviewed_cover_letter_sha256 is None)):
@@ -611,6 +611,14 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
         job = dict(connection.execute(select(m.jobs, m.companies.c.name.label("company")).join(
             m.companies, m.companies.c.id == m.jobs.c.company_id).where(m.jobs.c.id == job_id)
             .with_for_update(of=m.jobs)).mappings().one())
+        if kit_job_fingerprint is not None:
+            from services.applications.kit_manifest import _job_fingerprint
+            from services.automation.global_switches import require_global_switch
+
+            require_global_switch(profile, "application_prep_enabled")
+            require_global_switch(profile, "document_generation_enabled")
+            if _job_fingerprint(store, connection, job, profile_id) != kit_job_fingerprint:
+                raise PreparationError("APPLICATION_KIT_INPUTS_CHANGED", "Reload the application kit")
         from services.discovery.lifecycle import CLOSED_STATES
         if job["attributes"].get("status") in CLOSED_STATES:
             raise PreparationError("JOB_CLOSED", "This job is closed; refresh its status before preparing documents")
@@ -911,7 +919,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             else:
                 same_letter=bool(prior_letter and prior_letter['template']==COVER_LETTER_TEMPLATE
                     and {key:value for key,value in prior_letter_context.items()
-                         if key not in {'claim_validation', 'prompt_provenance'}} == cover_letter_context)
+                         if key not in {'claim_validation', 'prompt_provenance', 'job_fingerprint'}} == cover_letter_context)
             prior_campaign_id = None
             prior_campaign_version = None
             prior_receipts = connection.execute(select(m.audit.c.payload).where(
@@ -1212,6 +1220,8 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                                  'claim_validation': claim_validation,
                                  'prompt_provenance': (resume_provenance if kind == 'resume'
                                                        else letter_provenance)}
+            if kit_job_fingerprint is not None:
+                generation_context["job_fingerprint"] = kit_job_fingerprint
             headings = resume_layout(profile, ordered_rows, template)[1] if kind=='resume' else set()
             if kind == 'resume':
                 headings.update(resume_story_offset + index for index in resume_story_headings)

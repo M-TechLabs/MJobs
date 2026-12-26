@@ -3,6 +3,8 @@ import {ApplicationKitReview} from './application-kit-review';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
 import { createRoot } from 'react-dom/client';
 import {initializeTheme, ResponsiveThemeControl} from './theme';
+import { supportedLocale } from './i18n/catalog';
+import { LocaleProvider, useLocale } from './i18n/locale-context';
 import {safeExternalHref} from './safe-external-url';
 import { withRequestDeadline, api, eligible, requestWithDeadline, terminal } from './api';
 import { type AIEvaluationUsage } from './ai-cost-funnel';
@@ -54,7 +56,7 @@ import { JobDetailFacts } from './job-detail-facts';
 import { JobDecisionBrief } from './job-decision-brief';
 import { JobDetailActivity, type JobDetailActivityClient } from './job-detail-activity';
 import { JobSourceFilter } from './job-source-filter';
-import { isSensitiveAnswerQuestion } from './answer-matching';
+import { isSensitiveAnswerQuestion, mayDraftAnswer } from './answer-matching';
 import { confirmHeldAnswerOnce } from './owner-answer-approval';
 import { hasBoundReviewScope, type ApplicationAnswerReview } from './application-review-answers';
 import { ApplicationJobTasks, JobTasks, type JobTaskApplicationOption } from './job-tasks';
@@ -62,6 +64,8 @@ import { jobTasksClient } from './job-tasks-client';
 import { TaskReminderList } from './task-reminder-list';
 import { JobRiskSignalsPanel, type JobRiskSignalsResponse } from './job-risk-signals';
 import { RecruiterClassificationCard, type RecruiterClassification } from './recruiter-classification';
+import { draftApplicationAnswerWithAi as requestApplicationAnswerDraft, type ApplicationAnswerAiDraft } from './application-answer-matching-client';
+import { renderManualAnswerDraft } from './application-answer-matching';
 import { ApplicationReviewQueue, selectApplicationReviewItems, type ReviewQueueApplication } from './application-review-queue';
 import { DailyReviewInboxConnected } from './daily-review-inbox-connected';
 import { ApplicationAdapterKnowledgePanel } from './application-adapter-knowledge';
@@ -70,7 +74,7 @@ import { ApplicationFollowUpReadback, type ApplicationFollowUpReadbackIdentity }
 import { ApplicationSupportingDocuments } from './application-supporting-documents';
 import { ApplicationAttemptHistory } from './application-attempt-history';
 import { ApplicationFormReviewCapabilityConnected } from './application-form-review-connected';
-import { ApplicationConfirmationRecovery } from './application-confirmation-recovery';
+import { ApplicationConfirmationRecovery, shouldLoadUserReportedConfirmation, UserReportedConfirmation } from './application-confirmation-recovery';
 import { ApplicationLinkFilter, type ApplicationLinkStatusFilter } from './application-link-filter';
 import { ApplicationPipelineStatusFilter, type ApplicationPipelineStatusFilterValue } from './application-pipeline-status-filter';
 import { ApplicationCapabilityFilter, type ApplicationCapabilityFilterValue } from './application-capability-filter';
@@ -221,7 +225,9 @@ type JobRoutePlan = {distinct_count:number;all_options:{preferred_route:{authori
 type Job = SalaryFields & {id:string; company_id:string; title:string; company:string; provider:string; location:string; remote_type:string; description:string; skills:string[]; alignment_fingerprint?:string; cover_letter_preview_fingerprint?:string; application_url:string; match_score:number|null; match_components?:Match['components']|null; application_priority_score?:number|null; application_priority_band?:'UNKNOWN'|'LOW'|'NORMAL'|'HIGH'; posting_count:number; posting_sources?:string[];search_evidence?:{remote_residence?:RemoteResidenceEvidence;work_arrangement?:string|null}; routes?:{id:string;provider:string;tenant:string;url:string;preferred_by_profile?:boolean;authority?:'VERIFIED_EMPLOYER'|'VERIFIED_ATS'|'TRUSTED_INTEGRATED_BOARD'|'DIRECT_EMPLOYER'|'AGGREGATOR'|'UNKNOWN';canonical_ats_identity?:{company_id:string;provider:string;tenant:string;requisition:string};adapter_knowledge?:{provider:string|null;adapter_status:'FIXTURE_ONLY'|'UNSUPPORTED'|'REVIEW_REQUIRED'|'UNKNOWN';external_submission_enabled:boolean};direct_employer_resolution?:{status:'ATS_CANDIDATE_FOUND'|'UNRESOLVED'|'AMBIGUOUS'|'NOT_AGGREGATOR';source_route_id:string;candidate_route_ids:string[]}}[]; tracking?:JobTracking; application?:{id:string;profile_id:string;job_id:string;title:string;company:string;state:string;target:string;document_version:number;pipeline_status?:string|null;pipeline_attribution?:string|null}|null; attributes:SalaryFields & {fictional?:boolean; captured_at?:string; source_type?:string; company_identity?:string; skill_evidence?:string; reported_posted_at?:string|null; certifications?:{id:string;name:string;strength:'REQUIRED'|'PREFERRED'|'NICE_TO_HAVE'|'UNKNOWN'}[]; salary?:{min:number;max:number;currency:string;period:string}[]; salary_source?:string; last_collected_at?:string; source_resolution?:SourceValueResolution|null}; match?:Match|null; match_explanation?:MatchExplanationProjection|null; postings?:{source:string;source_job_id:string;source_url?:string;application_url?:string;fetched_at:string;raw?:{submitted_fields?:{application_url?:string;reference_url?:string;source_details?:Record<string,unknown>}};snapshots:{sha256:string;retrieved_at:string}[]}[]};
 type ApplicationTracking = {status:string|null;attribution:'USER_REPORTED'|'EXTERNAL_USER_REPORTED'|null;notes:{id:string;text:string;sequence:number;timestamp:string}[];external_reports?:{source:string;applied_at:string;application_url?:string;sequence:number;timestamp:string}[];history:{type:'status'|'note'|'external_application';status?:string;attribution?:string;text?:string;source?:string;applied_at?:string;sequence:number;timestamp:string}[]};
 type Application = {id:string; title:string; company:string; state:string; target:string; job_id:string; profile_id:string; route_id?:string; route_choices?:{route_id:string;underlying_key:string;requested_mode:string;state:string}[]; route_explanation?:RouteExplanationData|null; adapter_knowledge?:{provider:string|null;tenant_identifier:string|null;basis:string;adapter_status:string;external_submission_enabled:boolean}; document_version:number; profile_version:string; fact_ids:string[]; trace:string[]; confirmation:Record<string,unknown>|null; question_preflight?:{result:'PASS'|'FAIL'|'UNKNOWN';reason:string|null;observed_at:string;is_current?:boolean|null;missing:{question_id:string;question:string;fact_ids?:string[];answer_ids?:string[];profile_paths?:string[];document_kinds?:string[];application_context?:string[]}[]}|null; review_blockers?:ReviewQueueApplication['review_blockers']; pipeline_status?:string|null; pipeline_attribution?:string|null; external_reports?:{source:string;applied_at:string;application_url?:string;sequence:number;timestamp:string}[];  attempts?:{id:string;state:string;started_at:string;steps:string[]}[]};
-type AnswerDraft = {question:string;text:string;reviewed:boolean;resumeReview?:ApplicationAnswerReview};
+type AnswerDraft = {question:string;text:string;reviewed:boolean;resumeReview?:ApplicationAnswerReview;
+  aiDraftStatus?:'loading'|'READY'|'DISABLED'|'UNAVAILABLE';aiDraft?:ApplicationAnswerAiDraft|null;
+  aiDraftError?:string;aiDraftRequestId?:string};
 type Doc = GeneratedDocument;
 const jobDetailActivityClient: JobDetailActivityClient = {
   readTracking: (profileId, applicationId) => api<ApplicationTracking>(`/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}/tracking`),
@@ -1790,7 +1796,8 @@ function App() {
   async function showApp(id:string,summary?:Pick<Application,'id'|'profile_id'|'title'|'company'>,navigate=true) {
     const sequence=++appSequence.current;const trackingSequence=++applicationTrackingSequence.current;const selected=profileRef.current;
     if(!selected)return;
-    setAnswerDrafts(rows=>rows.filter(row=>!row.resumeReview));
+    // Retire held answers and pending model responses on every new readback.
+    setAnswerDrafts(rows=>rows.filter(row=>!row.resumeReview).map(({question,text,reviewed})=>({question,text,reviewed})));
     // Explicit selection wins over a still-pending restored selection.
     if(navigate)applicationRestoreProfile.current=selected;
     const readback={sequence,profileId:selected,applicationId:id};
@@ -2044,6 +2051,50 @@ function App() {
       Object.entries(preferences).filter(([key])=>!nonMatchingPreferences.has(key)));
     return JSON.stringify(factProjection(clean.facts))!==JSON.stringify(factProjection(baseline.facts))||stable(matchingPreferences(clean.preferences))!==stable(matchingPreferences(baseline.preferences||{}));
   }
+  async function draftApplicationAnswerWithAi(index:number) {
+    const draft=answerDraftsRef.current[index];
+    const application=selectedAppRef.current;
+    const selectedProfile=profileRef.current;
+    if(!draft||!application||!selectedProfile||draft.resumeReview||!mayDraftAnswer(draft.question)||
+      !hasCurrentApplicationReadback(selectedProfile,application.id))return;
+    const requestScope={profileId:selectedProfile,applicationId:application.id,question:draft.question};
+    const requestId=crypto.randomUUID();
+    const requestReadback=requestedApplicationReadbackRef.current;
+    const isCurrentApplication=()=>requestedApplicationReadbackRef.current===requestReadback&&
+      profileRef.current===selectedProfile&&selectedAppRef.current?.id===application.id&&
+      hasCurrentApplicationReadback(selectedProfile,application.id);
+    const updateRequest=(change:Partial<AnswerDraft>)=>{
+      if(!isCurrentApplication())return;
+      setAnswerDrafts(rows=>!isCurrentApplication()?rows:rows.map(row=>
+        !row.resumeReview&&row.aiDraftRequestId===requestId?{...row,...change}:row));
+    };
+    setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index&&!row.resumeReview&&row.question===draft.question?
+      {...row,aiDraftRequestId:requestId,aiDraftStatus:'loading',aiDraft:null,aiDraftError:''}:row));
+    const getActiveScope=()=>({
+      profileId:profileRef.current,
+      applicationId:selectedAppRef.current?.id||'',
+      question:answerDraftsRef.current[index]?.question||'',
+    });
+    try {
+      const response=await requestApplicationAnswerDraft(requestScope,getActiveScope);
+      updateRequest({aiDraftStatus:response.ai_draft_status||'UNAVAILABLE',
+        aiDraft:response.ai_draft||null,aiDraftError:''});
+    } catch (failure) {
+      updateRequest({aiDraftStatus:'UNAVAILABLE',aiDraft:null,
+        aiDraftError:failure instanceof Error?failure.message:'Could not draft an answer with AI. Try again.'});
+    } finally {
+      updateRequest({aiDraftRequestId:undefined});
+    }
+  }
+  function applyAiAnswerDraft(index:number,text:string) {
+    const draft=answerDraftsRef.current[index];
+    const selectedProfile=profileRef.current;
+    if(!draft||!selectedProfile||draft.resumeReview||!mayDraftAnswer(draft.question)||
+      !selectedAppRef.current||!hasCurrentApplicationReadback(selectedProfile,selectedAppRef.current.id)||
+      draft.aiDraftStatus!=='READY'||draft.aiDraft?.answer!==text||typeof text!=='string'||!text.trim()||text.length>10000)return;
+    setAnswerDrafts(rows=>rows.map((row,rowIndex)=>rowIndex===index&&!row.resumeReview&&row.question===draft.question?
+      {question:row.question,text,reviewed:false}:row));
+  }
   async function exportAnswers() {
     if(!selectedApp||!profileId)throw new Error('Select an application and profile before exporting answers');
     if(answerDrafts.some(row=>row.resumeReview))throw new Error('One-time answers cannot be exported.');
@@ -2064,7 +2115,7 @@ function App() {
   async function refreshReviewedCoverLetter(outcome:'APPROVED'|'PREPARED',applicationId:string,version:number,selectionSequence:number) {
     const selectedProfile=profileRef.current;
     if(!selectedProfile||!hasCurrentApplicationReadback(selectedProfile,applicationId)||appSequence.current!==selectionSequence)return;
-    if(outcome==='PREPARED')setAnswerDrafts([]);
+    if(outcome==='PREPARED')setAnswerDrafts(rows=>rows.filter(row=>!row.resumeReview).map(({question,text})=>({question,text,reviewed:false})));
     const refresh=showApp(applicationId,undefined,false);const refreshSequence=appSequence.current;
     await refresh;
     if(profileRef.current!==selectedProfile||selectedAppRef.current?.id!==applicationId||appSequence.current!==refreshSequence)return;
@@ -2088,7 +2139,7 @@ function App() {
     if(profileRef.current!==selectedProfile||appSequence.current!==sequence)return;
     // Keep draft text visible, but require a fresh acknowledgement for the new
     // immutable preparation snapshot and its current answer bank.
-    setAnswerDrafts([]);
+    setAnswerDrafts(rows=>rows.filter(row=>!row.resumeReview).map(({question,text})=>({question,text,reviewed:false})));
     await showApp(selectedApplication,undefined,false);
     setNotice(`Current application documents are revision ${refreshed.document_version} for the saved profile. Earlier document revisions and audit history remain available. Run a local dry run to create a fresh ATS question preflight for this revision. Nothing was submitted.`);
   }
@@ -2394,8 +2445,9 @@ function App() {
   function handleJobsListKeyDown(event:React.KeyboardEvent<HTMLDivElement>) {
     moveJobsListFocus(event);
   }
+  const { locale, setLocale, t } = useLocale();
   return <div className="layout" data-operation-mode={operationMode||'LOADING'}>
-    <a className="skip-link" href="#main-content">Skip to main content</a>
+    <a className="skip-link" href="#main-content">{t.common.skipToContent}</a>
     <MainNavigation
       tab={tab}
       jobsCount={jobs.length}
@@ -2404,7 +2456,7 @@ function App() {
       servicesStatus={ready?.status||'checking'}
       onNavigate={(next,anchor)=>{pendingNavigationAnchor.current=anchor||'';setTab(next);}}
     />
-    <main id="main-content" tabIndex={-1}><header className="app-topbar"><div className="topbar-page"><h1>{tabTitle(tab)}</h1><div className="service-state"><span className={'status '+(ready?.status==='ready'?'good':'warn')}><Icon name="service" size={14}/>{ready?.status==='ready'?'Services ready':'Services '+(ready?.status||'checking')}</span></div></div><div className="profile-switch"><label htmlFor="active-profile">Active profile</label><select id="active-profile" disabled={!!busy} value={profileId} onChange={e=>switchProfile(e.target.value)}><option value="">Select a profile</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="quiet" disabled={!!busy} onClick={()=>{++editorSequence.current;switchProfile('');profileBaselineRef.current=null;setEditor(newProfile());setTab('Profile');}}>New profile</button><ResponsiveThemeControl servicesStatus={ready?.status||'checking'}/><div className="persistent-safety"><Icon name="shield" size={16}/><span><strong>Manual review only</strong><small>External submission OFF</small></span></div></div></header>
+    <main id="main-content" tabIndex={-1}><header className="app-topbar"><div className="topbar-page"><h1>{t.nav.titles[tab] ?? tabTitle(tab)}</h1><div className="service-state"><span className={'status '+(ready?.status==='ready'?'good':'warn')}><Icon name="service" size={14}/>{ready?.status==='ready'?t.common.servicesReady:ready?.status==='degraded'?t.common.servicesDegraded:ready?.status==='unavailable'?t.common.servicesUnavailable:t.common.servicesChecking}</span></div></div><div className="profile-switch"><label htmlFor="active-profile">{t.common.activeProfile}</label><select id="active-profile" disabled={!!busy} value={profileId} onChange={e=>switchProfile(e.target.value)}><option value="">{t.common.selectProfile}</option>{profiles.map(p=><option key={p.id} value={p.id}>{p.name}</option>)}</select><button className="quiet" disabled={!!busy} onClick={()=>{++editorSequence.current;switchProfile('');profileBaselineRef.current=null;setEditor(newProfile());setTab('Profile');}}>{t.common.newProfile}</button><label className="documents-language-control">{t.common.language}<select aria-label={t.common.language} value={locale} onChange={e=>setLocale(supportedLocale(e.target.value))}><option value="en">{t.common.english}</option><option value="es">{t.common.spanish}</option></select></label><ResponsiveThemeControl servicesStatus={ready?.status||'checking'}/><div className="persistent-safety"><Icon name="shield" size={16}/><span><strong>{t.common.manualReviewOnly}</strong><small>{t.common.externalSubmissionOff}</small></span></div></div></header>
       <FirstRunWizard
         key={profileId||'new-profile'}
         profileId={profileId}
@@ -2435,12 +2487,12 @@ function App() {
           });
         }}
       />
-      {contentTab!=='Dashboard'&&contentTab!=='Pipeline'&&contentTab!=='Analytics'&&contentTab!=='AI Settings'&&contentTab!=='Automation'&&contentTab!=='Review Queue'&&<div className="safety">Real applications require your own manual review and submission. This workspace cannot submit to an external employer.</div>}
-      {error&&<div role="alert" className="alert"><strong>Action needs attention</strong><p>{error}</p></div>}
+      {contentTab!=='Dashboard'&&contentTab!=='Pipeline'&&contentTab!=='Analytics'&&contentTab!=='AI Settings'&&contentTab!=='Automation'&&contentTab!=='Review Queue'&&<div className="safety">{t.common.safetyBanner}</div>}
+      {error&&<div role="alert" className="alert"><strong>{t.common.actionNeedsAttention}</strong><p>{error}</p></div>}
       {notice&&<div role="status" className="notice">{notice}</div>}
       {profileId&&opsProfileId===profileId&&<OperationNotifications key={`activity:${profileId}`} profileId={profileId} enabled={notificationsEnabled} operations={ops} loadError={notificationReadError}/>}
       {profileId&&desktopNotificationSnapshot?.profileId===profileId&&<DesktopNotifications key={`desktop:${profileId}`} profileId={profileId} enabled={notificationsEnabled} operations={desktopNotificationSnapshot.operations} loadError={notificationReadError}/>}
-      {busy&&<div role="status" className="notice">{busy}… {activeOp&&<button className="quiet" onClick={()=>void api('/operations/'+activeOp+'/cancel',{method:'POST'}).then(()=>setNotice('Cancellation requested.')).catch(e=>setError(String(e)))}>Cancel operation</button>}</div>}
+      {busy&&<div role="status" className="notice">{busy}… {activeOp&&<button className="quiet" onClick={()=>void api('/operations/'+activeOp+'/cancel',{method:'POST'}).then(()=>setNotice(t.common.cancellationRequested)).catch(e=>setError(String(e)))}>{t.common.cancelOperation}</button>}</div>}
       {contentTab==='Dashboard'&&<div id="dashboard"><DashboardOverview
         profileId={profileId}
         profileName={activeProfileName}
@@ -3282,7 +3334,7 @@ function App() {
             onSelectApplication={id=>void showApp(id).catch(e=>setError(String(e)))}
             onLogExternal={()=>{externalCompanyInputRef.current?.scrollIntoView({behavior:'smooth',block:'center'});externalCompanyInputRef.current?.focus();}}
           />}
-          detail={<section className="job-detail app-detail-pane">{applicationLoading&&<div className="app-loading-state"><SkeletonRows count={4}/><p role="status" aria-label="Application loading">Loading the selected application. Review controls become available when its readback completes.</p></div>}{selectedApp?<fieldset className="app-detail-fieldset" disabled={applicationReadbackBlocked}>{(()=>{const stateMeta=applicationStateMeta(selectedApp.state);return <header className="app-detail-header"><div><h2>Application details</h2><p className="app-detail-subtitle">{selectedApp.title} · {selectedApp.company}</p></div><div className="app-detail-status"><StatusChip variant={stateMeta.variant} icon={stateMeta.icon}>{stateMeta.label}</StatusChip><span className="app-detail-state-code" role="status" aria-label="Application state">{selectedApp.state}</span>{(applicationTracking?.external_reports||[]).length>0&&<StatusChip variant="attribute">Externally reported</StatusChip>}</div><p className="app-detail-meta num">Document revision {selectedApp.document_version} · {selectedApp.fact_ids.length} approved facts</p></header>;})()}<ApplicationReviewLedger application={selectedApp} documents={docs} answerExportText={answerExportText} issues={applicationReviewIssues} profileId={profileId}/>{selectedApp.profile_id===profileId&&<ApplicationKitReview key={`kit:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id}/>}{selectedApp.profile_id===profileId&&selectedApp.target==='REAL'&&<ApplicationFormReviewCapabilityConnected key={`form-review:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id}/>}{selectedApp.profile_id===profileId&&<ApplicationAttemptHistory key={`attempts:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id}/>}{selectedApp.profile_id===profileId&&selectedApp.target==='MOCK'&&<ApplicationConfirmationRecovery key={`receipt:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id} state={selectedApp.state} onReconciled={()=>{if(selectedApp)void showApp(selectedApp.id).catch(e=>setError(String(e)));}}/>}{selectedApp.profile_id===profileId&&selectedApp.target==='MOCK'&&<ApplicationSupportingDocuments key={`supporting:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id} disabled={!!busy}/>}{selectedApp.state==='PREPARED'&&selectedApp.profile_id===profileId&&<><p className="muted">Enter only information you personally confirm. This local draft does not infer facts, autofill employer forms, or submit an application.</p><ApplicationMultipageWorkspace key={`multipage:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id} pages={multipageApplicationPages}/></>}{selectedApp.profile_id===profileId&&selectedApp.target==='MOCK'&&selectedApp.adapter_knowledge?.provider==='mock-ats'&&['PREPARED','REVIEW_REQUIRED'].includes(selectedApp.state)&&<DynamicApplicationFormConnected key={`dynamic:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id} provider={selectedApp.adapter_knowledge.provider}/>}<section className="panel application-tracking" aria-label="Application tracking"><h3>Manual application tracking</h3><p>Statuses and notes are your reports. “Applied” does not confirm that an application reached the employer. MJobs will not submit anything from this tracker.</p><div className="app-status-row"><label>Manual application status<select aria-label="Manual application status" value={applicationStatusDraft} disabled={!!busy} onChange={event=>setApplicationStatusDraft(event.target.value)}><option value="">Not tracked</option>{applicationStages.map(stage=><option key={stage} value={stage}>{applicationStageLabel(stage)}</option>)}</select></label><button type="button" disabled={!!busy||(applicationStatusDraft||null)===(applicationTracking?.status||null)} onClick={()=>void updateApplicationStatus().catch(e=>setError(String(e)))}>Update status</button></div><label>Application note<textarea aria-label="Application note" maxLength={4000} value={applicationNoteDraft} disabled={!!busy} onChange={event=>{const value=event.target.value;setApplicationNoteDraft(value);if(value!==applicationNoteDraft)setApplicationNoteRequestId(crypto.randomUUID());}}/></label><button type="button" disabled={!!busy||!applicationNoteDraft.trim()} onClick={()=>void addApplicationNote().catch(e=>setError(String(e)))}>Add application note</button><h4>Application history</h4><ol aria-label="Application history">{applicationTracking?.history.map((event,index)=><li key={`${event.sequence}-${index}`}><time>{stamp(event.timestamp)}</time> · {event.type==='status'?`${applicationStageLabel(event.status)}${event.attribution==='EXTERNAL_USER_REPORTED'?' · external user report':''}`:event.type==='external_application'?`External application reported via ${event.source} · applied ${stamp(event.applied_at)}`:event.text}</li>)}</ol>{!applicationTracking?.history.length&&<p className="muted">No application tracking history yet.</p>}</section>{selectedApp.profile_id===profileId&&<ResumeOutcomeRecorder key={`resume-outcome:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id} target={selectedApp.target} documents={docs} disabled={!!busy}/>}{selectedApp.job_id&&<ResumePageFit key={`page-fit:${profileId}:${selectedApp.job_id}`} profileId={profileId} jobId={selectedApp.job_id} preview={pageFitPreview} generated={pageFitGenerated} busy={!!busy} error={pageFitError} onPreview={targetPages=>void previewResumePageFit(selectedApp.job_id,targetPages)} onGenerate={previewId=>void generateReviewedPageFit(selectedApp.job_id,previewId)}/>}<ApplicationFollowUpReadback profileId={profileId} applications={apps} selectedApplication={selectedApp} tracking={applicationTracking} requestedReadback={requestedApplicationReadback} successfulReadback={successfulApplicationReadback}/>{selectedApp.profile_id===profileId&&['PREPARED','DRY_RUN_COMPLETE','REVIEW_REQUIRED'].includes(selectedApp.state)&&<ApplicationCoverLetterReview key={`reviewed-letter:${profileId}:${selectedApp.id}:${selectedApp.document_version}:${selectedApp.profile_version}:${selectedApp.state}`} profileId={profileId} applicationId={selectedApp.id} jobId={selectedApp.job_id} api={api} disabled={!!busy||!!applicationLoading} isCurrentSelection={()=>hasCurrentApplicationReadback(profileId,selectedApp.id)} selectionVersion={()=>appSequence.current} onDocumentChange={(outcome,applicationId,version,selectionSequence)=>void refreshReviewedCoverLetter(outcome,applicationId,version,selectionSequence).catch(e=>setError(String(e)))}/>}<h3>Documents</h3><DocumentHistory documents={docs}/>
+          detail={<section className="job-detail app-detail-pane">{applicationLoading&&<div className="app-loading-state"><SkeletonRows count={4}/><p role="status" aria-label="Application loading">Loading the selected application. Review controls become available when its readback completes.</p></div>}{selectedApp?<fieldset className="app-detail-fieldset" disabled={applicationReadbackBlocked}>{(()=>{const stateMeta=applicationStateMeta(selectedApp.state);return <header className="app-detail-header"><div><h2>Application details</h2><p className="app-detail-subtitle">{selectedApp.title} · {selectedApp.company}</p></div><div className="app-detail-status"><StatusChip variant={stateMeta.variant} icon={stateMeta.icon}>{stateMeta.label}</StatusChip><span className="app-detail-state-code" role="status" aria-label="Application state">{selectedApp.state}</span>{(applicationTracking?.external_reports||[]).length>0&&<StatusChip variant="attribute">Externally reported</StatusChip>}</div><p className="app-detail-meta num">Document revision {selectedApp.document_version} · {selectedApp.fact_ids.length} approved facts</p></header>;})()}<ApplicationReviewLedger application={selectedApp} documents={docs} answerExportText={answerExportText} issues={applicationReviewIssues} profileId={profileId}/>{selectedApp.profile_id===profileId&&<ApplicationKitReview key={`kit:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id}/>}{selectedApp.profile_id===profileId&&selectedApp.target==='REAL'&&<ApplicationFormReviewCapabilityConnected key={`form-review:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id}/>}{selectedApp.profile_id===profileId&&<ApplicationAttemptHistory key={`attempts:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id}/>}{selectedApp.profile_id===profileId&&selectedApp.target==='MOCK'&&<ApplicationConfirmationRecovery key={`receipt:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id} state={selectedApp.state} onReconciled={()=>{if(selectedApp)void showApp(selectedApp.id).catch(e=>setError(String(e)));}}/>}{selectedApp.profile_id===profileId&&(selectedApp.target==='REAL'||selectedApp.state==='EXTERNALLY_APPLIED')&&shouldLoadUserReportedConfirmation(selectedApp.state)&&<UserReportedConfirmation key={`user-confirm:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id}/>}{selectedApp.profile_id===profileId&&selectedApp.target==='MOCK'&&<ApplicationSupportingDocuments key={`supporting:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id} disabled={!!busy}/>}{selectedApp.state==='PREPARED'&&selectedApp.profile_id===profileId&&<><p className="muted">Enter only information you personally confirm. This local draft does not infer facts, autofill employer forms, or submit an application.</p><ApplicationMultipageWorkspace key={`multipage:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id} pages={multipageApplicationPages}/></>}{selectedApp.profile_id===profileId&&selectedApp.target==='MOCK'&&selectedApp.adapter_knowledge?.provider==='mock-ats'&&['PREPARED','REVIEW_REQUIRED'].includes(selectedApp.state)&&<DynamicApplicationFormConnected key={`dynamic:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id} provider={selectedApp.adapter_knowledge.provider}/>}<section className="panel application-tracking" aria-label="Application tracking"><h3>Manual application tracking</h3><p>Statuses and notes are your reports. “Applied” does not confirm that an application reached the employer. MJobs will not submit anything from this tracker.</p><div className="app-status-row"><label>Manual application status<select aria-label="Manual application status" value={applicationStatusDraft} disabled={!!busy} onChange={event=>setApplicationStatusDraft(event.target.value)}><option value="">Not tracked</option>{applicationStages.map(stage=><option key={stage} value={stage}>{applicationStageLabel(stage)}</option>)}</select></label><button type="button" disabled={!!busy||(applicationStatusDraft||null)===(applicationTracking?.status||null)} onClick={()=>void updateApplicationStatus().catch(e=>setError(String(e)))}>Update status</button></div><label>Application note<textarea aria-label="Application note" maxLength={4000} value={applicationNoteDraft} disabled={!!busy} onChange={event=>{const value=event.target.value;setApplicationNoteDraft(value);if(value!==applicationNoteDraft)setApplicationNoteRequestId(crypto.randomUUID());}}/></label><button type="button" disabled={!!busy||!applicationNoteDraft.trim()} onClick={()=>void addApplicationNote().catch(e=>setError(String(e)))}>Add application note</button><h4>Application history</h4><ol aria-label="Application history">{applicationTracking?.history.map((event,index)=><li key={`${event.sequence}-${index}`}><time>{stamp(event.timestamp)}</time> · {event.type==='status'?`${applicationStageLabel(event.status)}${event.attribution==='EXTERNAL_USER_REPORTED'?' · external user report':''}`:event.type==='external_application'?`External application reported via ${event.source} · applied ${stamp(event.applied_at)}`:event.text}</li>)}</ol>{!applicationTracking?.history.length&&<p className="muted">No application tracking history yet.</p>}</section>{selectedApp.profile_id===profileId&&<ResumeOutcomeRecorder key={`resume-outcome:${profileId}:${selectedApp.id}`} profileId={profileId} applicationId={selectedApp.id} target={selectedApp.target} documents={docs} disabled={!!busy}/>}{selectedApp.job_id&&<ResumePageFit key={`page-fit:${profileId}:${selectedApp.job_id}`} profileId={profileId} jobId={selectedApp.job_id} preview={pageFitPreview} generated={pageFitGenerated} busy={!!busy} error={pageFitError} onPreview={targetPages=>void previewResumePageFit(selectedApp.job_id,targetPages)} onGenerate={previewId=>void generateReviewedPageFit(selectedApp.job_id,previewId)}/>}<ApplicationFollowUpReadback profileId={profileId} applications={apps} selectedApplication={selectedApp} tracking={applicationTracking} requestedReadback={requestedApplicationReadback} successfulReadback={successfulApplicationReadback}/>{selectedApp.profile_id===profileId&&['PREPARED','DRY_RUN_COMPLETE','REVIEW_REQUIRED'].includes(selectedApp.state)&&<ApplicationCoverLetterReview key={`reviewed-letter:${profileId}:${selectedApp.id}:${selectedApp.document_version}:${selectedApp.profile_version}:${selectedApp.state}`} profileId={profileId} applicationId={selectedApp.id} jobId={selectedApp.job_id} api={api} disabled={!!busy||!!applicationLoading} isCurrentSelection={()=>hasCurrentApplicationReadback(profileId,selectedApp.id)} selectionVersion={()=>appSequence.current} onDocumentChange={(outcome,applicationId,version,selectionSequence)=>void refreshReviewedCoverLetter(outcome,applicationId,version,selectionSequence).catch(e=>setError(String(e)))}/>}<h3>Documents</h3><DocumentHistory documents={docs}/>
         <section className="panel" aria-label="Application answers">
           <div className="toolbar">
             <div>
@@ -3296,6 +3348,14 @@ function App() {
               <legend>Question {index+1} {draft.resumeReview?.question.question_id}</legend>
               <label>Employer question<textarea id={'application-answer-question-'+index} maxLength={2000} readOnly={!!draft.resumeReview} value={draft.question} onChange={e=>editAnswerQuestion(index,e.target.value)}/></label>
               {isSensitiveAnswerQuestion(draft.question)&&<p className="safety">Sensitive or legal question. Enter your answer for this application only.</p>}
+              {!draft.resumeReview && !selectedApp.question_preflight?.missing.some(
+                item=>item.question.trim().toLowerCase()===draft.question.trim().toLowerCase()
+              ) && renderManualAnswerDraft({
+                profileId,applicationId:selectedApp.id,question:draft.question,
+                aiDraftStatus:draft.aiDraftStatus,aiDraft:draft.aiDraft,aiDraftError:draft.aiDraftError,
+                onDraftWithAi:()=>void draftApplicationAnswerWithAi(index),
+                onUseAiDraft:text=>applyAiAnswerDraft(index,text),
+              })}
               <label>Answer<textarea autoComplete="off" maxLength={10000} value={draft.text} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,text:e.target.value,reviewed:false}:row))}/></label>
               <label className="consent"><input type="checkbox" checked={draft.reviewed} onChange={e=>setAnswerDrafts(rows=>rows.map((row,i)=>i===index?{...row,reviewed:e.target.checked}:row))}/> I reviewed this exact answer for this job</label>
               {draft.resumeReview&&<div className="provenance" aria-label={'One-use owner approval for '+draft.resumeReview.question.question_id}>
@@ -3435,4 +3495,4 @@ function App() {
   </div>;
 }
 initializeTheme();
-createRoot(document.getElementById('root')!).render(<React.StrictMode><App/></React.StrictMode>);
+createRoot(document.getElementById('root')!).render(<React.StrictMode><LocaleProvider><App/></LocaleProvider></React.StrictMode>);

@@ -28,7 +28,7 @@ from services.applications.form_classification_receipts import (
     has_current_native_review,
     record_form_classification_receipt,
 )
-from services.applications.preflight import questionnaire_fingerprint
+from services.applications.preflight import latest_preflight, persist_preflight, questionnaire_fingerprint
 from services.applications.submission_admission import authorize_submission
 from tests.integration import test_live_submission_intent_admission as fixture_support
 
@@ -248,6 +248,40 @@ class FieldConfidenceReceiptAndAdmissionTests(unittest.TestCase):
         self.store.transition(self.application["id"], ["PREPARED"], "FILLING")
         self.store.transition(self.application["id"], ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")
         return attempt_id
+
+    def test_persisted_preflight_keeps_refusals_without_untrusted_control_metadata(self):
+        identities = _all_stage_identities(_rendered_stages())
+        scores = dict.fromkeys(identities, 100)
+        scores["email"] = 79
+        app_id = self.application["id"]
+        base = {
+            "result": "PASS", "observed_at": "2026-10-29T05:59:00+00:00",
+            **{key: self.application[key] for key in (
+                "profile_version", "document_version", "route_id")},
+        }
+        for evidence, expected in (
+            ({}, {}),
+            ({"field_confidences": scores}, {"field_confidences": scores}),
+            ({"field_confidences": {"unexpected-control": 99}}, {"field_confidences": {}}),
+            ({"field_confidences": {**scores, "email": True}}, {"field_confidences": {}}),
+            ({"min_field_classification_confidence": float("nan")},
+             {"min_field_classification_confidence": None}),
+            ({"min_field_classification_confidence": "private-value"},
+             {"min_field_classification_confidence": None}),
+        ):
+            with self.subTest(evidence=evidence):
+                persist_preflight(self.store, app_id, {**base, **evidence})
+                saved = latest_preflight(self.store, app_id)
+                self.assertTrue(saved["is_current"])
+                self.assertEqual({key: saved[key] for key in (
+                    "field_confidences", "min_field_classification_confidence",
+                ) if key in saved}, expected)
+                if evidence:
+                    from services.applications.form_classification_receipts import (
+                        _preflight_field_confidence_acceptable,
+                    )
+                    self.assertFalse(_preflight_field_confidence_acceptable(
+                        saved, expected_identities=identities))
 
     def test_classification_result_and_receipt_enforce_per_field_confidence(self):
         questionnaire = _mock_questionnaire(self.route)

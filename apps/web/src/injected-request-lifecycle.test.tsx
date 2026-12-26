@@ -8,7 +8,7 @@ import { RetentionPolicyControls } from './retention-policy';
 import { InterviewPreparation } from './interview-preparation';
 import { InterviewPreparationConnected } from './interview-preparation-connected';
 import { ApplicationFormReviewConnected, ApplicationFormReviewCapabilityConnected } from './application-form-review-connected';
-import { ApplicationConfirmationRecovery } from './application-confirmation-recovery';
+import { ApplicationConfirmationRecovery, UserReportedConfirmation } from './application-confirmation-recovery';
 import { createMatchingExplanationClient } from './matching-explanation-client';
 import { MatchingExplanationWorkflow } from './matching-explanation-workflow';
 
@@ -73,15 +73,94 @@ describe.each(['headers', 'body'] as const)('mounted recovery during stalled %s'
   });
 
   it('ends confirmation loading without changing the uncertain submission state', async () => {
-    const pending = stall(phase); const fetcher = vi.fn<typeof fetch>().mockReturnValue(pending.promise);
+    // Each panel owns a separate response body, just as it would over HTTP.
+    const fetcher = vi.fn<typeof fetch>().mockImplementation(() => stall(phase).promise);
     vi.stubGlobal('fetch', fetcher);
     await render(<ApplicationConfirmationRecovery profileId="profile" applicationId="application" state="SUBMISSION_UNCONFIRMED"/>);
     await advance(30_000);
     expect(container.textContent).not.toContain('Loading saved receipt check');
     expect(getByRole(container, 'alert').textContent).toContain('Submission remains uncertain');
+    expect(getByRole(container, 'status').textContent).toContain('Saved user-reported confirmation could not be loaded');
+    expect(fetcher).toHaveBeenCalledTimes(2);
+    for (const [, init] of fetcher.mock.calls) expect(init?.signal?.aborted).toBe(true);
     expect(getByRole(container, 'button', { name: 'Check receipt only' }).hasAttribute('disabled')).toBe(false);
     expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(0);
   });
+
+  it('keeps a newly saved user confirmation when the initial read finishes late', async () => {
+    const pending = stall(phase);
+    const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+      if (init?.method !== 'POST') return pending.promise;
+      return Response.json({
+        ...JSON.parse(String(init.body)), profile_id: 'profile', application_id: 'application',
+        confirmation_id: 'saved', attribution: 'USER_REPORTED', source: 'USER_REPORTED',
+        detected: false, provider_receipt_verified: false, recorded_at: '2026-12-25T12:01:00Z', replayed: false,
+      });
+    });
+    vi.stubGlobal('fetch', fetcher);
+    await render(<UserReportedConfirmation profileId="profile" applicationId="application"/>);
+    await act(async () => {
+      for (const [label, value] of [
+        [/Confirmation time/, '2026-12-25T12:00:00Z'],
+        [/Confirmation web address/, 'https://example.com/receipt'],
+        [/Confirmation message/, 'Received'],
+        [/Reference number/, 'REF-1001'],
+      ] as const) {
+        fireEvent.change(getByLabelText(container, label), { target: { value } });
+      }
+    });
+    await click('Record user-reported confirmation');
+    const receipt = () => getByRole(container, 'status', { name: 'User-reported confirmation' });
+    expect(receipt().textContent).toContain('REF-1001');
+    pending.finish({ result: null });
+    await advance(30_000);
+    expect(receipt().textContent).toContain('REF-1001');
+    expect(queryByRole(container, 'alert')).toBeNull();
+    expect(fetcher.mock.calls.map(([, init]) => init?.method)).toEqual(['GET', 'POST']);
+  });
+});
+
+it('corrects and undoes only the active report, retaining it on a failed undo without resending', async () => {
+  const original = {
+    profile_id: 'profile', application_id: 'application', request_id: 'initial', confirmation_id: 'first',
+    attribution: 'USER_REPORTED', source: 'USER_REPORTED', detected: false, provider_receipt_verified: false,
+    confirmed_at: '2026-12-25T12:00:00Z', recorded_at: '2026-12-25T12:01:00Z', replayed: false,
+    confirmation_url: 'https://example.com/receipt', confirmation_text: 'Received', reference_number: 'REF-1',
+  };
+  let undoAttempts = 0;
+  const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+    if (init?.method === 'GET') return Response.json({result: original});
+    const body = JSON.parse(String(init?.body));
+    if (body.undo_confirmation_id) {
+      if (++undoAttempts === 1) throw new Error('private error');
+      return Response.json({...body, undone: true, replayed: true});
+    }
+    return Response.json({...original, ...body, confirmation_id: 'second'});
+  });
+  vi.stubGlobal('fetch', fetcher);
+  await render(<UserReportedConfirmation profileId="profile" applicationId="application"/>);
+  expect(getByRole(container, 'status').textContent).toContain('reported by you');
+  await click('Correct report');
+  const reference = getByLabelText(container, 'Reference number') as HTMLInputElement;
+  expect(reference.value).toBe('REF-1');
+  await act(async () => { fireEvent.change(reference, {target: {value: 'REF-2'}}); });
+  await click('Save correction');
+  expect(getByRole(container, 'status').textContent).toContain('REF-2');
+  await click('Undo report');
+  expect(getByRole(container, 'alert').textContent).toContain('Could not confirm the undo');
+  expect(getByRole(container, 'alert').textContent).not.toContain('private error');
+  expect(getByRole(container, 'status').textContent).toContain('REF-2');
+  await click('Undo report');
+  expect(getByRole(container, 'status').textContent).toContain('Report undone');
+  expect(container.textContent).not.toContain('REF-2');
+  const path = '/profiles/profile/applications/application/user-confirmation';
+  expect(fetcher.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+    [path + '/latest', 'GET'], [path, 'POST'], [path, 'POST'], [path, 'POST'],
+  ]);
+  const writes = fetcher.mock.calls.slice(1).map(([, init]) => JSON.parse(String(init?.body)));
+  expect(writes[0]).toMatchObject({replaces_confirmation_id: 'first', reference_number: 'REF-2'});
+  expect(writes[1]).toEqual({request_id: expect.any(String), undo_confirmation_id: 'second'});
+  expect(writes[2]).toEqual(writes[1]);
 });
 
 it.each(['scope change', 'unmount'] as const)('prevents a private late export after %s', async change => {

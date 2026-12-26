@@ -168,6 +168,7 @@ def build_cover_letter_preview(
     company_identity_verified=False,
     style="professional",
     length="normal",
+    preferred_fact_ids=None,
 ):
     """Build a deterministic draft and provenance without saving a document.
 
@@ -232,7 +233,7 @@ def build_cover_letter_preview(
     try:
         paragraphs, context = build_cover_letter(
             profile, with_verified_company_identity(preview_job), list(fact_rows.values()),
-            style=style, length=length
+            style=style, length=length, preferred_fact_ids=preferred_fact_ids,
         )
     except PreparationError:
         raise

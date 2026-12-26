@@ -57,15 +57,28 @@ _PROVIDERS = {"greenhouse", "lever", "ashby"}
 _OBSERVATION_FUNCTIONS = {
     "services.applications.owned_ats_execution": (
         "_hash", "_adapter", "_is_native_document_upload_field", "_timeout", "_observe",
+        "review_native_form_matches",
+    ),
+    "services.applications.form_matching_wiring": (
+        "_valid_control_id", "_valid_field_id", "_valid_text", "_normalize",
+        "validate_selector_contract", "validate_controls", "_validate_field_specs",
+        "_semantic_field_id", "_control_semantic_id", "_control_text_values",
+        "_edit_distance", "_fuzzy_score", "_field_evidence", "_resolve_field",
+        "match_form_fields", "extract_form_match_controls", "classify_match_control",
+    ),
+    "services.applications.form_matching_order": (
+        "_valid_control_id", "normalize_aria_role", "_unique_control_id", "_fuzzy_match",
+        "_manual_review", "resolve_form_match",
     ),
     "services.applications.form_analysis": (
         "call_bounded_browser_operation", "count_page_selector", "_unknown",
         "_normalize_text", "_option_labels", "_sensitivity", "analyze_controls",
-        "analyze_form_page",
+        "analyze_form_page", "_legacy_sensitivity", "_combine_sensitivity", "_merged_sensitivity",
     ),
     "services.applications.semantic_fields": (
         "_normalize", "semantic_contract_version", "_metadata_values",
         "semantic_context_sensitivity", "map_semantic_field", "_split_camel_match",
+        "metadata_contains_sensitive_taxonomy_alias",
     ),
     "services.applications.preflight": ("questionnaire_fingerprint",),
 }
@@ -90,13 +103,23 @@ _OBSERVATION_PROPERTIES = {
 }
 _OBSERVATION_CONSTANTS = {
     "services.applications.owned_ats_execution": ("_LABELS",),
+    "services.applications.form_matching_wiring": (
+        "_MATCH_CONTROL_SCRIPT", "_CONTROL_KEYS", "_TEXT_KEYS", "_CONTROL_TAGS", "_FIELD_ID",
+        "MAX_MATCH_CONTROLS", "MAX_MATCH_METADATA_LENGTH", "MAX_MATCH_LABELS",
+        "MAX_MATCH_SELECTORS", "MAX_FIELD_SPECS", "MAX_FUZZY_LENGTH",
+    ),
+    "services.applications.form_matching_order": (
+        "MAX_CONTROL_ID_LENGTH", "MINIMUM_FUZZY_SCORE", "MINIMUM_FUZZY_MARGIN",
+        "ARIA_FORM_ROLES", "_SIMPLE_TIERS", "_FUZZY_KEYS",
+    ),
     "services.applications.form_analysis": (
         "MAX_CONTROLS", "MAX_OPTIONS", "MAX_METADATA_LENGTH", "_CONTROL_TAGS",
-        "_CONTROL_KEYS", "_FORBIDDEN_KEYS", "_DOM_METADATA_SCRIPT",
+        "_CONTROL_KEYS", "_FORBIDDEN_KEYS", "_DOM_METADATA_SCRIPT", "_CONTEXT_SENSITIVITY_KEYS",
     ),
     "services.applications.semantic_fields": (
         "_SCHEMA", "_VERSION", "_NORMALIZE", "_COMBINING_MARKS", "_SOURCES",
         "_FIELDS", "_CONTEXT_POLICY", "_CAMEL_BOUNDARY", "_MAX_CONTEXT_CHARACTERS",
+        "_SENSITIVE_ALIASES",
     ),
 }
 
