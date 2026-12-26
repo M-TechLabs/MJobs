@@ -73,6 +73,19 @@ export type LLMTelemetryDashboardProps = {
   recentAttempts?: AttemptRecord[];
 };
 
+function TelemetryCell({ label, children, style }: {
+  label: string;
+  children: React.ReactNode;
+  style?: React.CSSProperties;
+}) {
+  return (
+    <td role="cell" style={style}>
+      <span className="llm-telemetry-cell-label" aria-hidden="true">{label}</span>
+      <span>{children}</span>
+    </td>
+  );
+}
+
 export function LLMTelemetryDashboard({
   totalCalls = 0,
   successfulCalls = 0,
@@ -330,22 +343,22 @@ export function LLMTelemetryDashboard({
       {(selectedTab === 'OVERVIEW' || selectedTab === 'PROVIDERS') && (
         <div style={{ marginBottom: '1.5rem' }}>
           <h4>Provider Concurrency & Cost</h4>
-          <div className="table-scroll" role="region" aria-label="Provider concurrency and cost" tabIndex={0}>
-            <table className="table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
-              <thead>
-                <tr style={{ borderBottom: '2px solid var(--surface-subtle)', textAlign: 'left' }}>
-                  <th style={{ padding: '0.5rem' }}>Provider</th>
-                  {showProviderConcurrency && <th style={{ padding: '0.5rem' }}>Active / Limit</th>}
-                  <th style={{ padding: '0.5rem' }}>Total Calls</th>
-                  <th style={{ padding: '0.5rem' }}>Total Tokens</th>
-                  <th style={{ padding: '0.5rem' }}>Total Cost</th>
-                  <th style={{ padding: '0.5rem' }}>Error Rate</th>
+          <div className="llm-telemetry-table-region" role="region" aria-label="Provider concurrency and cost">
+            <table className="table llm-telemetry-table" role="table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
+              <thead role="rowgroup">
+                <tr role="row" style={{ borderBottom: '2px solid var(--surface-subtle)', textAlign: 'left' }}>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Provider</th>
+                  {showProviderConcurrency && <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Active / Limit</th>}
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Total Calls</th>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Total Tokens</th>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Total Cost</th>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Error Rate</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {Object.keys(byProvider).length === 0 ? (
-                  <tr>
-                    <td colSpan={showProviderConcurrency ? 6 : 5} style={{ padding: '1rem', textAlign: 'center', color: 'var(--muted)' }}>
+                  <tr role="row">
+                    <td role="cell" colSpan={showProviderConcurrency ? 6 : 5} style={{ padding: '1rem', textAlign: 'center', color: 'var(--muted)' }}>
                       {unrecordedCalls ? 'Incomplete: one or more completed runs have no usage receipt.' : 'No provider activity recorded yet.'}
                     </td>
                   </tr>
@@ -353,23 +366,23 @@ export function LLMTelemetryDashboard({
                   Object.values(byProvider).map((p) => {
                     const rowIncomplete = Boolean(p.incomplete || unrecordedCalls);
                     return (
-                    <tr key={p.provider} style={{ borderBottom: '1px solid var(--surface-subtle)' }}>
-                      <td style={{ padding: '0.5rem', fontWeight: 600 }}>{p.provider}</td>
+                    <tr role="row" key={p.provider} style={{ borderBottom: '1px solid var(--surface-subtle)' }}>
+                      <TelemetryCell label="Provider" style={{fontWeight: 600}}>{p.provider}</TelemetryCell>
                       {showProviderConcurrency && (
-                        <td style={{ padding: '0.5rem' }}>
+                        <TelemetryCell label="Active / Limit">
                           {typeof p.active_concurrency === 'number' && typeof p.concurrency_limit === 'number'
                             ? `${p.active_concurrency} / ${p.concurrency_limit}`
                             : '—'}
-                        </td>
+                        </TelemetryCell>
                       )}
-                      <td style={{ padding: '0.5rem' }}>{rowIncomplete ? `at least ${p.total_calls} (incomplete)` : p.total_calls}</td>
-                      <td style={{ padding: '0.5rem' }}>{p.total_tokens.toLocaleString()}{rowIncomplete ? ' (incomplete)' : p.unknown_usage_calls ? ` + ${p.unknown_usage_calls} unknown` : ""}</td>
-                      <td style={{ padding: '0.5rem' }}>${p.total_cost_usd.toFixed(4)}{rowIncomplete ? ' (incomplete)' : p.unknown_cost_calls ? ` + ${p.unknown_cost_calls} unknown` : ""}</td>
-                      <td style={{ padding: '0.5rem' }}>
+                      <TelemetryCell label="Total Calls">{rowIncomplete ? `at least ${p.total_calls} (incomplete)` : p.total_calls}</TelemetryCell>
+                      <TelemetryCell label="Total Tokens">{p.total_tokens.toLocaleString()}{rowIncomplete ? ' (incomplete)' : p.unknown_usage_calls ? ` + ${p.unknown_usage_calls} unknown` : ""}</TelemetryCell>
+                      <TelemetryCell label="Total Cost">${p.total_cost_usd.toFixed(4)}{rowIncomplete ? ' (incomplete)' : p.unknown_cost_calls ? ` + ${p.unknown_cost_calls} unknown` : ""}</TelemetryCell>
+                      <TelemetryCell label="Error Rate">
                         <span className={`status ${rowIncomplete ? 'warn' : p.error_rate === 0 ? 'good' : 'bad'}`}>
                           {rowIncomplete ? 'incomplete' : `${(p.error_rate * 100).toFixed(1)}%`}
                         </span>
-                      </td>
+                      </TelemetryCell>
                     </tr>
                     );
                   })
@@ -384,21 +397,21 @@ export function LLMTelemetryDashboard({
       {(selectedTab === 'OVERVIEW' || selectedTab === 'TASKS') && (
         <div style={{ marginBottom: '1.5rem' }}>
           <h4>Task-Level Resource Consumption</h4>
-          <div className="table-scroll" role="region" aria-label="Task-level resource consumption" tabIndex={0}>
-            <table className="table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
-              <thead>
-                <tr style={{ borderBottom: '2px solid var(--surface-subtle)', textAlign: 'left' }}>
-                  <th style={{ padding: '0.5rem' }}>Task</th>
-                  <th style={{ padding: '0.5rem' }}>Calls</th>
-                  <th style={{ padding: '0.5rem' }}>Total Tokens</th>
-                  <th style={{ padding: '0.5rem' }}>Cost</th>
-                  <th style={{ padding: '0.5rem' }}>Avg Latency</th>
+          <div className="llm-telemetry-table-region" role="region" aria-label="Task-level resource consumption">
+            <table className="table llm-telemetry-table" role="table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
+              <thead role="rowgroup">
+                <tr role="row" style={{ borderBottom: '2px solid var(--surface-subtle)', textAlign: 'left' }}>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Task</th>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Calls</th>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Total Tokens</th>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Cost</th>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Avg Latency</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {Object.keys(byTask).length === 0 ? (
-                  <tr>
-                    <td colSpan={5} style={{ padding: '1rem', textAlign: 'center', color: 'var(--muted)' }}>
+                  <tr role="row">
+                    <td role="cell" colSpan={5} style={{ padding: '1rem', textAlign: 'center', color: 'var(--muted)' }}>
                       {unrecordedCalls ? 'Incomplete: one or more completed runs have no usage receipt.' : 'No task telemetry recorded.'}
                     </td>
                   </tr>
@@ -406,14 +419,14 @@ export function LLMTelemetryDashboard({
                   Object.entries(byTask).map(([taskName, t]) => {
                     const rowIncomplete = Boolean(t.incomplete || unrecordedCalls);
                     return (
-                    <tr key={taskName} style={{ borderBottom: '1px solid var(--surface-subtle)' }}>
-                      <td style={{ padding: '0.5rem', fontWeight: 600 }}>{taskName}</td>
-                      <td style={{ padding: '0.5rem' }}>
+                    <tr role="row" key={taskName} style={{ borderBottom: '1px solid var(--surface-subtle)' }}>
+                      <TelemetryCell label="Task" style={{fontWeight: 600}}>{taskName}</TelemetryCell>
+                      <TelemetryCell label="Calls">
                         {rowIncomplete ? `at least ${t.successful_calls}/${t.total_calls} ok (incomplete)` : `${t.successful_calls}/${t.total_calls} ok`}
-                      </td>
-                      <td style={{ padding: '0.5rem' }}>{t.total_tokens.toLocaleString()}{rowIncomplete ? ' (incomplete)' : t.unknown_usage_calls ? ` + ${t.unknown_usage_calls} unknown` : ""}</td>
-                      <td style={{ padding: '0.5rem' }}>${t.total_cost_usd.toFixed(4)}{rowIncomplete ? ' (incomplete)' : t.unknown_cost_calls ? ` + ${t.unknown_cost_calls} unknown` : ""}</td>
-                      <td style={{ padding: '0.5rem' }}>{t.avg_latency_ms.toFixed(0)} ms</td>
+                      </TelemetryCell>
+                      <TelemetryCell label="Total Tokens">{t.total_tokens.toLocaleString()}{rowIncomplete ? ' (incomplete)' : t.unknown_usage_calls ? ` + ${t.unknown_usage_calls} unknown` : ""}</TelemetryCell>
+                      <TelemetryCell label="Cost">${t.total_cost_usd.toFixed(4)}{rowIncomplete ? ' (incomplete)' : t.unknown_cost_calls ? ` + ${t.unknown_cost_calls} unknown` : ""}</TelemetryCell>
+                      <TelemetryCell label="Avg Latency">{t.avg_latency_ms.toFixed(0)} ms</TelemetryCell>
                     </tr>
                     );
                   })
@@ -428,44 +441,44 @@ export function LLMTelemetryDashboard({
       {(selectedTab === 'OVERVIEW' || selectedTab === 'ATTEMPTS') && (
         <div>
           <h4>Recent Provider Attempt Chains & Fallbacks</h4>
-          <div className="table-scroll" role="region" aria-label="Recent provider attempts" tabIndex={0}>
-            <table className="table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }}>
-              <thead>
-                <tr style={{ borderBottom: '2px solid var(--surface-subtle)', textAlign: 'left' }}>
-                  <th style={{ padding: '0.5rem' }}>Task</th>
-                  <th style={{ padding: '0.5rem' }}>Provider / Model</th>
-                  <th style={{ padding: '0.5rem' }}>Latency</th>
-                  <th style={{ padding: '0.5rem' }}>Status</th>
-                  <th style={{ padding: '0.5rem' }}>Tokens</th>
-                  <th style={{ padding: '0.5rem' }}>Cost</th>
-                  <th style={{ padding: '0.5rem' }}>Fallback Details</th>
+          <div className="llm-telemetry-table-region" role="region" aria-label="Recent provider attempts">
+            <table className="table llm-telemetry-table" role="table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }}>
+              <thead role="rowgroup">
+                <tr role="row" style={{ borderBottom: '2px solid var(--surface-subtle)', textAlign: 'left' }}>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Task</th>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Provider / Model</th>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Latency</th>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Status</th>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Tokens</th>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Cost</th>
+                  <th scope="col" role="columnheader" style={{ padding: '0.5rem' }}>Fallback Details</th>
                 </tr>
               </thead>
-              <tbody>
+              <tbody role="rowgroup">
                 {recentAttempts.length === 0 ? (
-                  <tr>
-                    <td colSpan={7} style={{ padding: '1rem', textAlign: 'center', color: 'var(--muted)' }}>
+                  <tr role="row">
+                    <td role="cell" colSpan={7} style={{ padding: '1rem', textAlign: 'center', color: 'var(--muted)' }}>
                       {unrecordedCalls ? 'Incomplete: one or more completed runs have no usage receipt.' : 'No recent attempts.'}
                     </td>
                   </tr>
                 ) : (
                   recentAttempts.slice(-10).map((a) => (
-                    <tr key={a.attempt_id} style={{ borderBottom: '1px solid var(--surface-subtle)' }}>
-                      <td style={{ padding: '0.5rem', fontWeight: 500 }}>{a.task}</td>
-                      <td style={{ padding: '0.5rem' }}>
+                    <tr role="row" key={a.attempt_id} style={{ borderBottom: '1px solid var(--surface-subtle)' }}>
+                      <TelemetryCell label="Task" style={{fontWeight: 500}}>{a.task}</TelemetryCell>
+                      <TelemetryCell label="Provider / Model">
                         {a.provider} ({a.model})
-                      </td>
-                      <td style={{ padding: '0.5rem' }}>{a.latency_ms.toFixed(0)} ms</td>
-                      <td style={{ padding: '0.5rem' }}>
+                      </TelemetryCell>
+                      <TelemetryCell label="Latency">{a.latency_ms.toFixed(0)} ms</TelemetryCell>
+                      <TelemetryCell label="Status">
                         <span className={`status ${a.status === 'SUCCESS' ? 'good' : a.status === 'FALLBACK' ? 'warn' : 'bad'}`}>
                           {a.status}
                         </span>
-                      </td>
-                      <td style={{ padding: '0.5rem' }}>{a.request_sent === false ? "Not sent" : a.total_tokens ?? "Unknown"}</td>
-                      <td style={{ padding: '0.5rem' }}>{a.request_sent === false ? "Not sent" : a.estimated_cost == null ? "Unknown" : `$${a.estimated_cost.toFixed(4)}`}</td>
-                      <td style={{ padding: '0.5rem', color: 'var(--muted)' }}>
+                      </TelemetryCell>
+                      <TelemetryCell label="Tokens">{a.request_sent === false ? "Not sent" : a.total_tokens ?? "Unknown"}</TelemetryCell>
+                      <TelemetryCell label="Cost">{a.request_sent === false ? "Not sent" : a.estimated_cost == null ? "Unknown" : `$${a.estimated_cost.toFixed(4)}`}</TelemetryCell>
+                      <TelemetryCell label="Fallback Details" style={{color: 'var(--muted)'}}>
                         {a.fallback_reason || a.error_code || '—'}
-                      </td>
+                      </TelemetryCell>
                     </tr>
                   ))
                 )}

@@ -27,6 +27,31 @@ from cli.ui_navigation import navigate_to_tab
 ROOT = Path(__file__).resolve().parents[2]
 
 
+def populated_telemetry_summary(model):
+    return {
+        "status": "AVAILABLE", "profile_id": "fixture", "total_calls": 1,
+        "successful_calls": 0, "failed_calls": 1, "total_prompt_tokens": 12,
+        "total_completion_tokens": 8, "total_tokens": 20, "total_cost_usd": 0.0123,
+        "unknown_usage_calls": 0, "unknown_cost_calls": 0,
+        "by_provider": {"ollama": {
+            "provider": "ollama", "active_concurrency": 1, "concurrency_limit": 2,
+            "total_calls": 1, "total_tokens": 20, "total_cost_usd": 0.0123, "error_rate": 1,
+        }},
+        "by_task": {"job_scoring": {
+            "total_calls": 1, "successful_calls": 0, "failed_calls": 1,
+            "total_prompt_tokens": 12, "total_completion_tokens": 8,
+            "total_tokens": 20, "total_cost_usd": 0.0123, "avg_latency_ms": 42,
+        }},
+        "recent_attempts": [{
+            "attempt_id": "synthetic-attempt", "task": "job_scoring", "provider": "ollama",
+            "model": model, "latency_ms": 42, "status": "FALLBACK", "request_sent": True,
+            "prompt_tokens": 12, "completion_tokens": 8, "total_tokens": 20,
+            "estimated_cost": 0.0123, "fallback_reason": "PROVIDER_TEMPORARILY_UNAVAILABLE",
+            "timestamp_utc": "2026-12-25T00:00:00Z",
+        }],
+    }
+
+
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
                      "Build apps/web before browser acceptance")
 class AITaskSettingsBrowserTests(unittest.TestCase):
@@ -232,6 +257,36 @@ class AITaskSettingsBrowserTests(unittest.TestCase):
                     page.set_viewport_size({"width": 390, "height": 844})
                     expect(panel).to_be_visible()
                     self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
+
+                    # Exercise every telemetry column with data, including a long unbroken model ID.
+                    long_model = "synthetic-model-" + "x" * 72
+                    page.route("**/profiles/fixture/ai-telemetry/summary", lambda route: route.fulfill(
+                        json=populated_telemetry_summary(long_model)))
+                    page.locator("#active-profile").select_option("other-profile")
+                    page.locator("#active-profile").select_option("fixture")
+                    telemetry = page.get_by_role("region", name="LLM Telemetry and Cost Dashboard")
+                    expect(telemetry.get_by_text(f"ollama ({long_model})", exact=True)).to_be_visible()
+                    tables = telemetry.get_by_role("table")
+                    expect(tables).to_have_count(3)
+                    for table, values in zip(tables.all(), (
+                        ["ollama", "1 / 2", "1", "20", "$0.0123", "100.0%"],
+                        ["job_scoring", "0/1 ok", "20", "$0.0123", "42 ms"],
+                        ["job_scoring", f"ollama ({long_model})", "42 ms", "FALLBACK",
+                         "20", "$0.0123", "PROVIDER_TEMPORARILY_UNAVAILABLE"],
+                    ), strict=True):
+                        cells = table.get_by_role("cell")
+                        columns = table.get_by_role("columnheader")
+                        expect(cells).to_have_count(len(values))
+                        expect(columns).to_have_count(len(values))
+                        for cell, label, value in zip(cells.all(), columns.all_text_contents(), values, strict=True):
+                            expect(cell.get_by_text(label, exact=True)).to_be_visible()
+                            expect(cell.get_by_text(value, exact=True)).to_be_visible()
+                    self.assertLessEqual(page.evaluate("document.documentElement.scrollWidth"), 390)
+                    self.assertEqual(telemetry.evaluate("""panel =>
+                        [panel, ...panel.querySelectorAll('*')].filter(element =>
+                            element.clientWidth > 0 && element.scrollWidth > element.clientWidth
+                        ).map(element => element.tagName + '.' + element.className)
+                    """), [], "Telemetry must fit without any nested horizontal scrolling")
                     self.assertEqual(errors, [])
                     self.assertEqual(external, [])
                     browser.close()
