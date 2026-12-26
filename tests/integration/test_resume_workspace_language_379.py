@@ -377,6 +377,54 @@ class ResumeWorkspaceDocumentLanguageTests(unittest.TestCase):
         self.assertEqual(replay.json()["workspace_revision"], revision)
         self.assertEqual(self.store.count("resume_workspace_revisions"), 1)
 
+    def test_old_client_untagged_successor_preserves_previous_tagged_revision(self):
+        tagged_preview = self.client.post(
+            self.path + "/preview",
+            json=self.preview_body(source_language="es-MX", document_language="es"),
+        )
+        self.assertEqual(tagged_preview.status_code, 200, tagged_preview.text)
+        tagged_save = self.client.put(
+            self.path,
+            json=self.save_body(
+                tagged_preview.json(), "tagged-revision-before-old-client",
+                source_language="es-MX", document_language="es",
+            ),
+        )
+        self.assertEqual(tagged_save.status_code, 200, tagged_save.text)
+        original = tagged_save.json()["workspace_revision"]
+        self.assertEqual(original["version"], 1)
+
+        successor_preview = self.client.post(
+            self.path + "/preview",
+            json=self.preview_body(expected_workspace_version=1),
+        )
+        self.assertEqual(successor_preview.status_code, 200, successor_preview.text)
+        successor_data = successor_preview.json()
+        self.assertNotIn("source_language", successor_data)
+        self.assertNotIn("document_language", successor_data)
+        successor_save = self.client.put(
+            self.path,
+            json=self.save_body(
+                successor_data, "old-client-untagged-successor",
+                expected_version=1,
+            ),
+        )
+        self.assertEqual(successor_save.status_code, 200, successor_save.text)
+        successor = successor_save.json()["workspace_revision"]
+        self.assertEqual(successor["version"], 2)
+        self.assertNotIn("source_language", successor)
+        self.assertNotIn("document_language", successor)
+
+        history = self.client.get(self.path)
+        self.assertEqual(history.status_code, 200, history.text)
+        versions = history.json()["versions"]
+        self.assertEqual([row["version"] for row in versions], [1, 2])
+        self.assertEqual(versions[0], original)
+        self.assertEqual(versions[0]["source_language"], "es-mx")
+        self.assertEqual(versions[0]["document_language"], "es")
+        self.assert_document_language(self.client, 1, "es")
+        self.assert_document_language(self.client, 2, None)
+
 
 if __name__ == "__main__":
     unittest.main()
