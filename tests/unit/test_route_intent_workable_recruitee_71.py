@@ -444,12 +444,15 @@ class SmartRecruitersRouteIntentAdmission71Tests(unittest.TestCase):
             registered,
             {"greenhouse", "lever", "recruitee", "smartrecruiters", "workable"},
         )
-        self.assertEqual(COLLECTOR_PROVIDERS, {"greenhouse", "lever", "workable"})
-        self.assertTrue(COLLECTOR_PROVIDERS <= registered)
-        self.assertTrue(COLLECTOR_PROVIDERS <= DISCOVERY_PROVIDERS)
+        self.assertEqual(COLLECTOR_PROVIDERS, registered)
+        self.assertEqual(DISCOVERY_PROVIDERS - COLLECTOR_PROVIDERS, {"ashby", "jobvite", "workday"})
         self.assertEqual(
-            registered - COLLECTOR_PROVIDERS,
-            {"recruitee", "smartrecruiters"},
+            route_intent_collector_endpoint("recruitee", "acme"),
+            "https://acme.recruitee.com/api/offers",
+        )
+        self.assertEqual(
+            route_intent_collector_endpoint("smartrecruiters", "AcMe"),
+            "https://api.smartrecruiters.com/v1/companies/acme/postings",
         )
         self.assertEqual(
             route_intent_collector_endpoint("greenhouse", "acme"),

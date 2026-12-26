@@ -203,16 +203,21 @@ def _fetch_external_feed_documentation(documentation_url, check):
         docs_client.close()
 
 
+def _detect_career_page_ats(page):
+    return detect_ats(
+        str(page.url), page.text,
+        redirect_chain=[str(response.url) for response in getattr(page, "history", ())],
+    )
+
+
 def _career_page_is_corroborated(page, fixture, *, homepage_url=None, native_apply_proof=None,
-                                 company_name=None):
+                                 company_name=None, detected=None):
     html = page.text
     fixture_ats = BeautifulSoup(html, "html.parser").find(
         "a", attrs={"data-provider": True, "data-tenant": True}
     )
-    detected = detect_ats(
-        str(page.url), html,
-        redirect_chain=[str(response.url) for response in getattr(page, "history", ())],
-    )
+    if detected is None:
+        detected = _detect_career_page_ats(page)
     # Ambiguous but structurally supported ATS evidence still establishes that
     # this is a career page. Preserve it for the explicit review outcome below;
     # otherwise an earlier thin/culture link can mask the ambiguous careers page.
@@ -532,9 +537,24 @@ def discover_company_source(store, candidate, client, check=None, search_provide
     # Structured HTML is the last-resort source format. Keep it as a fallback
     # while inspecting the bounded linked career pages for an advertised feed or
     # supported ATS, which have stronger source authority.
+    homepage_ats = _detect_career_page_ats(homepage)
     careers = homepage if _career_page_is_corroborated(
-        homepage, fixture, homepage_url=homepage.url, native_apply_proof=native_apply_proof) else None
+        homepage, fixture, homepage_url=homepage.url, native_apply_proof=native_apply_proof,
+        detected=homepage_ats) else None
     careers_url = str(homepage.url) if careers is not None else ""
+    # A feed on one page must not hide a qualified board on another explicitly
+    # linked page. Keep the first feed page as a fallback during initial discovery.
+    prefer_linked_ats = (
+        not fixture and not preserve_source_id and monitored_operation is None
+        and "VERIFIED_DOMAIN_MATCH" in resolved.get("evidence", ())
+        and (not initial_authorization or initial_authorization.get("authorization") == "VERIFIED_DOMAIN")
+    )
+    navigation_links = (set(internal_career_links(str(homepage.url), homepage.text, navigation_only=True))
+                        if prefer_linked_ats and careers_links else set())
+    feed_fallback = None
+    if prefer_linked_ats and careers is not None and homepage_ats.status == "NO_MATCH":
+        feed_fallback = (careers_url, careers)
+        careers_url, careers = "", None
     structured_fallback = None
     thin_fallback = None
     inspected_career_urls = {str(homepage.url)}
@@ -547,6 +567,9 @@ def discover_company_source(store, candidate, client, check=None, search_provide
     for linked_url in careers_links[:_MAX_LINKED_CAREER_PAGES]:
         if careers is not None:
             break
+        if feed_fallback is not None and (
+                linked_url not in navigation_links or str(linked_url) in inspected_career_urls):
+            continue
         check()
         inspected_career_urls.add(str(linked_url))
         try:
@@ -557,9 +580,18 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 raise
             continue
         inspected_career_urls.update((str(linked_url), str(linked_page.url)))
+        linked_ats = _detect_career_page_ats(linked_page)
+        if feed_fallback is not None:
+            if _public_ats_api_preferred(linked_ats) or linked_ats.status == "AMBIGUOUS":
+                careers_url, careers = linked_url, linked_page
+                break
+            continue
         if _career_page_is_corroborated(
                 linked_page, fixture, homepage_url=homepage.url,
-                native_apply_proof=native_apply_proof):
+                native_apply_proof=native_apply_proof, detected=linked_ats):
+            if prefer_linked_ats and linked_ats.status == "NO_MATCH":
+                feed_fallback = (linked_url, linked_page)
+                continue
             careers_url, careers = linked_url, linked_page
             break
         if _career_page_is_corroborated(linked_page, fixture, homepage_url=homepage.url,
@@ -570,6 +602,8 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             # Preserve a fetched thin page for the existing review outcome if no
             # stronger source or structured fallback is found.
             thin_fallback = (linked_url, linked_page)
+    if careers is None and feed_fallback is not None:
+        careers_url, careers = feed_fallback
     # A linked careers page remains authoritative when its content exposes an ATS or
     # supported public feed. Preserve any structured HTML result as a fallback
     # while the ordinary bounded sitemap and common-route probes look for a
@@ -644,8 +678,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         tenant = str(ats_link["data-tenant"]).strip().casefold()
         endpoint = urljoin(str(careers.url), ats_link["href"])
     else:
-        redirects = [str(response.url) for response in getattr(careers, "history", ())]
-        detected = detect_ats(str(careers.url), careers.text, redirect_chain=redirects)
+        detected = _detect_career_page_ats(careers)
         with store.engine.begin() as connection:
             store._audit(connection, resolved["company_id"], "COMPANY_ATS_DETECTION_REVIEW", {
                 "status": detected.status,

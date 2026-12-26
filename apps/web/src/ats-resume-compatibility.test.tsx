@@ -13,6 +13,7 @@ import {
   type AtsCompatibilityDocument,
   type AtsCompatibilityProfilesResponse,
 } from './ats-resume-compatibility';
+import { LocaleProvider } from './i18n/locale-context';
 
 const DOCUMENT_SHA = 'a'.repeat(64);
 const resume = {
@@ -278,6 +279,32 @@ describe('ATS resume compatibility panel', () => {
       'does not predict how any employer or vendor system reads a resume',
     );
     expect(container.textContent).toContain('Vendor-specific resume profiles are moved to after 1.0');
+  });
+
+  it('localizes the generic parser score and scope in Spanish without offering vendor selection', async () => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path.endsWith('/ats-resume-compatibility/profiles')) return profilesResponse;
+      return evaluation();
+    });
+    await act(async () => root.render(
+      <LocaleProvider locale="es">
+        <AtsResumeCompatibility profileId="profile-1" resumes={[resume]}/>
+      </LocaleProvider>,
+    ));
+    await settle();
+    expect(container.querySelectorAll('select')).toHaveLength(2);
+    const resumeSelect = getByRole(container, 'combobox', {name: 'Documento de currículo'});
+    const profileSelect = getByRole(container, 'combobox', {name: 'Perfil de compatibilidad ATS'});
+    await act(async () => fireEvent.change(resumeSelect, {target: {value: 'revision-1'}}));
+    await act(async () => fireEvent.change(profileSelect, {target: {value: 'generic-v1'}}));
+    await act(async () => fireEvent.click(
+      getByRole(container, 'button', {name: 'Comprobar compatibilidad ATS'}),
+    ));
+    await settle();
+    expect(getByRole(container, 'heading', {name: 'Compatibilidad con el analizador de MJobs: 50%'}))
+      .toBeTruthy();
+    expect(container.textContent).toContain('La compatibilidad se limita al analizador de MJobs.');
+    expect(container.textContent).toContain('canonical://mjobs/local-parser-contract/v1');
   });
 
   it('shows explicit UNKNOWN with no signals for an unsupported provider result', async () => {

@@ -24,6 +24,8 @@ import re
 import unicodedata
 
 from services.applications.form_analysis import (
+    MAX_OPTIONS,
+    analyze_controls,
     call_bounded_browser_operation,
     count_page_selector,
 )
@@ -53,11 +55,11 @@ _CONTROL_TAGS = {"input", "select", "textarea"}
 _CONTROL_KEYS = {
     "control_id", "control_index", "tag", "input_type", "name", "id",
     "placeholder", "aria_label", "role", "labels", "nearby_text",
-    "section_heading", "fieldset_legend", "adapter_fields",
+    "section_heading", "fieldset_legend", "adapter_fields", "options", "description",
 }
 _TEXT_KEYS = (
     "input_type", "name", "id", "placeholder", "aria_label", "role",
-    "nearby_text", "section_heading", "fieldset_legend",
+    "nearby_text", "section_heading", "fieldset_legend", "description",
 )
 _FIELD_ID = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:\-]{0,79}\Z")
 _SAFE_ATTRIBUTE_VALUE = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.:\-]{0,79}\Z")
@@ -151,6 +153,12 @@ def validate_controls(controls, *, allowed_adapter_fields=None):
             if not _valid_text(label):
                 raise FormMatchEvidenceError("INVALID_MATCH_EVIDENCE")
         normalized["labels"] = list(labels)
+        if "options" in control:
+            options = control["options"]
+            if (type(options) is not list or len(options) > MAX_OPTIONS
+                    or not all(_valid_text(item) for item in options)):
+                raise FormMatchEvidenceError("INVALID_MATCH_EVIDENCE")
+            normalized["options"] = list(options)
         adapter_fields = control.get("adapter_fields", [])
         if type(adapter_fields) is not list or len(adapter_fields) > MAX_MATCH_SELECTORS:
             raise FormMatchEvidenceError("INVALID_MATCH_EVIDENCE")
@@ -436,7 +444,15 @@ _MATCH_CONTROL_SCRIPT = r"""(form, request) => {
   if (!contract || typeof contract !== 'object' || Array.isArray(contract)) return null;
   const textOf = node => {
     if (!node) return null;
-    const value = String(node.textContent || '').replace(/\s+/g, ' ').trim();
+    // Never treat a wrapped textarea's contents or a select's options as label copy.
+    const walker = document.createTreeWalker(node, NodeFilter.SHOW_TEXT);
+    const parts = [];
+    while (walker.nextNode()) {
+      if (!walker.currentNode.parentElement.closest('textarea,select,script,style,output')) {
+        parts.push(walker.currentNode.data);
+      }
+    }
+    const value = parts.join('').replace(/\s+/g, ' ').trim();
     return value ? value : null;
   };
   const implicitRole = element => {
@@ -458,6 +474,7 @@ _MATCH_CONTROL_SCRIPT = r"""(form, request) => {
     if (!id) continue;
     idCounts.set(id, (idCounts.get(id) || 0) + 1);
   }
+  const invalidReference = {invalid: true, value: null};
   const resolveExplicitText = (element, attrName) => {
     const raw = element.getAttribute(attrName);
     if (!raw) return { tooLong: false, value: null };
@@ -468,16 +485,11 @@ _MATCH_CONTROL_SCRIPT = r"""(form, request) => {
     for (const id of ids) {
       if (seen.has(id)) continue;
       seen.add(id);
-      if (idCounts.get(id) !== 1) return { tooLong: false, value: null };
+      if (idCounts.get(id) !== 1) return invalidReference;
       const target = doc.getElementById(id);
-      if (!target || target === element) return { tooLong: false, value: null };
-      if (target.matches('input,select,textarea')) {
-        return { tooLong: false, value: null };
-      }
-      if (Array.from(target.querySelectorAll('input,select,textarea'))
-          .some(ctrl => ctrl !== element)) {
-        return { tooLong: false, value: null };
-      }
+      const excluded = 'input,select,textarea,button,output,h1,h2,h3,h4,h5,h6,legend';
+      if (!target || target === element || target.closest(excluded)
+          || target.querySelector(excluded)) return invalidReference;
       const text = textOf(target);
       if (text !== null) parts.push(text);
     }
@@ -506,10 +518,11 @@ _MATCH_CONTROL_SCRIPT = r"""(form, request) => {
     }
     const labelledBy = resolveExplicitText(element, 'aria-labelledby');
     if (labelledBy.tooLong) return null;
-    const describedBy = labelledBy.value === null
+    const describedBy = request.review || labelledBy.value === null
       ? resolveExplicitText(element, 'aria-describedby')
       : { tooLong: false, value: null };
     if (describedBy.tooLong) return null;
+    if (request.review && (labelledBy.invalid || describedBy.invalid)) return null;
     const nearbyText = labelledBy.value !== null ? labelledBy.value : describedBy.value;
     let headingText = null;
     let section = element.parentElement;
@@ -566,13 +579,23 @@ _MATCH_CONTROL_SCRIPT = r"""(form, request) => {
       section_heading: headingText,
       fieldset_legend: legendText,
       adapter_fields: matched,
+      ...(request.review ? {
+        description: describedBy.value,
+        options: tag === 'select'
+          ? Array.from({length: Math.min(element.options.length, request.maxOptions + 1)},
+              (_, i) => {
+                const text = element.options[i].label;
+                return text.length > maxText ? null : text;
+              })
+          : [],
+      } : {}),
     });
   }
   return controls;
 }"""
 
 
-def extract_form_match_controls(page, *, selector_contract=None, check=None):
+def extract_form_match_controls(page, *, selector_contract=None, check=None, review=False):
     """Extract bounded control metadata for ordered matching from one form page."""
     contract = validate_selector_contract(selector_contract)
     if check is not None:
@@ -586,7 +609,8 @@ def extract_form_match_controls(page, *, selector_contract=None, check=None):
         forms = page.locator("form")
         raw = call_bounded_browser_operation(
             page, forms.first, "evaluate",
-            _MATCH_CONTROL_SCRIPT, {"contract": contract}, check=check,
+            _MATCH_CONTROL_SCRIPT, {"contract": contract, "review": review,
+                                    "maxOptions": MAX_OPTIONS}, check=check,
         )
         if check is not None:
             check()
@@ -599,6 +623,21 @@ def extract_form_match_controls(page, *, selector_contract=None, check=None):
         raise
     except Exception:
         raise FormMatchEvidenceError("FORM_MATCH_EXTRACTION_FAILED") from None
+
+
+def classify_match_control(control):
+    """Run the shared ten-signal classifier on transient matching metadata."""
+    metadata = {key: control.get(key) for key in (
+        "tag", "input_type", "name", "id", "aria_label", "placeholder", "labels",
+        "nearby_text", "section_heading", "fieldset_legend", "options",
+    )}
+    # A description may raise sensitivity even when labelledby won the match.
+    if control.get("description") and control["description"] != control.get("nearby_text"):
+        metadata["labels"] = [*control["labels"], control["description"]]
+    analysis = analyze_controls([metadata])
+    if analysis["status"] != "PASS":
+        return None
+    return analysis["fields"][0]
 
 
 def _locator_descriptor(locator):

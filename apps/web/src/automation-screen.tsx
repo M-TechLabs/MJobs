@@ -19,6 +19,7 @@ import {
   StatusChip,
 } from './ui/components';
 import './automation-screen.css';
+import { useLocale } from './i18n/locale-context';
 
 export type AutomationScreenProps = BaseAutomationScreenProps & {
   /** Human-readable active profile name displayed instead of the raw profile ID. */
@@ -77,15 +78,17 @@ export function AutomationScreen({
   pausingCompanyId = null,
   onRefresh,
 }: AutomationScreenProps) {
+  const { t } = useLocale();
+  const copy = t.automation;
   const pausedCompanySet = React.useMemo(
     () => (pausedCompanyIds ? new Set(pausedCompanyIds) : new Set<string>()),
     [pausedCompanyIds],
   );
   const schedulerLabel = schedulerReady === null
-    ? 'Scheduler state unavailable'
+    ? copy.schedulerUnavailable
     : schedulerReady
-      ? 'Scheduler ready'
-      : 'Scheduler not ready';
+      ? copy.schedulerReady
+      : copy.schedulerNotReady;
   const schedulerClass = schedulerReady === true
     ? 'automation-metric-badge is-ready'
     : schedulerReady === false
@@ -93,17 +96,17 @@ export function AutomationScreen({
       : 'automation-metric-badge is-unavailable';
 
   const submissionLabel = externalSubmissionEnabled === false
-    ? 'OFF'
+    ? copy.off
     : externalSubmissionEnabled === true
-      ? 'Enabled'
-      : 'Unavailable';
+      ? copy.enabled
+      : copy.unavailable;
   const submissionClass = externalSubmissionEnabled === false
     ? 'automation-metric-badge is-safety'
     : externalSubmissionEnabled === true
       ? 'automation-metric-badge is-warning'
       : 'automation-metric-badge is-unavailable';
 
-  const dailyCount = dailySubmissionCount === null ? 'Unavailable' : dailySubmissionCount;
+  const dailyCount = dailySubmissionCount === null ? copy.unavailable : dailySubmissionCount;
   const showCompanyPagination = Boolean(
     companySchedulesPagination && (
       companySchedulesPagination.pageNumber > 1 ||
@@ -126,15 +129,15 @@ export function AutomationScreen({
     <section
       id="automation"
       className="automation-ledger"
-      aria-label="Automation overview"
+      aria-label={copy.title}
     >
       <PageHeader
         headingLevel={2}
-        title="Automation overview"
-        description="Profile switches, queue counts, schedules, and safety limits."
+        title={copy.title}
+        description={copy.description}
         action={onRefresh && (
           <Button variant="secondary" disabled={busy} onClick={onRefresh}>
-            Refresh automation status
+            {copy.refreshStatus}
           </Button>
         )}
       />
@@ -144,17 +147,17 @@ export function AutomationScreen({
           <div className="automation-safety-body">
             <div className="automation-safety-copy">
               <AutoSubmitNotice />
-              <span>Schedules cannot send applications.</span>
+              <span>{copy.scheduleSafety}</span>
             </div>
             <StatusChip
               variant={externalSubmissionEnabled === true ? 'stale' : 'safety'}
               icon={externalSubmissionEnabled === true ? 'warning' : 'shield'}
             >
               {externalSubmissionEnabled === false
-                ? 'External submission OFF'
+                ? copy.submissionOff
                 : externalSubmissionEnabled === true
-                  ? 'External submission setting ON'
-                  : 'External submission unavailable'}
+                  ? copy.submissionEnabled
+                  : copy.submissionUnavailable}
             </StatusChip>
           </div>
         </SafetyCallout>

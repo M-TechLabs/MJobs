@@ -50,7 +50,7 @@ def _has_career_indicator(value, *, url=False):
     return any(term in normalized for term in CAREER_TERMS)
 
 
-def internal_career_links(page_url, html):
+def internal_career_links(page_url, html, *, navigation_only=False):
     """Find navigation/footer/structured/sitemap links, restricted to page origin."""
     soup = BeautifulSoup(html or "", "html.parser")
     page_origin = _origin(page_url)
@@ -66,6 +66,8 @@ def internal_career_links(page_url, html):
         target = urljoin(page_url, href)
         if _origin(target) == page_origin:
             candidates.append(target)
+    if navigation_only:
+        return list(dict.fromkeys(candidates))
     # Sitemap XML entries do not have anchors; accept only career-related same-origin <loc>s.
     if "<urlset" in (html or "").casefold() or "<sitemapindex" in (html or "").casefold():
         for loc in soup.find_all("loc"):

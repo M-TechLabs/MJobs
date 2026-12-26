@@ -139,7 +139,7 @@ _DOM_METRICS_SCRIPT = r"""body => {
   ).length;
   const formCount = doc.querySelectorAll('form').length;
   const customVisualCount = Array.from(
-    doc.querySelectorAll('canvas, img, svg, picture')
+    doc.querySelectorAll('form canvas, form img, form svg, form picture')
   ).filter(visible).length;
   const challengeCount = doc.querySelectorAll(
     '[class*="captcha" i], [id*="captcha" i], [class*="turnstile" i], ' +
@@ -479,6 +479,8 @@ def observe_rendered_form(
                         and accessibility_available == AVAILABLE_ABSENT):
                     if metrics["form_count"] != 1:
                         return _uncertain("OBSERVER_FORM_BOUNDARY_AMBIGUOUS")
+                    if not metrics["custom_visual_count"]:
+                        return _uncertain("OBSERVER_SCREENSHOT_EMPTY")
                     form_locator = page.locator("form").first
                     box = form_locator.bounding_box(
                         timeout=_remaining_ms(deadline, check),

@@ -3,11 +3,12 @@ from copy import deepcopy
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 
 from apps.api.main import create_app
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from services.discovery.search_history import record_search_history
 from tests.integration.test_spine import PROFILE
 
@@ -54,6 +55,32 @@ class CampaignAnalyticsApiTests(unittest.TestCase):
                 "updated_at": "2026-10-07T09:00:00Z",
             },
         }
+
+    def test_run_labels_require_captured_source_identity_and_drilldown_is_bounded(self):
+        source = "greenhouse:synthetic"
+        configured_source = identity("greenhouse", "synthetic")
+        for number in range(2):
+            run = self._run(f"scoped-{number}", source=source, new_jobs=number + 1)
+            run["campaign_snapshot"]["source_ids"] = [configured_source]
+            record_search_history(self.store, run)
+        out_of_scope = self._run("unlinked", source=source, new_jobs=100)
+        out_of_scope["campaign_snapshot"]["source_ids"] = [identity("greenhouse", "other")]
+        record_search_history(self.store, out_of_scope)
+
+        with patch("services.discovery.campaign_analytics._MAX_DRILLDOWN_RECORDS", 1):
+            response = self.client.get("/profiles/fixture/campaign-analytics")
+        self.assertEqual(response.status_code, 200, response.text)
+        groups = {group["source"]: group for group in response.json()["campaigns"]}
+        self.assertEqual(set(groups), {configured_source, source})
+        linked = groups[configured_source]
+        self.assertEqual(linked["source_label"], source)
+        self.assertEqual(linked["sample_sizes"]["search_runs"], 2)
+        self.assertEqual(linked["discovered_jobs"], 3)
+        self.assertEqual(len(linked["drilldown"]["search_runs"]), 1)
+        self.assertTrue(linked["drilldown"]["search_runs_truncated"])
+        self.assertFalse(linked["drilldown"]["truncated"])
+        self.assertEqual(groups[source]["discovered_jobs"], 100)
+        self.assertEqual(groups[source]["drilldown"]["search_runs"][0]["run_id"], "unlinked")
 
     def test_campaign_analytics_is_deduplicated_scoped_and_time_bounded(self):
         first = self._run("run-one")
@@ -157,6 +184,15 @@ class CampaignAnalyticsApiTests(unittest.TestCase):
                 ],
                 "attribution_coverage": "DISCOVERY_ONLY",
                 "drilldown": {
+                    "search_runs": [
+                        {"run_id": "run-one", "finished_at": "2026-10-08T12:00:00.000000+00:00",
+                         "status": "COMPLETED", "results": 3, "new_jobs": 2, "duplicates": 1,
+                         "campaign_configuration_version": None},
+                        {"run_id": "run-two", "finished_at": "2026-10-09T12:00:00.000000+00:00",
+                         "status": "COMPLETED", "results": None, "new_jobs": None, "duplicates": 1,
+                         "campaign_configuration_version": None},
+                    ],
+                    "search_runs_truncated": False,
                     "qualified_matches": [],
                     "applications": [],
                     "responses": [],

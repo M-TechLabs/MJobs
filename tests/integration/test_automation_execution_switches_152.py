@@ -4,7 +4,7 @@ import os
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
+from unittest.mock import Mock, patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -18,8 +18,7 @@ from services.discovery.matching import recalculate
 from services.discovery.pipeline import discover
 from tests.integration.test_company_monitoring_recovery import MonitoringFixture
 from tests.integration.test_spine import PROFILE
-from workers.dispatch import enqueue_operation
-from workers.dispatch import _pending_operations
+from workers.dispatch import _pending_operations, dispatch_pending, enqueue_operation
 from workers.tasks import execute_operation
 
 
@@ -203,7 +202,82 @@ class QueuedPrepareExecutionSwitchTests(unittest.TestCase):
         )
 
 
-class QueuedDocumentExecutionSwitchTests(unittest.TestCase):
+class RestartedQueueSwitchCase(unittest.TestCase):
+    def pending(self):
+        with self.store.engine.connect() as connection:
+            return {row["id"] for row in _pending_operations(connection)}
+
+    def operation(self, operation_id):
+        with self.store.engine.connect() as connection:
+            return connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one()
+
+    def restart_and_requeue_once(self, operation_id, switch):
+        before = self.operation(operation_id)
+        self.assertEqual((before["state"], before["attempt_count"]), ("QUEUED", 0))
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        self.addCleanup(self.store.engine.dispose)
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root,
+            "redis://127.0.0.1:1/0", operation_mode="PERSONAL",
+        ))
+        self.addCleanup(self.client.close)
+        saved = self.client.get("/profiles/fixture/automation-switches")
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertIs(saved.json()["switches"][switch], False)
+        self.assertEqual(self.operation(operation_id), before)
+        self.assertNotIn(operation_id, self.pending())
+
+        # The original RQ delivery returned PAUSED. Its finished job still
+        # exists until the dispatcher replaces it with the resumed delivery.
+        finished = Mock()
+        finished.get_status.return_value = "finished"
+        jobs = {operation_id: finished}
+        finished.delete.side_effect = lambda: jobs.pop(operation_id)
+
+        def record_delivery(task, delivered_id, *, job_id, **options):
+            self.assertEqual(task, "workers.tasks.execute_operation")
+            self.assertEqual(delivered_id, operation_id)
+            self.assertEqual(job_id, operation_id)
+            self.assertNotIn(job_id, jobs)
+            jobs[job_id] = Mock()
+            jobs[job_id].get_status.return_value = "queued"
+
+        def tick(expected):
+            self.assertEqual(dispatch_pending(self.store, "redis://fixture/0"),
+                             {"status": "DISPATCHED", "count": expected})
+
+        with (
+            patch("workers.dispatch.Redis"),
+            patch("workers.dispatch.Job.fetch", side_effect=lambda key, connection: jobs[key]) as fetch,
+            patch("workers.dispatch.Queue") as queue,
+        ):
+            enqueue = queue.return_value.enqueue
+            enqueue.side_effect = record_delivery
+            tick(0)
+            fetch.assert_not_called()
+            enqueue.assert_not_called()
+            put_switches(self.client, **{switch: True})
+            tick(1)
+            finished.delete.assert_called_once_with()
+            put_switches(self.client, **{switch: True})
+            self.assertIn(operation_id, self.pending())
+            tick(0)
+            enqueue.assert_called_once()
+        queued = self.operation(operation_id)
+        self.assertEqual((queued["state"], queued["attempt_count"]), ("QUEUED", 0))
+        self.assertEqual(queued["params"], before["params"])
+
+    def assert_completed_once(self, operation_id):
+        row = self.operation(operation_id)
+        self.assertEqual((row["state"], row["attempt_count"]), ("COMPLETED", 1))
+        self.assertNotIn(operation_id, self.pending())
+
+
+class QueuedDocumentExecutionSwitchTests(RestartedQueueSwitchCase):
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="mjobs-doc-execution-switch-")
         self.addCleanup(self.temp.cleanup)
@@ -231,10 +305,6 @@ class QueuedDocumentExecutionSwitchTests(unittest.TestCase):
     def set_document_generation(self, enabled):
         put_switches(self.client, document_generation_enabled=enabled)
 
-    def pending(self):
-        with self.store.engine.connect() as connection:
-            return {row["id"] for row in _pending_operations(connection)}
-
     def test_queued_resume_extraction_blocks_when_document_generation_is_off(self):
         operation_id = enqueue_operation(
             self.store, "RESUME_EXTRACT_QUEUED", "resume-automation-switch", {
@@ -255,7 +325,7 @@ class QueuedDocumentExecutionSwitchTests(unittest.TestCase):
         self.assertEqual(result["status"], "PAUSED", result)
         extract.assert_not_called()
 
-        self.set_document_generation(True)
+        self.restart_and_requeue_once(operation_id, "document_generation_enabled")
         with patch("workers.tasks.extract_for_operation", return_value={"result": "extracted"}) as extract, \
                 patch("workers.tasks.persist_result") as persist:
             result = self.execute(operation_id)
@@ -263,6 +333,7 @@ class QueuedDocumentExecutionSwitchTests(unittest.TestCase):
             extract.assert_called_once()
             persist.assert_called_once()
         self.assertEqual(self.execute(operation_id)["status"], "ALREADY_CLAIMED_OR_CAPACITY")
+        self.assert_completed_once(operation_id)
         self.assertEqual(self.store.count("resume_extraction_results"), 0)
 
     def test_queued_uploaded_comparison_blocks_when_document_generation_is_off(self):
@@ -293,7 +364,7 @@ class QueuedDocumentExecutionSwitchTests(unittest.TestCase):
         self.assertEqual(result["status"], "PAUSED", result)
         compare.assert_not_called()
 
-        self.set_document_generation(True)
+        self.restart_and_requeue_once(operation_id, "document_generation_enabled")
         with patch("workers.tasks.compare_for_operation", return_value={"result": "compared"}) as compare, \
                 patch("workers.tasks.complete_result", return_value=True) as complete:
             result = self.execute(operation_id)
@@ -301,14 +372,16 @@ class QueuedDocumentExecutionSwitchTests(unittest.TestCase):
             compare.assert_called_once()
             complete.assert_called_once()
         self.assertEqual(self.execute(operation_id)["status"], "ALREADY_CLAIMED_OR_CAPACITY")
+        self.assert_completed_once(operation_id)
         self.assertEqual(self.store.count("uploaded_comparison_results"), 0)
 
 
-class QueuedCompanyMonitoringSwitchTests(unittest.TestCase):
+class QueuedCompanyMonitoringSwitchTests(RestartedQueueSwitchCase):
     def setUp(self):
         self.fixture = MonitoringFixture()
         self.addCleanup(self.fixture.close)
         self.store = self.fixture.store
+        self.root = self.fixture.root
         self.client = TestClient(create_app(
             self.store, "http://127.0.0.1:1", self.fixture.root,
             "redis://127.0.0.1:1/0", operation_mode="PERSONAL",
@@ -317,10 +390,6 @@ class QueuedCompanyMonitoringSwitchTests(unittest.TestCase):
 
     def set_company_discovery(self, enabled):
         put_switches(self.client, company_discovery_enabled=enabled)
-
-    def pending(self):
-        with self.store.engine.connect() as connection:
-            return {row["id"] for row in _pending_operations(connection)}
 
     def test_queued_company_refresh_pauses_and_resumes_same_operation(self):
         self.fixture.configure()
@@ -343,7 +412,7 @@ class QueuedCompanyMonitoringSwitchTests(unittest.TestCase):
         self.assertEqual(self.store.count("source_quality_observations"), 0)
         self.assertIsNone(self.fixture.monitor()["completed_operation_id"])
 
-        self.set_company_discovery(True)
+        self.restart_and_requeue_once(operation_id, "company_discovery_enabled")
         with patch.dict(os.environ, self.fixture.env), patch.object(
             PublicCompanyClient, "_request_once", side_effect=self.fixture.fetch,
         ) as resumed_fetch:
@@ -353,6 +422,7 @@ class QueuedCompanyMonitoringSwitchTests(unittest.TestCase):
         with patch.dict(os.environ, self.fixture.env):
             self.assertEqual(execute_operation(operation_id)["status"],
                              "ALREADY_CLAIMED_OR_CAPACITY")
+        self.assert_completed_once(operation_id)
 
     def queued_automatic_rediscovery(self):
         self.fixture.configure()
@@ -423,7 +493,7 @@ class QueuedCompanyMonitoringSwitchTests(unittest.TestCase):
         self.assertEqual(paused["status"], "PAUSED", paused)
         fetch.assert_not_called()
 
-        self.set_company_discovery(True)
+        self.restart_and_requeue_once(operation_id, "company_discovery_enabled")
         self.fixture.pages["/careers"] = (
             '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
         )
@@ -436,6 +506,7 @@ class QueuedCompanyMonitoringSwitchTests(unittest.TestCase):
         with patch.dict(os.environ, self.fixture.env):
             self.assertEqual(execute_operation(operation_id)["status"],
                              "ALREADY_CLAIMED_OR_CAPACITY")
+        self.assert_completed_once(operation_id)
 
     def test_unattributed_company_discovery_fails_closed_before_egress(self):
         save_switches(self.store, company_discovery_enabled=True)

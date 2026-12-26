@@ -61,11 +61,11 @@ class DocumentsLocaleBrowserTests(unittest.TestCase):
         )
         return store
 
-    def _open_documents_tab(self, page, origin, *, profile_id='fixture'):
+    def _open_documents_tab(self, page, origin, *, profile_id='fixture', nav_label='Documents'):
         page.goto(origin, wait_until='domcontentloaded')
         page.evaluate(f"localStorage.setItem('mjobs-profile', '{profile_id}')")
         page.reload(wait_until='domcontentloaded')
-        page.get_by_role('button', name='Documents', exact=True).click()
+        page.get_by_role('button', name=nav_label, exact=True).click()
         return page.locator('section#documents.documents-screen')
 
     def _install_local_only_route(self, context, origin, external):
@@ -129,7 +129,7 @@ class DocumentsLocaleBrowserTests(unittest.TestCase):
 
                         # Full reload keeps Spanish UI and <html lang="es">.
                         page.reload(wait_until='domcontentloaded')
-                        page.get_by_role('button', name='Documents', exact=True).click()
+                        page.get_by_role('button', name='Documentos', exact=True).click()
                         section = page.locator('section#documents.documents-screen')
                         expect(page.locator('html')).to_have_attribute('lang', 'es')
                         expect(
@@ -178,7 +178,7 @@ class DocumentsLocaleBrowserTests(unittest.TestCase):
                         self._install_local_only_route(es_context, origin, external)
                         es_page = es_context.new_page()
                         es_page.on('pageerror', lambda err: page_errors.append(str(err)))
-                        es_section = self._open_documents_tab(es_page, origin)
+                        es_section = self._open_documents_tab(es_page, origin, nav_label='Documentos')
                         expect(es_page.locator('html')).to_have_attribute('lang', 'es')
                         expect(
                             es_section.get_by_role(

@@ -9,6 +9,7 @@ import {
   Field,
   StatusChip,
 } from './ui/components';
+import { useLocale } from './i18n/locale-context';
 
 export const documentKinds: Record<string, string> = {
   BASE_RESUME: 'Base resume',
@@ -55,6 +56,8 @@ export function DocumentLibrary({
   onEditApplication?: (applicationId: string) => void;
   onSummaryChange?: (summary: DocumentLibrarySummary) => void;
 }) {
+  const { t } = useLocale();
+  const copy = t.documentLibrary;
   const [library, setLibrary] = useState<Library>({ uploaded: [], generated: [] });
   const [kind, setKind] = useState('SUPPORTING_DOCUMENT');
   const [series, setSeries] = useState('');
@@ -106,7 +109,7 @@ export function DocumentLibrary({
   async function store() {
     if (!file) return;
     if (!file.size || file.size > 10 * 1024 * 1024) {
-      throw new Error('Document must be nonempty and no larger than 10 MiB.');
+      throw new Error(copy.fileTooLargeError);
     }
     await api(path, {
       method: 'POST',
@@ -141,14 +144,11 @@ export function DocumentLibrary({
   );
 
   return (
-    <section className="ledger-section documents-library" aria-label="Document library" aria-labelledby={headingId}>
+    <section className="ledger-section documents-library" aria-label={copy.title} aria-labelledby={headingId}>
       <div className="ledger-section-heading">
         <div>
-          <h2 id={headingId}>Document library</h2>
-          <p>
-            Keep original files and their versions together. Earlier versions remain unchanged.
-            Uploading never verifies career facts or approves a document for submission.
-          </p>
+          <h2 id={headingId}>{copy.title}</h2>
+          <p>{copy.description}</p>
         </div>
         {saved && (
           <div className="ledger-section-action">
@@ -158,7 +158,7 @@ export function DocumentLibrary({
               disabled={busy}
               onClick={() => void action('Refreshing document library', refresh)}
             >
-              Refresh library
+              {copy.refreshLibrary}
             </Button>
           </div>
         )}
@@ -166,16 +166,17 @@ export function DocumentLibrary({
 
       {!saved ? (
         <EmptyState
-          title="Save your profile first"
-          reason="Save your profile before adding documents."
+          title={t.common.saveProfileTitle}
+          reason={copy.saveProfileReason}
         />
       ) : (
         <>
           <div className="documents-upload-bar">
             <div className={`documents-upload-fields${series ? ' is-existing-series' : ''}`}>
-              <Field id={`${fieldPrefix}-kind`} label="Document type">
+              <Field id={`${fieldPrefix}-kind`} label={copy.documentType}>
                 <select
-                  aria-label="Document type"
+                  aria-label={copy.documentType}
+                  data-upload-kind="true"
                   value={kind}
                   disabled={busy}
                   onChange={e => {
@@ -183,19 +184,19 @@ export function DocumentLibrary({
                     setSeries('');
                   }}
                 >
-                  {Object.entries(documentKinds).map(([key, name]) => (
-                    <option key={key} value={key}>{name}</option>
+                  {Object.keys(documentKinds).map(key => (
+                    <option key={key} value={key}>{copy.kinds[key as keyof typeof copy.kinds] ?? documentKinds[key]}</option>
                   ))}
                 </select>
               </Field>
-              <Field id={`${fieldPrefix}-collection`} label="Document collection">
+              <Field id={`${fieldPrefix}-collection`} label={copy.documentCollection}>
                 <select
-                  aria-label="Document collection"
+                  aria-label={copy.documentCollection}
                   value={series}
                   disabled={busy}
                   onChange={e => setSeries(e.target.value)}
                 >
-                  <option value="">New collection</option>
+                  <option value="">{copy.newCollection}</option>
                   {groups
                     .filter(row => row.document_kind === kind)
                     .map(row => (
@@ -204,10 +205,10 @@ export function DocumentLibrary({
                 </select>
               </Field>
               {!series && (
-                <Field id={`${fieldPrefix}-label`} label="Document label">
+                <Field id={`${fieldPrefix}-label`} label={copy.documentLabel}>
                   <input
                     maxLength={200}
-                    placeholder="e.g., Platform resume"
+                    placeholder={copy.labelPlaceholder}
                     value={label}
                     disabled={busy}
                     onChange={e => setLabel(e.target.value)}
@@ -218,7 +219,7 @@ export function DocumentLibrary({
             <div className="documents-upload-submit">
               <Field
                 id={`${fieldPrefix}-file`}
-                label="Choose a document (PDF, DOCX or TXT; up to 10 MiB)"
+                label={copy.chooseDocument}
               >
                 <input
                   ref={input}
@@ -235,7 +236,7 @@ export function DocumentLibrary({
                   disabled={busy || !file}
                   onClick={() => void action('Storing document', store)}
                 >
-                  Store document
+                  {copy.storeDocument}
                 </Button>
               </div>
             </div>
@@ -244,9 +245,9 @@ export function DocumentLibrary({
           {error && (
             <div className="documents-error-slot">
               <ErrorState
-                title="Document library error"
+                title={copy.errorTitle}
                 problem={error}
-                recovery="Check that the file is nonempty, under 10 MiB, and PDF, DOCX, or TXT, then try again."
+                recovery={copy.errorRecovery}
               />
             </div>
           )}
@@ -255,11 +256,11 @@ export function DocumentLibrary({
             <section
               key={group.series_id}
               className="documents-collection"
-              aria-label={group.label + ' collection'}
+              aria-label={`${group.label} ${copy.collectionSuffix}`}
             >
               <div className="documents-collection-head">
                 <h3>{group.label}</h3>
-                <StatusChip variant="attribute">{documentKinds[group.document_kind]}</StatusChip>
+                <StatusChip variant="attribute">{copy.kinds[group.document_kind as keyof typeof copy.kinds] ?? documentKinds[group.document_kind]}</StatusChip>
               </div>
               <div className="documents-rows">
                 {library.uploaded
@@ -269,9 +270,9 @@ export function DocumentLibrary({
                     <div className="document documents-row" key={row.revision_id}>
                       <div className="documents-row-main">
                         <div className="documents-row-copy">
-                          <strong>Version {row.version} · {row.filename}</strong>
+                          <strong>{copy.versionLabel} {row.version} · {row.filename}</strong>
                           <p className="documents-row-meta">
-                            Stored unreviewed · {row.format.toUpperCase()} ·{' '}
+                            {copy.storedUnreviewed} · {row.format.toUpperCase()} ·{' '}
                             <time dateTime={row.version_created_at}>
                               {new Date(row.version_created_at).toLocaleString()}
                             </time>
@@ -282,7 +283,7 @@ export function DocumentLibrary({
                             className="button-link"
                             href={path + '/' + encodeURIComponent(row.revision_id)}
                           >
-                            Download original version {row.version}
+                            {copy.downloadOriginalPrefix} {row.version}
                           </a>
                           {['BASE_RESUME', 'MASTER_RESUME', 'TAILORED_RESUME', 'COVER_LETTER'].includes(
                             row.document_kind,
@@ -291,16 +292,16 @@ export function DocumentLibrary({
                               type="button"
                               variant="secondary"
                               disabled={busy}
-                              aria-label={`Upload revised version of ${row.label} version ${row.version}`}
+                              aria-label={`${copy.uploadRevisedVersionOf} ${row.label} ${copy.versionWord} ${row.version}`}
                               onClick={() => uploadEditedVersion(row)}
                             >
-                              Upload revised version
+                              {copy.uploadRevisedVersion}
                             </Button>
                           )}
                         </div>
                       </div>
                       <details className="documents-disclosure">
-                        <summary>File checksum</summary>
+                        <summary>{copy.fileChecksum}</summary>
                         <code className="documents-hash">SHA-256: {row.sha256}</code>
                       </details>
                     </div>
@@ -311,30 +312,24 @@ export function DocumentLibrary({
 
           <div className="documents-generated-block">
             <div className="documents-subhead">
-              <h3>Generated application documents</h3>
-              <p>
-                These retain their application revision and original profile snapshot. Generic
-                generated resumes are not labeled as tailored.
-              </p>
+              <h3>{copy.generatedTitle}</h3>
+              <p>{copy.generatedDescription}</p>
             </div>
             {generatedApplications.map(application => (
               <section key={application.application_id} className="documents-application-group">
                 <div className="documents-application-head">
                   <div>
                     <h4>{application.job_title} · {application.company}</h4>
-                    <p>
-                      Open the saved application to review its documents and, if needed, explicitly
-                      prepare a new immutable revision. Earlier generated versions remain unchanged.
-                    </p>
+                    <p>{copy.applicationNote}</p>
                   </div>
                   {onEditApplication && (
                     <Button
                       type="button"
                       variant="secondary"
-                      aria-label={`Open saved application for ${application.job_title} at ${application.company}`}
+                      aria-label={`${copy.openSavedApplicationFor} ${application.job_title} ${copy.openSavedApplicationAt} ${application.company}`}
                       onClick={() => onEditApplication(application.application_id)}
                     >
-                      Open saved application
+                      {copy.openSavedApplication}
                     </Button>
                   )}
                 </div>
@@ -349,8 +344,8 @@ export function DocumentLibrary({
 
           {!library.uploaded.length && !library.generated.length && (
             <EmptyState
-              title="No documents yet"
-              reason="No documents stored for this profile."
+              title={copy.noDocumentsTitle}
+              reason={copy.noDocumentsReason}
             />
           )}
         </>

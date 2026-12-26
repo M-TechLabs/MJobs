@@ -407,6 +407,15 @@ class ProfileRestoreTests(unittest.TestCase):
             finally:
                 store.engine.dispose()
 
+    def test_receipt_attribution_is_export_only_and_cannot_restore_verified_evidence(self):
+        payload = _payload()
+        payload["applications"][0]["receipt_attribution"] = "reported by you"
+        plan = build_restore_plan(payload, "restored-profile")
+        self.assertNotIn("receipt_attribution", plan["history"]["applications"][0])
+        payload["applications"][0]["receipt_attribution"] = "verified"
+        with self.assertRaises(ProfileRestoreError):
+            preview_profile_restore(payload)
+
     def test_preview_is_value_free_bounded_and_reports_fixed_sections(self):
         payload = _payload()
 

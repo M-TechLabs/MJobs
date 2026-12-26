@@ -33,8 +33,9 @@ from services.discovery.sources.structured_text import structured_text
 class OcrFallbackRequired(Exception):
     """One labelled image-only description needs the final OCR rung."""
 
-    def __init__(self, card_index):
+    def __init__(self, card_index, card_count):
         self.card_index = card_index
+        self.card_count = card_count
         super().__init__("OCR_FALLBACK_REQUIRED")
 
 
@@ -178,7 +179,7 @@ def _accessibility_dom_postings(content: str, page_url: str, origin: str,
     if len(cards) > _MAX_ITEMS_PER_PAGE:
         raise SourceError("BROWSER_ITEM_LIMIT")
     card_ids = {id(card) for card in cards}
-    for card_index, card in enumerate(cards):
+    for card in cards:
         parent = card.parent
         while parent is not None:
             if id(parent) in card_ids:
@@ -188,7 +189,7 @@ def _accessibility_dom_postings(content: str, page_url: str, origin: str,
     postings = []
     identities = set()
     urls = set()
-    for card in cards:
+    for card_index, card in enumerate(cards):
         headings = [
             node for node in card.find_all(True)
             if node.name in _HEADING_TAGS or "heading" in _roles(node)
@@ -222,9 +223,25 @@ def _accessibility_dom_postings(content: str, page_url: str, origin: str,
             images = description_value.find_all("img")
             if len(images) != 1:
                 raise SourceError("SOURCE_PAYLOAD_INVALID")
+            image = images[0]
+            # A referenced name may live outside the card. Do not attest
+            # absence when its accessible text cannot be isolated here.
+            if (description_value.has_attr("aria-labelledby")
+                    or description_value.has_attr("aria-describedby")
+                    or description_value.select_one("[aria-labelledby], [aria-describedby]")):
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            if any(node is not image and node.get("aria-label", "").strip()
+                   for node in description_value.find_all(True)):
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            for attr in ("aria-label", "alt", "title"):
+                label = image.get(attr)
+                if isinstance(label, str) and label.strip():
+                    description = _required_text(structured_text(label), 50_000)
+                    break
+        if not description:
             ocr_text = (ocr_text_by_card or {}).get(card_index)
             if not isinstance(ocr_text, str) or not ocr_text.strip():
-                raise OcrFallbackRequired(card_index)
+                raise OcrFallbackRequired(card_index, len(cards))
             description = structured_text(ocr_text)
             if not description:
                 raise SourceError("SOURCE_PAYLOAD_INVALID")
@@ -295,13 +312,27 @@ class AccessibilityDomCollection(BrowserCollection):
             if page is None or not callable(page_call):
                 raise SourceError("SOURCE_PAYLOAD_INVALID") from None
             self.check()
-            selector = page.locator("article, [role='article']")
-            card_count = len(BeautifulSoup(content, "html.parser").find_all(
-                lambda node: getattr(node, "name", None) and _is_card(node)))
-            if page_call(selector, "count") != card_count:
+            selector = page.locator("article, [role~='article' i]")
+            if page_call(selector, "count") != fallback.card_count:
                 raise SourceError("SOURCE_PAYLOAD_INVALID")
             card = page_call(selector, "nth", fallback.card_index)
-            screenshot = page_call(card, "screenshot", type="png")
+            # Never import headings, links or another job's text into the
+            # description. Reject ambiguous, unloaded or oversized images
+            # before allocating a screenshot, and reject DOM changes.
+            image = page_call(card, "locator", "dd img, [role~='definition' i] img")
+            if page_call(image, "count") != 1:
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            verify_image = """(img, html) => {
+                const {width, height} = img.getBoundingClientRect();
+                return img.complete && img.naturalWidth > 0 && getComputedStyle(img).visibility === 'visible' &&
+                    width >= 1 && height >= 1 && width <= 2400 && height <= 2400 &&
+                    width * height <= 4000000 && document.documentElement.outerHTML === html;
+            }"""
+            if page_call(image, "evaluate", verify_image, content) is not True:
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            screenshot = page_call(image, "screenshot", type="png")
+            if page_call(image, "evaluate", verify_image, content) is not True:
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
             self.check()
             from services.applications.form_ocr import recognize_source_image
             result = recognize_source_image(

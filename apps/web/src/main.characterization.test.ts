@@ -90,10 +90,10 @@ describe('web entrypoint characterization', () => {
     expect(savedSearchesPanelSource).toContain('{!viewOnly && (');
   });
 
-  it('keeps the document root and startup initialization order', () => {
+  it('initializes the theme before mounting the localized app in the document root', () => {
     expect(indexSource).toContain('<div id="root"></div>');
     expect(mainSource).toMatch(
-      /initializeTheme\(\);\s*createRoot\(document\.getElementById\('root'\)!\)\.render\(<React\.StrictMode><App\/><\/React\.StrictMode>\);/,
+      /initializeTheme\(\);\s*createRoot\(document\.getElementById\('root'\)!\)\.render\(<React\.StrictMode><LocaleProvider><App\/><\/LocaleProvider><\/React\.StrictMode>\);/,
     );
   });
 
