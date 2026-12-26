@@ -223,7 +223,8 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
             ))
 
     def _receipt(self, application_id, campaign_id, configuration_version=None,
-                 *, timestamp="2026-10-08T12:00:00Z", document_version=1):
+                 *, timestamp="2026-10-08T12:00:00Z", document_version=1,
+                 target=None, include_target=True):
         self._audit_counter += 1
         payload = {
             "document_version": document_version,
@@ -234,6 +235,15 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
             },
         }
         with self.store.engine.begin() as connection:
+            if include_target:
+                application = connection.execute(select(
+                    m.applications.c.profile_id, m.applications.c.target,
+                ).where(m.applications.c.id == application_id)).mappings().one()
+                payload["application_context"] = {
+                    "profile_id": application["profile_id"],
+                    "application_id": application_id,
+                    "target": target if target is not None else application["target"],
+                }
             connection.execute(m.audit.insert().values(
                 id=f"prepared-receipt-{self._audit_counter}",
                 entity_id=application_id,
@@ -244,17 +254,34 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
 
     def _tracking(self, application_id, status, timestamp, sequence,
                   request_id, *, profile_id="fixture",
-                  attribution="USER_REPORTED"):
+                  attribution="USER_REPORTED", target=None,
+                  include_target=True):
         with self.store.engine.begin() as connection:
+            payload = {"status": status, "attribution": attribution,
+                       "sequence": sequence}
+            if include_target:
+                application = connection.execute(select(
+                    m.applications.c.profile_id, m.applications.c.target,
+                ).where(m.applications.c.id == application_id)).mappings().one()
+                payload["application_context"] = {
+                    "profile_id": application["profile_id"],
+                    "application_id": application_id,
+                    "target": target if target is not None else application["target"],
+                }
             connection.execute(m.audit.insert().values(
                 id=identity("application-tracking-event", profile_id,
                             application_id, request_id),
                 entity_id=identity("application-tracking", profile_id, application_id),
                 action="APPLICATION_PIPELINE_STATUS",
-                payload={"status": status, "attribution": attribution,
-                         "sequence": sequence},
+                payload=payload,
                 timestamp=timestamp,
             ))
+
+    def _set_application_target(self, application_id, target):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.applications.update().where(
+                m.applications.c.id == application_id,
+            ).values(target=target))
 
     def _observe_outcome(self, application_id, kind, observed_at, request_id, *,
                          profile_id="fixture"):
@@ -716,6 +743,133 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
         self.assertEqual(
             (unknown["application_id"], unknown["target"]),
             ("app-mock-unknown", "MOCK"),
+        )
+
+    def test_event_time_targets_survive_route_target_change(self):
+        for job_id in ("job-route-mock", "job-route-real"):
+            self._job(job_id, "feed-a")
+        self._application("app-route-mock", "job-route-mock",
+                          created_at="2026-10-08T12:00:00Z", target="MOCK")
+        self._receipt("app-route-mock", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T12:00:00Z")
+        self._application("app-route-real", "job-route-real",
+                          created_at="2026-10-08T13:00:00Z", target="REAL")
+        self._receipt("app-route-real", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T13:00:00Z")
+        self._tracking("app-route-mock", "RECRUITER_CONTACT",
+                       "2026-10-09T09:00:00Z", 1, "route-mock-response")
+        self._tracking("app-route-mock", "OFFER",
+                       "2026-10-09T11:00:00Z", 2, "route-mock-offer")
+        self._tracking("app-route-real", "RECRUITER_CONTACT",
+                       "2026-10-09T10:00:00Z", 1, "route-real-response")
+        self._tracking("app-route-real", "OFFER",
+                       "2026-10-09T12:00:00Z", 2, "route-real-offer")
+
+        # Simulate a later route save mutating the current application row only;
+        # historical analytics must retain the target recorded at event time.
+        self._set_application_target("app-route-mock", "REAL")
+        self._set_application_target("app-route-real", "MOCK")
+
+        report, = self._report(
+            "2026-10-08T00:00:00Z", "2026-10-10T00:00:00Z",
+        )["campaigns"]
+        self.assertEqual(report["applications"], 2)
+        self.assertEqual(report["responses"], 2)
+        self.assertEqual(report["interviews"], 0)
+        self.assertEqual(report["outcomes"], {
+            "offers": 2, "rejections": 0, "withdrawals": 0, "unknown": 0,
+        })
+        self.assertEqual(report["local_only"], {
+            "applications": 1,
+            "responses": 1,
+            "interviews": 0,
+            "outcomes": {
+                "offers": 1, "rejections": 0, "withdrawals": 0, "unknown": 0,
+            },
+        })
+        drilldown = report["drilldown"]
+        self.assertEqual(
+            {item["application_id"]: item["target"]
+             for item in drilldown["applications"]},
+            {"app-route-mock": "MOCK", "app-route-real": "REAL"},
+        )
+        self.assertEqual(
+            {item["application_id"]: item["target"]
+             for item in drilldown["responses"]},
+            {"app-route-mock": "MOCK", "app-route-real": "REAL"},
+        )
+        self.assertEqual(
+            {item["application_id"]: item["target"]
+             for item in drilldown["outcomes"]["offers"]},
+            {"app-route-mock": "MOCK", "app-route-real": "REAL"},
+        )
+
+    def test_legacy_and_resume_outcome_rows_without_target_stay_unknown(self):
+        for job_id in ("job-legacy-target", "job-resume-only"):
+            self._job(job_id, "feed-a")
+        self._application("app-legacy-target", "job-legacy-target",
+                          created_at="2026-10-08T12:00:00Z", target="MOCK")
+        self._receipt("app-legacy-target", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T12:00:00Z", include_target=False)
+        self._tracking("app-legacy-target", "RECRUITER_CONTACT",
+                       "2026-10-09T09:00:00Z", 1, "legacy-target-response",
+                       include_target=False)
+        self._tracking("app-legacy-target", "OFFER",
+                       "2026-10-09T11:00:00Z", 2, "legacy-target-offer",
+                       include_target=False)
+        self._application("app-resume-only", "job-resume-only",
+                          created_at="2026-10-08T13:00:00Z", target="REAL")
+        self._receipt("app-resume-only", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T13:00:00Z", include_target=False)
+        self._observe_outcome("app-resume-only", "RESPONSE",
+                              "2026-10-09T10:00:00Z", "legacy-resume-response")
+
+        # Even opposite current-row targets must not label or filter old rows.
+        self._set_application_target("app-legacy-target", "REAL")
+        self._set_application_target("app-resume-only", "MOCK")
+
+        report, = self._report(
+            "2026-10-08T00:00:00Z", "2026-10-10T00:00:00Z",
+        )["campaigns"]
+        self.assertEqual(report["applications"], 2)
+        self.assertEqual(report["responses"], 2)
+        self.assertEqual(report["outcomes"], {
+            "offers": 1, "rejections": 0, "withdrawals": 0, "unknown": 1,
+        })
+        self.assertEqual(report["local_only"], {
+            "applications": 0,
+            "responses": 0,
+            "interviews": 0,
+            "outcomes": {
+                "offers": 0, "rejections": 0, "withdrawals": 0, "unknown": 0,
+            },
+        })
+        drilldown = report["drilldown"]
+        self.assertEqual(
+            {item["application_id"]: item["target"]
+             for item in drilldown["applications"]},
+            {"app-legacy-target": "UNKNOWN", "app-resume-only": "UNKNOWN"},
+        )
+        self.assertEqual(
+            {item["application_id"]: item["target"]
+             for item in drilldown["responses"]},
+            {"app-legacy-target": "UNKNOWN", "app-resume-only": "UNKNOWN"},
+        )
+        self.assertEqual(
+            {item["application_id"]: item["target"]
+             for item in drilldown["outcomes"]["offers"]},
+            {"app-legacy-target": "UNKNOWN"},
+        )
+        self.assertEqual(
+            [(item["application_id"], item["record_kind"], item["target"])
+             for item in drilldown["responses"]],
+            [("app-legacy-target", "PIPELINE_STATUS", "UNKNOWN"),
+             ("app-resume-only", "OBSERVED_OUTCOME", "UNKNOWN")],
+        )
+        unknown, = drilldown["outcomes"]["unknown"]
+        self.assertEqual(
+            (unknown["application_id"], unknown["target"]),
+            ("app-resume-only", "UNKNOWN"),
         )
 
     def _source_candidate(self, job_id, label, *, timestamp, resolved_source):
