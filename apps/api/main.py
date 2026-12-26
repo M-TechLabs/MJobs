@@ -232,6 +232,9 @@ BROWSER_SECURITY_HEADERS = {
         "base-uri 'self'; form-action 'self'"
     ),
 }
+PUBLIC_HOST_SECURITY_HEADERS = {
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+}
 
 CREDENTIAL_PROBE_MAX_IN_FLIGHT = 4
 
@@ -268,13 +271,22 @@ class LocalOriginMiddleware:
             await self.app(scope, receive, send)
             return
 
+        request = Request(scope, receive)
+        public_request = bool(self.public_host and request.url.hostname == self.public_host)
+        if public_request:
+            # Cloudflare terminates TLS at the edge and forwards plain HTTP to
+            # the API. Treat the configured public host as its HTTPS origin so
+            # generated absolute URLs and redirects never downgrade to http://.
+            scope["scheme"] = "https"
+
         async def send_with_security_headers(message):
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 headers.update(BROWSER_SECURITY_HEADERS)
+                if public_request:
+                    headers.update(PUBLIC_HOST_SECURITY_HEADERS)
             await send(message)
 
-        request = Request(scope, receive)
         # Different HTTP components can select different duplicate values. Never
         # authorize a request using only the first security-relevant header.
         if any(len(request.headers.getlist(name)) > 1 for name in
@@ -287,7 +299,6 @@ class LocalOriginMiddleware:
         referer = request.headers.get("referer")
         unsafe_method = request.method not in ("GET", "HEAD", "OPTIONS")
         expected_origin = str(request.base_url).rstrip("/")
-        public_request = bool(self.public_host and request.url.hostname == self.public_host)
         if public_request:
             # The authenticated Cloudflare HTTPS origin terminates TLS at the edge.
             expected_origin = f"https://{self.public_host}"
@@ -1352,19 +1363,24 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     ))
     from apps.api.dice_preview import create_dice_preview_router
     app.include_router(create_dice_preview_router(store, operation_mode))
-    hosts = ["127.0.0.1", "localhost", "api", "testserver"]
+    hosts = ["127.0.0.1", "localhost", "api"]
     if public_host:
         hosts.append(public_host)
+    else:
+        hosts.append("testserver")
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
     app.add_middleware(LocalOriginMiddleware, public_host=public_host)
 
     @app.exception_handler(Exception)
-    async def unexpected_error(_, error):
+    async def unexpected_error(request: Request, error):
         # ServerErrorMiddleware emits unhandled 500s outside user middleware.
         # Apply the same privacy policy explicitly and never reflect exception
         # details, which can contain database parameters or applicant content.
+        headers = dict(BROWSER_SECURITY_HEADERS)
+        if public_host and request.url.hostname == public_host:
+            headers.update(PUBLIC_HOST_SECURITY_HEADERS)
         return JSONResponse({"detail": "Internal server error"}, status_code=500,
-                            headers=BROWSER_SECURITY_HEADERS)
+                            headers=headers)
 
     @app.exception_handler(ValueError)
     async def invalid(_, error):
