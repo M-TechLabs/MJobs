@@ -17,8 +17,8 @@ from tests.integration.test_spine import PROFILE
 
 
 DIST = Path(__file__).resolve().parents[2] / "apps/web/dist"
-# The browser origin stays inside Playwright routing. ASGI sees the normal loopback host.
-BROWSER_ORIGIN = "http://mjobs-fixture.test"
+# Chromium needs a secure context for startup UUIDs. Playwright still intercepts browser requests.
+BROWSER_ORIGIN = "http://127.0.0.1:49152"
 TEST_CLIENT_ORIGIN = "http://127.0.0.1"
 PROFILE_ID = PROFILE["id"]
 CAMPAIGN_ID = "mixed-targets"
@@ -92,7 +92,7 @@ def _campaign_readback(tmp_path):
 
 def test_loopback_readback_returns_exact_synthetic_campaign_records(tmp_path):
     with _campaign_readback(tmp_path) as (_, client):
-        assert client.get("/settings", headers={"Host": urlsplit(BROWSER_ORIGIN).netloc}).status_code == 400
+        assert client.get("/settings", headers={"Host": "mjobs-fixture.test"}).status_code == 400
         settings = client.get("/settings").raise_for_status().json()
         assert settings["operation_mode"] == "FIXTURE"
         assert settings["external_submission_enabled"] is False
