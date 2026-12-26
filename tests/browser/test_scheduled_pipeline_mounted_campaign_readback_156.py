@@ -1,8 +1,8 @@
 """Scheduled search to persisted seven-stage flow to mounted React readback (#156).
 
-Isolated local preview check composed from reviewed 9271454a7 and 9f8a0ddd1,
-with the exact #2282 draft delta as a local declared dependency. Only fictional
-seams are substituted:
+Isolated local preview check composed from reviewed 9271454a7 and 9f8a0ddd1
+on verified main c65a36a3ed1efe22ded29014255056856c93cf0c, where #2282 merged.
+Only fictional seams are substituted:
 
 * the reviewed test-only ``FixtureMockATSRegistry`` subclass from
   ``tests.integration.test_scheduled_continuous_pipeline_156`` (the public
