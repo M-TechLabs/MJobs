@@ -1,3 +1,4 @@
+import { AutoSubmitNotice } from './auto-submit-notice';
 import React, { useCallback, useEffect, useRef, useState } from 'react';
 import { api } from './api';
 
@@ -170,20 +171,20 @@ export function ApplicationAutomationModePreference({
     <h3>Application automation preference</h3>
     <p>Profile {profileId} · application {applicationId}</p>
     <label htmlFor="application-automation-mode">Preferred application mode</label>
-    <select id="application-automation-mode" value={visible.draft ?? ''} disabled={visible.saving}
+    <select id="application-automation-mode" aria-describedby="auto-submit-notice" value={visible.draft ?? ''} disabled={visible.saving}
       onChange={event => setState(current => current.scope === scope && current.generation === generation.current
         ? {...current, draft: event.target.value ? event.target.value as AutomationMode : null, error: null, notice: null} : current)}>
       <option value="" disabled>Select a mode to change the preference</option>
       {MODES.map(mode => <option key={mode} value={mode}>{mode.replaceAll('_', ' ')}</option>)}
       <option value="AUTO_SUBMIT" disabled>Automatic submission unavailable</option>
     </select>
-    <p>Automatic submission is unavailable: {projection.available_modes.find(item => item.mode === 'AUTO_SUBMIT')?.reason}.</p>
+    <p id="auto-submit-notice"><AutoSubmitNotice /></p>
     {projection.mode === null && <p>No automation mode preference is saved.</p>}
     {visible.error && <p role="alert">{visible.error}</p>}
     {visible.notice && <p role="status">{visible.notice}</p>}
     <button type="button" disabled={visible.saving || visible.draft === null || visible.draft === projection.mode}
       onClick={() => void save()}>{visible.saving ? 'Saving preference…' : 'Save preference'}</button>{' '}
     <button type="button" disabled={visible.saving} onClick={refresh}>Reload saved preference</button>
-    <p>This setting saves your preference. Manual refuses automated form runs; Assisted allows dry-runs but no submission; Review before submit allows a run you approve. Application actions still use their own approval controls.</p>
+    <p>This setting saves your preference. Manual keeps form automation off. Assisted allows dry runs. Review before submit requires your approval for a run. Application actions still use their own approval controls.</p>
   </section>;
 }

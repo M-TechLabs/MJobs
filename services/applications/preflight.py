@@ -761,6 +761,27 @@ def persist_preflight(store, application_id: str, result: dict) -> None:
     answer_review = _safe_answer_review_metadata(result.get("answer_review"))
     if answer_review:
         payload["answer_review"] = answer_review
+    # Omitting supplied evidence turns a refusal into an unrestricted legacy
+    # preflight. Keep malformed evidence explicitly invalid without logging
+    # raw control names, values, or non-finite numbers.
+    if "min_field_classification_confidence" in result:
+        from services.applications.form_analysis import is_valid_confidence_score
+
+        score = result["min_field_classification_confidence"]
+        payload["min_field_classification_confidence"] = (
+            float(score) if is_valid_confidence_score(score) else None)
+    if "field_confidences" in result:
+        from services.applications.form_classification_receipts import (
+            _MOCK_STAGE_IDENTITIES,
+            has_acceptable_field_classification_confidence,
+        )
+
+        scores = result["field_confidences"]
+        payload["field_confidences"] = (
+            {key: float(value) for key, value in scores.items()}
+            if has_acceptable_field_classification_confidence(
+                scores, expected_identities=_MOCK_STAGE_IDENTITIES, minimum_confidence=0)
+            else {})
     snapshot = build_dynamic_form_snapshot(result)
     if snapshot is not None:
         payload.update({

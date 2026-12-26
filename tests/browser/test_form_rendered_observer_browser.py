@@ -117,6 +117,14 @@ class FormRenderedObserverBrowserTests(unittest.TestCase):
         self.assertIsNone(challenge.screenshot_png)
 
     def test_empty_or_ambiguous_form_boundary_holds_without_screenshot(self):
+        outside = observe_rendered_form(
+            f"<img alt='' src='{_data_uri_png(20, 20)}'><form style='height:120px'></form>",
+            capture_screenshot=True,
+        )
+        self.assertEqual(outside.status, STATUS_UNCERTAIN)
+        self.assertEqual(outside.reason, "OBSERVER_SCREENSHOT_EMPTY")
+        self.assertIsNone(outside.screenshot_png)
+
         empty_form = "<!doctype html><html><body><form></form></body></html>"
         empty = observe_rendered_form(empty_form, capture_screenshot=True)
         self.assertEqual(empty.status, STATUS_UNCERTAIN)

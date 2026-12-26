@@ -78,10 +78,10 @@ describe('global automation switches', () => {
       ['Document Generation', true], ['Application Prep', true], ['Auto Submit', false],
     ] as const) {
       expect((getByLabelText(region, `${label} switch`) as HTMLInputElement).checked).toBe(enabled);
-      expect(getByText(region, `${label}: ${enabled ? 'ON' : 'OFF'}`)).toBeTruthy();
+      expect(getByText(region, label === 'Auto Submit' ? 'Unavailable' : `${label}: ${enabled ? 'ON' : 'OFF'}`)).toBeTruthy();
     }
     expect(region.textContent).toContain(
-      'Auto Submit cannot enable external submission; external submission remains OFF under the existing safety gate.',
+      'External submission remains OFF. Saving preferences cannot enable auto-submit in MJobs 1.0.',
     );
     expect(getByRole(region, 'button', {name: 'Save automation switches'}).hasAttribute('disabled')).toBe(true);
 
@@ -103,7 +103,9 @@ describe('global automation switches', () => {
       },
     });
     expect(getByText(region, 'Discovery: OFF')).toBeTruthy();
-    expect(getByText(region, 'Auto Submit: ON')).toBeTruthy();
+    expect(getByText(region, 'Unavailable')).toBeTruthy();
+    expect(region.textContent).not.toContain('Auto Submit: ON');
+    expect((getByLabelText(region, 'Auto Submit switch') as HTMLInputElement).checked).toBe(true);
     expect(getByRole(region, 'status').textContent).toBe('Automation switches saved and reloaded.');
   });
 

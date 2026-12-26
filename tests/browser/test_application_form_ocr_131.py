@@ -1,4 +1,5 @@
 """Connected Chromium test for review-only OCR provenance in form review UI (MJ-REQ-131)."""
+import base64
 import hashlib
 import json
 from pathlib import Path
@@ -6,15 +7,18 @@ import tempfile
 import threading
 import time
 import unittest
+from unittest.mock import patch
 from urllib.parse import urlsplit
 import uuid
 
+from fastapi.testclient import TestClient
 from playwright.sync_api import expect, sync_playwright
 from sqlalchemy import update
 import uvicorn
 
 from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket, run_owned_browser_server
+from fixtures.form_scans import custom_rendered_form
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store, now
@@ -23,6 +27,7 @@ from services.applications.form_ocr import validate_form_ocr_result
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
+from workers.tasks import execute_operation
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -190,8 +195,70 @@ class ApplicationFormOcrReviewBrowserTests(unittest.TestCase):
             forbidden_texts=("tesseract",),
         )
 
+    @unittest.skipUnless(form_ocr.local_form_ocr_capability(), "Requires Linux Tesseract")
+    def test_worker_recognizes_rendered_image_and_ui_shows_only_provenance(self):
+        self._assert_ocr_provenance_readback(
+            source_precedence="OCR_FALLBACK_ELIGIBLE", ocr=None, image_alt="",
+            expected_texts=("OCR fallback eligible", "OCR text requires manual review",
+                            "tesseract (eng)", "Review-only provenance"),
+            forbidden_texts=("Portfolio link", "data:image/png"),
+        )
+
+    def test_worker_skips_same_image_when_accessible_text_exists(self):
+        self._assert_ocr_provenance_readback(
+            source_precedence="SOURCE_DATA_AVAILABLE", ocr=None, image_alt="Portfolio link",
+            expected_texts=("Source data available",),
+            forbidden_texts=("tesseract", "Portfolio link", "data:image/png"),
+        )
+
+    def _run_image_review(self, app, store, root, application_id, image_alt, precedence):
+        image = base64.b64encode(custom_rendered_form()).decode("ascii")
+        html = (
+            '<form style="display:inline-block">'
+            f'<img style="display:block" alt="{image_alt}" src="data:image/png;base64,{image}">'
+            '</form>'
+        ).encode()
+        path = f"/profiles/fixture/applications/{application_id}/form-reviews"
+        with TestClient(app) as client:
+            queued = client.post(path, json={"request_id": "rendered-image"})
+            self.assertEqual(queued.status_code, 202, queued.text)
+            with (
+                patch.dict("os.environ", {
+                    "MJOBS_OPERATION_MODE": "FIXTURE",
+                    "MJOBS_DATABASE_URL": str(store.engine.url),
+                    "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+                    "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+                    "MJOBS_OUTPUT_DIR": str(root / "documents"),
+                }),
+                patch("workers.tasks.PublicCompanyClient") as transport,
+                patch.object(form_ocr, "_run_tool", wraps=form_ocr._run_tool) as tool,
+            ):
+                response = transport.return_value.get.return_value
+                response.url = LEVER_ROUTE
+                response.headers = {"content-type": "text/html"}
+                response.content = html
+                transport.return_value.allowed.side_effect = lambda url: url == LEVER_ROUTE
+                result = execute_operation(queued.json()["operation_id"])
+                self.assertEqual(result["status"], "COMPLETED")
+                transport.return_value.get.assert_called_once_with(LEVER_ROUTE)
+            latest = client.get(path + "/latest")
+            self.assertEqual(latest.status_code, 200, latest.text)
+            payload = latest.json()
+            self.assertEqual(payload["source_precedence"], precedence, payload["analysis"])
+            self.assertEqual(payload["analysis"]["status"], "REVIEW_REQUIRED")
+            self.assertEqual(store.count("application_attempts"), 0)
+            if image_alt:
+                tool.assert_not_called()
+                self.assertIsNone(payload["ocr"])
+            else:
+                tool.assert_called_once()
+                self.assertEqual(payload["ocr"]["reason"], "OCR_TEXT_REVIEW_REQUIRED")
+                self.assertTrue(payload["ocr"]["invoked"])
+                text = " ".join(line["text"] for line in payload["ocr"]["lines"])
+                self.assertIn("Portfolio link", text)
+
     def _assert_ocr_provenance_readback(
-        self, *, source_precedence, ocr, expected_texts, forbidden_texts,
+        self, *, source_precedence, ocr, expected_texts, forbidden_texts, image_alt=None,
     ):
         with tempfile.TemporaryDirectory(prefix="mjobs-ocr-review-browser-") as directory:
             root = Path(directory)
@@ -217,17 +284,15 @@ class ApplicationFormOcrReviewBrowserTests(unittest.TestCase):
                     connection.execute(update(m.applications).where(
                         m.applications.c.id == application_id,
                     ).values(target="REAL"))
-                _seed_ocr_review_receipt(
-                    store,
-                    profile_id="fixture",
-                    application_id=application_id,
-                    route_id=application["route_id"],
-                    route_url=LEVER_ROUTE,
-                    source_precedence=source_precedence,
-                    ocr=ocr,
-                )
-
                 app = create_app(store, "http://127.0.0.1:1", root, operation_mode="FIXTURE")
+                if image_alt is None:
+                    _seed_ocr_review_receipt(
+                        store, profile_id="fixture", application_id=application_id,
+                        route_id=application["route_id"], route_url=LEVER_ROUTE,
+                        source_precedence=source_precedence, ocr=ocr,
+                    )
+                else:
+                    self._run_image_review(app, store, root, application_id, image_alt, source_precedence)
                 sock = bound_browser_socket()
                 origin = f"http://127.0.0.1:{sock.getsockname()[1]}"
                 server = uvicorn.Server(uvicorn.Config(

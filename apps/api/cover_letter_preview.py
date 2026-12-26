@@ -10,6 +10,8 @@ from sqlalchemy import select
 from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import models as m
+from services.ai.tasks import AITask, AITaskConfiguration, AITaskRouter
+from services.documents.ai_cover_letter import select_cover_letter_facts
 from services.documents.cover_letter_preview import (
     approved_company_context_job, build_cover_letter_preview,
     cover_letter_preview_fingerprint,
@@ -79,7 +81,88 @@ def _company_identity_verified(store, job: dict, profile_id: str) -> bool:
             job.get("company"))
 
 
-def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRouter:
+def _build_cover_letter_preview_for_profile(
+    store, profile_id: str, profile: dict, job: dict, company_context,
+    *, expected_profile_version: str, expected_job_fingerprint: str,
+    company_identity_verified: bool, style: str, length: str,
+    router_factory=None,
+) -> dict:
+    options = dict(
+        expected_profile_version=expected_profile_version,
+        expected_job_fingerprint=expected_job_fingerprint,
+        approved_company_context=company_context,
+        company_identity_verified=company_identity_verified,
+        style=style,
+        length=length,
+    )
+    baseline = build_cover_letter_preview(
+        profile, job, profile.get("facts"), **options,
+    )
+    try:
+        configuration = AITaskConfiguration.from_mapping(
+            store.ai_task_settings(profile_id),
+        )
+        selection = configuration.for_task(AITask.COVER_LETTERS)
+    except (NoResultFound, TypeError, ValueError):
+        baseline["ai_task"] = {"task": "cover_letters", "status": "UNAVAILABLE"}
+        return baseline
+    if selection.provider == "disabled":
+        return baseline
+    try:
+        router = (
+            router_factory(configuration)
+            if router_factory is not None
+            else AITaskRouter(configuration)
+        )
+        fact_text_by_id = {
+            (row.get("fact_id") or row.get("id")): row.get("text")
+            for row in profile.get("facts") or []
+            if isinstance(row, dict)
+        }
+        approved_facts = [
+            {
+                "fact_id": source["fact_id"],
+                "text": fact_text_by_id.get(source.get("fact_id")),
+            }
+            for source in baseline["source_facts"]
+            if isinstance(source, dict)
+            and isinstance(fact_text_by_id.get(source.get("fact_id")), str)
+        ]
+        chosen = select_cover_letter_facts(
+            router, job=job, facts=approved_facts,
+            timeout_seconds=20.0,
+        )
+    except Exception:
+        chosen = {"status": "UNAVAILABLE", "fact_ids": []}
+    if chosen["status"] == "READY":
+        try:
+            assisted = build_cover_letter_preview(
+                profile, job, profile.get("facts"),
+                preferred_fact_ids=chosen["fact_ids"], **options,
+            )
+        except PreparationError:
+            chosen = {"status": "UNAVAILABLE", "fact_ids": []}
+        else:
+            assisted["ai_task"] = {
+                "task": "cover_letters",
+                "status": "READY",
+                "provider": selection.provider,
+                "model": selection.model,
+                "selected_fact_ids": list(chosen["fact_ids"]),
+            }
+            return assisted
+    baseline["ai_task"] = {
+        "task": "cover_letters",
+        "status": chosen["status"],
+        "provider": selection.provider,
+        "model": selection.model,
+    }
+    return baseline
+
+
+def create_cover_letter_preview_router(
+    store, output_dir: str | Path, *, router_factory=None,
+) -> APIRouter:
     """Build a preview exclusively from current local saved snapshots."""
     router = APIRouter()
 
@@ -89,16 +172,14 @@ def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRout
         try:
             job, company_context = approved_company_context_job(
                 store, _job(store, job_id), profile_id)
-            preview = build_cover_letter_preview(
-                profile,
-                job,
-                profile.get("facts"),
+            preview = _build_cover_letter_preview_for_profile(
+                store, profile_id, profile, job, company_context,
                 expected_profile_version=request.expected_profile_version,
                 expected_job_fingerprint=request.expected_job_fingerprint,
-                approved_company_context=company_context,
                 company_identity_verified=_company_identity_verified(store, job, profile_id),
                 style=request.style,
                 length=request.length,
+                router_factory=router_factory,
             )
         except PreparationError as error:
             status = _ERROR_STATUS.get(error.code, 422)
@@ -144,16 +225,14 @@ def create_cover_letter_preview_router(store, output_dir: str | Path) -> APIRout
             job, company_context = approved_company_context_job(
                 store, _job(store, application["job_id"]), profile_id,
             )
-            preview = build_cover_letter_preview(
-                profile,
-                job,
-                profile.get("facts"),
+            preview = _build_cover_letter_preview_for_profile(
+                store, profile_id, profile, job, company_context,
                 expected_profile_version=request.expected_profile_version,
                 expected_job_fingerprint=request.expected_job_fingerprint,
-                approved_company_context=company_context,
                 company_identity_verified=_company_identity_verified(store, job, profile_id),
                 style=request.style,
                 length=request.length,
+                router_factory=router_factory,
             )
             return materialize_reviewed_preview(
                 store,

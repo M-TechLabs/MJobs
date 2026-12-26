@@ -1,3 +1,4 @@
+import { AutoSubmitNotice } from './auto-submit-notice';
 import React from 'react';
 import { AutomationGlobalSwitches } from './automation-global-switches';
 import { SourceSubmissionPolicyEditor } from './source-submission-policy';
@@ -145,8 +146,8 @@ export function AutomationScreen({
         <SafetyCallout>
           <div className="automation-safety-body">
             <div className="automation-safety-copy">
-              <strong>{copy.manualReviewStrong}</strong>
-              <span>{copy.safetyCopy}</span>
+              <AutoSubmitNotice />
+              <span>{copy.scheduleSafety}</span>
             </div>
             <StatusChip
               variant={externalSubmissionEnabled === true ? 'stale' : 'safety'}

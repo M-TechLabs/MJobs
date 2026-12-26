@@ -448,9 +448,8 @@ export function SourceSubmissionPolicyEditor({
     </div>
 
     <p className="source-policy-safety-note">
-      These rows are preferences, not submission consent. Autosubmit still requires the
-      profile Auto Submit switch and the deployment external submission gate. Unknown or
-      unlisted providers use the fallback row.
+      These rows are preferences, not submission consent. Auto-submit is unavailable in MJobs 1.0
+      even when a box is checked. Unknown or unlisted providers use the fallback row.
     </p>
 
     <div className="source-policy-table-wrap">

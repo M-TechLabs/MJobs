@@ -7,9 +7,11 @@ import re
 from fastapi import APIRouter, Body, HTTPException
 from sqlalchemy.exc import NoResultFound
 
+from services.ai.tasks import AITask, AITaskConfiguration, AITaskRouter
 from services.answers.review import assess_answer_review, is_review_sensitive_question
 from services.answers.explicit_value_policy import recognize_explicit_question
 from services.career_profile.story_bank import StoryBankError, list_stories
+from services.documents.ai_free_form_answer import draft_free_form_answer
 from services.documents import answers as answer_service
 from services.documents.tailor import target_fingerprint
 
@@ -152,7 +154,61 @@ def _story_revision_binding(references):
     ))
 
 
-def create_application_answer_matching_router(store) -> APIRouter:
+def _approved_answer_inputs(profile):
+    facts, answers = [], []
+    for fact in profile.get("facts") or []:
+        if (not isinstance(fact, dict)
+                or fact.get("verified") is not True
+                or fact.get("user_approved") is not True
+                or isinstance(fact.get("confidence"), bool)
+                or not isinstance(fact.get("confidence"), (int, float))
+                or not 80 <= fact["confidence"] <= 100
+                or not isinstance(fact.get("source"), str)
+                or not fact["source"].strip()
+                or not isinstance(fact.get("text"), str)
+                or not fact["text"].strip()):
+            continue
+        fact_id = fact.get("fact_id") or fact.get("id")
+        if (not isinstance(fact_id, str) or not fact_id.strip()
+                or len(fact_id) > 128):
+            continue
+        facts.append({
+            "fact_id": fact_id,
+            "kind": fact.get("kind") if isinstance(fact.get("kind"), str) else "fact",
+            "text": fact["text"][:1000],
+        })
+        if len(facts) >= 50:
+            break
+    for answer in profile.get("answers") or []:
+        if (not isinstance(answer, dict)
+                or answer.get("verified") is not True
+                or answer.get("user_approved") is not True
+                or isinstance(answer.get("confidence"), bool)
+                or not isinstance(answer.get("confidence"), (int, float))
+                or not 80 <= answer["confidence"] <= 100
+                or not isinstance(answer.get("question"), str)
+                or not answer["question"].strip()
+                or is_review_sensitive_question(answer["question"])
+                or not isinstance(answer.get("text"), str)
+                or not answer["text"].strip()):
+            continue
+        answer_id = answer.get("id") or answer.get("answer_id")
+        if (not isinstance(answer_id, str) or not answer_id.strip()
+                or len(answer_id) > 128):
+            continue
+        answers.append({
+            "answer_id": answer_id,
+            "question": answer["question"][:2000],
+            "text": answer["text"][:1000],
+        })
+        if len(answers) >= 20:
+            break
+    return facts, answers
+
+
+def create_application_answer_matching_router(
+    store, *, router_factory=None,
+) -> APIRouter:
     """Build an advisory matching endpoint; selection and export remain separate."""
     router = APIRouter()
 
@@ -160,9 +216,13 @@ def create_application_answer_matching_router(store) -> APIRouter:
     def match_application_answers(profile_id: str, application_id: str,
                                   payload: object = Body(...)):
         if (not isinstance(payload, dict)
-                or set(payload) not in ({"question"}, {"question", "expected_fingerprint"})
+                or "question" not in payload
+                or set(payload) - {"question", "expected_fingerprint", "draft_with_ai"}
                 or not isinstance(payload.get("question"), str)
                 or not payload["question"].strip() or len(payload["question"]) > 2000):
+            raise HTTPException(422, {"code": "ANSWER_MATCH_INVALID_REQUEST"})
+        if ("draft_with_ai" in payload
+                and type(payload["draft_with_ai"]) is not bool):
             raise HTTPException(422, {"code": "ANSWER_MATCH_INVALID_REQUEST"})
         if ("expected_fingerprint" in payload
                 and (not isinstance(payload["expected_fingerprint"], str)
@@ -170,7 +230,8 @@ def create_application_answer_matching_router(store) -> APIRouter:
             raise HTTPException(422, {"code": "ANSWER_MATCH_INVALID_REVIEW_FINGERPRINT"})
         question = payload["question"].strip()
         explicit_question = recognize_explicit_question(question)
-        if is_review_sensitive_question(question) and explicit_question is None:
+        if is_review_sensitive_question(question) and (
+                explicit_question is None or payload.get("draft_with_ai") is True):
             raise HTTPException(422, {
                 "code": "ANSWER_MATCH_SENSITIVE_QUESTION",
                 "review_gate": {
@@ -217,6 +278,58 @@ def create_application_answer_matching_router(store) -> APIRouter:
                           if candidate["answer_id"] in matching_answer_ids]
         story_references = _story_reference_rows(store, profile_id)
 
+        ai_draft, ai_draft_status = None, None
+        if payload.get("draft_with_ai") is True:
+            try:
+                configuration = AITaskConfiguration.from_mapping(
+                    store.ai_task_settings(profile_id),
+                )
+                selection = configuration.for_task(AITask.FREE_FORM_ANSWERS)
+            except (NoResultFound, TypeError, ValueError):
+                ai_draft_status = "UNAVAILABLE"
+            else:
+                if selection.provider == "disabled":
+                    ai_draft_status = "DISABLED"
+                else:
+                    approved_facts, approved_answers = _approved_answer_inputs(profile)
+                    if not approved_facts:
+                        ai_draft_status = "UNAVAILABLE"
+                    else:
+                        try:
+                            router = (
+                                router_factory(configuration)
+                                if router_factory is not None
+                                else AITaskRouter(configuration)
+                            )
+                            result = draft_free_form_answer(
+                                router,
+                                question=question,
+                                job=job,
+                                approved_facts=approved_facts,
+                                approved_answers=approved_answers,
+                                timeout_seconds=20.0,
+                            )
+                        except Exception:
+                            result = {"status": "UNAVAILABLE"}
+                        if result.get("status") == "READY":
+                            ai_draft_status = "READY"
+                            ai_draft = {
+                                "answer": result["answer"],
+                                "cited_fact_ids": list(result["cited_fact_ids"]),
+                                "task": AITask.FREE_FORM_ANSWERS.value,
+                                "provider": selection.provider,
+                                "model": selection.model,
+                                "review_required": True,
+                                "saved": False,
+                                "approved": False,
+                            }
+                        else:
+                            ai_draft_status = (
+                                "DISABLED"
+                                if result.get("status") == "DISABLED"
+                                else "UNAVAILABLE"
+                            )
+
         try:
             current_profile = store.profile(profile_id)
             current_application = store.application(application_id)
@@ -257,7 +370,7 @@ def create_application_answer_matching_router(store) -> APIRouter:
                 409, {"code": "ANSWER_MATCH_CONTEXT_STALE"},
             )
 
-        return {
+        result = {
             "profile_id": profile_id,
             "application_id": application_id,
             "question": question,
@@ -269,5 +382,9 @@ def create_application_answer_matching_router(store) -> APIRouter:
             },
             "story_references": story_references,
         }
+        if payload.get("draft_with_ai") is True:
+            result["ai_draft_status"] = ai_draft_status
+            result["ai_draft"] = ai_draft
+        return result
 
     return router

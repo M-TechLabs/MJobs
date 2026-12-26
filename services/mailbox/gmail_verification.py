@@ -7,6 +7,7 @@ from datetime import datetime, timezone
 from email.utils import getaddresses, parsedate_to_datetime
 from html.parser import HTMLParser
 import json
+import logging
 import re
 import time
 from typing import Any, Mapping, Sequence
@@ -14,6 +15,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from services.credentials.private_http import private_credential_http
 
 MAX_PARTS = 40
 MAX_DEPTH = 8
@@ -154,6 +156,12 @@ class GmailReadonlyMailbox:
                 method, url, params=params, data=data, headers=headers,
                 timeout=httpx.Timeout(min(MAX_REQUEST_SECONDS, remaining)),
             ) as response:
+                # Only the fixed listing route identifies Gmail. Never log the
+                # request URL, message IDs, query parameters or response text.
+                if (method == "GET" and url == _MESSAGES_ENDPOINT
+                        and response.request.method == "GET"
+                        and response.request.url == httpx.URL(_MESSAGES_ENDPOINT, params=params)):
+                    logging.getLogger(__name__).info("Gmail message listing provider=gmail.googleapis.com")
                 return self._json(response, deadline)
         except GmailMailboxError:
             raise
@@ -209,7 +217,7 @@ class GmailReadonlyMailbox:
         """Fetch recent IDs, then headers, then only plausible candidate bodies."""
         deadline = time.monotonic() + MAX_SCAN_SECONDS
         try:
-            with self._client_factory(
+            with private_credential_http(), self._client_factory(
                 trust_env=False, follow_redirects=False,
                 timeout=httpx.Timeout(MAX_REQUEST_SECONDS),
             ) as client:
@@ -260,7 +268,7 @@ class GmailReadonlyMailbox:
 def revoke_gmail_refresh_token(refresh_token: str, client_factory=httpx.Client) -> bool:
     """Best-effort Google grant revocation; callers always remove local ciphertext."""
     try:
-        with client_factory(
+        with private_credential_http(), client_factory(
             trust_env=False, follow_redirects=False,
             timeout=httpx.Timeout(MAX_REQUEST_SECONDS),
         ) as client:

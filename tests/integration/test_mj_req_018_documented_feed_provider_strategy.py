@@ -18,7 +18,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.company_discovery.endpoints import machine_readable_job_endpoints
 from services.company_discovery.flywheel import discover_company_source
-from services.company_discovery.public_client import HTTPStatusError
+from services.company_discovery.public_client import HTTPStatusError, PublicFetchError
 from services.discovery.sources.collect import collect_source, configure_source
 from services.discovery.sources.contract import (
     CollectionStrategy,
@@ -382,6 +382,63 @@ def test_mislabeled_documented_feed_is_admitted_only_at_lower_structured_json_ti
         assert declaration["verification"]["precedence_order"] == 4
         assert declaration["verification"]["observed_media_type"] == "OTHER"
         assert declaration["verification"]["reasons"] == ["RESPONSE_MEDIA_TYPE_MISMATCH"]
+    finally:
+        store.engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "documentation_failure",
+    [PublicFetchError("ROBOTS_DENIED"), ValueError("COMPANY_DISCOVERY_URL_BLOCKED")],
+    ids=["public_fetch_error", "url_policy_error"],
+)
+def test_discovery_downgrades_when_external_documentation_fetch_fails(
+    tmp_path, monkeypatch, documentation_failure
+):
+    _forbid_browser(monkeypatch)
+    origin = "https://employer.example"
+    documentation_url = "https://developers.greenhouse.io/job-board.html"
+    attempted = []
+
+    def fail_documentation(url, _check):
+        attempted.append(url)
+        raise documentation_failure
+
+    monkeypatch.setattr(
+        "services.company_discovery.flywheel._fetch_external_feed_documentation",
+        fail_documentation,
+    )
+    store = _fixture_store(
+        tmp_path, f"documented-feed-doc-failure-{type(documentation_failure).__name__}.db"
+    )
+    try:
+        client = _OfflineClient(
+            _documented_feed_pages("application/feed+json"),
+            media_types={f"{origin}/jobs.json": "application/feed+json; charset=utf-8"},
+        )
+        result = discover_company_source(
+            store,
+            {"company_name": "Employer Example", "company_website": f"{origin}/"},
+            client,
+            profile_id=PROFILE["id"],
+        )
+        assert result["provider"] == "json_feed"
+        assert result["endpoint"] == f"{origin}/jobs.json"
+        assert result["jobs_imported"] == 1
+        assert attempted == [documentation_url]
+        with store.engine.connect() as connection:
+            audits = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+            )).scalars().all()
+        audit = next(row for row in audits if row.get("endpoint") == f"{origin}/jobs.json")
+        declaration = audit["feed_declaration"]
+        assert declaration["endpoint_documentation_verified"] is False
+        assert declaration["same_origin_declaration_verified"] is True
+        assert declaration["external_documentation_verified"] is False
+        assert declaration["external_documentation_url"] == documentation_url
+        assert declaration["verification"]["status"] == "COMPANY_DECLARED"
+        assert declaration["verification"]["precedence_tier"] == "PUBLIC_STRUCTURED_JSON"
+        assert declaration["verification"]["precedence_order"] == 4
+        assert declaration["verification"]["reasons"] == ["EXTERNAL_DOCUMENTATION_UNVERIFIED"]
     finally:
         store.engine.dispose()
 

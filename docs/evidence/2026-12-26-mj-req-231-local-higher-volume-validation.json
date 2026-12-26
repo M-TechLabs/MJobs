@@ -1,0 +1,326 @@
+{
+  "requirement_id": "MJ-REQ-231",
+  "issue": 232,
+  "record_scope": "LOCAL_VALIDATION_HANDOFF_PENDING_SEPARATE_REVIEW_AND_PUBLISHING",
+  "status": "LOCAL_PENDING_REVIEW",
+  "requirement_status": "PARTIAL",
+  "recorded_at_utc": "2026-12-26T06:04:45Z",
+  "tested_source_commit": "b01751912071b5080022d2ddb0abbb9c70d21b4c",
+  "branch": "local/mj-req-231-audit-plan",
+  "base_origin_main": "02cfbbf46e6c8a5c927a4c238925e55d6155051b",
+  "prior_local_review": "b01751912071b5080022d2ddb0abbb9c70d21b4c passed independent local query review; this handoff record is local and pending separate review and publishing.",
+  "preserved_reviewed_commits": [
+    "15eb32e3570809f7d9e0eb2c5d330b555c552f37",
+    "a5d452c54a7cf0adc64d6fb7c0ea4a20a706e69e",
+    "b01751912071b5080022d2ddb0abbb9c70d21b4c"
+  ],
+  "scope": "Local synthetic higher-volume validation handoff for the separately run API-only and headless browser harness phases on exact commit b01751912071b5080022d2ddb0abbb9c70d21b4c with a fresh pinned worktree-local web build.",
+  "build": {
+    "commands": [
+      "npm ci --prefix apps/web --no-audit --no-fund",
+      "npm run build --prefix apps/web"
+    ],
+    "exit_code": 0,
+    "node": "v27.0.0-alpha.0.0.0",
+    "npm": "12.2.3",
+    "package_lock_sha256": "C6A6F03DBF4B10754B65B8F00434D753A45ACBE3FAD37A588C8ECB8A4D96A866",
+    "dist_index_sha256": "B73111222D74186E44195EE81B8A180486DC0586C2435D84BF3B7E0F9635C1F4",
+    "assets": [
+      {
+        "name": "index-BF6o5zUD.css",
+        "bytes": 265909,
+        "sha256": "C4178849D961882836A65AF9B1B29DAB73DB04405AFB7F991A4B839687A081A6"
+      },
+      {
+        "name": "index-DznSm5d7.js",
+        "bytes": 1821750,
+        "sha256": "8B9F64FBA284231C26FD95994FDE209A57A3011139278697DD20D54DA3A3F842"
+      }
+    ],
+    "note": "Fresh pinned worktree-local Vite 8.4.4 production build on exact source commit; dist and node_modules are ignored and were not committed."
+  },
+  "synthetic_volume": {
+    "profile": "higher",
+    "companies": 1000,
+    "sources": 5000,
+    "jobs": 25000,
+    "postings": 250000,
+    "applications": 5000,
+    "audit_events": 3125,
+    "availability_observations": 125,
+    "total_rows": 314250,
+    "page_size": 40,
+    "jobs_ui_page_size": 200,
+    "storage": "temporary SQLite fixture volume.db inside an isolated worktree temp directory; synthetic data only"
+  },
+  "checks": [
+    {
+      "name": "higher_profile_api_only",
+      "result": "PASS",
+      "exit_code": 0,
+      "command": "python -m tools.verification.mj_req_231_volume_harness --profile higher --phase api",
+      "process_local_env": {
+        "MJOBS_RUN_MJREQ231_HIGHER_VOLUME": "1",
+        "MJOBS_MJREQ231_VOLUME_PROFILE": "higher",
+        "MJOBS_MJREQ231_VOLUME_SLOT": "mjobs-232-20261226T0545Z"
+      },
+      "observed_runtime_s": 8.9759,
+      "seed_s": 5.6037,
+      "timing_note": "Measured durations are observed local runtime under background host load only, not a comparative benchmark or SLA.",
+      "preflight": {
+        "allowed": true,
+        "status": "READY",
+        "profile": "higher",
+        "phase": "api",
+        "slot_present": true,
+        "required_free_memory_bytes": 4294967296,
+        "available_free_memory_bytes": 20655202304,
+        "web_dist_present": true
+      },
+      "seed_counts": {
+        "companies": 1000,
+        "sources": 5000,
+        "jobs": 25000,
+        "postings": 250000,
+        "applications": 5000,
+        "audit_events": 3125,
+        "availability_observations": 125
+      },
+      "readback": {
+        "jobs": {
+          "page1_rows": 40,
+          "page2_rows": 40,
+          "pages_disjoint": true,
+          "deterministic_order": true,
+          "page1_s": 0.3767,
+          "page2_s": 0.1484
+        },
+        "application_history": {
+          "total_count": 5000,
+          "page1_rows": 40,
+          "page2_rows": 40,
+          "pages_disjoint": true,
+          "deterministic_order": true,
+          "legacy_rows": 200,
+          "legacy_pending_count": 5000,
+          "page1_s": 0.0235,
+          "page2_s": 0.0238
+        },
+        "company_source_view": {
+          "total_count": 5000,
+          "page1_rows": 40,
+          "page2_rows": 40,
+          "pages_disjoint": true,
+          "deterministic_order": true,
+          "legacy_rows": 100,
+          "page1_s": 0.1215,
+          "sql_bounds": {
+            "history_rows": 800,
+            "history_limit": 800,
+            "availability_rows": 40,
+            "availability_limit": 40,
+            "max_other_rows": 40
+          },
+          "sql_plans": [
+            {
+              "kind": "company_source_history",
+              "returned_rows": 800,
+              "scans_audit_events": false,
+              "uses_audit_index": true,
+              "plan": [
+                "CO-ROUTINE anon_1",
+                "CO-ROUTINE (subquery-9)",
+                "CO-ROUTINE company_source_history_actions",
+                "COMPOUND QUERY",
+                "LEFT-MOST SUBQUERY",
+                "SCAN CONSTANT ROW",
+                "UNION ALL",
+                "SCAN CONSTANT ROW",
+                "UNION ALL",
+                "SCAN CONSTANT ROW",
+                "UNION ALL",
+                "SCAN CONSTANT ROW",
+                "UNION ALL",
+                "SCAN CONSTANT ROW",
+                "UNION ALL",
+                "SCAN CONSTANT ROW",
+                "SCAN company_source_history_actions",
+                "SEARCH audit_events USING INDEX ix_audit_events_action_entity_timestamp (action=? AND entity_id=?)",
+                "USE TEMP B-TREE FOR ORDER BY",
+                "SCAN (subquery-9)",
+                "SCAN anon_1",
+                "USE TEMP B-TREE FOR ORDER BY"
+              ]
+            },
+            {
+              "kind": "profile_company_association",
+              "returned_rows": 0,
+              "scans_audit_events": false,
+              "uses_audit_index": true,
+              "plan": [
+                "SEARCH audit_events USING INDEX ix_audit_events_action_entity_timestamp (action=? AND entity_id=?)",
+                "USE TEMP B-TREE FOR DISTINCT"
+              ]
+            }
+          ]
+        }
+      },
+      "fixture_cleanup": {
+        "temporary_directory_removed": true,
+        "leftover_mjobs_231_dirs": 0,
+        "leftover_harness_python_processes": 0
+      }
+    },
+    {
+      "name": "higher_profile_browser_headless",
+      "result": "PASS",
+      "exit_code": 0,
+      "command": "python -m tools.verification.mj_req_231_volume_harness --profile higher --phase browser",
+      "process_local_env": {
+        "MJOBS_RUN_MJREQ231_HIGHER_VOLUME": "1",
+        "MJOBS_MJREQ231_VOLUME_PROFILE": "higher",
+        "MJOBS_MJREQ231_VOLUME_SLOT": "mjobs-232-browser-20261226T0602Z"
+      },
+      "observed_runtime_s": 16.8309,
+      "seed_s": 5.0372,
+      "timing_note": "Measured durations are observed local runtime under background host load only, not a comparative benchmark or SLA.",
+      "preflight": {
+        "allowed": true,
+        "status": "READY",
+        "profile": "higher",
+        "phase": "browser",
+        "slot_present": true,
+        "required_free_memory_bytes": 4294967296,
+        "available_free_memory_bytes": 20164808704,
+        "web_dist_present": true
+      },
+      "browser": "headless Chromium on a loopback-bound local API; all non-loopback requests aborted by the harness",
+      "readback": {
+        "dom_rows": {
+          "jobs": 200,
+          "applications": 40,
+          "sources": 40
+        },
+        "api_pages": {
+          "jobs": {
+            "requests": 6,
+            "distinct_ids": 400,
+            "page_row_counts": [200]
+          },
+          "application_history": {
+            "requests": 7,
+            "distinct_ids": 80,
+            "page_row_counts": [40]
+          },
+          "company_sources": {
+            "requests": 6,
+            "distinct_ids": 80,
+            "page_row_counts": [40]
+          },
+          "legacy_application_page_rows": []
+        },
+        "heap": {
+          "before_bytes": 8480308,
+          "workspace_samples_bytes": {
+            "jobs": [8480308, 9036196, 9102476, 9111064],
+            "application_history": [6758732, 6973916, 7010348, 7042264],
+            "company_sources": [11340632, 13297984, 13676584, 13767648]
+          },
+          "workspace_spreads_bytes": {
+            "jobs": 630756,
+            "application_history": 283532,
+            "company_sources": 2427016
+          },
+          "workspace_spread_limit_bytes": 4194304,
+          "session_samples_bytes": [
+            8480308,
+            9036196,
+            9102476,
+            9111064,
+            6758732,
+            6973916,
+            7010348,
+            7042264,
+            11340632,
+            13297984,
+            13676584,
+            13767648
+          ],
+          "session_spread_bytes": 7008916,
+          "session_limit_bytes": 12582912,
+          "forced_heap_bytes": 45817680,
+          "forced_growth_bytes": 32050032,
+          "forced_growth_rejected": true
+        }
+      },
+      "fixture_cleanup": {
+        "temporary_directory_removed": true,
+        "leftover_mjobs_231_dirs": 0,
+        "leftover_harness_python_processes": 0
+      }
+    }
+  ],
+  "fixture_retention_and_cleanup": {
+    "retained_fixture_database": false,
+    "mechanism": "prepared_volume_store creates tempfile.TemporaryDirectory(prefix='mjobs-231-higher-'), puts volume.db and browser outputs inside it, and disposes the store and temporary directory in finally blocks.",
+    "cleanup_verified": {
+      "after_api_run_leftover_dirs": 0,
+      "after_browser_run_leftover_dirs": 0,
+      "leftover_harness_python_processes": 0
+    },
+    "slot_handling": "Slot identifiers were process-local environment values only; the harness writes no slot receipt or lease file, and each exclusive host slot was released after reporting completion."
+  },
+  "prior_local_verification_on_exact_commit": {
+    "note": "Targeted checks run earlier on b01751912; not rerun for this handoff.",
+    "history_parity_index_postgres_compile_tests": "4 passed",
+    "company_source_view_scale_232_tests": "7 passed, 38 subtests passed",
+    "reviewed_origin_provenance_tests": "5 passed, 5 skipped (skips are not passes)",
+    "harness_unit_tests": "12 passed",
+    "smoke_browser_phase": "PASS on fresh pinned build"
+  },
+  "closure_assessment": {
+    "can_support": [
+      "Local SQLite evidence on exact b01751912071b5080022d2ddb0abbb9c70d21b4c that the higher synthetic profile (250,000 postings, 25,000 canonical jobs, 5,000 company sources, 5,000 applications) serves 40-row cursor pages with deterministic order, bounded legacy caps, and bounded page-scoped audit SQL rows.",
+      "Local SQLite EXPLAIN QUERY PLAN evidence that both page-scoped audit queries use ix_audit_events_action_entity_timestamp with no SCAN audit_events.",
+      "Local headless Chromium loopback fixture evidence that mounted retrieval at the higher profile keeps DOM rows, API page sizes, and GC-stabilized workspace/session heap spreads within the harness limits and rejects the forced-growth negative control.",
+      "Local reproducibility metadata: exact source commit, package-lock and built asset hashes, seed counts, commands, process-local slot identifiers, and verified temporary fixture cleanup."
+    ],
+    "cannot_support": [
+      "Native PostgreSQL execution, PostgreSQL EXPLAIN plans, JSON operator behavior, or PostgreSQL scale validation at this higher volume (native PostgreSQL remains NOT_RUN; existing PostgreSQL evidence is separate and lower volume).",
+      "Hosted CI/required checks, hosted secret scan or dependency review, full test suites, or independent non-author review of this handoff record.",
+      "Production multi-user latency or throughput SLAs; observed durations are local runtime only and the SQLite in-process API fixture plus 4 MiB/12 MiB heap thresholds are local harness limits, not production guarantees.",
+      "Canonical acceptance changes, issue closure, or publication: issue 232 remains open/PARTIAL and this record is local pending separate review and publishing."
+    ],
+    "required_before_232_closure": [
+      "Native PostgreSQL validation at the intended scale and affected query plans/parity.",
+      "Required hosted checks, independent non-author review, and authorization to publish/update canonical status.",
+      "Any remaining scope/acceptance gaps for MJ-REQ-231 beyond this local synthetic API and headless browser evidence."
+    ]
+  },
+  "not_run": [
+    "native PostgreSQL / native services at higher volume",
+    "hosted CI checks and secret scan/dependency review",
+    "full test suites",
+    "Docker or local gitleaks binary",
+    "production / multi-user latency and sustained load",
+    "publication, issue writes, canonical acceptance updates"
+  ],
+  "limitations": [
+    "This is a LOCAL_PENDING_REVIEW handoff record, not a canonical acceptance claim; issue 232 stays open/PARTIAL.",
+    "Both high phases used a single-process temporary SQLite fixture on the exact source commit; no reruns occurred.",
+    "Elapsed times were observed under concurrent background host work and are not comparative benchmarks or SLAs.",
+    "Heap thresholds (4 MiB per workspace, 12 MiB session) are local regression bounds; forced positive control was rejected.",
+    "Native PostgreSQL and hosted checks remain NOT_RUN and cannot be inferred from these results."
+  ],
+  "safety": {
+    "synthetic_data_only": true,
+    "headless_browser_only": true,
+    "loopback_only": true,
+    "no_external_submissions": true,
+    "no_docker": true,
+    "no_publication": true,
+    "no_canonical_acceptance_or_issue_writes": true,
+    "no_old_evidence_or_diagnostics_accessed": true,
+    "fixtures_disposed": true
+  }
+}

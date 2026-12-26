@@ -59,6 +59,20 @@ class _ObservedContext:
         def observed(route):
             request = route.request
             self._record(route)
+            if (self._recorder.mutation in {"required_empty", "mandatory_error"}
+                    and request.method == "GET" and "/ats/apply/" in request.url):
+                response = route.fetch()
+                change = ('email.value = "";' if self._recorder.mutation == "required_empty"
+                          else 'email.setCustomValidity("Invalid fixture field");')
+                injected = f"""<script>
+                document.querySelector('[name="reviewed"]').addEventListener("change", () => {{
+                  const email = document.querySelector('[name="email"]');
+                  {change}
+                }});
+                </script>"""
+                route.fulfill(response=response,
+                              body=response.text().replace("</form>", injected + "</form>"))
+                return
             if (self._recorder.mutation in {
                     "contact", "contact_on_review_click",
                 }
@@ -104,10 +118,16 @@ class _ObservedContext:
                     "review_tamper_remote",
                     "review_tamper_resume",
                     "review_tamper_cover",
+                    "review_tamper_name",
+                    "review_tamper_email",
                 }
                     and request.method == "GET" and "/ats/apply/" in request.url):
                 response = route.fetch()
-                if self._recorder.mutation == "review_tamper_country":
+                if self._recorder.mutation == "review_tamper_name":
+                    mutation_body = 'document.querySelector("[name=name]").value = "Other Applicant";'
+                elif self._recorder.mutation == "review_tamper_email":
+                    mutation_body = 'document.querySelector("[name=email]").value = "other@example.invalid";'
+                elif self._recorder.mutation == "review_tamper_country":
                     mutation_body = (
                         'const country = document.querySelector(\'[name="country"]\');'
                         'country.add(new Option("Canada", "Canada"));'
@@ -328,7 +348,11 @@ class MockApplicationValidation135Tests(unittest.TestCase):
             store = Store(f"sqlite:///{(root / 'test.db').as_posix()}")
             store.migrate()
             store.bind_workspace_mode("FIXTURE")
-            store.save_profile(PROFILE)
+            store.save_profile({**PROFILE, "preferences": {"application_rules": {
+                "enabled": True,
+                "rules": [{"id": "minimum", "field": "match_score", "op": "gte",
+                           "value": 101 if mutation == "profile_denied" else 0}],
+            }}})
             try:
                 recorder = _FlowRecorder(mutation)
                 decisions = []
@@ -636,6 +660,14 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         # 10. automation policy permits submission
         self.assertEqual(len(run["decisions"]), 1)
         self.assertTrue(run["decisions"][0]["allowed"])
+        rule, = self._audits(run, "APPLICATION_RULES_EVALUATED")
+        self.assertEqual((rule["source"], rule["decision"]), ("PROFILE", "ALLOWED"))
+        self.assertEqual(rule["profile_version"], application["profile_version"])
+        self.assertEqual(preflight["document_version"], application["document_version"])
+        self.assertEqual(receipts[0]["attempt_id"], run["attempts"][0]["id"])
+        self.assertEqual(receipts[0]["questionnaire_sha256"], preflight["metadata_fingerprint"])
+        for key in ("profile_version", "document_version", "route_id"):
+            self.assertEqual(receipts[0][key], application[key])
         self.assertEqual(
             run["decisions"][0]["external_submissions_enabled"], False)
         self.assertEqual(len(self._audits(run, "SUBMITTING")), 1)
@@ -705,6 +737,32 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                     blocked_action["attempts"][0]["state"], "SUBMISSION_UNCONFIRMED")
                 self.assertEqual(
                     self._audits(blocked_action, "APPLICATION_SUBMITTED"), [])
+
+    def test_independent_required_identity_contact_error_and_profile_gates(self):
+        for mutation in ("required_empty", "review_tamper_name", "review_tamper_email",
+                         "mandatory_error", "profile_denied"):
+            with self.subTest(mutation=mutation):
+                run = self._run_flow(mutation=mutation)
+                denied = mutation == "profile_denied"
+                self.assertEqual(run["application"]["state"], "REVIEW_REQUIRED", run["error"])
+                self.assertEqual(run["request_counts"], {"review": int(denied), "submit": 0})
+                self.assertEqual(run["receipt"], {"status": "not_found"})
+                self.assertEqual(self._audits(run, "SUBMITTING"), [])
+                self.assertEqual(self._audits(run, "APPLICATION_SUBMITTED"), [])
+                if denied:
+                    self.assertIsNone(run["error"])
+                    decision, = run["decisions"]
+                    self.assertFalse(decision["allowed"])
+                    self.assertIn("APPLICATION_RULES_DENIED", decision["reasons"])
+                    rule, = self._audits(run, "APPLICATION_RULES_EVALUATED")
+                    self.assertEqual((rule["source"], rule["decision"]), ("PROFILE", "DENIED"))
+                    self.assertEqual(rule["outcomes"][0]["rule_id"], "minimum")
+                    self.assertFalse(rule["outcomes"][0]["passed"])
+                else:
+                    self.assertEqual(run["decisions"], [])
+                    self.assertIsInstance(run["error"], ApplicationValidationError)
+                    if mutation in {"required_empty", "mandatory_error"}:
+                        self.assertEqual(str(run["error"]), "Mock form validation failed")
 
     def test_mock_ats_blocks_payload_tampering_and_policy_denial(self):
         # 1/4/5/6: Click-time tampering of required answers or uploaded PDFs

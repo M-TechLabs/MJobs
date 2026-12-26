@@ -1,4 +1,4 @@
-import {useEffect, useState, type FormEvent} from 'react';
+import {useEffect, useRef, useState, type FormEvent} from 'react';
 import {api} from './api';
 
 export type CampaignConfiguration = {
@@ -107,6 +107,326 @@ type StageSpec = {
 type Request = (path: string) => Promise<CampaignAnalyticsReport>;
 const defaultRequest: Request = path => api<CampaignAnalyticsReport>(path);
 
+export const PIPELINE_FLOW_STAGES = [
+  'discovery','evaluation','preparation','form_fill','validation','confirmation','tracking',
+] as const;
+export type PipelineFlowStage = typeof PIPELINE_FLOW_STAGES[number];
+const PIPELINE_FLOW_STAGE_LABELS: Record<PipelineFlowStage, string> = {
+  discovery: 'Discovery',
+  evaluation: 'Evaluation',
+  preparation: 'Preparation',
+  form_fill: 'Form fill',
+  validation: 'Validation',
+  confirmation: 'Confirmation',
+  tracking: 'Tracking',
+};
+export type PipelineFlowMockRun = {
+  application_id: string;
+  job_id: string | null;
+  operation_id: string | null;
+  mode: string | null;
+  operation_state: string | null;
+  attempt_state: string | null;
+  form_fill_completed: boolean;
+  validation_completed: boolean;
+  confirmation_verified: boolean;
+};
+export type PipelineFlowConfirmation = {
+  application_id: string;
+  job_id: string | null;
+  state: string;
+  confirmation_reference: string | null;
+  submission_count: number | null;
+};
+export type PipelineFlowTracking = {
+  application_id: string;
+  job_id: string | null;
+  pipeline_tracking_status: string | null;
+  pipeline_tracking_attribution: string | null;
+};
+export type PipelineFlowReadback = {
+  discovery_operation_id: string;
+  profile_id: string;
+  stage_status: Record<PipelineFlowStage, boolean>;
+  mock_runs: PipelineFlowMockRun[];
+  confirmations: PipelineFlowConfirmation[];
+  tracking: PipelineFlowTracking[];
+  application_ids: string[];
+  external_submission_enabled: boolean;
+  truncated: boolean;
+};
+type FlowRequest = (path: string) => Promise<unknown>;
+const defaultFlowRequest: FlowRequest = path => api<unknown>(path);
+const FLOW_IDENTITY_ERROR = 'FLOW_READBACK_SCOPE_MISMATCH';
+const FLOW_RESPONSE_ERROR = 'FLOW_READBACK_INVALID';
+const MAX_FLOW_RECORDS = 100;
+
+function isRecord(value: unknown): value is Record<string, unknown> {
+  return typeof value === 'object' && value !== null && !Array.isArray(value);
+}
+function invalidFlow(): never {
+  throw new Error(FLOW_RESPONSE_ERROR);
+}
+function validFlowId(value: unknown): value is string {
+  return typeof value === 'string' && value.length > 0 && value.length <= 200
+    && value === value.trim() && !/[\u0000-\u001f\u007f]/.test(value);
+}
+function requiredFlowId(value: unknown): string {
+  if (!validFlowId(value)) invalidFlow();
+  return value;
+}
+function optionalFlowId(value: unknown): string | null {
+  if (value === null || value === undefined) return null;
+  if (!validFlowId(value)) invalidFlow();
+  return value;
+}
+function optionalFlowText(value: unknown, max = 120): string | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'string' || value.length === 0 || value.length > max
+      || /[\u0000-\u001f\u007f]/.test(value)) invalidFlow();
+  return value;
+}
+function requiredFlowBoolean(value: unknown): boolean {
+  if (typeof value !== 'boolean') invalidFlow();
+  return value;
+}
+function optionalFlowCount(value: unknown): number | null {
+  if (value === null || value === undefined) return null;
+  if (typeof value !== 'number' || !Number.isInteger(value) || value < 0 || value > 1_000_000) {
+    invalidFlow();
+  }
+  return value;
+}
+
+/** Recover the discovery operation id from the durable `<operation_id>:<attempt>` run id. */
+export function operationIdForRunId(runId: string): string | null {
+  if (typeof runId !== 'string' || !runId || runId.length > 128) return null;
+  const separator = runId.lastIndexOf(':');
+  if (separator <= 0) return null;
+  if (!/^[1-9][0-9]*$/.test(runId.slice(separator + 1))) return null;
+  const operationId = runId.slice(0, separator);
+  if (!/^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$/.test(operationId)) return null;
+  return operationId;
+}
+
+export function parsePipelineFlowReadback(
+  value: unknown,
+  profileId: string,
+  operationId: string,
+): PipelineFlowReadback {
+  if (!isRecord(value)) invalidFlow();
+  if (value.profile_id !== profileId || value.discovery_operation_id !== operationId) {
+    throw new Error(FLOW_IDENTITY_ERROR);
+  }
+  if (typeof value.external_submission_enabled !== 'boolean') invalidFlow();
+  if (!isRecord(value.stage_status)) invalidFlow();
+  const stageStatus = {} as Record<PipelineFlowStage, boolean>;
+  for (const stage of PIPELINE_FLOW_STAGES) {
+    const recorded = value.stage_status[stage];
+    if (typeof recorded !== 'boolean') invalidFlow();
+    stageStatus[stage] = recorded;
+  }
+  if (!Array.isArray(value.evaluations) || !Array.isArray(value.mock_runs)
+      || !Array.isArray(value.confirmations) || !Array.isArray(value.tracking)) invalidFlow();
+  const truncated = value.mock_runs.length > MAX_FLOW_RECORDS
+    || value.confirmations.length > MAX_FLOW_RECORDS
+    || value.tracking.length > MAX_FLOW_RECORDS;
+  const mockRuns: PipelineFlowMockRun[] = value.mock_runs.slice(0, MAX_FLOW_RECORDS).map(item => {
+    if (!isRecord(item)) invalidFlow();
+    return {
+      application_id: requiredFlowId(item.application_id),
+      job_id: optionalFlowId(item.job_id),
+      operation_id: optionalFlowId(item.operation_id),
+      mode: optionalFlowText(item.mode, 60),
+      operation_state: optionalFlowText(item.operation_state, 60),
+      attempt_state: optionalFlowText(item.attempt_state, 60),
+      form_fill_completed: requiredFlowBoolean(item.form_fill_completed),
+      validation_completed: requiredFlowBoolean(item.validation_completed),
+      confirmation_verified: requiredFlowBoolean(item.confirmation_verified),
+    };
+  });
+  const confirmations: PipelineFlowConfirmation[] = value.confirmations.slice(0, MAX_FLOW_RECORDS).map(item => {
+    if (!isRecord(item)) invalidFlow();
+    return {
+      application_id: requiredFlowId(item.application_id),
+      job_id: optionalFlowId(item.job_id),
+      state: requiredFlowId(item.state),
+      confirmation_reference: optionalFlowId(item.confirmation_reference),
+      submission_count: optionalFlowCount(item.submission_count),
+    };
+  });
+  const tracking: PipelineFlowTracking[] = value.tracking.slice(0, MAX_FLOW_RECORDS).map(item => {
+    if (!isRecord(item)) invalidFlow();
+    return {
+      application_id: requiredFlowId(item.application_id),
+      job_id: optionalFlowId(item.job_id),
+      pipeline_tracking_status: optionalFlowText(item.pipeline_tracking_status, 60),
+      pipeline_tracking_attribution: optionalFlowText(item.pipeline_tracking_attribution, 60),
+    };
+  });
+  const applicationIds = Array.from(new Set([
+    ...mockRuns.map(item => item.application_id),
+    ...confirmations.map(item => item.application_id),
+    ...tracking.map(item => item.application_id),
+  ]));
+  return {
+    discovery_operation_id: operationId,
+    profile_id: profileId,
+    stage_status: stageStatus,
+    mock_runs: mockRuns,
+    confirmations,
+    tracking,
+    application_ids: applicationIds,
+    external_submission_enabled: value.external_submission_enabled,
+    truncated,
+  };
+}
+
+type FlowReadbackState =
+  | {status: 'idle'}
+  | {status: 'loading'}
+  | {status: 'ready'; readback: PipelineFlowReadback}
+  | {status: 'unavailable'; reason: 'NOT_FOUND' | 'NOT_READY' | 'INPUT_INVALID'}
+  | {status: 'stale'}
+  | {status: 'invalid'}
+  | {status: 'failed'};
+
+function classifyFlowRequestFailure(error: unknown): FlowReadbackState {
+  if (typeof error === 'object' && error !== null) {
+    const status = (error as {status?: unknown}).status;
+    const code = (error as {code?: unknown}).code;
+    if (status === 404 && code === 'PIPELINE_DISCOVERY_NOT_FOUND') {
+      return {status: 'unavailable', reason: 'NOT_FOUND'};
+    }
+    if (status === 409 && code === 'PIPELINE_DISCOVERY_NOT_READY') {
+      return {status: 'unavailable', reason: 'NOT_READY'};
+    }
+    if (status === 422 && code === 'PIPELINE_FLOW_INPUT_INVALID') {
+      return {status: 'unavailable', reason: 'INPUT_INVALID'};
+    }
+  }
+  return {status: 'failed'};
+}
+
+function FlowReadbackDetails({runId, operationId, readback}: {
+  runId: string; operationId: string; readback: PipelineFlowReadback;
+}) {
+  return <div className="campaign-run-flow-readback" role="group"
+    aria-label={`Persisted continuous-flow readback for run ${runId}`}>
+    <p className="campaign-run-flow-note">
+      Persisted readback for discovery operation {operationId}. External submission: {readback.external_submission_enabled ? 'enabled' : 'off'}.
+    </p>
+    <dl className="campaign-flow-stages" aria-label="Continuous-flow stage status">
+      {PIPELINE_FLOW_STAGES.map(stage => <div
+        key={stage}
+        className={`campaign-flow-stage is-${readback.stage_status[stage] ? 'recorded' : 'not-recorded'}`}
+        data-flow-stage={stage}
+        data-flow-recorded={String(readback.stage_status[stage])}
+      >
+        <dt>{PIPELINE_FLOW_STAGE_LABELS[stage]}</dt>
+        <dd>{readback.stage_status[stage] ? 'Recorded' : 'Not recorded'}</dd>
+      </div>)}
+    </dl>
+    <h5>Associated application identifiers</h5>
+    {readback.application_ids.length === 0
+      ? <p className="campaign-run-flow-note">No application identifiers are recorded in this run’s continuous-flow readback.</p>
+      : <ul className="campaign-drilldown-list" aria-label="Associated application identifiers">
+        {readback.application_ids.map(applicationId => {
+          const mockRuns = readback.mock_runs.filter(item => item.application_id === applicationId);
+          const confirmations = readback.confirmations.filter(item => item.application_id === applicationId);
+          const tracking = readback.tracking.filter(item => item.application_id === applicationId);
+          const jobIds = Array.from(new Set(
+            [...mockRuns, ...confirmations, ...tracking]
+              .map(item => item.job_id)
+              .filter((jobId): jobId is string => jobId !== null),
+          ));
+          return <li key={applicationId}>
+            <strong>Application {applicationId}</strong>{jobIds.length > 0 ? ` · job ${jobIds.join(', ')}` : ' · job identifier not recorded'}
+            {mockRuns.map((run, index) => <span key={`mock:${index}`}><br/>Mock run: {run.mode || 'mode unknown'} · operation {run.operation_state || 'state unknown'} · attempt {run.attempt_state || 'state unknown'} · form fill {run.form_fill_completed ? 'recorded' : 'not recorded'} · validation {run.validation_completed ? 'recorded' : 'not recorded'} · confirmation {run.confirmation_verified ? 'verified' : 'not verified'}</span>)}
+            {confirmations.map((confirmation, index) => <span key={`confirm:${index}`}><br/>Confirmation: {confirmation.state}{confirmation.confirmation_reference ? ` · reference ${confirmation.confirmation_reference}` : ' · reference not recorded'}{confirmation.submission_count !== null ? ` · submission count ${confirmation.submission_count}` : ' · submission count unknown'}</span>)}
+            {tracking.map((track, index) => <span key={`track:${index}`}><br/>Tracking: {track.pipeline_tracking_status || 'no user status recorded'} · {track.pipeline_tracking_attribution || 'attribution unknown'}</span>)}
+          </li>;
+        })}
+      </ul>}
+    {readback.truncated && <p className="campaign-run-flow-note">
+      Showing the first {MAX_FLOW_RECORDS} records per section from this readback.
+    </p>}
+  </div>;
+}
+
+function SearchRunFlowReadback({profileId, runId, flowRequest}: {
+  profileId: string; runId: string; flowRequest: FlowRequest;
+}) {
+  const operationId = operationIdForRunId(runId);
+  const [state, setState] = useState<FlowReadbackState>({status: 'idle'});
+  const sequence = useRef(0);
+  useEffect(() => {
+    sequence.current += 1;
+    setState({status: 'idle'});
+    return () => {sequence.current += 1;};
+  }, [profileId, runId]);
+
+  async function loadReadback() {
+    if (!operationId) return;
+    const requestId = ++sequence.current;
+    setState({status: 'loading'});
+    const path = `/profiles/${encodeURIComponent(profileId)}/pipeline/${encodeURIComponent(operationId)}/flow`;
+    let value: unknown;
+    try {
+      value = await flowRequest(path);
+    } catch (error) {
+      if (requestId !== sequence.current) return;
+      setState(classifyFlowRequestFailure(error));
+      return;
+    }
+    if (requestId !== sequence.current) return;
+    try {
+      setState({status: 'ready', readback: parsePipelineFlowReadback(value, profileId, operationId)});
+    } catch (error) {
+      setState({status: error instanceof Error && error.message === FLOW_IDENTITY_ERROR ? 'stale' : 'invalid'});
+    }
+  }
+
+  if (!operationId) {
+    return <p className="campaign-run-flow-note">
+      Continuous-flow readback unavailable: this run record does not identify a discovery operation.
+    </p>;
+  }
+  const busy = state.status === 'loading';
+  const buttonText = state.status === 'idle' ? 'Show continuous-flow readback'
+    : state.status === 'loading' ? 'Checking continuous-flow readback…'
+      : state.status === 'ready' ? 'Refresh continuous-flow readback'
+        : state.status === 'failed' ? 'Retry continuous-flow readback'
+          : 'Check continuous-flow readback again';
+  const buttonLabel = state.status === 'idle'
+    ? `Show continuous-flow readback for run ${runId}`
+    : state.status === 'ready'
+      ? `Refresh continuous-flow readback for run ${runId}`
+      : `Check continuous-flow readback for run ${runId}`;
+  return <div className="campaign-run-flow">
+    <button type="button" className="quiet" disabled={busy} aria-label={buttonLabel}
+      onClick={() => void loadReadback()}>{buttonText}</button>
+    {state.status === 'loading' && <p className="campaign-run-flow-note" role="status">Loading continuous-flow readback…</p>}
+    {state.status === 'unavailable' && <p className="campaign-run-flow-note">
+      {state.reason === 'NOT_FOUND'
+        ? 'No persisted continuous-flow readback exists for this run’s discovery operation.'
+        : state.reason === 'NOT_READY'
+          ? 'This run’s discovery operation has no completed continuous-flow readback yet.'
+          : 'This run record does not contain a valid discovery operation identifier for flow readback.'}
+    </p>}
+    {state.status === 'stale' && <p className="campaign-run-flow-note" role="alert">
+      Continuous-flow readback did not match this profile and run, so it was not displayed.
+    </p>}
+    {state.status === 'invalid' && <p className="campaign-run-flow-note" role="alert">
+      Continuous-flow readback was not in the expected format and was not displayed.
+    </p>}
+    {state.status === 'failed' && <p className="campaign-run-flow-note" role="alert">
+      Continuous-flow readback could not be loaded.
+    </p>}
+    {state.status === 'ready' && <FlowReadbackDetails runId={runId} operationId={operationId} readback={state.readback}/>}
+  </div>;
+}
+
 function apiWindowBound(value?: string): string | null {
   if (!value) return null;
   const milliseconds = Date.parse(value);
@@ -146,6 +466,49 @@ function observationalRate(numerator: number | null, denominator: number): strin
   return `${((numerator / denominator) * 100).toFixed(1)}% (${numerator}/${denominator})`;
 }
 
+type StageCohortStatus =
+  | {status: 'aligned'}
+  | {status: 'outside'; outside: number}
+  | {status: 'unverified'};
+
+function eventStageCohort(
+  campaign: CampaignAnalyticsGroup,
+  records: CampaignFunnelEvent[],
+  count: number,
+): StageCohortStatus {
+  if (count === 0) return {status: 'aligned'};
+  if (records.length !== count
+      || campaign.drilldown.applications.length !== campaign.applications) {
+    return {status: 'unverified'};
+  }
+  const applicationIds = new Set(
+    campaign.drilldown.applications.map(item => item.application_id),
+  );
+  const outside = records.filter(
+    record => !applicationIds.has(record.application_id),
+  ).length;
+  return outside === 0
+    ? {status: 'aligned'}
+    : {status: 'outside', outside};
+}
+
+function cohortRate(
+  label: string,
+  numerator: number,
+  denominator: number,
+  cohort: StageCohortStatus,
+): string {
+  if (cohort.status === 'unverified') {
+    return `unverified (drill-through truncated)`;
+  }
+  if (cohort.status === 'outside') {
+    const plural = cohort.outside === 1 ? '' : 's';
+    const subject = cohort.outside === 1 ? 'an application' : 'applications';
+    return `not comparable (${cohort.outside} ${label}${plural} from ${subject} created outside this window)`;
+  }
+  return observationalRate(numerator, denominator);
+}
+
 function shortConfigVersion(version: string | null): string | null {
   if (!version) return null;
   return version.length > 19 ? `${version.slice(0, 15)}…` : version;
@@ -167,8 +530,29 @@ function coverageLabel(coverage: CampaignAnalyticsGroup['attribution_coverage'])
   return 'Unattributed';
 }
 
-function CampaignGroupCard({campaign}: {campaign: CampaignAnalyticsGroup}) {
+function CampaignGroupCard({campaign, profileId, flowRequest}: {
+  campaign: CampaignAnalyticsGroup; profileId: string; flowRequest: FlowRequest;
+}) {
   const [selectedStage, setSelectedStage] = useState<FunnelStage>('all');
+  const responseCohort = eventStageCohort(
+    campaign, campaign.drilldown.responses, campaign.responses,
+  );
+  const interviewCohort = eventStageCohort(
+    campaign, campaign.drilldown.interviews, campaign.interviews,
+  );
+  const offerCohort = eventStageCohort(
+    campaign, campaign.drilldown.outcomes.offers, campaign.outcomes.offers,
+  );
+  const rejectionCohort = eventStageCohort(
+    campaign, campaign.drilldown.outcomes.rejections, campaign.outcomes.rejections,
+  );
+  const withdrawalCohort = eventStageCohort(
+    campaign, campaign.drilldown.outcomes.withdrawals, campaign.outcomes.withdrawals,
+  );
+  const applicationDenominator = (cohort: StageCohortStatus) =>
+    campaign.applications > 0 && cohort.status === 'aligned'
+      ? `${campaign.applications} apps`
+      : null;
   const stages: StageSpec[] = [
     {
       key: 'qualified_matches',
@@ -190,35 +574,35 @@ function CampaignGroupCard({campaign}: {campaign: CampaignAnalyticsGroup}) {
       key: 'responses',
       label: 'Responses',
       count: campaign.responses,
-      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      denominator: applicationDenominator(responseCohort),
       displayed: campaign.drilldown.responses.length,
     },
     {
       key: 'interviews',
       label: 'Interviews',
       count: campaign.interviews,
-      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      denominator: applicationDenominator(interviewCohort),
       displayed: campaign.drilldown.interviews.length,
     },
     {
       key: 'offers',
       label: 'Offers',
       count: campaign.outcomes.offers,
-      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      denominator: applicationDenominator(offerCohort),
       displayed: campaign.drilldown.outcomes.offers.length,
     },
     {
       key: 'rejections',
       label: 'Rejections',
       count: campaign.outcomes.rejections,
-      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      denominator: applicationDenominator(rejectionCohort),
       displayed: campaign.drilldown.outcomes.rejections.length,
     },
     {
       key: 'withdrawals',
       label: 'Withdrawals',
       count: campaign.outcomes.withdrawals,
-      denominator: campaign.applications > 0 ? `${campaign.applications} apps` : null,
+      denominator: applicationDenominator(withdrawalCohort),
       displayed: campaign.drilldown.outcomes.withdrawals.length,
     },
     {
@@ -247,8 +631,8 @@ function CampaignGroupCard({campaign}: {campaign: CampaignAnalyticsGroup}) {
   const visibleDisplayed = activeStageSpec ? activeStageSpec.displayed : totalDisplayed;
   const visibleExpected = activeStageSpec ? activeStageSpec.count : totalExpected;
   const qualifiedRate = observationalRate(campaign.qualified_matches, campaign.sample_sizes.match_results);
-  const responseRate = observationalRate(campaign.responses, campaign.applications);
-  const interviewRate = observationalRate(campaign.interviews, campaign.applications);
+  const responseRate = cohortRate('response', campaign.responses, campaign.applications, responseCohort);
+  const interviewRate = cohortRate('interview', campaign.interviews, campaign.applications, interviewCohort);
   const unknownOutcomeRate = observationalRate(campaign.outcomes.unknown, campaign.applications);
 
   return <article className="fact">
@@ -329,6 +713,7 @@ function CampaignGroupCard({campaign}: {campaign: CampaignAnalyticsGroup}) {
               ? <ConfigurationVersion version={run.campaign_configuration_version}/>
               : 'configuration version unknown'}
             <br/>Run {run.run_id}
+            <SearchRunFlowReadback profileId={profileId} runId={run.run_id} flowRequest={flowRequest}/>
           </li>)}
         </ul>
       </details>}
@@ -359,8 +744,8 @@ function CampaignGroupCard({campaign}: {campaign: CampaignAnalyticsGroup}) {
   </article>;
 }
 
-export function CampaignAnalytics({profileId, startAt, endAt, request = defaultRequest}: {
-  profileId: string; startAt?: string; endAt?: string; request?: Request;
+export function CampaignAnalytics({profileId, startAt, endAt, request = defaultRequest, flowRequest = defaultFlowRequest}: {
+  profileId: string; startAt?: string; endAt?: string; request?: Request; flowRequest?: FlowRequest;
 }) {
   const [report, setReport] = useState<CampaignAnalyticsReport | null>(null);
   const [state, setState] = useState<'idle'|'loading'|'ready'|'error'>('idle');
@@ -444,6 +829,8 @@ export function CampaignAnalytics({profileId, startAt, endAt, request = defaultR
       {visible.campaigns.map((campaign, index) => <CampaignGroupCard
         key={`${visible.profile_id}:${visible.window.start_at || ''}:${visible.window.end_at || ''}:${campaign.campaign_id || 'unattributed'}:${campaign.source}:${index}`}
         campaign={campaign}
+        profileId={profileId}
+        flowRequest={flowRequest}
       />)}
       <ul>{visible.limitations.map((item, index) => <li key={`${index}:${item}`}>{item}</li>)}</ul>
     </>}
