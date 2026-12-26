@@ -500,8 +500,11 @@ class OperatorRecoveryGateTests(unittest.TestCase):
         )
         profile = browser_profile_path(self.app, initialize=True)
         network = profile / "Default" / "Network"
-        # On Windows the initializer already provisioned Default\Network.
-        network.mkdir(parents=True, exist_ok=True)
+        # Windows pre-provisions these. On POSIX, parents=True would create
+        # Default with the ambient mode even if Network requested 0700.
+        network.parent.mkdir(mode=0o700, exist_ok=True)
+        network.mkdir(mode=0o700, exist_ok=True)
+        self.assertEqual(browser_profile_path(self.app), profile)
         store = FakeDaclStore({network: [allow(OWNER)]}, fail_on=[network])
         session = begin_session(profile, profile, store=store)
         self.assertFalse(session.end())
