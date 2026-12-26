@@ -8,6 +8,7 @@ import { renderToStaticMarkup } from 'react-dom/server';
 import { JSDOM } from 'jsdom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { AutomationScreen, type AutomationScreenProps } from './automation-screen';
+import { LocaleProvider } from './i18n/locale-context';
 
 const cssPath = existsSync(resolve(process.cwd(), 'src/automation-screen.css'))
   ? resolve(process.cwd(), 'src/automation-screen.css')
@@ -73,6 +74,22 @@ describe('Career Ledger Automation screen (#1855)', () => {
     expect(withoutComments).toContain('prefers-reduced-motion: reduce');
   });
 
+  it('explains the refusal in Spanish even when the external submission setting is on', () => {
+    const html = renderToStaticMarkup(
+      <LocaleProvider locale="es">
+        <AutomationScreen {...baseProps({externalSubmissionEnabled: true})} />
+      </LocaleProvider>,
+    );
+    const warning = new JSDOM(html).window.document.querySelector('.safety-callout')?.textContent;
+    expect(warning).toContain('El envío automático no está disponible en MJobs 1.0.');
+    expect(warning).toContain('Greenhouse, Lever y Ashby');
+    expect(warning).toContain('80/100');
+    expect(warning).toContain('al menos 96/100');
+    expect(warning).toContain('envíala manualmente en el sitio del empleador');
+    expect(warning).toContain('Las tareas programadas no pueden enviar solicitudes.');
+    expect(warning).toContain('Ajuste de envío externo ACTIVADO');
+  });
+
   it('renders safety callout, exact status counts, schedules, limits, rules, and secondary refresh button', () => {
     const html = renderToStaticMarkup(<AutomationScreen {...baseProps()} />);
     const doc = new JSDOM(html).window.document;
@@ -86,6 +103,12 @@ describe('Career Ledger Automation screen (#1855)', () => {
 
     // Primary shell safety callout and refresh button affordance
     expect(overview?.querySelector('.safety-callout')?.textContent).toContain('External submission OFF');
+    const warning = overview?.querySelector('.safety-callout')?.textContent;
+    expect(warning).toContain('Auto-submit is unavailable in MJobs 1.0.');
+    expect(warning).toContain('Greenhouse, Lever and Ashby');
+    expect(warning).toContain('80/100');
+    expect(warning).toContain('96/100');
+    expect(warning).toContain('submit it yourself');
     const refreshButton = overview?.querySelector('header.page-header button');
     expect(refreshButton?.textContent).toBe('Refresh automation status');
     expect(refreshButton?.classList.contains('ui-button-secondary')).toBe(true);

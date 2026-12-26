@@ -4,6 +4,18 @@ For a complete command-driven dry-run or a current installed-stack report,
 see [Verify the platform](runbooks/VERIFY_PLATFORM.md). The explicit dry-run
 executes discovery through browser validation and proves zero submissions.
 
+## Application review in 1.0
+
+Auto-submit is unavailable in MJobs 1.0. Greenhouse, Lever and Ashby each
+score 80/100 for adapter confidence, below the required 96/100. A high job
+match cannot compensate. Profile switches and source checkboxes save
+preferences only. They cannot override the refusal.
+
+In **Automation**, check the availability notice. In **Applications**, open
+a prepared application and check that automatic submission is disabled.
+Review the documents and answers yourself. For a real job, use the employer’s
+site to submit manually if you choose. No live submission is part of this test.
+
 ## Start
 
 Install/start Docker Desktop in Linux-container mode. In PowerShell:
