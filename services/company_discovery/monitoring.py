@@ -1482,8 +1482,11 @@ def _valid_feed_declaration_receipt(declaration):
             or any(type(value) is not str or not value.startswith('https://')
                    or len(value) > 2000 for value in redirect_chain)):
         return False
-    if external_verified and any(
-            _external_documentation_url_reason(value) is not None for value in redirect_chain):
+    if external_verified and (
+            not isinstance(redirect_chain, list)
+            or not redirect_chain
+            or any(_external_documentation_url_reason(value) is not None
+                   for value in redirect_chain)):
         return False
     if external_verified:
         final_documentation_url = verification.get('external_documentation_url')
