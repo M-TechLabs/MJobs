@@ -173,7 +173,7 @@ class AITaskConsumerApiRegressionTests(unittest.TestCase):
             "/answers/match"
         )
         with patch(
-            "apps.api.application_answer_matching.AITaskRouter",
+            "services.ai.tasks.AITaskRouter.generate_structured",
             side_effect=AssertionError("sensitive question must not route AI"),
         ):
             for question in (
@@ -236,7 +236,7 @@ class AITaskConsumerApiRegressionTests(unittest.TestCase):
                         {"question_id": "custom", "question": "Which data tools do you use?"}],
         })
         url = f"/profiles/fixture/applications/{self.application_id}/answers/match"
-        with patch("apps.api.application_answer_matching.AITaskRouter") as router:
+        with patch("services.ai.tasks.AITaskRouter.generate_structured") as router:
             for question in ("COUNTRY *", "Name", "Which data tools do you use?"):
                 response = self.client.post(url, json={"question": question, "draft_with_ai": True})
                 self.assertEqual(response.status_code, 422, response.text)
@@ -246,54 +246,45 @@ class AITaskConsumerApiRegressionTests(unittest.TestCase):
             self.assertEqual(stale.status_code, 409)
             router.assert_not_called()
 
-    def test_ordinary_free_form_ai_draft_still_returns_review_required_proposal(self):
-        calls = []
+    def test_all_manual_drafts_refused_before_configuration_or_generation(self):
         self.store.save_ai_task_settings("fixture", {
-            "free_form_answers": {
-                "provider": "openai", "model": "synthetic-answer",
-            },
+            "free_form_answers": {"provider": "openai", "model": "synthetic-answer"},
         })
-        router_class = self._router_factory(calls)
         profile_before = self.store.profile("fixture")
-        url = (
-            f"/profiles/fixture/applications/{self.application_id}"
-            "/answers/match"
-        )
-        with patch(
-            "apps.api.application_answer_matching.AITaskRouter", router_class,
-        ):
-            response = self.client.post(url, json={
-                "question": "Have you used Python and SQL?",
-                "draft_with_ai": True,
-            })
-        self.assertEqual(response.status_code, 200, response.text)
-        body = response.json()
-        self.assertEqual(body["ai_draft_status"], "READY")
-        draft = body["ai_draft"]
-        self.assertEqual(draft["answer"],
-                         "Synthetic draft grounded in approved facts.")
-        self.assertEqual(draft["cited_fact_ids"], ["sql"])
-        self.assertEqual(draft["task"], "free_form_answers")
-        self.assertEqual(draft["model"], "synthetic-answer")
-        self.assertEqual(body["candidates"], [])
-        self.assertEqual(body["story_references"], [])
-        self.assertTrue(body["review_gate"]["review_required"])
-        self.assertTrue(profile_before["answers"])
-        prompt = calls[0]["prompt"]
-        context = json.loads(prompt.split("\n", 1)[1])
-        self.assertEqual(set(context), {"question", "approved_profile_facts"})
-        self.assertEqual(context["question"], "Have you used Python and SQL?")
-        self.assertCountEqual(context["approved_profile_facts"], [
-            {"fact_id": "python", "kind": "skill", "text": "Python"},
-            {"fact_id": "sql", "kind": "skill", "text": "SQL"},
-        ])
-        for row in profile_before["answers"]:
-            self.assertNotIn(row["text"], prompt)
-        self.assertIs(draft["review_required"], True)
-        self.assertIs(draft["saved"], False)
-        self.assertIs(draft["approved"], False)
-        self.assertEqual(len(calls), 1)
+        application_before = self.store.application(self.application_id)
+        documents_before = self.store.count("documents")
+        url = f"/profiles/fixture/applications/{self.application_id}/answers/match"
+        with patch.object(self.store, "ai_task_settings") as settings, \
+                patch.object(AITaskRouter, "generate_structured") as generate:
+            for question in (
+                "Have you used Python and SQL?", "Which data tools have you used?",
+                "When were you born?", "Have you ever been incarcerated?",
+                "Do you have a valid green card?", "Are you currently pregnant?",
+                "Do you need reasonable accommodation?", "Country", "Name", "Email", "Phone",
+            ):
+                with self.subTest(question=question):
+                    response = self.client.post(url, json={"question": question, "draft_with_ai": True})
+                    self.assertEqual(response.status_code, 403, response.text)
+                    self.assertEqual(response.json(), {"detail": {"code": "ANSWER_AI_DRAFTING_DISABLED"}})
+                    self.assertNotIn(question, response.text)
+                    self.assertNotIn("ai_draft", response.json())
+            for invalid in ("true", 1, None, {}, []):
+                response = self.client.post(url, json={"question": "Country", "draft_with_ai": invalid})
+                self.assertEqual(response.status_code, 422)
+            for options in ({}, {"draft_with_ai": False}):
+                response = self.client.post(url, json={"question": "Country", **options})
+                self.assertEqual(response.status_code, 200, response.text)
+                body = response.json()
+                self.assertEqual(body["candidates"], [])
+                self.assertEqual(body["story_references"], [])
+                self.assertTrue(body["review_gate"]["review_required"])
+                self.assertNotIn("ai_draft_status", body)
+                self.assertNotIn("ai_draft", body)
+            settings.assert_not_called()
+            generate.assert_not_called()
         self.assertEqual(self.store.profile("fixture"), profile_before)
+        self.assertEqual(self.store.application(self.application_id), application_before)
+        self.assertEqual(self.store.count("documents"), documents_before)
 
 
 if __name__ == "__main__":

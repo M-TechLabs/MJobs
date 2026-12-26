@@ -55,11 +55,6 @@ const medicalQuestion = /\b(?:medical(?!\s+software\b)\w*|health(?:care)?\s+(?:c
 // Check ability wording independently so "not unable" still differs from "unable".
 export const isSensitiveAnswerQuestion = (value:string) => !/^ *country[ .?!,:;*]*$/i.test(value) &&
   (sharedSensitiveQuestion.test(value)||medicalQuestion.test(value)||sharedLegalQuestionPatterns.some(pattern=>pattern.test(value)));
-const manualDraftExclusions = compileQuestionPattern(legalQuestionClassifier.manual_draft_exclusions);
-export function mayDraftAnswer(question:string):boolean {
-  return !!question.trim() && question.length<=2000 && classifyAnswerQuestion(question)!=='SENSITIVE'
-    && !manualDraftExclusions.test(question);
-}
 export type AnswerQuestionClassification='SENSITIVE'|'ORDINARY'|'UNKNOWN';
 export function classifyAnswerQuestion(value:string,_legacyMarks:readonly string[]=[]):AnswerQuestionClassification {
   if(isSensitiveAnswerQuestion(value)||alwaysHeldQuestionPatterns.some(pattern=>pattern.test(value)))return 'SENSITIVE';

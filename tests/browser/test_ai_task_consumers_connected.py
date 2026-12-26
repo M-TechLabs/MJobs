@@ -1,4 +1,4 @@
-"""Connected browser proof for requirement, cover-letter, and answer AI consumers.
+"""Connected proof for two AI consumers and the application answer drafting hold.
 
 Only a local in-process stand-in provider is used. No real model or network
 provider is contacted, and no claim is made about real model behavior.
@@ -60,18 +60,13 @@ class _StandInProvider:
             ]})
         if task == "cover_letters":
             return json.dumps({"fact_ids": ["sql"]})
-        if task == "free_form_answers":
-            return json.dumps({
-                "answer": "Synthetic AI draft grounded only in approved facts.",
-                "cited_fact_ids": ["python", "sql"],
-            })
         raise AssertionError(f"Unexpected synthetic task: {task}")
 
 
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
                      "Build apps/web before browser acceptance")
 class AITaskConsumerBrowserTests(unittest.TestCase):
-    def test_three_consumers_use_configured_task_model_with_local_stand_in(self):
+    def test_configured_consumers_keep_application_answer_drafting_off(self):
         calls = []
         provider = _StandInProvider(calls)
 
@@ -109,7 +104,7 @@ class AITaskConsumerBrowserTests(unittest.TestCase):
             job = next(row for row in store.jobs("fixture")
                        if row["requisition"] == "B")
             verify_job_company(store, job)
-            application_id = prepare(store, job["id"], "fixture", root)
+            prepare(store, job["id"], "fixture", root)
             prepare(store, job["id"], "other", root)
 
             app = create_app(
@@ -131,8 +126,9 @@ class AITaskConsumerBrowserTests(unittest.TestCase):
                 ), patch(
                     "apps.api.cover_letter_preview.AITaskRouter", StandInRouter,
                 ), patch(
-                    "apps.api.application_answer_matching.AITaskRouter", StandInRouter,
-                ):
+                    "services.documents.ai_free_form_answer.draft_free_form_answer",
+                    side_effect=AssertionError("answer drafting must stay off"),
+                ) as generator:
                     thread.start()
                     deadline = time.monotonic() + 10
                     while not server.started:
@@ -240,8 +236,10 @@ class AITaskConsumerBrowserTests(unittest.TestCase):
                         self.assertEqual(len(cover_calls), 1)
                         self.assertEqual(cover_calls[0]["model"], "synthetic-cover")
 
-                        # 3. Free-form answer drafting is explicit, review-gated,
-                        # and never saves or approves the generated draft.
+                        # 3. A configured model must not enable AI application answers.
+                        answer_requests = []
+                        page.on("request", lambda request: answer_requests.append(request.url)
+                                if request.url.endswith("/answers/match") else None)
                         navigate_to_tab(page, "Applications")
                         page.locator(".job-card").filter(
                             has_text="Data Engineer").first.click()
@@ -255,29 +253,13 @@ class AITaskConsumerBrowserTests(unittest.TestCase):
                             "group", name="Question 1")
                         question.get_by_label("Employer question", exact=True).fill(
                             "Have you used Python and SQL?")
-                        with page.expect_response(
-                            lambda response: response.request.method == "POST"
-                            and response.url.endswith(
-                                f"/profiles/fixture/applications/{application_id}/answers/match")
-                        ) as draft_response:
-                            question.get_by_role(
-                                "button", name="Draft answer with AI",
-                                exact=True).click()
-                        self.assertEqual(draft_response.value.status, 200)
-                        draft_payload = draft_response.value.json()
-                        self.assertEqual(draft_payload["ai_draft_status"], "READY")
-                        draft = draft_payload["ai_draft"]
-                        self.assertEqual(draft["task"], "free_form_answers")
-                        self.assertEqual(draft["model"], "synthetic-answer")
-                        self.assertEqual(draft["cited_fact_ids"], ["python", "sql"])
-                        self.assertIs(draft["review_required"], True)
-                        self.assertIs(draft["saved"], False)
-                        self.assertIs(draft["approved"], False)
-                        ai_region = question.get_by_role(
-                            "region", name="AI answer draft", exact=True)
-                        expect(ai_region).to_contain_text(
-                            "Synthetic AI draft grounded only in approved facts.")
-                        expect(ai_region).to_contain_text("python, sql")
+                        expect(answers_region.get_by_role("note").filter(
+                            has_text="AI drafting is off until an allowed-question policy is approved."
+                        )).to_be_visible()
+                        for label in ("Draft answer with AI", "Use AI draft (review required)"):
+                            expect(answers_region.get_by_role("button", name=label, exact=True)).to_have_count(0)
+                        expect(answers_region.get_by_role(
+                            "region", name="AI answer draft", exact=True)).to_have_count(0)
                         answer_box = question.get_by_role(
                             "textbox", name="Answer", exact=True)
                         review_box = question.get_by_label(
@@ -290,20 +272,23 @@ class AITaskConsumerBrowserTests(unittest.TestCase):
                         expect(export_button).to_be_disabled()
                         self.assertEqual(store.profile("fixture"), profile_before)
 
-                        ai_region.get_by_role(
-                            "button", name="Use AI draft (review required)",
-                            exact=True).click()
-                        expect(answer_box).to_have_value(
-                            "Synthetic AI draft grounded only in approved facts.")
+                        answer_box.fill("A manually entered synthetic answer.")
+                        expect(answer_box).to_have_value("A manually entered synthetic answer.")
+                        expect(review_box).not_to_be_checked()
+                        expect(export_button).to_be_disabled()
+                        review_box.check()
+                        expect(export_button).to_be_enabled()
+                        answer_box.fill("Edited manual answer.")
                         expect(review_box).not_to_be_checked()
                         expect(export_button).to_be_disabled()
                         self.assertEqual(store.profile("fixture"), profile_before)
+                        self.assertEqual(answer_requests, [])
+                        generator.assert_not_called()
                         answer_calls = [
                             call for call in calls
                             if call["task"] == "free_form_answers"
                         ]
-                        self.assertEqual(len(answer_calls), 1)
-                        self.assertEqual(answer_calls[0]["model"], "synthetic-answer")
+                        self.assertEqual(answer_calls, [])
                         self.assertEqual(external, [])
                         self.assertEqual(page_errors, [])
             finally:
