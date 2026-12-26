@@ -23,7 +23,7 @@ from services.applications.errors import ApplicationValidationError
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import fixture_approvals, record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
@@ -322,7 +322,7 @@ def _multipart_fields(observation):
 
 
 class MockApplicationValidation135Tests(unittest.TestCase):
-    def _run_flow(self, *, mutation=None, remaining_seconds=None):
+    def _run_flow(self, *, mutation=None, remaining_seconds=None, confirm_questions=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             store = Store(f"sqlite:///{(root / 'test.db').as_posix()}")
@@ -392,12 +392,19 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                                 "record_browser_profile_auth_required",
                                 side_effect=observed_auth_required), \
                             question_patch:
-                        record_mock_slot_reviews(
-                            store, app_id, origin,
-                            # Keep the deliberately unexpected sensitive question
-                            # unanswered so preflight must stop before review.
-                            slots={} if mutation == "sensitive_question" else None,
-                        )
+                        approvals = None
+                        if confirm_questions is not None:
+                            held = apply_mock(store, app_id, origin, root, submit=True)
+                            self.assertEqual(held["state"], "REVIEW_REQUIRED")
+                            self.assertFalse(recorder.browser_opened)
+                            approvals = confirm_questions(store, app_id, origin, submit=True)
+                        else:
+                            record_mock_slot_reviews(
+                                store, app_id, origin,
+                                # Keep the deliberately unexpected sensitive question
+                                # unanswered so preflight must stop before review.
+                                slots={} if mutation == "sensitive_question" else None,
+                            )
                         check = None
                         if remaining_seconds is not None:
                             check = lambda: None
@@ -405,7 +412,8 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                         error = None
                         try:
                             result = apply_mock(
-                                store, app_id, origin, root, submit=True, check=check)
+                                store, app_id, origin, root, submit=True, check=check,
+                                owner_approval=approvals)
                         except Exception as exc:
                             error = exc
                             result = store.application(app_id)
@@ -716,8 +724,12 @@ class MockApplicationValidation135Tests(unittest.TestCase):
             "review_tamper_cover",
         ):
             with self.subTest(mutation=mutation):
-                blocked = self._run_flow(mutation=mutation)
+                blocked = self._run_flow(mutation=mutation, confirm_questions=fixture_approvals)
                 self.assertIsInstance(blocked["error"], ApplicationValidationError)
+                if mutation == "review_tamper_country":
+                    self.assertEqual(len(blocked["requests"]), 1)
+                    self.assertEqual(_multipart_fields(blocked["requests"][0])["country"], "Canada")
+                    self.assertIn("payload validation failed", str(blocked["error"]))
                 self.assertEqual(blocked["application"]["state"], "REVIEW_REQUIRED")
                 self.assertEqual(blocked["request_counts"], {"review": 0, "submit": 0})
                 self.assertEqual(blocked["receipt"], {"status": "not_found"})
@@ -727,7 +739,7 @@ class MockApplicationValidation135Tests(unittest.TestCase):
 
         # 10: A denied authorization decision must stop cleanly at POLICY_GATE
         # before any submit click or SUBMITTING audit.
-        denied = self._run_flow(mutation="policy_denied")
+        denied = self._run_flow(mutation="policy_denied", confirm_questions=fixture_approvals)
         self.assertIsNone(denied["error"])
         self.assertEqual(len(denied["decisions"]), 1)
         self.assertFalse(denied["decisions"][0]["allowed"])
