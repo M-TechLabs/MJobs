@@ -177,10 +177,23 @@ def validate_assertions(kind, paragraphs, profile, fact_ids, job_title=None, tem
         if context.get('mode') != 'JOB_SPECIFIC_APPROVED_FACTS' or not isinstance(snapshot, dict):
             raise PreparationError('UNSUPPORTED_CLAIM', 'Cover letter has no validated job-evidence snapshot')
         try:
+            preferred_fact_ids = context.get("ai_selected_fact_ids")
+            if preferred_fact_ids is not None and (
+                    not isinstance(preferred_fact_ids, list)
+                    or not preferred_fact_ids
+                    or any(not isinstance(identifier, str)
+                           or not identifier.strip()
+                           for identifier in preferred_fact_ids)
+                    or len(set(preferred_fact_ids)) != len(preferred_fact_ids)):
+                raise PreparationError('UNSUPPORTED_CLAIM',
+                    'Cover letter AI fact selection is invalid')
             expected, expected_context = build_cover_letter(profile, snapshot, profile['facts'],
                 context.get('style'), context.get('length'),
-                selected_stories=selected_stories)
+                selected_stories=selected_stories,
+                preferred_fact_ids=preferred_fact_ids)
         except PreparationError as error:
+            if error.code == 'UNSUPPORTED_CLAIM':
+                raise
             raise PreparationError('UNSUPPORTED_CLAIM', 'Cover letter evidence is no longer valid') from error
         fact_paragraphs = [value for value in paragraphs
                            if value.startswith('Approved career facts relevant to these details:')]
