@@ -423,6 +423,76 @@ describe('CampaignAnalytics', () => {
     expect(findItem('Offer · app-mock')?.textContent).toContain('Local-only mock');
     expect(findItem('Unknown outcome · app-mock-unknown')?.textContent).toContain('Local-only mock');
   });
+  it('labels external-reported targets distinctly and keeps them out of local-only mock counts', async () => {
+    const base = report('profile-a').campaigns[0];
+    const application = (applicationId: string, target: string) => ({
+      application_id: applicationId, job_id: `job-${applicationId}`,
+      created_at: '2026-10-08T12:00:00.000000+00:00', state: 'PREPARED',
+      target, lineage_status: 'ATTRIBUTED' as const,
+      campaign_configuration_version: null,
+    });
+    const event = (eventId: string, applicationId: string, kind: string, target: string) => ({
+      event_id: eventId, application_id: applicationId,
+      record_kind: 'PIPELINE_STATUS' as const, kind,
+      occurred_at: '2026-10-10T09:00:00.000000+00:00',
+      attribution: target === 'EXTERNAL_REPORTED' ? 'EXTERNAL_USER_REPORTED' : 'USER_REPORTED',
+      target, campaign_configuration_version: null,
+    });
+    const mixed: CampaignAnalyticsReport['campaigns'][number] = {
+      ...base,
+      applications: 3, responses: 2, interviews: 0,
+      outcomes: {offers: 0, rejections: 0, withdrawals: 0, unknown: 3},
+      sample_sizes: {
+        ...base.sample_sizes, applications: 3, raw_application_events: 2,
+        deduplicated_application_events: 2, outcome_unknown: 3,
+      },
+      attribution_coverage: 'DISCOVERY_AND_FUNNEL',
+      drilldown: {
+        ...base.drilldown,
+        applications: [
+          application('app-real', 'REAL'),
+          application('app-mock', 'MOCK'),
+          application('app-external', 'EXTERNAL_REPORTED'),
+        ],
+        responses: [
+          event('response-mock', 'app-mock', 'RECRUITER_CONTACT', 'MOCK'),
+          event('response-external', 'app-external', 'RECRUITER_CONTACT', 'EXTERNAL_REPORTED'),
+        ],
+        outcomes: {
+          offers: [], rejections: [], withdrawals: [],
+          unknown: [
+            application('app-real', 'REAL'),
+            application('app-mock', 'MOCK'),
+            application('app-external', 'EXTERNAL_REPORTED'),
+          ],
+        },
+        truncated: false,
+      },
+    };
+    await mount(<CampaignAnalytics profileId="profile-a" request={async () => report('profile-a', {campaigns: [mixed]})}/>);
+    const text = host.textContent || '';
+    expect(text).toContain(
+      'Local-only mock records included in these totals and rates (not real employer outcomes): 1 application, 1 response, 0 interviews, 0 offers, 0 rejections, 0 withdrawals, 1 unknown outcome.');
+    expect(text).not.toContain('breakdown unavailable');
+    expect(text).not.toContain('Target not recorded');
+    const chart = host.querySelector('section[aria-label="Funnel chart"]')!;
+    expect(chart.querySelector('[data-stage="applications"]')?.textContent).toContain('1 local-only mock');
+    expect(chart.querySelector('[data-stage="responses"]')?.textContent).toContain('1 local-only mock');
+    expect(chart.querySelector('[data-stage="unknown"]')?.textContent).toContain('1 local-only mock');
+    const drill = host.querySelector('section[aria-label="Funnel drill-through"]')!;
+    const items = Array.from(drill.querySelectorAll('li'));
+    const findItem = (fragment: string) => items.find(item => item.textContent?.includes(fragment));
+    expect(findItem('Application · app-real')?.textContent).not.toContain('Externally reported');
+    expect(findItem('Application · app-real')?.textContent).not.toContain('Local-only mock');
+    expect(findItem('Application · app-mock ·')?.textContent).toContain('Local-only mock');
+    expect(findItem('Application · app-external')?.textContent).toContain('Externally reported');
+    expect(findItem('Application · app-external')?.textContent).not.toContain('Local-only mock');
+    expect(findItem('Response · app-mock')?.textContent).toContain('Local-only mock');
+    expect(findItem('Response · app-external')?.textContent).toContain('Externally reported');
+    expect(findItem('Response · app-external')?.textContent).not.toContain('Local-only mock');
+    expect(findItem('Unknown outcome · app-external')?.textContent).toContain('Externally reported');
+    expect(findItem('Unknown outcome · app-external')?.textContent).not.toContain('Local-only mock');
+  });
   it('marks local-only breakdown unavailable for legacy withdrawal events without a target', async () => {
     const base = report('profile-a').campaigns[0];
     const legacy: CampaignAnalyticsReport['campaigns'][number] = {
