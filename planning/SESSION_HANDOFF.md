@@ -1,3 +1,57 @@
+## 2026-12-21 Item 68 independent audit HOLD fixes
+
+Task `task_229914ac1a79`, branch `MulattoTech/image-input-qual-rule`, PR #1903.
+Fixed the audit on published `721e95c6c4b5501725f0fcb1d858b8b36886d839`: comparison
+now requires independent owner-held qualified-SHA/whole-receipt-digest approval and
+recomputes the historical qualified inputs. Git reads use isolated temporary bare
+views of local objects, clearing ambient Git settings and excluding repo config,
+refs/replacements, grafts, remotes and lazy fetching. The runbook enumerates excluded
+workflow entry points and transitive workload dependencies, plus owner trust limits.
+
+Validation: full qualification-input and public-CI-tool unit files passed 95 tests,
+76 subtests, one host-symlink permission skip. Policy, catalogue, progress, dashboard,
+diff and secret scan passed. Guarded prepush Docker integration passed 16 tests and
+18 subtests in 7.40 seconds; fixture `mjobs-prepush-3cff9beeef42` disposal confirmed.
+Full prepush was dry-run only this follow-up: it still selects all unit tests, whose
+previous 900-second run timed out; no current full-unit PASS is claimed. First new
+focused run had a Windows read-only loose-object fixture error, corrected before
+the passing rerun. A live operator snapshot now refuses null values in all three
+image pins (controller, runner and proxy);
+operator files were not modified and its current qualification is not claimed.
+
+A1 at 2026-12-21T20:30:16Z was CLOSED (20 hosted running, 25 queued); no push,
+PR body edit, ready/auto/merge action. Commit stays local pending fresh A1 evidence
+(running <18, queued <=15), then publish one head, update evidence and request a
+fresh independent exact-head DeepSeek audit. B1/operator wiring and baked-source
+limitations remain; draft and auto OFF until coordinator review GO.
+
+## 2026-12-21 Item 68 image-input qualification rule
+
+Worker task `task_5efd664bd443`, branch `MulattoTech/image-input-qual-rule`, base
+`06d85745231007e36db9ad919a894a7090ffc37e`. Added the canonical read-only
+`tools.local_runner.qualification_inputs` comparison, 41 passing focused tests
+(one host-symlink test skipped because Windows refused symlink creation),
+and `docs/runbooks/LOCAL_RUNNER_INPUT_QUALIFICATION.md`. Repository policy (module
+invocation), catalogue, progress validation and dashboard checks passed. Direct
+script invocation of check_repository failed its tools import; module invocation
+passed. Full `prepush --integration --skip-web` failed at the full unit suite timeout
+(890.7 seconds; total budget 900 seconds), before integration. Running the same
+`run_docker_integration` guard directly passed 16 tests and 18 subtests and confirmed
+fixture disposal; no integration inputs changed in the subsequent review fixes.
+Draft PR https://github.com/M-TechLabs/MJobs/pull/1903 contains final head/evidence.
+Initial head `c540774bcaa6e9142ec8fff395eef53e7cd562d3` had hosted CI / required PASS
+with heavy jobs skipped; its DeepSeek first pass prompted root-alias handling,
+error-contract clarification and negative tests. That review is not a final-head GO.
+
+This exports the shared window/B1 comparison, not live admission wiring. Existing
+baked-source workflow requires exact current-main checkout and SPA; old-source
+images remain blocked. Source delivery needs separate reviewed integration. Host
+operator files were read only, no runtime settings changed, no canonical acceptance
+promoted. Independent exact-head DeepSeek review and hosted CI remain pending;
+auto-merge stays OFF for the coordinator. No temporary claims beyond this task.
+
+---
+
 # PR #1833 light base refresh - 2026-12-22 20:55 UTC
 
 Local tested merge source 2ba02c915234b839e47c1f3d49d053aff7db393f includes main 76d927eb3d792ecc97b15ebdc501daddd99067ba (two disjoint test files); guard and all services unchanged. Focused guard plus policy suite: 56 passed/97 subtests. Planning regeneration unchanged, dashboard CURRENT, catalogue/progress/provenance/diff PASS. Broader 128/114 evidence below is from the prior exact source; no heavy local gates rerun.
