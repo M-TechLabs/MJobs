@@ -2,6 +2,7 @@
 import asyncio
 import hashlib
 import json
+import logging
 import os
 import re
 import threading
@@ -95,6 +96,21 @@ from workers.dispatch import enqueue_operation
 from workers.operations import (
     NON_RETRYABLE_KINDS, QUEUES, OperationActionError, request_cancel, retry_dead_letter, discard_dead_letter,
 )
+
+
+class _SuppressHttpAccessLog(logging.Filter):
+    """Drop HTTP access log records so request lines never reach normal logs."""
+
+    def filter(self, record):
+        return False
+
+
+def install_http_access_log_guard():
+    """Idempotently suppress HTTP access logs for every launcher path."""
+    access_logger = logging.getLogger("uvicorn.access")
+    if not any(isinstance(existing, _SuppressHttpAccessLog)
+               for existing in access_logger.filters):
+        access_logger.addFilter(_SuppressHttpAccessLog())
 
 
 class FactInput(BaseModel):
@@ -216,6 +232,9 @@ BROWSER_SECURITY_HEADERS = {
         "base-uri 'self'; form-action 'self'"
     ),
 }
+PUBLIC_HOST_SECURITY_HEADERS = {
+    "Strict-Transport-Security": "max-age=31536000; includeSubDomains",
+}
 
 CREDENTIAL_PROBE_MAX_IN_FLIGHT = 4
 
@@ -252,13 +271,22 @@ class LocalOriginMiddleware:
             await self.app(scope, receive, send)
             return
 
+        request = Request(scope, receive)
+        public_request = bool(self.public_host and request.url.hostname == self.public_host)
+        if public_request:
+            # Cloudflare terminates TLS at the edge and forwards plain HTTP to
+            # the API. Treat the configured public host as its HTTPS origin so
+            # generated absolute URLs and redirects never downgrade to http://.
+            scope["scheme"] = "https"
+
         async def send_with_security_headers(message):
             if message["type"] == "http.response.start":
                 headers = MutableHeaders(scope=message)
                 headers.update(BROWSER_SECURITY_HEADERS)
+                if public_request:
+                    headers.update(PUBLIC_HOST_SECURITY_HEADERS)
             await send(message)
 
-        request = Request(scope, receive)
         # Different HTTP components can select different duplicate values. Never
         # authorize a request using only the first security-relevant header.
         if any(len(request.headers.getlist(name)) > 1 for name in
@@ -271,7 +299,6 @@ class LocalOriginMiddleware:
         referer = request.headers.get("referer")
         unsafe_method = request.method not in ("GET", "HEAD", "OPTIONS")
         expected_origin = str(request.base_url).rstrip("/")
-        public_request = bool(self.public_host and request.url.hostname == self.public_host)
         if public_request:
             # The authenticated Cloudflare HTTPS origin terminates TLS at the edge.
             expected_origin = f"https://{self.public_host}"
@@ -381,6 +408,21 @@ class PipelineEvaluationRequest(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     request_id: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
     preview_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+
+
+class PipelineMockRunRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    request_id: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    submit: bool = False
+    confirm_mock_submission: bool = False
+    expected_input_fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class PipelineTrackingRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    request_id: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    status: str | None = Field(default=None, min_length=1, max_length=64)
+    user_reported: bool = False
 
 
 class DiscoveryBaseInput(BaseModel):
@@ -1121,6 +1163,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                company_context_client_factory=None,
                company_context_router_factory=None,
                agent_registry_factory=None):
+    install_http_access_log_guard()
     from services.applications.configuration import configured_submission_policy
     submission_policy = configured_submission_policy()
     from services.applications.browser_profiles import configured_browser_profile
@@ -1320,19 +1363,24 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     ))
     from apps.api.dice_preview import create_dice_preview_router
     app.include_router(create_dice_preview_router(store, operation_mode))
-    hosts = ["127.0.0.1", "localhost", "api", "testserver"]
+    hosts = ["127.0.0.1", "localhost", "api"]
     if public_host:
         hosts.append(public_host)
+    else:
+        hosts.append("testserver")
     app.add_middleware(TrustedHostMiddleware, allowed_hosts=hosts)
     app.add_middleware(LocalOriginMiddleware, public_host=public_host)
 
     @app.exception_handler(Exception)
-    async def unexpected_error(_, error):
+    async def unexpected_error(request: Request, error):
         # ServerErrorMiddleware emits unhandled 500s outside user middleware.
         # Apply the same privacy policy explicitly and never reflect exception
         # details, which can contain database parameters or applicant content.
+        headers = dict(BROWSER_SECURITY_HEADERS)
+        if public_host and request.url.hostname == public_host:
+            headers.update(PUBLIC_HOST_SECURITY_HEADERS)
         return JSONResponse({"detail": "Internal server error"}, status_code=500,
-                            headers=BROWSER_SECURITY_HEADERS)
+                            headers=headers)
 
     @app.exception_handler(ValueError)
     async def invalid(_, error):
@@ -1662,6 +1710,94 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                                 {"code": error.code}) from None
         except ValueError:
             raise HTTPException(422, {"code": "PIPELINE_REVIEW_INPUT_INVALID"}) from None
+
+    @app.get("/profiles/{profile_id}/pipeline/{operation_id}/flow")
+    def pipeline_flow(profile_id: str, operation_id: str):
+        from services.discovery.pipeline_execution import read_pipeline_flow
+        from services.ai.durable_evaluation import DurableEvaluationError
+        try:
+            return read_pipeline_flow(store, profile_id, operation_id)
+        except DurableEvaluationError as error:
+            raise HTTPException(404 if error.code.endswith("NOT_FOUND") else 409,
+                                {"code": error.code}) from None
+        except ValueError:
+            raise HTTPException(422, {"code": "PIPELINE_FLOW_INPUT_INVALID"}) from None
+
+    @app.post(
+        "/profiles/{profile_id}/pipeline/{operation_id}/applications/{application_id}/mock-run",
+        status_code=202,
+    )
+    def pipeline_mock_run(
+        profile_id: str,
+        operation_id: str,
+        application_id: str,
+        value: PipelineMockRunRequest,
+    ):
+        if operation_mode != "FIXTURE":
+            raise HTTPException(
+                409,
+                "Fictional application actions are available only in verification mode",
+            )
+        from packages.persistence.store import WorkspaceModeError
+        from services.ai.durable_evaluation import DurableEvaluationError
+        from services.applications.attempt_history import AttemptConflict
+        from services.applications.rehearsal_store import RehearsalStoreError
+        from services.discovery.pipeline_execution import queue_pipeline_mock_run
+        try:
+            return queue_pipeline_mock_run(
+                store,
+                profile_id,
+                operation_id,
+                application_id,
+                request_id=value.request_id,
+                submit=value.submit,
+                confirm_mock_submission=value.confirm_mock_submission,
+                expected_input_fingerprint=value.expected_input_fingerprint,
+            )
+        except WorkspaceModeError as error:
+            raise HTTPException(409, {"code": error.code}) from None
+        except DurableEvaluationError as error:
+            raise HTTPException(404 if error.code.endswith("NOT_FOUND") else 409,
+                                {"code": error.code}) from None
+        except (AttemptConflict, RehearsalStoreError) as error:
+            raise HTTPException(409, {"code": error.code}) from None
+        except ValueError:
+            raise HTTPException(422, {"code": "PIPELINE_MOCK_RUN_INPUT_INVALID"}) from None
+
+    @app.post(
+        "/profiles/{profile_id}/pipeline/{operation_id}/applications/{application_id}/track",
+    )
+    def pipeline_track(
+        profile_id: str,
+        operation_id: str,
+        application_id: str,
+        value: PipelineTrackingRequest,
+    ):
+        if operation_mode != "FIXTURE":
+            raise HTTPException(
+                409,
+                "Fictional application actions are available only in verification mode",
+            )
+        from packages.persistence.store import WorkspaceModeError
+        from services.ai.durable_evaluation import DurableEvaluationError
+        from services.discovery.pipeline_execution import record_pipeline_tracking
+        try:
+            return record_pipeline_tracking(
+                store,
+                profile_id,
+                operation_id,
+                application_id,
+                request_id=value.request_id,
+                status=value.status,
+                user_reported=value.user_reported,
+            )
+        except WorkspaceModeError as error:
+            raise HTTPException(409, {"code": error.code}) from None
+        except DurableEvaluationError as error:
+            raise HTTPException(404 if error.code.endswith("NOT_FOUND") else 409,
+                                {"code": error.code}) from None
+        except ValueError as error:
+            raise HTTPException(422, {"code": str(error)}) from None
 
     @app.get("/profiles/{profile_id}/ai-cost-plan")
     def ai_cost_plan(profile_id: str, search_profile_id: str | None = Query(default=None, min_length=1, max_length=128)):

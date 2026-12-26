@@ -218,8 +218,12 @@ selected document against either an explicit compatibility profile or an ATS
 provider. Provider selection uses any registered provider profile, otherwise the
 generic fallback, and unknown providers remain UNKNOWN. A native parser timeout
 or start failure is reported as an UNKNOWN observation (and withholds the score)
-instead of NOT_OBSERVED. The prerequisite MJ-REQ-112 remains PARTIAL, no
-vendor-specific rules are asserted, and there is no registration route or UI for
+instead of NOT_OBSERVED. The prerequisite MJ-REQ-112 remains PARTIAL. By owner
+decision, vendor-specific resume profiles are moved to after 1.0; 1.0 ships only
+the generic score labeled as compatibility with MJobs' own parser, and states
+that it does not predict how any employer or vendor system reads a resume. No
+vendor-specific score or compatibility claim is emitted, the Documents panel
+does not expose a vendor selector, and there is no registration route or UI for
 additional profiles.
 Tests: unit.test_ats_resume_compatibility_462,
 integration.test_ats_resume_compatibility_462_api,

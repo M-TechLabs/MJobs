@@ -138,7 +138,7 @@ describe('DocumentsScreen (Career Ledger)', () => {
     expect(host.querySelector('.alert')).toBeNull();
     expect(host.querySelector('[aria-label="Document library"]')).not.toBeNull();
     expect(host.querySelector('[aria-label="Document archive"]')).not.toBeNull();
-    expect(host.querySelector('[aria-label="ATS resume compatibility"]')).not.toBeNull();
+    expect(host.querySelector(`[aria-label="Resume compatibility (MJobs' own parser)"]`)).not.toBeNull();
     expect(host.querySelector('[aria-label="LinkedIn profile export review"]')).not.toBeNull();
     const summary = host.querySelector('.documents-scope-strip');
     expect(summary?.textContent).toContain('Uploaded files1');
@@ -163,7 +163,7 @@ describe('DocumentsScreen (Career Ledger)', () => {
     // Child Documents components follow the shared locale without changing behavior.
     expect(host.querySelector('[aria-label="Biblioteca de documentos"]')).not.toBeNull();
     expect(host.querySelector('[aria-label="Archivo de documentos"]')).not.toBeNull();
-    expect(host.querySelector('[aria-label="Compatibilidad de currículo con ATS"]')).not.toBeNull();
+    expect(host.querySelector('[aria-label="Compatibilidad del currículo (analizador de MJobs)"]')).not.toBeNull();
     expect(host.querySelector('[aria-label="Revisión de exportación de perfil de LinkedIn"]')).not.toBeNull();
   });
 

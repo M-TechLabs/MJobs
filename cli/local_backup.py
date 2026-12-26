@@ -335,14 +335,67 @@ def _require_private_configuration_archive(path: Path, *, complete: bool = False
         raise BackupError("Opted-in retention configuration requires a private owned archive") from None
 
 
+_PRIVATE_ARTIFACT_ERROR = "Backup artifact permissions could not be restricted"
+
+
+def _private_storage():
+    from services.documents import private_storage
+    return private_storage
+
+
+def _restrict_private_artifact_directory(path: Path) -> None:
+    """Restrict one backup artifact directory before any artifact bytes land."""
+    if os.name == "nt":
+        try:
+            storage = _private_storage()
+            storage.restrict_directory_path_to_current_user(path)
+            storage.require_private_directory(path)
+        except Exception:
+            raise BackupError(_PRIVATE_ARTIFACT_ERROR) from None
+        return
+    flags = (os.O_RDONLY | getattr(os, "O_DIRECTORY", 0)
+             | getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0))
+    try:
+        descriptor = os.open(path, flags)
+        try:
+            os.fchmod(descriptor, 0o700)
+            if stat.S_IMODE(os.fstat(descriptor).st_mode) != 0o700:
+                raise BackupError(_PRIVATE_ARTIFACT_ERROR)
+        finally:
+            os.close(descriptor)
+    except BackupError:
+        raise
+    except (OSError, ValueError, TypeError, AttributeError):
+        raise BackupError(_PRIVATE_ARTIFACT_ERROR) from None
+
+
+def _create_private_artifact_directory(path: Path) -> None:
+    """Create a new backup artifact directory owner-only from the start."""
+    if os.name == "nt":
+        try:
+            _private_storage().create_private_directory(path, create_only=True)
+        except Exception:
+            raise BackupError(_PRIVATE_ARTIFACT_ERROR) from None
+        return
+    path.mkdir(mode=0o700)
+    _restrict_private_artifact_directory(path)
+
+
 def _open_private_binary(path: Path):
-    """Create a new binary artifact file with owner-only POSIX mode (0o600)."""
+    """Create a new binary artifact file with owner-only access on every platform."""
     flags = os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os, "O_BINARY", 0)
     flags |= getattr(os, "O_NOFOLLOW", 0) | getattr(os, "O_CLOEXEC", 0)
     descriptor = os.open(path, flags, 0o600)
     try:
         if os.name == "posix" and callable(getattr(os, "fchmod", None)):
             os.fchmod(descriptor, 0o600)
+            if stat.S_IMODE(os.fstat(descriptor).st_mode) != 0o600:
+                raise BackupError(_PRIVATE_ARTIFACT_ERROR)
+        elif os.name == "nt":
+            try:
+                _private_storage().restrict_file_descriptor_to_current_user(descriptor)
+            except Exception:
+                raise BackupError(_PRIVATE_ARTIFACT_ERROR) from None
         return os.fdopen(descriptor, "wb")
     except BaseException:
         os.close(descriptor)
@@ -350,22 +403,73 @@ def _open_private_binary(path: Path):
 
 
 def _restrict_private_artifact_tree(root: Path) -> None:
-    """Enforce owner-only modes (0o700 dirs, 0o600 files) on backup/restore artifacts.
+    """Enforce owner-only access on backup/restore artifacts on every platform.
 
+    POSIX modes are 0o700 for directories and 0o600 for single-link regular
+    files. Windows DACLs grant the current user, with no broad trustees on
+    files and an inherited owner/SYSTEM/Administrators DACL on directories.
     Refuses symlinks, reparse points, multi-link regular files, and special
-    filesystem nodes. On non-POSIX platforms only link/type safety is enforced;
-    full NTFS DACLs are separately enforced by require_private_archive.
+    filesystem nodes.
     """
-    error = "Backup artifact permissions could not be restricted"
+    error = _PRIVATE_ARTIFACT_ERROR
     if _has_link_ancestor(root) or not root.is_dir():
         raise BackupError(error)
-    if os.name != "posix":
-        for directory, children, names in os.walk(root, topdown=True, followlinks=False,
-                                                onerror=_inventory_error):
-            for name in children + names:
-                path = Path(directory) / name
-                if _is_reparse_point(path) or (not path.is_file() and not path.is_dir()):
-                    raise BackupError(error)
+    if os.name == "nt":
+        directories: list[Path] = []
+        files: list[Path] = []
+        try:
+            root_info = os.lstat(root)
+            if (not stat.S_ISDIR(root_info.st_mode)
+                    or getattr(root_info, "st_file_attributes", 0)
+                    & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+                raise BackupError(error)
+            directories.append(root)
+            for directory, children, names in os.walk(
+                    root, topdown=True, followlinks=False, onerror=_inventory_error):
+                for name in children + names:
+                    path = Path(directory) / name
+                    info = os.lstat(path)
+                    if (_is_reparse_point(path)
+                            or getattr(info, "st_file_attributes", 0)
+                            & getattr(stat, "FILE_ATTRIBUTE_REPARSE_POINT", 0x400)):
+                        raise BackupError(error)
+                    if stat.S_ISDIR(info.st_mode):
+                        directories.append(path)
+                    elif stat.S_ISREG(info.st_mode) and info.st_nlink == 1:
+                        files.append(path)
+                    else:
+                        raise BackupError(error)
+        except BackupError:
+            raise
+        except (OSError, ValueError, TypeError, AttributeError, RecursionError):
+            raise BackupError(error) from None
+        try:
+            storage = _private_storage()
+            for directory in directories:
+                storage.restrict_directory_path_to_current_user(directory)
+                storage.require_private_directory(directory)
+            for path in files:
+                flags = (os.O_RDONLY | getattr(os, "O_BINARY", 0)
+                         | getattr(os, "O_NOFOLLOW", 0))
+                descriptor = os.open(path, flags)
+                try:
+                    before = os.lstat(path)
+                    opened = os.fstat(descriptor)
+                    if (not stat.S_ISREG(opened.st_mode) or opened.st_nlink != 1
+                            or (opened.st_dev, opened.st_ino)
+                            != (before.st_dev, before.st_ino)):
+                        raise BackupError(error)
+                    storage.restrict_file_descriptor_to_current_user(descriptor)
+                    import msvcrt
+                    if storage.file_handle_acl_verdict(
+                            msvcrt.get_osfhandle(descriptor)) != "private":
+                        raise BackupError(error)
+                finally:
+                    os.close(descriptor)
+        except BackupError:
+            raise
+        except Exception:
+            raise BackupError(error) from None
         return
     if (os.open not in getattr(os, "supports_dir_fd", ())
             or os.listdir not in getattr(os, "supports_fd", ())
@@ -688,13 +792,14 @@ def create_backup(project: str, archive: Path, *, include_retention_config: bool
             raise BackupError("Private retention configuration is missing or invalid")
     stage = Path(tempfile.mkdtemp(prefix=".mjobs-backup-", dir=parent))
     try:
+        _restrict_private_artifact_directory(stage)
         with _open_private_binary(stage / "database.dump") as stream:
             _compose(project, "exec", "-T", "postgres", "pg_dump", "-U", "mjobs", "-d", "mjobs",
                      "-Fc", "--no-owner", "--no-acl", environment=environment,
                      stdout=stream, timeout=600, action="Dump PostgreSQL")
         _require_quiescent(_service_states(project, environment), mode)
         documents = stage / "documents"
-        documents.mkdir(mode=0o700)
+        _create_private_artifact_directory(documents)
         _run(["docker", "cp", container + ":/data/documents/.", str(documents)],
              action="Copy project documents", timeout=600)
         _require_quiescent(_service_states(project, environment), mode)
@@ -724,7 +829,7 @@ def create_backup(project: str, archive: Path, *, include_retention_config: bool
         if compose_source.stat().st_size > MAX_COMPOSE_SNAPSHOT_BYTES:
             raise BackupError("Public Compose source exceeds the snapshot size limit")
         configuration = stage / "configuration"
-        configuration.mkdir(mode=0o700)
+        _create_private_artifact_directory(configuration)
         shutil.copyfile(compose_source, configuration / "compose.yml")
         runtime_configuration = _runtime_configuration_snapshot(container, mode)
         (configuration / "runtime.json").write_text(
@@ -738,7 +843,7 @@ def create_backup(project: str, archive: Path, *, include_retention_config: bool
         if mode == "FIXTURE":
             required = _required_receipt_ids(project, environment)
             receipt_directory = stage / "mock"
-            receipt_directory.mkdir(mode=0o700)
+            _create_private_artifact_directory(receipt_directory)
             mock = _container(project, "mock", environment)
             _run(["docker", "cp", mock + ":/data/.", str(receipt_directory)],
                  action="Copy fixture provider receipts", timeout=120)
@@ -844,7 +949,8 @@ def restore_backup(archive: Path, project: str, port: int,
     with tempfile.TemporaryDirectory(prefix="mjobs-restore-snapshot-") as directory:
         snapshot = Path(directory)
         try:
-            (snapshot / "documents").mkdir()
+            _restrict_private_artifact_directory(snapshot)
+            _create_private_artifact_directory(snapshot / "documents")
             for name, expected in manifest["files"].items():
                 source = archive.joinpath(*name.split("/"))
                 if (not source.is_file() or source.is_symlink()
@@ -857,6 +963,9 @@ def restore_backup(archive: Path, project: str, port: int,
                     current = current.parent
                 destination = snapshot.joinpath(*name.split("/"))
                 destination.parent.mkdir(parents=True, exist_ok=True)
+                # Pre-create the destination owner-only before copying any bytes.
+                with _open_private_binary(destination):
+                    pass
                 shutil.copyfile(source, destination, follow_symlinks=False)
                 if destination.is_symlink() or checksum(destination) != expected:
                     raise BackupError("Backup checksum mismatch while preparing restore snapshot")
