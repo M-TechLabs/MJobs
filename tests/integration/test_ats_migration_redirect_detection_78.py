@@ -99,10 +99,13 @@ class ATSMigrationRedirectDetection78Tests(unittest.TestCase):
             finally:
                 client.close()
 
-        self.assertTrue(self.requests)
         self.assertEqual(
-            [url for url in self.requests if "myworkdayjobs.com" in url],
-            [],
+            self.requests,
+            [
+                "https://employer.example/robots.txt",
+                "https://employer.example/",
+                "https://employer.example/careers",
+            ],
         )
         reviews = self._workday_reviews(self.store)
         self.assertEqual(len(reviews), 1, reviews)
@@ -197,8 +200,11 @@ class MonitoredFeedRedirectDetection78Tests(unittest.TestCase):
         self.assertEqual(monitor["last_error"], "REDIRECT_BLOCKED")
         self.assertIsNotNone(monitor["rediscovery_operation_id"])
         self.assertEqual(
-            [url for url in requests if "myworkdayjobs.com" in url],
-            [],
+            requests,
+            [
+                "https://monitored.example/robots.txt",
+                "https://monitored.example/careers",
+            ],
         )
         reviews = self._reviews(self.store)
         self.assertEqual(len(reviews), 1, reviews)
@@ -258,7 +264,13 @@ class MonitoredFeedRedirectDetection78Tests(unittest.TestCase):
             self._monitor(self.store, self.primary_source["id"])["last_error"],
             "REDIRECT_BLOCKED",
         )
-        self.assertFalse([url for url in requests if "moved.example" in url])
+        self.assertEqual(
+            requests,
+            [
+                "https://monitored.example/robots.txt",
+                "https://monitored.example/careers",
+            ],
+        )
         self.assertEqual(self._reviews(self.store), [])
 
 
