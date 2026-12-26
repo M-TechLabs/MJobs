@@ -8,7 +8,6 @@ errs towards showing more text, never less.
 from bisect import bisect_right
 import html
 import json
-import re
 import unicodedata
 
 from services.company_discovery.company_context_refresh import (
@@ -17,7 +16,9 @@ from services.company_discovery.company_context_refresh import (
 )
 from services.documents.cover_letter import _approved_company_context
 
-_SENTENCE_END = re.compile(r"[.!?\u2026]+[\"'\u201d\u2019)\]]*(?= [\"'\u201c\u2018(\[]*(\w))")
+_SENTENCE_PUNCTUATION = frozenset(".!?\u2026")
+_CLOSING_PUNCTUATION = frozenset("\"'\u201d\u2019)]")
+_OPENING_PUNCTUATION = frozenset("\"'\u201c\u2018([")
 # A full stop after one of these does not end a sentence. Single letters and
 # dotted tokens (U.K., e.g.) are handled separately.
 _ABBREVIATIONS = frozenset((
@@ -33,19 +34,49 @@ def _clean(value):
     return " ".join(unicodedata.normalize("NFKC", html.unescape(value)).split())
 
 
+def _is_word_character(char):
+    return char == "_" or char.isalnum()
+
+
+def _sentence_boundaries(block):
+    """Yield each sentence end as (start, end, dotted, next_letter).
+
+    One linear scan replaces the ambiguous regular expression so repeated
+    sentence punctuation does not make matching polynomial in input length.
+    """
+    position, length = 0, len(block)
+    while position < length:
+        if block[position] not in _SENTENCE_PUNCTUATION:
+            position += 1
+            continue
+        start = position
+        while position < length and block[position] in _SENTENCE_PUNCTUATION:
+            position += 1
+        while position < length and block[position] in _CLOSING_PUNCTUATION:
+            position += 1
+        end = position
+        following = position
+        if following < length and block[following] == " ":
+            following += 1
+            while following < length and block[following] in _OPENING_PUNCTUATION:
+                following += 1
+            if following < length and _is_word_character(block[following]):
+                yield start, end, block[start] == ".", block[following]
+
+
 def _sentences(block):
     """Split cleaned visible text, joining wherever the boundary is doubtful."""
     start = 0
-    for match in _SENTENCE_END.finditer(block):
-        if not match.group(1).isupper():
+    for match_start, match_end, dotted, next_letter in _sentence_boundaries(block):
+        if not next_letter.isupper():
             continue
-        if match.group(0).startswith("."):
-            words = block[start:match.start()].split()
+        if dotted:
+            words = block[start:match_start].split()
             token = words[-1].lstrip("\"'([\u201c\u2018") if words else ""
             if len(token) <= 1 or "." in token or token.casefold() in _ABBREVIATIONS:
                 continue
-        yield block[start:match.end()].strip()
-        start = match.end()
+        yield block[start:match_end].strip()
+        start = match_end
     tail = block[start:].strip()
     if tail:
         yield tail

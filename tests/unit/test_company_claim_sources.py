@@ -67,6 +67,20 @@ class CompanyClaimSourcesTests(unittest.TestCase):
         page = "<p>Scars are bad.</p><p>Research &amp; development of cars.</p>"
         self.assertEqual(sentences(page, "cars"), ["Research & development of cars."])
 
+    def test_unicode_quotes_brackets_and_ellipsis_keep_their_sentence(self):
+        page = "<p>Acme builds rail signals.\u201d \u201cWe do not.\u201d</p>"
+        self.assertEqual(sentences(page, "builds rail signals"),
+                         ["Acme builds rail signals.\u201d"])
+        page = "<p>We pause\u2026 (Acme builds rail signals.) Then we stop.</p>"
+        self.assertEqual(sentences(page, "builds rail signals"),
+                         ["(Acme builds rail signals.)"])
+
+    def test_repeated_sentence_punctuation_makes_one_boundary(self):
+        marks = "!" * 64
+        sentence = f"Acme builds rail signals{marks}"
+        page = f"<p>{sentence} We stop.</p>"
+        self.assertEqual(sentences(page, "builds rail signals"), [sentence])
+
     def test_truncated_capture_marks_its_last_sentence(self):
         page = "<p>Acme builds rail signals only when"
         self.assertTrue(sources(page, "builds rail signals", length=9000)[0]["cut_off"])

@@ -24,6 +24,7 @@ import subprocess
 import sys
 from dataclasses import dataclass, replace
 from pathlib import Path
+from urllib.parse import urlsplit
 
 ROOT = Path(__file__).resolve().parents[2]
 COMPOSE_FILE = ROOT / "ops" / "local-cache" / "compose.yml"
@@ -45,6 +46,15 @@ WRITE_DOOR_HOST = "mjobs-layer-cache-backend:5000"
 BUILDER_IMAGE = "docker:27-dind@sha256:aa3df78ecf320f5fafdce71c659f1629e96e9de0968305fe1de670e0ca9176ce"
 BUILDKIT_IMAGE = "moby/buildkit:v0.20.1@sha256:c5137fdd77377ea102a2622714df55459fe42e5867ba180bda07291aa7952d9b"
 DEVCONTAINER_DOCKERFILE = Path(".devcontainer") / "Dockerfile"
+APPROVED_BASE_IMAGE_REGISTRY = "mcr.microsoft.com"
+_LOCAL_HOST_PATTERN = re.compile(r"[a-z0-9](?:[a-z0-9-]{0,61}[a-z0-9])?", re.ASCII)
+_DOCKER_NETWORK_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9_.-]{0,127}", re.ASCII)
+_IMAGE_PATH_COMPONENT_PATTERN = re.compile(
+    r"[a-z0-9]+(?:(?:[._]|__|[-]+)[a-z0-9]+)*",
+    re.ASCII,
+)
+_IMAGE_TAG_PATTERN = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.-]{0,127}", re.ASCII)
+_IMAGE_DIGEST_PATTERN = re.compile(r"sha256:[0-9a-f]{64}", re.ASCII)
 RUNNER_ENV_MARKERS = (
     "GITHUB_ACTIONS",
     "GITHUB_WORKFLOW",
@@ -68,6 +78,102 @@ def _positive_int(env: dict[str, str], name: str, default: int) -> int:
     if value <= 0:
         raise ValueError(f"{name} must be a positive integer, got {raw!r}")
     return value
+
+
+def _validate_local_host(value: str, name: str) -> str:
+    """Validate an internal single-label Docker host without URL components."""
+    if not value:
+        raise ValueError(f"{name} must be a non-empty local host name")
+    if not value.isascii() or any(
+        ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch == "\\" for ch in value
+    ):
+        raise ValueError(f"{name} must be a local host name without spaces or control characters")
+    try:
+        parsed = urlsplit(f"http://{value}")
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError(f"{name} must be a local host name without URL components") from exc
+    if (
+        parsed.scheme != "http"
+        or parsed.netloc != value
+        or hostname is None
+        or hostname != value.lower()
+        or port is not None
+        or parsed.username is not None
+        or parsed.password is not None
+        or parsed.path
+        or parsed.query
+        or parsed.fragment
+        or not _LOCAL_HOST_PATTERN.fullmatch(hostname)
+    ):
+        raise ValueError(
+            f"{name} must be a single local host name without scheme, port, path, "
+            "query or fragment"
+        )
+    return hostname
+
+
+def _validate_network_name(value: str, name: str) -> str:
+    if not value or not _DOCKER_NETWORK_PATTERN.fullmatch(value):
+        raise ValueError(
+            f"{name} must be a non-empty Docker network name without spaces, "
+            "slashes or URL components"
+        )
+    return value
+
+
+def _validate_devcontainer_base_image(image: str) -> str:
+    """Parse a Docker image reference and require the approved MCR registry."""
+    if (
+        not image
+        or not image.isascii()
+        or any(
+            ch.isspace() or ord(ch) < 32 or ord(ch) == 127 or ch in "\\?#"
+            for ch in image
+        )
+    ):
+        raise ValueError("image reference contains unsupported characters")
+    try:
+        parsed = urlsplit(f"https://{image}")
+        hostname = parsed.hostname
+        port = parsed.port
+    except ValueError as exc:
+        raise ValueError("image reference is not a valid URL-like reference") from exc
+    if (
+        parsed.scheme != "https"
+        or parsed.username is not None
+        or parsed.password is not None
+        or port is not None
+        or parsed.query
+        or parsed.fragment
+        or hostname != APPROVED_BASE_IMAGE_REGISTRY
+        or parsed.netloc.lower() != APPROVED_BASE_IMAGE_REGISTRY
+        or not parsed.path.startswith("/")
+    ):
+        raise ValueError("image reference does not target an approved registry")
+    reference = parsed.path[1:]
+    name_part, at, digest = reference.partition("@")
+    if at and ("@" in digest or not _IMAGE_DIGEST_PATTERN.fullmatch(digest)):
+        raise ValueError("image reference has an invalid digest")
+    last_slash = name_part.rfind("/")
+    colon = name_part.rfind(":")
+    tag = ""
+    if colon > last_slash:
+        name_part, tag = name_part[:colon], name_part[colon + 1 :]
+        if not _IMAGE_TAG_PATTERN.fullmatch(tag):
+            raise ValueError("image reference has an invalid tag")
+    components = name_part.split("/")
+    if not name_part or any(
+        not _IMAGE_PATH_COMPONENT_PATTERN.fullmatch(component) for component in components
+    ):
+        raise ValueError("image reference has an invalid repository path")
+    normalized = f"{APPROVED_BASE_IMAGE_REGISTRY}/{name_part}"
+    if tag:
+        normalized = f"{normalized}:{tag}"
+    if at:
+        normalized = f"{normalized}@{digest}"
+    return normalized
 
 
 @dataclass(frozen=True)
@@ -137,13 +243,9 @@ def load_settings(env: dict[str, str] | None = None) -> Settings:
     runners_network = env.get("MJOBS_RUNNERS_NETWORK", DEFAULT_RUNNERS_NETWORK).strip()
     mirror_host = env.get("MJOBS_DOCKER_MIRROR_HOST", DEFAULT_MIRROR_HOST).strip()
     layer_host = env.get("MJOBS_LAYER_CACHE_HOST", DEFAULT_LAYER_HOST).strip()
-    for name, value in (
-        ("MJOBS_RUNNERS_NETWORK", runners_network),
-        ("MJOBS_DOCKER_MIRROR_HOST", mirror_host),
-        ("MJOBS_LAYER_CACHE_HOST", layer_host),
-    ):
-        if not value or any(ch.isspace() for ch in value):
-            raise ValueError(f"{name} must be a non-empty name without spaces")
+    runners_network = _validate_network_name(runners_network, "MJOBS_RUNNERS_NETWORK")
+    mirror_host = _validate_local_host(mirror_host, "MJOBS_DOCKER_MIRROR_HOST")
+    layer_host = _validate_local_host(layer_host, "MJOBS_LAYER_CACHE_HOST")
     return Settings(
         root=Path(root_raw),
         total_size_gb=total,
@@ -201,14 +303,16 @@ def devcontainer_base_image(repo: Path = ROOT) -> str:
     except OSError as exc:
         raise RuntimeError(f"cannot read {path}: {exc}") from exc
     for line in text.splitlines():
-        match = re.match(r"^\s*FROM\s+([^\s#]+)", line, re.IGNORECASE)
+        match = re.match(r"^\s*FROM\s+([^\s]+)", line, re.IGNORECASE)
         if match:
             image = match.group(1)
-            if image.startswith("mcr.microsoft.com/"):
-                return image
-            raise RuntimeError(
-                f"{DEVCONTAINER_DOCKERFILE} base image is not a Microsoft devcontainer image: {image}"
-            )
+            try:
+                return _validate_devcontainer_base_image(image)
+            except ValueError as exc:
+                raise RuntimeError(
+                    f"{DEVCONTAINER_DOCKERFILE} base image is not an approved "
+                    f"Microsoft devcontainer image: {image}"
+                ) from exc
     raise RuntimeError(f"{DEVCONTAINER_DOCKERFILE} has no FROM line")
 
 

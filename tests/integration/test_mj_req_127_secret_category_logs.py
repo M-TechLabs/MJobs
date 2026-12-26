@@ -4,6 +4,7 @@ Every value is a synthetic canary. Provider traffic uses an in-process transport
 """
 import logging
 from unittest.mock import patch
+from urllib.parse import urlsplit
 
 import pytest
 
@@ -18,6 +19,26 @@ _BASE = "/profiles/fixture/gmail-verification"
 def _records(caplog):
     formatter = logging.Formatter()
     return "\n".join(formatter.format(record) for record in caplog.records)
+
+
+def _logged_provider_hosts(caplog):
+    """Exact provider hostnames from logged URLs or an explicit provider= marker."""
+    hosts = set()
+    for record in caplog.records:
+        for token in record.getMessage().split():
+            if token.startswith("provider="):
+                hosts.add(token.partition("=")[2])
+                continue
+            token = token.strip("\"'")
+            if "://" not in token:
+                continue
+            try:
+                parsed = urlsplit(token)
+            except ValueError:
+                continue
+            if parsed.scheme in {"http", "https"} and parsed.hostname:
+                hosts.add(parsed.hostname)
+    return hosts
 
 
 @pytest.fixture
@@ -56,7 +77,9 @@ def test_gmail_token_lifecycle_keeps_all_records_value_free(caplog, gmail_api):
     assert api._scan().status_code == 404
 
     records = _records(caplog)
-    assert "gmail.googleapis.com" in records  # provider requests were in the captured logs
+    # Provider requests were in the captured logs; compare parsed hostnames exactly.
+    hosts = _logged_provider_hosts(caplog)
+    assert any(host == "gmail.googleapis.com" for host in hosts)
     for canary in _canaries(source):
         assert canary not in records
 
