@@ -853,6 +853,64 @@
   cursor: pointer;
 }
 
+.campaign-run-flow {
+  margin-block-start: var(--space-2);
+}
+
+.campaign-run-flow-note {
+  margin: var(--space-1) 0 0;
+  color: var(--color-muted);
+  font-size: var(--type-sm);
+}
+
+.campaign-run-flow-readback {
+  display: grid;
+  gap: var(--space-2);
+  margin-block-start: var(--space-2);
+  padding: var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface-raised);
+}
+
+.campaign-run-flow-readback h5 {
+  margin: var(--space-2) 0 0;
+}
+
+.campaign-flow-stages {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(120px, 1fr));
+  gap: var(--space-2);
+  margin: 0;
+}
+
+.campaign-flow-stage {
+  padding: var(--space-2);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-control);
+  background: var(--color-surface);
+}
+
+.campaign-flow-stage dt {
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+}
+
+.campaign-flow-stage dd {
+  margin: 0;
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+}
+
+.campaign-flow-stage.is-recorded dd {
+  color: var(--color-success);
+}
+
+.campaign-flow-stage.is-not-recorded dd {
+  color: var(--color-muted);
+  font-weight: var(--weight-body);
+}
+
 @media (max-width: 780px) {
   .campaign-funnel-row,
   .campaign-daily-row {
