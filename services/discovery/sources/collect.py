@@ -795,12 +795,13 @@ def _global_source_snapshot_eligible(
 def collect_source(store, source_id, profile_id, profile_version=None, check=None, transport=None,
                    *, refresh_matches=True, import_guard=None, registry=None,
                    collection_contract=None, parent_operation_id=None, parent_operation_attempt=None,
-                   collection_operation=None, native_posting_id=None):
+                   collection_operation=None, native_posting_id=None, persist_resume_checkpoint=None):
     """Capture source values, optionally deferring profile scoring to the caller.
 
     Saved-search workers defer scoring until persisted criteria admit candidates.
     The profile still supplies discovery-request ownership during capture.
     A supplied parent pair identifies only that live source-collection attempt.
+    Its optional replay checkpoint is written in the same transaction as the postings.
     Native posting selection observes one posting from a fresh, unbound Greenhouse
     collector. It neither reconciles the board inventory nor updates withdrawals.
     """
@@ -1270,15 +1271,26 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     provider_complete=complete_inventory, enumerated=enumerated,
                     accepted=accepted, rejected=rejected)
             store._audit(connection, source_id, "SOURCE_COLLECTION_COMPLETE", completion)
-        return {"source_id": source_id, "jobs_seen": len(normalized), "duplicates": duplicate_postings,
-                "rejected": rejected,
-                "posting_activity": posting_activity,
-                "strategy": strategy, "direct_application": direct_application,
-                "collection_result": ({
-                    "code": collection_result.code,
-                    "observed_count": collection_result.observed_count,
-                    "tail_matches": collection_result.tail_matches,
-                } if collection_result is not None else None)}
+            result = {"source_id": source_id, "jobs_seen": len(normalized),
+                      "duplicates": duplicate_postings, "rejected": rejected,
+                      "posting_activity": posting_activity,
+                      "strategy": strategy, "direct_application": direct_application,
+                      "collection_result": ({
+                          "code": collection_result.code,
+                          "observed_count": collection_result.observed_count,
+                          "tail_matches": collection_result.tail_matches,
+                      } if collection_result is not None else None)}
+            if persist_resume_checkpoint is not None:
+                try:
+                    if parent_operation_id is None:
+                        raise SourceError("SOURCE_CHANGED")
+                    _collection_parent_lineage(connection, source_id, profile, parent_operation_id,
+                                               parent_operation_attempt, lock=True)
+                except SourceError:
+                    authority_rejected = True
+                    raise
+                persist_resume_checkpoint(connection, result)
+        return result
     except Exception as failure:
         from workers.operations import OperationCancelled, OperationControlUnavailable, OperationTimedOut
         from services.company_discovery.source_failure import SourceBrokenAuthorizationError

@@ -103,7 +103,7 @@ _RESUME_PREPARE_CHECKPOINT = "resume_prepare_checkpoint"
 
 
 def _resume_collection_checkpoint(collection_result, baseline_counts=None):
-    """Persist a small, JSON-safe summary after source collection commits."""
+    """Build a small, JSON-safe summary for resuming committed collection."""
     if not isinstance(collection_result, dict):
         return None
     jobs_seen = collection_result.get("jobs_seen")
@@ -800,7 +800,29 @@ def execute_operation(operation_id, *, registry_module=None,
                         # used for filtering and scoring, even if the user edits the
                         # saved search while source collection is running.
                         history_filters = dict(search_profile["criteria"])
+                    configured_campaign = (
+                        search_profile is not None
+                        and "campaign_configuration" in search_profile["criteria"]
+                    )
                     collection_options = {}
+                    baseline_counts = {
+                        profile_id: len(job_ids) for profile_id, job_ids in before_job_ids.items()
+                    }
+                    if configured_campaign:
+                        def persist_campaign_checkpoint(connection, result):
+                            checkpoint = _resume_collection_checkpoint(result, baseline_counts)
+                            if checkpoint is None:
+                                raise ValueError("Invalid campaign collection checkpoint")
+                            # The collector holds the live parent row lock in this transaction.
+                            statement = m.operations.c.id == operation_id
+                            current_params = connection.execute(select(m.operations.c.params).where(
+                                statement,
+                            )).scalar_one()
+                            connection.execute(update(m.operations).where(statement).values(params={
+                                **current_params, _RESUME_COLLECTION_CHECKPOINT: checkpoint,
+                            }))
+
+                        collection_options["persist_resume_checkpoint"] = persist_campaign_checkpoint
                     if source_registry is not DEFAULT_SOURCE_ADAPTER_REGISTRY:
                         collection_options["registry"] = source_registry
                     if collection_contract is not None:
@@ -825,6 +847,11 @@ def execute_operation(operation_id, *, registry_module=None,
                         history_duplicate_count = resume_checkpoint["duplicates"]
                         history_posting_activity = resume_checkpoint["posting_activity"]
                         resumed_history_baseline = resume_checkpoint["baseline_match_counts"]
+                        if configured_campaign:
+                            # A crash can interrupt cataloguing after collection commits.
+                            # Capture keys are stable across attempts for this operation.
+                            _record_supported_collection_candidates(
+                                store, operation_id, params["source_id"], profile_ids)
                     else:
                         collection_started_at = time.monotonic()
                         revalidate_browser_discovery_admission(
@@ -876,9 +903,7 @@ def execute_operation(operation_id, *, registry_module=None,
                         _record_supported_collection_candidates(
                             store, operation_id, params["source_id"], profile_ids)
                         collection_checkpoint = _resume_collection_checkpoint(
-                            collection_result,
-                            {profile_id: len(job_ids)
-                             for profile_id, job_ids in before_job_ids.items()},
+                            collection_result, baseline_counts,
                         )
                     if search_profile is not None:
                         candidate_job_ids = _saved_search_candidate_job_ids(
