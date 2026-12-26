@@ -28,7 +28,10 @@ from services.discovery.pipeline_execution import (
     FORM_FILL_PHASES,
     VALIDATION_PHASES,
 )
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.tasks import execute_operation
@@ -58,7 +61,7 @@ class ContinuousPipelineFlowBrowserTests(unittest.TestCase):
                         "auto_submit_enabled": False,
                     },
                 }
-                store.save_profile(profile)
+                profile_with_exact_country_marked_ordinary(store, profile)
                 store.save_profile({**deepcopy(profile), "id": "other", "email": "other@example.test"})
                 store.save_ai_task_settings(
                     "fixture", {"job_scoring": {"provider": "ollama", "model": "fixture"}}

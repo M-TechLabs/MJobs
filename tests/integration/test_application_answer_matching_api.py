@@ -1,5 +1,6 @@
 """Connected, profile-scoped API coverage for advisory answer suggestions."""
 import hashlib
+import json
 from pathlib import Path
 import tempfile
 import unittest
@@ -331,6 +332,26 @@ class ApplicationAnswerMatchingApiTests(unittest.TestCase):
         })
         self.assertEqual(missing_profile.status_code, 404, missing_profile.text)
         self.assertEqual(self._state_digest(), before)
+
+    def test_legal_holds_block_exact_saved_candidates(self):
+        fixture = Path(__file__).resolve().parents[1] / "fixtures" / "legal_question_sensitivity.json"
+        questions = json.loads(fixture.read_text(encoding="utf-8"))["hard_hold_questions"]
+        profile = self.store.profile("fixture")
+        profile["answers"] = [
+            {"id": f"held-{index}", "question": question, "text": "Synthetic response",
+             "source": "Synthetic fixture", "verified": True, "user_approved": True,
+             "confidence": 100}
+            for index, question in enumerate(questions)
+        ]
+        self.store.save_profile(profile, expected_version=profile["version"])
+        for question in questions:
+            with self.subTest(question=question):
+                response = self.client.post(self._url(), json={"question": question})
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(response.json(), {"detail": {
+                    "code": "ANSWER_MATCH_SENSITIVE_QUESTION",
+                    "review_gate": {"review_required": True, "reason": "SENSITIVE_QUESTION"},
+                }})
 
     def test_unsupported_invalid_and_sensitive_questions_never_suggest(self):
         unsupported = self.client.post(self._url(), json={

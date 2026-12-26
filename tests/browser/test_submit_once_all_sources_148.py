@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import ipaddress
 import os
@@ -33,7 +32,10 @@ from services.applications.attempt_history import AttemptConflict
 from services.applications.mock_adapter import FixtureMockBrowserSession, apply_mock
 from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import MockClient, discover
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 from workers.tasks import execute_operation
@@ -154,7 +156,7 @@ class SubmitOnceAllSources148BrowserTests(unittest.TestCase):
         self.addCleanup(self.store.engine.dispose)
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(deepcopy(PROFILE))
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
         self.fixture = fixture_server(receipt_file=self.receipt_file)
         self.origin = self.fixture.__enter__()
         self.addCleanup(self.fixture.__exit__, None, None, None)

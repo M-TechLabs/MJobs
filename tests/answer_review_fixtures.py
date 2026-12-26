@@ -11,6 +11,7 @@ from copy import deepcopy
 from sqlalchemy import select
 
 from packages.persistence import models as m
+from services.answers.question_sensitivity import provenanced_reviewed_ordinary_questions
 from services.applications.answer_review_gate import (
     build_review_record,
     record_application_answer_review,
@@ -43,6 +44,7 @@ def build_preflight_reviews(profile, application_id, route, questionnaire,
         for row in profile.get("answers", [])
         if isinstance(row, dict) and isinstance(row.get("id"), str)
     }
+    reviewed = provenanced_reviewed_ordinary_questions(profile)
     records = []
     for question in questionnaire.get("questions", []):
         if not isinstance(question, dict):
@@ -65,6 +67,7 @@ def build_preflight_reviews(profile, application_id, route, questionnaire,
                     question_id=qid,
                     question=label,
                     answer=answer,
+                    reviewed_ordinary_questions=reviewed,
                 ))
             except ValueError:
                 continue

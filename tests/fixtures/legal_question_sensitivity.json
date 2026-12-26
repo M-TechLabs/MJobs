@@ -1,4 +1,30 @@
 {
+  "hard_hold_questions": [
+    "Will you be 18 by your start date?",
+    "Do you currently have a valid permit to work in Canada?",
+    "Do you currently have any conflicts of interest?",
+    "Do you meet the minimum age for this role?",
+    "Will you turn eighteen before your first day of work?",
+    "Are you 21 on the date you start work?",
+    "Will you have reached the age of 18 by your first shift?",
+    "Will you be at least 16 when employment begins?",
+    "Are you old enough to work the scheduled shifts?",
+    "Can you confirm you meet our age requirements?",
+    "Do you meet the minimum-age requirement for this position?",
+    "Do you currently have a valid work permit?",
+    "Do you hold a permit for employment in Canada?",
+    "Do you currently have a permit allowing you to work here?",
+    "Do you currently have the right to work in this country?",
+    "Do you have permission to accept this job?",
+    "Will you need a permit to take up employment?",
+    "Please disclose any potential conflict-of-interest.",
+    "Could your outside activities create conflicts of interest?",
+    "Do you currently have any conflicting interests?",
+    "Do you currently have any competing interests?",
+    "Are there any actual or perceived conflicts of interests?",
+    "Do you attest that all responses are correct?",
+    "Can you confirm that your answers are accurate?"
+  ],
   "preflight_classes": {
     "preferences.work_authorization": [
       "Are you legally authorized to work in the United States?",

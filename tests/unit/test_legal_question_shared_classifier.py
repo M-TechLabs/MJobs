@@ -4,8 +4,10 @@ from pathlib import Path
 import unittest
 
 from services.answers.legal_question_patterns import legal_question_classes
-from services.answers.question_sensitivity import classify_question, is_sensitive_question
-from services.answers.review import is_review_sensitive_question
+from services.answers.question_sensitivity import (
+    can_mark_question_ordinary_from_screen, classify_question, is_sensitive_question,
+)
+from services.answers.review import assess_answer_review, is_review_sensitive_question
 from services.applications.preflight import build_preflight_result
 from services.documents.answers import match_answer_question
 from tests.integration.test_legal_question_preflight import ROUTE, questionnaire
@@ -194,6 +196,29 @@ class SharedLegalQuestionClassifierTests(unittest.TestCase):
         self.assertIsNone(match_answer_question(
             sensitive, sensitive, reviewed_ordinary_questions=[sensitive],
         ))
+
+    def test_current_possession_alone_is_not_an_ordinary_topic(self):
+        self.assertEqual(classify_question("Do you currently have a valid credential?"), "UNKNOWN")
+        self.assertEqual(classify_question("What position do you currently have?"), "ORDINARY")
+        self.assertEqual(classify_question("What is your preferred start date?"), "ORDINARY")
+
+    def test_legal_holds_precede_ordinary_signals_and_exact_review(self):
+        for question in FIXTURE["hard_hold_questions"]:
+            with self.subTest(question=question):
+                self.assertFalse(can_mark_question_ordinary_from_screen(question))
+                answer = {"id": "synthetic", "question": question, "text": SECRET,
+                          "verified": True, "user_approved": True, "confidence": 100,
+                          "source": "Synthetic fixture"}
+                for marks in ([], [question]):
+                    review = assess_answer_review(
+                        question, [answer], reviewed_ordinary_questions=marks)
+                    self.assertTrue(review["review_required"])
+                    self.assertEqual(review["reason"], "SENSITIVE_QUESTION")
+                    self.assertEqual(review["matches"], [])
+                self.assertEqual(classify_question(question), "SENSITIVE")
+                self.assertEqual(classify_question(question, [question]), "SENSITIVE")
+                self.assertIsNone(match_answer_question(
+                    question, question, reviewed_ordinary_questions=[question]))
 
     def test_exact_country_mark_can_be_ordinary_but_hard_holds_cannot(self):
         country = "Country"

@@ -16,6 +16,14 @@ describe('application answer question matching',()=>{
     expect(classifyAnswerQuestion('Please confirm the information in your profile is current',
       ['Please confirm the information in your profile is current'])).toBe('SENSITIVE');
   });
+  it('keeps legal wording held even after an exact ordinary mark',()=>{
+    for(const question of legalQuestionSensitivity.hard_hold_questions){
+      expect(classifyAnswerQuestion(question),question).toBe('SENSITIVE');
+      expect(classifyAnswerQuestion(question,[question]),question).toBe('SENSITIVE');
+      expect(matchAnswerQuestion(question,question,[question]),question).toBeNull();
+    }
+  });
+
   it('normalizes punctuation and case without upgrading the match method',()=>{
     expect(matchAnswerQuestion('How many years of experience?','HOW MANY YEARS OF EXPERIENCE!'))
       .toEqual({method:'EXACT_NORMALIZATION',score:1});
