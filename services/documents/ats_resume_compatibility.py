@@ -43,6 +43,7 @@ def _unknown(reason: str, *, signals: list | None = None, document_sha256=None) 
         "signals": signals or [],
         "score": None,
         "score_kind": None,
+        "score_label": None,
         "scoring_explanation": None,
     }
 
@@ -281,7 +282,10 @@ def evaluate_ats_resume_compatibility(
         if total_weight else None
     )
     scoring_explanation = ({
-        "basis": "confidence-weighted share of evaluated generic local format/parser signals observed",
+        "basis": (
+            "confidence-weighted share of evaluated generic signals for MJobs' own "
+            "parser; does not predict how any employer or vendor system reads a resume"
+        ),
         "eligible_signal_ids": [signal["id"] for signal in scored_signals],
         "excluded_unknown_signal_ids": [
             signal["id"] for signal in signals if signal["status"] == "UNKNOWN"
@@ -309,5 +313,6 @@ def evaluate_ats_resume_compatibility(
         "signals": signals,
         "score": score,
         "score_kind": "LOCAL_FORMAT_PARSE_COMPATIBILITY" if score is not None else None,
+        "score_label": "Compatibility with MJobs' own parser" if score is not None else None,
         "scoring_explanation": scoring_explanation,
     }
