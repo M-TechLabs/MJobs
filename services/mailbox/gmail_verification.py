@@ -14,6 +14,7 @@ from urllib.parse import quote, urlsplit
 
 import httpx
 
+from services.credentials.private_http import private_credential_http
 
 MAX_PARTS = 40
 MAX_DEPTH = 8
@@ -209,7 +210,7 @@ class GmailReadonlyMailbox:
         """Fetch recent IDs, then headers, then only plausible candidate bodies."""
         deadline = time.monotonic() + MAX_SCAN_SECONDS
         try:
-            with self._client_factory(
+            with private_credential_http(), self._client_factory(
                 trust_env=False, follow_redirects=False,
                 timeout=httpx.Timeout(MAX_REQUEST_SECONDS),
             ) as client:
@@ -260,7 +261,7 @@ class GmailReadonlyMailbox:
 def revoke_gmail_refresh_token(refresh_token: str, client_factory=httpx.Client) -> bool:
     """Best-effort Google grant revocation; callers always remove local ciphertext."""
     try:
-        with client_factory(
+        with private_credential_http(), client_factory(
             trust_env=False, follow_redirects=False,
             timeout=httpx.Timeout(MAX_REQUEST_SECONDS),
         ) as client:
