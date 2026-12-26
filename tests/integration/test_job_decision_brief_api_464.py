@@ -17,6 +17,7 @@ from services.discovery.lifecycle import capture_revision
 from services.discovery.matching import recalculate
 from services.discovery.sources.collect import persist_posting
 from services.matching.job_decision_brief import _digest
+from tests.ai_processing_fixture import with_ai_processing
 from tests.integration.test_spine import PROFILE
 
 
@@ -183,6 +184,14 @@ class JobDecisionBriefApiTests(unittest.TestCase):
 
     def _url(self, job_id, profile_id="fixture"):
         return f"/profiles/{profile_id}/jobs/{job_id}/decision-brief"
+
+    def _opt_in_ai_processing(self, profile_id="fixture"):
+        profile = with_ai_processing(deepcopy(PROFILE))
+        if profile_id != "fixture":
+            profile.update(id=profile_id, email=f"{profile_id}@example.test")
+        self.store.save_profile(profile)
+        if profile_id == "fixture":
+            self.profile = self.store.profile("fixture")
 
     def _snapshot(self):
         with self.store.engine.connect() as connection:
@@ -431,6 +440,7 @@ class JobDecisionBriefApiTests(unittest.TestCase):
                       [row["text"] for row in body["responsibilities"]])
 
     def test_job_parsing_setting_reaches_summary_consumer(self):
+        self._opt_in_ai_processing()
         self._seed_job("job-ai-summary")
         self.store.save_ai_task_settings("fixture", {
             "job_parsing": {"provider": "ollama", "model": "synthetic-parser"},
@@ -489,7 +499,27 @@ class JobDecisionBriefApiTests(unittest.TestCase):
         self.assertEqual(body["summary"]["method"], "DETERMINISTIC_EXTRACTIVE")
         self.assertNotIn("provider_fallback_reason", body["summary"])
 
+    def test_enabled_job_parsing_refuses_when_ai_processing_is_off(self):
+        self._seed_job("job-ai-off")
+        self.store.save_ai_task_settings("fixture", {
+            "job_parsing": {"provider": "ollama", "model": "synthetic-parser"},
+        })
+        self._opt_in_ai_processing("other")
+        self.store.save_ai_task_settings("other", {
+            "job_parsing": {"provider": "ollama", "model": "other-parser"},
+        })
+        with patch("apps.api.job_decision_brief.AITaskRouter") as router_class:
+            response = self.client.get(self._url("job-ai-off"))
+        self.assertEqual(response.status_code, 409, response.text)
+        self.assertEqual(response.json()["detail"]["code"],
+                         "AUTOMATION_AI_PROCESSING_DISABLED")
+        router_class.assert_not_called()
+        versions = self.client.get(self._url("job-ai-off") + "/versions")
+        self.assertEqual(versions.status_code, 200, versions.text)
+        self.assertEqual(versions.json()["count"], 0)
+
     def test_enabled_job_parsing_waits_for_validated_source_before_calling(self):
+        self._opt_in_ai_processing()
         self._seed_job("job-bad-source-ai")
         self.store.save_ai_task_settings("fixture", {
             "job_parsing": {"provider": "ollama", "model": "synthetic-parser"},
@@ -516,6 +546,7 @@ class JobDecisionBriefApiTests(unittest.TestCase):
         self.assertEqual(calls, [])
 
     def test_enabled_job_parsing_provider_failure_falls_back_deterministically(self):
+        self._opt_in_ai_processing()
         self._seed_job("job-summary-fallback")
         self.store.save_ai_task_settings("fixture", {
             "job_parsing": {"provider": "ollama", "model": "synthetic-parser"},

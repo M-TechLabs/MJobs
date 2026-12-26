@@ -4,6 +4,7 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from sqlalchemy.exc import NoResultFound
 
+from apps.api.automation_global_switches import require_profile_automation_switch
 from services.ai.tasks import AITask, AITaskConfiguration, AITaskRouter
 from services.matching.job_decision_brief import JobDecisionBriefInputError
 from services.matching.job_decision_brief_match import (
@@ -24,17 +25,22 @@ def _error(status_code: int, code: str):
     raise HTTPException(status_code=status_code, detail={"code": code})
 
 
-def _job_parsing_router(store, profile_id: str):
-    """Return an opt-in router only for an enabled saved job_parsing choice."""
+def _job_parsing_router(store, profile: dict, profile_id: str):
+    """Return an opt-in router only after the profile AI Processing gate."""
     try:
         configuration = AITaskConfiguration.from_mapping(
             store.ai_task_settings(profile_id),
         )
-        if configuration.for_task(AITask.JOB_PARSING).provider == "disabled":
-            return None
-        return AITaskRouter(configuration)
+        selection = configuration.for_task(AITask.JOB_PARSING)
     except Exception:
         # Optional AI configuration must never make the deterministic brief fail.
+        return None
+    if selection.provider == "disabled":
+        return None
+    require_profile_automation_switch(profile, "ai_processing_enabled")
+    try:
+        return AITaskRouter(configuration)
+    except Exception:
         return None
 
 
@@ -52,7 +58,7 @@ def create_job_decision_brief_router(store) -> APIRouter:
             try:
                 brief = build_persisted_job_decision_brief_complete(
                     connection, profile, job_id,
-                    router=_job_parsing_router(store, profile_id),
+                    router=_job_parsing_router(store, profile, profile_id),
                 )
             except JobDecisionBriefSourceError as error:
                 _error(error.status_code, error.code)

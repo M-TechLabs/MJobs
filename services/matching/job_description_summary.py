@@ -9,7 +9,8 @@ failure discards the whole provider result and returns the deterministic one.
 Only description statements reach a provider; no profile data is sent. Nothing
 here configures a provider or performs I/O by itself: the caller must inject an
 ``AITaskRouter``. The decision brief route injects one only when the profile's
-saved ``job_parsing`` selection is enabled, with deterministic fallback.
+saved ``job_parsing`` selection is enabled and its AI Processing switch is ON;
+disabled selections and provider failures keep the deterministic summary.
 """
 from __future__ import annotations
 
