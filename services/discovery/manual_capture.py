@@ -13,6 +13,7 @@ from sqlalchemy import select
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
 from services.audit_history import record_job_discovered, record_match_scored
+from services.automation.global_switches import discovery_profile_enabled
 from services.discovery.lifecycle import capture_revision
 from services.discovery.matching import score_ordinary_match
 from services.discovery.sources.collect import persist_posting
@@ -591,4 +592,10 @@ def capture_manual_job(store, submitted: dict, *, router_factory=None) -> dict:
                     **explanation,
                 }, replace=True)
 
-    return {"job": store.job(job_id, profile_id), "created": created}
+    # Capture already scored this job. A profile-wide refresh is optional and
+    # must not hold the saved job's readback behind a paused discovery queue.
+    return {
+        "job": store.job(job_id, profile_id),
+        "created": created,
+        "automatic_rescore_enabled": profile is not None and discovery_profile_enabled(profile),
+    }

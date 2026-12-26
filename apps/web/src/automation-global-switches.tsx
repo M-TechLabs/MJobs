@@ -20,18 +20,19 @@ export type AutomationSwitchValues = {
 };
 
 type SwitchName = keyof AutomationSwitchValues;
+type SwitchState = AutomationSwitchValues & {paused?: boolean};
 type Request = (path: string, init?: RequestInit) => Promise<unknown>;
 type SwitchResponse = {
   profile_id: string;
   version: string;
-  switches: AutomationSwitchValues;
+  switches: SwitchState;
 };
 type State = {
   scope: string;
   generation: number;
   version: string | null;
-  saved: AutomationSwitchValues | null;
-  draft: AutomationSwitchValues | null;
+  saved: SwitchState | null;
+  draft: SwitchState | null;
   loading: boolean;
   saving: boolean;
   error: string | null;
@@ -99,19 +100,21 @@ function validateResponse(value: unknown, profileId: string): SwitchResponse {
   }
   const incoming = result.switches as Record<string, unknown>;
   const names = Object.keys(DEFAULT_SWITCHES);
-  if (Object.keys(incoming).length !== names.length ||
+  if (Object.keys(incoming).some(name => name !== 'paused' && !names.includes(name)) ||
+      ('paused' in incoming && typeof incoming.paused !== 'boolean') ||
       names.some(name => typeof incoming[name] !== 'boolean')) {
     throw new Error('Invalid automation switch values.');
   }
   return {
     profile_id: profileId,
     version: result.version,
-    switches: incoming as AutomationSwitchValues,
+    switches: incoming as SwitchState,
   };
 }
 
-function sameSwitches(left: AutomationSwitchValues, right: AutomationSwitchValues): boolean {
-  return SWITCHES.every(({key}) => left[key] === right[key]);
+function sameSwitches(left: SwitchState, right: SwitchState): boolean {
+  return Boolean(left.paused) === Boolean(right.paused) &&
+    SWITCHES.every(({key}) => left[key] === right[key]);
 }
 
 export type AutomationGlobalSwitchesProps = {
@@ -288,6 +291,32 @@ export function AutomationGlobalSwitches({
     title="Automation global switches"
     description={`${displayProfile} — changes apply only after you save.`}
   >
+    <div className="automation-switch-row">
+      <div className="automation-switch-meta">
+        <label className="automation-switch-title" htmlFor={`${instanceId}-pause`}>
+          Pause all automation
+        </label>
+        <p className="automation-switch-desc" id={`${instanceId}-pause-description`}>
+          In-app due-date reminders will still appear. You can still review work manually.
+          Uncheck and save to resume with your individual settings.
+        </p>
+      </div>
+      <div className="automation-switch-status">
+        {shown.saved.paused && !shown.error && <StatusChip variant="stale" icon="clock">Paused</StatusChip>}
+      </div>
+      <label className="automation-switch-toggle">
+        <input
+          id={`${instanceId}-pause`}
+          type="checkbox"
+          aria-describedby={`${instanceId}-pause-description`}
+          checked={Boolean(draft.paused)}
+          disabled={disabled || shown.loading || shown.saving}
+          onChange={event => setState({...shown,
+            draft: {...draft, paused: event.currentTarget.checked}, error: null, notice: null,
+          })}
+        />
+      </label>
+    </div>
     <div className="automation-switch-list" role="list" aria-label="Profile automation switch controls">
       {SWITCHES.map(({key, label, description}) => {
         const isOn = draft[key];

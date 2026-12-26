@@ -21,15 +21,27 @@ import {
 import './automation-screen.css';
 import { useLocale } from './i18n/locale-context';
 
-export type AutomationScreenProps = BaseAutomationScreenProps & {
+export type AutomationCompanySchedule = BaseAutomationScreenProps['companySchedules'][number] & {
+  /** Authoritative company mapping from source data; never derived from the source ID or name. */
+  companyId?: string | null;
+};
+export type AutomationCompanyPauseMessage = { kind: 'alert' | 'status'; text: string };
+export type AutomationScreenProps = Omit<BaseAutomationScreenProps, 'companySchedules'> & {
   /** Human-readable active profile name displayed instead of the raw profile ID. */
   profileName?: string;
-  /** Optional company schedule IDs whose company-wide automation is paused. */
+  companySchedules: AutomationCompanySchedule[];
+  /** Company IDs whose company-wide automation is paused (never source IDs). */
   pausedCompanyIds?: ReadonlySet<string> | ReadonlyArray<string>;
   /** Optional callback to pause or resume all automation for a company. */
-  onToggleCompanyPause?: (scheduleId: string, paused: boolean) => void;
-  /** Company schedule ID currently updating its pause state. */
+  onToggleCompanyPause?: (companyId: string, paused: boolean) => void;
+  /** Company ID currently updating its pause state. */
   pausingCompanyId?: string | null;
+  /** Company IDs whose pause state is still loading. */
+  companyPauseLoadingIds?: ReadonlySet<string> | ReadonlyArray<string>;
+  /** Company IDs whose pause control is unavailable for the selected profile. */
+  companyPauseUnavailableIds?: ReadonlySet<string> | ReadonlyArray<string>;
+  /** Per-company pause refusal, conflict, or error messages. */
+  companyPauseMessages?: Readonly<Record<string, AutomationCompanyPauseMessage>>;
 };
 
 function scheduleInterval(seconds: number | null): string {
@@ -76,6 +88,9 @@ export function AutomationScreen({
   pausedCompanyIds,
   onToggleCompanyPause,
   pausingCompanyId = null,
+  companyPauseLoadingIds,
+  companyPauseUnavailableIds,
+  companyPauseMessages,
   onRefresh,
 }: AutomationScreenProps) {
   const { t } = useLocale();
@@ -83,6 +98,14 @@ export function AutomationScreen({
   const pausedCompanySet = React.useMemo(
     () => (pausedCompanyIds ? new Set(pausedCompanyIds) : new Set<string>()),
     [pausedCompanyIds],
+  );
+  const pauseLoadingSet = React.useMemo(
+    () => (companyPauseLoadingIds ? new Set(companyPauseLoadingIds) : new Set<string>()),
+    [companyPauseLoadingIds],
+  );
+  const pauseUnavailableSet = React.useMemo(
+    () => (companyPauseUnavailableIds ? new Set(companyPauseUnavailableIds) : new Set<string>()),
+    [companyPauseUnavailableIds],
   );
   const schedulerLabel = schedulerReady === null
     ? copy.schedulerUnavailable
@@ -194,18 +217,32 @@ export function AutomationScreen({
             </dd>
           </div>
         </dl>
-        <div className="automation-scope-notes">
-          <p>Queue depth, pending applications, and daily submission count cover the {countScope}.</p>
-          <p>Daily count includes only real submissions with a confirmed receipt. Mock and user-reported applications are excluded; unavailable means the saved evidence could not establish an exact count.</p>
-        </div>
+        <details className="automation-disclosure automation-scope-disclosure">
+          <summary>
+            <Icon name="chevron" size={16} className="automation-disclosure-icon" />
+            <span>Count scope and definitions</span>
+          </summary>
+          <div className="automation-scope-notes">
+            <p>Queue depth, pending applications, and daily submission count cover the {countScope}.</p>
+            <p>Daily count includes only real submissions with a confirmed receipt. Mock and user-reported applications are excluded; unavailable means the saved evidence could not establish an exact count.</p>
+          </div>
+        </details>
       </div>
 
       <div className="automation-primary-grid">
-        <AutomationGlobalSwitches
-          profileId={profileId}
-          profileName={profileName}
-          disabled={busy}
-        />
+        <div className="automation-primary-main">
+          <AutomationGlobalSwitches
+            profileId={profileId}
+            profileName={profileName}
+            disabled={busy}
+          />
+
+          <SourceSubmissionPolicyEditor
+            profileId={profileId}
+            profileName={profileName}
+            disabled={busy}
+          />
+        </div>
 
         <div className="automation-side-column">
           <LedgerSection
@@ -240,10 +277,16 @@ export function AutomationScreen({
             </dl>
           </LedgerSection>
 
-          <LedgerSection
-            title="Automation rules"
-            description="Guardrails applied to every scheduled run."
-          >
+          <details className="automation-disclosure automation-rules-disclosure">
+            <summary>
+              <span className="automation-disclosure-copy">
+                <span className="automation-disclosure-title">Automation rules</span>
+                <span className="automation-disclosure-hint">
+                  Guardrails applied to every scheduled run.
+                </span>
+              </span>
+              <Icon name="chevron" size={16} className="automation-disclosure-icon" />
+            </summary>
             <ul className="automation-rules-list" aria-label="Automation rules">
               <li>
                 <Icon name="clock" size={16} />
@@ -258,15 +301,9 @@ export function AutomationScreen({
                 <span>External submission is disabled; schedules cannot bypass user review or approved profile facts.</span>
               </li>
             </ul>
-          </LedgerSection>
+          </details>
         </div>
       </div>
-
-      <SourceSubmissionPolicyEditor
-        profileId={profileId}
-        profileName={profileName}
-        disabled={busy}
-      />
 
       <LedgerSection
         title="Source schedule"
@@ -373,6 +410,14 @@ export function AutomationScreen({
           ? `Showing schedules from Page ${companySchedulesPagination.pageNumber} (${companySchedulesPagination.pageRowCount} of ${typeof companySchedulesPagination.totalCount === 'number' ? companySchedulesPagination.totalCount : companySchedulesPagination.pageRowCount} total enrolled company sources).`
           : 'Monitoring cadence and next due check for enrolled company sources.'}
       >
+        {onToggleCompanyPause && (
+          <p className="automation-company-pause-scope" role="note">
+            Company-wide pause stops every source and queued automation for this company across
+            associated profiles. Source-level pauses, monitoring settings, personal limits, and
+            reminders stay unchanged. External submission remains OFF and every application still
+            requires manual review.
+          </p>
+        )}
         {companySchedulesPagination?.loading ? (
           <div className="automation-loading-box">
             <SkeletonRows count={3} />
@@ -390,7 +435,9 @@ export function AutomationScreen({
             />
           </div>
         ) : (
-          <div className="automation-table-wrap automation-table-companies">
+          <div
+            className={`automation-table-wrap automation-table-companies${onToggleCompanyPause ? ' has-actions' : ''}`}
+          >
             <RecordTable label="Company discovery schedule">
               <RecordHeader
                 columns={onToggleCompanyPause
@@ -398,7 +445,15 @@ export function AutomationScreen({
                   : ['Company', 'Status', 'State', 'Cadence', 'Next check']}
               />
               {companySchedules.map(schedule => {
-                const companyPaused = pausedCompanySet.has(schedule.id);
+                const companyId = typeof schedule.companyId === 'string' &&
+                  schedule.companyId.length > 0 && schedule.companyId.length <= 128 &&
+                  schedule.companyId === schedule.companyId.trim()
+                  ? schedule.companyId
+                  : null;
+                const companyPaused = companyId !== null && pausedCompanySet.has(companyId);
+                const companyPauseLoading = companyId !== null && pauseLoadingSet.has(companyId);
+                const companyPauseUnavailable = companyId !== null && pauseUnavailableSet.has(companyId);
+                const companyPauseMessage = companyId !== null ? companyPauseMessages?.[companyId] : undefined;
                 return (
                 <RecordRow key={schedule.id}>
                   <RecordCell className="is-primary">{schedule.companyName}</RecordCell>
@@ -434,19 +489,34 @@ export function AutomationScreen({
                     </span>
                   </RecordCell>
                   {onToggleCompanyPause && (
-                    <RecordCell>
+                    <RecordCell className="automation-company-action">
                       <span className="automation-cell-label">Action</span>
-                      <Button
-                        variant="secondary"
-                        size="small"
-                        disabled={busy || pausingCompanyId === schedule.id}
-                        aria-label={companyPaused
-                          ? `Resume all automation for ${schedule.companyName}`
-                          : `Pause all automation for ${schedule.companyName}`}
-                        onClick={() => onToggleCompanyPause(schedule.id, !companyPaused)}
-                      >
-                        {companyPaused ? 'Resume company' : 'Pause company'}
-                      </Button>
+                      {companyId !== null && !companyPauseUnavailable ? (
+                        <Button
+                          variant="secondary"
+                          size="small"
+                          disabled={busy || companyPauseLoading || pausingCompanyId === companyId}
+                          loading={pausingCompanyId === companyId}
+                          aria-label={companyPaused
+                            ? `Resume all automation for ${schedule.companyName}`
+                            : `Pause all automation for ${schedule.companyName}`}
+                          onClick={() => onToggleCompanyPause(companyId, !companyPaused)}
+                        >
+                          {companyPaused ? 'Resume company' : 'Pause company'}
+                        </Button>
+                      ) : (
+                        <span className="automation-company-unavailable">
+                          {companyId !== null ? 'Unavailable for this profile' : 'Company ID unavailable'}
+                        </span>
+                      )}
+                      {companyPauseMessage && (
+                        <p
+                          className={`automation-company-pause-message is-${companyPauseMessage.kind}`}
+                          role={companyPauseMessage.kind}
+                        >
+                          {companyPauseMessage.text}
+                        </p>
+                      )}
                     </RecordCell>
                   )}
                 </RecordRow>
