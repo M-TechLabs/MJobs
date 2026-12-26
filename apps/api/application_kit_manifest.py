@@ -8,6 +8,7 @@ from __future__ import annotations
 
 import hashlib
 import json
+import re
 from typing import Any
 
 
@@ -34,13 +35,17 @@ def _status_add(states: list[str], state: str) -> None:
 
 def _artifact_binding(name: str, artifact: Any, *, profile_id: str,
                       profile_version: str, job_id: str,
-                      job_fingerprint: str, source_facts: dict[str, Any]) -> dict:
+                      job_fingerprint: str, source_facts: dict[str, Any],
+                      generation_error: str | None) -> dict:
+    generation_failed = generation_error is not None
+    warning = {"generation_error": generation_error} if generation_failed else {}
     if artifact is None:
-        return {"artifact_type": name, "state": "missing", "review_required": False}
+        return {"artifact_type": name, "state": "missing", "review_required": generation_failed,
+                **({"states": ["generation_failed"]} if generation_failed else {}), **warning}
     if not isinstance(artifact, dict):
         return {"artifact_type": name, "state": "unsupported", "review_required": False}
 
-    states: list[str] = []
+    states = ["generation_failed"] if generation_failed else []
     required = ("artifact_id", "version", "profile_id", "profile_version",
                 "job_id", "job_fingerprint", "source_facts")
     if any(key not in artifact for key in required):
@@ -119,12 +124,18 @@ def _artifact_binding(name: str, artifact: Any, *, profile_id: str,
             if isinstance(answer, dict)
         ))
     )
-    review_required = sensitive or any(state in states for state in (
+    review_required = generation_failed or sensitive or any(state in states for state in (
         "missing_source", "foreign_source", "stale_source", "pending_fact",
         "unsupported_source", "unsupported", "foreign", "stale",
     ))
     if sensitive:
         _status_add(states, "sensitive_review")
+    hashes = artifact.get("sha256")
+    hashes = {
+        fmt: digest for fmt, digest in hashes.items()
+        if fmt in {"txt", "pdf", "docx"} and isinstance(digest, str)
+        and re.fullmatch(r"[0-9a-f]{64}", digest)
+    } if isinstance(hashes, dict) else {}
     return {
         "artifact_type": name,
         "artifact_id": artifact.get("artifact_id") if _text(artifact.get("artifact_id")) else None,
@@ -135,6 +146,8 @@ def _artifact_binding(name: str, artifact: Any, *, profile_id: str,
         "job_id": artifact.get("job_id") if _text(artifact.get("job_id")) else None,
         "job_fingerprint": artifact.get("job_fingerprint") if _text(artifact.get("job_fingerprint")) else None,
         "source_facts": sorted(bound_facts, key=lambda row: row["fact_id"]),
+        **warning,
+        **({"sha256": hashes} if hashes else {}),
         **({"answers": sorted(answer_bindings, key=lambda row: row["answer_id"])}
            if name == "draft_answers" and raw_answers is not None else {}),
         "state": "ready" if not states else "review_required",
@@ -146,7 +159,8 @@ def _artifact_binding(name: str, artifact: Any, *, profile_id: str,
 
 
 def build_application_kit_manifest(*, profile: Any, job: Any,
-                                   artifacts: Any, source_facts: Any) -> dict:
+                                   artifacts: Any, source_facts: Any,
+                                   generation_failures=None) -> dict:
     """Build a deterministic manifest from selected, caller-supplied snapshots.
 
     Artifact values are metadata envelopes with ``artifact_id``, ``version``,
@@ -170,6 +184,7 @@ def build_application_kit_manifest(*, profile: Any, job: Any,
             name, selected.get(name), profile_id=profile_id,
             profile_version=profile_version, job_id=job_id,
             job_fingerprint=job_fingerprint, source_facts=catalog,
+            generation_error=(generation_failures or {}).get(name),
         ) if valid_profile and valid_job else {
             "artifact_type": name,
             "state": "missing" if selected.get(name) is None else "unsupported",
