@@ -7,7 +7,7 @@ import hashlib
 import math
 from pathlib import Path
 import re
-from urllib.parse import parse_qs, urlsplit
+from urllib.parse import parse_qs, urlencode, urlsplit
 from uuid import uuid4
 import httpx
 
@@ -169,7 +169,8 @@ def _multipart_fields(request):
     content_type = request.headers.get("content-type", "")
     body = request.post_data_buffer
     if (not isinstance(content_type, str)
-            or content_type.split(";", 1)[0].strip().lower() != "multipart/form-data"
+            or not re.fullmatch(r'multipart/form-data; *boundary=(?:[\w-]+|"[\w-]+")',
+                                content_type, re.ASCII | re.IGNORECASE)
             or not isinstance(body, (bytes, bytearray))
             or not body or len(body) > _MAX_REVIEW_REQUEST_BYTES):
         return None
@@ -179,23 +180,37 @@ def _multipart_fields(request):
         message = BytesParser(policy=email_policy).parsebytes(raw)
     except Exception:
         return None
-    if not message.is_multipart():
+    if not message.is_multipart() or message.defects or message.preamble or message.epilogue:
         return None
     fields = {}
     for part in message.iter_parts():
         name = part.get_param("name", header="content-disposition")
-        if not isinstance(name, str) or not name:
+        if (part.defects or part.is_multipart() or not isinstance(name, str) or not name):
             return None
         payload = part.get_payload(decode=True)
         if not isinstance(payload, bytes):
             return None
         filename = part.get_filename()
+        # The email parser and the receiving HTTP parser can disagree on
+        # duplicate parameters or alternate encodings. Require the browser's
+        # unambiguous wire headers, including exactly one literal field name.
+        disposition = f'form-data; name="{name}"'
+        expected_headers = []
         if filename is not None:
-            value = {"filename": filename, "content": payload}
+            disposition += f'; filename="{filename}"'
+            expected_headers.append(("content-type", part.get_content_type()))
+        expected_headers.append(("content-disposition", disposition))
+        headers = [(key.lower(), value.encode("ascii", "surrogateescape"))
+                   for key, value in part.raw_items()]
+        if sorted(headers) != sorted((key, value.encode("utf-8")) for key, value in expected_headers):
+            return None
+        if filename is not None:
+            value = {"filename": filename, "media_type": part.get_content_type(),
+                     "content": payload}
         else:
             try:
-                value = payload.decode(part.get_content_charset() or "utf-8")
-            except (LookupError, UnicodeDecodeError):
+                value = payload.decode("utf-8")
+            except UnicodeDecodeError:
                 return None
         if name in fields:
             existing = fields[name]
@@ -205,36 +220,39 @@ def _multipart_fields(request):
     return fields
 
 
-def _review_payload_matches(request, answer, upload_snapshots):
-    """Verify the actual review-bound payload, including submit-time mutations."""
+def _upload_matches(uploaded, snapshot):
+    return (isinstance(uploaded, dict) and snapshot is not None
+            and uploaded["filename"] == snapshot.filename
+            and uploaded["media_type"] == snapshot.media_type
+            and len(uploaded["content"]) == len(snapshot.content)
+            and hashlib.sha256(uploaded["content"]).hexdigest() == snapshot.sha256)
+
+
+def _review_payload_matches(request, answer, upload_snapshots, supporting_snapshots=()):
+    """Allow exactly the approved first-page answers, controls and verified files."""
     fields = _multipart_fields(request)
     if fields is None:
         return False
-    expected_text = {
-        "name": answer.get("name"),
-        "email": answer.get("email"),
-        "remote": answer.get("remote"),
-    }
-    if answer.get("country") is not None:
-        expected_text["country"] = answer.get("country")
-    elif "country" in fields:
-        return False
-    if (any(not isinstance(value, str) or fields.get(key) != value
-            for key, value in expected_text.items())
-            or not isinstance(fields.get("reviewed"), str)
-            or not fields["reviewed"]):
-        return False
-    for field_name, kind in (("resume", "resume"), ("cover", "cover-letter")):
-        uploaded = fields.get(field_name)
-        snapshot = upload_snapshots.get(kind)
-        if (not isinstance(uploaded, dict) or snapshot is None
-                or not isinstance(uploaded.get("content"), bytes)):
-            return False
-        content = uploaded["content"]
-        if (len(content) != len(snapshot.content)
-                or hashlib.sha256(content).hexdigest() != snapshot.sha256):
-            return False
-    return True
+    expected_text = {key: answer.get(key) for key in ("name", "email", "remote")}
+    if "country" in answer:
+        expected_text["country"] = answer["country"]
+    expected_text["reviewed"] = "on"
+    # Chromium sends a single empty file for an unselected multiple file input.
+    # No other part, including an empty or duplicate answer, is implicit.
+    supporting = fields.pop("supporting", [])
+    if not isinstance(supporting, list):
+        supporting = [supporting]
+    if not supporting_snapshots and supporting == [
+            {"filename": "", "media_type": "application/octet-stream", "content": b""}]:
+        supporting = []
+    return (set(fields) == set(expected_text) | {"resume", "cover"}
+            and all(isinstance(value, str) and value and fields[key] == value
+                    for key, value in expected_text.items())
+            and _upload_matches(fields["resume"], upload_snapshots.get("resume"))
+            and _upload_matches(fields["cover"], upload_snapshots.get("cover-letter"))
+            and len(supporting) == len(supporting_snapshots)
+            and all(_upload_matches(uploaded, snapshot)
+                    for uploaded, snapshot in zip(supporting, supporting_snapshots)))
 
 
 _MAX_SUBMIT_REQUEST_BYTES = 64 * 1024
@@ -245,29 +263,25 @@ def _submit_payload_matches(request, application_id, answer):
     content_type = request.headers.get("content-type", "")
     body = request.post_data_buffer
     if (not isinstance(content_type, str)
-            or content_type.split(";", 1)[0].strip().lower()
-            != "application/x-www-form-urlencoded"
+            or content_type.lower() != "application/x-www-form-urlencoded"
             or not isinstance(body, (bytes, bytearray))
             or not body or len(body) > _MAX_SUBMIT_REQUEST_BYTES):
         return False
     try:
         fields = parse_qs(
             body.decode("utf-8"), keep_blank_values=True,
-            strict_parsing=True, max_num_fields=10)
+            strict_parsing=True, errors="strict", max_num_fields=3)
     except (UnicodeDecodeError, ValueError):
         return False
     expected = {
         "application_id": application_id,
         "answer": answer.get("fixture_question"),
+        "confirmed": "on",
     }
-    if (set(fields) != {"application_id", "answer", "confirmed"}
-            or any(not isinstance(value, str) or fields.get(key) != [value]
-                   for key, value in expected.items())
-            or not isinstance(fields.get("confirmed"), list)
-            or len(fields["confirmed"]) != 1
-            or not fields["confirmed"][0]):
-        return False
-    return True
+    return set(fields) == set(expected) and all(
+        isinstance(value, str) and value and fields[key] == [value]
+        for key, value in expected.items()
+    )
 
 
 def _prepared_identity_matches(page, profile, matched_controls):
@@ -1260,9 +1274,6 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
         browser = None
         browser_profile = None
         profile_use = None
-        review_payload_error = None
-        submit_payload_error = None
-        unexpected_post_error = None
         browser_events = []
         browser_failure_handled = False
         active_step = None
@@ -1437,39 +1448,54 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                             root, browser_profile, provider=route["provider"], site=client.origin)
                     record_execution_context_opened(store, attempt_id, application_id)
 
+                    # Each click opens exactly one outbound POST. A form script
+                    # cannot send an early confirmation, replay, or add query fields.
+                    pending_post = None
+                    payload_blocked = False
+                    parameters = parse_qs(urlsplit(route["url"]).query)
+                    review_params = []
+                    if "dynamic" in parameters:
+                        review_params.append(("dynamic", parameters["dynamic"][0]))
+                    if parameters.get("auth_expire_at") == ["review"]:
+                        review_params.append(("auth_expire_at", "review"))
+                    review_query = urlencode(review_params)
+
                     def guarded_route(browser_route):
-                        nonlocal review_payload_error, submit_payload_error, unexpected_post_error
+                        nonlocal pending_post, payload_blocked
                         request = browser_route.request
-                        if not client.allowed(request.url):
+                        if payload_blocked or not client.allowed(request.url):
+                            payload_blocked = True
                             browser_route.abort()
                             return
-                        if request.method == "POST":
-                            request_path = urlsplit(request.url).path
-                            if request_path == f"/ats/review/{route['requisition']}":
-                                if not approvals_match() or not _review_payload_matches(
-                                        request, answer, upload_snapshots):
-                                    review_payload_error = (
-                                        "Mock submitted payload validation failed")
-                                    browser_route.fulfill(
-                                        status=400, content_type="text/html",
-                                        body='<p role="alert">Validation failed</p>')
-                                    return
-                            elif request_path == f"/ats/submit/{route['requisition']}":
-                                if not approvals_match() or not _submit_payload_matches(
-                                        request, application_id, answer):
-                                    submit_payload_error = (
-                                        "Mock submitted payload validation failed")
-                                    browser_route.fulfill(
-                                        status=400, content_type="text/html",
-                                        body='<p role="alert">Validation failed</p>')
-                                    return
-                            else:
-                                unexpected_post_error = "Mock unrecognized POST blocked"
-                                browser_route.fulfill(
-                                    status=400, content_type="text/html",
-                                    body='<p role="alert">Validation failed</p>')
-                                return
+                        if request.method == "GET" and request.url == route["url"]:
+                            browser_route.continue_()
+                            return
+
+                        phase, pending_post = pending_post, None
+                        destination = urlsplit(request.url)
+                        valid = False
+                        if (request.method == "POST" and request.is_navigation_request()
+                                and request.frame == page.main_frame and approvals_match()):
+                            if phase == "review":
+                                valid = (destination.path == f"/ats/review/{route['requisition']}"
+                                         and destination.query == review_query
+                                         and _review_payload_matches(
+                                             request, answer, upload_snapshots, supporting_snapshots))
+                            elif phase == "submit":
+                                valid = (destination.path == f"/ats/submit/{route['requisition']}"
+                                         and not destination.query
+                                         and _submit_payload_matches(request, application_id, answer))
+                        if not valid:
+                            payload_blocked = True
+                            browser_route.fulfill(
+                                status=400, content_type="text/html",
+                                body='<p role="alert">Validation failed</p>')
+                            return
                         browser_route.continue_()
+
+                    def check_outgoing_request():
+                        if payload_blocked or pending_post is not None:
+                            raise ApplicationValidationError("Mock submitted payload validation failed")
 
                     context.route("**/*", guarded_route)
                     page = context.new_page()
@@ -1639,12 +1665,10 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     # controls before the review navigation replaces the form.
                     pre_review_controls = _visible_form_controls(page)
                     pre_review_questionnaire_sha256 = preflight.get("metadata_fingerprint")
+                    pending_post = "review"
                     page.get_by_role("button", name="Review application", exact=True).click()
                     check()
-                    if review_payload_error is not None:
-                        raise ApplicationValidationError(review_payload_error)
-                    if unexpected_post_error is not None:
-                        raise ApplicationValidationError(unexpected_post_error)
+                    check_outgoing_request()
                     barrier = _page_barrier(page)
                     if barrier is not None:
                         return _stop_for_detected_barrier(
@@ -1736,12 +1760,10 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                     start_step("SUBMIT")
                     check()
                     page.set_default_timeout(_playwright_action_timeout_ms(check))
+                    pending_post = "submit"
                     page.get_by_role("button", name="Submit mock application", exact=True).click()
                     check()
-                    if submit_payload_error is not None:
-                        raise ApplicationValidationError(submit_payload_error)
-                    if unexpected_post_error is not None:
-                        raise ApplicationValidationError(unexpected_post_error)
+                    check_outgoing_request()
                     record_mock_application_submitted(store, application_id)
                     finish_step("COMPLETED")
                     start_step("VERIFY_CONFIRMATION")

@@ -1,4 +1,12 @@
+import hashlib
+from types import SimpleNamespace
 import unittest
+from urllib.parse import urlencode
+
+import httpx
+
+from services.applications.mock_adapter import _review_payload_matches, _submit_payload_matches
+from services.applications.upload_integrity import snapshot_bytes
 
 from services.applications.mock_answer_bindings import (
     bind_mock_answer_slots,
@@ -96,6 +104,99 @@ class MockAnswerBindingTests(unittest.TestCase):
                 self.assertEqual(bind_mock_answer_slots([
                     answer("random-sensitive", question=question),
                 ]), {})
+
+
+class OutgoingAnswerBindingTests(unittest.TestCase):
+    def setUp(self):
+        self.approved = {"name": "One Use", "email": "once@example.test", "remote": "2025550123",
+                         "country": "United States", "fixture_question": "second@example.test"}
+        self.text = [(key, (None, value)) for key, value in self.approved.items()
+                     if key != "fixture_question"] + [("reviewed", (None, "on"))]
+        self.snapshots = {kind: self.snapshot(kind, kind + ".pdf", b"%PDF-" + kind.encode())
+                          for kind in ("resume", "cover-letter")}
+        self.files = [("resume", self.file(self.snapshots["resume"])),
+                      ("cover", self.file(self.snapshots["cover-letter"]))]
+
+    @staticmethod
+    def snapshot(kind, filename, content):
+        return snapshot_bytes(kind, filename, filename, "application/pdf", content,
+                              hashlib.sha256(content).hexdigest())
+
+    @staticmethod
+    def file(snapshot):
+        return snapshot.filename, snapshot.content, snapshot.media_type
+
+    def matches(self, parts, supporting=(), answer=None):
+        encoded = httpx.Request("POST", "http://127.0.0.1/", files=parts)
+        request = SimpleNamespace(headers=encoded.headers, post_data_buffer=encoded.read())
+        return _review_payload_matches(request, self.approved if answer is None else answer,
+                                       self.snapshots, supporting)
+
+    def test_review_requires_exact_authorized_fields_once(self):
+        parts = self.text + self.files
+        self.assertTrue(self.matches(parts))
+        for key, value in parts:
+            with self.subTest(key=key):
+                remaining = [part for part in parts if part[0] != key]
+                self.assertFalse(self.matches(remaining))
+                self.assertFalse(self.matches(parts + [(key, value)]))
+                self.assertFalse(self.matches(remaining + [(key, (None, "changed"))]))
+        for extra in ("sponsorship", "fixture_question", "confirmed", "optional", "Country"):
+            with self.subTest(extra=extra):
+                self.assertFalse(self.matches(parts + [(extra, (None, "yes"))]))
+        reduced = {key: value for key, value in self.approved.items() if key != "country"}
+        self.assertTrue(self.matches([part for part in parts if part[0] != "country"], answer=reduced))
+        self.assertFalse(self.matches(parts, answer=reduced))
+
+    def test_ambiguous_multipart_names_are_refused(self):
+        encoded = httpx.Request("POST", "http://127.0.0.1/", files=self.text + self.files)
+        original = encoded.read()
+        for disposition in (b'name="name"; name="sponsorship"',
+                            b'name="name"\r\nContent-Disposition: form-data; name="sponsorship"'):
+            with self.subTest(disposition=disposition):
+                body = original.replace(b'name="name"', disposition, 1)
+                self.assertNotEqual(body, original)
+                request = SimpleNamespace(headers=encoded.headers, post_data_buffer=body)
+                self.assertFalse(_review_payload_matches(request, self.approved, self.snapshots))
+
+    def test_review_uploads_match_only_current_file_snapshots(self):
+        supporting = [self.snapshot("supporting-document", name + ".pdf", b"%PDF-" + name.encode())
+                      for name in ("one", "two")]
+        attachments = [("supporting", self.file(item)) for item in supporting]
+        parts = self.text + self.files
+        self.assertTrue(self.matches(parts + attachments, supporting))
+        self.assertFalse(self.matches(parts + attachments))
+        self.assertFalse(self.matches(parts + attachments[:1], supporting))
+        self.assertFalse(self.matches(parts + attachments[::-1], supporting))
+        self.assertFalse(self.matches(parts + attachments + attachments, supporting))
+        for key, (filename, content, media_type) in self.files + attachments[:1]:
+            for replacement in (("changed.pdf", content, media_type),
+                                (filename, content, "text/plain"),
+                                (filename, b"X" + content[1:], media_type)):
+                with self.subTest(key=key, change=replacement[0]):
+                    changed = [(field, replacement if field == key and value[0] == filename else value)
+                               for field, value in parts + attachments]
+                    self.assertFalse(self.matches(changed, supporting))
+
+    def test_submit_requires_exact_current_confirmation_once(self):
+        parts = [("application_id", "app"), ("answer", self.approved["fixture_question"]),
+                 ("confirmed", "on")]
+
+        def matches(fields):
+            request = SimpleNamespace(
+                headers={"content-type": "application/x-www-form-urlencoded"},
+                post_data_buffer=urlencode(fields).encode(),
+            )
+            return _submit_payload_matches(request, "app", self.approved)
+
+        self.assertTrue(matches(parts))
+        self.assertFalse(matches(parts + [("sponsorship", "yes")]))
+        for key, value in parts:
+            with self.subTest(key=key):
+                remaining = [part for part in parts if part[0] != key]
+                self.assertFalse(matches(remaining))
+                self.assertFalse(matches(parts + [(key, value)]))
+                self.assertFalse(matches(remaining + [(key, "changed")]))
 
 
 if __name__ == "__main__":

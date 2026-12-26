@@ -16,9 +16,10 @@ from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import fixture_approvals
 from tests.integration.test_spine import PROFILE
 from cli import ui_e2e
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -115,6 +116,7 @@ class MockWorkerProcessReuseTests(unittest.TestCase):
             [sys.executable, "-c", script, operation_id],
             cwd=project_root,
             env=self._worker_environment(origin),
+            creationflags=getattr(subprocess, 'CREATE_NO_WINDOW', 0),
             capture_output=True,
             text=True,
             timeout=75,
@@ -168,7 +170,7 @@ class MockWorkerProcessReuseTests(unittest.TestCase):
             "answer_review_question_ids": answer_review_ids,
         }
 
-    def test_country_stays_held_after_other_contact_answers_are_reviewed(self):
+    def test_workers_cannot_reuse_saved_answers_or_one_time_country_confirmation(self):
         with fixture_server() as origin:
             self.origin = origin
             application = self.store.application(self.application_id)
@@ -177,8 +179,6 @@ class MockWorkerProcessReuseTests(unittest.TestCase):
                 connection.execute(update(m.routes).where(
                     m.routes.c.id == application["route_id"],
                 ).values(url=f"{origin}/ats/apply/{job['requisition']}"))
-            record_mock_slot_reviews(self.store, self.application_id, origin,
-                                     slots={"remote": "Phone"})
 
             app = create_app(self.store, origin, self.root, operation_mode="FIXTURE")
             endpoint = f"/profiles/fixture/applications/{self.application_id}/mock-run"
@@ -261,9 +261,6 @@ class MockWorkerProcessReuseTests(unittest.TestCase):
                 self.assertEqual(
                     self.store.application(self.application_id)["document_version"], 6
                 )
-                # The answers changed, so the current ones are reviewed for this application.
-                record_mock_slot_reviews(self.store, self.application_id, origin,
-                                         slots={"remote": "Phone", "fixture_question": "Email"})
                 self.assertEqual(client.get(endpoint + "s/before-answer-review").json()["state"],
                                  "BLOCKED")
                 self.assertEqual(client.get("/operations/" + initial_operation_id).json()["state"],
@@ -287,14 +284,45 @@ class MockWorkerProcessReuseTests(unittest.TestCase):
                     f"/profiles/fixture/applications/{self.application_id}"
                 ).json()
                 self.assertEqual(dry_app["question_preflight"]["result"], "UNKNOWN")
-                self.assertEqual(dry_app["question_preflight"]["reason"], "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED")
-                self.assertEqual(dry_app["question_preflight"]["answer_review"][0]["question_id"], "country")
-                self.assertTrue(dry_app["question_preflight"]["is_current"])
-                self.assertEqual(dry_app["question_preflight"]["missing"], [{
-                    "question_id": "country", "question": "Country",
-                    "fact_ids": [], "answer_ids": ["country"], "profile_paths": [],
-                    "document_kinds": [], "application_context": [],
-                }])
+                preflight = dry_app["question_preflight"]
+                self.assertEqual(preflight["reason"], "ANSWER_REVIEW_UNKNOWN_QUESTION")
+                self.assertTrue(preflight["is_current"])
+                expected = {"name": "Name", "email": "Email", "country": "Country",
+                            "remote": "Phone", "fixture_question": "Email"}
+                self.assertCountEqual(
+                    preflight["missing"],
+                    [{"question_id": qid, "question": label, "fact_ids": [], "answer_ids": [],
+                      "profile_paths": [], "document_kinds": [], "application_context": []}
+                     for qid, label in expected.items()],
+                )
+                self.assertCountEqual([row["question_id"] for row in preflight["answer_review"]],
+                                      expected)
+                for row in preflight["answer_review"]:
+                    self.assertTrue(row["review_required"])
+                    self.assertEqual(row["reason"], "UNKNOWN_QUESTION")
+                self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                                 {"review": 0, "submit": 0})
+
+                # Only the in-process attempt receives the current confirmations.
+                approvals = fixture_approvals(self.store, self.application_id, origin)
+                result = apply_mock(self.store, self.application_id, origin, self.root,
+                                    owner_approval=approvals)
+                self.assertEqual(result["state"], "DRY_RUN_COMPLETE")
+                self.assertIsNone(result["confirmation"])
+                later = client.post(endpoint, json={
+                    "submit": True, "request_id": "separate-worker-after-approval",
+                })
+                self.assertEqual(later.status_code, 202, later.text)
+                worker = self._run_worker_process(later.json()["operation_id"], origin)
+                self.assertEqual(worker["status"], "BLOCKED", self._failure_boundary(client))
+                self.assertEqual(self.store.application(self.application_id)["state"],
+                                 "REVIEW_REQUIRED")
+                again = client.get(f"/profiles/fixture/applications/{self.application_id}").json()
+                self.assertEqual(again["question_preflight"]["missing"], preflight["missing"])
+                self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                                 {"review": 1, "submit": 0})
+                self.assertEqual(httpx.get(origin + "/ats/receipts/" + self.application_id).json(),
+                                 {"status": "not_found"})
                 self.assertFalse(client.get("/health").json()["external_submission_enabled"])
 
 

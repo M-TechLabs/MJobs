@@ -96,11 +96,12 @@ def _playwright_local_guard(original_sync_playwright, expected_origin, blocked_u
             original_launch_persistent = playwright.chromium.launch_persistent_context
 
             def wrap_context(context):
-                original_new_page = context.new_page
+                # A page-level route takes precedence over the adapter's context
+                # guard. Intercept only its validated continue_ call so even the
+                # timeout fixtures exercise the real outbound authorization.
+                original_route = context.route
 
-                def new_page(*page_args, **page_kwargs):
-                    page = original_new_page(*page_args, **page_kwargs)
-
+                def register(pattern, handler, **kwargs):
                     def handle_route(route):
                         request = route.request
                         parsed = urlsplit(request.url)
@@ -108,17 +109,22 @@ def _playwright_local_guard(original_sync_playwright, expected_origin, blocked_u
                             blocked_urls.append(request.url)
                             route.abort("blockedbyclient")
                             return
-                        if parsed.path.startswith("/ats/submit/") and request.method == "POST":
-                            submit_requests.append((request.method, request.url))
-                            if on_submit is not None:
-                                on_submit(route, request)
-                                return
-                        route.continue_()
+                        forward = route.continue_
 
-                    page.route("**/*", handle_route)
-                    return page
+                        def forward_validated():
+                            if parsed.path.startswith("/ats/submit/") and request.method == "POST":
+                                submit_requests.append((request.method, request.url))
+                                if on_submit is not None:
+                                    on_submit(route, request)
+                                    return
+                            forward()
 
-                context.new_page = new_page
+                        with patch.object(route, "continue_", forward_validated):
+                            handler(route)
+
+                    return original_route(pattern, handle_route, **kwargs)
+
+                context.route = register
                 return context
 
             def launch(*launch_args, **launch_kwargs):
