@@ -4,10 +4,13 @@ Provider implementations live behind the provider-neutral contract in `services/
 
 ## Remote transport boundary
 
-AI provider request rates can be bounded process-locally with the optional
-environment settings `MJOBS_AI_RATE_LIMIT_GLOBAL`,
-`MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE`, `MJOBS_AI_RATE_LIMIT_AZURE_OPENAI`,
-and `MJOBS_AI_RATE_WINDOW_SECONDS`. Limits are positive integers and the window
+AI provider request rates and concurrency can be bounded process-locally with
+the optional environment settings `MJOBS_AI_CONCURRENCY_GLOBAL`,
+`MJOBS_AI_PROVIDER_CONCURRENCY_LIMITS`, `MJOBS_AI_RATE_LIMIT_GLOBAL`,
+`MJOBS_AI_RATE_LIMIT_OLLAMA`, `MJOBS_AI_RATE_LIMIT_OPENAI`,
+`MJOBS_AI_RATE_LIMIT_LOCAL`, `MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE`,
+`MJOBS_AI_RATE_LIMIT_AZURE_OPENAI`, and `MJOBS_AI_RATE_WINDOW_SECONDS`. Limits
+are positive integers (default global concurrency `8`) and the window
 is a positive finite number of seconds; invalid values fail closed when the
 shared telemetry engine is initialized. Unset limits preserve legacy unlimited
 rate behavior. An admitted request reserves capacity atomically, commits it
@@ -61,9 +64,12 @@ engine; requests admitted concurrently before that spend is recorded can
 overshoot a ceiling.
 
 The checked-in `compose.yml` forwards the optional settings
+`MJOBS_AI_CONCURRENCY_GLOBAL`, `MJOBS_AI_PROVIDER_CONCURRENCY_LIMITS`,
 `MJOBS_AI_TASK_BUDGETS_USD`, `MJOBS_AI_PROVIDER_BUDGETS_USD`,
 `MJOBS_AI_BUDGET_WARNING_THRESHOLD`, `MJOBS_AI_RATE_LIMIT_GLOBAL`,
-`MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE`, `MJOBS_AI_RATE_LIMIT_AZURE_OPENAI`,
+`MJOBS_AI_RATE_LIMIT_OLLAMA`, `MJOBS_AI_RATE_LIMIT_OPENAI`,
+`MJOBS_AI_RATE_LIMIT_LOCAL`, `MJOBS_AI_RATE_LIMIT_OPENAI_COMPATIBLE`,
+`MJOBS_AI_RATE_LIMIT_AZURE_OPENAI`,
 `MJOBS_AI_RATE_WINDOW_SECONDS` and `MJOBS_AI_SHARED_ADMISSION_REQUIRED` through
 the shared `x-runtime` environment anchor, so the API, `ai-worker` and other
 runtime workers receive the same values while `migrate` does not. `.env.example`

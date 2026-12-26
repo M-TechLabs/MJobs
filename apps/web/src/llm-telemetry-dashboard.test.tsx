@@ -168,6 +168,83 @@ describe('LLMTelemetryDashboard', () => {
 
     expect(html).toContain('LLM Token, Cost &amp; Concurrency Telemetry');
     expect(html).toContain('$0.0000');
-    expect(html).toContain('0 / 8');
+    expect(html).not.toContain('ACTIVE CONCURRENCY');
+  });
+
+  it('marks unrecorded completed runs incomplete instead of zero or 100% success', () => {
+    const emptyUnrecorded = renderToStaticMarkup(
+      <LLMTelemetryDashboard
+        totalCalls={0}
+        successfulCalls={0}
+        failedCalls={0}
+        unrecordedCalls={true}
+        tokenProvenance="INCOMPLETE"
+        costProvenance="INCOMPLETE"
+        totalPromptTokens={null}
+        totalCompletionTokens={null}
+        totalTokens={null}
+        totalCostUsd={null}
+        unknownUsageCalls={1}
+        unknownCostCalls={1}
+      />
+    );
+    expect(emptyUnrecorded).toContain('Cost: incomplete');
+    expect(emptyUnrecorded).toContain('one or more completed runs have no usage receipt');
+    expect(emptyUnrecorded).toContain('Incomplete (1 unknown)');
+    expect(emptyUnrecorded).toContain('Prompt: incomplete');
+    expect(emptyUnrecorded).toContain('Completion: incomplete');
+    expect(emptyUnrecorded).toContain('unavailable (unrecorded calls)');
+    expect(emptyUnrecorded).not.toContain('$0.0000');
+    expect(emptyUnrecorded).not.toContain('100.0%');
+    expect(emptyUnrecorded).not.toContain('No provider activity recorded yet.');
+    expect(emptyUnrecorded).not.toContain('No task telemetry recorded.');
+    expect(emptyUnrecorded).not.toContain('No recent attempts.');
+
+    const mixedUnrecorded = renderToStaticMarkup(
+      <LLMTelemetryDashboard
+        totalCalls={1}
+        successfulCalls={1}
+        failedCalls={0}
+        unrecordedCalls={true}
+        tokenProvenance="INCOMPLETE"
+        costProvenance="INCOMPLETE"
+        totalPromptTokens={null}
+        totalCompletionTokens={null}
+        totalTokens={null}
+        totalCostUsd={null}
+        unknownUsageCalls={1}
+        unknownCostCalls={1}
+        byProvider={{
+          'openai-compatible': {
+            provider: 'openai-compatible',
+            total_calls: 1,
+            total_tokens: 1200,
+            total_cost_usd: 0.005,
+            error_rate: 0.0,
+            incomplete: true,
+          },
+        }}
+        byTask={{
+          job_scoring: {
+            total_calls: 1,
+            successful_calls: 1,
+            failed_calls: 0,
+            total_prompt_tokens: 1000,
+            total_completion_tokens: 200,
+            total_tokens: 1200,
+            total_cost_usd: 0.005,
+            avg_latency_ms: 120,
+            incomplete: true,
+          },
+        }}
+      />
+    );
+    expect(mixedUnrecorded).toContain('at least 1 succeeded');
+    expect(mixedUnrecorded).toContain('at least 1 (incomplete)');
+    expect(mixedUnrecorded).toContain('1,200 (incomplete)');
+    expect(mixedUnrecorded).toContain('$0.0050 (incomplete)');
+    expect(mixedUnrecorded).toContain('at least 1/1 ok (incomplete)');
+    expect(mixedUnrecorded).not.toContain('100.0%');
+    expect(mixedUnrecorded).not.toContain('0.0%');
   });
 });

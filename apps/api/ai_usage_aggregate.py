@@ -100,6 +100,202 @@ def aggregate_completed_usage(store, profile_id: str, limit: int = 100) -> dict:
     }
 
 
+def project_profile_telemetry_summary(store, profile_id: str, limit: int = 100) -> dict:
+    """Return non-PII profile-scoped telemetry derived strictly from this profile's receipts."""
+    if type(limit) is not int or not 1 <= limit <= 100:
+        raise ValueError("AI_USAGE_AGGREGATE_LIMIT_INVALID")
+    store.profile(profile_id)
+    with store.engine.connect() as connection:
+        run_rows = list(connection.execute(
+            select(m.ai_evaluation_runs.c.id, m.ai_evaluation_runs.c.created_at)
+            .where(m.ai_evaluation_runs.c.profile_id == profile_id)
+            .order_by(m.ai_evaluation_runs.c.created_at.desc(), m.ai_evaluation_runs.c.id.desc())
+            .limit(limit)
+        ).mappings())
+        run_ids = [row["id"] for row in run_rows]
+        run_timestamps = {
+            row["id"]: (
+                row["created_at"].isoformat()
+                if hasattr(row["created_at"], "isoformat")
+                else str(row["created_at"] or "")
+            )
+            for row in run_rows
+        }
+        batches = {}
+        if run_ids:
+            batches = {row["id"]: row["candidate_states"] for row in connection.execute(
+                select(m.ai_evaluation_batches.c.id, m.ai_evaluation_batches.c.candidate_states)
+                .where(m.ai_evaluation_batches.c.profile_id == profile_id,
+                       m.ai_evaluation_batches.c.id.in_(run_ids))
+            ).mappings()}
+
+    projected = [project_usage_receipts(batches.get(run_id)) for run_id in run_ids]
+    billed = combine_billed_costs(projected)
+    unrecorded_calls = any(row["unrecorded_calls"] for row in projected)
+    sent_attempts = sum(row["sent_attempt_count"] for row in projected)
+
+    total_calls = 0
+    successful_calls = 0
+    failed_calls = 0
+    total_prompt = 0
+    total_completion = 0
+    total_cost = 0.0
+    unknown_usage = 0
+    unknown_cost = 0
+    unrecorded_entries = 0
+    by_provider: dict[str, dict] = {}
+    by_task: dict[str, dict] = {}
+    task_latencies: dict[str, list[float]] = {}
+    recent_attempts: list[dict] = []
+
+    for run_id in run_ids:
+        candidate_states = batches.get(run_id)
+        timestamp_utc = run_timestamps.get(run_id, "")
+        if candidate_states is None:
+            unrecorded_entries += 1
+            continue
+        for state_key, state in candidate_states.items():
+            if not isinstance(state, dict):
+                continue
+            receipt = state.get("usage_receipt")
+            if state.get("state") in ("CALL_STARTED", "COMPLETED") and not receipt:
+                unrecorded_entries += 1
+            if not isinstance(receipt, list):
+                continue
+            for idx, row in enumerate(receipt):
+                if not isinstance(row, dict):
+                    continue
+                provider = str(row.get("provider") or "unknown")
+                model = str(row.get("model") or "unknown")
+                status = str(row.get("status") or "FAILED")
+                request_sent = row.get("request_sent") is True
+                latency_ms = float(row.get("latency_ms") or 0.0)
+                p_tokens = row.get("prompt_tokens") if isinstance(row.get("prompt_tokens"), int) else None
+                c_tokens = row.get("completion_tokens") if isinstance(row.get("completion_tokens"), int) else None
+                tot_tokens = (p_tokens + c_tokens) if (p_tokens is not None and c_tokens is not None) else None
+                est_cost = row.get("estimated_cost_usd")
+                if not isinstance(est_cost, (int, float)) or isinstance(est_cost, bool):
+                    est_cost = None
+                usage_unknown = request_sent and (p_tokens is None or c_tokens is None)
+                cost_unknown = request_sent and est_cost is None
+
+                total_calls += 1
+                if status == "SUCCESS":
+                    successful_calls += 1
+                else:
+                    failed_calls += 1
+                total_prompt += p_tokens or 0
+                total_completion += c_tokens or 0
+                total_cost += float(est_cost or 0.0)
+                unknown_usage += int(usage_unknown)
+                unknown_cost += int(cost_unknown)
+
+                rep = by_provider.setdefault(provider, {
+                    "provider": provider,
+                    "total_calls": 0,
+                    "total_tokens": 0,
+                    "total_cost_usd": 0.0,
+                    "unknown_usage_calls": 0,
+                    "unknown_cost_calls": 0,
+                    "error_rate": 0.0,
+                    "_failed_calls": 0,
+                })
+                rep["total_calls"] += 1
+                rep["total_tokens"] += (p_tokens or 0) + (c_tokens or 0)
+                rep["total_cost_usd"] = round(rep["total_cost_usd"] + float(est_cost or 0.0), 6)
+                rep["unknown_usage_calls"] += int(usage_unknown)
+                rep["unknown_cost_calls"] += int(cost_unknown)
+                if status != "SUCCESS":
+                    rep["_failed_calls"] += 1
+
+                task_name = "job_scoring"
+                ts = by_task.setdefault(task_name, {
+                    "total_calls": 0,
+                    "successful_calls": 0,
+                    "failed_calls": 0,
+                    "total_prompt_tokens": 0,
+                    "total_completion_tokens": 0,
+                    "total_tokens": 0,
+                    "total_cost_usd": 0.0,
+                    "unknown_usage_calls": 0,
+                    "unknown_cost_calls": 0,
+                    "avg_latency_ms": 0.0,
+                })
+                ts["total_calls"] += 1
+                if status == "SUCCESS":
+                    ts["successful_calls"] += 1
+                else:
+                    ts["failed_calls"] += 1
+                ts["total_prompt_tokens"] += p_tokens or 0
+                ts["total_completion_tokens"] += c_tokens or 0
+                ts["total_tokens"] += (p_tokens or 0) + (c_tokens or 0)
+                ts["total_cost_usd"] = round(ts["total_cost_usd"] + float(est_cost or 0.0), 6)
+                ts["unknown_usage_calls"] += int(usage_unknown)
+                ts["unknown_cost_calls"] += int(cost_unknown)
+                task_latencies.setdefault(task_name, []).append(latency_ms)
+
+                if len(recent_attempts) < 20:
+                    recent_attempts.append({
+                        "attempt_id": f"{run_id}:{state_key}:{idx}",
+                        "task": task_name,
+                        "provider": provider,
+                        "model": model,
+                        "latency_ms": latency_ms,
+                        "status": status,
+                        "prompt_tokens": p_tokens,
+                        "completion_tokens": c_tokens,
+                        "total_tokens": tot_tokens,
+                        "estimated_cost": est_cost,
+                        "actual_billed_cost_usd": row.get("actual_billed_cost_usd"),
+                        "actual_billed_cost_provenance": row.get("actual_billed_cost_provenance"),
+                        "cost_provenance": row.get("cost_provenance"),
+                        "request_sent": request_sent,
+                        "fallback_reason": "fallback" if row.get("fallback") is True else None,
+                        "error_code": row.get("error_code"),
+                        "timestamp_utc": timestamp_utc,
+                    })
+
+    total_unknown_usage = unknown_usage + unrecorded_entries
+    total_unknown_cost = unknown_cost + unrecorded_entries
+    token_incomplete = unrecorded_calls or unknown_usage > 0
+    cost_incomplete = unrecorded_calls or unknown_cost > 0
+    token_complete = sent_attempts > 0 and not token_incomplete
+    cost_complete = sent_attempts > 0 and not cost_incomplete
+
+    for rep in by_provider.values():
+        failed = rep.pop("_failed_calls", 0)
+        rep["error_rate"] = round(failed / rep["total_calls"], 3) if rep["total_calls"] else 0.0
+        if unrecorded_calls:
+            rep["incomplete"] = True
+    for task_name, ts in by_task.items():
+        lats = task_latencies.get(task_name, [])
+        ts["avg_latency_ms"] = round(sum(lats) / len(lats), 1) if lats else 0.0
+        if unrecorded_calls:
+            ts["incomplete"] = True
+
+    return {
+        "status": "AVAILABLE",
+        "profile_id": profile_id,
+        "unrecorded_calls": unrecorded_calls,
+        "token_provenance": "COMPLETE" if token_complete else "INCOMPLETE" if token_incomplete else "NOT_SENT",
+        "cost_provenance": "COMPLETE" if cost_complete else "INCOMPLETE" if cost_incomplete else "NOT_SENT",
+        "total_calls": total_calls,
+        "successful_calls": successful_calls,
+        "failed_calls": failed_calls,
+        "total_prompt_tokens": None if unrecorded_calls else total_prompt,
+        "total_completion_tokens": None if unrecorded_calls else total_completion,
+        "total_tokens": None if unrecorded_calls else total_prompt + total_completion,
+        "total_cost_usd": None if unrecorded_calls else round(total_cost, 6),
+        "actual_billed_cost_usd": billed["actual_billed_cost_usd"],
+        "actual_billed_cost_provenance": billed["actual_billed_cost_provenance"],
+        "unknown_usage_calls": total_unknown_usage,
+        "unknown_cost_calls": total_unknown_cost,
+        "by_provider": by_provider,
+        "by_task": by_task,
+        "recent_attempts": recent_attempts,
+    }
+
+
 def create_ai_usage_aggregate_router(store) -> APIRouter:
     router = APIRouter()
 
@@ -107,6 +303,13 @@ def create_ai_usage_aggregate_router(store) -> APIRouter:
     def ai_usage_aggregate(profile_id: str, limit: int = Query(default=100, ge=1, le=100)):
         try:
             return aggregate_completed_usage(store, profile_id, limit)
+        except NoResultFound:
+            raise HTTPException(404, {"code": "PROFILE_NOT_FOUND"}) from None
+
+    @router.get("/profiles/{profile_id}/ai-telemetry/summary")
+    def ai_telemetry_summary(profile_id: str, limit: int = Query(default=100, ge=1, le=100)):
+        try:
+            return project_profile_telemetry_summary(store, profile_id, limit)
         except NoResultFound:
             raise HTTPException(404, {"code": "PROFILE_NOT_FOUND"}) from None
 

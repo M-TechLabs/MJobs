@@ -38,6 +38,8 @@ export type ProfileAIUsage = {
   token_provenance: string;
   estimated_cost_usd: number | null;
   cost_provenance: string;
+  actual_billed_cost_usd?: number | null;
+  actual_billed_cost_provenance?: string;
   providers: string[];
   models: string[];
   budget_gates?: AIBudgetGates | null;
@@ -111,6 +113,13 @@ function shownCost(value: unknown, provenance: unknown, sentAttempts: unknown): 
   if (provenance === 'NOT_SENT' && sentAttempts === 0) return '$0.000000 (no sent calls)';
   if (provenance !== 'COMPLETE' || !cost(value)) return 'unavailable';
   return formatUsd(value);
+}
+
+function shownBilledCost(value: unknown, provenance: unknown, sentAttempts: unknown): string {
+  if (provenance === 'NO_RECORDED_PROVIDER_ATTEMPT') return 'none recorded';
+  if (provenance === 'NOT_SENT' && sentAttempts === 0) return '$0.000000 (no sent calls)';
+  if (provenance === 'PROVIDER_REPORTED_USAGE_COST' && cost(value)) return `${formatUsd(value)} (USD provider-reported)`;
+  return 'unavailable (USD only; non-USD not converted)';
 }
 
 type SanitizedGateRow = {
@@ -231,6 +240,7 @@ export function ProfileAIEvaluationUsage({ profileId, refreshToken = 0 }: { prof
         {' · '}Prompt tokens: {shownTokens(usage.prompt_tokens, usage.token_provenance, usage.sent_attempt_count)}
         {' · '}Completion tokens: {shownTokens(usage.completion_tokens, usage.token_provenance, usage.sent_attempt_count)}
         {' · '}Estimated cost: {shownCost(usage.estimated_cost_usd, usage.cost_provenance, usage.sent_attempt_count)}
+        {' · '}Actual billed cost: {shownBilledCost(usage.actual_billed_cost_usd, usage.actual_billed_cost_provenance, usage.sent_attempt_count)}
       </p>
       {usage.providers.length > 0 && <p className="muted">Providers in this sample: {usage.providers.join(', ')}</p>}
       {usage.models.length > 0 && <p className="muted">Models in this sample: {usage.models.join(', ')}</p>}
@@ -252,7 +262,7 @@ export function ProfileAIEvaluationUsage({ profileId, refreshToken = 0 }: { prof
               </>
             )}
             <p className="muted">
-              Scope note: configured ceilings and warning gates reflect server configuration only, not profile-scoped spend, other profiles&apos; spend, or live worker spend totals.
+              Scope note: configured ceilings and warning gates reflect server configuration only, not profile-scoped spend or other profiles&apos; spend. The LLM Telemetry dashboard below shows only this profile&apos;s recorded evaluation receipts, not live process or ledger spend or warning totals.
             </p>
           </>
         )}

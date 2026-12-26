@@ -927,7 +927,19 @@ details[open]>summary .sources-disclosure-chevron{transform:rotate(180deg)}
 }
 
 /* Career Ledger Settings and AI Settings screen (#1842): ruled configuration rows, scoped actions, zero raw colors. */
-.ai-settings-screen{display:grid;gap:var(--space-2);min-width:0}
+.ai-settings-screen{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-2);min-width:0}
+.llm-telemetry-table-region{container-type:inline-size}
+.llm-telemetry-table{overflow-wrap:anywhere}
+.llm-telemetry-table td{padding:var(--space-2)}
+.llm-telemetry-cell-label{display:none}
+@container (max-width:30rem){
+  .llm-telemetry-table,.llm-telemetry-table tbody,.llm-telemetry-table tr,.llm-telemetry-table td{display:block}
+  .llm-telemetry-table{position:relative}
+  .llm-telemetry-table thead{position:absolute;width:0;height:0;overflow:hidden;clip-path:inset(50%)}
+  .llm-telemetry-table td:not([colspan]){display:grid;grid-template-columns:minmax(0,2fr) minmax(0,3fr);gap:var(--space-2);padding:var(--space-1) 0}
+  .llm-telemetry-table tbody tr + tr{margin-top:var(--space-3)}
+  .llm-telemetry-cell-label{display:block;color:var(--color-muted);font-weight:var(--weight-label)}
+}
 .ai-settings-screen .page-header{margin-top:var(--space-2);margin-bottom:var(--space-5)}
 .ai-settings-screen .page-header h2{margin:0;font-size:var(--type-detail-heading);line-height:var(--line-heading);letter-spacing:-.015em}
 .ai-settings-screen .page-header-action{flex:0 0 auto}
