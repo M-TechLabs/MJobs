@@ -399,6 +399,21 @@ class PipelineEvaluationRequest(BaseModel):
     preview_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
 
 
+class PipelineMockRunRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    request_id: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    submit: bool = False
+    confirm_mock_submission: bool = False
+    expected_input_fingerprint: str | None = Field(default=None, pattern=r"^[0-9a-f]{64}$")
+
+
+class PipelineTrackingRequest(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    request_id: str = Field(min_length=16, max_length=128, pattern=r"^[A-Za-z0-9_-]+$")
+    status: str | None = Field(default=None, min_length=1, max_length=64)
+    user_reported: bool = False
+
+
 class DiscoveryBaseInput(BaseModel):
     model_config = ConfigDict(extra="forbid")
     profile_id: str = Field(min_length=1, max_length=128)
@@ -1679,6 +1694,94 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                                 {"code": error.code}) from None
         except ValueError:
             raise HTTPException(422, {"code": "PIPELINE_REVIEW_INPUT_INVALID"}) from None
+
+    @app.get("/profiles/{profile_id}/pipeline/{operation_id}/flow")
+    def pipeline_flow(profile_id: str, operation_id: str):
+        from services.discovery.pipeline_execution import read_pipeline_flow
+        from services.ai.durable_evaluation import DurableEvaluationError
+        try:
+            return read_pipeline_flow(store, profile_id, operation_id)
+        except DurableEvaluationError as error:
+            raise HTTPException(404 if error.code.endswith("NOT_FOUND") else 409,
+                                {"code": error.code}) from None
+        except ValueError:
+            raise HTTPException(422, {"code": "PIPELINE_FLOW_INPUT_INVALID"}) from None
+
+    @app.post(
+        "/profiles/{profile_id}/pipeline/{operation_id}/applications/{application_id}/mock-run",
+        status_code=202,
+    )
+    def pipeline_mock_run(
+        profile_id: str,
+        operation_id: str,
+        application_id: str,
+        value: PipelineMockRunRequest,
+    ):
+        if operation_mode != "FIXTURE":
+            raise HTTPException(
+                409,
+                "Fictional application actions are available only in verification mode",
+            )
+        from packages.persistence.store import WorkspaceModeError
+        from services.ai.durable_evaluation import DurableEvaluationError
+        from services.applications.attempt_history import AttemptConflict
+        from services.applications.rehearsal_store import RehearsalStoreError
+        from services.discovery.pipeline_execution import queue_pipeline_mock_run
+        try:
+            return queue_pipeline_mock_run(
+                store,
+                profile_id,
+                operation_id,
+                application_id,
+                request_id=value.request_id,
+                submit=value.submit,
+                confirm_mock_submission=value.confirm_mock_submission,
+                expected_input_fingerprint=value.expected_input_fingerprint,
+            )
+        except WorkspaceModeError as error:
+            raise HTTPException(409, {"code": error.code}) from None
+        except DurableEvaluationError as error:
+            raise HTTPException(404 if error.code.endswith("NOT_FOUND") else 409,
+                                {"code": error.code}) from None
+        except (AttemptConflict, RehearsalStoreError) as error:
+            raise HTTPException(409, {"code": error.code}) from None
+        except ValueError:
+            raise HTTPException(422, {"code": "PIPELINE_MOCK_RUN_INPUT_INVALID"}) from None
+
+    @app.post(
+        "/profiles/{profile_id}/pipeline/{operation_id}/applications/{application_id}/track",
+    )
+    def pipeline_track(
+        profile_id: str,
+        operation_id: str,
+        application_id: str,
+        value: PipelineTrackingRequest,
+    ):
+        if operation_mode != "FIXTURE":
+            raise HTTPException(
+                409,
+                "Fictional application actions are available only in verification mode",
+            )
+        from packages.persistence.store import WorkspaceModeError
+        from services.ai.durable_evaluation import DurableEvaluationError
+        from services.discovery.pipeline_execution import record_pipeline_tracking
+        try:
+            return record_pipeline_tracking(
+                store,
+                profile_id,
+                operation_id,
+                application_id,
+                request_id=value.request_id,
+                status=value.status,
+                user_reported=value.user_reported,
+            )
+        except WorkspaceModeError as error:
+            raise HTTPException(409, {"code": error.code}) from None
+        except DurableEvaluationError as error:
+            raise HTTPException(404 if error.code.endswith("NOT_FOUND") else 409,
+                                {"code": error.code}) from None
+        except ValueError as error:
+            raise HTTPException(422, {"code": str(error)}) from None
 
     @app.get("/profiles/{profile_id}/ai-cost-plan")
     def ai_cost_plan(profile_id: str, search_profile_id: str | None = Query(default=None, min_length=1, max_length=128)):
