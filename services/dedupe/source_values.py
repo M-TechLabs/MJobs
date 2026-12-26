@@ -3,6 +3,7 @@ from copy import deepcopy
 from datetime import datetime, timezone
 import hashlib
 import json
+from math import isfinite
 from urllib.parse import urlsplit
 
 from sqlalchemy import func, literal, select, update
@@ -241,7 +242,11 @@ def _refresh_match(connection, job, profile):
         index_elements=[m.matches.c.id],
         set_={column.name: getattr(insert(m.matches).excluded, column.name)
               for column in columns if column.name != 'id'})
-    connection.execute(statement)
+    written = connection.execute(statement)
+    score = explanation.get("score")
+    if written.rowcount == 1 and type(score) in (int, float) and isfinite(score):
+        from services.audit_history import record_match_scored
+        record_match_scored(connection, profile['id'], job['id'], profile['version'])
 
 
 def _candidate_field_provenance(winner):

@@ -14,6 +14,9 @@ from apps.api.daily_review_inbox import record_review_decision as persist_daily_
 from apps.api.daily_review_inbox_routes import create_daily_review_inbox_router
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
+from services.company_discovery.sources import upsert_company_job_source
+from services.discovery.company_feed import import_company_feed_jobs
+from tests.integration.test_spine import PROFILE
 
 
 NOW = datetime(2026, 12, 14, 20, 0, tzinfo=timezone.utc)
@@ -802,6 +805,74 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(decision.status_code, 200, decision.text)
         self.assertEqual(decision.json()["status"], "REVIEWED")
         self._assert_no_application_or_operation_side_effect()
+
+    def test_production_company_feed_match_writes_scoped_audit_for_daily_inbox(self):
+        self.store.save_profile(dict(PROFILE))
+        with self.store.engine.begin() as connection:
+            connection.execute(m.companies.insert(), {
+                "id": "collector-company", "name": "Collector Employer",
+                "domain": "example.invalid", "parent_company_id": None,
+                "relationship_type": None,
+            })
+        source = upsert_company_job_source(
+            self.store, company_id="collector-company", provider="rss",
+            tenant_identifier="collector-tenant",
+            public_api_url="https://collector.example.invalid/jobs.json",
+            collection_strategy="PUBLIC_JSON",
+        )
+        item = {
+            "id": "collector-job-1",
+            "title": "Python Platform Engineer",
+            "description": "Build Python systems.",
+            "location": "Remote",
+            "url": "/jobs/collector-job-1",
+        }
+        fixed_event_time = "2026-12-14T15:00:00+00:00"
+        with patch("services.discovery.company_feed.now", return_value=fixed_event_time), \
+                patch("services.audit_history.now", return_value=fixed_event_time):
+            for _ in range(2):
+                imported = import_company_feed_jobs(
+                    self.store, company_id="collector-company", source_id=source["id"],
+                    provider="rss", tenant="collector-tenant", endpoint=source["endpoint"],
+                    strategy="PUBLIC_JSON", items=[item], profile_id="fixture",
+                    fetch_available=True,
+                )
+                self.assertEqual(imported, 1)
+
+        profile = self.store.profile("fixture")
+        with self.store.engine.connect() as connection:
+            match = connection.execute(m.matches.select().where(
+                m.matches.c.profile_id == "fixture",
+                m.matches.c.profile_version == profile["version"],
+            )).mappings().one()
+            audits = [dict(row) for row in connection.execute(m.audit.select().where(
+                m.audit.c.entity_id == "fixture",
+                m.audit.c.action == "MATCH_SCORED",
+            )).mappings()]
+        self.assertGreater(match["score"], 0)
+        self.assertEqual([row["id"] for row in audits], [identity(
+            "profile-audit", "MATCH_SCORED", "fixture", match["job_id"], profile["version"],
+        )])
+        self.assertEqual(audits[0]["payload"]["job_id"], match["job_id"])
+        self.assertEqual(audits[0]["payload"]["profile_version"], profile["version"])
+        self.assertEqual(audits[0]["timestamp"], fixed_event_time)
+
+        response = self.client.get("/profiles/fixture/daily-review-inbox", params={
+            "day": DAY, "timezone": ZONE, "limit": 25,
+        })
+        self.assertEqual(response.status_code, 200, response.text)
+        items = response.json()["items"]
+        self.assertEqual(len(items), 1)
+        self.assertEqual(items[0]["job_id"], match["job_id"])
+        self.assertEqual(items[0]["kind"], "NEW_MATCH")
+        self.assertEqual(items[0]["event_at"], fixed_event_time)
+        self.assertIn("Python", items[0]["match_rationale"])
+        self.assertTrue(items[0]["source_evidence"])
+        replay = self.client.get("/profiles/fixture/daily-review-inbox", params={
+            "day": DAY, "timezone": ZONE, "limit": 25,
+        })
+        self.assertEqual(replay.json()["items"], items)
+        self.assertEqual(self._decision_event_state(), [])
 
 
 if __name__ == "__main__":
