@@ -25,6 +25,7 @@ from services.applications.browser_profile_inventory import check_type, inventor
 from services.documents.private_storage import (
     PrivateStorageError,
     create_private_directory,
+    require_private_chromium_log,
     require_private_directory,
     require_private_file_path,
 )
@@ -32,8 +33,8 @@ from services.documents.private_storage import (
 _NAME = re.compile(r"[a-z][a-z0-9-]{0,31}\Z")
 _SELECTION = "browser-profile-selection.json"
 _CONTROL_FILES = (LOCK_NAME, PENDING_NAME, SESSION_NAME)
-# Keep Chromium's debug log out of the profile. Its explicit deny ACE does
-# not satisfy the private-file policy. Never loosen that policy on readmission.
+# Minimise persisted diagnostics. Other Chromium launches can still create
+# the default log, which must pass its own private handle check on reuse.
 HEADLESS_PROFILE_ARGS = ["--disable-gpu", "--enable-logging=stderr", "--log-level=3"]
 _RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
              *(f"lpt{i}" for i in range(1, 10))}
@@ -134,6 +135,7 @@ def _profile_directory(path: Path, *, initialize: bool = False) -> bool:
 def _check_profile_inventory(path: Path, selected: str | None) -> None:
     """Check all stores and internals, before creating even a selection or lock."""
     kind = "container" if selected else "root"
+    profile = path / selected if selected else path
     try:
         for target, info, directory in inventory(
                 path, kind, control_files=_CONTROL_FILES, selected=selected):
@@ -142,6 +144,8 @@ def _check_profile_inventory(path: Path, selected: str | None) -> None:
                     raise BrowserProfileUnsafe()
             elif directory:
                 require_private_directory(target)
+            elif target == profile / "Default" / "chrome_debug.log":
+                require_private_chromium_log(profile)
             else:
                 require_private_file_path(target, expected_root=path)
     except PrivateStorageError:

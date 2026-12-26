@@ -18,7 +18,11 @@ from services.applications.browser_profiles import (
     begin_owned_browser_session,
     browser_profile_path,
 )
-from services.documents.private_storage import create_private_directory
+from services.documents.private_storage import (
+    PrivateStorageError,
+    create_private_directory,
+    require_private_file_path,
+)
 
 
 def _security(path, info):
@@ -87,6 +91,8 @@ def _refused(root, profile):
     "Default/Network/Cookies.bak", "Default/Cache/Cache_Data/unknown",
     "Profile 2/Preferences", "Default/Local Storage/leveldb/extra",
     "Default/Network/Cookies/", "Default/Network", "Default/History-wal/",
+    "chrome_debug.log", "Default/chrome_debug.log.bak", "Profile 2/chrome_debug.log",
+    "Default/chrome_debug.log/", "Default/Network/chrome_debug.log",
 ])
 def test_unpinned_legacy_inventory_is_untouched(tmp_path, relative):
     profile = tmp_path / "browser-profile"
@@ -168,6 +174,41 @@ def test_recognised_cache_file_with_broad_grant_is_never_repaired(tmp_path):
     block = profile / "Default/GPUCache"
     create_private_directory(block)
     _create_broad_synthetic_cookie(block / "index")
+    _refused(tmp_path, profile)
+
+
+_DENY_EXECUTE = "(D;;0x20;;;WD)"
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ACL fixture")
+def test_chromium_log_restriction_is_preserved_and_specific_to_the_profile_gate(tmp_path):
+    from tests.unit.test_manual_auth_path_security import _create_synthetic_profile_file
+
+    profile = browser_profile_path(tmp_path, initialize=True)
+    log = profile / "Default/chrome_debug.log"
+    _create_synthetic_profile_file(log, deny=_DENY_EXECUTE)
+    before = _snapshot(tmp_path)
+    with pytest.raises(PrivateStorageError):
+        require_private_file_path(log, expected_root=profile)
+    assert browser_profile_path(tmp_path) == profile
+    assert browser_profile_path(tmp_path, initialize=True) == profile
+    assert _snapshot(tmp_path) == before
+
+
+@pytest.mark.skipif(os.name != "nt", reason="Windows ACL fixture")
+@pytest.mark.parametrize(("name", "deny", "extra_grant"), [
+    ("Cookies", _DENY_EXECUTE, ""),
+    ("chrome_debug.log", _DENY_EXECUTE, "(A;;GR;;;BU)"),
+    ("chrome_debug.log", "(D;;0x20;;;BU)", ""),
+    ("chrome_debug.log", "(D;;0x40;;;WD)", ""),
+    ("chrome_debug.log", _DENY_EXECUTE * 2, ""),
+    ("chrome_debug.log", "", "(A;;0x20;;;WD)"),
+])
+def test_log_rule_never_admits_other_denials_or_broad_grants(tmp_path, name, deny, extra_grant):
+    from tests.unit.test_manual_auth_path_security import _create_synthetic_profile_file
+
+    profile = browser_profile_path(tmp_path, initialize=True)
+    _create_synthetic_profile_file(profile / "Default" / name, deny=deny, extra_grant=extra_grant)
     _refused(tmp_path, profile)
 
 

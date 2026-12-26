@@ -83,7 +83,9 @@ def inventory(path: Path, kind: str, *,
     """Yield a directory for privacy checks before opening it for enumeration."""
     with os.scandir(path) as entries:
         for entry in entries:
-            if entry.name in control_files:
+            if entry.name in control_files or (
+                kind == "profile" and path.name == "Default" and entry.name == "chrome_debug.log"
+            ):
                 child = "file"
             elif entry.name == selected:
                 child = "root"

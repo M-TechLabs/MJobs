@@ -50,8 +50,15 @@ modes or more complex sites may produce unrecognised entries. Keep such a
 profile untouched until the owner chooses a fresh private session. There is no
 automatic fallback, migration or exception for old data.
 
-Windows headless launches avoid the debug log whose deny ACE fails the
-private-file policy. After confirmed exit the owned session compares Network,
+MJobs headless launches minimise persisted diagnostics. Other Chromium launches
+can leave `Default/chrome_debug.log`. For this exact file the Windows handle
+check recognises Chromium's leading explicit denial of FILE_EXECUTE to Everyone
+(S-1-1-0). This restriction grants no access. The owner and every grant must
+still pass the normal private-file policy. Any further denial, different mask
+or trustee, broad grant, link or unexpected log path causes refusal. Admission
+never reads log contents or changes the ACL.
+
+After confirmed exit the owned session compares Network,
 its known files, Cache and Shared Dictionary against its pre-launch baseline.
 Windows propagates changes on the cache roots to inherited grants. Structural
 checks on those subtrees precede any rewrite. Only session-added capability
