@@ -72,6 +72,7 @@ from services.discovery.pause import (
 )
 from services.automation.queue_pause import (
     QUEUE_PAUSE_CODES, QUEUE_PAUSE_KINDS, QueuePaused, queue_pause_reason,
+    typed_route_profile_is_stale,
 )
 from workers.operations import (
     claim, check_cancelled, check_source_transport_cancelled, company_refresh_saved, dry_run_saved,
@@ -272,7 +273,7 @@ def _discovery_pause_now(store, operation):
 
 
 def _paused_queue_operation(store, operation_id):
-    """Leave a queued preparation or AI operation untouched while its queue switch is OFF."""
+    """Leave queued work untouched while its queue switch is OFF."""
     with store.engine.connect() as connection:
         operation = connection.execute(select(
             m.operations.c.kind, m.operations.c.entity_id,
@@ -281,6 +282,8 @@ def _paused_queue_operation(store, operation_id):
         ).where(m.operations.c.id == operation_id)).mappings().one_or_none()
         if (operation is None or operation["kind"] not in QUEUE_PAUSE_KINDS
                 or operation["state"] != "QUEUED" or operation["cancel_requested"]):
+            return None
+        if typed_route_profile_is_stale(store, operation):
             return None
         return queue_pause_reason(
             store, connection, operation["kind"], operation["entity_id"], operation["params"],
@@ -589,9 +592,16 @@ def execute_operation(operation_id, *, registry_module=None,
             paused = (pause_refusal == "APPLICATION_AUTOMATION_PAUSED"
                       or pause_refusal in DISCOVERY_PAUSE_CODES
                       or pause_refusal in QUEUE_PAUSE_CODES)
-            return {"operation_id": operation_id,
-                    "status": "PAUSED" if paused else "BLOCKED",
-                    "error": pause_refusal}
+            if paused:
+                return {"operation_id": operation_id, "status": "PAUSED",
+                        "error": pause_refusal}
+            refusal_category = operation_error_category(pause_refusal)
+            return {
+                "operation_id": operation_id,
+                "status": "BLOCKED",
+                "error_category": pause_refusal,
+                "failure": {"code": pause_refusal, "category": refusal_category},
+            }
         operation = claim(store, operation_id, _return_diagnostic_refusal=True)
         if operation is None:
             return {"status": "ALREADY_CLAIMED_OR_CAPACITY"}
@@ -699,7 +709,8 @@ def execute_operation(operation_id, *, registry_module=None,
 
             def check():
                 remaining_seconds()
-                if operation["kind"] in QUEUE_PAUSE_KINDS:
+                if (operation["kind"] in QUEUE_PAUSE_KINDS
+                        and not typed_route_profile_is_stale(store, operation)):
                     with store.engine.connect() as connection:
                         queue_pause = queue_pause_reason(
                             store, connection, operation["kind"],
@@ -1007,7 +1018,8 @@ def execute_operation(operation_id, *, registry_module=None,
                 paused_now = _discovery_pause_now(store, operation)
                 if paused_now:
                     raise DiscoveryPaused(paused_now)
-                require_operation_global_switches(store, operation)
+                if not typed_route_profile_is_stale(store, operation):
+                    require_operation_global_switches(store, operation)
                 if operation_mode == "PERSONAL" or fixture_native:
                     # The existing request guard above revalidates native proof
                     # before client creation, on every read and at enrollment.
