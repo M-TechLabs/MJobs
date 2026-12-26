@@ -8,6 +8,11 @@ from unittest.mock import patch
 import pytest
 
 from services.applications.browser_mcp_runtime import PlaywrightFixtureSession
+from services.applications.browser_profile_acl import (
+    LOCK_NAME,
+    SESSION_NAME,
+    session_blocked,
+)
 from services.applications.browser_profiles import (
     BrowserProfileUnsafe,
     begin_owned_browser_session,
@@ -125,6 +130,35 @@ def test_pinned_named_profile_refuses_aliases_and_unknown_siblings(tmp_path, kin
                 raise
             pytest.skip("symlink privilege unavailable")
     _refused(tmp_path, profile)
+
+
+def test_container_label_uses_outer_lock_and_readmits_after_clean_end(tmp_path):
+    with patch.dict(os.environ, {"MJOBS_BROWSER_PROFILE": "browser-profile"}):
+        profile = browser_profile_path(tmp_path, initialize=True)
+    outer = tmp_path / "browser-profile"
+    assert profile == outer / "browser-profile"
+    session = begin_owned_browser_session(profile)
+    try:
+        assert session_blocked(outer)
+        assert (outer / SESSION_NAME).is_file()
+        assert not (profile / SESSION_NAME).exists()
+    finally:
+        assert session.end()
+    assert (outer / LOCK_NAME).is_file()
+    assert not (profile / LOCK_NAME).exists()
+    for initialize in (False, True):
+        assert browser_profile_path(tmp_path, initialize=initialize) == profile
+    assert begin_owned_browser_session(profile).end()
+
+
+def test_container_label_cannot_bypass_unknown_sibling_on_direct_begin(tmp_path):
+    with patch.dict(os.environ, {"MJOBS_BROWSER_PROFILE": "browser-profile"}):
+        profile = browser_profile_path(tmp_path, initialize=True)
+    sibling = profile.parent / "unknown.sqlite"
+    sibling.touch(mode=0o600)
+    sibling.write_bytes(b"synthetic legacy data")
+    _refused(tmp_path, profile)
+
 
 @pytest.mark.skipif(os.name != "nt", reason="Windows ACL fixture")
 def test_recognised_cache_file_with_broad_grant_is_never_repaired(tmp_path):

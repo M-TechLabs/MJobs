@@ -8,13 +8,18 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import re
 import stat
+from pathlib import Path
 
 from services.applications.browser_profile_acl import (
-    LOCK_NAME, PENDING_NAME, SESSION_NAME, BrowserProfileACLError,
-    begin_session, recover_pending_restore, session_blocked,
+    LOCK_NAME,
+    PENDING_NAME,
+    SESSION_NAME,
+    BrowserProfileACLError,
+    begin_session,
+    recover_pending_restore,
+    session_blocked,
 )
 from services.applications.browser_profile_inventory import check_type, inventory
 from services.documents.private_storage import (
@@ -23,7 +28,6 @@ from services.documents.private_storage import (
     require_private_directory,
     require_private_file_path,
 )
-
 
 _NAME = re.compile(r"[a-z][a-z0-9-]{0,31}\Z")
 _SELECTION = "browser-profile-selection.json"
@@ -216,17 +220,22 @@ def begin_owned_browser_session(profile: Path, *, store=None):
     ``abandon`` on the returned session.
     """
     candidate = Path(profile).absolute()
-    for profile_root in (candidate, candidate.parent):
-        if profile_root.name != "browser-profile":
-            continue
-        root = profile_root.parent
-        expected = browser_profile_path(root)
-        if os.path.normcase(str(expected.absolute())) == os.path.normcase(str(candidate)):
-            try:
-                return begin_session(profile_root, candidate, store=store)
-            except BrowserProfileACLError:
-                raise BrowserProfileUnsafe() from None
-    raise BrowserProfileUnsafe()
+    # A legal named profile can itself be called "browser-profile". Its
+    # parent is the container in that case. Never retry the child as a
+    # default profile if the outer selection or inventory refuses it.
+    if os.path.normcase(candidate.parent.name) == "browser-profile":
+        profile_root = candidate.parent
+    elif os.path.normcase(candidate.name) == "browser-profile":
+        profile_root = candidate
+    else:
+        raise BrowserProfileUnsafe()
+    expected = browser_profile_path(profile_root.parent)
+    if expected != candidate:
+        raise BrowserProfileUnsafe()
+    try:
+        return begin_session(profile_root, expected, store=store)
+    except BrowserProfileACLError:
+        raise BrowserProfileUnsafe() from None
 
 
 def recover_browser_profile(application_root: Path) -> bool:

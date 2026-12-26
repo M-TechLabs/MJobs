@@ -11,6 +11,8 @@ from pathlib import Path
 from unittest.mock import patch
 from urllib.parse import parse_qs, urlsplit
 
+import pytest
+
 from services.applications.browser_profiles import (
     begin_owned_browser_session,
     browser_profile_path,
@@ -75,16 +77,16 @@ def _site():
             thread.join(timeout=5)
 
 
-def _visit(root: Path, port: int, *, login: bool):
+def _visit(root: Path, port: int, label: str, *, login: bool):
     origin = f"http://127.0.0.1:{port}"
-    with patch.dict(os.environ, {"MJOBS_BROWSER_PROFILE": "review" if login else "other"}):
+    with patch.dict(os.environ, {"MJOBS_BROWSER_PROFILE": label if login else "other"}):
         profile = browser_profile_path(root, initialize=True)
-    assert profile == root / "browser-profile" / "review"
+    assert profile == root / "browser-profile" / label
     with _deny_only_proxy() as (proxy, proxy_port):
         args = _chromium_launch_args(origin_port=port, proxy_port=proxy_port)
         owned = begin_owned_browser_session(profile)
         try:
-            with _chromium_persistent_context("review", profile, args) as context:
+            with _chromium_persistent_context(label, profile, args) as context:
                 context.route("**/*", lambda route: route.continue_()
                               if urlsplit(route.request.url)[:2] == urlsplit(origin)[:2]
                               else route.abort())
@@ -110,19 +112,20 @@ def _visit(root: Path, port: int, *, login: bool):
     assert browser_profile_path(root) == profile
 
 
-def test_pinned_profile_keeps_server_session_after_restart(tmp_path):
+@pytest.mark.parametrize("label", ["review", "browser-profile"])
+def test_pinned_profile_keeps_server_session_after_restart(tmp_path, label):
     root = tmp_path / "synthetic-app"
     create_private_directory(root)
     with _site() as site:
-        _visit(root, site.server_port, login=True)
-        _visit(root, site.server_port, login=False)
+        _visit(root, site.server_port, label, login=True)
+        _visit(root, site.server_port, label, login=False)
         # A new interpreter has no in-memory browser, cookie or selection state.
         child = subprocess.run([
             sys.executable, "-c",
             ("import sys; from pathlib import Path; "
              "from tests.browser.test_profile_sign_in_172 import _visit; "
-             "_visit(Path(sys.argv[1]), int(sys.argv[2]), login=False)"),
-            str(root), str(site.server_port),
+             "_visit(Path(sys.argv[1]), int(sys.argv[2]), sys.argv[3], login=False)"),
+            str(root), str(site.server_port), label,
         ], capture_output=True, timeout=40, check=False)
         assert child.returncode == 0, "synthetic restart readmission failed"
         assert site.attempts == 1
