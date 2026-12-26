@@ -127,6 +127,9 @@ def _record_prepared_applications(store):
         for target in ("MOCK", "REAL"):
             suffix = target.lower()
             application_id, job_id, route_id = f"app-{suffix}", f"job-{suffix}", f"route-{suffix}"
+            application_context = {
+                "profile_id": PROFILE_ID, "application_id": application_id, "target": target,
+            }
             connection.execute(m.jobs.insert().values(
                 id=job_id, company_id="fixture-employer", requisition=job_id,
                 title="Synthetic role", description="Fixture record", skills=[],
@@ -146,13 +149,17 @@ def _record_prepared_applications(store):
                 timestamp=prepared_at, payload={
                     "document_version": 1, "profile_version": profile_version,
                     "preparation_config": {"campaign_id": CAMPAIGN_ID},
+                    "application_context": application_context,
                 },
             ))
             connection.execute(m.audit.insert().values(
                 id=identity("application-tracking-event", PROFILE_ID, application_id, "response"),
                 entity_id=identity("application-tracking", PROFILE_ID, application_id),
                 action="APPLICATION_PIPELINE_STATUS", timestamp="2026-10-09T09:00:00Z",
-                payload={"status": "RECRUITER_CONTACT", "attribution": "USER_REPORTED", "sequence": 1},
+                payload={
+                    "status": "RECRUITER_CONTACT", "attribution": "USER_REPORTED", "sequence": 1,
+                    "application_context": application_context,
+                },
             ))
 
 
