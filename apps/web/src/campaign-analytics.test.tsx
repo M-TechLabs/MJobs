@@ -332,6 +332,108 @@ describe('CampaignAnalytics', () => {
     await act(async () => {fireEvent.click(chart.querySelector('[data-stage="unknown"]')!);});
     expect(drill.textContent).toContain('Showing 7 of 7 deduplicated records.');
   });
+  it('does not present cross-window stage events as ratios of in-window applications', async () => {
+    const base = report('profile-a').campaigns[0];
+    const application = {
+      application_id: 'app-new', job_id: 'job-new',
+      created_at: '2026-10-10T08:00:00.000000+00:00', state: 'PREPARED',
+      target: 'REAL', lineage_status: 'ATTRIBUTED' as const,
+      campaign_configuration_version: null,
+    };
+    const event = (event_id: string, application_id: string, kind: string, occurred_at: string) => ({
+      event_id, application_id, record_kind: 'PIPELINE_STATUS' as const, kind,
+      occurred_at, attribution: 'USER_REPORTED', campaign_configuration_version: null,
+    });
+    const mixed: CampaignAnalyticsReport['campaigns'][number] = {
+      ...base,
+      applications: 1, responses: 2, interviews: 1,
+      outcomes: {offers: 1, rejections: 0, withdrawals: 0, unknown: 1},
+      sample_sizes: {
+        ...base.sample_sizes, applications: 1, raw_application_events: 4,
+        deduplicated_application_events: 4, outcome_unknown: 1,
+      },
+      attribution_coverage: 'DISCOVERY_AND_FUNNEL',
+      drilldown: {
+        ...base.drilldown,
+        applications: [application],
+        responses: [
+          event('response-1', 'app-old', 'RECRUITER_CONTACT', '2026-10-10T09:00:00.000000+00:00'),
+          event('response-2', 'app-old-2', 'RECRUITER_CONTACT', '2026-10-10T09:05:00.000000+00:00'),
+        ],
+        interviews: [
+          event('interview-1', 'app-old', 'INTERVIEW', '2026-10-10T10:00:00.000000+00:00'),
+        ],
+        outcomes: {
+          offers: [event('offer-1', 'app-old', 'OFFER', '2026-10-10T11:00:00.000000+00:00')],
+          rejections: [], withdrawals: [], unknown: [application],
+        },
+        truncated: false,
+      },
+    };
+    await mount(<CampaignAnalytics profileId="profile-a" request={async () => report('profile-a', {campaigns: [mixed]})}/>);
+    const text = host.textContent || '';
+    expect(text).toContain('response not comparable (2 responses from applications created outside this window)');
+    expect(text).toContain('interview not comparable (1 interview from an application created outside this window)');
+    expect(text).toContain('unknown outcome 100.0% (1/1)');
+    expect(text).not.toContain('200.0% (2/1)');
+    const chart = host.querySelector('section[aria-label="Funnel chart"]')!;
+    expect(chart.querySelector('[data-stage="responses"] small')).toBeNull();
+    expect(chart.querySelector('[data-stage="interviews"] small')).toBeNull();
+    expect(chart.querySelector('[data-stage="offers"] small')).toBeNull();
+    expect(chart.querySelector('[data-stage="unknown"] small')?.textContent).toBe(' / 1 apps');
+  });
+  it('marks cross-window rates unverified when drill-through records are truncated', async () => {
+    const base = report('profile-a').campaigns[0];
+    const truncated: CampaignAnalyticsReport['campaigns'][number] = {
+      ...base,
+      applications: 501, responses: 1,
+      sample_sizes: {...base.sample_sizes, applications: 501},
+      drilldown: {
+        ...base.drilldown,
+        applications: [{
+          application_id: 'app-1', job_id: 'job-1',
+          created_at: '2026-10-10T08:00:00.000000+00:00', state: 'PREPARED',
+          target: 'REAL', lineage_status: 'ATTRIBUTED',
+          campaign_configuration_version: null,
+        }],
+        responses: [{
+          event_id: 'response-1', application_id: 'app-old',
+          record_kind: 'PIPELINE_STATUS', kind: 'RECRUITER_CONTACT',
+          occurred_at: '2026-10-10T09:00:00.000000+00:00',
+          attribution: 'USER_REPORTED', campaign_configuration_version: null,
+        }],
+        truncated: true,
+      },
+    };
+    await mount(<CampaignAnalytics profileId="profile-a" request={async () => report('profile-a', {campaigns: [truncated]})}/>);
+    expect(host.textContent).toContain('response unverified (drill-through truncated)');
+    const chart = host.querySelector('section[aria-label="Funnel chart"]')!;
+    expect(chart.querySelector('[data-stage="responses"] small')).toBeNull();
+  });
+  it('does not divide out-of-window response events by zero in-window applications', async () => {
+    const base = report('profile-a').campaigns[0];
+    const eventsOnly: CampaignAnalyticsReport['campaigns'][number] = {
+      ...base,
+      applications: 0, responses: 1,
+      sample_sizes: {...base.sample_sizes},
+      drilldown: {
+        ...base.drilldown,
+        applications: [],
+        responses: [{
+          event_id: 'response-1', application_id: 'app-old',
+          record_kind: 'PIPELINE_STATUS', kind: 'RECRUITER_CONTACT',
+          occurred_at: '2026-10-10T09:00:00.000000+00:00',
+          attribution: 'USER_REPORTED', campaign_configuration_version: null,
+        }],
+        truncated: false,
+      },
+    };
+    await mount(<CampaignAnalytics profileId="profile-a" request={async () => report('profile-a', {campaigns: [eventsOnly]})}/>);
+    expect(host.textContent).toContain(
+      'response not comparable (1 response from an application created outside this window)');
+    const chart = host.querySelector('section[aria-label="Funnel chart"]')!;
+    expect(chart.querySelector('[data-stage="responses"] small')).toBeNull();
+  });
   it('reports an unavailable response and retries only on explicit request', async () => {
     const request = vi.fn()
       .mockRejectedValueOnce(new Error('offline'))
