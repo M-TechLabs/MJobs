@@ -86,6 +86,12 @@ describe('Career Ledger Automation screen (#1855)', () => {
 
     // Primary shell safety callout and refresh button affordance
     expect(overview?.querySelector('.safety-callout')?.textContent).toContain('External submission OFF');
+    const warning = overview?.querySelector('.safety-callout')?.textContent;
+    expect(warning).toContain('Auto-submit is unavailable in MJobs 1.0.');
+    expect(warning).toContain('Greenhouse, Lever and Ashby');
+    expect(warning).toContain('80/100');
+    expect(warning).toContain('96/100');
+    expect(warning).toContain('submit it yourself');
     const refreshButton = overview?.querySelector('header.page-header button');
     expect(refreshButton?.textContent).toBe('Refresh automation status');
     expect(refreshButton?.classList.contains('ui-button-secondary')).toBe(true);

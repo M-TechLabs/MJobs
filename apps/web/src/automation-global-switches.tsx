@@ -75,7 +75,7 @@ const SWITCHES: Array<{key: SwitchName; label: string; description: string}> = [
   {
     key: 'auto_submit_enabled',
     label: 'Auto Submit',
-    description: 'Blocked by the safety gate; external submission always stays OFF.',
+    description: 'This switch only saves a preference. It cannot send an application.',
   },
 ];
 
@@ -302,14 +302,14 @@ export function AutomationGlobalSwitches({
             <label className="automation-switch-title" htmlFor={inputId}>
               {label}
             </label>
-            <p className="automation-switch-desc">{description}</p>
+            <p id={`${inputId}-description`} className="automation-switch-desc">{description}</p>
           </div>
           <div className="automation-switch-status">
             <StatusChip
               variant={isOn ? (isAutoSubmit ? 'stale' : 'current') : 'attribute'}
               icon={isOn ? (isAutoSubmit ? 'warning' : 'check') : undefined}
             >
-              {`${label}: ${isOn ? 'ON' : 'OFF'}`}
+              {isAutoSubmit ? 'Unavailable' : `${label}: ${isOn ? 'ON' : 'OFF'}`}
             </StatusChip>
           </div>
           <label className="automation-switch-toggle">
@@ -317,6 +317,7 @@ export function AutomationGlobalSwitches({
               id={inputId}
               type="checkbox"
               aria-label={`${label} switch`}
+              aria-describedby={`${inputId}-description`}
               checked={isOn}
               disabled={disabled || shown.loading || shown.saving}
               onChange={event => {
@@ -363,7 +364,7 @@ export function AutomationGlobalSwitches({
       )}
 
       <p className="automation-switch-safety-note">
-        Auto Submit cannot enable external submission; external submission remains OFF under the existing safety gate.
+        External submission remains OFF. Saving preferences cannot enable auto-submit in MJobs 1.0.
       </p>
 
       <div className="automation-switch-actions">

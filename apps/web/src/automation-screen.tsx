@@ -1,3 +1,4 @@
+import { AutoSubmitNotice } from './auto-submit-notice';
 import React from 'react';
 import { AutomationGlobalSwitches } from './automation-global-switches';
 import { SourceSubmissionPolicyEditor } from './source-submission-policy';
@@ -142,8 +143,8 @@ export function AutomationScreen({
         <SafetyCallout>
           <div className="automation-safety-body">
             <div className="automation-safety-copy">
-              <strong>Manual review only.</strong>
-              <span>External application submission stays OFF; schedules and Auto Submit cannot send applications to employers.</span>
+              <AutoSubmitNotice />
+              <span>Schedules cannot send applications.</span>
             </div>
             <StatusChip
               variant={externalSubmissionEnabled === true ? 'stale' : 'safety'}
@@ -152,7 +153,7 @@ export function AutomationScreen({
               {externalSubmissionEnabled === false
                 ? 'External submission OFF'
                 : externalSubmissionEnabled === true
-                  ? 'External submission enabled'
+                  ? 'External submission setting ON'
                   : 'External submission unavailable'}
             </StatusChip>
           </div>
