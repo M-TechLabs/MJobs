@@ -243,7 +243,7 @@ Commercial inspiration supplied by the user: Jobscan / LoopCV / Huntr / Simplify
 | MJ-REF-048 | #459 | First-class job-search Campaign or Loop object | P4 | orchestration_data_security | MJ-REQ-021, MJ-REQ-022, MJ-REQ-124, MJ-REQ-149, MJ-REQ-150, MJ-REQ-151, MJ-REQ-155, MJ-REQ-156, MJ-REQ-276 |
 | MJ-REF-049 | #460 | Campaign performance analytics | P5 | web_api_analytics | MJ-REQ-201, MJ-REQ-202, MJ-REQ-268, MJ-REF-048 |
 | MJ-REF-050 | #461 | Daily matched-jobs review inbox and digest | P4 | web_api_analytics | MJ-REQ-112, MJ-REQ-118, MJ-REQ-186, MJ-REQ-196, MJ-REQ-204 |
-| MJ-REF-051 | #462 | ATS-specific resume compatibility profiles and scoring | P4 | career_profile_documents | MJ-REQ-063, MJ-REQ-097, MJ-REQ-112 |
+| MJ-REF-051 | #462 | ATS-specific resume compatibility profiles and scoring (vendor profiles moved to after 1.0; 1.0 ships generic MJobs parser compatibility only) | P4 | career_profile_documents | MJ-REQ-063, MJ-REQ-097, MJ-REQ-112 |
 | MJ-REF-052 | #463 | Resume impact and metrics analyzer | P4 | career_profile_documents | MJ-REQ-092, MJ-REQ-095, MJ-REQ-096 |
 | MJ-REF-053 | #464 | Job-description summarizer and decision brief | P4 | matching_ai | MJ-REQ-040, MJ-REQ-087, MJ-REQ-112, MJ-REQ-118 |
 | MJ-REF-054 | #465 | One-click reviewable Application Kit | P4 | application_automation | MJ-REQ-094, MJ-REQ-095, MJ-REQ-096, MJ-REQ-100, MJ-REQ-121, MJ-REQ-136, MJ-REQ-137, MJ-REQ-197, MJ-REF-024 |
