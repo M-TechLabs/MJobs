@@ -8,6 +8,7 @@ import pytest
 
 from cli import local_backup, notifications, protected_config_backup
 from services.credentials import connection
+from services.credentials.private_http import private_credential_http
 from services.mailbox import gmail_verification as gmail
 from tests.unit import test_ntfy_provider as ntfy
 from tests.unit.test_webhook_private_http import capture, drain, payload
@@ -58,9 +59,27 @@ def test_provider_echo_cannot_reach_http_handlers(tmp_path, operation, capsys):
         logging.getLogger("httpcore.connection").debug("unrelated-after-request")
         for records in (direct.records, ancestor.records, drain(queued)):
             assert "unrelated-after-request" in payload(records)
+            assert f"{requests[0].method} HTTP/1.1 401 Unauthorized" in payload(records)
             assert CANARY not in payload(records)
     output = capsys.readouterr()
     assert CANARY not in output.out + output.err
+
+
+@pytest.mark.parametrize("method,version,status,expected", [
+    ("GET", "HTTP/2", 503, "GET HTTP/2 503 Service Unavailable"),
+    (CANARY, CANARY, 599, "request HTTP 599"),
+    ("POST", "HTTP/1.1", CANARY, "Private HTTP activity"),
+    ("POST", "HTTP/1.1", 999999, "Private HTTP activity"),
+])
+def test_request_summary_accepts_only_bounded_diagnostics(method, version, status, expected):
+    with capture() as (direct, ancestor, queued), private_credential_http():
+        logging.getLogger("httpx").info(
+            'HTTP Request: %s %s "%s %d %s"', method, "https://synthetic.invalid/" + CANARY,
+            version, status, CANARY, extra={"cookie": CANARY},
+        )
+        for records in (direct.records, ancestor.records, drain(queued)):
+            assert expected in payload(records)
+            assert CANARY not in payload(records)
 
 
 def test_failed_transport_drops_wire_debug_extras_and_tracebacks():
