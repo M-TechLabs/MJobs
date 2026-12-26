@@ -11,7 +11,23 @@ from __future__ import annotations
 
 from collections import deque
 import math
+import os
 import threading
+from weakref import WeakSet
+
+
+_pools = WeakSet()
+
+
+def _reset_child_pools():
+    # RQ forks after the dispatcher has already warmed the database pool.
+    # Never take a lock that could be held by a vanished parent thread.
+    for pool in _pools:
+        pool._reset_after_fork()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_child_pools)
 
 
 class BoundedCallTimeout(TimeoutError):
@@ -40,6 +56,11 @@ class BoundedCallPool:
             raise ValueError("Bounded worker limit must be a positive integer")
         self._name = name
         self._max_workers = max_workers
+        self._reset_after_fork()
+        _pools.add(self)
+
+    def _reset_after_fork(self):
+        """Start empty without replaying the parent's queued operations."""
         self._condition = threading.Condition()
         self._jobs = deque()
         self._idle = 0
