@@ -45,15 +45,15 @@ def _run(fixture, *, close_error=None):
     playwright.__enter__.return_value = playwright
     playwright.__exit__.return_value = False
     playwright.chromium.launch_persistent_context.side_effect = launch
-    original = browser_profiles._check_cookie_database_acls
+    original = browser_profiles._check_profile_inventory
 
-    def gate(path):
+    def gate(path, selected):
         if live[0]:
             raise browser_profiles.BrowserProfileUnsafe()
-        original(path)
+        original(path, selected)
 
     with patch("services.applications.mock_adapter.sync_playwright", return_value=playwright), \
-            patch.object(browser_profiles, "_check_cookie_database_acls", side_effect=gate):
+            patch.object(browser_profiles, "_check_profile_inventory", side_effect=gate):
         return apply_mock(fixture.store, fixture.application_id, fixture.origin, fixture.root,
                           submit=False)
 

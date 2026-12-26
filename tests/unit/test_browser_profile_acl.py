@@ -223,6 +223,31 @@ class SessionAttributionTests(unittest.TestCase):
         self.assertEqual(store.sids(network), [(0, OWNER, 0)])
         self.assertEqual(store.calls, [network])
 
+    @unittest.skipUnless(os.name == "nt", "Windows cache grants")
+    def test_only_session_added_cache_grants_are_removed(self):
+        cache = self.profile / "Default" / "Cache"
+        cache.mkdir()
+        dictionary = self.profile / "Default" / "Shared Dictionary"
+        store = FakeDaclStore({cache: [allow(OWNER), allow(CAPABILITY)]})
+        session = begin_session(self.profile_root, self.profile, store=store)
+        dictionary.mkdir()
+        store.dacls[dictionary] = [store._entry(0, *allow(OTHER_CAPABILITY))]
+        store.dacls[cache].append(store._entry(2, *allow(OTHER_CAPABILITY)))
+        self.assertTrue(session.end())
+        self.assertEqual(store.sids(cache), [allow(OWNER), allow(CAPABILITY)])
+        self.assertEqual(store.sids(dictionary), [])
+
+    @unittest.skipUnless(os.name == "nt", "Windows cache grants")
+    def test_unknown_cache_child_blocks_inherited_changes_before_any_rewrite(self):
+        store = FakeDaclStore({})
+        session = begin_session(self.profile_root, self.profile, store=store)
+        cache = self.profile / "Default" / "Cache"
+        cache.mkdir()
+        (cache / "unexpected").write_bytes(b"fixture")
+        self.assertFalse(session.end())
+        self.assertEqual(store.calls, [])
+        self.assertTrue(pending_restore(self.profile_root))
+
     def test_blob_storage_and_other_trees_are_never_visited(self):
         blob = self.profile / "Default" / "blob_storage"
         blob.mkdir(parents=True)

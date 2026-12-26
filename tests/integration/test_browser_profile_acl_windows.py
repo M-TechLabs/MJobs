@@ -14,7 +14,7 @@ from unittest.mock import patch
 from services.applications.browser_profile_acl import begin_session, pending_restore
 from services.applications.browser_profile_acl import recover_pending_restore
 from services.applications.browser_profiles import (
-    BrowserProfileUnsafe, begin_owned_browser_session, browser_profile_path,
+    BrowserProfileUnsafe, HEADLESS_PROFILE_ARGS, begin_owned_browser_session, browser_profile_path,
 )
 
 CAPABILITY = "S-1-15-3-1024-395641907-2340533657-1796656376-1949871151-3167452726-3934347287-2361051074-3061173417"
@@ -54,7 +54,7 @@ def _owned_launch(profile, *, add_cookie):
     try:
         with sync_playwright() as playwright:
             context = playwright.chromium.launch_persistent_context(
-                str(profile), headless=True, args=["--disable-gpu"])
+                str(profile), headless=True, args=HEADLESS_PROFILE_ARGS)
             try:
                 existing = [item["name"] for item in context.cookies(COOKIE_URL)]
                 if add_cookie and "probe" not in existing:
