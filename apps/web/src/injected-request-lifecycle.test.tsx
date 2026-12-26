@@ -120,6 +120,49 @@ describe.each(['headers', 'body'] as const)('mounted recovery during stalled %s'
   });
 });
 
+it('corrects and undoes only the active report, retaining it on a failed undo without resending', async () => {
+  const original = {
+    profile_id: 'profile', application_id: 'application', request_id: 'initial', confirmation_id: 'first',
+    attribution: 'USER_REPORTED', source: 'USER_REPORTED', detected: false, provider_receipt_verified: false,
+    confirmed_at: '2026-12-25T12:00:00Z', recorded_at: '2026-12-25T12:01:00Z', replayed: false,
+    confirmation_url: 'https://example.com/receipt', confirmation_text: 'Received', reference_number: 'REF-1',
+  };
+  let undoAttempts = 0;
+  const fetcher = vi.fn<typeof fetch>(async (_url, init) => {
+    if (init?.method === 'GET') return Response.json({result: original});
+    const body = JSON.parse(String(init?.body));
+    if (body.undo_confirmation_id) {
+      if (++undoAttempts === 1) throw new Error('private error');
+      return Response.json({...body, undone: true, replayed: true});
+    }
+    return Response.json({...original, ...body, confirmation_id: 'second'});
+  });
+  vi.stubGlobal('fetch', fetcher);
+  await render(<UserReportedConfirmation profileId="profile" applicationId="application"/>);
+  expect(getByRole(container, 'status').textContent).toContain('reported by you');
+  await click('Correct report');
+  const reference = getByLabelText(container, 'Reference number') as HTMLInputElement;
+  expect(reference.value).toBe('REF-1');
+  await act(async () => { fireEvent.change(reference, {target: {value: 'REF-2'}}); });
+  await click('Save correction');
+  expect(getByRole(container, 'status').textContent).toContain('REF-2');
+  await click('Undo report');
+  expect(getByRole(container, 'alert').textContent).toContain('Could not confirm the undo');
+  expect(getByRole(container, 'alert').textContent).not.toContain('private error');
+  expect(getByRole(container, 'status').textContent).toContain('REF-2');
+  await click('Undo report');
+  expect(getByRole(container, 'status').textContent).toContain('Report undone');
+  expect(container.textContent).not.toContain('REF-2');
+  const path = '/profiles/profile/applications/application/user-confirmation';
+  expect(fetcher.mock.calls.map(([url, init]) => [url, init?.method])).toEqual([
+    [path + '/latest', 'GET'], [path, 'POST'], [path, 'POST'], [path, 'POST'],
+  ]);
+  const writes = fetcher.mock.calls.slice(1).map(([, init]) => JSON.parse(String(init?.body)));
+  expect(writes[0]).toMatchObject({replaces_confirmation_id: 'first', reference_number: 'REF-2'});
+  expect(writes[1]).toEqual({request_id: expect.any(String), undo_confirmation_id: 'second'});
+  expect(writes[2]).toEqual(writes[1]);
+});
+
 it.each(['scope change', 'unmount'] as const)('prevents a private late export after %s', async change => {
   let resolve!: (blob: Blob) => void;
   const fetchExport = vi.fn<DataExportFetch>().mockReturnValue(new Promise(value => { resolve = value; }));

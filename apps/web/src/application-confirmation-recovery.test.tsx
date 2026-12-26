@@ -178,7 +178,7 @@ describe('user-reported confirmation', () => {
 
   it('renders user-reported confirmation clearly as not detected and not provider-verified', () => {
     const html = renderToStaticMarkup(<UserConfirmationSummary record={userRecord}/>);
-    expect(html).toContain('User-reported confirmation');
+    expect(html).toContain('Confirmation reported by you');
     expect(html).toContain('not automatically detected');
     expect(html).toContain('not provider-verified');
     expect(html).toContain('2026-12-25T12:00:00Z');
@@ -218,7 +218,8 @@ describe('user-reported confirmation', () => {
     expect(html).toContain('Confirmation web address');
     expect(html).toContain('Confirmation message');
     expect(html).toContain('Reference number');
-    expect(html).toContain('marked as user-reported, not detected');
+    expect(html).toContain('marked as reported by you');
+    expect(html).toContain('never submits or resends');
   });
 
   it('rejects responses that claim automatic detection or provider verification', async () => {
@@ -260,6 +261,7 @@ describe('user-reported confirmation', () => {
     expect(mainSource).toMatch(/<UserReportedConfirmation key=\{`user-confirm:\$\{profileId\}:\$\{selectedApp\.id\}`\}/);
     const html = renderToStaticMarkup(<UserReportedConfirmation profileId="fixture" applicationId="real-ext-app"/>);
     expect(html).toContain('Record user-reported confirmation');
-    expect(html).toContain('marked as user-reported, not detected');
+    expect(html).toContain('marked as reported by you');
+    expect(html).toContain('never submits or resends');
   });
 });

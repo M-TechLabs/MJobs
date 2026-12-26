@@ -11,19 +11,21 @@ Existing mock receipt behavior, application execution state, and
 """
 from __future__ import annotations
 
-from datetime import datetime
+from datetime import datetime, timedelta
 import re
 from urllib.parse import urlsplit
 
-from sqlalchemy import select
+from sqlalchemy import func, select
 from sqlalchemy.orm.exc import NoResultFound
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
 
 ACTION = "APPLICATION_USER_CONFIRMATION_RECORDED_V1"
+UNDO_ACTION = "APPLICATION_USER_CONFIRMATION_UNDONE_V1"
 ATTRIBUTION = "USER_REPORTED"
 SOURCE = "USER_REPORTED"
+REPORT_LABEL = "reported by you"
 ELIGIBLE_STATES = frozenset({"SUBMITTING", "SUBMISSION_UNCONFIRMED", "CONFIRMED", "EXTERNALLY_APPLIED"})
 
 _ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
@@ -137,21 +139,6 @@ def _application_row(connection, profile_id: str, application_id: str, *, lock: 
     return dict(row)
 
 
-def _compare_fields(stored: dict, expected: dict) -> bool:
-    return all(
-        stored.get(key) == expected.get(key)
-        for key in (
-            "profile_id",
-            "application_id",
-            "request_id",
-            "confirmed_at",
-            "confirmation_url",
-            "confirmation_text",
-            "reference_number",
-        )
-    )
-
-
 def _format_record(event_id: str, payload: dict, *, replayed: bool) -> dict:
     return {
         "confirmation_id": event_id,
@@ -160,6 +147,7 @@ def _format_record(event_id: str, payload: dict, *, replayed: bool) -> dict:
         "request_id": payload["request_id"],
         "attribution": ATTRIBUTION,
         "source": SOURCE,
+        "label": REPORT_LABEL,
         "detected": False,
         "provider_receipt_verified": False,
         "confirmed_at": payload["confirmed_at"],
@@ -204,93 +192,125 @@ def _validate_stored_payload(
     return _format_record(event_id, payload, replayed=replayed)
 
 
+def _latest_events(application_ids):
+    # Only the latest event per application matters, including an undo. Never
+    # filter out undos before ranking or a previous report would reappear.
+    ranked = select(
+        m.audit.c.id, m.audit.c.entity_id, m.audit.c.action, m.audit.c.timestamp,
+        func.row_number().over(
+            partition_by=m.audit.c.entity_id,
+            order_by=(m.audit.c.timestamp.desc(), m.audit.c.id.desc()),
+        ).label("position"),
+    ).where(
+        m.audit.c.entity_id.in_(application_ids),
+        m.audit.c.action.in_((ACTION, UNDO_ACTION)),
+    ).subquery()
+    return select(ranked, m.audit.c.payload).join(
+        m.audit, m.audit.c.id == ranked.c.id,
+    ).where(ranked.c.position == 1)
+
+
+def active_report_ids(connection, profile_id, application_ids) -> set[str]:
+    """Return only attribution membership for profile-scoped counts and exports."""
+    ids = list(application_ids)
+    active = set()
+    for offset in range(0, len(ids), 500):
+        for row in connection.execute(_latest_events(ids[offset:offset + 500])).mappings():
+            if row["action"] == ACTION:
+                try:
+                    _validate_stored_payload(row["id"], row["payload"], profile_id, row["entity_id"], replayed=False)
+                except UserConfirmationConflict:
+                    continue  # Never count malformed evidence or fall back to an earlier report.
+                active.add(row["entity_id"])
+    return active
+
+
+def _target_id(value):
+    if not isinstance(value, str) or not re.fullmatch(r"[0-9a-f]{64}", value):
+        raise UserConfirmationValidationError("USER_CONFIRMATION_REQUEST_INVALID")
+    return value
+
+
 def record_user_confirmation(
-    store,
-    profile_id: str,
-    application_id: str,
-    *,
-    request_id: object,
-    confirmed_at: object,
-    confirmation_url: object,
-    confirmation_text: object,
-    reference_number: object,
+    store, profile_id: str, application_id: str, *, request_id: object,
+    confirmed_at: object, confirmation_url: object, confirmation_text: object,
+    reference_number: object, replaces_confirmation_id: object = None,
 ) -> dict:
-    """Persist an explicit user-reported confirmation receipt.
-
-    Never modifies ``applications.state`` or ``applications.confirmation`` and
-    never marks the confirmation as detected or provider-verified.
-    """
-    valid_request_id = _validate_request_id(request_id)
-    valid_confirmed_at = _validate_confirmed_at(confirmed_at)
-    valid_url = _validate_confirmation_url(confirmation_url)
-    valid_text = _validate_confirmation_text(confirmation_text)
-    valid_reference = _validate_reference_number(reference_number)
-
-    event_id = identity("user-confirmation-v1", application_id, valid_request_id)
-    expected = {
-        "profile_id": profile_id,
-        "application_id": application_id,
-        "request_id": valid_request_id,
-        "confirmed_at": valid_confirmed_at,
-        "confirmation_url": valid_url,
-        "confirmation_text": valid_text,
-        "reference_number": valid_reference,
+    fields = {
+        "confirmed_at": _validate_confirmed_at(confirmed_at),
+        "confirmation_url": _validate_confirmation_url(confirmation_url),
+        "confirmation_text": _validate_confirmation_text(confirmation_text),
+        "reference_number": _validate_reference_number(reference_number),
     }
+    if replaces_confirmation_id is not None:
+        fields["replaces_confirmation_id"] = _target_id(replaces_confirmation_id)
+    return _append_report_event(store, profile_id, application_id, request_id, ACTION, fields)
 
+
+def undo_user_confirmation(store, profile_id, application_id, *, request_id, undo_confirmation_id):
+    return _append_report_event(store, profile_id, application_id, request_id, UNDO_ACTION,
+                                {"undo_confirmation_id": _target_id(undo_confirmation_id)})
+
+
+def _append_report_event(store, profile_id, application_id, request_id, action, fields):
+    """Serialize edits with the application lock. Only append local audit events."""
+    request_id = _validate_request_id(request_id)
+    event_id = identity("user-confirmation-v1", application_id, request_id)
+    expected = {
+        "profile_id": profile_id, "application_id": application_id, "request_id": request_id,
+        "source": SOURCE, "attribution": ATTRIBUTION, "detected": False,
+        "provider_receipt_verified": False, **fields,
+    }
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
         application = _application_row(connection, profile_id, application_id, lock=True)
-        existing = connection.execute(
-            select(m.audit.c.payload).where(
-                m.audit.c.id == event_id,
-                m.audit.c.entity_id == application_id,
-                m.audit.c.action == ACTION,
-            )
-        ).scalar_one_or_none()
-        if existing is not None:
-            if not isinstance(existing, dict) or not _compare_fields(existing, expected):
+        latest = connection.execute(_latest_events([application_id])).mappings().one_or_none()
+        replayed = latest is not None and latest["id"] == event_id
+        if replayed:
+            payload = latest["payload"]
+            if (latest["action"] != action or not isinstance(payload, dict)
+                    or any(payload.get(key) != value for key, value in expected.items())
+                    or payload.get("replaces_confirmation_id") != fields.get("replaces_confirmation_id")):
                 raise UserConfirmationConflict("USER_CONFIRMATION_REQUEST_CONFLICT")
-            return _validate_stored_payload(event_id, existing, profile_id, application_id, replayed=True)
-        if application["state"] not in ELIGIBLE_STATES:
-            raise UserConfirmationConflict("USER_CONFIRMATION_STATE_NOT_ELIGIBLE")
-
-        timestamp = now()
-        payload = {
-            "schema_version": 1,
-            "confirmation_id": event_id,
-            **expected,
-            "attribution": ATTRIBUTION,
-            "source": SOURCE,
-            "detected": False,
-            "provider_receipt_verified": False,
-            "recorded_at": timestamp,
-        }
-        connection.execute(
-            m.audit.insert().values(
-                id=event_id,
-                entity_id=application_id,
-                action=ACTION,
-                timestamp=timestamp,
-                payload=payload,
-            )
-        )
-    return _format_record(event_id, payload, replayed=False)
+        else:
+            # Replaying an obsolete request must not restore an edited or undone report.
+            if connection.execute(select(m.audit.c.id).where(m.audit.c.id == event_id)).first():
+                raise UserConfirmationConflict("USER_CONFIRMATION_REQUEST_CONFLICT")
+            current_id = latest["id"] if latest and latest["action"] == ACTION else None
+            target = fields.get("replaces_confirmation_id") or fields.get("undo_confirmation_id")
+            if target != current_id:
+                raise UserConfirmationConflict("USER_CONFIRMATION_STALE")
+            if current_id is None and application["state"] not in ELIGIBLE_STATES:
+                raise UserConfirmationConflict("USER_CONFIRMATION_STATE_NOT_ELIGIBLE")
+            timestamp = now()
+            if latest and timestamp <= latest["timestamp"]:
+                # Preserve write order even with identical clock readings.
+                try:
+                    previous = datetime.fromisoformat(latest["timestamp"])
+                    timestamp = (previous + timedelta(microseconds=1)).isoformat()
+                except (ValueError, OverflowError):
+                    raise UserConfirmationConflict("USER_CONFIRMATION_RECORD_INVALID") from None
+                if timestamp <= latest["timestamp"]:
+                    raise UserConfirmationConflict("USER_CONFIRMATION_RECORD_INVALID")
+            payload = {
+                "schema_version": 1, "confirmation_id": event_id, "recorded_at": timestamp,
+                "label": REPORT_LABEL, **expected,
+            }
+            connection.execute(m.audit.insert().values(
+                id=event_id, entity_id=application_id, action=action, timestamp=timestamp, payload=payload,
+            ))
+        if action == UNDO_ACTION:
+            return {"undone": True, "undo_confirmation_id": fields["undo_confirmation_id"],
+                    "request_id": request_id, "replayed": replayed}
+        return _validate_stored_payload(event_id, payload, profile_id, application_id, replayed=replayed)
 
 
 def latest_user_confirmation(store, profile_id: str, application_id: str) -> dict | None:
-    """Return the most recent user-reported confirmation for an application."""
+    """Return only an active report. Undo never resurrects a superseded version."""
     with store.engine.connect() as connection:
         _application_row(connection, profile_id, application_id)
-        row = connection.execute(
-            select(m.audit.c.id, m.audit.c.payload)
-            .where(
-                m.audit.c.entity_id == application_id,
-                m.audit.c.action == ACTION,
-            )
-            .order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc())
-            .limit(1)
-        ).mappings().one_or_none()
-        if row is None:
+        row = connection.execute(_latest_events([application_id])).mappings().one_or_none()
+        if row is None or row["action"] == UNDO_ACTION:
             return None
         return _validate_stored_payload(row["id"], row["payload"], profile_id, application_id, replayed=False)

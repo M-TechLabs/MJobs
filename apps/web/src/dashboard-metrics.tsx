@@ -44,6 +44,8 @@ const METRICS: MetricDefinition[] = [
     description: 'Applications prepared inside MJobs; external application tracking records are excluded.' },
   { key: 'applications_submitted', label: 'Applications submitted', scope: 'profile',
     description: 'Applications with a user-reported APPLIED status.' },
+  { key: 'confirmations_reported_by_you', label: 'Confirmations reported by you', scope: 'profile',
+    description: 'One active report per application. Reports do not increase the submission count.' },
   { key: 'manual_reviews', label: 'Manual reviews', scope: 'profile',
     description: 'Applications currently awaiting review, intervention, or reconciliation.' },
   { key: 'interviews', label: 'Interviews', scope: 'profile',
@@ -76,6 +78,7 @@ function renderMetricGroup(
     <div className="dashboard-metrics-list">
       {items.map(metric => {
         const value = metrics[metric.key];
+        if (value === undefined) return null;
         const isZero = value === 0;
         const needsReview = metric.key === 'manual_reviews' && value > 0;
         const strongMatch = metric.key === 'strong_matches' && value > 0;

@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
+import csv
 import json
 from pathlib import Path
 import tempfile
@@ -19,6 +20,9 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications.user_confirmation import _application_row
 from services.applications.user_confirmation import ACTION as USER_CONFIRMATION_ACTION
+from services.analytics.dashboard_metrics import dashboard_metrics
+from services.analytics.report import build_analytics_report
+from services.data_export import export_applications_csv, export_profile_backup, export_profile_json
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
@@ -118,6 +122,83 @@ class UserConfirmationApiTests(unittest.TestCase):
                 self.assertFalse(latest_record["replayed"])
         finally:
             reopened.engine.dispose()
+
+    def test_correct_and_undo_are_scoped_local_reports_only(self):
+        original = self.store.application(self.app_id)
+        attempts = self.store.count(m.attempts.name)
+        baseline = build_analytics_report(self.store, "fixture")["ats_success_rate"]
+
+        def check_projection(active):
+            metrics = dashboard_metrics(self.store, "fixture")["metrics"]
+            self.assertEqual(metrics["confirmations_reported_by_you"], int(active))
+            self.assertEqual(metrics["applications_submitted"], 0)
+            report = build_analytics_report(self.store, "fixture")
+            self.assertEqual(report["confirmations_reported_by_you"], int(active))
+            self.assertEqual(report["ats_success_rate"], baseline)
+            exports = [
+                next(csv.DictReader(export_applications_csv(self.store, "fixture").splitlines())),
+                export_profile_backup(self.store, "fixture")["applications"][0],
+                json.loads(export_profile_json(self.store, "fixture"))["applications"][0],
+            ]
+            for row in exports:
+                self.assertEqual(row.get("receipt_attribution") or None, "reported by you" if active else None)
+                self.assertEqual(row["state"], "SUBMISSION_UNCONFIRMED")
+                self.assertNotIn("PRIVATE", str(row))
+            self.assertEqual(self.store.application(self.app_id), original)
+            self.assertEqual(self.store.count(m.attempts.name), attempts)
+
+        first = self._payload(reference_number="PRIVATE-FIRST")
+        created = self.client.post(self.path, json=first).json()
+        self.assertEqual(created["label"], "reported by you")
+        with self.store.engine.connect() as connection:
+            stored = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.id == created["confirmation_id"])).scalar_one()
+        self.assertEqual(stored["label"], "reported by you")
+        self.assertEqual(stored["source"], "USER_REPORTED")
+        self.assertFalse(stored["detected"] or stored["provider_receipt_verified"])
+        check_projection(True)
+        correction = self._payload(request_id="edit", replaces_confirmation_id=created["confirmation_id"],
+                                   reference_number="PRIVATE-CORRECTED")
+        corrected = self.client.post(self.path, json=correction)
+        self.assertEqual(corrected.status_code, 200, corrected.text)
+        self.assertTrue(self.client.post(self.path, json=correction).json()["replayed"])
+        self.store.engine.dispose()
+        latest = self.client.get(f"{self.path}/latest").json()["result"]
+        self.assertEqual(latest["reference_number"], "PRIVATE-CORRECTED")
+        self.assertEqual(latest["attribution"], "USER_REPORTED")
+        self.assertFalse(latest["detected"] or latest["provider_receipt_verified"])
+        check_projection(True)
+        stale = {"request_id": "undo", "undo_confirmation_id": created["confirmation_id"]}
+        for payload in (stale, first, dict(correction, request_id="stale"), self._payload(request_id="overwrite")):
+            self.assertEqual(self.client.post(self.path, json=payload).status_code, 409)
+        undo = dict(stale, undo_confirmation_id=latest["confirmation_id"])
+        self.assertEqual(self.client.post(self.path.replace("/fixture/", "/other/"), json=undo).status_code, 404)
+        self.assertEqual(self.client.post(self.path, json=dict(undo, detected=True)).status_code, 422)
+        self.assertEqual(self.client.post(self.path, json=undo).status_code, 200)
+        self.assertTrue(self.client.post(self.path, json=undo).json()["replayed"])
+        self.assertEqual(self.client.post(self.path, json=correction).status_code, 409)
+        self.store.engine.dispose()
+        self.assertEqual(self.client.get(f"{self.path}/latest").json(), {"result": None})
+        check_projection(False)
+        self.assertEqual(self.client.post(self.path, json=self._payload(request_id="new")).status_code, 200)
+        self.assertEqual(self.client.post(self.path, json=undo).status_code, 409)
+        check_projection(True)
+
+    def test_competing_corrections_only_replace_the_expected_report_even_at_same_time(self):
+        with patch("services.applications.user_confirmation.now", return_value="2026-12-25T12:00:00+00:00"):
+            first = self.client.post(self.path, json=self._payload()).json()
+
+            def correct(index):
+                return self.client.post(self.path, json=self._payload(
+                    request_id=f"edit-{index}", replaces_confirmation_id=first["confirmation_id"],
+                    reference_number=f"REF-{index}",
+                ))
+
+            with ThreadPoolExecutor(max_workers=2) as pool:
+                results = list(pool.map(correct, range(2)))
+            self.assertEqual(sorted(result.status_code for result in results), [200, 409])
+            winner = next(result.json() for result in results if result.status_code == 200)
+            self.assertEqual(self.client.get(f"{self.path}/latest").json()["result"], winner)
 
     def test_refuses_prepared_application(self):
         jobs = self.store.jobs("fixture")

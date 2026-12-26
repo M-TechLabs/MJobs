@@ -65,6 +65,7 @@ def create_application_confirmation_recovery_router(store, mock_origin, operatio
             UserConfirmationConflict,
             UserConfirmationValidationError,
             record_user_confirmation,
+            undo_user_confirmation,
         )
 
         required_keys = {
@@ -74,19 +75,17 @@ def create_application_confirmation_recovery_router(store, mock_origin, operatio
             "confirmation_text",
             "reference_number",
         }
-        if not isinstance(payload, dict) or set(payload) != required_keys:
+        if not isinstance(payload, dict):
             raise HTTPException(422, {"code": "USER_CONFIRMATION_REQUEST_INVALID"})
         try:
-            return record_user_confirmation(
-                store,
-                profile_id,
-                application_id,
-                request_id=payload["request_id"],
-                confirmed_at=payload["confirmed_at"],
-                confirmation_url=payload["confirmation_url"],
-                confirmation_text=payload["confirmation_text"],
-                reference_number=payload["reference_number"],
-            )
+            if set(payload) == {"request_id", "undo_confirmation_id"}:
+                return undo_user_confirmation(store, profile_id, application_id, **payload)
+            if set(payload) == required_keys or (
+                set(payload) == required_keys | {"replaces_confirmation_id"}
+                and payload["replaces_confirmation_id"] is not None
+            ):
+                return record_user_confirmation(store, profile_id, application_id, **payload)
+            raise HTTPException(422, {"code": "USER_CONFIRMATION_REQUEST_INVALID"})
         except NoResultFound:
             raise HTTPException(404, {"code": "APPLICATION_NOT_FOUND"}) from None
         except UserConfirmationValidationError as error:

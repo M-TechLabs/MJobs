@@ -186,6 +186,7 @@ export type UserConfirmationRecord = {
 
 export type UserConfirmationInput = {
   request_id: string;
+  replaces_confirmation_id?: string;
   confirmed_at: string;
   confirmation_url: string;
   confirmation_text: string;
@@ -241,6 +242,19 @@ export async function recordUserConfirmation(
   fetcher: typeof fetch = fetch,
   signal?: AbortSignal,
 ): Promise<UserConfirmationRecord> {
+  const body = await writeReport(profileId, applicationId, input, fetcher, signal);
+  if (!isUserConfirmationRecord(body, profileId, applicationId) || body.request_id !== input.request_id) {
+    throw new Error('The saved user-reported confirmation response was invalid.');
+  }
+  return body;
+}
+
+type UndoInput = {request_id: string; undo_confirmation_id: string};
+
+async function writeReport(
+  profileId: string, applicationId: string, input: UserConfirmationInput | UndoInput,
+  fetcher: typeof fetch, signal?: AbortSignal,
+): Promise<unknown> {
   return withRequestDeadline(async fetcher => {
     let response: Response;
     try {
@@ -256,23 +270,32 @@ export async function recordUserConfirmation(
         },
       );
     } catch {
+      if ('undo_confirmation_id' in input) throw new Error('Could not confirm the undo. Retry or reload to check the report.');
       throw new Error('Could not save user-reported confirmation. The save may not have completed; retry to check.');
     }
     let body: unknown = null;
     try { body = await response.json(); } catch { /* handled below */ }
+    if (response.status === 409) throw new Error('This report changed. Reload the application before trying again.');
     if (!response.ok) {
+      if ('undo_confirmation_id' in input) throw new Error('Could not undo the report. Reload the application to check it.');
       throw new Error('Could not save user-reported confirmation. Check the time, web address, message, and reference number.');
     }
-    if (!isUserConfirmationRecord(body, profileId, applicationId)) {
-      throw new Error('The saved user-reported confirmation response was invalid.');
+    if ('undo_confirmation_id' in input && (
+      !body || typeof body !== 'object' || !('undone' in body) || body.undone !== true ||
+      !('undo_confirmation_id' in body) || body.undo_confirmation_id !== input.undo_confirmation_id ||
+      !('request_id' in body) || body.request_id !== input.request_id
+    )) {
+      throw new Error('Could not confirm the undo. Reload the application to check it.');
     }
     return body;
-  }, fetcher, { signal, timeoutMessage: 'Saving the user-reported confirmation timed out.' });
+  }, fetcher, { signal, timeoutMessage: 'undo_confirmation_id' in input
+    ? 'Undo timed out. Retry or reload to check the report.'
+    : 'Saving the user-reported confirmation timed out.' });
 }
 
 export function UserConfirmationSummary({record}: {record: UserConfirmationRecord}) {
   return <div role="status" aria-label="User-reported confirmation">
-    <p><strong>User-reported confirmation</strong> (not automatically detected and not provider-verified).</p>
+    <p><strong>Confirmation reported by you</strong> (not automatically detected and not provider-verified).</p>
     <dl>
       <dt>Confirmed time</dt><dd><time>{record.confirmed_at}</time></dd>
       <dt>Confirmation web address</dt><dd><code>{record.confirmation_url}</code></dd>
@@ -287,6 +310,8 @@ export function UserReportedConfirmation({profileId, applicationId, onRecorded}:
   profileId: string; applicationId: string; onRecorded?: (record: UserConfirmationRecord) => void;
 }) {
   const [record, setRecord] = useState<UserConfirmationRecord | null>(null);
+  const [editing, setEditing] = useState(false);
+  const [undone, setUndone] = useState(false);
   const [confirmedAt, setConfirmedAt] = useState('');
   const [confirmationUrl, setConfirmationUrl] = useState('');
   const [confirmationText, setConfirmationText] = useState('');
@@ -301,11 +326,19 @@ export function UserReportedConfirmation({profileId, applicationId, onRecorded}:
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
 
+  function fillForm(value: UserConfirmationRecord | null) {
+    setConfirmedAt(value?.confirmed_at ?? '');
+    setConfirmationUrl(value?.confirmation_url ?? '');
+    setConfirmationText(value?.confirmation_text ?? '');
+    setReferenceNumber(value?.reference_number ?? '');
+  }
+
   useEffect(() => {
     const controller = new AbortController();
     loadControllerRef.current = controller;
     saveControllerRef.current?.abort();
     saveControllerRef.current = null;
+    fillForm(null); setEditing(false); setUndone(false);
     setRecord(null); setLoadError(''); setError(''); setBusy(false); requestRef.current = null;
     void loadLatestUserConfirmation(profileId, applicationId, fetch, controller.signal)
       .then(value => { if (!controller.signal.aborted && scopeRef.current === scope) setRecord(value); })
@@ -322,11 +355,11 @@ export function UserReportedConfirmation({profileId, applicationId, onRecorded}:
     };
   }, [profileId, applicationId, scope]);
 
-  async function save(event: React.FormEvent) {
-    event.preventDefault();
-    if (busy) return;
+  async function save(undo = false) {
+    if (busy || saveControllerRef.current || (undo && !record)) return;
     const activeScope = scope;
-    const payload = {
+    const payload = undo && record ? {undo_confirmation_id: record.confirmation_id} : {
+      ...(record ? {replaces_confirmation_id: record.confirmation_id} : {}),
       confirmed_at: confirmedAt.trim(),
       confirmation_url: confirmationUrl.trim(),
       confirmation_text: confirmationText.trim(),
@@ -347,21 +380,28 @@ export function UserReportedConfirmation({profileId, applicationId, onRecorded}:
       };
     }
     const controller = new AbortController();
-    saveControllerRef.current?.abort();
     saveControllerRef.current = controller;
-    setBusy(true); setError('');
+    setBusy(true); setError(''); setUndone(false);
     try {
-      const saved = await recordUserConfirmation(profileId, applicationId, {
-        request_id: requestRef.current.id,
-        ...payload,
-      }, fetch, controller.signal);
+      const requestId = requestRef.current.id;
+      let saved: UserConfirmationRecord | null = null;
+      if (payload.undo_confirmation_id !== undefined) {
+        await writeReport(profileId, applicationId, {
+          request_id: requestId, undo_confirmation_id: payload.undo_confirmation_id,
+        }, fetch, controller.signal);
+      } else {
+        saved = await recordUserConfirmation(profileId, applicationId, {
+          request_id: requestId, ...payload,
+        }, fetch, controller.signal);
+      }
       if (!controller.signal.aborted && scopeRef.current === activeScope) {
         // The initial read may still return an older receipt or no receipt.
         loadControllerRef.current?.abort();
         setLoadError('');
         setRecord(saved);
+        fillForm(null); setEditing(false); setUndone(!saved);
         requestRef.current = null;
-        onRecorded?.(saved);
+        if (saved) onRecorded?.(saved);
       }
     } catch (problem) {
       if (!controller.signal.aborted && scopeRef.current === activeScope) {
@@ -377,10 +417,17 @@ export function UserReportedConfirmation({profileId, applicationId, onRecorded}:
 
   return <section className="panel" aria-label="Record user-reported confirmation">
     <h3>Record user-reported confirmation</h3>
-    <p>Confirm that this application was received. MJobs never guesses from page wording; saved entries are marked as user-reported, not detected.</p>
+    <p>Entries are marked as reported by you. Recording, correcting or undoing a report never submits or resends an application.</p>
     {loadError && <p role="status">{loadError}</p>}
     {record && <UserConfirmationSummary record={record}/>}
-    <form onSubmit={event => void save(event)}>
+    {undone && <p role="status">Report undone. The history stays in your local audit log.</p>}
+    {record && !editing && <div className="app-status-row">
+      <button type="button" disabled={busy} onClick={() => {
+        fillForm(record); setEditing(true); setError('');
+      }}>Correct report</button>
+      <button type="button" disabled={busy} onClick={() => void save(true)}>Undo report</button>
+    </div>}
+    {(!record || editing) && <form onSubmit={event => { event.preventDefault(); void save(); }}>
       <label>Confirmation time (ISO-8601 with timezone)
         <input type="text" value={confirmedAt} onChange={e => setConfirmedAt(e.target.value)} placeholder="2026-12-25T12:00:00Z" required/>
       </label>
@@ -393,8 +440,11 @@ export function UserReportedConfirmation({profileId, applicationId, onRecorded}:
       <label>Reference number
         <input type="text" value={referenceNumber} onChange={e => setReferenceNumber(e.target.value)} required/>
       </label>
-      <button type="submit" disabled={busy}>Record user-reported confirmation</button>
-    </form>
+      <button type="submit" disabled={busy}>{editing ? 'Save correction' : 'Record user-reported confirmation'}</button>
+      {editing && <button type="button" disabled={busy} onClick={() => {
+        setEditing(false); fillForm(null); setError('');
+      }}>Cancel correction</button>}
+    </form>}
     {error && <p role="alert">{error}</p>}
   </section>;
 }

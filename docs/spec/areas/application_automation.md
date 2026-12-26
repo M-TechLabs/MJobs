@@ -535,7 +535,8 @@ Allow user to authenticate manually and resume.
 >   - `confirmation_url` (credential-free confirmation web address)
 >   - `confirmation_text` (confirmation message)
 >   - `reference_number` (reference number)
-> - A user confirmation is stored and displayed explicitly as **user-reported** (`attribution: USER_REPORTED`, `detected: false`, `provider_receipt_verified: false`), never as automatically detected or provider-verified.
+> - A user confirmation is explicitly **reported by you** (`attribution: USER_REPORTED`, `detected: false`, `provider_receipt_verified: false`). A correction replaces the active report. Undo leaves no active report. Both retain local audit history and neither submits nor resends an application.
+> - Dashboard and analytics count at most one active report per application, separately from submission totals and ATS success. Application CSV and profile JSON exports carry only the “reported by you” attribution for an active report. Receipt details remain private and restore does not create receipt evidence from the label.
 > - **Deferred to after 1.0 (not marked met):** automatic confirmation detection on real employer/ATS sites from page wording (tracked in follow-up issue `#2153`).
 
 Original source requirement text (retained for traceability; automatic detection on real sites deferred to after 1.0):
