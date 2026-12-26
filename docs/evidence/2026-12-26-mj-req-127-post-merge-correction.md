@@ -27,13 +27,15 @@ approval.
 | Debug capture private storage and migration | PR #2172 head `abcc096584c276b2c8b12ce17a19dbc7f877eb03`, merge commit `592c328c451bbf4312ce1cbc8d92441bde962ce2`, merged 2026-12-25T11:50:44Z; changes `services/applications/debug_capture.py`, `services/documents/private_storage.py` and related tests. Addresses the earlier default-permission gap for exercised capture paths. | [PR #2172](https://github.com/M-TechLabs/MJobs/pull/2172), [merge commit](https://github.com/M-TechLabs/MJobs/commit/592c328c451bbf4312ce1cbc8d92441bde962ce2) |
 | Backup artifact permissions, RQ logs, uvicorn access logs | PR #2222 head `6b0de71be98c53e645bd69ce607f2b2fceed5da0`, merge commit `8ed3e28fe4ca656076830976ac8ee175315642b0`, merged 2026-12-25T18:53:19Z; hardens backup/restore permissions, RQ sanitizer and uvicorn access-log suppression. PR #2240 head `234fc7ed4c5fa9b640864ab99e05243148f60dbc`, merge commit `053f157e7fd4be8036e78a7f00cfcc42c6cb188d`, merged 2026-12-25T23:11:15Z; adds RQ/HTTP log-privacy and private-backup-artifact proofs. Addresses the earlier unreviewed backup/RQ/access-log gaps for exercised paths. | [PR #2222](https://github.com/M-TechLabs/MJobs/pull/2222), [merge commit](https://github.com/M-TechLabs/MJobs/commit/8ed3e28fe4ca656076830976ac8ee175315642b0); [PR #2240](https://github.com/M-TechLabs/MJobs/pull/2240), [merge commit](https://github.com/M-TechLabs/MJobs/commit/053f157e7fd4be8036e78a7f00cfcc42c6cb188d) |
 | Credential diagnostic proof | PR #2233 head `e130e0482b661a3a18fbabb8fd7674d258697b16`, merge commit `fd1bcb3b420ed17bc2af0a2cb69123030ef9e677`, merged 2026-12-25T19:52:54Z; synthetic upstream-error redaction and credential-route logging proof. | [PR #2233](https://github.com/M-TechLabs/MJobs/pull/2233), [merge commit](https://github.com/M-TechLabs/MJobs/commit/fd1bcb3b420ed17bc2af0a2cb69123030ef9e677) |
-| Value-free Gmail marker and credential HTTP/CLI error boundaries | PR #2273 head `fcd686d85c53fcd61a9fc3d75ee62fea79cd75d6`, merge commit `f26c725357353ee19188afc96d8a9e14209c1c81`, merged 2026-12-26T07:18:41Z; 11 files, +443/-56; `closingIssuesReferences` empty. `services/credentials/private_http.py` filters HTTPX/HTTPCore wire details during credential operations to a bounded status summary; `services/mailbox/gmail_verification.py` emits the constant `Gmail message listing provider=gmail.googleapis.com` only for the exact unmodified GET `_MESSAGES_ENDPOINT` route; CLI rejection and driver-error boundaries are value-free. | [PR #2273](https://github.com/M-TechLabs/MJobs/pull/2273), [PR head commit](https://github.com/M-TechLabs/MJobs/commit/fcd686d85c53fcd61a9fc3d75ee62fea79cd75d6), [merge commit](https://github.com/M-TechLabs/MJobs/commit/f26c725357353ee19188afc96d8a9e14209c1c81) |
+| Value-free Gmail marker and credential HTTP/CLI error boundaries | PR #2273 head `fcd686d85c53fcd61a9fc3d75ee62fea79cd75d6`, merge commit `f26c725357353ee19188afc96d8a9e14209c1c81`, merged 2026-12-26T07:18:41Z; 11 files, +443/-56; `closingIssuesReferences` empty. `services/credentials/private_http.py` filters HTTPX/HTTPCore wire details during credential operations to a bounded status summary that retains only the allowlisted method, HTTP version, numeric status, and canonical `http.HTTPStatus` phrase when defined; `services/mailbox/gmail_verification.py` emits the constant `Gmail message listing provider=gmail.googleapis.com` only for the exact unmodified GET `_MESSAGES_ENDPOINT` route; CLI rejection and driver-error boundaries are value-free. | [PR #2273](https://github.com/M-TechLabs/MJobs/pull/2273), [PR head commit](https://github.com/M-TechLabs/MJobs/commit/fcd686d85c53fcd61a9fc3d75ee62fea79cd75d6), [merge commit](https://github.com/M-TechLabs/MJobs/commit/f26c725357353ee19188afc96d8a9e14209c1c81) |
 
 The filtered Gmail log path is therefore a constant, exact-route-gated marker
-plus bounded HTTP status summaries, not a URL, message ID, query, token,
-cookie, reason phrase, or response body. The synthetic tests use
-`httpx.MockTransport` and in-process fixtures; they do not make a live Gmail
-or deployed-provider request.
+plus bounded HTTP status summaries whose phrase, when defined, comes from
+canonical `http.HTTPStatus` (for example `GET HTTP/1.1 200 OK` or
+`503 Service Unavailable`), not from a server-supplied reason phrase; they
+exclude URL, message ID, query, token, cookie, extras, tracebacks, and
+response body. The synthetic tests use `httpx.MockTransport` and in-process
+fixtures; they do not make a live Gmail or deployed-provider request.
 
 ## Existing independent GO ctx_0592852fef68
 
@@ -110,13 +112,34 @@ evidence-only note does not rerun tests.
   subtests; readmission and launcher 7 passed/8 subtests). Both used
   synthetic temporary files/profiles only, not an operator profile or real
   credentials.
-- Those Windows receipts predate #2172/#2222/#2233/#2240/#2273.
-  `services/applications/browser_profiles.py` and the browser profile tests
-  are unchanged through `f26c72535`; `services/documents/private_storage.py`
+- Those Windows receipts predate merged PR #2166 (head
+  `08ba2065ee424b33445efe0f208f3317828c1b54`, merge commit
+  `2f817353b3919af9d52a51a82e45e4eb2602fd85`, 2026-12-25T10:47:29Z) and
+  #2172/#2222/#2233/#2240/#2273. `services/applications/browser_profiles.py`,
+  `services/applications/browser_profile_acl.py`, and the specific cited
+  browser credential/ACL tests
+  (`tests/integration/test_mj_req_127_browser_session_lifecycle.py`,
+  `tests/integration/test_browser_profile_acl_windows.py`,
+  `tests/integration/test_named_browser_profile.py`,
+  `tests/unit/test_browser_profile_privacy.py`,
+  `tests/unit/test_browser_profile_acl.py`,
+  `tests/unit/test_browser_profile_metadata.py`, and
+  `tests/browser/test_windows_browser_profile_readmission_127.py`) are
+  unchanged between the cited Windows receipt commits and `f26c72535`.
+  However, merged #2166 landed after those receipts and changed browser/profile
+  test fixtures and tests: it added `tests/answer_review_fixtures.py`,
+  modified `tests/integration/mock_admission_review_fixture.py` and
+  `cli/verification_fixture.py`, and changed
+  `tests/browser/test_mock_profile_acl_diagnostics_156.py`,
+  `tests/browser/test_mock_profile_readmission_156.py`, and
+  `tests/integration/test_mock_browser_profile_refusal_172.py` via
+  `8d4799bd98a3a053a4fb2b01e468dc4eedaf9f30`, so broader browser-test or
+  fixture claims are not unchanged. `services/documents/private_storage.py`
   only gained the additive `restrict_directory_path_to_current_user` helper
-  in #2172. If strict exact-`f26c72535`/`f9827e91c` Windows-native evidence is
-  required, a fresh Windows ACL/readmission run remains a gate; it was not
-  run here.
+  in #2172, while `tests/unit/test_mj_req_127_windows_private_files.py` gained
+  debug-capture ACL test nodes in #2172. If strict
+  exact-`f26c72535`/`f9827e91c` Windows-native evidence is required, a fresh
+  Windows ACL/readmission run remains a gate; it was not run here.
 
 ## NOT_RUN: genuine deployment, provider, and deployed logs
 
@@ -129,10 +152,11 @@ evidence-only note does not rerun tests.
   ([run 51914551631](https://github.com/M-TechLabs/MJobs/actions/runs/51914551631/job/160507295955))
   and `f9827e91c`
   ([run 51920292114](https://github.com/M-TechLabs/MJobs/actions/runs/51920292114/job/160525703063))
-  validate a non-pushed image candidate (`push: false`, artifact
-  `CANDIDATE_VALIDATED_NOT_DEPLOYED` in
-  `.github/workflows/mjobs-deployment-candidate.yml`); they are not an actual
-  deployment or a deployed-provider credential/log check.
+  validate a non-pushed image candidate (`push: false` in
+  `.github/workflows/mjobs-deployment-candidate.yml`) and upload the artifact
+  `mjobs-deployment-candidate` whose `candidate.json` records the result
+  `CANDIDATE_VALIDATED_NOT_DEPLOYED`; they are not an actual deployment or a
+  deployed-provider credential/log check.
 - Therefore actual deployed-provider checks and deployed logs remain
   **NOT_RUN** and must not be represented as PASS from synthetic receipts.
 
