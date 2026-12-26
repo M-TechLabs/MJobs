@@ -437,6 +437,10 @@ class DiscoveryBaseInput(BaseModel):
     filters: dict[str, object] | None = Field(default=None, max_length=50)
 
 
+class MatchRefreshInput(DiscoveryBaseInput):
+    automatic_after_capture: bool = Field(default=False, strict=True)
+
+
 class CollectionContractInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     expected_count: int | None = Field(default=None, strict=True, ge=0, le=100_000)
@@ -2145,7 +2149,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         return queued("DISCOVER", value.profile_id, params)
 
     @app.post("/matches", status_code=202)
-    def matches(value: DiscoveryBaseInput):
+    def matches(value: MatchRefreshInput):
         # Share the profile lock with Pipeline PREPARE admission. Replay an
         # acknowledged or lost request without resetting its durable state,
         # even when the profile has subsequently changed.
@@ -2167,6 +2171,12 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 )).mappings().first()
                 if previous:
                     return {"operation_id": previous["id"], "state": previous["state"]}
+            if value.automatic_after_capture:
+                # A pause may have committed since capture. Recheck under the
+                # profile lock without changing explicit Refresh matches requests.
+                require_profile_automation_switch(
+                    store.profile(value.profile_id, connection=connection), "discovery_enabled",
+                )
             if connection.execute(select(m.operations.c.id).where(
                 m.operations.c.kind == "DISCOVER", m.operations.c.entity_id == value.profile_id,
                 m.operations.c.state.in_(["QUEUED", "RUNNING"]),

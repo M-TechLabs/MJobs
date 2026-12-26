@@ -1,6 +1,7 @@
 import {type AIJobEvidence, type AIProviderAccessInfo, type AISearchScope, type AIScoreEvidence, type AICandidate} from './ai-search-provenance';
 import {ApplicationKitReview} from './application-kit-review';
 import React, { useEffect, useState, useRef, useMemo } from 'react';
+import { flushSync } from 'react-dom';
 import { createRoot } from 'react-dom/client';
 import {initializeTheme, ResponsiveThemeControl} from './theme';
 import { supportedLocale } from './i18n/catalog';
@@ -1578,7 +1579,7 @@ function App() {
     await action('Saving captured job',async()=>{
       const sourceDetails:unknown=JSON.parse(manualCapture.source_details_json);
       if(!sourceDetails||typeof sourceDetails!=='object'||Array.isArray(sourceDetails))throw new Error('Other source fields must be a JSON object.');
-      const result=await api<{job:Job;created:boolean}>('/jobs/manual',{method:'POST',body:JSON.stringify({
+      const result=await api<{job:Job;created:boolean;automatic_rescore_enabled:boolean}>('/jobs/manual',{method:'POST',body:JSON.stringify({
         request_id:manualCaptureRequestId,title:manualCapture.title,company:manualCapture.company,
         description:manualCapture.description,location:manualCapture.location.trim()||'Unknown',
         remote_type:manualCapture.remote_type,reference_url:manualCapture.reference_url.trim()||null,
@@ -1586,10 +1587,22 @@ function App() {
         discovery_origin:manualCapture.discovery_origin.trim()||null,source_details:sourceDetails,
       })});
       setManualCaptureOpen(false);setManualCapture(emptyManualCapture());setManualCaptureRequestId(crypto.randomUUID());
-      setQ('');setRemote('');setProvider('');setSort('title');setDetail(result.job);
+      // The filter reset invalidates prior detail requests. Finish it before
+      // opening this job even when no rescore separates the two updates.
+      flushSync(()=>{setQ('');setRemote('');setProvider('');setSort('title');});
+      setDetail(result.job);
       if(profileId){
-        try{await queue('/matches',request());await showJob(result.job.id);}
-        catch{setNotice('Job saved; match refresh failed. The capture remains in your Jobs list. Use Refresh matches to retry.');return;}
+        if(result.automatic_rescore_enabled===true){
+          try{await queue('/matches',{...request(),automatic_after_capture:true});}
+          catch(error){
+            // A pause between capture and admission leaves the saved match available.
+            if(!(error instanceof Error&&'code' in error&&error.code==='AUTOMATION_DISCOVERY_DISABLED')){
+              setNotice('Job saved; match refresh failed. The capture remains in your Jobs list. Use Refresh matches to retry.');return;
+            }
+          }
+        }
+        try{await showJob(result.job.id);}
+        catch{setNotice('Job saved. Reopen it from your Jobs list to review its details.');return;}
       }
       setNotice(result.created?'Job captured and evaluated from approved profile facts. No job page was fetched.':'This capture was already saved and evaluated.');
     });

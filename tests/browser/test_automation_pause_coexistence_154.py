@@ -1,6 +1,7 @@
 """Mounted cross-scope regression for the two independent pause controls (Refs #154)."""
 from copy import deepcopy
 from datetime import datetime, timezone
+import os
 from pathlib import Path
 import tempfile
 import threading
@@ -14,6 +15,7 @@ from sqlalchemy import select
 import uvicorn
 
 from apps.api.main import create_app
+from cli.ui_navigation import navigate_to_tab
 from fixtures.browser_ports import bound_browser_socket, run_owned_browser_server
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity
@@ -26,7 +28,7 @@ from services.discovery.sources.collect import configure_source
 from services.tracking.job_tasks import create_job_task
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import _pending_operations
-from workers.operations import claim
+from workers.tasks import execute_operation
 
 
 @unittest.skipUnless((Path(__file__).resolve().parents[2] / "apps/web/dist/index.html").is_file(),
@@ -169,29 +171,40 @@ class AutomationPauseCoexistence154Tests(unittest.TestCase):
         expect(page.locator(".job-detail")).to_contain_text("Review synthetic service reports.")
         self.assertEqual(self.store.count(m.operations.name), 0)
 
-        # The mounted capture flow additionally requests a separate profile rescore.
-        # Verify that any such manual follow-up stays off the dispatch and claim paths.
-        page.get_by_role("button", name="Capture a job", exact=True).first.click()
-        capture = page.get_by_role("form", name="Manual job capture")
-        capture.get_by_label("Job title", exact=True).fill("Synthetic Analyst")
-        capture.get_by_label("Company", exact=True).fill("Manual Review Example")
-        capture.get_by_label("Job description", exact=True).fill("Review synthetic service reports.")
-        capture.get_by_label("Job reference URL", exact=True).fill("https://manual.example/analyst")
-        with (page.expect_response(lambda r: r.url == self.origin + "/matches") as refresh,
-              page.expect_response(lambda r: r.url == self.origin + "/jobs/manual"
-                                  and r.request.method == "POST") as response):
-            capture.get_by_role("button", name="Save captured job", exact=True).click()
-        self.assertEqual(response.value.status, 201, response.value.text())
-        self.assertEqual(refresh.value.status, 202, refresh.value.text())
-        followup = refresh.value.json()["operation_id"]
-        with self.store.engine.connect() as connection:
-            row = connection.execute(select(m.operations)).mappings().one()
-            self.assertEqual((row["id"], row["kind"], row["state"]), (followup, "DISCOVER", "QUEUED"))
-            self.assertTrue(row["params"]["rescore_only"])
-            self.assertEqual(_pending_operations(connection), [])
-        self.assertIsNone(claim(self.store, followup))
-        page.reload(wait_until="domcontentloaded")
-        page.locator("#active-profile").select_option("fixture")
+        refresh_requests = []
+        page.on("request", lambda r: refresh_requests.append(r.post_data_json)
+                if r.url == self.origin + "/matches" and r.method == "POST" else None)
+
+        def capture_job(label):
+            page.get_by_role("button", name="Capture a job", exact=True).first.click()
+            form = page.get_by_role("form", name="Manual job capture")
+            form.get_by_label("Job title", exact=True).fill(f"{label} Analyst")
+            form.get_by_label("Company", exact=True).fill("Manual Review Example")
+            form.get_by_label("Job description", exact=True).fill(f"Review {label} service reports.")
+            form.get_by_label("Job reference URL", exact=True).fill(f"https://manual.example/{label}")
+            with page.expect_response(lambda r: r.url == self.origin + "/jobs/manual"
+                                      and r.request.method == "POST") as response:
+                form.get_by_role("button", name="Save captured job", exact=True).click()
+            self.assertEqual(response.value.status, 201, response.value.text())
+            return response.value.json()
+
+        def expect_saved(label, receipt):
+            expect(page.get_by_role("status").filter(has_text="Job captured and evaluated")).to_be_visible()
+            expect(page.get_by_role("status").filter(has_text="Saving captured job")).to_have_count(0)
+            expect(page.locator(".job-detail")).to_contain_text(f"Review {label} service reports.")
+            expect(page.locator(".job-card").filter(has_text=f"{label} Analyst")).to_be_visible()
+            job = read(f"/jobs/{receipt['job']['id']}?profile_id=fixture")
+            self.assertEqual(job["title"], f"{label} Analyst")
+            self.assertEqual(job["match"]["profile_id"], "fixture")
+
+        # No reload, worker, or operation poll is needed to finish the paused save.
+        saved = capture_job("Paused")
+        self.assertFalse(saved["automatic_rescore_enabled"])
+        expect_saved("Paused", saved)
+        self.assertEqual(refresh_requests, [])
+        self.assertEqual(self.store.count(m.operations.name), 0)
+        self.assertEqual(read(company), paused_company)
+        self.assertEqual([r["task_id"] for r in read("/profiles/fixture/task-reminders")], [task["id"]])
         tab("Automation")
         expect(pause).to_be_checked()
         expect(resume_company).to_be_enabled()
@@ -201,12 +214,29 @@ class AutomationPauseCoexistence154Tests(unittest.TestCase):
         expect(resume_company).to_be_enabled()
         self.assertEqual(read(switches), before)
         self.assertEqual(read(company), paused_company)
+        navigate_to_tab(page, "Jobs")
+        with page.expect_response(lambda r: r.url == self.origin + "/matches") as refresh:
+            enabled = capture_job("Enabled")
+        self.assertTrue(enabled["automatic_rescore_enabled"])
+        self.assertEqual(refresh.value.status, 202, refresh.value.text())
+        self.assertEqual(len(refresh_requests), 1)
+        self.assertTrue(refresh_requests[0]["automatic_after_capture"])
+        followup = refresh.value.json()["operation_id"]
+        with self.store.engine.connect() as connection:
+            row = connection.execute(select(m.operations)).mappings().one()
+            self.assertEqual((row["id"], row["kind"], row["state"]), (followup, "DISCOVER", "QUEUED"))
+            self.assertTrue(row["params"]["rescore_only"])
+        with patch.dict(os.environ, MJOBS_DATABASE_URL=self.store.url, MJOBS_OPERATION_MODE="PERSONAL",
+                        MJOBS_MOCK_ORIGIN="", MJOBS_REDIS_URL="redis://127.0.0.1:1/0"):
+            outcome = execute_operation(followup)
+        self.assertEqual(outcome["status"], "COMPLETED", outcome)
+        expect_saved("Enabled", enabled)
         resumed = tick()
         self.assertEqual([row["source_id"] for row in resumed["scheduled"]], [self.board])
         self.assertIn({"source_id": self.company_source, "company_id": self.company,
                        "reason": COMPANY_PAUSED_CODE}, resumed["company_sources"]["skipped"])
         with self.store.engine.connect() as connection:
             self.assertEqual({r["id"] for r in _pending_operations(connection)},
-                             {followup, resumed["scheduled"][0]["operation_id"]})
+                             {resumed["scheduled"][0]["operation_id"]})
         self.assertFalse(read("/settings")["external_submission_enabled"])
         self.assertEqual(external, [])
