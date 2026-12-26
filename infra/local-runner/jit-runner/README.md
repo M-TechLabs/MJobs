@@ -16,13 +16,13 @@ audited and merged**. Existing-image read-only verification and gaps are in
 
 | Field | Value |
 | --- | --- |
-| Local tag | `mjobs-jit-runner:20261221-e39331a` |
-| Image ID / RepoDigest to pin | `sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd` |
-| RepoDigest reference | `mjobs-jit-runner@sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd` |
+| Local tag | `mjobs-jit-runner:offline-b1-pilot-proxy-20261223` (pass with `--image`; `DEFAULT_TAG` in `qualify.py` matches this tag) |
+| Image ID / RepoDigest to pin | `sha256:65dcf04e74c75572720bd4bba150510adac14bb47571e608b3faf02e370a847d` (offline receipt `docs/evidence/2026-12-23-b1-jit-image-caa4be098/RECEIPT.json`; full receipt `H:\DEV\MJobs-campaign\receipts\b1-runner-image-caa4be098-20261223T1343Z\`, 68 PASS / 0 FAIL / 1 NOT_MEASURED; live registration and job execution NOT_MEASURED). Supersedes `sha256:c4afc945…` (d34161e35 image, whose qualifier probed the old proxy alias), `sha256:c45de3f8…` (ef1b9e234 image, whose `job_started.py` bytes differ) and `sha256:b6b4cf9a…`. |
+| RepoDigest reference | `mjobs-jit-runner@sha256:65dcf04e74c75572720bd4bba150510adac14bb47571e608b3faf02e370a847d` |
 | Entrypoint | `["/usr/bin/python3.12", "-I", "-B", "/opt/mjobs/jit/entrypoint.py"]` |
 | User / group | `1001:1001` (`runner`) |
-| Size / layers / platform | 1,802,723,277 bytes / 18 / linux/amd64 |
-| Created (UTC) | `2026-12-21T19:12:35.73384084Z` |
+| Size / layers / platform | 1,802,786,476 bytes / 20 / linux/amd64 |
+| Created (UTC) | `2026-12-23T13:31:12.240095801Z` |
 | Pinned base | `mjobs-ci-runner@sha256:df6d78b6dccd153c131219803ab8e9ef8db4fee46711d3ddc3f7a46e3ce85481` (Ubuntu 24.04 base digest, Python 3.12.3 + hash-locked `/opt/mjobs/venv`, Node v24.24.0 + npm 11.21.3, actions/runner 2.339.1) |
 | `Runner.Listener` SHA-256 | `73b6a2795e74e051cd8e4956c742fd820012eff7d3253d4fa1a459f4d2653335` |
 | `entrypoint.py` / `jit_config.py` SHA-256 | `7a0c2cb32a1c60c3c597f12db3e2c696f1bec3bf611cc353d3f767c4c711b66b` / `301133790b8f1c1945eafeba7ff013d944f181c643f0baf75688260c0f59a023` |
@@ -46,12 +46,12 @@ docker run --rm -i --pull=never \
   --tmpfs /var/lib/mjobs-jit:rw,nosuid,nodev,exec,uid=1001,gid=1001,mode=0700,size=1024m \
   --tmpfs /tmp:rw,nosuid,nodev,noexec,uid=1001,gid=1001,mode=0700,size=64m \
   --tmpfs /run:rw,nosuid,nodev,noexec,uid=1001,gid=1001,mode=0700,size=16m \
-  [-e HTTPS_PROXY=http://mjobs-main-integration-egress-proxy:3128 \
-   -e HTTP_PROXY=http://mjobs-main-integration-egress-proxy:3128 \
-   -e https_proxy=http://mjobs-main-integration-egress-proxy:3128 \
-   -e http_proxy=http://mjobs-main-integration-egress-proxy:3128 \
+  [-e HTTPS_PROXY=http://b1-pilot-proxy:3128 \
+   -e HTTP_PROXY=http://b1-pilot-proxy:3128 \
+   -e https_proxy=http://b1-pilot-proxy:3128 \
+   -e http_proxy=http://b1-pilot-proxy:3128 \
    -e NO_PROXY=localhost,127.0.0.1,::1 -e no_proxy=localhost,127.0.0.1,::1] \
-  mjobs-jit-runner@sha256:b6b4cf9a3a2f09d5e1a200e462571d1fe62ebb7c819ecfec5d99977bef71bccd \
+  mjobs-jit-runner@sha256:65dcf04e74c75572720bd4bba150510adac14bb47571e608b3faf02e370a847d \
   < encoded_jit_config
 ```
 
@@ -173,12 +173,16 @@ measure live Docker allocation plus incumbent containers.
   `docs/evidence/2026-12-21-mjobs-main-integration-proxy-image/`), local
   digest **`sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3`**
   (`mjobs-main-integration-proxy@sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3`).
-  The proxy is a shared workload-pair proxy (not per-job) in its qualified
-  contract; B1 must keep per-job isolation/network lifecycle and attribution
-  adapters until the coordinator approves any per-job variant. Do not reuse
-  the historical pilot proxy `be569d48...` or old-CIDR proxy candidates.
-- Proxy runtime: attach it to the internal runner network with alias
-  `mjobs-main-integration-egress-proxy`, then connect it to a non-internal
+  **Label: this is the separate main-integration workload-pair proxy, not the B1
+  pilot proxy.** It refused artifact-storage hosts with `dns_too_many_answers`.
+  B1 uses `sha256:b71e2460b4e3ac385822fe75345006898e74d8951d643b9a9783ebd1ba3b9d25`
+  (`pilot_gates.PROXY_IMAGE`, runner alias `b1-pilot-proxy`), which fixed the DNS
+  answer cap. The main-integration proxy is a shared workload-pair proxy (not per-job)
+  in its qualified contract; B1 must keep per-job isolation/network lifecycle and
+  attribution adapters until the coordinator approves any per-job variant. Do not
+  reuse the historical pilot proxy `be569d48...` or old-CIDR proxy candidates.
+- Proxy runtime: for B1, attach it to the internal runner network with alias
+  `b1-pilot-proxy` (the runner's `runtime.PROXY` value), then connect it to a non-internal
   egress bridge `10.254.90.16/28`; no published port. Use its qualified
   runtime flags (`--read-only --cap-drop ALL --security-opt
   no-new-privileges:true --user 1002:1002 --cpus 0.5 --memory 256m
@@ -212,7 +216,7 @@ performed (no secrets/live registration allowed). Operator step after explicit
 authorization and fresh exact-head review:
 
 1. Create a fresh per-job internal network `10.254.90.0/28` and attach only
-   the qualified proxy (alias `mjobs-main-integration-egress-proxy`) plus
+   the qualified proxy (alias `b1-pilot-proxy`) plus
    egress bridge `10.254.90.16/28`; confirm no other containers/ports.
 2. Generate a single-use JIT config with a dedicated fine-grained PAT (do not
    use agent tokens in repo/PR/argv/logs) and pipe `encoded_jit_config`
@@ -228,9 +232,14 @@ authorization and fresh exact-head review:
 ## Build and qualify locally
 
 ```powershell
+# Run from the source checkout at caa4be09822583b5a6f6858a31d65e4afd80b50c.
+# The image tag and proxy are passed explicitly; DEFAULT_TAG is not used.
+# --evidence-dir keeps receipts outside the repository.
 python infra\local-runner\jit-runner\qualify.py --build `
-  --proxy-image 'mjobs-main-integration-proxy@sha256:6bb2d7bd4c23c94b766555bdbec81a197fa1c0e936368ae288385c986d5908b3' `
-  --proxy-subnet 10.254.90.0/28
+  --image mjobs-jit-runner:offline-b1-pilot-proxy-20261223 `
+  --proxy-image sha256:b71e2460b4e3ac385822fe75345006898e74d8951d643b9a9783ebd1ba3b9d25 `
+  --proxy-subnet 10.254.90.0/28 `
+  --evidence-dir 'H:\DEV\MJobs-campaign\receipts\b1-runner-image-caa4be098-<UTC-stamp>'
 python -m pytest -q tests/unit/test_jit_runner_image.py
 ```
 

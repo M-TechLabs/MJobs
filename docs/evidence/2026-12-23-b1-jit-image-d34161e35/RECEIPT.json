@@ -1,0 +1,40 @@
+{
+  "schema_version": 1,
+  "kind": "b1-jit-runner-image-offline-qualification",
+  "source_commit": "d34161e3568a735869447803f5cf42393620b146",
+  "image": {
+    "local_tag": "mjobs-jit-runner:offline-d34161e35-20261223",
+    "image_id": "sha256:c4afc945bbaabeda6aa7cc7e78c52c0c58d46d0bea0554ca07474ec0e5f5ac40",
+    "size_bytes": 1802786476,
+    "layers": 20,
+    "created_utc": "2026-12-23T13:31:12.240095801Z",
+    "base": "mjobs-ci-runner@sha256:df6d78b6dccd153c131219803ab8e9ef8db4fee46711d3ddc3f7a46e3ce85481 (local, --pull=false)"
+  },
+  "in_image_hook_sha256": {
+    "job_started.py": "64ec41fd22a1d76ebd36c19e8f6d792fa6caffbdc0c8fe0cc7848e70b5c13017",
+    "job-started.sh": "9bb20b249ce6093973bb43a3fa7760f0dd0156c572e4f1da8491255c7ccbcb36"
+  },
+  "proxy": {
+    "image": "sha256:b71e2460b4e3ac385822fe75345006898e74d8951d643b9a9783ebd1ba3b9d25",
+    "subnet": "10.254.90.0/28",
+    "owner": "ctx_d30d2353ae0e",
+    "result": "PASS (allowlisted HTTPS via proxy, direct egress denied, example.com 403)"
+  },
+  "summary": {
+    "total": 69,
+    "passed": 68,
+    "failed": 0,
+    "not_measured": 1,
+    "verdict": "PASS_LOCAL_CONTRACTS"
+  },
+  "not_measured": [
+    "resource_live_peak_not_measured",
+    "live JIT registration and job execution"
+  ],
+  "full_receipt_path": "H:/DEV/MJobs-campaign/receipts/b1-runner-image-d34161e35-20261223T1331Z",
+  "full_receipt_files": {
+    "qualification.json_sha256": "1cd813c5f5d1107c952f8b9e1b300ee74c3821f4c9b48d5c1f632ec78e99ed82",
+    "run-driver.log_sha256": "7e582a48e4632d4dc3b363bd61eb428b62c0acad10ff62e28979b3f0924ae832"
+  },
+  "authority": "Offline local-contract qualification only. No runner registration, GitHub calls, pushes or pulls."
+}

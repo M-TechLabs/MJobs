@@ -14,10 +14,16 @@ FROM mjobs-ci-runner@sha256:df6d78b6dccd153c131219803ab8e9ef8db4fee46711d3ddc3f7
 USER root
 COPY jit_config.py /opt/mjobs/jit/jit_config.py
 COPY entrypoint.py /opt/mjobs/jit/entrypoint.py
+# Root-owned job-started admission guard: rejects merge_group, pull_request_target,
+# unknown events and fork pull requests before any job step runs.
+COPY job_started.py /opt/mjobs/jit/job_started.py
+COPY job-started.sh /opt/mjobs/jit/job-started.sh
 RUN set -eu; \
-    chown root:root /opt/mjobs/jit/jit_config.py /opt/mjobs/jit/entrypoint.py; \
+    chown root:root /opt/mjobs/jit/jit_config.py /opt/mjobs/jit/entrypoint.py \
+      /opt/mjobs/jit/job_started.py /opt/mjobs/jit/job-started.sh; \
     chmod 0444 /opt/mjobs/jit/jit_config.py; \
-    chmod 0555 /opt/mjobs/jit/entrypoint.py; \
+    chmod 0555 /opt/mjobs/jit/entrypoint.py /opt/mjobs/jit/job_started.py \
+      /opt/mjobs/jit/job-started.sh; \
     install -d -o 1001 -g 1001 -m 0700 /var/lib/mjobs-jit; \
     rm -f /usr/local/bin/mjobs-entrypoint.sh /opt/mjobs/normalize_jit.py; \
     rm -rf /var/lib/mjobs-runner/runner/_work /var/lib/mjobs-runner/runner/_diag \
@@ -29,6 +35,7 @@ RUN set -eu; \
     test -x /usr/bin/python3.12
 
 ENV HOME=/var/lib/mjobs-jit/home \
+    ACTIONS_RUNNER_HOOK_JOB_STARTED=/opt/mjobs/jit/job-started.sh \
     TMPDIR=/var/lib/mjobs-jit/tmp \
     XDG_CACHE_HOME=/var/lib/mjobs-jit/home/.cache \
     XDG_CONFIG_HOME=/var/lib/mjobs-jit/home/.config \
