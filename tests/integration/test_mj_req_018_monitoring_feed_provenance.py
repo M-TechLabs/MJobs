@@ -495,11 +495,24 @@ class MonitoringFeedProvenance018Tests(unittest.TestCase):
                 external_documentation_verified="yes"))),
             ("unconfirmed same-origin declaration", mutated(lambda d: d.update(
                 same_origin_declaration_verified=False))),
-            ("control character in redirect", mutated(lambda d: d["verification"].update(
-                external_documentation_redirect_chain=[
-                    self.documentation_url,
-                    "https://docs.github.com/en/rest/activity/feeds\n",
-                ]))),
+            ("control character in intermediate redirect hop", mutated(
+                lambda d: d["verification"].update(
+                    external_documentation_redirect_chain=[
+                        self.documentation_url,
+                        "https://docs.github.com/en/rest/activity/feeds\n",
+                        self.documentation_url,
+                    ],
+                ))),
+            ("control character in final redirect hop and proof url", mutated(
+                lambda d: d["verification"].update(
+                    external_documentation_redirect_chain=[
+                        self.documentation_url,
+                        "https://docs.github.com/en/rest/activity/feeds\n",
+                    ],
+                    external_documentation_url=(
+                        "https://docs.github.com/en/rest/activity/feeds\n"
+                    ),
+                ))),
         ]
         for label, candidate in invalid_cases:
             with self.subTest(label=label):

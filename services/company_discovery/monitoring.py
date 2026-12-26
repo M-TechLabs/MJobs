@@ -1480,7 +1480,9 @@ def _valid_feed_declaration_receipt(declaration):
     if redirect_chain is not None and (
             type(redirect_chain) is not list or not 1 <= len(redirect_chain) <= 12
             or any(type(value) is not str or not value.startswith('https://')
-                   or len(value) > 2000 for value in redirect_chain)):
+                   or len(value) > 2000
+                   or any(ord(ch) < 32 or ord(ch) == 127 for ch in value)
+                   for value in redirect_chain)):
         return False
     if external_verified and (
             not isinstance(redirect_chain, list)
@@ -1491,6 +1493,9 @@ def _valid_feed_declaration_receipt(declaration):
     if external_verified:
         final_documentation_url = verification.get('external_documentation_url')
         if (type(final_documentation_url) is not str
+                or not final_documentation_url.startswith('https://')
+                or len(final_documentation_url) > 2000
+                or any(ord(ch) < 32 or ord(ch) == 127 for ch in final_documentation_url)
                 or verification.get('external_documentation_basis') != 'EXACT_ENDPOINT_REFERENCE'
                 or redirect_chain is None or not redirect_chain
                 or redirect_chain[0] != external_url
