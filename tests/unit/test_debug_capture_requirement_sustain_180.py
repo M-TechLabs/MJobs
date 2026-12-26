@@ -7,7 +7,6 @@ from datetime import datetime, timedelta, timezone
 import hashlib
 import json
 import os
-from pathlib import Path
 
 import pytest
 
@@ -34,9 +33,10 @@ class SyntheticPage:
 
     def screenshot(self, **kwargs):
         self.screenshots.append(kwargs)
-        Path(kwargs["path"]).write_bytes(b"X" * self.size)
+        assert "path" not in kwargs
         if self.fail:
             raise RuntimeError("SCREENSHOT_PRIVATE_MESSAGE")
+        return b"X" * self.size
 
 
 def capture(root, *, page=None, attempt="a" * 32, step="VALIDATE", events=()):
@@ -67,8 +67,20 @@ def test_screenshot_exact_size_boundary_and_metadata_agree(tmp_path, size, statu
     assert page.screenshots[0]["full_page"] is False
 
 
-def test_failed_screenshot_removes_partial_file_but_preserves_safe_diagnostics(tmp_path):
-    result = capture(tmp_path / "captures", page=SyntheticPage(fail=True))
+@pytest.mark.parametrize("failure", ["browser", "disk"])
+def test_failed_screenshot_removes_partial_file_but_preserves_safe_diagnostics(
+        tmp_path, monkeypatch, failure):
+    partial = []
+
+    def interrupted_write(path, data):
+        path.write_bytes(data[:1])
+        partial.append(path)
+        raise OSError("SCREENSHOT_PRIVATE_MESSAGE")
+
+    if failure == "disk":
+        monkeypatch.setattr("services.applications.debug_capture._write_screenshot", interrupted_write)
+    result = capture(tmp_path / "captures", page=SyntheticPage(fail=failure == "browser"))
+    assert len(partial) == int(failure == "disk")
     assert result is not None
     metadata = json.loads((result / "metadata.json").read_text())
     assert metadata["screenshot"] == {"file": None, "status": "FAILED"}

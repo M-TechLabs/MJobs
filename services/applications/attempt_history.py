@@ -284,9 +284,17 @@ def timeout_failure_code(error):
     built-in type, so name-only classification must remain explicitly
     ambiguous. Module names and exception messages are never persisted.
     """
-    if error is None or type(error).__name__ != "TimeoutError":
+    if error is None:
         return None
     error_type = type(error)
+    try:
+        from packages.persistence.bounds import DatabaseOperationTimeout
+    except ImportError:
+        DatabaseOperationTimeout = None
+    if DatabaseOperationTimeout is not None and error_type is DatabaseOperationTimeout:
+        return "DATABASE_TIMEOUT"
+    if error_type.__name__ != "TimeoutError":
+        return None
     try:
         from sqlalchemy.exc import TimeoutError as SQLAlchemyTimeoutError
     except ImportError:

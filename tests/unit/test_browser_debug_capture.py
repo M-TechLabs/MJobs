@@ -167,7 +167,8 @@ class BrowserDebugCaptureTests(unittest.TestCase):
 
             def screenshot(self, **kwargs):
                 self.screenshots.append(kwargs)
-                Path(kwargs["path"]).write_bytes(b"synthetic-redacted-png")
+                assert "path" not in kwargs
+                return b"synthetic-redacted-png"
 
         now = datetime(2026, 10, 7, 15, tzinfo=timezone.utc)
         page = Page()
@@ -416,6 +417,25 @@ class NativeDomCaptureTests(unittest.TestCase):
         self.assertNotIn("password", json.dumps(dom))
         self.assertEqual(page.calls, ["create", "target", "world", "send", "detach"])
         self.assertEqual(page.pending_tasks, 0)
+
+    def test_controlled_dom_does_not_poll_durable_authority_for_each_local_node(self):
+        # Simulate the cost of controlled dry-run database checks on Windows.
+        clock = [100.0]
+        page = _CdpPage(_document([{"nodeType": 1, "nodeName": "INPUT"} for _ in range(32)]))
+        checked = []
+
+        def check():
+            checked.append(tuple(page.calls))
+            clock[0] += .012
+
+        with mock.patch.object(debug_capture_module, "time",
+                               SimpleNamespace(monotonic=lambda: clock[0])):
+            dom = self.snapshot(page, deadline=102.0, checkpoint=check)
+        self.assertEqual(dom["status"], "CAPTURED")
+        self.assertEqual(dom["element_counts"], {"input": 32})
+        for index in range(len(page.calls) + 1):
+            self.assertIn(tuple(page.calls[:index]), checked)
+        self.assertLess(clock[0] - 100, .3)
 
     def test_wide_and_deep_documents_obey_retained_node_byte_and_depth_caps(self):
         wide = _document([{"nodeType": 1, "nodeName": "SECTION", "attributes": ["role", "progressbar"]}

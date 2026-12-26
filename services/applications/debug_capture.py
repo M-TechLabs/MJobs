@@ -15,6 +15,7 @@ import stat
 import time
 from urllib.parse import urlsplit, urlunsplit
 
+from packages.domain.sync_bounds import BoundedCallPool, BoundedCallTimeout
 from services.applications.browser_capture import capture_redacted_screenshot
 from services.documents.private_storage import (
     create_private_directory,
@@ -30,6 +31,12 @@ MAX_DIAGNOSTIC_EVENTS = 50
 MAX_SCREENSHOT_BYTES = 5 * 1024 * 1024
 SCREENSHOT_TIMEOUT_MS = 2000
 DOM_TIMEOUT_MS = 300
+FILESYSTEM_OPERATION_TIMEOUT_SECONDS = 2.0
+FILESYSTEM_CLEANUP_TIMEOUT_SECONDS = 0.25
+MAX_FILESYSTEM_TREE_ENTRIES = 1024
+MAX_PRUNE_SCAN_ENTRIES = 1024
+MAX_PRUNE_REMOVALS = 256
+_FILESYSTEM_POOL = BoundedCallPool("mjobs-debug-capture-fs", max_workers=16)
 MAX_DOM_NODES = 160
 MAX_DOM_DEPTH = 8
 MAX_DOM_BYTES = 8192
@@ -106,6 +113,17 @@ _DOM_CAPTURE_SCRIPT = """(() => {
     "ROLES", json.dumps(sorted(_ALLOWED_ROLES))).replace(
     "NODE_LIMIT", str(MAX_DOM_NODES)).replace("DEPTH_LIMIT", str(MAX_DOM_DEPTH - 1)).replace(
     "REPLY_LIMIT", str(MAX_DOM_REPLY_BYTES))
+
+
+class DebugCaptureFilesystemTimeout(TimeoutError):
+    """Synchronous diagnostic filesystem work exceeded its deadline."""
+
+    def __init__(self, message="DEBUG_CAPTURE_FILESYSTEM_TIMEOUT"):
+        super().__init__(message)
+
+
+class DebugCaptureFilesystemLimit(RuntimeError):
+    """Existing capture tree work exceeded the bounded entry budget."""
 
 
 class _DomDeadlineExpired(TimeoutError):
@@ -189,8 +207,74 @@ def subscribe_debug_events(page, events):
             pass
 
 
+def _run_filesystem_step(fn, deadline, *, on_late=None, timeout=None):
+    """Run one synchronous filesystem phase in a bounded daemon worker."""
+    remaining = deadline - time.monotonic()
+    if timeout is not None:
+        remaining = min(remaining, timeout)
+    if not math.isfinite(remaining) or remaining <= 0:
+        raise DebugCaptureFilesystemTimeout()
+    try:
+        return _FILESYSTEM_POOL.run(fn, remaining, on_late=on_late)
+    except BoundedCallTimeout:
+        raise DebugCaptureFilesystemTimeout() from None
+
+
+def _run_filesystem_cleanup(fn, *, on_late=None):
+    """Best-effort bounded cleanup; abandoned filesystem work stays daemon."""
+    try:
+        _FILESYSTEM_POOL.run(fn, FILESYSTEM_CLEANUP_TIMEOUT_SECONDS, on_late=on_late)
+    except BoundedCallTimeout:
+        pass
+
+
+def _unlink_quietly(path):
+    try:
+        Path(path).unlink(missing_ok=True)
+    except OSError:
+        pass
+
+
+def _remove_attempt_quietly(target):
+    try:
+        if target.is_dir() and not target.is_symlink():
+            shutil.rmtree(target)
+    except OSError:
+        pass
+
+
+def _remove_empty_attempt_quietly(target):
+    try:
+        if target.is_dir() and not target.is_symlink() and not any(target.iterdir()):
+            target.rmdir()
+    except OSError:
+        pass
+
+
+def _late_unpublish_metadata(target):
+    _unlink_quietly(target / "metadata.json")
+    _remove_empty_attempt_quietly(target)
+
+
+def _bounded_atomic_json(path, value, deadline):
+    """Diagnostic publication that refuses late completion past its budget."""
+    if time.monotonic() >= deadline:
+        raise DebugCaptureFilesystemTimeout()
+    _atomic_json(path, value)
+    if time.monotonic() >= deadline:
+        raise DebugCaptureFilesystemTimeout()
+
+
 def _atomic_json(path, value):
-    """Write a complete JSON artifact or leave no partial destination behind."""
+    _atomic_artifact(path, (json.dumps(value, indent=2) + "\n").encode("utf-8"))
+
+
+def _write_screenshot(path, data):
+    _atomic_artifact(path, data)
+
+
+def _atomic_artifact(path, data):
+    """Restrict the temporary descriptor before writing any artifact bytes."""
     temporary = path.with_name(f".{path.name}.{secrets.token_hex(8)}.tmp")
     descriptor = None
     temporary_created = False
@@ -199,10 +283,10 @@ def _atomic_json(path, value):
         descriptor = os.open(temporary, flags, 0o600)
         temporary_created = True
         _restrict_capture_descriptor(descriptor)
-        stream = os.fdopen(descriptor, "w", encoding="utf-8", newline="\n")
+        stream = os.fdopen(descriptor, "wb")
         descriptor = None
         with stream:
-            stream.write(json.dumps(value, indent=2) + "\n")
+            stream.write(data)
         os.replace(temporary, path)
     finally:
         if descriptor is not None:
@@ -262,24 +346,34 @@ def _restrict_capture_directory(path):
 
 
 def _restrict_existing_capture_tree(root, checkpoint=None):
-    """Restrict existing artifacts below this capture root, preserving all data."""
+    """Restrict existing artifacts below this capture root, preserving all data.
+
+    Traversal is capped so an adversarial or huge existing tree cannot make the
+    synchronous migration unbounded; exceeding the cap fails the capture closed.
+    """
     pending = [Path(root)]
+    visited = 0
     while pending:
         directory = pending.pop()
         if checkpoint is not None:
             checkpoint()
+        visited += 1
+        if visited > MAX_FILESYSTEM_TREE_ENTRIES:
+            raise DebugCaptureFilesystemLimit("DEBUG_CAPTURE_TREE_LIMIT")
         _restrict_capture_directory(directory)
         with os.scandir(directory) as entries:
-            children = list(entries)
-        for child in children:
-            if checkpoint is not None:
-                checkpoint()
-            if child.is_symlink():
-                continue
-            if child.is_dir(follow_symlinks=False):
-                pending.append(Path(child.path))
-            elif child.is_file(follow_symlinks=False):
-                _restrict_capture_file(child.path)
+            for child in entries:
+                if checkpoint is not None:
+                    checkpoint()
+                visited += 1
+                if visited > MAX_FILESYSTEM_TREE_ENTRIES:
+                    raise DebugCaptureFilesystemLimit("DEBUG_CAPTURE_TREE_LIMIT")
+                if child.is_symlink():
+                    continue
+                if child.is_dir(follow_symlinks=False):
+                    pending.append(Path(child.path))
+                elif child.is_file(follow_symlinks=False):
+                    _restrict_capture_file(child.path)
 
 
 def _ensure_capture_root(path, checkpoint=None):
@@ -431,7 +525,6 @@ def _dom_snapshot(page, *, deadline, checkpoint):
             raise _CaptureControlSignal() from error
 
     def check_dom():
-        check_owner()
         if time.monotonic() >= dom_deadline:
             raise _DomDeadlineExpired()
 
@@ -545,7 +638,13 @@ def _dom_snapshot(page, *, deadline, checkpoint):
         check_dom()
         if not isinstance(value, dict) or set(value) != {"root"}:
             raise ValueError("Invalid diagnostic envelope")
-        return _sanitize_dom(value["root"], check_dom)
+        # Owner checks may execute multiple durable database reads. Keep
+        # them around every native phase and before returning the snapshot,
+        # while local traversal checks the same deadline on every node.
+        snapshot = _sanitize_dom(value["root"], check_dom)
+        check_owner()
+        check_dom()
+        return snapshot
     except _CaptureControlSignal:
         raise
     except _DomCancellationFailed as error:
@@ -556,11 +655,16 @@ def _dom_snapshot(page, *, deadline, checkpoint):
         return _omitted_dom("OMITTED_CAPTURE_FAILED")
 
 
-def prune_debug_captures(capture_root, *, now=None, checkpoint=None):
-    """Delete only owned attempt directories by age/count; preserve unknown paths."""
+def _prune_debug_captures_impl(capture_root, *, now, checkpoint, deadline):
     root = Path(capture_root)
-    if checkpoint is not None:
-        checkpoint()
+
+    def tick():
+        if checkpoint is not None:
+            checkpoint()
+        if time.monotonic() >= deadline:
+            raise DebugCaptureFilesystemTimeout()
+
+    tick()
     if root.is_symlink() or (root.exists() and not root.is_dir()):
         return []
     root.mkdir(parents=True, exist_ok=True)
@@ -572,47 +676,81 @@ def prune_debug_captures(capture_root, *, now=None, checkpoint=None):
     if current.tzinfo is None:
         raise ValueError("Debug capture retention clock must include a timezone")
     managed = []
-    for child in root.iterdir():
-        if checkpoint is not None:
-            checkpoint()
-        if not _ATTEMPT_RE.fullmatch(child.name) or child.is_symlink() or not child.is_dir():
-            continue
-        try:
-            if child.resolve(strict=True).parent != resolved_root:
+    scanned = 0
+    with os.scandir(root) as entries:
+        for entry in entries:
+            child = Path(entry.path)
+            tick()
+            scanned += 1
+            if scanned > MAX_PRUNE_SCAN_ENTRIES:
+                break
+            if not _ATTEMPT_RE.fullmatch(child.name) or child.is_symlink() or not child.is_dir():
                 continue
-            modified = datetime.fromtimestamp(child.stat().st_mtime, timezone.utc)
-        except OSError:
-            continue
-        managed.append((modified, child))
+            try:
+                if child.resolve(strict=True).parent != resolved_root:
+                    continue
+                modified = datetime.fromtimestamp(child.stat().st_mtime, timezone.utc)
+            except OSError:
+                continue
+            managed.append((modified, child))
     removed = []
     cutoff = current.astimezone(timezone.utc) - timedelta(days=CAPTURE_RETENTION_DAYS)
     keep = []
     for modified, child in managed:
-        if checkpoint is not None:
-            checkpoint()
+        tick()
         if modified < cutoff:
+            if len(removed) >= MAX_PRUNE_REMOVALS:
+                break
             shutil.rmtree(child)
             removed.append(child.name)
         else:
             keep.append((modified, child))
     keep.sort(key=lambda item: item[0], reverse=True)
     for _, child in keep[MAX_CAPTURES_PER_APPLICATION:]:
-        if checkpoint is not None:
-            checkpoint()
+        if len(removed) >= MAX_PRUNE_REMOVALS:
+            break
+        tick()
         shutil.rmtree(child)
         removed.append(child.name)
     return removed
+
+
+def prune_debug_captures(capture_root, *, now=None, checkpoint=None, deadline=None):
+    """Delete only owned attempt directories by age/count; preserve unknown paths.
+
+    The bounded worker and explicit deadline cap retention filesystem work even
+    when a filesystem call stalls; a late worker stops at its next tick.
+    """
+    started = time.monotonic()
+    if deadline is None:
+        deadline = started + FILESYSTEM_OPERATION_TIMEOUT_SECONDS
+    elif (isinstance(deadline, bool) or not isinstance(deadline, (int, float))
+            or not math.isfinite(deadline)):
+        raise ValueError("Debug capture filesystem deadline must be finite")
+    remaining = deadline - started
+    if not math.isfinite(remaining) or remaining <= 0:
+        raise DebugCaptureFilesystemTimeout()
+    try:
+        return _FILESYSTEM_POOL.run(
+            lambda: _prune_debug_captures_impl(
+                capture_root, now=now, checkpoint=checkpoint, deadline=deadline,
+            ),
+            remaining,
+        )
+    except BoundedCallTimeout:
+        raise DebugCaptureFilesystemTimeout() from None
 
 
 def capture_browser_failure(page, capture_root, *, attempt_id, step, configured_url, error,
                             events=(), now=None, check=None):
     """Capture diagnostics under one caller-derived, capped monotonic budget.
 
-    Native DOM protocol work and the screenshot share this deadline. DOM
-    capture runs fixed code in a fresh isolated world, never page-world
-    JavaScript. Phase checkpoints
-    preserve caller cancellation; existing local OS I/O remains synchronous.
-    Diagnostics are best-effort and never replace the primary browser error.
+    Native DOM protocol work, the screenshot and every synchronous filesystem
+    phase share this deadline. Filesystem phases run in bounded daemon workers;
+    an abandoned write cannot publish a late package. DOM capture runs fixed
+    code in a fresh isolated world, never page-world JavaScript. Phase
+    checkpoints preserve caller cancellation. Diagnostics are best-effort and
+    never replace the primary browser error.
     """
     if not isinstance(attempt_id, str) or not _ATTEMPT_RE.fullmatch(attempt_id):
         return None
@@ -642,22 +780,36 @@ def capture_browser_failure(page, capture_root, *, attempt_id, step, configured_
             return remaining_ms
 
         checkpoint()
-        _ensure_capture_root(root, checkpoint=checkpoint)
-        prune_debug_captures(root, now=now, checkpoint=checkpoint)
+        _run_filesystem_step(
+            lambda: _ensure_capture_root(root, checkpoint=checkpoint), deadline,
+        )
+        prune_debug_captures(root, now=now, checkpoint=checkpoint, deadline=deadline)
         checkpoint()
-        if root.is_symlink() or not root.is_dir():
+        if _run_filesystem_step(lambda: root.is_symlink() or not root.is_dir(), deadline):
             return None
-        resolved_root = root.resolve(strict=True)
+        resolved_root = _run_filesystem_step(lambda: root.resolve(strict=True), deadline)
         target = root / attempt_id
-        _create_capture_attempt(target)
+        _run_filesystem_step(
+            lambda: _create_capture_attempt(target), deadline,
+            on_late=lambda _result, error: (
+                _remove_empty_attempt_quietly(target) if error is None else None
+            ),
+        )
         target_created = True
         checkpoint()
-        if target.resolve(strict=True).parent != resolved_root:
-            shutil.rmtree(target)
+        if _run_filesystem_step(
+                lambda: target.resolve(strict=True).parent != resolved_root, deadline):
+            _run_filesystem_cleanup(
+                lambda: _remove_attempt_quietly(target),
+                on_late=lambda _result, _error: _remove_attempt_quietly(target),
+            )
             return None
         occurred_at = now or datetime.now(timezone.utc)
         if occurred_at.tzinfo is None:
-            shutil.rmtree(target)
+            _run_filesystem_cleanup(
+                lambda: _remove_attempt_quietly(target),
+                on_late=lambda _result, _error: _remove_attempt_quietly(target),
+            )
             return None
         error_bytes = str(error or "").encode("utf-8", errors="replace")[:_MAX_MESSAGE_BYTES]
         error_type = type(error).__name__ if error is not None else "UnknownError"
@@ -689,22 +841,28 @@ def capture_browser_failure(page, capture_root, *, attempt_id, step, configured_
             screenshot = target / "screenshot.png"
             screenshot_timeout_ms = checkpoint()
             try:
-                capture_redacted_screenshot(
-                    page, screenshot, timeout_ms=screenshot_timeout_ms, full_page=False,
+                data = capture_redacted_screenshot(
+                    page, None, timeout_ms=screenshot_timeout_ms, full_page=False,
                     deadline=deadline,
                 )
-                _restrict_capture_file(screenshot)
-                if screenshot.stat().st_size > MAX_SCREENSHOT_BYTES:
-                    screenshot.unlink()
+                if not isinstance(data, bytes) or not data:
+                    raise ValueError("Missing screenshot bytes")
+                if len(data) > MAX_SCREENSHOT_BYTES:
                     screenshot_status = "OMITTED_SIZE_LIMIT"
                 else:
+                    _run_filesystem_step(
+                        lambda: _write_screenshot(screenshot, data), deadline,
+                        on_late=lambda _result, _error: _unlink_quietly(screenshot),
+                    )
                     screenshot_status = "CAPTURED"
+            except DebugCaptureFilesystemTimeout:
+                raise
             except Exception:
                 screenshot_status = "FAILED"
-                try:
-                    (target / "screenshot.png").unlink(missing_ok=True)
-                except OSError:
-                    pass
+                _run_filesystem_cleanup(
+                    lambda: (target / "screenshot.png").unlink(missing_ok=True),
+                    on_late=lambda _result, _error: _unlink_quietly(target / "screenshot.png"),
+                )
             # Caller control signals are terminal, not screenshot failures.
             # Keep checkpoints outside the best-effort native-error boundary.
             checkpoint()
@@ -715,7 +873,10 @@ def capture_browser_failure(page, capture_root, *, attempt_id, step, configured_
         except Exception:
             current_url = sanitize_debug_url(configured_url)
         checkpoint()
-        _atomic_json(target / "dom.json", dom)
+        _run_filesystem_step(
+            lambda: _bounded_atomic_json(target / "dom.json", dom, deadline), deadline,
+            on_late=lambda _result, _error: _unlink_quietly(target / "dom.json"),
+        )
         metadata = {
             "schema_version": 1,
             "occurred_at": occurred_at.astimezone(timezone.utc).isoformat(),
@@ -739,11 +900,17 @@ def capture_browser_failure(page, capture_root, *, attempt_id, step, configured_
         # Retention precedes the metadata publication marker. Expiry during
         # earlier work must never leave a successful, discoverable package.
         checkpoint()
-        prune_debug_captures(root, now=occurred_at, checkpoint=checkpoint)
+        prune_debug_captures(
+            root, now=occurred_at, checkpoint=checkpoint, deadline=deadline,
+        )
         checkpoint()
-        if not target.is_dir():
+        if not _run_filesystem_step(lambda: target.is_dir(), deadline):
             return None
-        _atomic_json(target / "metadata.json", metadata)
+        _run_filesystem_step(
+            lambda: _bounded_atomic_json(target / "metadata.json", metadata, deadline),
+            deadline,
+            on_late=lambda _result, _error: _late_unpublish_metadata(target),
+        )
         checkpoint()
         return target
     except Exception:
@@ -751,9 +918,8 @@ def capture_browser_failure(page, capture_root, *, attempt_id, step, configured_
         # or interrupt the application state transition that follows it. Remove
         # any unpublished package so failed atomic writes leave no diagnostics.
         if target_created and target is not None:
-            try:
-                if target.is_dir() and not target.is_symlink():
-                    shutil.rmtree(target)
-            except OSError:
-                pass
+            _run_filesystem_cleanup(
+                lambda: _remove_attempt_quietly(target),
+                on_late=lambda _result, _error: _remove_attempt_quietly(target),
+            )
         return None

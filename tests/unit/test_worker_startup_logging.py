@@ -3,6 +3,7 @@ from io import StringIO
 import json
 import logging
 import os
+from types import SimpleNamespace
 import unittest
 from unittest.mock import Mock, patch
 
@@ -64,6 +65,9 @@ class WorkerStartupLoggingTests(unittest.TestCase):
             **{"MJOBS_" + category.upper() + "_CONCURRENCY": "1"
                for category in entrypoint.CATEGORIES},
         }
+        # Only the dispatcher runs inline. The real Store also uses Thread
+        # and Event for database deadlines and must retain both primitives.
+        dispatcher = SimpleNamespace(Event=lambda: stopped, Thread=inline_thread)
         logger = logging.getLogger("mjobs.operations")
         previous_level = logger.level
         # Isolate real logger initialization without closing the caller's
@@ -72,8 +76,7 @@ class WorkerStartupLoggingTests(unittest.TestCase):
                 patch.object(logger, "propagate", False), \
                 patch.dict(os.environ, environment), \
                 patch("workers.main.configure_operation_logger", side_effect=configure), \
-                patch("workers.main.threading.Event", return_value=stopped), \
-                patch("workers.main.threading.Thread", side_effect=inline_thread), \
+                patch.object(entrypoint, "threading", dispatcher), \
                 patch("workers.main.Redis.from_url", side_effect=redis_connection), \
                 patch("workers.main.Worker", return_value=worker):
             logger.setLevel(logging.WARNING)

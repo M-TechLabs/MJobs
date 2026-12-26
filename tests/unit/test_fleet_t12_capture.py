@@ -109,7 +109,6 @@ def test_deadline_expiry_during_mask_setup_prevents_capture(monkeypatch):
 
 def test_failure_package_readback_and_next_capture_are_isolated(tmp_path):
     import json
-    from pathlib import Path
     from services.applications.debug_capture import capture_browser_failure
 
     page = Mock()
@@ -127,7 +126,8 @@ def test_failure_package_readback_and_next_capture_are_isolated(tmp_path):
     assert "SYNTHETIC_PRIVATE" not in (first / "metadata.json").read_text()
 
     def write_capture(**kwargs):
-        Path(kwargs["path"]).write_bytes(b"synthetic-redacted-layout")
+        assert "path" not in kwargs
+        return b"synthetic-redacted-layout"
 
     page.screenshot.side_effect = write_capture
     second = capture_browser_failure(

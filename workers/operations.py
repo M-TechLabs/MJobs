@@ -19,6 +19,7 @@ from services.automation.queue_pause import (
 )
 from packages.domain.operation_types import validate_operation_type
 from packages.persistence import models as m
+from packages.persistence.bounds import DatabaseOperationTimeout
 from packages.persistence.store import now, identity
 from services.audit_history import record_application_preparation_event
 from workers.operation_log_context import resolve_operation_log_context
@@ -660,10 +661,10 @@ def check_source_transport_cancelled(store, operation_id, attempt_count, local_c
 def _read_operation_control(store, operation_id):
     """Bound SQL lock contention on this read's owned connection.
 
-    Store queue pools separately limit capacity waiting to one second. Neither
-    limit certifies connection creation, pre-ping, DNS/network or close/reset.
-    This read never changes the engine's shared configuration or turns an
-    unavailable read into cancellation authorization.
+    Store queue pools separately limit capacity waiting to one second, and
+    Store lifecycle bounds cover connect/DNS, pre-ping, network, reset and
+    finalization. This read never changes the engine's shared configuration or
+    turns an unavailable read into cancellation authorization.
     """
     try:
         with store.engine.connect() as connection:
@@ -722,7 +723,7 @@ def _read_operation_control(store, operation_id):
                     # The value came from SQLite's integer PRAGMA, never input.
                     connection.exec_driver_sql(f"PRAGMA busy_timeout = {int(previous_busy_timeout)}")
                 # PostgreSQL SET LOCAL is reverted by the owned rollback/close.
-    except (DBAPIError, PoolTimeoutError):
+    except (DBAPIError, PoolTimeoutError, DatabaseOperationTimeout):
         raise OperationControlUnavailable() from None
 
 
