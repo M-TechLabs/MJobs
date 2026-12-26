@@ -18,6 +18,7 @@ from sqlalchemy import insert, select
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity
+from services.company_discovery.domains import record_company_domain
 from services.company_discovery.flywheel import discover_company_source
 from services.company_discovery.public_client import HTTPStatusError, PublicCompanyClient
 from services.company_discovery.sources import list_company_job_sources
@@ -34,6 +35,7 @@ from services.discovery.sources.contract import (
 from services.discovery.sources.errors import SourceError
 from tests.integration.test_greenhouse import RAW as GREENHOUSE_RAW
 from tests.integration.test_spine import PROFILE
+from tests.unit.test_company_ats_provider_contracts import SYNTHETIC_ATS_CASES
 from tests.unit.test_source_adapter_contract_sustain_223 import FIXTURES
 from tests.unit.test_lever_source import posting as LEVER_RAW
 
@@ -177,8 +179,11 @@ class _OfflinePublicClient(PublicCompanyClient):
         return SimpleNamespace(url=url, text=self.pages[url], headers=headers)
 
 
+@pytest.mark.parametrize("feed_page", [
+    "same-page", "homepage", "earlier-career-page", "no-qualifying-board",
+])
 def test_discovery_prefers_official_ats_api_over_advertised_feeds_without_browser(
-    tmp_path, monkeypatch
+    tmp_path, monkeypatch, feed_page
 ):
     _forbid_browser(monkeypatch)
     store = _fixture_store(tmp_path, "discover-api-precedence.db", mode="PERSONAL")
@@ -202,17 +207,39 @@ def test_discovery_prefers_official_ats_api_over_advertised_feeds_without_browse
                 last_verified_at="2026-12-12T00:00:00Z",
                 evidence=["synthetic:verified-domain"],
             ))
-        client = _OfflinePublicClient({
-            f"{origin}/": '<html><body><a href="/careers">Careers</a></body></html>',
-            f"{origin}/careers": (
-                "<html><head>"
-                '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
-                '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
-                "</head><body>"
-                '<script src="https://boards.greenhouse.io/embed/job_board/js?for=employerex"></script>'
-                "</body></html>"
-            ),
-        })
+        homepage, careers, earlier_careers = f"{origin}/", f"{origin}/careers", f"{origin}/jobs"
+        feeds = (
+            '<link rel="alternate" type="application/feed+json" title="Jobs" href="/jobs.json">'
+            '<link rel="alternate" type="application/rss+xml" title="Jobs" href="/jobs.xml">'
+        )
+        pages = {
+            homepage: '<a href="/careers">Careers</a>',
+            careers: '<script src="https://boards.greenhouse.io/embed/job_board/js?for=employerex"></script>',
+            # Serve a valid competing endpoint so a priority regression enrolls
+            # the wrong source rather than passing because the feed is unavailable.
+            f"{origin}/jobs.json": json.dumps({
+                "version": "https://jsonfeed.org/version/1.1",
+                "items": [{"id": "feed-1", "title": "Feed Engineer",
+                           "url": f"{origin}/posting/1", "content_text": "Python role"}],
+            }),
+            f"{origin}/posting/1": "<h1>Feed Engineer</h1>",
+        }
+        expected_requests = [homepage, careers]
+        if feed_page == "same-page":
+            pages[careers] += feeds
+        elif feed_page == "homepage":
+            pages[homepage] += feeds
+        elif feed_page in {"earlier-career-page", "no-qualifying-board"}:
+            pages[homepage] = '<a href="/jobs">Jobs</a>' + pages[homepage]
+            pages[earlier_careers] = feeds
+            expected_requests.insert(1, earlier_careers)
+        statuses = {}
+        if feed_page == "no-qualifying-board":
+            statuses[careers] = 404
+            expected_requests.extend([
+                f"{origin}/jobs.json", f"{origin}/posting/1", f"{origin}/jobs.xml",
+            ])
+        client = _OfflinePublicClient(pages, statuses=statuses)
         real_collect = collect_source
 
         def _offline_collect(s, sid, pid, pv=None, *, check=None, transport=None, **kwargs):
@@ -233,13 +260,86 @@ def test_discovery_prefers_official_ats_api_over_advertised_feeds_without_browse
             client,
             profile_id=PROFILE["id"],
         )
-        assert result["provider"] == "greenhouse"
+        provider, strategy = (("json_feed", "PUBLIC_JSON") if feed_page == "no-qualifying-board"
+                              else ("greenhouse", "API"))
         sources = list_company_job_sources(store, result["company"]["company_id"])
         assert len(sources) == 1
-        assert sources[0]["provider"] == "greenhouse"
-        assert sources[0]["collection_strategy"] == "API"
+        assert result["provider"] == sources[0]["provider"] == provider
+        assert sources[0]["collection_strategy"] == strategy
         assert store.count("job_postings") == 1
-        assert client.requests == [f"{origin}/", f"{origin}/careers"]
+        assert client.requests == expected_requests
+    finally:
+        store.engine.dispose()
+
+
+_ATS_ENDPOINTS = {
+    "greenhouse": "https://boards-api.greenhouse.io/v1/boards/acme/jobs",
+    "lever": "https://api.eu.lever.co/v0/postings/acme",
+    "workable": "https://apply.workable.com/api/v1/widget/accounts/acme",
+    "recruitee": "https://acme.recruitee.com/api/offers",
+    "smartrecruiters": "https://api.smartrecruiters.com/v1/companies/acme/postings",
+}
+
+
+@pytest.mark.parametrize(
+    "provider,board_html,tenant,job_payload",
+    [pytest.param(*case, id=case[0]) for case in SYNTHETIC_ATS_CASES],
+)
+def test_qualifying_tenant_collects_from_linked_ats_without_feed_or_browser(
+    tmp_path, monkeypatch, provider, board_html, tenant, job_payload,
+):
+    _forbid_browser(monkeypatch)
+    origin = "https://employer.example"
+    homepage, careers = f"{origin}/", f"{origin}/careers"
+    client = _OfflinePublicClient({
+        homepage: ('<a href="/careers">Careers</a>'
+                   '<link rel="alternate" type="application/feed+json" title="Jobs" href="/jobs.json">'),
+        careers: board_html,
+    })
+    endpoint = _ATS_ENDPOINTS[provider]
+    request_url = f"{endpoint}/" if provider == "recruitee" else endpoint
+    responses = {request_url: job_payload}
+    if provider == "greenhouse":
+        responses[endpoint.removesuffix("/jobs")] = {"name": "Acme"}
+    if provider == "smartrecruiters":
+        responses[f"{endpoint}/{job_payload['id']}"] = job_payload
+        responses[endpoint] = {
+            "limit": 50, "offset": 0, "totalFound": 1,
+            "content": [{key: job_payload[key] for key in ("id", "name", "company")}],
+        }
+    provider_requests = []
+
+    def respond(request):
+        assert request.method == "GET"
+        url = str(request.url.copy_with(query=None))
+        provider_requests.append(url)
+        assert url in responses
+        return httpx.Response(200, json=responses[url])
+
+    def offline_collect(*args, **kwargs):
+        return collect_source(*args, **kwargs, transport=httpx.MockTransport(respond))
+
+    monkeypatch.setattr("services.discovery.sources.collect.collect_source", offline_collect)
+    store = _fixture_store(tmp_path, "qualifying-ats.db", mode="PERSONAL")
+    try:
+        company_id = identity("company", "employer-example")
+        with store.engine.begin() as connection:
+            connection.execute(insert(m.companies).values(
+                id=company_id, name="Employer Example", domain="employer.example"))
+        record_company_domain(
+            store, company_id, "employer.example", "VERIFIED_EXISTING_DOMAIN",
+            ["synthetic:verified-domain"],
+        )
+        result = discover_company_source(
+            store, {"company_name": "Employer Example", "company_website": homepage},
+            client, profile_id=PROFILE["id"],
+        )
+        assert result["jobs_imported"] == store.count("job_postings") == 1
+        source, = list_company_job_sources(store, company_id)
+        assert (source["provider"], source["tenant"], source["endpoint"]) == (provider, tenant, endpoint)
+        assert source["collection_strategy"] == "API"
+        assert client.requests == [homepage, careers]
+        assert sorted(provider_requests) == sorted(responses)
     finally:
         store.engine.dispose()
 

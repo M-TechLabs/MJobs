@@ -69,7 +69,7 @@ def test_recorded_provider_endpoints_build_from_contracts(provider, tenant, endp
     assert _endpoint(tenant, provider) == endpoint
 
 
-@pytest.mark.parametrize("provider,html,tenant,job_payload", [
+SYNTHETIC_ATS_CASES = [
     (
         "greenhouse",
         '<a href="https://boards.greenhouse.io/acme">Jobs</a>',
@@ -117,7 +117,10 @@ def test_recorded_provider_endpoints_build_from_contracts(provider, tenant, endp
          "location": {"city": "Remote", "country": "US"},
          "jobAd": {"sections": {"jobDescription": {"text": "Python role"}}}},
     ),
-])
+]
+
+
+@pytest.mark.parametrize("provider,html,tenant,job_payload", SYNTHETIC_ATS_CASES)
 def test_contract_extracts_synthetic_tenant_and_collects_through_registered_adapter(
         provider, html, tenant, job_payload):
     contract = public_ats_provider_contract(provider)
