@@ -67,6 +67,18 @@ class DedupeSignalTests(unittest.TestCase):
         self.assertEqual(left, right)
         self.assertEqual(left, "https://ats.example.com/jobs/123?foo=bar")
 
+    def test_application_url_canonicalization_removes_ats_and_ad_tracking_params(self):
+        expected = "https://boards.greenhouse.io/acme/jobs/123?gh_jid=123&job_id=99"
+        variants = (
+            "https://boards.greenhouse.io/acme/jobs/123?gh_jid=123&job_id=99&utm_source=dice&trk=abc",
+            "https://boards.greenhouse.io/acme/jobs/123?gh_jid=123&job_id=99&gh_src=hiringcafe&fbclid=fb123",
+            "https://boards.greenhouse.io/acme/jobs/123?gh_jid=123&job_id=99&lever-source=remoterocket&ref=rr1&gclid=g123",
+            "https://boards.greenhouse.io/acme/jobs/123?gh_jid=123&job_id=99&msclkid=m1&li_fat_id=l1&mc_cid=c1&mc_eid=e1",
+        )
+        for url in variants:
+            with self.subTest(url=url):
+                self.assertEqual(canonical_application_url(url), expected)
+
     def test_company_name_alone_never_establishes_identity(self):
         result = company_identity_signals(
             {"name": "Acme Corporation"},
