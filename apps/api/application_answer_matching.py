@@ -230,7 +230,8 @@ def create_application_answer_matching_router(
             raise HTTPException(422, {"code": "ANSWER_MATCH_INVALID_REVIEW_FINGERPRINT"})
         question = payload["question"].strip()
         explicit_question = recognize_explicit_question(question)
-        if is_review_sensitive_question(question) and explicit_question is None:
+        if is_review_sensitive_question(question) and (
+                explicit_question is None or payload.get("draft_with_ai") is True):
             raise HTTPException(422, {
                 "code": "ANSWER_MATCH_SENSITIVE_QUESTION",
                 "review_gate": {

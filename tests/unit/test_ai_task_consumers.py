@@ -131,9 +131,9 @@ class RequirementExtractionConsumerTests(unittest.TestCase):
                 "source_details": {},
             }, router_factory=Profiles())
             self.assertEqual(captured["job"]["attributes"]["required_skills"],
-                             ["Active Directory"])
-            self.assertEqual(captured["job"]["attributes"]["preferred_skills"],
                              ["Windows Server"])
+            self.assertEqual(captured["job"]["attributes"]["preferred_skills"],
+                             ["Active Directory"])
             self.assertEqual(len(calls), 1)
             self.assertEqual(calls[0]["requirement_extraction"]["model"],
                              "synthetic-requirement")
@@ -185,6 +185,45 @@ class RequirementExtractionConsumerTests(unittest.TestCase):
                              ["Windows Server"])
             self.assertEqual(failed["job"]["attributes"]["preferred_skills"],
                              ["Active Directory"])
+            store.engine.dispose()
+
+    def test_model_may_refine_only_unknown_requirements_without_changing_explicit_strengths(self):
+        from packages.persistence.store import Store
+
+        with tempfile.TemporaryDirectory(prefix="mjobs-requirement-refine-") as directory:
+            store = Store(f"sqlite:///{(Path(directory) / 'jobs.db').as_posix()}")
+            store.migrate()
+            store.save_profile(copy.deepcopy(PROFILE))
+            store.save_ai_task_settings("fixture", {
+                "requirement_extraction": {
+                    "provider": "openai", "model": "synthetic-requirement",
+                },
+            })
+            provider = _StructuredProvider({"items": [
+                {"skill": "Windows Server", "strength": "REQUIRED"},
+                {"skill": "Active Directory", "strength": "PREFERRED"},
+                {"skill": "Docker", "strength": "NICE_TO_HAVE"},
+            ]})
+            captured = capture_manual_job(store, {
+                "request_id": "ai-requirement-refine",
+                "profile_id": "fixture",
+                "title": "Systems Administrator",
+                "company": "Synthetic Company",
+                "description": (
+                    "Required: Windows Server. Preferred: Active Directory. "
+                    "Docker is used by the team."
+                ),
+                "reference_url": "https://jobs.example.test/requirement-refine",
+                "source_details": {},
+            }, router_factory=lambda configuration: AITaskRouter(
+                configuration,
+                provider_factory=lambda _name: provider,
+            ))
+            attributes = captured["job"]["attributes"]
+            self.assertEqual(attributes["required_skills"], ["Windows Server"])
+            self.assertEqual(attributes["preferred_skills"], ["Active Directory"])
+            self.assertEqual(attributes["nice_to_have_skills"], ["Docker"])
+            self.assertEqual(provider.calls[0]["task"], "requirement_extraction")
             store.engine.dispose()
 
 

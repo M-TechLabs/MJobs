@@ -56,6 +56,7 @@ class _StandInProvider:
             return json.dumps({"items": [
                 {"skill": "Windows Server", "strength": "PREFERRED"},
                 {"skill": "Active Directory", "strength": "REQUIRED"},
+                {"skill": "Docker", "strength": "REQUIRED"},
             ]})
         if task == "cover_letters":
             return json.dumps({"fact_ids": ["sql"]})
@@ -185,8 +186,8 @@ class AITaskConsumerBrowserTests(unittest.TestCase):
                         page.get_by_role("textbox", name="Company", exact=True).fill(
                             "Synthetic Requirement Company")
                         page.get_by_label("Job description", exact=True).fill(
-                            "Required Qualifications:\nWindows Server\n"
-                            "Preferred Qualifications:\nActive Directory")
+                            "Required: Windows Server. Preferred: Active Directory. "
+                            "Docker is used by the team.")
                         page.get_by_label("Job reference URL", exact=True).fill(
                             "https://jobs.example.test/ai-task-consumers/requirement")
                         with page.expect_response(
@@ -200,8 +201,9 @@ class AITaskConsumerBrowserTests(unittest.TestCase):
                             has_text="Systems Administrator").click()
                         strengths = page.locator(".job-detail").get_by_role(
                             "list", name="Skill match explanation")
-                        expect(strengths).to_contain_text("Windows Server — PREFERRED")
-                        expect(strengths).to_contain_text("Active Directory — REQUIRED")
+                        expect(strengths).to_contain_text("Windows Server — REQUIRED")
+                        expect(strengths).to_contain_text("Active Directory — PREFERRED")
+                        expect(strengths).to_contain_text("Docker — UNKNOWN")
                         requirement_calls = [
                             call for call in calls
                             if call["task"] == "requirement_extraction"

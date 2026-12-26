@@ -447,10 +447,27 @@ def capture_manual_job(store, submitted: dict, *, router_factory=None) -> dict:
                     )
                     if classified["status"] == "READY":
                         strengths = classified["classifications"]
-                        skill_requirements = [
-                            {**row, "strength": strengths.get(row["skill"], row["strength"])}
+                        explicit = {
+                            row["skill"]: row["strength"]
                             for row in skill_requirements
-                        ]
+                            if row["strength"] != "UNKNOWN"
+                        }
+                        # Explicit posting wording is authoritative. A model
+                        # response that contradicts it is discarded entirely;
+                        # otherwise only ambiguous UNKNOWN rows may be refined.
+                        if all(strengths.get(skill) == strength
+                               for skill, strength in explicit.items()):
+                            skill_requirements = [
+                                {
+                                    **row,
+                                    "strength": (
+                                        row["strength"]
+                                        if row["strength"] != "UNKNOWN"
+                                        else strengths.get(row["skill"], row["strength"])
+                                    ),
+                                }
+                                for row in skill_requirements
+                            ]
         except Exception:
             # Deterministic parsing remains the safe fallback for capture.
             pass

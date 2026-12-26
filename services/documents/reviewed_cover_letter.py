@@ -473,6 +473,17 @@ def materialize_reviewed_preview(
             or "\r" in text or "\x00" in text
             or hashlib.sha256(text.encode("utf-8")).hexdigest() != preview_sha256):
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PREVIEW_MISMATCH")
+    preferred_fact_ids = None
+    ai_task = preview.get("ai_task")
+    if isinstance(ai_task, dict) and ai_task.get("status") == "READY":
+        selected = ai_task.get("selected_fact_ids")
+        if (not isinstance(selected, list) or not selected
+                or any(not isinstance(fact_id, str) or not fact_id.strip()
+                       for fact_id in selected)
+                or len(set(selected)) != len(selected)
+                or preview.get("fact_ids") != selected):
+            raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PREVIEW_MISMATCH")
+        preferred_fact_ids = list(selected)
     application = store.application(application_id)
     if application["profile_id"] != profile["id"] or application["job_id"] != job["id"]:
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_SCOPE_MISMATCH")
@@ -493,8 +504,10 @@ def materialize_reviewed_preview(
             job.get("company")))
     generated_paragraphs, generated_context = build_cover_letter(
         profile, with_verified_company_identity(job), profile["facts"], preview["style"], preview["length"],
+        preferred_fact_ids=preferred_fact_ids,
     )
-    if "\n\n".join(generated_paragraphs) != preview["preview_text"]:
+    if ("\n\n".join(generated_paragraphs) != preview["preview_text"]
+            or generated_context["fact_ids"] != preview["fact_ids"]):
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PREVIEW_MISMATCH")
     paragraphs = generated_paragraphs if reviewed_text is None else text.splitlines()
     context = {
@@ -513,6 +526,8 @@ def materialize_reviewed_preview(
         "source_fact_fingerprints": preview["source_fact_fingerprints"],
         "company_claims": preview.get("company_claims", []),
     }
+    if preferred_fact_ids is not None:
+        context["ai_selected_fact_ids"] = list(preferred_fact_ids)
     if reviewed_text is None:
         claim_validation = validate_assertions(
             "cover-letter", paragraphs, profile, generated_context["fact_ids"], job["title"],
