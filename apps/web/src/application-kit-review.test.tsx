@@ -1,22 +1,29 @@
 // @vitest-environment jsdom
 import React, { act } from 'react';
 import { createRoot, type Root } from 'react-dom/client';
-import { fireEvent, getByRole } from '@testing-library/dom';
+import { createHash, webcrypto } from 'node:crypto';
+import { fireEvent, getByRole, waitFor } from '@testing-library/dom';
 import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
 import { renderToStaticMarkup } from 'react-dom/server';
 import { api } from './api';
 import {
   ApplicationKitReview,
   ApplicationKitReviewView,
+  applicationKitArtifactDownloads,
   applicationKitLatestManifestPath,
   applicationKitManifestDownloadName,
   applicationKitManifestPath,
+  fetchApplicationKitArtifact,
   serializeApplicationKitManifest,
   type ApplicationKitManifest,
 } from './application-kit-review';
 
-vi.mock('./api', () => ({ api: vi.fn() }));
+vi.mock('./api', async importOriginal => {
+  const actual = await importOriginal<typeof import('./api')>();
+  return { ...actual, api: vi.fn() };
+});
 const mockedApi = vi.mocked(api);
+const sha = (value: string | Uint8Array) => createHash('sha256').update(value).digest('hex');
 
 const manifest: ApplicationKitManifest = {
   manifest_id: 'abc', review_required: true, mode: 'PREPARATION_ONLY',
@@ -28,6 +35,58 @@ const manifest: ApplicationKitManifest = {
       answers: [{ answer_id: 'x#1', review_required: true }] },
   },
 };
+
+const PROFILE_ID = 'p 1';
+const APPLICATION_ID = 'a/2';
+const PROFILE_VERSION = 'b'.repeat(64);
+const JOB_ID = 'job-1';
+const JOB_FINGERPRINT = 'c'.repeat(64);
+const ARTIFACT_BINDING = {
+  profile_id: PROFILE_ID,
+  profile_version: PROFILE_VERSION,
+  job_id: JOB_ID,
+  job_fingerprint: JOB_FINGERPRINT,
+};
+
+function completeDownloadManifest(): ApplicationKitManifest {
+  return {
+    manifest_id: 'd'.repeat(64),
+    identity_sha256: 'd'.repeat(64),
+    manifest_version: 3,
+    created_at: '2026-12-26T00:00:00Z',
+    application_id: APPLICATION_ID,
+    profile: { id: PROFILE_ID, version: PROFILE_VERSION },
+    job: { id: JOB_ID, fingerprint: JOB_FINGERPRINT },
+    review_required: true,
+    mode: 'PREPARATION_ONLY',
+    submission_authorized: false,
+    send_authorized: false,
+    artifacts: {
+      tailored_resume: {
+        artifact_type: 'tailored_resume', state: 'ready', review_required: false,
+        artifact_id: 'resume-id', version: 2, ...ARTIFACT_BINDING,
+        sha256: { pdf: '1'.repeat(64), docx: '2'.repeat(64), txt: '3'.repeat(64) },
+      },
+      cover_letter: {
+        artifact_type: 'cover_letter', state: 'ready', review_required: false,
+        artifact_id: 'letter-id', version: 2, ...ARTIFACT_BINDING,
+        sha256: { pdf: '4'.repeat(64), docx: '5'.repeat(64), txt: '6'.repeat(64) },
+      },
+      draft_answers: {
+        artifact_type: 'draft_answers', state: 'review_required', review_required: true,
+        states: ['sensitive_review', 'unsupported'],
+        artifact_id: 'answers-id', version: 1, ...ARTIFACT_BINDING,
+        sha256: { txt: '7'.repeat(64) },
+        answers: [{ answer_id: 'x#1', version: 1, review_required: true }],
+      },
+      follow_up: {
+        artifact_type: 'follow_up', state: 'review_required', review_required: true,
+        states: ['pending_fact'], artifact_id: 'f'.repeat(64), version: 1,
+        ...ARTIFACT_BINDING, sha256: { txt: '8'.repeat(64) },
+      },
+    },
+  };
+}
 
 describe('application kit review', () => {
   it('builds a profile- and application-scoped manifest path', () => {
@@ -102,6 +161,235 @@ describe('application kit review', () => {
   });
 });
 
+describe('application kit artifact downloads', () => {
+  it('builds exact bound paths, MIME types and filenames for supported artifacts', () => {
+    const downloads = applicationKitArtifactDownloads(
+      completeDownloadManifest(), PROFILE_ID, APPLICATION_ID,
+    );
+    expect(downloads.map(({ key, artifact_name, format, mime, path, sha256, filename }) => (
+      { key, artifact_name, format, mime, path, sha256, filename }
+    ))).toEqual([
+      {
+        key: 'tailored_resume:pdf', artifact_name: 'tailored_resume', format: 'pdf',
+        mime: 'application/pdf', path: '/profiles/p%201/documents/resume-id/pdf',
+        sha256: '1'.repeat(64), filename: 'resume-v2.pdf',
+      },
+      {
+        key: 'tailored_resume:docx', artifact_name: 'tailored_resume', format: 'docx',
+        mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        path: '/profiles/p%201/documents/resume-id/docx',
+        sha256: '2'.repeat(64), filename: 'resume-v2.docx',
+      },
+      {
+        key: 'tailored_resume:txt', artifact_name: 'tailored_resume', format: 'txt',
+        mime: 'text/plain', path: '/profiles/p%201/documents/resume-id/txt',
+        sha256: '3'.repeat(64), filename: 'resume-v2.txt',
+      },
+      {
+        key: 'cover_letter:pdf', artifact_name: 'cover_letter', format: 'pdf',
+        mime: 'application/pdf', path: '/profiles/p%201/documents/letter-id/pdf',
+        sha256: '4'.repeat(64), filename: 'cover-letter-v2.pdf',
+      },
+      {
+        key: 'cover_letter:docx', artifact_name: 'cover_letter', format: 'docx',
+        mime: 'application/vnd.openxmlformats-officedocument.wordprocessingml.document',
+        path: '/profiles/p%201/documents/letter-id/docx',
+        sha256: '5'.repeat(64), filename: 'cover-letter-v2.docx',
+      },
+      {
+        key: 'cover_letter:txt', artifact_name: 'cover_letter', format: 'txt',
+        mime: 'text/plain', path: '/profiles/p%201/documents/letter-id/txt',
+        sha256: '6'.repeat(64), filename: 'cover-letter-v2.txt',
+      },
+      {
+        key: 'draft_answers:txt', artifact_name: 'draft_answers', format: 'txt',
+        mime: 'text/plain', path: '/profiles/p%201/documents/answers-id/txt',
+        sha256: '7'.repeat(64), filename: 'application-answer-export-v1.txt',
+      },
+      {
+        key: 'follow_up:txt', artifact_name: 'follow_up', format: 'txt',
+        mime: 'text/plain',
+        path: '/profiles/p%201/applications/a%2F2/application-kit-manifests/3/follow-up',
+        sha256: '8'.repeat(64), filename: 'follow-up-kit-v3.txt',
+      },
+    ]);
+  });
+
+  it('never exposes missing, malformed, stale, foreign or unsupported downloads', () => {
+    const missing = completeDownloadManifest();
+    missing.artifacts.tailored_resume = {
+      artifact_type: 'tailored_resume', state: 'missing', review_required: false,
+    };
+    missing.artifacts.follow_up = {
+      artifact_type: 'follow_up', state: 'missing', review_required: false,
+    };
+    expect(applicationKitArtifactDownloads(missing, PROFILE_ID, APPLICATION_ID)
+      .map(download => download.key)).toEqual([
+        'cover_letter:pdf', 'cover_letter:docx', 'cover_letter:txt',
+        'draft_answers:txt',
+      ]);
+
+    const allKeys = applicationKitArtifactDownloads(
+      completeDownloadManifest(), PROFILE_ID, APPLICATION_ID,
+    ).map(download => download.key);
+    const coverKeys = allKeys.filter(key => key.startsWith('cover_letter:'));
+    const without = (...keys: string[]) => allKeys.filter(key => !keys.includes(key));
+    const cases: Array<[string, (value: ApplicationKitManifest) => void, string[]]> = [
+      ['wrong manifest application', value => { value.application_id = 'other'; }, []],
+      ['missing manifest version', value => { delete value.manifest_version; }, []],
+      ['submission authorized', value => {
+        (value as { submission_authorized: boolean }).submission_authorized = true;
+      }, []],
+      ['sending authorized', value => {
+        (value as { send_authorized: boolean }).send_authorized = true;
+      }, []],
+      ['wrong mode', value => { value.mode = 'LIVE'; }, []],
+      ['wrong profile', value => { value.profile = { id: 'other', version: PROFILE_VERSION }; }, []],
+      ['wrong profile version', value => {
+        value.artifacts.cover_letter.profile_version = 'old';
+      }, without(...coverKeys)],
+      ['foreign artifact profile', value => {
+        value.artifacts.cover_letter.profile_id = 'other';
+      }, without(...coverKeys)],
+      ['foreign artifact job', value => {
+        value.artifacts.cover_letter.job_id = 'other';
+      }, without(...coverKeys)],
+      ['stale draft fingerprint', value => {
+        value.artifacts.draft_answers.job_fingerprint = 'old';
+      }, without('draft_answers:txt')],
+      ['missing follow-up fingerprint', value => {
+        delete value.artifacts.follow_up.job_fingerprint;
+      }, without('follow_up:txt')],
+      ['unsupported state', value => {
+        value.artifacts.cover_letter.state = 'unsupported';
+      }, without(...coverKeys)],
+      ['stale review state', value => {
+        value.artifacts.cover_letter.states = ['stale'];
+      }, without(...coverKeys)],
+      ['foreign review state', value => {
+        value.artifacts.cover_letter.states = ['foreign'];
+      }, without(...coverKeys)],
+      ['mismatched artifact type', value => {
+        value.artifacts.cover_letter.artifact_type = 'resume';
+      }, without(...coverKeys)],
+      ['invalid version', value => {
+        value.artifacts.cover_letter.version = 0;
+      }, without(...coverKeys)],
+      ['missing artifact id', value => {
+        value.artifacts.cover_letter.artifact_id = '';
+      }, without(...coverKeys)],
+      ['malformed digest', value => {
+        value.artifacts.cover_letter.sha256 = { txt: 'bad' };
+      }, without(...coverKeys)],
+      ['unsupported format', value => {
+        value.artifacts.cover_letter.sha256 = { exe: '9'.repeat(64) };
+      }, without(...coverKeys)],
+    ];
+    for (const [name, mutate, expected] of cases) {
+      const value = completeDownloadManifest();
+      mutate(value);
+      expect(applicationKitArtifactDownloads(value, PROFILE_ID, APPLICATION_ID)
+        .map(download => download.key), name).toEqual(expected);
+    }
+  });
+
+  it('renders download controls only for available bound artifacts and keeps warnings', () => {
+    const onDownloadArtifact = vi.fn();
+    const complete = renderToStaticMarkup(
+      <ApplicationKitReviewView manifest={completeDownloadManifest()} error={null} loading={false}
+        onPrepare={() => {}} profileId={PROFILE_ID} applicationId={APPLICATION_ID}
+        onDownloadArtifact={onDownloadArtifact} />);
+    for (const label of ['Download Tailored resume PDF', 'Download Tailored resume DOCX',
+      'Download Tailored resume TXT', 'Download Cover letter PDF', 'Download Cover letter DOCX',
+      'Download Cover letter TXT', 'Download Draft answers TXT',
+      'Download Follow-up draft TXT']) {
+      expect(complete).toContain(label);
+    }
+    expect((complete.match(/<button/g) ?? []).length).toBe(10);
+    expect(complete).toContain('Pending fact approval');
+    expect(complete).toContain('Sensitive answer review required');
+    expect(complete).toContain('Unsupported artifact');
+    expect(complete).toContain('Submission and sending are not authorized from this review.');
+    expect(complete).not.toMatch(/<button[^>]*>[^<]*(?:submit|send|apply)/i);
+
+    const missing = completeDownloadManifest();
+    missing.artifacts.tailored_resume = {
+      artifact_type: 'tailored_resume', state: 'missing', review_required: false,
+    };
+    missing.artifacts.cover_letter = {
+      artifact_type: 'cover_letter', state: 'missing', review_required: false,
+    };
+    missing.artifacts.draft_answers = {
+      artifact_type: 'draft_answers', state: 'missing', review_required: false,
+    };
+    missing.artifacts.follow_up = {
+      artifact_type: 'follow_up', state: 'missing', review_required: false,
+    };
+    const noDownloads = renderToStaticMarkup(
+      <ApplicationKitReviewView manifest={missing} error={null} loading={false}
+        onPrepare={() => {}} profileId={PROFILE_ID} applicationId={APPLICATION_ID}
+        onDownloadArtifact={onDownloadArtifact} />);
+    expect(noDownloads).toContain('Not prepared yet (missing)');
+    expect(noDownloads).not.toContain('Download Tailored resume');
+    expect(noDownloads).not.toContain('Download Follow-up draft');
+    expect((noDownloads.match(/<button/g) ?? []).length).toBe(2);
+  });
+
+  describe('fetchApplicationKitArtifact', () => {
+    beforeEach(() => { vi.stubGlobal('crypto', webcrypto); });
+    afterEach(() => { vi.unstubAllGlobals(); });
+
+    function download(overrides: Record<string, unknown> = {}) {
+      const bytes = new TextEncoder().encode('SYNTHETIC_KIT_ARTIFACT_BYTES');
+      return {
+        download: {
+          key: 'draft_answers:txt', artifact_name: 'draft_answers', label: 'Draft answers',
+          format: 'txt' as const, mime: 'text/plain',
+          path: '/profiles/p%201/documents/answers-id/txt', sha256: sha(bytes),
+          filename: 'application-answer-export-v1.txt',
+          ...overrides,
+        },
+        bytes,
+      };
+    }
+
+    it('verifies GET path, Accept, MIME and exact SHA-256 before returning bytes', async () => {
+      const { download: item, bytes } = download();
+      const fetcher = vi.fn<typeof fetch>(async () => new Response(bytes, {
+        status: 200, headers: { 'Content-Type': 'text/plain; charset=utf-8' },
+      }));
+      const blob = await fetchApplicationKitArtifact(item, fetcher);
+      expect(blob.size).toBe(bytes.length);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+      const [input, init] = fetcher.mock.calls[0];
+      expect(input).toBe(item.path);
+      expect(init?.method).toBe('GET');
+      expect((init?.headers as Record<string, string>).Accept).toBe('text/plain');
+      expect(init?.signal).toBeInstanceOf(AbortSignal);
+    });
+
+    it.each([
+      ['wrong MIME', () => new Response('SYNTHETIC_KIT_ARTIFACT_BYTES', {
+        status: 200, headers: { 'Content-Type': 'application/json' },
+      }), /APPLICATION_KIT_ARTIFACT_MIME_MISMATCH/],
+      ['changed bytes', () => new Response('CHANGED_KIT_ARTIFACT_BYTES', {
+        status: 200, headers: { 'Content-Type': 'text/plain' },
+      }), /APPLICATION_KIT_ARTIFACT_HASH_MISMATCH/],
+      ['empty bytes', () => new Response('', {
+        status: 200, headers: { 'Content-Type': 'text/plain' },
+      }), /APPLICATION_KIT_ARTIFACT_EMPTY/],
+      ['http error', () => new Response('{"detail":"private"}', {
+        status: 409, headers: { 'Content-Type': 'application/json' },
+      }), /APPLICATION_KIT_ARTIFACT_DOWNLOAD_FAILED/],
+    ])('rejects %s without returning bytes', async (_name, response, message) => {
+      const { download: item } = download();
+      const fetcher = vi.fn<typeof fetch>(async () => response());
+      await expect(fetchApplicationKitArtifact(item, fetcher)).rejects.toThrow(message);
+      expect(fetcher).toHaveBeenCalledTimes(1);
+    });
+  });
+});
+
 describe('ApplicationKitReview connected', () => {
   let container: HTMLDivElement;
   let root: Root;
@@ -136,5 +424,98 @@ describe('ApplicationKitReview connected', () => {
     expect(mockedApi).toHaveBeenCalledWith(
       '/profiles/p%201/applications/a%2F2/application-kit-manifest', { method: 'POST' });
     expect(container.textContent).toContain('Saved kit version 2');
+  });
+
+  it('downloads only an available bound artifact and never calls for missing ones', async () => {
+    const saved = completeDownloadManifest();
+    saved.artifacts.tailored_resume = {
+      artifact_type: 'tailored_resume', state: 'missing', review_required: false,
+    };
+    saved.artifacts.cover_letter = {
+      artifact_type: 'cover_letter', state: 'missing', review_required: false,
+    };
+    mockedApi.mockResolvedValue(saved);
+    const fetchArtifact = vi.fn(async (download: { mime: string }) => (
+      new Blob(['SYNTHETIC_ARTIFACT'], { type: download.mime })
+    ));
+    const saveArtifact = vi.fn();
+    await act(async () => {
+      root.render(<ApplicationKitReview profileId={PROFILE_ID} applicationId={APPLICATION_ID}
+        fetchArtifact={fetchArtifact} saveArtifact={saveArtifact} />);
+    });
+    await waitFor(() => {
+      expect(container.textContent).toContain('Saved kit version 3');
+    });
+    expect(() => getByRole(container, 'button', { name: 'Download Tailored resume PDF' })).toThrow();
+    expect(() => getByRole(container, 'button', { name: 'Download Cover letter TXT' })).toThrow();
+    const draft = getByRole(container, 'button', {
+      name: 'Download Draft answers TXT',
+    }) as HTMLButtonElement;
+    await act(async () => { fireEvent.click(draft); });
+    await waitFor(() => { expect(saveArtifact).toHaveBeenCalledTimes(1); });
+    expect(fetchArtifact).toHaveBeenCalledTimes(1);
+    expect(fetchArtifact.mock.calls[0][0]).toMatchObject({
+      key: 'draft_answers:txt',
+      path: '/profiles/p%201/documents/answers-id/txt',
+      mime: 'text/plain',
+      filename: 'application-answer-export-v1.txt',
+    });
+    expect(saveArtifact).toHaveBeenCalledWith(expect.any(Blob), 'application-answer-export-v1.txt');
+    expect(mockedApi.mock.calls.some(([path, init]) => (
+      String(path).endsWith('/application-kit-manifest') && init?.method === 'POST'
+    ))).toBe(false);
+  });
+
+  it('shows a fixed download error without saving bytes or leaking the failure', async () => {
+    mockedApi.mockResolvedValue(completeDownloadManifest());
+    const fetchArtifact = vi.fn(async () => {
+      throw new Error('PRIVATE_SERVER_FAILURE_DETAIL');
+    });
+    const saveArtifact = vi.fn();
+    await act(async () => {
+      root.render(<ApplicationKitReview profileId={PROFILE_ID} applicationId={APPLICATION_ID}
+        fetchArtifact={fetchArtifact} saveArtifact={saveArtifact} />);
+    });
+    await waitFor(() => {
+      expect(container.textContent).toContain('Saved kit version 3');
+    });
+    const button = getByRole(container, 'button', {
+      name: 'Download Follow-up draft TXT',
+    }) as HTMLButtonElement;
+    await act(async () => { fireEvent.click(button); });
+    await waitFor(() => {
+      expect(getByRole(container, 'alert').textContent).toContain(
+        'No file was saved. Reload the kit and try again.',
+      );
+    });
+    expect(container.textContent).not.toContain('PRIVATE_SERVER_FAILURE_DETAIL');
+    expect(saveArtifact).not.toHaveBeenCalled();
+    expect(fetchArtifact).toHaveBeenCalledTimes(1);
+    expect(button.hasAttribute('disabled')).toBe(false);
+  });
+
+  it('suppresses a late downloaded blob after the component unmounts', async () => {
+    mockedApi.mockResolvedValue(completeDownloadManifest());
+    let resolveDownload!: (blob: Blob) => void;
+    const fetchArtifact = vi.fn(() => new Promise<Blob>(resolve => {
+      resolveDownload = resolve;
+    }));
+    const saveArtifact = vi.fn();
+    await act(async () => {
+      root.render(<ApplicationKitReview profileId={PROFILE_ID} applicationId={APPLICATION_ID}
+        fetchArtifact={fetchArtifact} saveArtifact={saveArtifact} />);
+    });
+    await waitFor(() => {
+      expect(container.textContent).toContain('Saved kit version 3');
+    });
+    const button = getByRole(container, 'button', {
+      name: 'Download Draft answers TXT',
+    }) as HTMLButtonElement;
+    await act(async () => { fireEvent.click(button); });
+    expect(fetchArtifact).toHaveBeenCalledTimes(1);
+    await act(async () => { root.render(<p>Another screen</p>); });
+    resolveDownload(new Blob(['LATE_ARTIFACT'], { type: 'text/plain' }));
+    await act(async () => { await Promise.resolve(); });
+    expect(saveArtifact).not.toHaveBeenCalled();
   });
 });
