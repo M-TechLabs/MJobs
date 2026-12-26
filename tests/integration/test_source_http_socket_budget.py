@@ -229,6 +229,19 @@ def tcp_source(mode, *, tls_context=None, hold_tls_peer_observer=False):
 
 
 class SourceHttpSocketBudgetTests(unittest.TestCase):
+    def _assert_tcp_deadline(self, phases, connect_exit):
+        # Only the worker's timestamps count. The observer can wake later,
+        # and entering connect_tcp must never restart the operation budget.
+        origin = phases["deadline_configured_at"]
+        elapsed = connect_exit["at"] - origin
+        self.assertGreaterEqual(elapsed, 0)
+        self.assertLess(connect_exit["at"], origin + _TRANSPORT_DEADLINE_ASSERTION_SECONDS,
+                        f"TCP connect transport exceeded the operation deadline: "
+                        f"{elapsed:.3f}s; exit={connect_exit}")
+        self.assertEqual(connect_exit["fileno"], -1,
+                         f"Timed-out TCP connect retained its socket: exit={connect_exit}")
+        return elapsed
+
     def test_remotive_small_body_chunk_after_deadline_closes_response_before_check(self):
         closed = threading.Event()
         body_started = []
@@ -762,19 +775,10 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
                                 if mode == "connect-stall":
                                     # The worker records its exit timestamp before
                                     # signaling; only the observer wait gets slack.
-                                    self.assertTrue(connect_exited.wait(
-                                        _TRANSPORT_DEADLINE_ASSERTION_SECONDS
-                                        + _DEADLINE_OBSERVATION_SLACK_SECONDS),
-                                                    "TCP connect transport ignored the operation deadline")
-                                    transport_elapsed = (connect_exit["at"]
-                                                        - phases["deadline_configured_at"])
-                                    self.assertLess(transport_elapsed,
-                                                    _TRANSPORT_DEADLINE_ASSERTION_SECONDS,
-                                                    f"TCP connect transport exceeded the operation deadline: "
-                                                    f"{transport_elapsed:.3f}s; exit={connect_exit}")
-                                    self.assertEqual(connect_exit["fileno"], -1,
-                                                     f"Timed-out TCP connect retained its socket: "
-                                                     f"exit={connect_exit}")
+                                    require_phase(connect_exited, _TRANSPORT_DEADLINE_ASSERTION_SECONDS
+                                                  + _DEADLINE_OBSERVATION_SLACK_SECONDS,
+                                                  "TCP connect transport ignored the operation deadline")
+                                    transport_elapsed = self._assert_tcp_deadline(phases, connect_exit)
                                     # Terminal persistence is separately bounded:
                                     # loaded shards may schedule it after the
                                     # transport has already closed on deadline.
@@ -974,17 +978,35 @@ class SourceHttpSocketBudgetTests(unittest.TestCase):
     def test_worker_deadline_during_real_tcp_connect_stall(self):
         self.run_source("connect-stall", unwind_delay=.8)
 
+    def test_tcp_deadline_excludes_setup_but_never_spends_observer_slack(self):
+        phases = {"worker_entered_at": 0, "deadline_configured_at": 1.24}
+        self.assertAlmostEqual(self._assert_tcp_deadline(phases, {"at": 2.04, "fileno": -1}), .8)
+        # An exit exactly at the bound must fail even if floating point
+        # subtraction would round elapsed time down. The observer gets 2.2s.
+        for elapsed in (1.8, 1.9, 2.0):
+            with self.subTest(elapsed=elapsed), self.assertRaisesRegex(
+                    AssertionError, "TCP connect transport exceeded the operation deadline"):
+                self._assert_tcp_deadline(phases, {"at": 1.24 + elapsed, "fileno": -1})
+        with self.assertRaisesRegex(AssertionError, "retained its socket"):
+            self._assert_tcp_deadline(phases, {"at": 2.04, "fileno": 5})
+
     def test_tcp_deadline_oracle_rejects_delayed_transport_exit(self):
         connect_tcp = http_transport._Backend.connect_tcp
 
         def delayed_transport_exit(backend, *args, **kwargs):
+            entry = time.monotonic()
             try:
                 return connect_tcp(backend, *args, **kwargs)
             finally:
-                time.sleep(1.2)
+                # Deliberately exceed 1.8s from budget start, but land inside
+                # the 2.2s observer window even when the real stall returns
+                # early. Adding a fixed sleep to a delayed return can instead
+                # time out the observer and never exercise the exit timestamp.
+                while (remaining := entry + 2.0 - time.monotonic()) > 0:
+                    time.sleep(remaining)
 
         with patch.object(http_transport._Backend, "connect_tcp", delayed_transport_exit):
-            with self.assertRaisesRegex(AssertionError, "TCP connect transport .* operation deadline"):
+            with self.assertRaisesRegex(AssertionError, "TCP connect transport exceeded the operation deadline"):
                 self.run_source("connect-stall", worker_entry_delay=.55)
 
     def test_tls_deadline_oracle_rejects_delayed_transport_exit(self):
