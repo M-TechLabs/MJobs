@@ -78,6 +78,8 @@ _LIMITATIONS = [
     "Duplicate match captures and duplicate application events are deduplicated "
     "per campaign, job, or application; counts are observed lower bounds when "
     "outcomes are missing or run counts are absent.",
+    "Mock-target applications are local-only synthetic records included in the "
+    "totals and labelled separately; they are not real employer outcomes.",
 ]
 
 
@@ -511,7 +513,7 @@ def _application_events(connection, profile_id, apps_by_id, start, end):
     return raw_events
 
 
-def _public_event(event, configuration_version):
+def _public_event(event, configuration_version, target):
     return {
         "event_id": event["raw_id"],
         "application_id": event["application_id"],
@@ -519,6 +521,7 @@ def _public_event(event, configuration_version):
         "kind": event["kind"],
         "occurred_at": event["occurred_at"],
         "attribution": event["attribution"],
+        "target": target,
         "campaign_configuration_version": configuration_version,
     }
 
@@ -712,7 +715,9 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
     for key, entry in buckets.items():
         for (application_id, stage), (_, event) in deduplicated.get(key, {}).items():
             version = lineage[application_id]["configuration_version"]
-            entry[stage_fields[stage]].append(_public_event(event, version))
+            entry[stage_fields[stage]].append(_public_event(
+                event, version, apps_by_id[application_id]["target"],
+            ))
             entry["application_versions"].add(version)
 
     reports = []
@@ -791,6 +796,30 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
             if item["application_id"] not in outcome_app_ids
         ]
         outcome_unknown = len(unknown_outcomes)
+        local_only = {
+            "applications": sum(
+                1 for item in public_applications if item.get("target") == "MOCK"
+            ),
+            "responses": sum(
+                1 for item in responses if item.get("target") == "MOCK"
+            ),
+            "interviews": sum(
+                1 for item in interviews if item.get("target") == "MOCK"
+            ),
+            "outcomes": {
+                "offers": sum(1 for item in offers if item.get("target") == "MOCK"),
+                "rejections": sum(
+                    1 for item in rejections if item.get("target") == "MOCK"
+                ),
+                "withdrawals": sum(
+                    1 for item in withdrawals if item.get("target") == "MOCK"
+                ),
+                "unknown": sum(
+                    1 for item in unknown_outcomes
+                    if item.get("target") == "MOCK"
+                ),
+            },
+        }
         drilldown_runs, truncated_runs = _bounded(events)
         drilldown_matches, truncated_matches = _bounded(matches)
         drilldown_applications, truncated_apps = _bounded(public_applications)
@@ -847,6 +876,7 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
                 "withdrawals": len(withdrawals),
                 "unknown": outcome_unknown,
             },
+            "local_only": local_only,
             "configurations": sorted(
                 report_configurations.values(),
                 key=lambda item: (item.get("updated_at", ""), item.get("name", "")),

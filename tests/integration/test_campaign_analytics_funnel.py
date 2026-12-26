@@ -464,6 +464,10 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
         self.assertEqual(feed_a["outcomes"], {
             "offers": 1, "rejections": 1, "withdrawals": 0, "unknown": 0,
         })
+        self.assertEqual(feed_a["local_only"], {
+            "applications": 0, "responses": 0, "interviews": 0,
+            "outcomes": {"offers": 0, "rejections": 0, "withdrawals": 0, "unknown": 0},
+        })
         self.assertEqual(feed_a["sample_sizes"], {
             "search_runs": 1,
             "runs_with_new_job_counts": 1,
@@ -502,6 +506,7 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
             "kind": "RECRUITER_CONTACT",
             "occurred_at": "2026-10-10T09:00:00.000000+00:00",
             "attribution": "USER_REPORTED",
+            "target": "REAL",
         }])
         self.assertEqual(feed_a["drilldown"]["interviews"], [{
             "event_id": identity("application-tracking-event", "fixture", "app-1", "app1-interview-1"),
@@ -511,6 +516,7 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
             "kind": "INTERVIEW",
             "occurred_at": "2026-10-11T10:00:00.000000+00:00",
             "attribution": "USER_REPORTED",
+            "target": "REAL",
         }])
         self.assertEqual(feed_a["drilldown"]["outcomes"]["offers"], [{
             "event_id": identity("application-tracking-event", "fixture", "app-1", "app1-offer"),
@@ -520,6 +526,7 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
             "kind": "OFFER",
             "occurred_at": "2026-10-12T09:00:00.000000+00:00",
             "attribution": "USER_REPORTED",
+            "target": "REAL",
         }])
         self.assertEqual(feed_a["drilldown"]["outcomes"]["rejections"], [{
             "event_id": identity("application-tracking-event", "fixture", "app-2", "app2-rejection-1"),
@@ -529,6 +536,7 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
             "kind": "REJECTED",
             "occurred_at": "2026-10-11T09:00:00.000000+00:00",
             "attribution": "USER_REPORTED",
+            "target": "REAL",
         }])
 
         feed_b = groups[("campaign-a", "feed-b")]
@@ -636,6 +644,79 @@ class CampaignFunnelAnalyticsTests(unittest.TestCase):
         )
         self.assertEqual(self._report("2026-10-08T00:00:00Z",
                                       "2026-10-13T00:00:00Z"), body)
+
+    def test_mixed_local_only_mock_and_real_breakdown_preserves_totals(self):
+        for job_id in ("job-real", "job-mock", "job-mock-unknown"):
+            self._job(job_id, "feed-a")
+        self._application("app-real", "job-real",
+                          created_at="2026-10-08T12:00:00Z", target="REAL")
+        self._receipt("app-real", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T12:00:00Z")
+        self._application("app-mock", "job-mock",
+                          created_at="2026-10-08T13:00:00Z", target="MOCK")
+        self._receipt("app-mock", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T13:00:00Z")
+        self._application("app-mock-unknown", "job-mock-unknown",
+                          created_at="2026-10-08T14:00:00Z", target="MOCK")
+        self._receipt("app-mock-unknown", "campaign-a", CONFIG_V1,
+                      timestamp="2026-10-08T14:00:00Z")
+        self._tracking("app-real", "RECRUITER_CONTACT",
+                       "2026-10-09T09:00:00Z", 1, "real-response")
+        self._tracking("app-real", "INTERVIEW",
+                       "2026-10-09T10:00:00Z", 2, "real-interview")
+        self._tracking("app-real", "OFFER",
+                       "2026-10-09T11:00:00Z", 3, "real-offer")
+        self._tracking("app-mock", "RECRUITER_CONTACT",
+                       "2026-10-09T12:00:00Z", 1, "mock-response")
+        self._tracking("app-mock", "OFFER",
+                       "2026-10-09T13:00:00Z", 2, "mock-offer")
+
+        report, = self._report(
+            "2026-10-08T00:00:00Z", "2026-10-10T00:00:00Z",
+        )["campaigns"]
+        self.assertEqual((report["campaign_id"], report["source"]),
+                         ("campaign-a", "feed-a"))
+        # Existing totals keep counting every explicitly attributed application.
+        self.assertEqual(report["applications"], 3)
+        self.assertEqual(report["responses"], 2)
+        self.assertEqual(report["interviews"], 1)
+        self.assertEqual(report["outcomes"], {
+            "offers": 2, "rejections": 0, "withdrawals": 0, "unknown": 1,
+        })
+        # The additive breakdown labels only local-only mock-target records.
+        self.assertEqual(report["local_only"], {
+            "applications": 2,
+            "responses": 1,
+            "interviews": 0,
+            "outcomes": {
+                "offers": 1, "rejections": 0, "withdrawals": 0, "unknown": 1,
+            },
+        })
+        drilldown = report["drilldown"]
+        self.assertEqual(
+            {item["application_id"]: item["target"]
+             for item in drilldown["applications"]},
+            {"app-real": "REAL", "app-mock": "MOCK",
+             "app-mock-unknown": "MOCK"},
+        )
+        self.assertEqual(
+            {item["application_id"]: item["target"]
+             for item in drilldown["responses"]},
+            {"app-real": "REAL", "app-mock": "MOCK"},
+        )
+        self.assertEqual(
+            [item["target"] for item in drilldown["interviews"]], ["REAL"],
+        )
+        self.assertEqual(
+            {item["application_id"]: item["target"]
+             for item in drilldown["outcomes"]["offers"]},
+            {"app-real": "REAL", "app-mock": "MOCK"},
+        )
+        unknown, = drilldown["outcomes"]["unknown"]
+        self.assertEqual(
+            (unknown["application_id"], unknown["target"]),
+            ("app-mock-unknown", "MOCK"),
+        )
 
     def _source_candidate(self, job_id, label, *, timestamp, resolved_source):
         source_id = "feed-a"
