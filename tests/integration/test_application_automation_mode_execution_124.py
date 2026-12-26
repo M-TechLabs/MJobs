@@ -13,7 +13,7 @@ from sqlalchemy import select, update
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.application_automation_modes import set_application_automation_mode
-from packages.persistence.store import now
+from packages.persistence.store import Store, now
 from services.applications import controlled_dry_run
 from services.applications.attempt_history import AttemptConflict
 from services.applications.run_requests import application_retry_blocker
@@ -92,24 +92,127 @@ class ApplicationRunModeTests(unittest.TestCase):
             self.assertEqual(refused.json()["detail"]["code"], MANUAL)
         self.assertEqual(self.store.count("worker_operations"), 1)
 
-    def test_mode_saved_after_queueing_stops_worker_and_retry(self):
-        first = self.queue("queued-then-assisted", submit=True)
-        _select(self.store, self.app_id, "ASSISTED")
-        # Recovering the earlier acknowledgement stays available and queues nothing.
-        self.assertTrue(self.queue("queued-then-assisted", submit=True)["replayed"])
+    def execute_mock(self, operation_id, *, failure=None):
         with patch.dict(os.environ, {
             "MJOBS_OPERATION_MODE": "FIXTURE", "MJOBS_DATABASE_URL": self.store.url,
             "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
             "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
             "MJOBS_OUTPUT_DIR": str(self.root),
-        }), patch("workers.tasks.apply_mock",
-                  side_effect=AssertionError("mode must stop the run first")):
-            execute_operation(first["operation_id"])
+        }), patch("workers.tasks.apply_mock", side_effect=failure or AssertionError(
+                "mode must stop the run first")) as adapter:
+            execute_operation(operation_id)
+        if failure is None:
+            adapter.assert_not_called()
+        else:
+            adapter.assert_called_once()
+
+    def test_mode_saved_after_queueing_stops_worker_and_retry(self):
+        first = self.queue("queued-then-assisted", submit=True)
+        _select(self.store, self.app_id, "ASSISTED")
+        # Recovering the earlier acknowledgement stays available and queues nothing.
+        self.assertTrue(self.queue("queued-then-assisted", submit=True)["replayed"])
+        self.execute_mock(first["operation_id"])
         operation = self.operation(first["operation_id"])
         self.assertEqual((operation["state"], operation["error"]), ("BLOCKED", ASSISTED))
         self.assertEqual(self.store.count("application_attempts"), 0)
         with self.store.engine.begin() as connection:
             self.assertEqual(application_retry_blocker(connection, operation), ASSISTED)
+
+    def test_mode_changes_survive_dead_letter_retry_and_restart(self):
+        base = f"/profiles/fixture/applications/{self.app_id}"
+        mode_path = base + "/automation-mode"
+        run_path = base + "/mock-run"
+        intent = {"request_id": "reviewed-submit", "submit": True}
+        before = self.store.application(self.app_id)
+
+        def open_client():
+            return TestClient(create_app(
+                self.store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE"))
+
+        def restart():
+            self.store.engine.dispose()
+            self.store = Store(self.store.url)
+            return open_client()
+
+        def choose(client, mode, revision):
+            response = client.put(mode_path, json={
+                "mode": mode, "expected_revision": revision,
+                "request_id": f"choice-{revision}-{mode}",
+            })
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json()["mode"], mode)
+            self.assertEqual(response.json()["revision"], revision + 1)
+
+        def assert_saved(client, mode, revision):
+            saved = client.get(mode_path).json()
+            self.assertEqual((saved["mode"], saved["revision"]), (mode, revision))
+            self.assertFalse(saved["external_submission_enabled"])
+
+        with open_client() as client:
+            choose(client, "REVIEW_BEFORE_SUBMIT", 0)
+            admitted = client.post(run_path, json=intent)
+            self.assertEqual(admitted.status_code, 202, admitted.text)
+            op_id = admitted.json()["operation_id"]
+            retry_path = f"/operations/{op_id}/retry"
+            # Fail before any physical action. Let the worker create the dead letter.
+            self.execute_mock(op_id, failure=RuntimeError("fixture unavailable"))
+            failed = self.operation(op_id)
+            self.assertEqual((failed["state"], failed["error"]), ("DEAD_LETTERED", "RuntimeError"))
+            choose(client, "ASSISTED", 1)
+
+        with restart() as client:
+            assert_saved(client, "ASSISTED", 2)
+            listed, = client.get("/operations/dead-letter-queue").json()["operations"]
+            self.assertEqual(listed["id"], op_id)
+            self.assertFalse(listed["retryable"])
+            self.assertEqual(listed["retry_blocked_reason"], ASSISTED)
+            denied = client.post(retry_path)
+            self.assertEqual(denied.status_code, 409, denied.text)
+            self.assertEqual(denied.json()["detail"]["code"], ASSISTED)
+            self.assertEqual(self.operation(op_id), failed)
+
+            choose(client, "REVIEW_BEFORE_SUBMIT", 2)
+            retry = client.post(retry_path)
+            self.assertEqual(retry.status_code, 202, retry.text)
+            self.assertEqual(retry.json(), {"operation_id": op_id, "state": "QUEUED"})
+            choose(client, "ASSISTED", 3)
+            queued = self.operation(op_id)
+            self.assertEqual(queued["state"], "QUEUED")
+            unavailable = client.put(mode_path, json={
+                "mode": "AUTO_SUBMIT", "expected_revision": 4, "request_id": "auto",
+            })
+            self.assertEqual(unavailable.status_code, 409, unavailable.text)
+            self.assertEqual(unavailable.json()["detail"]["code"],
+                             "AUTO_SUBMIT_UNAVAILABLE_EXTERNAL_SUBMISSION_DISABLED")
+
+        with restart() as client:
+            assert_saved(client, "ASSISTED", 4)
+            self.assertEqual(self.operation(op_id), queued)
+            self.execute_mock(op_id)
+            blocked = self.operation(op_id)
+            self.assertEqual((blocked["state"], blocked["error"]), ("BLOCKED", ASSISTED))
+            self.assertEqual(blocked["params"], failed["params"])
+            self.assertEqual(blocked["retry_count"], failed["retry_count"] + 1)
+            # ASSISTED still permits a fill. MANUAL must stop that too.
+            fill = client.post(run_path, json={"request_id": "fill", "submit": False})
+            self.assertEqual(fill.status_code, 202, fill.text)
+            fill_id = fill.json()["operation_id"]
+            choose(client, "MANUAL", 4)
+
+        with restart() as client:
+            assert_saved(client, "MANUAL", 5)
+            self.execute_mock(fill_id)
+            receipt = client.get(run_path + "s/fill").json()
+            self.assertEqual((receipt["state"], receipt["error_code"]), ("BLOCKED", MANUAL))
+            replay = client.post(run_path, json=intent)
+            self.assertEqual(replay.status_code, 202, replay.text)
+            self.assertEqual(replay.json(), {
+                **admitted.json(), "state": "BLOCKED", "error_code": ASSISTED, "replayed": True,
+            })
+            self.assertEqual(self.operation(op_id), blocked)
+            self.assertEqual(self.store.count("worker_operations"), 2)
+            self.assertEqual(self.store.count("application_attempts"), 0)
+            self.assertEqual(self.store.application(self.app_id), before)
 
 
 class ControlledDryRunModeTests(unittest.TestCase):
