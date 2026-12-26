@@ -9,6 +9,59 @@ import {
   type CompanyPauseRequest,
 } from './company-pause-client';
 
+type PendingCompanyPauseWrite = {
+  done: Promise<void>;
+  settle: () => void;
+};
+
+// A shared company write stays pending across route remounts within the same
+// browser client/session. The WeakMap keys the lifetime by the injected request
+// identity, and each entry is keyed by authoritative company_id only, so no
+// profile, applicant, or cross-client state is retained.
+const pendingWritesByClient = new WeakMap<
+  CompanyPauseRequest,
+  Map<string, PendingCompanyPauseWrite>
+>();
+
+function pendingMapFor(request: CompanyPauseRequest): Map<string, PendingCompanyPauseWrite> {
+  let map = pendingWritesByClient.get(request);
+  if (!map) {
+    map = new Map();
+    pendingWritesByClient.set(request, map);
+  }
+  return map;
+}
+
+function pendingCompanyPauseWrite(
+  request: CompanyPauseRequest,
+  companyId: string,
+): PendingCompanyPauseWrite | undefined {
+  return pendingWritesByClient.get(request)?.get(companyId);
+}
+
+function beginCompanyPauseWrite(
+  request: CompanyPauseRequest,
+  companyId: string,
+): PendingCompanyPauseWrite | null {
+  const map = pendingMapFor(request);
+  if (map.has(companyId)) return null;
+  let resolveDone!: () => void;
+  const done = new Promise<void>(resolve => { resolveDone = resolve; });
+  let settled = false;
+  let entry: PendingCompanyPauseWrite;
+  entry = {
+    done,
+    settle: () => {
+      if (settled) return;
+      settled = true;
+      if (map.get(companyId) === entry) map.delete(companyId);
+      resolveDone();
+    },
+  };
+  map.set(companyId, entry);
+  return entry;
+}
+
 type CompanyPauseRow = {
   phase: 'loading' | 'ready' | 'refused' | 'error';
   paused: boolean;
@@ -57,11 +110,8 @@ export function AutomationScreenConnected({
   const scope = JSON.stringify([profileId, companyIdsKey]);
   const scopeRef = useRef(scope);
   scopeRef.current = scope;
-  const companyIdsRef = useRef(companyIds);
-  companyIdsRef.current = companyIds;
   const activationRef = useRef(0);
   const mountedRef = useRef(true);
-  const inFlight = useRef(new Set<string>());
   const [reloadToken, setReloadToken] = useState(0);
   const [store, setStore] = useState<{ scope: string; rows: Record<string, CompanyPauseRow> }>({
     scope: '',
@@ -107,6 +157,13 @@ export function AutomationScreenConnected({
     setStore({ scope: capturedScope, rows: initial });
     let active = true;
     for (const companyId of ids) {
+      const pending = pendingCompanyPauseWrite(effectiveRequest, companyId);
+      if (pending) {
+        void pending.done.then(() => {
+          if (!active || !mountedRef.current || activationRef.current !== activation) return;
+          setReloadToken(token => token + 1);
+        });
+      }
       void readCompanyPause(profileId, companyId, effectiveRequest).then(state => {
         if (!active || !mountedRef.current || activationRef.current !== activation) return;
         setStore(previous => previous.scope !== capturedScope ||
@@ -151,10 +208,12 @@ export function AutomationScreenConnected({
     const capturedActivation = activationRef.current;
     const current = rowsRef.current[companyId];
     if (!capturedProfile || !authoritativeCompanyId(companyId) || !current ||
-        current.phase !== 'ready' || current.saving || inFlight.current.has(companyId)) {
+        current.phase !== 'ready' || current.saving ||
+        pendingCompanyPauseWrite(effectiveRequest, companyId)) {
       return;
     }
-    inFlight.current.add(companyId);
+    const pendingWrite = beginCompanyPauseWrite(effectiveRequest, companyId);
+    if (!pendingWrite) return;
     setStore(previous => previous.scope !== capturedScope ? previous : {
       scope: capturedScope,
       rows: {
@@ -171,28 +230,16 @@ export function AutomationScreenConnected({
         rows: { ...previous.rows, [companyId]: row },
       });
     };
-    let refreshLiveView = false;
-    const requestLiveRefresh = () => {
-      if (mountedRef.current && companyIdsRef.current.includes(companyId)) {
-        refreshLiveView = true;
-      }
-    };
     void (async () => {
       try {
         const saved = await writeCompanyPause(capturedProfile, companyId, {
           paused, expectedRevision: current.revision,
         }, effectiveRequest);
         if (!mountedRef.current) return;
-        if (activationRef.current !== capturedActivation) {
-          requestLiveRefresh();
-          return;
-        }
+        if (activationRef.current !== capturedActivation) return;
         const readback = await readCompanyPause(capturedProfile, companyId, effectiveRequest);
         if (!mountedRef.current) return;
-        if (activationRef.current !== capturedActivation) {
-          requestLiveRefresh();
-          return;
-        }
+        if (activationRef.current !== capturedActivation) return;
         if (readback.paused !== saved.paused || readback.revision !== saved.revision) {
           throw new Error('Company automation state was not confirmed by readback.');
         }
@@ -202,19 +249,13 @@ export function AutomationScreenConnected({
         });
       } catch (error) {
         if (!mountedRef.current) return;
-        if (activationRef.current !== capturedActivation) {
-          requestLiveRefresh();
-          return;
-        }
+        if (activationRef.current !== capturedActivation) return;
         const { code, status } = companyPauseErrorInfo(error);
         if (status === 409 || code === COMPANY_PAUSE_REVISION_CONFLICT) {
           try {
             const latest = await readCompanyPause(capturedProfile, companyId, effectiveRequest);
             if (!mountedRef.current) return;
-            if (activationRef.current !== capturedActivation) {
-              requestLiveRefresh();
-              return;
-            }
+            if (activationRef.current !== capturedActivation) return;
             updateRow({
               phase: 'ready', paused: latest.paused, revision: latest.revision, saving: false,
               message: {
@@ -224,10 +265,7 @@ export function AutomationScreenConnected({
             });
           } catch (reloadError) {
             if (!mountedRef.current) return;
-            if (activationRef.current !== capturedActivation) {
-              requestLiveRefresh();
-              return;
-            }
+            if (activationRef.current !== capturedActivation) return;
             const reloadInfo = companyPauseErrorInfo(reloadError);
             const refused = reloadInfo.status === 404 ||
               reloadInfo.code === 'COMPANY_NOT_FOUND' || reloadInfo.code === 'PROFILE_NOT_FOUND';
@@ -256,10 +294,7 @@ export function AutomationScreenConnected({
           },
         });
       } finally {
-        inFlight.current.delete(companyId);
-        if (refreshLiveView && mountedRef.current) {
-          setReloadToken(token => token + 1);
-        }
+        pendingWrite.settle();
       }
     })();
   }, [effectiveRequest, profileId]);
@@ -269,7 +304,8 @@ export function AutomationScreenConnected({
     return row?.phase === 'ready' && row.paused;
   });
   const pausingCompanyId = companyIds.find(companyId =>
-    rows[companyId]?.saving || inFlight.current.has(companyId)) ?? null;
+    rows[companyId]?.saving ||
+    pendingCompanyPauseWrite(effectiveRequest, companyId) !== undefined) ?? null;
   const companyPauseLoadingIds = companyIds.filter(companyId => {
     const row = rows[companyId];
     return !row || row.phase === 'loading';

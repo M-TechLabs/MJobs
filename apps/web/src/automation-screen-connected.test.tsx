@@ -456,4 +456,125 @@ describe('connected Automation company pause', () => {
     );
     expect(table.querySelector('button')).toBeNull();
   });
+
+  it('keeps a pending shared write disabled across a route remount and reloads the live peer', async () => {
+    let shared = stateFor('profile-a', 'company/a', false, 0);
+    const delayedPut = deferred<unknown>();
+    let puts = 0;
+    let peerGets = 0;
+    const request = vi.fn(async (path: string, init?: RequestInit) => {
+      const profileId = path.includes('/profiles/peer/') ? 'peer' : 'profile-a';
+      if (init?.method === 'PUT') {
+        puts += 1;
+        const body = JSON.parse(String(init.body)) as { paused: boolean; expected_revision: number };
+        if (puts === 1) {
+          expect(body).toEqual({ paused: true, expected_revision: 0 });
+          return delayedPut.promise.then(() => {
+            shared = { ...shared, paused: true, revision: 1 };
+            return stateFor('profile-a', shared.company_id, true, 1);
+          });
+        }
+        expect(body).toEqual({ paused: false, expected_revision: 1 });
+        shared = { ...shared, paused: false, revision: 2 };
+        return stateFor('peer', shared.company_id, false, 2);
+      }
+      if (profileId === 'peer') peerGets += 1;
+      return stateFor(profileId, shared.company_id, shared.paused, shared.revision);
+    });
+    await render(baseProps({ request, profileId: 'profile-a' }));
+    await act(async () => fireEvent.click(
+      pauseButton('Pause all automation for Example Systems'),
+    ));
+    await settle(4);
+    expect(puts).toBe(1);
+
+    await act(async () => root!.render(null));
+    await act(async () => root!.render(
+      <AutomationScreenConnected {...baseProps({ request, profileId: 'peer' })} />,
+    ));
+    await settle();
+    expect(peerGets).toBe(1);
+    const table = getByRole(container, 'table', { name: 'Company discovery schedule' });
+    expect(table.textContent).not.toContain('Company paused');
+    const peerButton = pauseButton('Pause all automation for Example Systems');
+    expect(peerButton.disabled).toBe(true);
+    peerButton.disabled = false;
+    await act(async () => fireEvent.click(peerButton));
+    await settle();
+    expect(puts).toBe(1);
+
+    await act(async () => {
+      delayedPut.resolve(undefined);
+      for (let index = 0; index < 30; index += 1) await Promise.resolve();
+    });
+    await settle();
+    expect(puts).toBe(1);
+    expect(peerGets).toBe(2);
+    expect(table.textContent).toContain('Company paused');
+    expect(table.textContent).not.toContain('could not be confirmed');
+    expect(table.querySelector('[role="alert"]')).toBeNull();
+    const resume = pauseButton('Resume all automation for Example Systems');
+    expect(resume.disabled).toBe(false);
+
+    await act(async () => fireEvent.click(resume));
+    await settle();
+    expect(puts).toBe(2);
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT').map(
+      ([, init]) => JSON.parse(String(init?.body)),
+    )).toEqual([
+      { paused: true, expected_revision: 0 },
+      { paused: false, expected_revision: 1 },
+    ]);
+    expect(table.textContent).toContain('Enabled');
+  });
+
+  it('scopes pending shared writes by client identity and authoritative company key', async () => {
+    const delayedPut = deferred<unknown>();
+    const requestA = vi.fn(async (path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') {
+        expect(JSON.parse(String(init.body))).toEqual({ paused: true, expected_revision: 0 });
+        return delayedPut.promise.then(() => stateFor('profile-a', 'company/a', true, 1));
+      }
+      const companyId = path.includes('company%2Fb') ? 'company/b' : 'company/a';
+      return stateFor('profile-a', companyId, false, 0);
+    });
+    const requestB = vi.fn(async (_path: string, init?: RequestInit) => {
+      if (init?.method === 'PUT') throw new Error('unexpected write for another client');
+      return stateFor('profile-a', 'company/a', false, 0);
+    });
+    const twoCompanies = [
+      {
+        id: 'source-a', companyId: 'company/a', companyName: 'Example Systems',
+        enabled: true, intervalSeconds: 3600, status: 'SCHEDULED',
+        nextDue: '2026-12-26T12:00:00Z',
+      },
+      {
+        id: 'source-b', companyId: 'company/b', companyName: 'Other Systems',
+        enabled: true, intervalSeconds: 3600, status: 'SCHEDULED',
+        nextDue: '2026-12-26T12:00:00Z',
+      },
+    ];
+    await render(baseProps({ request: requestA, companySchedules: twoCompanies }));
+    await act(async () => fireEvent.click(
+      pauseButton('Pause all automation for Example Systems'),
+    ));
+    await settle(4);
+    expect(pauseButton('Pause all automation for Other Systems').disabled).toBe(false);
+
+    await act(async () => root!.render(null));
+    await act(async () => root!.render(
+      <AutomationScreenConnected
+        {...baseProps({ request: requestB, companySchedules: twoCompanies })}
+      />,
+    ));
+    await settle();
+    expect(requestB).toHaveBeenCalled();
+    expect(requestB.mock.calls.every(([, init]) => init?.method !== 'PUT')).toBe(true);
+    expect(pauseButton('Pause all automation for Example Systems').disabled).toBe(false);
+    await act(async () => {
+      delayedPut.resolve(undefined);
+      for (let index = 0; index < 12; index += 1) await Promise.resolve();
+    });
+    await settle();
+  });
 });
