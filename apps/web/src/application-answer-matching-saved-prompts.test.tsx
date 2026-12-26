@@ -179,7 +179,8 @@ describe('saved answer prompt boundaries', () => {
     expect(selectApplicationAnswerSuggestion(sensitive, ordinaryScope, ordinaryScope))
       .toEqual({ ok: false, reason: 'SENSITIVE_QUESTION' });
     const result = await matchApplicationAnswers(ordinaryScope, () => ordinaryScope, fetcher);
-    expect(result.candidates).toEqual([safe]);
+    expect(result.candidates).toEqual([]);
+    expect(fetcher).toHaveBeenCalledTimes(1);
     expect(result.story_references).toEqual([]);
 
     const onSelectDraft = vi.fn<(draft: ApplicationAnswerSuggestionDraft) => void>();
@@ -194,13 +195,16 @@ describe('saved answer prompt boundaries', () => {
     expect(markup).not.toContain(sensitive.text);
     expect(markup).not.toContain(sensitive.source);
     expect(markup).not.toContain(sensitive.explanation);
-    expect(markup).toContain(safe.text);
-    expect(buttons).toHaveLength(1);
+    expect(markup).not.toContain(safe.text);
+    expect(markup).not.toContain(safe.source);
+    expect(markup).not.toContain(safe.explanation);
+    expect(buttons).toHaveLength(0);
     expect(onSelectDraft).not.toHaveBeenCalled();
-    buttons[0].props.onClick?.();
-    expect(onSelectDraft).toHaveBeenCalledExactlyOnceWith(expect.objectContaining({
-      answer_id: safe.answer_id, saved_question: safe.question, reviewed: false,
-    }));
+    // Even direct selection from a stale response cannot reuse exact Country.
+    const selected = selectApplicationAnswerSuggestion(safe, response.scope, ordinaryScope);
+    expect(selected).toEqual({ ok: false, reason: 'QUESTION_REVIEW_REQUIRED' });
+    if (selected.ok) onSelectDraft(selected.draft);
+    expect(onSelectDraft).not.toHaveBeenCalled();
   });
 
   it('retains the private-health active-question gate independently of the saved-question exception', async () => {
