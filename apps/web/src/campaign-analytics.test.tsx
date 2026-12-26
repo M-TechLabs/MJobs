@@ -3,7 +3,14 @@ import React, {act} from 'react';
 import {createRoot, type Root} from 'react-dom/client';
 import {fireEvent, getByRole} from '@testing-library/dom';
 import {afterEach, beforeEach, describe, expect, it, vi} from 'vitest';
-import {CampaignAnalytics, campaignConfigurationKey, type CampaignAnalyticsReport} from './campaign-analytics';
+import {
+  CampaignAnalytics,
+  PIPELINE_FLOW_STAGES,
+  campaignConfigurationKey,
+  operationIdForRunId,
+  parsePipelineFlowReadback,
+  type CampaignAnalyticsReport,
+} from './campaign-analytics';
 
 const report = (profile_id: string, overrides: Partial<CampaignAnalyticsReport> = {}): CampaignAnalyticsReport => ({
   profile_id, window: {start_at: null, end_at: null}, campaigns: [{
@@ -453,5 +460,217 @@ describe('CampaignAnalytics', () => {
     expect(host.textContent).not.toContain('Winter search');
     expect(request).not.toHaveBeenCalled();
     expect((host.querySelector('[aria-label="Campaign analytics start date"]') as HTMLInputElement).disabled).toBe(true);
+  });
+});
+
+function reportWithRun(profileId: string, runId: string): CampaignAnalyticsReport {
+  const base = report(profileId);
+  return {
+    ...base,
+    campaigns: [{
+      ...base.campaigns[0],
+      sample_sizes: {
+        ...base.campaigns[0].sample_sizes,
+        search_runs: 1, runs_with_new_job_counts: 1, runs_missing_new_job_counts: 0,
+      },
+      drilldown: {
+        ...base.campaigns[0].drilldown,
+        search_runs: [{
+          run_id: runId, finished_at: '2026-10-08T12:00:00.000000+00:00',
+          status: 'COMPLETED', new_jobs: 1, campaign_configuration_version: null,
+        }],
+      },
+    }],
+  };
+}
+
+function flowReadbackPayload(profileId = 'profile-a', operationId = 'op-1', overrides: Record<string, unknown> = {}) {
+  return {
+    discovery_operation_id: operationId,
+    profile_id: profileId,
+    source_id: 'feed-a',
+    search_profile_id: 'campaign-a',
+    evaluations: [{operation_id: 'eval-op', request_id: 'eval-req', state: 'COMPLETED'}],
+    mock_runs: [{
+      application_id: 'app-flow-1', job_id: 'job-flow-1', operation_id: 'run-op-1',
+      request_id: 'req-run', mode: 'MOCK_SUBMISSION', operation_state: 'COMPLETED',
+      attempt_state: 'CONFIRMED', form_fill_completed: true, validation_completed: true,
+      confirmation_verified: true, external_submission_enabled: false,
+    }],
+    confirmations: [{
+      application_id: 'app-flow-1', job_id: 'job-flow-1', state: 'CONFIRMED',
+      confirmation_reference: 'MOCK-156', submission_count: 1,
+    }],
+    tracking: [{
+      application_id: 'app-flow-1', job_id: 'job-flow-1', request_id: 'req-track',
+      confirmation_reference: 'MOCK-156', pipeline_tracking_status: 'APPLIED',
+      pipeline_tracking_attribution: 'USER_REPORTED', manual_tracking: null,
+    }],
+    stage_status: {
+      discovery: true, evaluation: true, preparation: true, form_fill: true,
+      validation: true, confirmation: true, tracking: true,
+    },
+    external_submission_enabled: false,
+    ...overrides,
+  };
+}
+
+async function clickFlowButton(labelPrefix: string) {
+  const button = host.querySelector<HTMLButtonElement>(`button[aria-label^="${labelPrefix}"]`);
+  expect(button).not.toBeNull();
+  await act(async () => {fireEvent.click(button!);});
+  await act(async () => {});
+}
+
+describe('CampaignAnalytics continuous-flow run readback', () => {
+  it('derives the discovery operation id only from a canonical attempt run id', () => {
+    const operationId = 'a'.repeat(64);
+    expect(operationIdForRunId(`${operationId}:1`)).toBe(operationId);
+    expect(operationIdForRunId('discover-op-156:2')).toBe('discover-op-156');
+    expect(operationIdForRunId('op:with:colons:3')).toBe('op:with:colons');
+    expect(operationIdForRunId('legacy-run')).toBeNull();
+    expect(operationIdForRunId('op:0')).toBeNull();
+    expect(operationIdForRunId('op:01')).toBeNull();
+    expect(operationIdForRunId('op:abc')).toBeNull();
+    expect(operationIdForRunId(':1')).toBeNull();
+    expect(operationIdForRunId('op space:1')).toBeNull();
+    expect(operationIdForRunId(`${'a'.repeat(128)}:1`)).toBeNull();
+  });
+
+  it('validates the persisted flow readback scope, stages, and identifiers strictly', () => {
+    const parsed = parsePipelineFlowReadback(flowReadbackPayload(), 'profile-a', 'op-1');
+    expect(parsed.stage_status).toEqual({
+      discovery: true, evaluation: true, preparation: true, form_fill: true,
+      validation: true, confirmation: true, tracking: true,
+    });
+    expect(parsed.application_ids).toEqual(['app-flow-1']);
+    expect(parsed.mock_runs[0].application_id).toBe('app-flow-1');
+    expect(parsed.external_submission_enabled).toBe(false);
+    expect(parsed.truncated).toBe(false);
+    expect(() => parsePipelineFlowReadback(flowReadbackPayload('other'), 'profile-a', 'op-1'))
+      .toThrow('FLOW_READBACK_SCOPE_MISMATCH');
+    expect(() => parsePipelineFlowReadback(flowReadbackPayload('profile-a', 'other-op'), 'profile-a', 'op-1'))
+      .toThrow('FLOW_READBACK_SCOPE_MISMATCH');
+    expect(() => parsePipelineFlowReadback(null, 'profile-a', 'op-1')).toThrow('FLOW_READBACK_INVALID');
+    expect(() => parsePipelineFlowReadback(flowReadbackPayload('profile-a', 'op-1', {stage_status: {discovery: true}}), 'profile-a', 'op-1'))
+      .toThrow('FLOW_READBACK_INVALID');
+    expect(() => parsePipelineFlowReadback(flowReadbackPayload('profile-a', 'op-1', {mock_runs: 'none'}), 'profile-a', 'op-1'))
+      .toThrow('FLOW_READBACK_INVALID');
+    expect(() => parsePipelineFlowReadback(flowReadbackPayload('profile-a', 'op-1', {external_submission_enabled: 'off'}), 'profile-a', 'op-1'))
+      .toThrow('FLOW_READBACK_INVALID');
+    expect(() => parsePipelineFlowReadback(flowReadbackPayload('profile-a', 'op-1', {
+      mock_runs: [{...flowReadbackPayload().mock_runs[0], application_id: ''}],
+    }), 'profile-a', 'op-1')).toThrow('FLOW_READBACK_INVALID');
+  });
+
+  it('shows persisted stage blocks and associated application identifiers only on explicit request', async () => {
+    const request = vi.fn(async (path: string) => {
+      void path;
+      return reportWithRun('profile-a', 'op-1:1');
+    });
+    const flowRequest = vi.fn(async () => flowReadbackPayload());
+    await mount(<CampaignAnalytics profileId="profile-a" request={request} flowRequest={flowRequest}/>);
+    expect(flowRequest).not.toHaveBeenCalled();
+    expect(host.textContent).toContain('Run op-1:1');
+    expect(host.textContent).toContain('Show continuous-flow readback');
+    await clickFlowButton('Show continuous-flow readback');
+    expect(flowRequest).toHaveBeenCalledTimes(1);
+    expect(flowRequest).toHaveBeenCalledWith('/profiles/profile-a/pipeline/op-1/flow');
+    expect(host.querySelectorAll('.campaign-flow-stage')).toHaveLength(PIPELINE_FLOW_STAGES.length);
+    for (const stage of PIPELINE_FLOW_STAGES) {
+      expect(host.querySelector(`[data-flow-stage="${stage}"]`)?.getAttribute('data-flow-recorded')).toBe('true');
+    }
+    expect(host.textContent).toContain('Persisted readback for discovery operation op-1. External submission: off.');
+    expect(host.textContent).toContain('Associated application identifiers');
+    expect(host.textContent).toContain('Application app-flow-1');
+    expect(host.textContent).toContain('job job-flow-1');
+    expect(host.textContent).toContain('Mock run: MOCK_SUBMISSION');
+    expect(host.textContent).toContain('Confirmation: CONFIRMED · reference MOCK-156 · submission count 1');
+    expect(host.textContent).toContain('Tracking: APPLIED · USER_REPORTED');
+    expect(host.textContent).toContain('Refresh continuous-flow readback');
+  });
+
+  it('renders incomplete persisted stages truthfully without inventing application identifiers', async () => {
+    const request = vi.fn(async () => reportWithRun('profile-a', 'op-2:1'));
+    const flowRequest = vi.fn(async () => flowReadbackPayload('profile-a', 'op-2', {
+      stage_status: {
+        discovery: true, evaluation: false, preparation: false, form_fill: false,
+        validation: false, confirmation: false, tracking: false,
+      },
+      mock_runs: [], confirmations: [], tracking: [],
+    }));
+    await mount(<CampaignAnalytics profileId="profile-a" request={request} flowRequest={flowRequest}/>);
+    await clickFlowButton('Show continuous-flow readback');
+    expect(host.querySelector('[data-flow-stage="discovery"]')?.getAttribute('data-flow-recorded')).toBe('true');
+    for (const stage of PIPELINE_FLOW_STAGES.slice(1)) {
+      expect(host.querySelector(`[data-flow-stage="${stage}"]`)?.getAttribute('data-flow-recorded')).toBe('false');
+    }
+    expect(host.textContent).toContain('No application identifiers are recorded in this run’s continuous-flow readback.');
+  });
+
+  it('reports absent, unavailable, failed, invalid, and scope-mismatched readback truthfully', async () => {
+    const legacyRequest = vi.fn(async () => reportWithRun('profile-a', 'legacy-run'));
+    const legacyFlowRequest = vi.fn();
+    await mount(<CampaignAnalytics profileId="profile-a" request={legacyRequest} flowRequest={legacyFlowRequest}/>);
+    expect(host.textContent).toContain('Continuous-flow readback unavailable: this run record does not identify a discovery operation.');
+    expect(host.querySelector('button[aria-label^="Show continuous-flow readback"]')).toBeNull();
+    expect(legacyFlowRequest).not.toHaveBeenCalled();
+
+    const unavailable = vi.fn()
+      .mockRejectedValueOnce(Object.assign(new Error('missing'), {status: 404, code: 'PIPELINE_DISCOVERY_NOT_FOUND'}))
+      .mockRejectedValueOnce(Object.assign(new Error('not ready'), {status: 409, code: 'PIPELINE_DISCOVERY_NOT_READY'}))
+      .mockRejectedValueOnce(new Error('offline'))
+      .mockResolvedValueOnce(flowReadbackPayload('profile-a', 'op-3'));
+    await act(async () => root!.render(<CampaignAnalytics profileId="profile-a"
+      request={async () => reportWithRun('profile-a', 'op-3:1')} flowRequest={unavailable}/>));
+    await clickFlowButton('Show continuous-flow readback');
+    expect(host.textContent).toContain('No persisted continuous-flow readback exists for this run’s discovery operation.');
+    expect(host.querySelector('.campaign-flow-stage')).toBeNull();
+    await clickFlowButton('Check continuous-flow readback');
+    expect(host.textContent).toContain('This run’s discovery operation has no completed continuous-flow readback yet.');
+    await clickFlowButton('Check continuous-flow readback');
+    expect(host.textContent).toContain('Continuous-flow readback could not be loaded.');
+    expect(unavailable).toHaveBeenCalledTimes(3);
+    await clickFlowButton('Check continuous-flow readback');
+    expect(unavailable).toHaveBeenCalledTimes(4);
+    expect(host.textContent).toContain('Application app-flow-1');
+
+    const stale = vi.fn()
+      .mockResolvedValueOnce(flowReadbackPayload('other'))
+      .mockResolvedValueOnce({discovery_operation_id: 'op-4', profile_id: 'profile-a'});
+    await act(async () => root!.render(<CampaignAnalytics profileId="profile-a"
+      request={async () => reportWithRun('profile-a', 'op-4:1')} flowRequest={stale}/>));
+    await clickFlowButton('Show continuous-flow readback');
+    expect(host.textContent).toContain('Continuous-flow readback did not match this profile and run, so it was not displayed.');
+    expect(host.querySelector('.campaign-flow-stage')).toBeNull();
+    await clickFlowButton('Check continuous-flow readback');
+    expect(host.textContent).toContain('Continuous-flow readback was not in the expected format and was not displayed.');
+    expect(host.querySelector('.campaign-flow-stage')).toBeNull();
+  });
+
+  it('ignores an in-flight readback after the selected profile changes', async () => {
+    const pending: Array<{path: string; resolve: (value: unknown) => void}> = [];
+    const flowRequest = vi.fn((path: string) => new Promise<unknown>(resolve => {
+      pending.push({path, resolve});
+    }));
+    const request = vi.fn(async (path: string) => path.includes('profile-b')
+      ? reportWithRun('profile-b', 'op-b:1')
+      : reportWithRun('profile-a', 'op-a:1'));
+    await mount(<CampaignAnalytics profileId="profile-a" request={request} flowRequest={flowRequest}/>);
+    await clickFlowButton('Show continuous-flow readback');
+    expect(pending).toHaveLength(1);
+    expect(pending[0].path).toBe('/profiles/profile-a/pipeline/op-a/flow');
+    await act(async () => {root!.render(
+      <CampaignAnalytics profileId="profile-b" request={request} flowRequest={flowRequest}/>,
+    );});
+    await act(async () => {pending[0].resolve(flowReadbackPayload('profile-a', 'op-a'));});
+    expect(host.textContent).not.toContain('Persisted readback for discovery operation op-a');
+    expect(host.querySelector('.campaign-flow-stage')).toBeNull();
+    await clickFlowButton('Show continuous-flow readback');
+    expect(pending).toHaveLength(2);
+    expect(pending[1].path).toBe('/profiles/profile-b/pipeline/op-b/flow');
+    await act(async () => {pending[1].resolve(flowReadbackPayload('profile-b', 'op-b'));});
+    expect(host.textContent).toContain('Persisted readback for discovery operation op-b');
+    expect(host.textContent).toContain('Application app-flow-1');
   });
 });
