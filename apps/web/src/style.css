@@ -927,7 +927,7 @@ details[open]>summary .sources-disclosure-chevron{transform:rotate(180deg)}
 }
 
 /* Career Ledger Settings and AI Settings screen (#1842): ruled configuration rows, scoped actions, zero raw colors. */
-.ai-settings-screen{display:grid;gap:var(--space-2);min-width:0}
+.ai-settings-screen{display:grid;grid-template-columns:minmax(0,1fr);gap:var(--space-2);min-width:0}
 .ai-settings-screen .page-header{margin-top:var(--space-2);margin-bottom:var(--space-5)}
 .ai-settings-screen .page-header h2{margin:0;font-size:var(--type-detail-heading);line-height:var(--line-heading);letter-spacing:-.015em}
 .ai-settings-screen .page-header-action{flex:0 0 auto}

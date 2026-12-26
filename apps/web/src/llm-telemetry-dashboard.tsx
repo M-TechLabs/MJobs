@@ -301,7 +301,7 @@ export function LLMTelemetryDashboard({
       <div
         className="tab-bar"
         role="tablist"
-        style={{ display: 'flex', gap: '0.5rem', marginBottom: '1rem' }}
+        style={{ display: 'flex', flexWrap: 'wrap', gap: '0.5rem', marginBottom: '1rem' }}
       >
         {(['OVERVIEW', 'PROVIDERS', 'TASKS', 'ATTEMPTS'] as const).map((tab) => (
           <button
@@ -330,7 +330,7 @@ export function LLMTelemetryDashboard({
       {(selectedTab === 'OVERVIEW' || selectedTab === 'PROVIDERS') && (
         <div style={{ marginBottom: '1.5rem' }}>
           <h4>Provider Concurrency & Cost</h4>
-          <div className="table-responsive">
+          <div className="table-scroll" role="region" aria-label="Provider concurrency and cost" tabIndex={0}>
             <table className="table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
               <thead>
                 <tr style={{ borderBottom: '2px solid var(--surface-subtle)', textAlign: 'left' }}>
@@ -384,7 +384,7 @@ export function LLMTelemetryDashboard({
       {(selectedTab === 'OVERVIEW' || selectedTab === 'TASKS') && (
         <div style={{ marginBottom: '1.5rem' }}>
           <h4>Task-Level Resource Consumption</h4>
-          <div className="table-responsive">
+          <div className="table-scroll" role="region" aria-label="Task-level resource consumption" tabIndex={0}>
             <table className="table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.875rem' }}>
               <thead>
                 <tr style={{ borderBottom: '2px solid var(--surface-subtle)', textAlign: 'left' }}>
@@ -428,7 +428,7 @@ export function LLMTelemetryDashboard({
       {(selectedTab === 'OVERVIEW' || selectedTab === 'ATTEMPTS') && (
         <div>
           <h4>Recent Provider Attempt Chains & Fallbacks</h4>
-          <div className="table-responsive">
+          <div className="table-scroll" role="region" aria-label="Recent provider attempts" tabIndex={0}>
             <table className="table" style={{ width: '100%', borderCollapse: 'collapse', fontSize: '0.8125rem' }}>
               <thead>
                 <tr style={{ borderBottom: '2px solid var(--surface-subtle)', textAlign: 'left' }}>
