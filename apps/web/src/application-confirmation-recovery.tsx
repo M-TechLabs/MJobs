@@ -292,8 +292,10 @@ export function UserReportedConfirmation({profileId, applicationId, onRecorded}:
   const [confirmationText, setConfirmationText] = useState('');
   const [referenceNumber, setReferenceNumber] = useState('');
   const [busy, setBusy] = useState(false);
+  const [loadError, setLoadError] = useState('');
   const [error, setError] = useState('');
   const requestRef = useRef<{profile: string; application: string; payloadKey: string; id: string} | null>(null);
+  const loadControllerRef = useRef<AbortController | null>(null);
   const saveControllerRef = useRef<AbortController | null>(null);
   const scope = JSON.stringify([profileId, applicationId]);
   const scopeRef = useRef(scope);
@@ -301,18 +303,20 @@ export function UserReportedConfirmation({profileId, applicationId, onRecorded}:
 
   useEffect(() => {
     const controller = new AbortController();
+    loadControllerRef.current = controller;
     saveControllerRef.current?.abort();
     saveControllerRef.current = null;
-    setRecord(null); setError(''); setBusy(false); requestRef.current = null;
+    setRecord(null); setLoadError(''); setError(''); setBusy(false); requestRef.current = null;
     void loadLatestUserConfirmation(profileId, applicationId, fetch, controller.signal)
       .then(value => { if (!controller.signal.aborted && scopeRef.current === scope) setRecord(value); })
       .catch(problem => {
         if (!controller.signal.aborted && scopeRef.current === scope) {
-          setError(problem instanceof Error ? problem.message : 'Saved user-reported confirmation could not be loaded.');
+          setLoadError(problem instanceof Error ? problem.message : 'Saved user-reported confirmation could not be loaded.');
         }
       });
     return () => {
       controller.abort();
+      loadControllerRef.current = null;
       saveControllerRef.current?.abort();
       saveControllerRef.current = null;
     };
@@ -352,6 +356,9 @@ export function UserReportedConfirmation({profileId, applicationId, onRecorded}:
         ...payload,
       }, fetch, controller.signal);
       if (!controller.signal.aborted && scopeRef.current === activeScope) {
+        // The initial read may still return an older receipt or no receipt.
+        loadControllerRef.current?.abort();
+        setLoadError('');
         setRecord(saved);
         requestRef.current = null;
         onRecorded?.(saved);
@@ -371,6 +378,7 @@ export function UserReportedConfirmation({profileId, applicationId, onRecorded}:
   return <section className="panel" aria-label="Record user-reported confirmation">
     <h3>Record user-reported confirmation</h3>
     <p>Confirm that this application was received. MJobs never guesses from page wording; saved entries are marked as user-reported, not detected.</p>
+    {loadError && <p role="status">{loadError}</p>}
     {record && <UserConfirmationSummary record={record}/>}
     <form onSubmit={event => void save(event)}>
       <label>Confirmation time (ISO-8601 with timezone)
