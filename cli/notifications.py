@@ -5,7 +5,6 @@ Use: python -m cli.notifications --config <private-file> run [--once]
 """
 from __future__ import annotations
 
-import argparse
 import json
 import os
 from pathlib import Path
@@ -14,6 +13,7 @@ import sys
 import threading
 import time
 
+from cli.private_arguments import PrivateArgumentParser
 from services.notifications.configuration import load_config
 from services.notifications.contract import NotificationError
 from services.notifications.journal import DeliveryJournal
@@ -28,7 +28,7 @@ def _print(value):
 
 
 def main(argv=None):
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = PrivateArgumentParser(description=__doc__)
     parser.add_argument("--config", help="Private configuration file; otherwise MJOBS_NOTIFICATION_CONFIG")
     commands = parser.add_subparsers(dest="command", required=True)
     run = commands.add_parser("run", help="Deliver new profile-owned terminal activity")

@@ -18,6 +18,7 @@ import urllib.request
 from datetime import datetime, timezone
 from pathlib import Path, PurePosixPath
 
+from cli.private_arguments import PrivateArgumentParser
 from packages.persistence import models
 from packages.persistence.store import Store
 from services.applications.browser_profiles import validate_browser_profile_name
@@ -913,6 +914,18 @@ def verify_credential_recoverability(database_url: str) -> int:
     """Require the configured key to decrypt every saved credential without returning values."""
     if not isinstance(database_url, str) or not database_url:
         raise BackupError("Restored database configuration is unavailable")
+    try:
+        return _verify_saved_credentials(database_url)
+    except CredentialConfigurationError:
+        raise BackupError(
+            "Saved provider credentials could not be verified; use the original credential-encryption key"
+        ) from None
+    except Exception:  # noqa: BLE001 - credential verification is a privacy boundary
+        # Driver setup, query and disposal errors may contain database URLs or SQL parameters.
+        raise BackupError("Restored credential store unavailable") from None
+
+
+def _verify_saved_credentials(database_url: str) -> int:
     store = Store(database_url)
     try:
         cipher = CredentialCipher.from_environment()
@@ -929,10 +942,6 @@ def verify_credential_recoverability(database_url: str) -> int:
                 cipher.decrypt(profile_id, provider, encrypted)
                 count += 1
         return count
-    except CredentialConfigurationError:
-        raise BackupError(
-            "Saved provider credentials could not be verified; use the original credential-encryption key"
-        ) from None
     finally:
         store.engine.dispose()
 
@@ -1173,7 +1182,7 @@ def verify_documents_from_stdin() -> None:
 
 
 def main() -> int:
-    parser = argparse.ArgumentParser(description=__doc__)
+    parser = PrivateArgumentParser(description=__doc__)
     commands = parser.add_subparsers(dest="command", required=True)
     verify = commands.add_parser("verify")
     verify.add_argument("--archive", type=Path, required=True)
