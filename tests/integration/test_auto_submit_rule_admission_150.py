@@ -4,7 +4,7 @@ from __future__ import annotations
 import unittest
 from unittest.mock import patch
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from packages.domain.safety import Policy
 from packages.persistence import models as m
@@ -14,6 +14,7 @@ from packages.persistence.application_automation_modes import (
     set_application_automation_mode,
 )
 from services.applications import auto_submit_facts
+from services.applications.auto_submit_rule import MINIMUM_APPLICATION_ADAPTER_CONFIDENCE
 from services.applications.submission_admission import authorize_submission
 from tests.integration import test_live_submission_intent_admission as fixture_support
 
@@ -45,13 +46,13 @@ class AutoSubmitRuleAdmissionTests(unittest.TestCase):
                 mode=mode, expected_revision=revision,
                 request_id=request_id or f"select-{mode}-{revision}")
 
-    def _authorize(self, receipt_id, policy=None):
+    def _authorize(self, receipt_id, policy=None, *, confidence=100):
         fixture = self.fixture
         with patch(
                 "services.applications.submission_admission._utc_now",
                 return_value=fixture.now):
             return authorize_submission(
-                fixture.store, fixture.application_id, confidence=100,
+                fixture.store, fixture.application_id, confidence=confidence,
                 policy=fixture.policy if policy is None else policy,
                 intent_receipt_id=receipt_id,
             )
@@ -107,6 +108,67 @@ class AutoSubmitRuleAdmissionTests(unittest.TestCase):
         )
         self.fixture.route_probe.assert_not_called()
 
+    def _check_derived_denial(self, provider, *, captcha):
+        fixture = self.fixture
+        application = fixture.store.application(fixture.application_id)
+        # Keep the synthetic .example destination. Only the registry key changes.
+        with fixture.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == application["route_id"]).values(provider=provider))
+        self._select_mode("AUTO_SUBMIT")
+        fixture.grant()
+        if captcha is not None:
+            auto_submit_facts.record_captcha_observation(
+                fixture.store, "fixture", fixture.application_id, detected=captcha)
+
+        before = self._counts()
+        with fixture.store.engine.connect() as connection:
+            facts, basis = auto_submit_facts.build_auto_submit_facts(
+                connection, application,
+                external_submissions_enabled=fixture.policy.external_submissions_enabled)
+        confidence = facts["application_adapter_confidence"]
+        self.assertEqual(basis["application_adapter_confidence"], "ADAPTER_CONFIDENCE_VERIFIED")
+        self.assertEqual(confidence, 80)
+        self.assertEqual(MINIMUM_APPLICATION_ADAPTER_CONFIDENCE, 96)
+        self.assertGreaterEqual(facts["match_score"], 92)
+        self.assertIs(facts["required_questions_resolved"], True)
+        self.assertIs(facts["sensitive_review_required"], False)
+        self.assertIs(facts["duplicate_application"], False)
+        self.assertIs(facts["source_autosubmit_enabled"], True)
+        self.assertIs(facts["captcha"], captcha)
+        self.assertEqual(basis["captcha"], "NO_CAPTCHA_OBSERVATION" if captcha is None
+                         else "CURRENT_CAPTCHA_OBSERVATION")
+
+        expected = (
+            "AUTO_SUBMIT_RULE_DENIED",
+            "AUTO_SUBMIT_RULE_application_adapter_confidence_RULE_FAILED",
+        )
+        if captcha is None:
+            expected += ("AUTO_SUBMIT_RULE_captcha_RULE_FACT_UNKNOWN",)
+        elif captcha:
+            expected += ("AUTO_SUBMIT_RULE_captcha_RULE_FAILED",)
+        decision = self._authorize(fixture.receipt_id, confidence=confidence)
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.reasons, expected)
+        self.assertEqual(self._counts(), before)
+        self.assertEqual(fixture.store.application(fixture.application_id), application)
+        fixture.route_probe.assert_not_called()
+
+    def test_greenhouse_denied_on_confidence_alone(self):
+        self._check_derived_denial("greenhouse", captcha=False)
+
+    def test_lever_denied_on_confidence_alone(self):
+        self._check_derived_denial("lever", captcha=False)
+
+    def test_ashby_denied_on_confidence_alone(self):
+        self._check_derived_denial("ashby", captcha=False)
+
+    def test_missing_captcha_observation_also_denies_admission(self):
+        self._check_derived_denial("greenhouse", captcha=None)
+
+    def test_detected_captcha_also_denies_admission(self):
+        self._check_derived_denial("greenhouse", captcha=True)
+
     def test_other_modes_keep_existing_admission_when_rule_fails(self):
         self._select_mode("REVIEW_BEFORE_SUBMIT")
         self.fixture.grant(receipt_id="review-admitted")
@@ -118,6 +180,7 @@ class AutoSubmitRuleAdmissionTests(unittest.TestCase):
         )
 
     def test_rule_is_the_consuming_gate_for_saved_auto_submit_mode(self):
+        """Synthetic wiring control only. No current verified adapter scores 96."""
         self._select_mode("AUTO_SUBMIT")
         self.fixture.grant(receipt_id="auto-submit-allowed")
         with patch.object(
