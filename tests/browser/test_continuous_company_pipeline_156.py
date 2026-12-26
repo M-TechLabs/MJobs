@@ -46,7 +46,7 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         answer = next(
             row for row in profile["answers"] if row["id"] == "fixture_question"
         )
-        answer["question"] = "Approved fixture answer"
+        answer["question"] = "Email"
         answer["verified"] = False
         answer["user_approved"] = False
         self.store.save_profile(profile)
@@ -892,7 +892,7 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
             "region", name="Application answers", exact=True
         ).get_by_role("group", name="Question 1")
         question.get_by_role("textbox", name="Answer", exact=True).fill(
-            "Controlled fictional test application."
+            "alex@example.test"
         )
         question.get_by_label(
             "I reviewed this exact answer for this job", exact=True
@@ -916,7 +916,7 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         reviewed = next(
             item
             for item in saved_profile["answers"]
-            if item["text"] == "Controlled fictional test application."
+            if item["text"] == "alex@example.test"
         )
         self.assertTrue(reviewed["verified"] and reviewed["user_approved"])
 

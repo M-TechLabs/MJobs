@@ -22,7 +22,9 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import submission_admission as admission_module
 from services.applications.submission_admission import authorize_submission
-from tests.integration.mock_admission_review_fixture import prepare_mock_admission_review
+from tests.integration.mock_admission_review_fixture import (
+    ordinary_mock_test_profile, prepare_mock_admission_review,
+)
 from tests.integration.test_spine import PROFILE
 
 
@@ -59,8 +61,9 @@ class CompanySubmissionWindowTests(unittest.TestCase):
         self.policy = Policy(hourly_limit=10000, daily_limit=10000, company_limit=1)
 
     def _seed_profile(self, identifier):
-        return self.store.save_profile({**PROFILE, "id": identifier,
-                                        "email": f"{identifier}@example.test"})
+        return self.store.save_profile(ordinary_mock_test_profile({
+            **PROFILE, "id": identifier, "email": f"{identifier}@example.test",
+        }))
 
     def _seed_application(self, suffix, *, state="READY_TO_SUBMIT", submitted_at=None):
         job_id = f"company-window-job-{suffix}"

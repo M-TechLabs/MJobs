@@ -4,10 +4,27 @@ from __future__ import annotations
 import re
 
 from services.answers.legal_question_patterns import (
+    ALWAYS_HELD_QUESTION_PATTERNS,
     SENSITIVE_TERMS,
     matches_legal_question_wording,
+    legal_question_classes,
 )
 from services.documents.sensitive_answer_policy import classify_sensitive_category
+
+
+def valid_question_text(question: object) -> bool:
+    """Return True for bounded, non-blank question wording without control characters."""
+    return (
+        isinstance(question, str)
+        and bool(question.strip())
+        and len(question) <= 2000
+        and all(character.isprintable() or character.isspace() for character in question)
+    )
+
+
+def safe_question_key(question: object) -> str:
+    """No application question is eligible for answer reuse in 1.0."""
+    return ""
 
 
 _MEDICAL = re.compile(
@@ -83,7 +100,7 @@ def _is_professional_medical_software_question(question):
 
 def is_sensitive_question(question: object) -> bool:
     """Recognize private, demographic, legal and salary wording without inference."""
-    return isinstance(question, str) and bool(
+    return isinstance(question, str) and question.strip(" .?!,:;*").lower() != "country" and bool(
         SENSITIVE_TERMS.search(question) or _MEDICAL.search(question)
         or _PERSONAL_HEALTH_CONTEXT.search(question)
         or matches_legal_question_wording(question)
@@ -91,3 +108,18 @@ def is_sensitive_question(question: object) -> bool:
         or (_MEDICAL_SOFTWARE.search(question)
             and not _is_professional_medical_software_question(question))
     )
+
+
+def is_always_held_question(question: object) -> bool:
+    """Return True for legal, eligibility, attestation and related hard holds."""
+    return isinstance(question, str) and bool(
+        legal_question_classes(question)
+        or any(pattern.search(question) for pattern in ALWAYS_HELD_QUESTION_PATTERNS)
+    )
+
+
+def classify_question(question: object, reviewed_ordinary_questions=()) -> str:
+    """Old review marks are inert, including marks with owner-screen proof."""
+    if valid_question_text(question) and (is_always_held_question(question) or is_sensitive_question(question)):
+        return "SENSITIVE"
+    return "UNKNOWN"

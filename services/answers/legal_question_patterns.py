@@ -30,7 +30,21 @@ _PATTERNS = {
     name: _compile_rule(pattern)
     for name, pattern in _RULES["patterns"].items()
 }
+_FALLBACK_SENSITIVE_SIGNALS = tuple(
+    _compile_rule(pattern) for pattern in _RULES.get("fallback_sensitive_signals", {}).values()
+)
+_ALWAYS_HELD_FALLBACK_KEYS = {
+    "employment_eligibility", "criminal_or_background", "minimum_age",
+    "conflict_of_interest", "legal_attestation", "restrictive_covenant",
+}
+ALWAYS_HELD_QUESTION_PATTERNS = tuple(
+    _compile_rule(pattern)
+    for name, pattern in _RULES.get("fallback_sensitive_signals", {}).items()
+    if name in _ALWAYS_HELD_FALLBACK_KEYS
+) + tuple(pattern for name, pattern in _PATTERNS.items() if name != "sensitive_terms")
+SAFE_ANSWER_QUESTIONS = frozenset(label.lower() for label in _RULES["safe_answer_questions"])
 
+MANUAL_DRAFT_EXCLUSIONS = _compile_rule(_RULES["manual_draft_exclusions"])
 SENSITIVE_TERMS = _PATTERNS["sensitive_terms"]
 AGE_QUESTION = _PATTERNS["age"]
 CERTIFICATION_QUESTION = _PATTERNS["certification"]
@@ -64,4 +78,5 @@ def matches_legal_question_wording(value: object) -> bool:
         or CRIMINAL_HISTORY_QUESTION.search(value)
         or NON_COMPETE_QUESTION.search(value)
         or LEGAL_OR_PRIVATE_QUESTION.search(value)
+        or any(pattern.search(value) for pattern in _FALLBACK_SENSITIVE_SIGNALS)
     )

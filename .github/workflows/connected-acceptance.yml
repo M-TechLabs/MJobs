@@ -74,6 +74,8 @@ jobs:
           echo "COMPOSE_PROJECT_NAME=mjobs-fixture-$(python -c 'import secrets; print(secrets.token_hex(6))')" >> "$GITHUB_ENV"
           echo "BACKUP_TARGET_PROJECT=mjobs-fixture-$(python -c 'import secrets; print(secrets.token_hex(6))')" >> "$GITHUB_ENV"
       - name: Build and start disposable fixture stack through the Linux launcher
+        env:
+          MJOBS_MOCK_SCENARIO: ordinary-only
         run: bash .devcontainer/mjobs.sh fixture
       - name: Controlled mock source + ATS end-to-end
         run: python -m cli.mock_e2e --evidence outputs/ci-mock-e2e.json

@@ -25,7 +25,9 @@ from sqlalchemy import select
 
 from packages.persistence import models as m
 from packages.persistence.store import now
-from services.answers.review import is_review_sensitive_question
+from services.answers.question_sensitivity import (
+    classify_question,
+)
 from services.applications.mock_answer_bindings import MOCK_ANSWER_SLOTS
 from services.documents.answers import match_answer_question
 
@@ -105,16 +107,6 @@ def answer_digest(answer) -> str | None:
     return hashlib.sha256(encoded.encode("utf-8")).hexdigest()
 
 
-def _answer_matches_question(answer, question) -> bool:
-    saved_question = answer.get("question")
-    if isinstance(saved_question, str) and saved_question.strip():
-        return (normalized(saved_question) == normalized(question)
-                or match_answer_question(question, saved_question) is not None)
-    # Older saved answers carry no question. The review itself then names the
-    # exact question, and the form must still map that question to this answer.
-    return saved_question is None
-
-
 def _eligible_answer(profile, question_id, question, answer_id):
     if not isinstance(question_id, str) or not _ID.fullmatch(question_id):
         return None
@@ -122,7 +114,7 @@ def _eligible_answer(profile, question_id, question, answer_id):
         return None
     if not isinstance(question, str) or not normalized(question):
         return None
-    if is_review_sensitive_question(question):
+    if classify_question(question) != "ORDINARY":
         return None
     answers = profile.get("answers", []) if isinstance(profile, dict) else []
     if not isinstance(answers, list):
@@ -142,9 +134,7 @@ def _eligible_answer(profile, question_id, question, answer_id):
             or not math.isfinite(confidence)
             or not 0 <= confidence <= 100):
         return None
-    if is_review_sensitive_question(answer.get("question")):
-        return None
-    if not _answer_matches_question(answer, question):
+    if match_answer_question(question, answer.get("question")) is None:
         return None
     return answer
 
@@ -194,7 +184,7 @@ def build_review_record(*, profile_id, application_id, route, form_fingerprint,
     if not isinstance(question_id, str) or not _ID.fullmatch(question_id):
         raise ValueError("APPLICATION_ANSWER_REVIEW_INVALID")
     clean_question = normalized(question)
-    if not clean_question or is_review_sensitive_question(clean_question):
+    if classify_question(question) != "ORDINARY":
         raise ValueError("APPLICATION_ANSWER_REVIEW_INVALID")
     digest = answer_digest(answer)
     if digest is None or not isinstance(answer.get("id"), str) or not _ID.fullmatch(answer["id"]):
@@ -359,7 +349,7 @@ def review_matches_question(review, profile, *, application_id, route,
             or not _HASH.fullmatch(form_fingerprint)):
         return False
     clean_question = normalized(question_label)
-    if not clean_question or is_review_sensitive_question(clean_question):
+    if classify_question(question_label) != "ORDINARY":
         return False
     if review["application_id"] != application_id:
         return False
@@ -407,7 +397,8 @@ def preflight_reviewed_answer_ids(reviews, profile, *, application_id, route,
     }
 
 
-def unreviewed_answer_slots(store, application, route, profile, preflight, bindings) -> list[str]:
+def unreviewed_answer_slots(store, application, route, profile, preflight, bindings, *,
+                            owner_approved_slots=()) -> list[str]:
     """Return slots whose bound answer has no current review for this exact application.
 
     Reviews are re-read here, immediately before a fill, so a preflight result
@@ -421,9 +412,11 @@ def unreviewed_answer_slots(store, application, route, profile, preflight, bindi
     )
     labels = {row.get("question_id"): row.get("question")
               for row in preflight.get("mappings") or () if isinstance(row, dict)}
+    owner_approved_slots = set(owner_approved_slots or ())
     return [
         slot_id for slot_id, fact in bindings.items()
-        if fact.id not in preflight_reviewed_answer_ids(
+        if slot_id not in owner_approved_slots
+        and fact.id not in preflight_reviewed_answer_ids(
             reviews, profile, application_id=application["id"], route=route,
             form_fingerprint=form_fingerprint, question_id=slot_id,
             question_label=labels.get(slot_id) or MOCK_ANSWER_SLOTS.get(slot_id),

@@ -12,7 +12,10 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    fixture_approvals,
+)
 from tests.integration.test_spine import PROFILE
 from sqlalchemy import select, update
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -25,7 +28,7 @@ class ApplicationSupportingDocumentTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'supporting-docs.db').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(dict(PROFILE))
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
         self.store.save_profile({**PROFILE, "id": "other", "email": "other@example.invalid"})
         with fixture_server() as origin:
             discover(self.store, origin, "fixture")
@@ -147,10 +150,12 @@ class ApplicationSupportingDocumentTests(unittest.TestCase):
                 connection.execute(update(m.routes).where(
                     m.routes.c.id == route_id,
                 ).values(url=f"{origin}/ats/apply/{route['requisition']}"))
-            record_mock_slot_reviews(self.store, self.application_id, origin)
-
+            held = apply_mock(self.store, self.application_id, origin, self.root, submit=False)
+            self.assertEqual(held["state"], "REVIEW_REQUIRED")
+            approvals = fixture_approvals(self.store, self.application_id, origin, submit=False)
             result = apply_mock(
                 self.store, self.application_id, origin, self.root, submit=False,
+                owner_approval=approvals,
             )
             self.assertEqual(result["state"], "DRY_RUN_COMPLETE")
             with self.store.engine.connect() as connection:

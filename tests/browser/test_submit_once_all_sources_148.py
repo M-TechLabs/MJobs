@@ -9,7 +9,6 @@ from __future__ import annotations
 
 from concurrent.futures import ThreadPoolExecutor
 from contextlib import contextmanager
-from copy import deepcopy
 from datetime import datetime, timedelta, timezone
 import ipaddress
 import os
@@ -33,7 +32,10 @@ from services.applications.attempt_history import AttemptConflict
 from services.applications.mock_adapter import FixtureMockBrowserSession, apply_mock
 from services.applications.run_requests import queue_mock_run
 from services.discovery.pipeline import MockClient, discover
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    fixture_approvals,
+)
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 from workers.tasks import execute_operation
@@ -94,11 +96,12 @@ def _playwright_local_guard(original_sync_playwright, expected_origin, blocked_u
             original_launch_persistent = playwright.chromium.launch_persistent_context
 
             def wrap_context(context):
-                original_new_page = context.new_page
+                # A page-level route takes precedence over the adapter's context
+                # guard. Intercept only its validated continue_ call so even the
+                # timeout fixtures exercise the real outbound authorization.
+                original_route = context.route
 
-                def new_page(*page_args, **page_kwargs):
-                    page = original_new_page(*page_args, **page_kwargs)
-
+                def register(pattern, handler, **kwargs):
                     def handle_route(route):
                         request = route.request
                         parsed = urlsplit(request.url)
@@ -106,17 +109,22 @@ def _playwright_local_guard(original_sync_playwright, expected_origin, blocked_u
                             blocked_urls.append(request.url)
                             route.abort("blockedbyclient")
                             return
-                        if parsed.path.startswith("/ats/submit/") and request.method == "POST":
-                            submit_requests.append((request.method, request.url))
-                            if on_submit is not None:
-                                on_submit(route, request)
-                                return
-                        route.continue_()
+                        forward = route.continue_
 
-                    page.route("**/*", handle_route)
-                    return page
+                        def forward_validated():
+                            if parsed.path.startswith("/ats/submit/") and request.method == "POST":
+                                submit_requests.append((request.method, request.url))
+                                if on_submit is not None:
+                                    on_submit(route, request)
+                                    return
+                            forward()
 
-                context.new_page = new_page
+                        with patch.object(route, "continue_", forward_validated):
+                            handler(route)
+
+                    return original_route(pattern, handle_route, **kwargs)
+
+                context.route = register
                 return context
 
             def launch(*launch_args, **launch_kwargs):
@@ -154,7 +162,7 @@ class SubmitOnceAllSources148BrowserTests(unittest.TestCase):
         self.addCleanup(self.store.engine.dispose)
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(deepcopy(PROFILE))
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
         self.fixture = fixture_server(receipt_file=self.receipt_file)
         self.origin = self.fixture.__enter__()
         self.addCleanup(self.fixture.__exit__, None, None, None)
@@ -263,7 +271,6 @@ class SubmitOnceAllSources148BrowserTests(unittest.TestCase):
         self.assertEqual(prep_result["status"], "COMPLETED", prep_result)
 
         app_id = first["application_id"]
-        record_mock_slot_reviews(self.store, app_id, self.origin)
         return app_id
 
     def _session(self, op_id, app_id):
@@ -325,10 +332,17 @@ class SubmitOnceAllSources148BrowserTests(unittest.TestCase):
             with patch("services.applications.mock_adapter.sync_playwright", side_effect=guarded):
                 with ThreadPoolExecutor(max_workers=2) as pool:
                     worker_results = list(pool.map(worker_run, range(2)))
+                self.assertEqual(self.store.application(app_id)["state"], "REVIEW_REQUIRED")
+                self.assertEqual(submit_requests, [])
+                self.assertEqual(self._submit_count(), 0)
+                apply_mock(self.store, app_id, self.origin, self.root, submit=True,
+                           owner_approval=fixture_approvals(self.store, app_id, self.origin, submit=True))
 
             self.assertEqual(len(submit_requests), 1)
             self.assertEqual(self._submit_count(), 1)
-            self.assertTrue(any(r["status"] == "COMPLETED" for r in worker_results), worker_results)
+            self.assertEqual([r["error_category"] for r in worker_results if r["status"] == "BLOCKED"],
+                             ["REVIEW_REQUIRED"], worker_results)
+            self.assertFalse(any(r["status"] == "COMPLETED" for r in worker_results))
             self.assertEqual(self.store.application(app_id)["state"], "CONFIRMED")
 
             # Restart the app (fresh Store + fresh TestClient) and replay submission.
@@ -397,6 +411,7 @@ class SubmitOnceAllSources148BrowserTests(unittest.TestCase):
                     apply_mock(
                         self.store, app_id, self.origin, self.root,
                         submit=True, request_id=request_id,
+                        owner_approval=fixture_approvals(self.store, app_id, self.origin, submit=True),
                         fixture_browser_session=self._session(request_id, app_id),
                     )
 
@@ -480,6 +495,7 @@ class SubmitOnceAllSources148BrowserTests(unittest.TestCase):
                     apply_mock(
                         self.store, app_id, self.origin, self.root,
                         submit=True, request_id=request_id,
+                        owner_approval=fixture_approvals(self.store, app_id, self.origin, submit=True),
                         fixture_browser_session=self._session(request_id, app_id),
                     )
 

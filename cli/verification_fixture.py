@@ -80,7 +80,6 @@ def exercise(report, root, timeout):
         from packages.persistence.store import Store
         from services.ats_detection.detector import detect_ats
         from services.discovery.sources.registry import source_adapter
-        from services.applications.mock_adapter import apply_mock
         from tests.integration.test_spine import PROFILE
         from tests.integration.verified_company_fixture import verify_job_company
         from workers.tasks import execute_operation
@@ -115,9 +114,13 @@ def exercise(report, root, timeout):
         store = Store(db)
         store.migrate()
         store.bind_workspace_mode("FIXTURE")
-        profile = dict(PROFILE, id="verification-" + report["invocation_id"])
+        # The controlled form uses Phone and Email. It never requests owner approval.
+        profile = dict(
+            PROFILE, id="verification-" + report["invocation_id"],
+            answers=[row for row in PROFILE["answers"] if row["id"] != "country"],
+        )
         receipt_file = root / "receipts.json"
-        with fixture_server(receipt_file=receipt_file) as origin:
+        with fixture_server(receipt_file=receipt_file, scenario="ordinary-only") as origin:
             require(urlsplit(origin).hostname == "127.0.0.1", "fixture must bind loopback")
             with httpx.Client(timeout=5, trust_env=False, follow_redirects=False) as fixture:
                 require(fixture.get(origin + "/health").json() == {"status": "ok", "mode": "MOCK"},
@@ -287,105 +290,36 @@ def exercise(report, root, timeout):
                     passed(active, "isolated Playwright Chromium launched; production worker heartbeat is not covered")
 
                     active = "Dry-run mode functional"
-                    # A saved answer fills only after it is reviewed for this
-                    # application, so record that review for each form question.
-                    from services.applications.mock_answer_bindings import (
-                        MOCK_ANSWER_SLOTS, bind_mock_answer_slots)
-                    from services.applications.preflight import questionnaire_fingerprint
-                    questionnaire = fixture.get(origin + "/ats/questions/B").json()
-                    reviewed_slots = bind_mock_answer_slots(store.profile(profile["id"])["answers"])
-                    for slot_id, label in MOCK_ANSWER_SLOTS.items():
-                        call("POST", app_path + "/answers/review", json={
-                            "question_id": slot_id, "question": label,
-                            "answer_id": reviewed_slots[slot_id].id,
-                            "form_fingerprint": questionnaire_fingerprint(questionnaire)})
                     dry = call("POST", app_path + "/mock-run", json={"submit": False})
-                    execute(dry)
+                    operation = execute_operation(dry["operation_id"])
+                    require(operation.get("status") == "BLOCKED"
+                            and operation.get("error_category") == "REVIEW_REQUIRED"
+                            and call("GET", "/operations/" + dry["operation_id"])["state"] == "BLOCKED",
+                            "unattended operation did not stop at owner approval")
                     dry_result = call("GET", app_path)
+                    held = dry_result["question_preflight"]["missing"]
+                    require({row["question_id"] for row in held} ==
+                            {"name", "email", "remote", "fixture_question"},
+                            "not every contact question was held")
                     counts = fixture.get(origin + "/_test/request-counts").json()
-                    require(dry_result["state"] == "DRY_RUN_COMPLETE" and counts["review"] == 1 and counts["submit"] == 0
+                    require(counts == {"review": 0, "submit": 0}
                             and fixture.get(origin + "/ats/receipts/" + app_id).json() == {"status": "not_found"},
-                            "dry run submitted or failed to complete form review")
-                    report["observations"]["dry_run_submission_count"] = counts["submit"]
-                    passed(active, "API mock-run filled/reviewed in Chromium and stopped before submit; no receipt and zero submissions")
-                    active = "mock application fill"
-                    require(all(step in dry_result["trace"] for step in ("FILL_CONTACT", "VALIDATE")),
-                            "browser fill checkpoints missing")
-                    passed(active, "browser validation and mock server review succeeded after standard/custom field fill")
-                    active = "mock upload"
-                    require("UPLOAD_RESUME" in dry_result["trace"],
-                            "upload checkpoints missing")
-                    from services.applications.attempt_history import read_attempt_history
-                    attempts = read_attempt_history(store, profile["id"], app_id)["attempts"]
-                    uploads = attempts[0]["verified_uploads"]
-                    require({item["kind"] for item in uploads} == {"resume", "cover-letter"}
-                            and all(any(item["document_id"] == doc["id"]
-                                        and item["sha256"] == doc["sha256"]["pdf"] for doc in documents)
-                                    for item in uploads), "browser upload byte provenance missing")
-                    passed(active, "real browser selected generated files; mock server accepted multipart review and adapter verified bytes")
-
-                    if mode == "DRY_RUN":
-                        active = "durable readback"
-                        reopened = Store(db)
-                        try:
-                            restored = reopened.application(app_id)
-                            require(restored["state"] == "DRY_RUN_COMPLETE" and restored["confirmation"] is None
-                                    and reopened.count("applications") == 1, "fresh store lost dry-run state")
-                        finally:
-                            reopened.engine.dispose()
-                        counts = fixture.get(origin + "/_test/request-counts").json()
-                        require(counts["submit"] == 0 and counts["review"] == 1
-                                and fixture.get(origin + "/ats/receipts/" + app_id).json() == {"status": "not_found"},
-                                "dry-run produced a submission or receipt")
-                        (root / "request-counts.json").write_text(json.dumps(counts), encoding="utf-8")
-                        report["observations"].update(application_id=app_id, submission_count=0,
-                            persisted_state=restored["state"])
-                        passed(active, "fresh Store retains DRY_RUN_COMPLETE; no confirmation, receipt or submission request")
-                        return
-
-                    active = "mock confirmation"
-                    submit = call("POST", app_path + "/mock-run", json={"submit": True})
-                    execute(submit)
-                    confirmed = call("GET", app_path)
-                    receipt = fixture.get(origin + "/ats/receipts/" + app_id).json()
-                    require(confirmed["state"] == "CONFIRMED" and receipt["submission_count"] == 1
-                            and confirmed["confirmation"]["receipt"] == receipt["receipt"]
-                            and receipt["confirmation_url"] == origin + "/ats/submit/B",
-                            "mock confirmation not corroborated by owned fixture receipt")
-                    report["observations"].update(
-                        application_id=app_id,
-                        submission_count=receipt["submission_count"],
-                        confirmation_operation_id=submit["operation_id"],
-                    )
-                    passed(active, "API mock submit executed in Chromium; confirmation matches owned mock receipt")
-
-                    active = "duplicate-submission protection"
-                    again = call("POST", app_path + "/mock-run", json={"submit": True})
-                    require(again["operation_id"] == submit["operation_id"], "retry operation identity changed")
-                    replay = apply_mock(store, app_id, origin, root, submit=True, check=check)
-                    retry_confirmation_matches = replay["confirmation"] == confirmed["confirmation"]
-                    retry_submission_count = fixture.get(origin + "/_test/request-counts").json()["submit"]
-                    require(retry_confirmation_matches and retry_submission_count == 1,
-                            "retry bypassed duplicate submission fence")
-                    report["observations"].update(
-                        duplicate_retry_operation_id=again["operation_id"],
-                        duplicate_retry_confirmation_matches=retry_confirmation_matches,
-                        duplicate_retry_submission_count=retry_submission_count,
-                    )
-                    passed(active, "API retry reused operation; real adapter replay preserved confirmation and submit count stayed one")
-
-                    active = "durable readback"
+                            "unattended mock review or submission detected")
+                    (root / "request-counts.json").write_text(json.dumps(counts), encoding="utf-8")
                     reopened = Store(db)
                     try:
                         restored = reopened.application(app_id)
-                        require(restored["state"] == "CONFIRMED" and restored["confirmation"] == confirmed["confirmation"]
-                                and reopened.count("applications") == 1, "fresh store lost confirmation or duplicated application")
+                        require(restored["state"] == "REVIEW_REQUIRED" and restored["confirmation"] is None
+                                and reopened.count("applications") == 1, "fresh store lost owner hold")
                     finally:
                         reopened.engine.dispose()
-                    require(json.loads(receipt_file.read_text())[app_id]["submission_count"] == 1,
-                            "mock receipt not durable")
-                    report["observations"]["persisted_state"] = restored["state"]
-                    passed(active, "fresh database connection and on-disk mock receipt retain one confirmed application")
+                    report["observations"].update(
+                        application_id=app_id, dry_run_submission_count=0, submission_count=0,
+                        persisted_state=restored["state"], owner_review_required=True,
+                    )
+                    report["checks"][active] = {
+                        "status": "NOT_RUN", "reason": "Owner approval required before any form fill.",
+                    }
     except ModuleNotFoundError:
         report["checks"][active] = {"status": "NOT_RUN", "reason": "required local Python dependency unavailable"}
     except Exception as error:

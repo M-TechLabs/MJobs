@@ -19,7 +19,9 @@ from services.applications.submission_admission import authorize_submission
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.verified_company_fixture import verify_discovered_jobs
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 
 
@@ -56,7 +58,8 @@ class MJReq140FormClassificationBrowserTests(unittest.TestCase):
             application_id = self.prepared(origin)
             # submit=True is explicit consent for this synthetic loopback fixture.
             result = mock_adapter.apply_mock(
-                self.store, application_id, origin, self.root, submit=True)
+                self.store, application_id, origin, self.root, submit=True,
+            )
             self.assertEqual(result["state"], "CONFIRMED")
             rows = self.receipt_rows(application_id)
             self.assertEqual(len(rows), 1)
@@ -99,7 +102,8 @@ class MJReq140FormClassificationBrowserTests(unittest.TestCase):
             with patch.object(mock_adapter, "_visible_form_controls",
                               side_effect=mutate_rendered_supporting_control):
                 result = mock_adapter.apply_mock(
-                    self.store, application_id, origin, self.root, submit=True)
+                    self.store, application_id, origin, self.root, submit=True,
+                )
 
             self.assertEqual(calls, 4)
             self.assertEqual(result["state"], "REVIEW_REQUIRED")

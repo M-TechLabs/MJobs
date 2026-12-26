@@ -23,7 +23,7 @@ from services.applications.errors import ApplicationValidationError
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import fixture_approvals, record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
@@ -157,6 +157,24 @@ class _ObservedContext:
                 route.fulfill(response=response,
                               body=response.text().replace("</form>", injected + "</form>"))
                 return
+            # Change review responses only after the adapter has validated the
+            # outbound POST. A direct route.fetch here would bypass its guard.
+            if (request.method == "POST" and "/ats/review/" in request.url
+                    and self._recorder.mutation in {
+                        "submit_action_trailing_slash", "submit_action_encoded",
+                        "submit_tamper_answer", "submit_tamper_application_id",
+                        "late_captcha", "confirmation_captcha", "confirmation_auth",
+                        "confirmation_captcha_page", "confirmation_captcha_blocked_check",
+                        "confirmation_auth_blocked_check",
+                    }):
+                forward = route.continue_
+                with patch.object(route, "continue_", lambda: review_response(route, forward)):
+                    handler(route)
+                return
+            handler(route)
+
+        def review_response(route, forward):
+            request = route.request
             if (self._recorder.mutation in {
                     "submit_action_trailing_slash", "submit_action_encoded",
                 }
@@ -255,7 +273,7 @@ class _ObservedContext:
                     "<h1>Review mock application</h1>",
                     "<h1>Review mock application</h1>" + marker))
                 return
-            handler(route)
+            forward()
 
         return self._context.route(url, observed, **kwargs)
 
@@ -342,7 +360,7 @@ def _multipart_fields(observation):
 
 
 class MockApplicationValidation135Tests(unittest.TestCase):
-    def _run_flow(self, *, mutation=None, remaining_seconds=None):
+    def _run_flow(self, *, mutation=None, remaining_seconds=None, confirm_questions=None):
         with tempfile.TemporaryDirectory() as directory:
             root = Path(directory)
             store = Store(f"sqlite:///{(root / 'test.db').as_posix()}")
@@ -416,12 +434,19 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                                 "record_browser_profile_auth_required",
                                 side_effect=observed_auth_required), \
                             question_patch:
-                        record_mock_slot_reviews(
-                            store, app_id, origin,
-                            # Keep the deliberately unexpected sensitive question
-                            # unanswered so preflight must stop before review.
-                            slots={} if mutation == "sensitive_question" else None,
-                        )
+                        approvals = None
+                        if confirm_questions is not None:
+                            held = apply_mock(store, app_id, origin, root, submit=True)
+                            self.assertEqual(held["state"], "REVIEW_REQUIRED")
+                            self.assertFalse(recorder.browser_opened)
+                            approvals = confirm_questions(store, app_id, origin, submit=True)
+                        else:
+                            record_mock_slot_reviews(
+                                store, app_id, origin,
+                                # Keep the deliberately unexpected sensitive question
+                                # unanswered so preflight must stop before review.
+                                slots={} if mutation == "sensitive_question" else None,
+                            )
                         check = None
                         if remaining_seconds is not None:
                             check = lambda: None
@@ -429,7 +454,8 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                         error = None
                         try:
                             result = apply_mock(
-                                store, app_id, origin, root, submit=True, check=check)
+                                store, app_id, origin, root, submit=True, check=check,
+                                owner_approval=approvals)
                         except Exception as exc:
                             error = exc
                             result = store.application(app_id)
@@ -489,11 +515,16 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         return self._audits(run, "APPLICATION_QUESTION_PREFLIGHT")[-1]
 
     def test_mock_ats_end_to_end_covers_all_ten_pre_submit_checks(self):
-        run = self._run_flow()
+        run = self._run_flow(confirm_questions=fixture_approvals)
         application = run["application"]
 
         # 1. required fields complete
-        preflight = self._preflight(run)
+        held, preflight = self._audits(run, "APPLICATION_QUESTION_PREFLIGHT")
+        expected = {"name", "email", "country", "remote", "fixture_question"}
+        self.assertEqual(held["result"], "UNKNOWN")
+        self.assertCountEqual([row["question_id"] for row in held["missing"]], expected)
+        self.assertCountEqual([row["question_id"] for row in held["answer_review"]], expected)
+        self.assertTrue(all(row["review_required"] for row in held["answer_review"]))
         self.assertEqual(preflight["result"], "PASS")
         self.assertEqual(preflight["missing"], [])
         required_questions = {
@@ -522,7 +553,10 @@ class MockApplicationValidation135Tests(unittest.TestCase):
 
         # 4. correct resume
         resume = run["documents"]["resume"]
-        resume_validation = self._audits(run, "RESUME_VALIDATED_BEFORE_USE")
+        # Both the held request and its confirmed retry validate the same prepared file.
+        held_resume, *resume_validation = self._audits(run, "RESUME_VALIDATED_BEFORE_USE")
+        self.assertEqual(held_resume["document_id"], resume["id"])
+        self.assertEqual(held_resume["sha256"], resume["sha256"])
         self.assertEqual(len(resume_validation), 1)
         self.assertEqual(resume_validation[0]["document_id"], resume["id"])
         self.assertEqual(resume_validation[0]["sha256"], resume["sha256"])
@@ -533,7 +567,10 @@ class MockApplicationValidation135Tests(unittest.TestCase):
 
         # 5. correct cover letter
         cover_letter = run["documents"]["cover-letter"]
-        cover_validation = self._audits(run, "COVER_LETTER_VALIDATED_BEFORE_USE")
+        # Both the held request and its confirmed retry validate the same prepared file.
+        held_cover, *cover_validation = self._audits(run, "COVER_LETTER_VALIDATED_BEFORE_USE")
+        self.assertEqual(held_cover["document_id"], cover_letter["id"])
+        self.assertEqual(held_cover["sha256"], cover_letter["sha256"])
         self.assertEqual(len(cover_validation), 1)
         self.assertEqual(cover_validation[0]["document_id"], cover_letter["id"])
         self.assertEqual(cover_validation[0]["sha256"], cover_letter["sha256"])
@@ -551,10 +588,10 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         self.assertEqual(
             mappings["application-id"]["application_context"], ["application_id"])
         self.assertEqual(review_fields["country"], "United States")
-        self.assertEqual(review_fields["remote"], "yes")
+        self.assertEqual(review_fields["remote"], "2025550123")
         self.assertEqual(submit_fields["application_id"], [run["app_id"]])
         self.assertEqual(
-            submit_fields["answer"], ["Controlled fictional test application."])
+            submit_fields["answer"], ["alex@example.test"])
 
         # 7. no mandatory field errors
         receipts = self._audits(run, "APPLICATION_FORM_CLASSIFICATION_RECEIPT")
@@ -569,10 +606,14 @@ class MockApplicationValidation135Tests(unittest.TestCase):
 
         # 8. no unexpected sensitive question
         self.assertIsNone(preflight["reason"])
-        self.assertEqual(preflight.get("answer_review", []), [])
+        # Keep value-free audit receipts, with no outstanding reviews.
+        self.assertEqual([row for row in preflight["answer_review"] if row["review_required"]], [])
+        self.assertCountEqual(preflight["answer_review"], [
+            {**row, "review_required": False, "reason": None} for row in held["answer_review"]
+        ])
         self.assertNotIn("UNEXPECTED_SENSITIVE_REQUIRED_QUESTION",
                          application["trace"])
-        sensitive = self._run_flow(mutation="sensitive_question")
+        sensitive = self._run_flow(confirm_questions=fixture_approvals, mutation="sensitive_question")
         self.assertFalse(sensitive["browser_opened"])
         self.assertEqual(sensitive["application"]["state"], "REVIEW_REQUIRED")
         self.assertEqual(sensitive["request_counts"], {"review": 0, "submit": 0})
@@ -590,7 +631,7 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         self.assertEqual(
             run["attempts"][0]["state"], "CONFIRMED")
         self.assertIn("DETECT_FORM:COMPLETED", run["history"]["attempts"][0]["steps"])
-        late_captcha = self._run_flow(mutation="late_captcha")
+        late_captcha = self._run_flow(confirm_questions=fixture_approvals, mutation="late_captcha")
         self.assertEqual(late_captcha["application"]["state"],
                          "USER_INTERVENTION_REQUIRED")
         self.assertEqual(late_captcha["application"]["trace"][-1],
@@ -601,7 +642,7 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         self.assertEqual(late_captcha["attempts"][0]["state"],
                          "USER_INTERVENTION_REQUIRED")
         self.assertEqual(self._audits(late_captcha, "SUBMITTING"), [])
-        confirmation_captcha = self._run_flow(mutation="confirmation_captcha")
+        confirmation_captcha = self._run_flow(confirm_questions=fixture_approvals, mutation="confirmation_captcha")
         self.assertEqual(confirmation_captcha["application"]["state"],
                          "USER_INTERVENTION_REQUIRED")
         self.assertEqual(confirmation_captcha["application"]["trace"][-1],
@@ -612,7 +653,7 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         self.assertEqual(confirmation_captcha["attempts"][0]["state"],
                          "USER_INTERVENTION_REQUIRED")
         self.assertEqual(self._audits(confirmation_captcha, "SUBMITTING"), [])
-        captcha_page = self._run_flow(mutation="confirmation_captcha_page")
+        captcha_page = self._run_flow(confirm_questions=fixture_approvals, mutation="confirmation_captcha_page")
         self.assertEqual(captcha_page["application"]["state"],
                          "USER_INTERVENTION_REQUIRED")
         self.assertEqual(captcha_page["application"]["trace"][-1],
@@ -623,7 +664,7 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                          "USER_INTERVENTION_REQUIRED")
         self.assertEqual(self._audits(captcha_page, "SUBMITTING"), [])
         blocked_check = self._run_flow(
-            mutation="confirmation_captcha_blocked_check", remaining_seconds=5)
+            confirm_questions=fixture_approvals, mutation="confirmation_captcha_blocked_check", remaining_seconds=5)
         self.assertIsNone(blocked_check["error"])
         self.assertEqual(blocked_check["application"]["state"],
                          "USER_INTERVENTION_REQUIRED")
@@ -635,16 +676,18 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                          "USER_INTERVENTION_REQUIRED")
         self.assertEqual(self._audits(blocked_check, "SUBMITTING"), [])
         auth_blocked = self._run_flow(
-            mutation="confirmation_auth_blocked_check", remaining_seconds=5)
+            confirm_questions=fixture_approvals, mutation="confirmation_auth_blocked_check", remaining_seconds=5)
         self.assertIsNone(auth_blocked["error"])
         self.assertEqual(auth_blocked["application"]["state"], "AUTH_REQUIRED")
         self.assertEqual(auth_blocked["application"]["trace"][-1], "AUTH_REQUIRED")
         self.assertEqual(auth_blocked["request_counts"], {"review": 1, "submit": 0})
         self.assertEqual(auth_blocked["receipt"], {"status": "not_found"})
         self.assertEqual(auth_blocked["attempts"][0]["state"], "AUTH_REQUIRED")
-        self.assertEqual(len(auth_blocked["auth_required_calls"]), 1)
+        # A one-use attempt records the challenge once, without writing to a persistent profile.
+        self.assertEqual(len(self._audits(auth_blocked, "AUTH_REQUIRED")), 1)
+        self.assertEqual(auth_blocked["auth_required_calls"], [])
         self.assertEqual(self._audits(auth_blocked, "SUBMITTING"), [])
-        confirmation_auth = self._run_flow(mutation="confirmation_auth")
+        confirmation_auth = self._run_flow(confirm_questions=fixture_approvals, mutation="confirmation_auth")
         self.assertEqual(confirmation_auth["application"]["state"],
                          "AUTH_REQUIRED")
         self.assertEqual(confirmation_auth["application"]["trace"][-1],
@@ -654,7 +697,9 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         self.assertEqual(confirmation_auth["receipt"], {"status": "not_found"})
         self.assertEqual(confirmation_auth["attempts"][0]["state"],
                          "AUTH_REQUIRED")
-        self.assertEqual(len(confirmation_auth["auth_required_calls"]), 1)
+        # A one-use attempt records the challenge once, without writing to a persistent profile.
+        self.assertEqual(len(self._audits(confirmation_auth, "AUTH_REQUIRED")), 1)
+        self.assertEqual(confirmation_auth["auth_required_calls"], [])
         self.assertEqual(self._audits(confirmation_auth, "SUBMITTING"), [])
 
         # 10. automation policy permits submission
@@ -674,7 +719,7 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         self.assertFalse(run["history"]["external_submission_enabled"])
 
         # Identity and contact changes after autofill must block before review.
-        mutated = self._run_flow(mutation="contact")
+        mutated = self._run_flow(confirm_questions=fixture_approvals, mutation="contact")
         self.assertIsInstance(mutated["error"], ApplicationValidationError)
         self.assertEqual(mutated["application"]["state"], "REVIEW_REQUIRED")
         self.assertEqual(mutated["request_counts"], {"review": 0, "submit": 0})
@@ -683,7 +728,7 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         self.assertEqual(self._audits(mutated, "SUBMITTING"), [])
 
         # Submit-click identity/contact changes must also fail closed.
-        click_mutated = self._run_flow(mutation="contact_on_review_click")
+        click_mutated = self._run_flow(confirm_questions=fixture_approvals, mutation="contact_on_review_click")
         self.assertIsInstance(click_mutated["error"], ApplicationValidationError)
         self.assertEqual(click_mutated["application"]["state"], "REVIEW_REQUIRED")
         self.assertEqual(click_mutated["request_counts"], {"review": 0, "submit": 0})
@@ -694,7 +739,7 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         # Submit-stage answer/application_id tampering must never reach the server.
         for mutation in ("submit_tamper_answer", "submit_tamper_application_id"):
             with self.subTest(mutation=mutation):
-                tampered = self._run_flow(mutation=mutation)
+                tampered = self._run_flow(confirm_questions=fixture_approvals, mutation=mutation)
                 self.assertIsInstance(tampered["error"], ApplicationValidationError)
                 self.assertEqual(tampered["application"]["state"],
                                  "SUBMISSION_UNCONFIRMED")
@@ -709,7 +754,7 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         # Non-canonical form actions must be rejected before server delivery.
         for mutation in ("review_action_trailing_slash", "review_action_encoded"):
             with self.subTest(mutation=mutation):
-                blocked_action = self._run_flow(mutation=mutation)
+                blocked_action = self._run_flow(confirm_questions=fixture_approvals, mutation=mutation)
                 self.assertIsInstance(
                     blocked_action["error"], ApplicationValidationError)
                 self.assertEqual(
@@ -724,7 +769,7 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                     self._audits(blocked_action, "SUBMITTING"), [])
         for mutation in ("submit_action_trailing_slash", "submit_action_encoded"):
             with self.subTest(mutation=mutation):
-                blocked_action = self._run_flow(mutation=mutation)
+                blocked_action = self._run_flow(confirm_questions=fixture_approvals, mutation=mutation)
                 self.assertIsInstance(
                     blocked_action["error"], ApplicationValidationError)
                 self.assertEqual(
@@ -742,7 +787,7 @@ class MockApplicationValidation135Tests(unittest.TestCase):
         for mutation in ("required_empty", "review_tamper_name", "review_tamper_email",
                          "mandatory_error", "profile_denied"):
             with self.subTest(mutation=mutation):
-                run = self._run_flow(mutation=mutation)
+                run = self._run_flow(mutation=mutation, confirm_questions=fixture_approvals)
                 denied = mutation == "profile_denied"
                 self.assertEqual(run["application"]["state"], "REVIEW_REQUIRED", run["error"])
                 self.assertEqual(run["request_counts"], {"review": int(denied), "submit": 0})
@@ -774,8 +819,12 @@ class MockApplicationValidation135Tests(unittest.TestCase):
             "review_tamper_cover",
         ):
             with self.subTest(mutation=mutation):
-                blocked = self._run_flow(mutation=mutation)
+                blocked = self._run_flow(mutation=mutation, confirm_questions=fixture_approvals)
                 self.assertIsInstance(blocked["error"], ApplicationValidationError)
+                if mutation == "review_tamper_country":
+                    self.assertEqual(len(blocked["requests"]), 1)
+                    self.assertEqual(_multipart_fields(blocked["requests"][0])["country"], "Canada")
+                    self.assertIn("payload validation failed", str(blocked["error"]))
                 self.assertEqual(blocked["application"]["state"], "REVIEW_REQUIRED")
                 self.assertEqual(blocked["request_counts"], {"review": 0, "submit": 0})
                 self.assertEqual(blocked["receipt"], {"status": "not_found"})
@@ -785,7 +834,7 @@ class MockApplicationValidation135Tests(unittest.TestCase):
 
         # 10: A denied authorization decision must stop cleanly at POLICY_GATE
         # before any submit click or SUBMITTING audit.
-        denied = self._run_flow(mutation="policy_denied")
+        denied = self._run_flow(mutation="policy_denied", confirm_questions=fixture_approvals)
         self.assertIsNone(denied["error"])
         self.assertEqual(len(denied["decisions"]), 1)
         self.assertFalse(denied["decisions"][0]["allowed"])

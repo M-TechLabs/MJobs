@@ -11,7 +11,7 @@ def _question_list(page):
           <button>Review this question</button>
         </li>
         <li>
-          <strong>Approved fixture answer</strong> (fixture_question)
+          <strong>Email</strong> (fixture_question)
           <p><strong>Unresolved reason:</strong> Persisted preflight is missing answers: fixture_question.</p>
           <button>Review this question</button>
         </li>
@@ -28,10 +28,10 @@ def test_primary_prompt_selection_ignores_nested_reason_strong():
         page = browser.new_page()
         try:
             unresolved = _question_list(page)
-            row = exact_primary_question_row(unresolved, "Approved fixture answer")
+            row = exact_primary_question_row(unresolved, "Email")
 
             assert row.locator("strong").count() == 2
-            assert row.locator(":scope > strong").inner_text().strip() == "Approved fixture answer"
+            assert row.locator(":scope > strong").inner_text().strip() == "Email"
             row.get_by_role("button", name="Review this question", exact=True).click()
         finally:
             browser.close()
@@ -45,10 +45,10 @@ def test_primary_prompt_selection_rejects_duplicate_exact_questions():
         page = browser.new_page()
         try:
             unresolved = _question_list(page)
-            page.locator("ul").evaluate("ul => ul.insertAdjacentHTML('beforeend', `<li><strong>Approved fixture answer</strong> (duplicate)<p><strong>Unresolved reason:</strong> duplicate</p></li>`)")
+            page.locator("ul").evaluate("ul => ul.insertAdjacentHTML('beforeend', `<li><strong>Email</strong> (duplicate)<p><strong>Unresolved reason:</strong> duplicate</p></li>`)")
 
             try:
-                exact_primary_question_row(unresolved, "Approved fixture answer")
+                exact_primary_question_row(unresolved, "Email")
             except AssertionError:
                 pass
             else:

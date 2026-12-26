@@ -14,6 +14,10 @@ from services.applications.answer_review_gate import record_application_answer_r
 from services.applications.attempt_history import AttemptConflict
 from services.applications.preflight import latest_preflight
 from services.applications.run_requests import queue_mock_run, read_mock_run
+from services.answers.question_sensitivity import (
+    classify_question,
+)
+from services.documents.answers import match_answer_question
 
 
 _HASH = re.compile(r"[0-9a-f]{64}")
@@ -46,7 +50,7 @@ def _question(preflight, question_id):
     matches = [row for group in ("missing", "mappings")
                for row in preflight.get(group, [])
                if row.get("question_id") == question_id]
-    questions = {_normalized(row.get("question")) for row in matches
+    questions = {row.get("question") for row in matches
                  if _normalized(row.get("question"))}
     if len(questions) != 1:
         raise AttemptConflict("APPLICATION_ANSWER_REVIEW_UNAVAILABLE")
@@ -60,7 +64,8 @@ def _answer(profile, answer_id, question):
         raise AttemptConflict("APPLICATION_ANSWER_NOT_APPROVED")
     answer = matches[0]
     if (answer.get("user_approved") is not True or not answer.get("text", "").strip()
-            or _normalized(answer.get("question")) != _normalized(question)):
+            or classify_question(question) != "ORDINARY"
+            or match_answer_question(question, answer.get("question")) is None):
         raise AttemptConflict("APPLICATION_ANSWER_NOT_APPROVED")
     return answer
 
@@ -95,7 +100,7 @@ def read_review(store, profile_id, application_id, question_id):
             "reason": preflight.get("reason") or "Required answer needs review.",
             "supported": True,
         },
-        "answer_bank": [_public_answer(row) for row in profile.get("answers", [])],
+        "answer_bank": [],
     }
 
 

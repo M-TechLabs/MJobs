@@ -202,7 +202,7 @@ class PromptProvenanceTests(unittest.TestCase):
         profile["answers"] += [
             {"id": "sensitive", "question": "What is your disability?", "text": "Synthetic answer",
              "source": "synthetic review", "verified": True, "user_approved": True, "confidence": 100},
-            {"id": "unapproved", "question": "Synthetic question?", "text": "Synthetic answer",
+            {"id": "unapproved", "question": "How many years of Python experience do you have?", "text": "Synthetic answer",
              "source": "synthetic review", "verified": False, "user_approved": False, "confidence": 100},
         ]
         self.store.save_profile(profile)
@@ -210,7 +210,7 @@ class PromptProvenanceTests(unittest.TestCase):
                 ({"answer_id": "missing"}, "unavailable"),
                 ({"question": "What is your disability?", "answer_id": "sensitive",
                   "text": "Synthetic answer"}, "Sensitive or legal"),
-                ({"question": "Synthetic question?", "answer_id": "unapproved",
+                ({"question": "How many years of Python experience do you have?", "answer_id": "unapproved",
                   "text": "Synthetic answer"}, "verification and approval")):
             with self.subTest(overrides=overrides), self.assertRaisesRegex(ValueError, message):
                 self.answer(app, **overrides)

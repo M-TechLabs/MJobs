@@ -1,5 +1,5 @@
 import { isRequestTimeout, withRequestDeadline } from './api';
-import {isSensitiveAnswerQuestion} from './answer-matching';
+import {classifyAnswerQuestion,matchAnswerQuestion} from './answer-matching';
 import {isSensitiveSavedAnswerQuestion} from './saved-answer-question-policy';
 
 export type ApplicationAnswerMatchMethod='EXACT_NORMALIZATION'|'FUZZY'|'CURATED_SEMANTIC';
@@ -42,25 +42,10 @@ export type ApplicationAnswerMatchResponse={
   candidates:ApplicationAnswerMatchCandidate[];
   /** Optional only for existing view fixtures; the network client requires this field. */
   story_references?:ApplicationAnswerStoryReference[];
-  ai_draft_status?:ApplicationAnswerAiDraftStatus;
-  ai_draft?:ApplicationAnswerAiDraft|null;
 };
 
 export type LoadedApplicationAnswerMatchResponse=ApplicationAnswerMatchResponse & {
   story_references:ApplicationAnswerStoryReference[];
-};
-
-export type ApplicationAnswerAiDraftStatus='READY'|'DISABLED'|'UNAVAILABLE';
-
-export type ApplicationAnswerAiDraft={
-  answer:string;
-  cited_fact_ids:string[];
-  task:'free_form_answers';
-  provider:string;
-  model:string;
-  review_required:true;
-  saved:false;
-  approved:false;
 };
 
 export type ApplicationAnswerSuggestionDraft={
@@ -82,12 +67,12 @@ export type ApplicationAnswerSuggestionDraft={
 
 export type ApplicationAnswerSelectionResult=
   | {ok:true;draft:ApplicationAnswerSuggestionDraft}
-  | {ok:false;reason:'STALE_SCOPE'|'SENSITIVE_QUESTION'|'BELOW_THRESHOLD'|'INVALID_CANDIDATE'};
+  | {ok:false;reason:'STALE_SCOPE'|'SENSITIVE_QUESTION'|'QUESTION_REVIEW_REQUIRED'|'BELOW_THRESHOLD'|'INVALID_CANDIDATE'};
 
 export type ApplicationAnswerSelectionThresholds={minimumConfidence?:number;minimumMatchScore?:number};
 
 export type AnswerMatchClientErrorCode=
-  'INVALID_REQUEST'|'NETWORK_ERROR'|'REQUEST_FAILED'|'INVALID_RESPONSE'|'STALE_SCOPE'|'SENSITIVE_QUESTION';
+  'AI_DRAFTING_DISABLED'|'INVALID_REQUEST'|'NETWORK_ERROR'|'REQUEST_FAILED'|'INVALID_RESPONSE'|'STALE_SCOPE'|'SENSITIVE_QUESTION'|'QUESTION_REVIEW_REQUIRED';
 
 export class AnswerMatchClientError extends Error {
   constructor(readonly code:AnswerMatchClientErrorCode,message:string,readonly status:number|null=null,readonly retryable=false) {
@@ -117,19 +102,6 @@ const isCandidate=(value:unknown):value is ApplicationAnswerMatchCandidate=>{
     isText(value.question)&&isText(value.text)&&isText(value.source)&&isText(value.explanation)&&
     typeof value.confidence==='number'&&Number.isFinite(value.confidence)&&value.confidence>=0&&value.confidence<=100&&
     typeof value.verified==='boolean'&&typeof value.user_approved==='boolean';
-};
-
-const isAiDraftStatus=(value:unknown):value is ApplicationAnswerAiDraftStatus=>
-  value==='READY'||value==='DISABLED'||value==='UNAVAILABLE';
-
-const isAiDraft=(value:unknown):value is ApplicationAnswerAiDraft=>{
-  if(!isRecord(value))return false;
-  const cited=value.cited_fact_ids;
-  return isText(value.answer)&&value.answer.length<=10000&&
-    Array.isArray(cited)&&cited.length>=1&&cited.length<=50&&
-    cited.every(isText)&&new Set(cited).size===cited.length&&
-    value.task==='free_form_answers'&&isText(value.provider)&&isText(value.model)&&
-    value.review_required===true&&value.saved===false&&value.approved===false;
 };
 
 const isStoryFactProvenance=(value:unknown):value is ApplicationAnswerStoryFactProvenance=>{
@@ -171,14 +143,13 @@ async function requestAnswerMatch(
   scope:ApplicationAnswerMatchScope,
   getActiveScope:()=>ApplicationAnswerMatchScope,
   fetcher:typeof fetch=globalThis.fetch,
-  options:{body?:Record<string,unknown>;expectAiDraft?:boolean}={},
 ):Promise<LoadedApplicationAnswerMatchResponse> {
   return withRequestDeadline(async fetcher => {
     if(!isText(scope?.profileId)||!isText(scope?.applicationId)||!isText(scope?.question))
       throw new AnswerMatchClientError('INVALID_REQUEST','Choose an application and enter a question before requesting suggestions.');
-    if(isSensitiveAnswerQuestion(scope.question))
+    const classification=classifyAnswerQuestion(scope.question);
+    if(classification==='SENSITIVE')
       throw new AnswerMatchClientError('SENSITIVE_QUESTION','Sensitive or legally significant questions do not receive reusable answer suggestions.');
-
     const assertCurrentScope=()=>{
       let activeScope:ApplicationAnswerMatchScope;
       try { activeScope=getActiveScope(); }
@@ -192,7 +163,7 @@ async function requestAnswerMatch(
       response=await fetcher(
         `/profiles/${encodeURIComponent(scope.profileId)}/applications/${encodeURIComponent(scope.applicationId)}/answers/match`,
         {method:'POST',headers:{'Content-Type':'application/json'},
-          body:JSON.stringify({question:scope.question,...(options.body||{})})},
+          body:JSON.stringify({question:scope.question})},
       );
     } catch {
       assertCurrentScope();
@@ -217,19 +188,8 @@ async function requestAnswerMatch(
     if(!Array.isArray(payload.candidates)||payload.candidates.length>maxCandidates||!payload.candidates.every(isCandidate))
       throw invalidResponse();
     if(!isStoryReferenceList(payload.story_references))throw invalidResponse();
-    const hasAiFields='ai_draft_status' in payload||'ai_draft' in payload;
-    let ai:Pick<ApplicationAnswerMatchResponse,'ai_draft_status'|'ai_draft'>={};
-    if(options.expectAiDraft&&!hasAiFields)throw invalidResponse();
-    if(hasAiFields) {
-      if(!isAiDraftStatus(payload.ai_draft_status))throw invalidResponse();
-      if(payload.ai_draft_status==='READY') {
-        if(!isAiDraft(payload.ai_draft))throw invalidResponse();
-        ai={ai_draft_status:'READY',ai_draft:{...payload.ai_draft,cited_fact_ids:[...payload.ai_draft.cited_fact_ids]}};
-      } else {
-        if(payload.ai_draft!==null&&payload.ai_draft!==undefined)throw invalidResponse();
-        ai={ai_draft_status:payload.ai_draft_status,ai_draft:null};
-      }
-    }
+    // Reject stale responses that still carry a generated proposal.
+    if('ai_draft_status' in payload||'ai_draft' in payload)throw invalidResponse();
 
     assertCurrentScope();
     return {
@@ -237,11 +197,16 @@ async function requestAnswerMatch(
       profile_id:payload.profile_id,
       application_id:payload.application_id,
       question:payload.question,
-      candidates:payload.candidates.filter(candidate=>!isSensitiveSavedAnswerQuestion(candidate.question)),
-      story_references:payload.story_references,
-      ...ai,
+      // Never forward a stale server's suggestions or story references.
+      candidates:[],
+      story_references:[],
     };
   }, fetcher);
+}
+
+export function isExactAnswerCandidate(question:string,candidate:ApplicationAnswerMatchCandidate):boolean {
+  return candidate.method==='EXACT_NORMALIZATION' && candidate.score===1 &&
+    matchAnswerQuestion(question,candidate.question)!==null;
 }
 
 /** Fetches advisory candidates only; this never selects, saves, approves, exports, or fills an answer. */
@@ -253,15 +218,13 @@ export function matchApplicationAnswers(
   return requestAnswerMatch(scope,getActiveScope,fetcher);
 }
 
-/** Requests one unreviewed AI answer draft; selection, saving, and export remain separate. */
-export function draftApplicationAnswerWithAi(
-  scope:ApplicationAnswerMatchScope,
-  getActiveScope:()=>ApplicationAnswerMatchScope,
-  fetcher:typeof fetch=globalThis.fetch,
-):Promise<LoadedApplicationAnswerMatchResponse> {
-  return requestAnswerMatch(scope,getActiveScope,fetcher,{
-    body:{draft_with_ai:true},expectAiDraft:true,
-  });
+/** Legacy callers cannot send a draft request, even to an older server. */
+export async function draftApplicationAnswerWithAi(
+  _scope:ApplicationAnswerMatchScope,
+  _getActiveScope:()=>ApplicationAnswerMatchScope,
+  _fetcher?:typeof fetch,
+):Promise<never> {
+  throw new AnswerMatchClientError('AI_DRAFTING_DISABLED','AI answer drafting is off.');
 }
 
 /** Explicit click handler helper: returns only a bound, unreviewed draft proposal. */
@@ -272,7 +235,8 @@ export function selectApplicationAnswerSuggestion(
   thresholds:ApplicationAnswerSelectionThresholds={},
 ):ApplicationAnswerSelectionResult {
   if(!responseScope||!activeScope||!sameScope(responseScope,activeScope))return {ok:false,reason:'STALE_SCOPE'};
-  if(isSensitiveAnswerQuestion(activeScope.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
+  const classification=classifyAnswerQuestion(activeScope.question);
+  if(classification==='SENSITIVE')return {ok:false,reason:'SENSITIVE_QUESTION'};
   if(!isCandidate(candidate))return {ok:false,reason:'INVALID_CANDIDATE'};
   if(isSensitiveSavedAnswerQuestion(candidate.question))return {ok:false,reason:'SENSITIVE_QUESTION'};
   const minimumConfidence=Math.max(80,thresholds.minimumConfidence??80);
@@ -282,20 +246,5 @@ export function selectApplicationAnswerSuggestion(
      !candidate.verified||!candidate.user_approved||candidate.confidence<minimumConfidence||candidate.score<minimumMatchScore)
     return {ok:false,reason:'BELOW_THRESHOLD'};
 
-  return {ok:true,draft:{
-    answer_id:candidate.answer_id,
-    text:candidate.text,
-    profile_id:responseScope.profileId,
-    application_id:responseScope.applicationId,
-    question:responseScope.question,
-    reviewed:false,
-    method:candidate.method,
-    score:candidate.score,
-    saved_question:candidate.question,
-    source:candidate.source,
-    confidence:candidate.confidence,
-    verified:candidate.verified,
-    user_approved:candidate.user_approved,
-    explanation:candidate.explanation,
-  }};
+  return {ok:false,reason:'QUESTION_REVIEW_REQUIRED'};
 }

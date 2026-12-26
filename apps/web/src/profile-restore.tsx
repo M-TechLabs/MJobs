@@ -161,9 +161,10 @@ export async function submitProfileRestore(
 ): Promise<RestoreRequestResult> {
   if (!confirmed) return { ok: false, reason: 'confirmation_required' };
   try {
+    const headers: Record<string, string> = { 'Content-Type': 'application/json' };
     const response = await request('/profile-restores', {
       method: 'POST',
-      headers: { 'Content-Type': 'application/json' },
+      headers,
       body: JSON.stringify({ backup, request_id: requestId, expected_fingerprint: expectedFingerprint, confirmed: true }),
     });
     if (!isRecord(response) || !isBoundedString(response.profile_id, 128) || response.request_id !== requestId) {

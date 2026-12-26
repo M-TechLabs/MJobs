@@ -63,7 +63,7 @@ _APPLICATION_STATES = {
     "PREPARED", "REVIEW_REQUIRED", "AUTH_REQUIRED", "DRY_RUN_COMPLETE",
     "SUBMITTING", "SUBMISSION_UNCONFIRMED", "CONFIRMED",
 }
-REVIEWED_FIXTURE_ANSWER = "Controlled fictional test application."
+REVIEWED_FIXTURE_ANSWER = "alex@example.test"
 _PREFLIGHT_RESULTS = {"PASS", "FAIL", "BLOCKED", "NOT_RUN", "UNKNOWN"}
 _ATTEMPT_STATES = {"RUNNING", "DRY_RUN_COMPLETE", "REVIEW_REQUIRED", "AUTH_REQUIRED",
                    "USER_INTERVENTION_REQUIRED", "SUBMISSION_UNCONFIRMED", "CONFIRMED", "FAILED"}
@@ -1524,9 +1524,8 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
     def record_mock_slot_reviews(target_profile_id, target_application_id, form_fingerprint):
         current_profile = request("/profiles/" + target_profile_id)
         for slot_id, label in (
-            ("country", "Country"),
-            ("remote", "Remote role"),
-            ("fixture_question", "Approved fixture answer"),
+            ("remote", "Phone"),
+            ("fixture_question", "Email"),
         ):
             answer = next(
                 row for row in current_profile["answers"]
@@ -1926,9 +1925,8 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 new_fact_editor.get_by_label("I verified this fact", exact=True).check()
                 new_fact_editor.get_by_label("I approve its use in documents", exact=True).check()
                 for question, answer_text in (
-                    ("Country", "United States"),
-                    ("Remote role", "yes"),
-                    ("Approved fixture answer", "Controlled fictional test application."),
+                    ("Phone", "2025550123"),
+                    ("Email", "alex@example.test"),
                 ):
                     page.get_by_role("button", name="Add answer", exact=True).click()
                     answer_editor = page.locator("fieldset.fact").last
@@ -1936,22 +1934,22 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                     answer_editor.get_by_role("textbox", name="Answer text", exact=True).fill(answer_text)
                     answer_editor.get_by_label("Provenance", exact=True).fill("Explicit synthetic mock-form review")
                     answer_editor.get_by_label("Confidence (0–100)", exact=True).fill("100")
-                    if question != "Approved fixture answer":
+                    if question != "Email":
                         answer_editor.get_by_label("I reviewed and verified this answer", exact=True).check()
                         answer_editor.get_by_label("I approve exact reuse for this question", exact=True).check()
                 save_profile()
                 profile = request("/profiles/" + profile_id)
-                assert len(profile["answers"]) == 3
+                assert len(profile["answers"]) == 2
                 answer_by_question = {row["question"]: row for row in profile["answers"]}
-                assert {"Country", "Remote role", "Approved fixture answer"} == set(answer_by_question)
+                assert {"Phone", "Email"} == set(answer_by_question)
                 assert all(answer_by_question[question]["verified"]
                            and answer_by_question[question]["user_approved"]
                            and answer_by_question[question]["confidence"] == 100
-                           for question in ("Country", "Remote role"))
-                assert not answer_by_question["Approved fixture answer"]["verified"]
-                assert not answer_by_question["Approved fixture answer"]["user_approved"]
+                           for question in ("Phone",))
+                assert not answer_by_question["Email"]["verified"]
+                assert not answer_by_question["Email"]["user_approved"]
                 assert not {row["id"] for row in profile["answers"]} & {"country", "remote", "fixture_question"}
-                actions.append({"action": "UI saves two explicitly approved synthetic answers and keeps the required mock-form answer unreviewed for later question review", "result": "PASS"})
+                actions.append({"action": "UI saves one explicitly approved synthetic answer and keeps the required mock-form answer unreviewed for later question review", "result": "PASS"})
                 skill_fact_ids = assert_onboarding_profile_facts(profile, pending_fact_ids)
                 python_fact_id = skill_fact_ids["Python"]
                 sql_fact_id = skill_fact_ids["SQL"]
@@ -2704,7 +2702,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 question_preflight = paused_application.get("question_preflight")
                 fixture_question = current_missing_question_by_id(
                     question_preflight, "fixture_question")
-                assert fixture_question.get("question") == "Approved fixture answer"
+                assert fixture_question.get("question") == "Email"
                 assert "fixture_question" in fixture_question.get("answer_ids", [])
                 unresolved_list = preflight.get_by_role(
                     "list", name="Unresolved required questions", exact=True)
@@ -2773,7 +2771,7 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 assert reviewed_answer_save.value.status == 200, reviewed_answer_save.value.text()
                 updated_profile = request("/profiles/" + profile_id)
                 reviewed_answer = next(row for row in updated_profile["answers"]
-                                       if row["question"] == "Approved fixture answer")
+                                       if row["question"] == "Email")
                 assert reviewed_answer["text"] == REVIEWED_FIXTURE_ANSWER
                 assert reviewed_answer["verified"] and reviewed_answer["user_approved"]
                 record_application_step(
@@ -3037,8 +3035,8 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                     and all(
                         row.get("answer_id") in profile_answers
                         and profile_answers[row["answer_id"]].get("question")
-                        == {"country": "Country", "remote": "Remote role",
-                            "fixture_question": "Approved fixture answer"}[row["field_key"]]
+                        == {"country": "Country", "remote": "Phone",
+                            "fixture_question": "Email"}[row["field_key"]]
                         and profile_answers[row["answer_id"]].get("verified") is True
                         and profile_answers[row["answer_id"]].get("user_approved") is True
                         and row.get("answer_sha256")

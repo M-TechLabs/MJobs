@@ -20,7 +20,9 @@ from services.applications.attempt_history import read_attempt_history
 from services.company_discovery.monitoring import source_version
 from services.discovery.scheduler import scheduler_tick
 from services.runtime_health import SCHEDULER_HEARTBEAT_KEY
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_job_company
 from workers.tasks import execute_operation
@@ -50,12 +52,14 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
     store.migrate()
     store.bind_workspace_mode("FIXTURE")
 
-    with fixture_server() as origin:
+    with fixture_server(scenario="ordinary-only") as origin:
         assert urlsplit(origin).hostname == "127.0.0.1"
         app = create_app(store, origin, root, "redis://127.0.0.1:1/0",
                          operation_mode="FIXTURE")
         with TestClient(app) as client:
-            empty_profile = {**deepcopy(PROFILE), "facts": [], "answers": []}
+            empty_profile = deepcopy(PROFILE)
+            empty_profile["facts"] = []
+            empty_profile["answers"] = []
             imported = _json(client.put("/profiles", json=empty_profile))
 
             uploaded = _json(client.post(
@@ -96,7 +100,7 @@ def test_public_product_flow_is_truthful_durable_and_idempotent(tmp_path):
             approved = _json(client.put("/profiles", json={
                 **empty_profile,
                 "facts": approved_facts,
-                "answers": deepcopy(PROFILE["answers"]),
+                "answers": [row for row in PROFILE["answers"] if row["id"] != "country"],
                 "expected_version": pending["version"],
             }))
             approved_profile = _json(client.get("/profiles/fixture"))

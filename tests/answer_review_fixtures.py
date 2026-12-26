@@ -6,6 +6,8 @@ weaken production gates or auto-approve sensitive questions.
 """
 from __future__ import annotations
 
+from copy import deepcopy
+
 from sqlalchemy import select
 
 from packages.persistence import models as m
@@ -18,6 +20,16 @@ from services.applications.mock_answer_bindings import (
     bind_mock_answer_slots,
 )
 from services.applications.preflight import questionnaire_fingerprint
+
+
+def profile_with_exact_country_marked_ordinary(store, profile):
+    """Legacy helper name for callers. Only save a profile, with no classification marks.
+
+    The caller must separately review the Country answer for each application.
+    """
+    result = deepcopy(profile)
+    store.save_profile(result)
+    return result
 
 
 def build_preflight_reviews(profile, application_id, route, questionnaire,
@@ -115,3 +127,56 @@ def record_mock_slot_reviews(store, application_id, origin, *, route=None,
                     form_fingerprint=form_fingerprint, route=route,
                 ))
     return records
+
+
+def record_ordinary_mock_slot_reviews(store, application_id, origin, **kwargs):
+    """Review the ordinary mock slots and deliberately leave Country held."""
+    slots = {slot_id: label for slot_id, label in MOCK_ANSWER_SLOTS.items()
+             if slot_id != "country"}
+    return record_mock_slot_reviews(
+        store, application_id, origin, slots=slots, **kwargs,
+    )
+
+def confirm_fixture_questions(profile, application_id, route, questionnaire, *, submit=False,
+                              values=None):
+    """Exercise real single-use challenges on synthetic data, with no screen headers."""
+    from services.applications.owner_answer_approval import OwnerAnswerApprovalRegistry, OwnerAnswerScope
+
+    answers = {"name": "Alex Fixture", "email": "alex@example.test",
+               "country": "United States", "remote": "2025550123",
+               "fixture_question": "alex@example.test", **(values or {})}
+    required = tuple(
+        OwnerAnswerScope(profile["id"], application_id, route.get("id"), profile.get("version"),
+                         questionnaire_fingerprint(questionnaire), q["id"], q["label"])
+        for q in questionnaire["questions"] if q["required"] and q["id"] in answers
+    )
+    registry = OwnerAnswerApprovalRegistry()
+    assert required
+    for index, scope in enumerate(required):
+        value = answers[scope.question_id]
+        challenge = registry.issue(scope, value)
+        confirmed, remaining = registry.confirm_for_attempt(
+            challenge, scope, value, required=required, submit=submit,
+        )
+        assert registry.consume(challenge, scope, value) is None
+        assert remaining == [q.question_id for q in required[index + 1:]]
+        assert bool(confirmed) == (not remaining)
+    return confirmed
+
+
+def fixture_approvals(store, application_id, origin, *, submit=False, values=None):
+    from services.applications.mock_adapter import _read_questionnaire
+    from services.discovery.pipeline import MockClient
+
+    application = store.application(application_id)
+    assert application["target"] == "MOCK" and application["profile_id"] == "fixture"
+    with store.engine.connect() as connection:
+        route = dict(connection.execute(select(m.routes).where(
+            m.routes.c.id == application["route_id"])).mappings().one())
+    client = MockClient(origin)
+    try:
+        questionnaire = _read_questionnaire(client, route)
+    finally:
+        client.close()
+    return confirm_fixture_questions(store.profile("fixture"), application_id, route,
+                                     questionnaire, submit=submit, values=values)

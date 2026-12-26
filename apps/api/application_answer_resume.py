@@ -1,10 +1,23 @@
 """Public exact-binding API for a reviewed mock-application resume."""
-from fastapi import APIRouter, HTTPException, Response
+from dataclasses import replace
+
+from fastapi import APIRouter, HTTPException, Request, Response
 from pydantic import BaseModel, ConfigDict, Field
+from sqlalchemy import select
 from sqlalchemy.orm.exc import NoResultFound
 
+from packages.persistence import models as m
+from apps.api.owner_screen import require_owner_screen_action
 from services.applications.answer_resume import admit_resume, read_resume, read_review
 from services.applications.attempt_history import AttemptConflict
+from services.applications.owner_answer_approval import (
+    OwnerAnswerApprovalRegistry,
+    OwnerAnswerScope,
+)
+from services.applications.preflight import latest_preflight
+from services.answers.question_sensitivity import (
+    classify_question,
+)
 
 
 class AnswerResumeInput(BaseModel):
@@ -18,8 +31,26 @@ class AnswerResumeInput(BaseModel):
     expected_profile_version: str = Field(min_length=1, max_length=128)
 
 
-def create_application_answer_resume_router(store, operation_mode):
+class OwnerAnswerChallengeInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    question_id: str = Field(min_length=1, max_length=80, pattern=r"^[A-Za-z0-9_-]{1,80}$")
+    question: str = Field(min_length=1, max_length=2000)
+    form_fingerprint: str = Field(pattern=r"^[0-9a-f]{64}$")
+    expected_profile_version: str = Field(min_length=1, max_length=128)
+    answer: str = Field(min_length=1, max_length=10_000)
+
+
+class OwnerAnswerConfirmationInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    challenge_id: str = Field(min_length=32, max_length=64, pattern=r"^[A-Za-z0-9_-]+$")
+    answer: str = Field(min_length=1, max_length=10_000)
+    submit: bool = False
+
+
+def create_application_answer_resume_router(store, operation_mode, mock_origin=None,
+                                            output_dir=None):
     router = APIRouter()
+    owner_challenges = OwnerAnswerApprovalRegistry()
 
     def require_fixture():
         if operation_mode != "FIXTURE":
@@ -27,6 +58,48 @@ def create_application_answer_resume_router(store, operation_mode):
 
     def conflict(error):
         raise HTTPException(409, {"code": error.code}) from None
+
+    def current_owner_scope(profile_id, application_id, question_id):
+        application = store.application(application_id)
+        if application.get("profile_id") != profile_id:
+            raise NoResultFound("APPLICATION_NOT_FOUND")
+        if application.get("target") != "MOCK":
+            raise AttemptConflict("APPLICATION_RUN_TARGET_UNSUPPORTED")
+        profile = store.profile(profile_id)
+        preflight = latest_preflight(store, application_id)
+        if (not preflight or preflight.get("is_current") is not True
+                or not isinstance(preflight.get("metadata_fingerprint"), str)):
+            raise AttemptConflict("APPLICATION_ANSWER_REVIEW_STALE")
+        rows = [row for row in preflight.get("missing", [])
+                if isinstance(row, dict) and row.get("question_id") == question_id]
+        if len(rows) != 1:
+            raise AttemptConflict("OWNER_APPROVAL_QUESTION_NOT_HELD")
+        question = rows[0].get("question")
+        if (not isinstance(question, str)
+                or classify_question(question) not in {"SENSITIVE", "UNKNOWN"}):
+            raise AttemptConflict("OWNER_APPROVAL_QUESTION_NOT_HELD")
+        with store.engine.connect() as connection:
+            route_row = connection.execute(select(m.routes).where(
+                m.routes.c.id == application.get("route_id"),
+            )).mappings().one_or_none()
+        if route_row is None:
+            raise AttemptConflict("APPLICATION_ANSWER_REVIEW_STALE")
+        scope = OwnerAnswerScope(
+            profile_id=profile_id,
+            application_id=application_id,
+            route_id=application["route_id"],
+            profile_version=profile["version"],
+            form_fingerprint=preflight["metadata_fingerprint"],
+            question_id=question_id,
+            question=question,
+        )
+        required = tuple(
+            replace(scope, question_id=row["question_id"], question=row["question"])
+            for row in preflight["missing"]
+        )
+        if len({key.question_id for key in required}) != len(required):
+            raise AttemptConflict("APPLICATION_ANSWER_REVIEW_STALE")
+        return scope, required
 
     @router.get(
         "/profiles/{profile_id}/applications/{application_id}"
@@ -77,5 +150,65 @@ def create_application_answer_resume_router(store, operation_mode):
             raise HTTPException(404, {"code": "APPLICATION_RUN_NOT_FOUND"}) from None
         except AttemptConflict as error:
             conflict(error)
+
+    @router.post(
+        "/profiles/{profile_id}/applications/{application_id}/owner-answer-challenges",
+        status_code=201,
+    )
+    def owner_answer_challenge(profile_id: str, application_id: str,
+                               value: OwnerAnswerChallengeInput, request: Request):
+        require_fixture()
+        require_owner_screen_action(request, "confirm-held-answer")
+        try:
+            scope, _ = current_owner_scope(profile_id, application_id, value.question_id)
+        except NoResultFound:
+            raise HTTPException(404, {"code": "APPLICATION_NOT_FOUND"}) from None
+        except AttemptConflict as error:
+            conflict(error)
+        if (scope.question != value.question
+                or scope.form_fingerprint != value.form_fingerprint
+                or scope.profile_version != value.expected_profile_version):
+            raise HTTPException(409, {"code": "OWNER_APPROVAL_SCOPE_CHANGED"})
+        challenge_id = owner_challenges.issue(scope, value.answer)
+        return {"challenge_id": challenge_id, "expires_in_seconds": 120}
+
+    @router.post(
+        "/profiles/{profile_id}/applications/{application_id}/owner-answer-approvals",
+        status_code=200,
+    )
+    def owner_answer_confirm(profile_id: str, application_id: str,
+                             value: OwnerAnswerConfirmationInput, request: Request):
+        require_fixture()
+        require_owner_screen_action(request, "confirm-held-answer")
+        challenge_scope = owner_challenges.scope(value.challenge_id)
+        if challenge_scope is None:
+            raise HTTPException(409, {"code": "OWNER_APPROVAL_USED_OR_EXPIRED"})
+        try:
+            current, required = current_owner_scope(
+                profile_id, application_id, challenge_scope.question_id,
+            )
+        except (NoResultFound, AttemptConflict):
+            current, required = None, ()
+        confirmed = owner_challenges.confirm_for_attempt(
+            value.challenge_id, current, value.answer, required=required, submit=value.submit,
+        )
+        if confirmed is None:
+            raise HTTPException(409, {"code": "OWNER_APPROVAL_VOID_OR_USED"})
+        approvals, remaining = confirmed
+        response = {"application_id": application_id, "route_id": current.route_id,
+                    "question_id": current.question_id, "form_fingerprint": current.form_fingerprint,
+                    "external_submission_enabled": False, "remaining_question_ids": remaining}
+        if remaining:
+            return {**response, "state": "REVIEW_REQUIRED"}
+        if mock_origin is None or output_dir is None:
+            raise HTTPException(409, {"code": "OWNER_APPROVAL_EXECUTION_UNAVAILABLE"})
+        from services.applications.mock_adapter import apply_mock
+        result = apply_mock(
+            store, application_id, mock_origin, output_dir,
+            submit=value.submit,
+            request_id="owner-" + value.challenge_id[:48],
+            owner_approval=approvals,
+        )
+        return {**response, "state": result.get("state")}
 
     return router

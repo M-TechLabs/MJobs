@@ -13,6 +13,11 @@ describe('Answer Bank question identity',()=>{
       expect(normalizeAnswerQuestion(left),`${left} | ${right}`).toBe(normalizeAnswerQuestion(right));
   });
 
+  it('never replaces a held question with a similar contact label',()=>{
+    const bank=[{id:'held',question:'Country (required)'},{id:'exact',question:'Country*'}];
+    expect(replaceBankAnswer(bank,{id:'current',question:'COUNTRY?'}).map(row=>row.id)).toEqual(['held','exact','current']);
+  });
+
   it('keeps rows about different subjects when saving or deduplicating',()=>{
     const bank=['C++','C#','C','.NET','\u{2ebf0}'].map(name=>({id:name,question:`Have you used ${name}?`}));
     const saved={id:'new',question:'HAVE YOU USED C#'};

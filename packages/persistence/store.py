@@ -237,6 +237,8 @@ class Store:
         # Pre-existing clients may omit Lever entirely. Preserve its stored grant or
         # revocation rather than silently defaulting it on every legacy profile save.
         previous_preferences = previous.get('preferences', {})
+        if not isinstance(previous_preferences, dict):
+            previous_preferences = {}
         incoming_preferences = profile.get('preferences', previous_preferences)
         automation_switches_supplied = (
             isinstance(incoming_preferences, dict)
@@ -289,6 +291,10 @@ class Store:
             incoming_discovery = dict(incoming_discovery)
             incoming_discovery['lever_employer_verification'] = previous_discovery['lever_employer_verification']
             incoming_preferences['company_discovery'] = incoming_discovery
+        if isinstance(incoming_preferences, dict):
+            incoming_preferences = dict(incoming_preferences)
+            incoming_preferences.pop('reviewed_ordinary_question_proofs', None)
+            incoming_preferences.pop('reviewed_ordinary_questions', None)
         profile['preferences'] = JobPreferences.model_validate(incoming_preferences).model_dump()
         from packages.domain.employer_verification import normalize_activation
         from packages.domain.lever_employer_verification import normalize_lever_activation
@@ -497,6 +503,9 @@ class Store:
             if 'preferences' in data and not isinstance(data['preferences'], dict):
                 raise ValueError("Stored profile preferences must be a mapping")
             data.setdefault('preferences', JobPreferences().model_dump())
+            # Historical snapshots may contain screen marks. They have no authority in 1.0.
+            data['preferences'].pop('reviewed_ordinary_questions', None)
+            data['preferences'].pop('reviewed_ordinary_question_proofs', None)
             data['preferences'].setdefault('form_preparation_enabled', True)
             data['preferences'].setdefault(
                 'source_submission_policy',

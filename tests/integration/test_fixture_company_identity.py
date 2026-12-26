@@ -16,7 +16,10 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.documents.history import application_documents
 from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
@@ -30,7 +33,7 @@ class FixtureCompanyIdentityTests(unittest.TestCase):
         self.addCleanup(self.store.engine.dispose)
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(dict(PROFILE))
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
 
     def test_exact_name_confirmation_and_rediscovery_keep_cover_letters_available(self):
         with fixture_server() as origin:
@@ -124,7 +127,7 @@ class FixtureCompanyIdentityTests(unittest.TestCase):
             self.addCleanup(personal_store.engine.dispose)
             personal_store.migrate()
             personal_store.bind_workspace_mode("PERSONAL")
-            personal_store.save_profile(dict(PROFILE))
+            profile_with_exact_country_marked_ordinary(personal_store, PROFILE)
             discover(personal_store, origin, "fixture")
             with TestClient(create_app(
                 personal_store, origin, personal_root, operation_mode="PERSONAL",

@@ -10,6 +10,21 @@ const application = (overrides:Partial<ReviewQueueApplication> = {}):ReviewQueue
 });
 
 describe('application review queue',()=>{
+  it('requires approval for every question without a marking action',()=>{
+    const html=renderToStaticMarkup(<ApplicationReviewQueue profileId="profile-a" applications={[]} onReview={vi.fn()}/>);
+    expect(html).toContain('Every question requires');
+    expect(html).toContain('one-time approval');
+    expect(html).not.toContain('Remember this exact wording as ordinary');
+  });
+  it('groups held wording without offering a classification override',()=>{
+    const html=renderToStaticMarkup(<ApplicationReviewQueue profileId="profile-a" applications={[
+      application({id:'held-a',question_preflight:{result:'UNKNOWN',reason:'UNKNOWN_QUESTION',is_current:true,missing:[{question_id:'q1',question:'Tell us more about your approach'}]}}),
+      application({id:'held-b',question_preflight:{result:'UNKNOWN',reason:'UNKNOWN_QUESTION',is_current:true,missing:[{question_id:'q2',question:'Tell us more about your approach'},{question_id:'q3',question:'Are you eligible to work?'}]}}),
+    ]} onReview={()=>undefined}/>);
+    expect(html).toContain('2 applications');
+    expect(html).not.toContain('Remember this exact wording as ordinary');
+    expect(html).toContain('Are you eligible to work?');
+  });
   it('shows only this profile’s persisted UNKNOWN or FAIL preflight blockers and exact question reasons',()=>{
     const html=renderToStaticMarkup(<ApplicationReviewQueue profileId="profile-a" applications={[
       application(),

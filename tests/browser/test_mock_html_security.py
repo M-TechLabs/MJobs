@@ -32,7 +32,7 @@ def test_untrusted_fixture_values_cannot_execute_in_chromium():
 
             response = client.post('/ats/submit/A', data={
                 'application_id': '<svg onload=x>', 'confirmed': 'yes',
-                'answer': 'Controlled fictional test application.'})
+                'answer': 'alex@example.test'})
             assert response.status_code == 200
             page.set_content(response.text)
             assert page.locator('img, svg').count() == 0

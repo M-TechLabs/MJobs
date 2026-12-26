@@ -31,7 +31,10 @@ from services.applications.run_requests import _reject_ashby_submit
 from services.applications.upload_integrity import snapshot_bytes
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -142,8 +145,8 @@ def test_mock_server_ashby_fixture_form_is_opt_in_and_rejects_post():
         assert "<iframe" not in page.text.lower()
         assert 'type="submit"' not in page.text.lower()
         for label in (
-            "Name", "Email", "Country", "Remote role", "Resume",
-            "Cover letter", "Approved fixture answer",
+            "Name", "Email", "Country", "Phone", "Resume",
+            "Cover letter", "Email",
         ):
             assert f'aria-label="{label}"' in page.text
 
@@ -167,7 +170,7 @@ def ashby_application(tmp_path):
         profile = deepcopy(PROFILE)
         for row in profile["answers"]:
             row["question"] = MOCK_ANSWER_SLOTS[row["id"]]
-        store.save_profile(profile)
+        profile_with_exact_country_marked_ordinary(store, profile)
         faults = {"posts": 0}
         server_app = create_mock_app(tmp_path / "receipts.json", scenario="native-ashby")
 
@@ -512,9 +515,9 @@ def test_review_bindings_select_ashby_policy_only_for_ashby():
 def test_ashby_fails_closed_on_unknown_sensitive_barrier_and_invalid_controls(ashby_application, change):
     case = ashby_application
     if change == "unknown":
-        case["faults"]["html_change"] = ("Approved fixture answer", "Another unapproved question")
+        case["faults"]["html_change"] = ('aria-label="Email" name="fixture_question"', 'aria-label="Another unapproved question" name="fixture_question"')
     elif change == "sensitive":
-        case["faults"]["html_change"] = ("Approved fixture answer", "Social security number")
+        case["faults"]["html_change"] = ('aria-label="Email" name="fixture_question"', 'aria-label="Social security number" name="fixture_question"')
     elif change == "barrier":
         case["faults"]["html_change"] = ("<form ", '<form data-intervention="CAPTCHA" ')
     else:

@@ -34,6 +34,7 @@ from packages.persistence import models as m
 from packages.persistence.store import ProfileVersionConflict, Store, identity, now
 from packages.domain.operation_mode import parse_operation_mode, operation_mode_from_env
 from packages.domain.profile import LEGAL_DECLARATION_FIELDS, ContactDetails, JobPreferences
+from apps.api.answer_question_review import public_profile
 from apps.api.automation_global_switches import (
     create_automation_global_switches_router,
     require_company_discovery_profile,
@@ -1321,7 +1322,9 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
     from apps.api.application_answer_matching import create_application_answer_matching_router
     app.include_router(create_application_answer_matching_router(store))
     from apps.api.application_answer_resume import create_application_answer_resume_router
-    app.include_router(create_application_answer_resume_router(store, operation_mode))
+    app.include_router(create_application_answer_resume_router(
+        store, operation_mode, mock_origin=mock_origin, output_dir=output_dir,
+    ))
     from apps.api.scoring_profiles import create_scoring_profiles_router
     app.include_router(create_scoring_profiles_router(store))
     from apps.api.matching_explanations import create_matching_explanations_router
@@ -1484,7 +1487,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
 
     @app.get("/profiles/{profile_id}")
     def profile_read(profile_id: str):
-        return store.profile(profile_id)
+        return public_profile(store.profile(profile_id))
 
     @app.get("/profiles/{profile_id}/audit-history")
     def profile_audit_history(profile_id: str, limit: int = Query(default=100, ge=1, le=200)):
@@ -1941,8 +1944,10 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     'code': 'AUTO_SUBMIT_REQUIRES_EXPLICIT_SWITCH_SAVE',
                 })
         try:
-            version = store.save_profile(payload, expected_version=value.expected_version,
-                                         require_expected_version=True)
+            version = store.save_profile(
+                payload, expected_version=value.expected_version,
+                require_expected_version=True,
+            )
         except ProfileVersionConflict as exc:
             raise HTTPException(409, str(exc)) from exc
         return {"id": value.id, "version": version}
@@ -3650,7 +3655,6 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         application = store.application(application_id)
         if application["profile_id"] != profile_id:
             raise NoResultFound("Application is not owned by this profile")
-        profile = store.profile(profile_id)
         # A configured response is meaningful only when this question names
         # one distinct sensitive category. The broader classifier used by
         # safety gates remains conservative for compound questions.
@@ -3665,12 +3669,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
             "other_voluntary_demographics": "OTHER_VOLUNTARY_DEMOGRAPHIC",
         }
         profile_category = category_keys.get(category) if category else None
-        policies = (profile.get("preferences") or {}).get("sensitive_answer_policies", {})
-        stored_policy = policies.get(profile_category) if profile_category else None
-        policy = dict(stored_policy) if isinstance(stored_policy, dict) else None
-        if policy is not None and policy.get("response") is None:
-            policy.pop("response", None)
-        proposal = resolve_sensitive_answer(category, {category: policy} if policy else {})
+        # Retain category metadata for old clients, never return a saved demographic response.
+        proposal = resolve_sensitive_answer(category, {})
         return {"category": profile_category, **proposal}
 
     @app.post("/profiles/{profile_id}/applications/{application_id}/answers/export", status_code=201)

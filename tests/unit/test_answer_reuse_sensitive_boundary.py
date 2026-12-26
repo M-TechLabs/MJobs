@@ -67,9 +67,7 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
 
     def test_language_discussion_of_pronouns_stays_ordinary(self):
         question = "How do pronouns work in TypeScript?"
-        self.assertEqual(match_answer_question(question, question), {
-            "method": "EXACT_NORMALIZATION", "score": 1.0,
-        })
+        self.assertIsNone(match_answer_question(question, question))
 
     def test_either_side_of_a_high_overlap_pair_can_require_individual_review(self):
         ordinary = "How many years of cloud service experience do you have?"
@@ -125,14 +123,12 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
              "Which medical software do you use to manage patient portal access?"),
         ):
             with self.subTest(ordinary=ordinary):
-                self.assertEqual(match_answer_question(ordinary, ordinary), {
-                    "method": "EXACT_NORMALIZATION", "score": 1.0,
-                })
+                self.assertIsNone(match_answer_question(ordinary, ordinary))
             for requested, saved in ((personal, personal), (ordinary, personal), (personal, ordinary)):
                 with self.subTest(requested=requested, saved=saved):
                     self.assertIsNone(match_answer_question(requested, saved))
 
-    def test_ordinary_terms_and_numeric_context_keep_exact_reuse(self):
+    def test_ordinary_terms_and_numeric_context_also_require_approval(self):
         for question in (
             "Describe the origin tracking you implemented for data pipelines.",
             "How have you used salary benchmarking reports in workforce analytics?",
@@ -143,7 +139,7 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
             "Do you have over 18 years of experience?",
             "Do you have 18+ years of Python experience?",
             "Do you have 18 years or more of experience?",
-            "Please confirm the information in your profile is current",
+            "How many years of professional work experience do you have?",
             "Can you work weekends?",
             "Are you able to work weekends?",
             "How many years of professional work experience do you have?",
@@ -155,9 +151,11 @@ class AnswerReuseSensitiveBoundaryTests(unittest.TestCase):
             "Which medical software have you used?",
         ):
             with self.subTest(question=question):
-                self.assertEqual(match_answer_question(question, question), {
-                    "method": "EXACT_NORMALIZATION", "score": 1.0,
-                })
+                self.assertIsNone(match_answer_question(question, question))
+
+    def test_current_profile_confirmation_requires_attestation_review(self):
+        question = "Please confirm the information in your profile is current"
+        self.assertIsNone(match_answer_question(question, question))
 
     def test_ordinary_nearby_wording_still_respects_polarity(self):
         positive = "Have you implemented military-grade encryption for stored data?"
@@ -181,7 +179,7 @@ from services.answers.review import is_review_sensitive_question
 question = 'Have you served in the armed forces?'
 assert is_review_sensitive_question(question)
 assert match_answer_question(question, question) is None
-assert match_answer_question('Which languages have you used?', 'Which languages have you used?')['score'] == 1.0
+assert match_answer_question('Which languages have you used?', 'Which languages have you used?') is None
 """
                 result = subprocess.run(
                     [sys.executable, "-B", "-c", script], cwd=root,

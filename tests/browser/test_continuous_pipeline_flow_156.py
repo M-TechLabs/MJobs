@@ -28,7 +28,10 @@ from services.discovery.pipeline_execution import (
     FORM_FILL_PHASES,
     VALIDATION_PHASES,
 )
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    fixture_approvals,
+)
 from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 from workers.tasks import execute_operation
@@ -58,7 +61,7 @@ class ContinuousPipelineFlowBrowserTests(unittest.TestCase):
                         "auto_submit_enabled": False,
                     },
                 }
-                store.save_profile(profile)
+                profile_with_exact_country_marked_ordinary(store, profile)
                 store.save_profile({**deepcopy(profile), "id": "other", "email": "other@example.test"})
                 store.save_ai_task_settings(
                     "fixture", {"job_scoring": {"provider": "ollama", "model": "fixture"}}
@@ -167,7 +170,7 @@ class ContinuousPipelineFlowBrowserTests(unittest.TestCase):
                 prepared = execute_operation(prepare_res.json()["operation_id"])
             self.assertEqual(prepared["status"], "COMPLETED", prepared)
             self.assertEqual(store.application(app_id)["state"], "PREPARED")
-            record_mock_slot_reviews(store, app_id, mock_origin)
+            from services.applications.mock_adapter import apply_mock
 
             # 5. Unconfirmed mock submission is refused before queueing.
             refused = client.post(
@@ -191,7 +194,12 @@ class ContinuousPipelineFlowBrowserTests(unittest.TestCase):
             self.assertFalse(dry_res.json()["external_submission_enabled"])
             with patch.dict(os.environ, worker_env):
                 dry_done = execute_operation(dry_res.json()["operation_id"])
-            self.assertEqual(dry_done["status"], "COMPLETED", dry_done)
+            self.assertEqual(dry_done["status"], "BLOCKED", dry_done)
+            self.assertEqual(dry_done["error_category"], "REVIEW_REQUIRED")
+            self.assertEqual(store.application(app_id)["state"], "REVIEW_REQUIRED")
+            self.assertEqual(counts()["submit"], 0)
+            apply_mock(store, app_id, mock_origin, root, submit=False,
+                       owner_approval=fixture_approvals(store, app_id, mock_origin, submit=False))
             dry_app_res = client.get(f"/profiles/fixture/applications/{app_id}")
             self.assertEqual(dry_app_res.status_code, 200, dry_app_res.text)
             dry_app = dry_app_res.json()
@@ -212,13 +220,22 @@ class ContinuousPipelineFlowBrowserTests(unittest.TestCase):
             self.assertFalse(submit_res.json()["external_submission_enabled"])
             with patch.dict(os.environ, worker_env):
                 submit_done = execute_operation(submit_res.json()["operation_id"])
-            self.assertEqual(submit_done["status"], "COMPLETED", submit_done)
+            self.assertEqual(submit_done["status"], "BLOCKED", submit_done)
+            self.assertEqual(submit_done["error_category"], "REVIEW_REQUIRED")
+            self.assertEqual(store.application(app_id)["state"], "REVIEW_REQUIRED")
+            self.assertEqual(counts()["submit"], 0)
+            apply_mock(store, app_id, mock_origin, root, submit=True,
+                       owner_approval=fixture_approvals(store, app_id, mock_origin, submit=True))
             self.assertEqual(counts()["submit"], 1)
 
             confirmed_app = store.application(app_id)
             self.assertEqual(confirmed_app["state"], "CONFIRMED")
             self.assertEqual(confirmed_app["confirmation"]["submission_count"], 1)
             attempts = read_attempt_history(store, "fixture", app_id)["attempts"]
+            dry_attempt = next(item for item in attempts if item["mode"] == "DRY_RUN")
+            for phase in (*FORM_FILL_PHASES, *VALIDATION_PHASES):
+                self.assertIn(f"{phase}:COMPLETED", dry_attempt["steps"])
+            self.assertIsNone(dry_attempt["confirmation"])
             submitted_attempt = next(item for item in attempts if item["mode"] == "MOCK_SUBMISSION")
             for phase in (*FORM_FILL_PHASES, *VALIDATION_PHASES, *CONFIRMATION_PHASES):
                 self.assertIn(f"{phase}:COMPLETED", submitted_attempt["steps"])
@@ -266,9 +283,10 @@ class ContinuousPipelineFlowBrowserTests(unittest.TestCase):
                     "discovery": True,
                     "evaluation": True,
                     "preparation": True,
-                    "form_fill": True,
-                    "validation": True,
-                    "confirmation": True,
+                    # The queue did not perform either immediate owner attempt.
+                    "form_fill": False,
+                    "validation": False,
+                    "confirmation": False,
                     "tracking": True,
                 },
             )
@@ -281,12 +299,12 @@ class ContinuousPipelineFlowBrowserTests(unittest.TestCase):
                 [item["mode"] for item in flow["mock_runs"]],
                 ["DRY_RUN", "MOCK_SUBMISSION"],
             )
-            self.assertTrue(flow["mock_runs"][0]["form_fill_completed"])
-            self.assertTrue(flow["mock_runs"][0]["validation_completed"])
+            self.assertFalse(flow["mock_runs"][0]["form_fill_completed"])
+            self.assertFalse(flow["mock_runs"][0]["validation_completed"])
             self.assertFalse(flow["mock_runs"][0]["confirmation_verified"])
-            self.assertTrue(flow["mock_runs"][1]["form_fill_completed"])
-            self.assertTrue(flow["mock_runs"][1]["validation_completed"])
-            self.assertTrue(flow["mock_runs"][1]["confirmation_verified"])
+            self.assertFalse(flow["mock_runs"][1]["form_fill_completed"])
+            self.assertFalse(flow["mock_runs"][1]["validation_completed"])
+            self.assertFalse(flow["mock_runs"][1]["confirmation_verified"])
             analytics = client.get("/profiles/fixture/analytics?days=90")
             self.assertEqual(analytics.status_code, 200, analytics.text)
             self.assertEqual(analytics.json()["applications"]["total"], 1)

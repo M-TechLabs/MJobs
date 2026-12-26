@@ -8,7 +8,7 @@ from fixtures.mock_server import fixture_server
 
 
 PDF = b"%PDF-1.4\n% fictional browser upload\n%%EOF\n"
-ANSWER = "Controlled fictional test application."
+ANSWER = "alex@example.test"
 
 
 @pytest.fixture
@@ -39,7 +39,7 @@ def local_browser(tmp_path):
 
 def fill_contact_and_uploads(page):
     page.get_by_label("Name", exact=True).fill("Alex Fixture")
-    page.get_by_label("Email", exact=True).fill("alex@example.invalid")
+    page.locator('input[name="email"]').fill("alex@example.invalid")
     for label, name in [("Resume", "resume.pdf"), ("Cover letter", "cover.pdf")]:
         page.get_by_label(label, exact=True).set_input_files({
             "name": name, "mimeType": "application/pdf", "buffer": PDF,
@@ -50,7 +50,7 @@ def fill_contact_and_uploads(page):
 
 def fill_confirmation(page, identity):
     page.get_by_label("Application ID", exact=True).fill(identity)
-    page.get_by_label("Approved fixture answer", exact=True).fill(ANSWER)
+    page.locator('textarea[name="answer"]').fill(ANSWER)
     page.get_by_label("Confirm fictional test submission", exact=True).check()
 
 

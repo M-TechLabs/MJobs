@@ -244,12 +244,16 @@ def _review_bindings(fields, profile, reviewed_fields, *, provider=None):
         if len(candidates) != 1:
             _fail("OWNED_ATS_FIELD_REVIEW_REQUIRED")
         answer = candidates[0]
-        prompts = field["labels"] or [field["aria_label"] or field["placeholder"] or key]
+        from services.answers.question_sensitivity import safe_question_key
+        prompts = [*field["labels"], *([field["aria_label"]] if field["aria_label"] else [])]
+        if not prompts:
+            prompts = [field["placeholder"]]
         question = answer.get("question")
         if (answer.get("verified") is not True or answer.get("user_approved") is not True
                 or not isinstance(answer.get("text"), str) or not answer["text"].strip()
                 or not isinstance(question, str)
-                or any(" ".join(prompt.split()) != " ".join(question.split()) for prompt in prompts)
+                or not safe_question_key(question)
+                or any(safe_question_key(prompt) != safe_question_key(question) for prompt in prompts)
                 or (field["input_type"] or "").casefold() == "file"):
             _fail("OWNED_ATS_FIELD_REVIEW_REQUIRED")
         bindings[key] = ReviewedFieldBinding(key, _digest(field), answer_id, _digest(answer))

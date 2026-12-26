@@ -26,7 +26,10 @@ from services.applications.mock_adapter import FixtureMockBrowserSession, apply_
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.verified_company_fixture import verify_discovered_jobs
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    record_mock_slot_reviews,
+)
 from tests.integration.test_spine import PROFILE
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,7 +49,8 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
             url = f"sqlite:///{(root / 'test.db').as_posix()}"
             store = Store(url)
             cleanup.callback(store.engine.dispose)
-            store.migrate(); store.bind_workspace_mode("FIXTURE"); store.save_profile(dict(PROFILE))
+            store.migrate(); store.bind_workspace_mode("FIXTURE")
+            profile_with_exact_country_marked_ordinary(store, PROFILE)
             discover(store, fixture, "fixture")
             verify_discovered_jobs(store)
             job = store.jobs("fixture")[0]
@@ -197,7 +201,8 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
             root = Path(directory)
             store = Store(f"sqlite:///{(root / 'test.db').as_posix()}")
             try:
-                store.migrate(); store.bind_workspace_mode("FIXTURE"); store.save_profile(dict(PROFILE))
+                store.migrate(); store.bind_workspace_mode("FIXTURE")
+                profile_with_exact_country_marked_ordinary(store, PROFILE)
                 discover(store, fixture, "fixture")
                 verify_discovered_jobs(store)
                 app_id = prepare(store, store.jobs("fixture")[0]["id"], "fixture", root)

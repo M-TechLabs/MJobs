@@ -13,10 +13,9 @@ import re
 
 from services.documents.answers import (
     DEFAULT_ANSWER_CONFIDENCE_POLICY,
-    match_answer_question,
     validate_answer_confidence_policy,
 )
-from services.answers.question_sensitivity import is_sensitive_question
+from services.answers.question_sensitivity import classify_question, is_sensitive_question
 
 
 _BINDING_FIELDS = ("id", "question", "text", "source", "confidence", "verified",
@@ -38,7 +37,8 @@ def _snapshot_value(value):
     return {"invalid_type": type(value).__name__}
 
 
-def assess_answer_review(question, profile_answers, policy=None, *, expected_fingerprint=None):
+def assess_answer_review(question, profile_answers, policy=None, *, expected_fingerprint=None,
+                         reviewed_ordinary_questions=()):
     """Assess one question against a bounded immutable saved-answer snapshot.
 
     ``matches`` contains IDs and matching evidence, never answer values. A
@@ -55,7 +55,7 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
     bindings = [{field: _snapshot_value(row.get(field)) for field in _BINDING_FIELDS} for row in rows]
     # Canonical row order makes database readback ordering immaterial.
     encoded_rows = sorted(json.dumps(row, sort_keys=True, ensure_ascii=True) for row in bindings)
-    encoded = json.dumps({"schema": 1, "question": question if valid_question else None,
+    encoded = json.dumps({"schema": 3, "question": question if valid_question else None,
                           "answers": encoded_rows, "policy": policy,
                           "valid_rows": valid_rows}, sort_keys=True, ensure_ascii=True)
     fingerprint = hashlib.sha256(encoded.encode("utf-8")).hexdigest()
@@ -71,35 +71,15 @@ def assess_answer_review(question, profile_answers, policy=None, *, expected_fin
         return decision("CHANGED_ANSWER")
     if not valid_question or not valid_rows:
         return decision("UNKNOWN_ANSWER")
-    if is_review_sensitive_question(question):
+    question_class = classify_question(question)
+    if question_class == "SENSITIVE":
         return decision("SENSITIVE_QUESTION")
-
-    matches = []
-    values = set()
-    ids = set()
-    for row in rows:
-        if (any(not isinstance(row.get(key), str) or not row[key].strip()
-                for key in ("id", "question", "text", "source"))
-                or row.get("verified") is not True or row.get("user_approved") is not True
-                or type(row.get("confidence")) not in (int, float)
-                or not math.isfinite(row["confidence"])
-                or not policy["minimum_saved_answer_confidence"] <= row["confidence"] <= 100):
-            continue
-        if is_review_sensitive_question(row["question"]):
-            continue
-        match = match_answer_question(question, row["question"], policy["minimum_question_match_confidence"])
-        if match is None:
-            continue
-        if row.get("requires_review") is True or row.get("allowed_for_auto_use") is False:
-            return decision("CHANGED_ANSWER")
-        if row["id"] in ids:
-            return decision("CONFLICTING_ANSWERS")
-        ids.add(row["id"])
-        values.add(" ".join(row["text"].split()))
-        matches.append({"answer_id": row["id"], **match})
-    if len(values) > 1:
-        return decision("CONFLICTING_ANSWERS")
-    if not matches:
-        return decision("UNKNOWN_ANSWER")
-    matches.sort(key=lambda item: (-item["score"], item["answer_id"]))
-    return decision(None, matches)
+    # Retain conflict warnings without projecting any saved candidate.
+    key = question.strip(" .?!,:;*").lower()
+    values = {row["text"].strip() for row in rows
+              if isinstance(row.get("question"), str) and isinstance(row.get("text"), str)
+              and row["question"].strip(" .?!,:;*").lower() == key
+              and row.get("verified") is True and row.get("user_approved") is True
+              and type(row.get("confidence")) in (int, float)
+              and policy["minimum_saved_answer_confidence"] <= row["confidence"] <= 100}
+    return decision("CONFLICTING_ANSWERS" if len(values) > 1 else "UNKNOWN_QUESTION")

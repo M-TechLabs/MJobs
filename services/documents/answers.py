@@ -16,7 +16,7 @@ from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
 from services.ai.prompt_provenance import capture_document
 from services.answers.legal_question_patterns import SENSITIVE_TERMS
-from services.answers.question_sensitivity import is_sensitive_question
+from services.answers.question_sensitivity import safe_question_key
 from services.documents.avoid_list import validate_content as validate_avoid_list
 from services.documents.private_storage import (
     PrivateStorageError, create_private_directory, require_private_directory,
@@ -25,16 +25,6 @@ from services.documents.private_storage import (
 
 
 _SENSITIVE_TERMS = SENSITIVE_TERMS
-# Keep the existing guard independent so "not unable" still differs from "unable".
-_ABILITY_NEGATION = re.compile(r"\b(?:unable|incapable|lack(?:s|ed|ing)?)\b", re.IGNORECASE)
-_QUESTION_NEGATION = re.compile(
-    r"\b(?:no|not|never|without|neither|nor|cannot|unavailable|"
-    r"can['’]t|won['’]t|wouldn['’]t|shouldn['’]t|couldn['’]t|"
-    r"didn['’]t|doesn['’]t|don['’]t|isn['’]t|aren['’]t|"
-    r"wasn['’]t|weren['’]t|haven['’]t|hasn['’]t|hadn['’]t|mustn['’]t)\b",
-    re.IGNORECASE,
-)
-_FUZZY_FILLER_WORDS = frozenset({"a", "an", "the", "please"})
 _FOLDABLE_RUN = re.compile(r"[\x00-\u052f]+")
 # The only characters a question key may discard or read as a space are listed
 # here. Keep identical to the browser matcher. Letters and digits are explicit
@@ -239,133 +229,18 @@ def normalize_question(value):
     return normalized
 
 
-_SEMANTIC_QUESTION_REWRITES = (
-    # Curate only this ordinary scheduling pair. Weekday availability and
-    # sensitive/legal questions stay outside this equivalence.
-    (re.compile(r"(?<![^ ])(are you available (?:to work )?(?:on )?weekends|can you work (?:on )?weekends)(?![^ ])"),
-     "can you work weekends"),
-    # Match only the direct relocation-preference pair, not travel or location
-    # requirements, which may carry different constraints.
-    (re.compile(r"(?<![^ ])(?:are you open to relocation|are you willing to relocate)(?![^ ])"), "are you willing to relocate"),
-    (re.compile(r"(?<![^ ])(coding|software development) +languages?(?![^ ])"),
-     "programming languages"),
-    # "Provider" and "platform" are interchangeable here only as part of the
-    # ordinary cloud experience prompt. This bounded rewrite is not a general
-    # semantic model; sensitive and legal prompts remain excluded separately.
-    (re.compile(r"(?<![^ ])cloud providers(?![^ ])"), "cloud platforms"),
-    # Expand one standard IT operations acronym; do not equate adjacent fields
-    # such as service desk or service delivery with service management.
-    (re.compile(r"(?<![^ ])itsm(?![^ ])"), "it service management"),
-    # Expand this specific business-software acronym without rewriting other
-    # uses of CRM, such as customer-response management.
-    (re.compile(r"(?<![^ ])crm(?![^ ])"), "customer relationship management"),
-    # Normalize the role label while preserving surrounding tense and intent;
-    # current, targeted, and desired roles remain distinguishable by their words.
-    (re.compile(r"(?<![^ ])job titles(?![^ ])"), "positions"),
-    (re.compile(r"(?<![^ ])job title(?![^ ])"), "position"),
-    # These whole degree-question forms ask whether the same credential was
-    # completed. Pursuing or studying toward it is deliberately not equivalent.
-    (re.compile(r"(?<![^ ])have you (?:earned|completed) (?:a|your) bachelor(?:'| )?s degree(?![^ ])"), "have you earned a bachelors degree"),
-    # Normalize only the skill-question stem; the skill and its context must
-    # remain identical for experience wording to match prior use.
-    (re.compile(r"(?<![^ ])do you have experience (?:with|using)(?![^ ])"),
-     "have you used"),
-    (re.compile(r"(?<![^ ])(what|which)(?![^ ])"), "which"),
-    (re.compile(r"(?<![^ ])worked with(?![^ ])"), "used"),
-    # "Tech stack" is a common shorthand for "technology stack". Keep this
-    # as a whole-phrase rewrite so unrelated uses of "tech" or "stack" do
-    # not become semantic matches.
-    (re.compile(r"(?<![^ ])tech stack(?![^ ])"), "technology stack"),
-)
-
-
-def _semantic_question_key(value):
-    # Normalize punctuation and case before the curated rewrites so browser and
-    # backend matchers agree on hyphenated, comma-separated and curly-apostrophe
-    # variants.
-    canonical = normalize_question(value)
-    for pattern, replacement in _SEMANTIC_QUESTION_REWRITES:
-        canonical = pattern.sub(replacement, canonical)
-    return normalize_question(canonical)
-
-
-def _fuzzy_core_tokens(tokens):
-    return tuple(token for token in tokens if token not in _FUZZY_FILLER_WORDS)
-
-
-def _question_is_negated(value):
-    """Conservatively detect common explicit negation words and contractions."""
-    return bool(_QUESTION_NEGATION.search(value))
-
-
-def _token_edit_distance(left, right):
-    """Levenshtein distance over bounded question tokens, using linear memory."""
-    previous = list(range(len(right) + 1))
-    for row, left_token in enumerate(left, start=1):
-        current = [row]
-        for column, right_token in enumerate(right, start=1):
-            current.append(min(
-                current[-1] + 1,
-                previous[column] + 1,
-                previous[column - 1] + (left_token != right_token),
-            ))
-        previous = current
-    return previous[-1]
-
-
 def _requires_individual_answer_review(question):
-    return is_sensitive_question(question)
+    return not safe_question_key(question)
 
 
-def match_answer_question(question, saved_question, minimum_confidence=0.75):
-    """Return a transparent local question match, or None when no safe match exists.
-
-    The semantic tier covers only the explicit synonym rewrites above. It is not
-    a general language model and does not classify answer meaning or sensitivity.
-    """
+def match_answer_question(question, saved_question, minimum_confidence=0.75, *,
+                          reviewed_ordinary_questions=()):
+    """No stored answer can supply a held application question in 1.0."""
     if (isinstance(minimum_confidence, bool)
             or not isinstance(minimum_confidence, (int, float))
             or not 0.75 <= minimum_confidence <= 1):
         raise ValueError("ANSWER_CONFIDENCE_POLICY_INVALID")
-    if not isinstance(question, str) or not isinstance(saved_question, str):
-        return None
-    if (_requires_individual_answer_review(question)
-            or _requires_individual_answer_review(saved_question)):
-        return None
-    normalized = normalize_question(question)
-    saved_normalized = normalize_question(saved_question)
-    if not normalized or not saved_normalized:
-        return None
-    # Edit distance can make a one-token polarity reversal look highly similar.
-    # Keep exact wording reusable, but never infer across opposite polarity.
-    if _question_is_negated(question) != _question_is_negated(saved_question):
-        return None
-    if bool(_ABILITY_NEGATION.search(question)) != bool(_ABILITY_NEGATION.search(saved_question)):
-        return None
-    if normalized == saved_normalized:
-        score = 1.0
-        return {"method": "EXACT_NORMALIZATION", "score": score} if score >= minimum_confidence else None
-    if _semantic_question_key(question) == _semantic_question_key(saved_question):
-        score = 0.95
-        return {"method": "CURATED_SEMANTIC", "score": score} if score >= minimum_confidence else None
-
-    left = normalized.split(" ")
-    right = saved_normalized.split(" ")
-    # Fuzzy matching allows only no-meaning filler word differences; token
-    # substitutions, insertions and deletions of anything else are rejected.
-    left_core = _fuzzy_core_tokens(left)
-    if not left_core or left_core != _fuzzy_core_tokens(right):
-        return None
-    length = max(len(left), len(right))
-    if length > 40:
-        return None
-    distance = _token_edit_distance(left, right)
-    # Round half up at three decimals identically to the browser matcher.
-    thousandths = ((length - distance) * 2000 + length) // (2 * length)
-    score = thousandths / 1000
-    if score < minimum_confidence:
-        return None
-    return {"method": "FUZZY", "score": score}
+    return None
 
 
 def _recover_private_answer_export(path, content, digest):
@@ -451,7 +326,7 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
             exported = []
             manifest = []
             for item in items:
-                question = item.question.strip()
+                question = item.question.strip(" ")
                 answer = item.text.strip()
                 normalized = normalize_question(question)
                 if not normalized or normalized in used_questions:
@@ -465,7 +340,8 @@ def export_answers(store, application_id, output_dir, items, *, require_profile_
                     if reusable is None or not reusable.get("question"):
                         raise ValueError("Reusable answer is unavailable in this application profile snapshot")
                     if (_requires_individual_answer_review(question)
-                            or _requires_individual_answer_review(reusable["question"])):
+                            or _requires_individual_answer_review(
+                                reusable["question"])):
                         raise ValueError("Sensitive or legal questions require an answer entered for this application")
                     match = match_answer_question(
                         question, reusable["question"],

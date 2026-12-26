@@ -1,4 +1,4 @@
-"""MJ-REQ-107: remaining legal/attestation categories resolve only from explicit values."""
+"""MJ-REQ-107: legal and attestation questions stay held even with explicit values."""
 import unittest
 
 from packages.domain.profile import JobPreferences
@@ -111,8 +111,10 @@ class LegalCategoryTests(unittest.TestCase):
                 with self.subTest(field=field, label=label):
                     result = run({field: value},
                                  question(label, path, f"{field}-paraphrase-{index}"))
-                    self.assertEqual(result["result"], "PASS", result)
-                    self.assertEqual(result["mappings"][0]["profile_paths"], [path])
+                    self.assertEqual(result["result"], "UNKNOWN", result)
+                    self.assertEqual(result["mappings"], [])
+                    self.assertEqual(result["missing"][0]["question"], label)
+                    self.assertTrue(result["answer_review"][0]["review_required"])
                     self.assertNotIn(value, str(result))
 
     def test_paraphrases_mismapped_to_ordinary_fields_stay_unknown(self):
@@ -156,12 +158,11 @@ class LegalCategoryTests(unittest.TestCase):
                     self.assertEqual(result["mappings"], [])
                     self.assertNotIn(SECRET, str(result))
 
-    def test_ordinary_numeric_and_confirmation_questions_stay_ordinary(self):
+    def test_numeric_and_confirmation_questions_stay_held(self):
         labels = (
             "Do you have over 18 years of experience?",
             "Do you have 18+ years of Python experience?",
             "Do you have 18 years or more of experience?",
-            "Please confirm the information in your profile is current",
             "How did you maintain 18 servers during the migration?",
             "Can you work weekends?",
             "Are you able to work weekends?",
@@ -170,8 +171,17 @@ class LegalCategoryTests(unittest.TestCase):
         for index, label in enumerate(labels):
             with self.subTest(label=label):
                 result = run({}, question(label, "email", f"ordinary-legal-control-{index}"))
-                self.assertEqual(result["result"], "PASS", result)
-                self.assertEqual(result["mappings"][0]["profile_paths"], ["email"])
+                self.assertEqual(result["result"], "UNKNOWN", result)
+                self.assertEqual(result["mappings"], [])
+                self.assertEqual(result["missing"][0]["question"], label)
+                self.assertTrue(result["answer_review"][0]["review_required"])
+
+    def test_profile_current_confirmation_is_held_as_attestation(self):
+        label = "Please confirm the information in your profile is current"
+        result = run({}, question(label, "email", "profile-current-attestation"))
+        self.assertEqual(result["result"], "UNKNOWN", result)
+        self.assertEqual(result["reason"], "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION")
+        self.assertEqual(result["mappings"], [])
 
     def test_extra_legal_paraphrases_fail_closed_even_when_not_supported(self):
         labels = (
@@ -193,13 +203,15 @@ class LegalCategoryTests(unittest.TestCase):
                 })
                 self.assertEqual(result["mappings"], [])
 
-    def test_each_category_passes_with_explicit_value_without_echo(self):
+    def test_each_category_stays_held_with_explicit_value_without_echo(self):
         for field, label in CATEGORIES:
             path = f"preferences.{field}"
             with self.subTest(field=field):
                 result = run({field: SECRET}, question(label, path, field.replace("_", "-")))
-                self.assertEqual(result["result"], "PASS")
-                self.assertEqual(result["mappings"][0]["profile_paths"], [path])
+                self.assertEqual(result["result"], "UNKNOWN", result)
+                self.assertEqual(result["mappings"], [])
+                self.assertEqual(result["missing"][0]["question"], label)
+                self.assertTrue(result["answer_review"][0]["review_required"])
                 self.assertNotIn(SECRET, str(result))
 
     def test_absent_empty_or_ambiguous_value_fails_closed(self):
@@ -308,13 +320,15 @@ class LegalCategoryTests(unittest.TestCase):
                     self.assertEqual(result["mappings"], [])
                     self.assertNotIn(SECRET, str(result))
 
-    def test_ordinary_name_and_email_mappings_still_pass(self):
+    def test_name_and_email_mappings_stay_held(self):
         for path, label in (("name", "What is your full name?"),
                             ("email", "What is your email address?")):
             with self.subTest(path=path):
                 result = run({}, question(label, path, f"ordinary-{path}"))
-                self.assertEqual(result["result"], "PASS")
-                self.assertEqual(result["mappings"][0]["profile_paths"], [path])
+                self.assertEqual(result["result"], "UNKNOWN", result)
+                self.assertEqual(result["mappings"], [])
+                self.assertEqual(result["missing"][0]["question"], label)
+                self.assertTrue(result["answer_review"][0]["review_required"])
 
     def test_schema_backward_compatible_and_strict(self):
         prefs = JobPreferences()

@@ -9,12 +9,18 @@ import httpx
 
 from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
+from services.answers.review import assess_answer_review
+from services.applications import mock_adapter
+from services.applications.errors import ApplicationValidationError
 from services.applications.mock_adapter import apply_mock
 from services.applications.preflight import latest_preflight
 from services.discovery.pipeline import discover, MockClient
 from services.documents.generate import prepare
 from tests.integration.verified_company_fixture import verify_discovered_jobs
-from tests.answer_review_fixtures import record_mock_slot_reviews
+from tests.answer_review_fixtures import (
+    profile_with_exact_country_marked_ordinary,
+    fixture_approvals,
+)
 from tests.integration.test_spine import PROFILE
 
 
@@ -25,7 +31,7 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
         self.store = Store(f"sqlite:///{(self.root / 'test.db').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
-        self.store.save_profile(PROFILE)
+        profile_with_exact_country_marked_ordinary(self.store, PROFILE)
 
     def tearDown(self):
         self.store.engine.dispose()
@@ -33,12 +39,11 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
 
     def prepared(self, origin, profile=None):
         if profile is not None:
-            self.store.save_profile(profile)
+            profile_with_exact_country_marked_ordinary(self.store, profile)
         discover(self.store, origin, "fixture")
         verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs() if row["requisition"] == "B")
         application_id = prepare(self.store, job["id"], "fixture", self.root)
-        record_mock_slot_reviews(self.store, application_id, origin)
         return application_id
 
     @staticmethod
@@ -47,11 +52,11 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
             {"id": "ui-country-answer-1", "question": "Country", "text": "United States",
              "source": "User-reviewed fixture", "verified": True,
              "user_approved": True, "confidence": 95},
-            {"id": "ui-remote-answer-2", "question": "Remote role", "text": "yes",
+            {"id": "ui-remote-answer-2", "question": "Phone", "text": "2025550123",
              "source": "User-reviewed fixture", "verified": True,
              "user_approved": True, "confidence": 95},
-            {"id": "ui-fixture-answer-3", "question": "Approved fixture answer",
-             "text": "Controlled fictional test application.",
+            {"id": "ui-fixture-answer-3", "question": "Email",
+             "text": "alex@example.test",
              "source": "User-reviewed fixture", "verified": True,
              "user_approved": True, "confidence": 95},
         ]
@@ -68,13 +73,29 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
                          {"review": 0, "submit": 0})
         report = latest_preflight(self.store, app_id)
         self.assertNotIn("answer text", json.dumps(report).casefold())
+        self.assert_all_held(report)
         return app_id, report
 
-    def test_dry_run_binds_random_ids_by_exact_known_question_without_submission(self):
+    def assert_all_held(self, report):
+        self.assertEqual(report["result"], "UNKNOWN")
+        self.assertEqual(report["reason"], "ANSWER_REVIEW_UNKNOWN_QUESTION")
+        expected = {"name": "Name", "email": "Email", "country": "Country",
+                    "remote": "Phone", "fixture_question": "Email"}
+        self.assertCountEqual([(row["question_id"], row["question"])
+                               for row in report["missing"]], expected.items())
+        self.assertCountEqual([row["question_id"] for row in report["answer_review"]], expected)
+        for row in report["answer_review"]:
+            self.assertTrue(row["review_required"])
+            self.assertEqual(row["reason"], "UNKNOWN_QUESTION")
+
+    def test_dry_run_uses_only_current_confirmations_despite_saved_random_ids(self):
         profile = dict(PROFILE, answers=self.reviewed_answers())
         with fixture_server() as origin:
-            app_id = self.prepared(origin, profile)
-            result = apply_mock(self.store, app_id, origin, self.root)
+            app_id, _ = self.assert_review_before_browser(origin, profile)
+            approvals = fixture_approvals(self.store, app_id, origin, values={
+                "name": "One Use Fixture", "email": "once-only@example.test",
+            })
+            result = apply_mock(self.store, app_id, origin, self.root, owner_approval=approvals)
             receipt = httpx.get(origin + "/ats/receipts/" + app_id).json()
             counts = httpx.get(origin + "/_test/request-counts").json()
 
@@ -85,10 +106,59 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
         self.assertEqual(self.store.profile("fixture")["answers"], profile["answers"])
         report = latest_preflight(self.store, app_id)
         mapped = {row["question_id"]: row["answer_ids"] for row in report["mappings"]}
-        self.assertEqual(mapped["country"], ["ui-country-answer-1"])
-        self.assertEqual(mapped["remote"], ["ui-remote-answer-2"])
-        self.assertEqual(mapped["fixture_question"], ["ui-fixture-answer-3"])
-        self.assertNotIn("Controlled fictional test application.", json.dumps(report))
+        self.assertEqual(mapped["country"], ["country"])
+        self.assertEqual(mapped["remote"], ["remote"])
+        self.assertEqual(mapped["fixture_question"], ["fixture_question"])
+        self.assertNotIn("alex@example.test", json.dumps(report))
+        self.assertNotIn("once-only@example.test", json.dumps(report))
+        for saved in profile["answers"]:
+            self.assertNotIn(saved["id"], json.dumps(report))
+
+    def test_unapproved_sponsorship_added_after_validation_never_reaches_review(self):
+        original = mock_adapter._prepared_identity_matches
+
+        def append_unapproved_field(page, answer, controls):
+            matched = original(page, answer, controls)
+            page.evaluate("""() => document.querySelector("form").addEventListener(
+                "formdata", event => event.formData.append("sponsorship", "not-approved"))""")
+            return matched
+
+        with fixture_server() as origin:
+            app_id, _ = self.assert_review_before_browser(origin, None)
+            approvals = fixture_approvals(self.store, app_id, origin)
+            with patch.object(mock_adapter, "_prepared_identity_matches", append_unapproved_field):
+                with self.assertRaisesRegex(ApplicationValidationError, "payload validation failed"):
+                    apply_mock(self.store, app_id, origin, self.root, owner_approval=approvals)
+            self.assertEqual(self.store.application(app_id)["state"], "REVIEW_REQUIRED")
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 0, "submit": 0})
+            self.assertEqual(httpx.get(origin + "/ats/receipts/" + app_id).json(),
+                             {"status": "not_found"})
+            self.assertNotIn("not-approved", json.dumps(latest_preflight(self.store, app_id)))
+
+    def test_late_changed_confirmation_answer_never_reaches_submit(self):
+        original = mock_adapter._visible_form_controls
+
+        def change_confirmation(page):
+            controls = original(page)
+            if "/ats/review/" in page.url:
+                page.evaluate("""() => document.querySelector("form").addEventListener(
+                    "formdata", event => event.formData.set("answer", "unapproved@example.test"))""")
+            return controls
+
+        with fixture_server() as origin:
+            app_id, _ = self.assert_review_before_browser(origin, None)
+            approvals = fixture_approvals(self.store, app_id, origin, submit=True)
+            with patch.object(mock_adapter, "_visible_form_controls", change_confirmation):
+                with self.assertRaisesRegex(ApplicationValidationError, "payload validation failed"):
+                    apply_mock(self.store, app_id, origin, self.root, submit=True,
+                               owner_approval=approvals)
+            self.assertEqual(self.store.application(app_id)["state"], "SUBMISSION_UNCONFIRMED")
+            self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
+                             {"review": 1, "submit": 0})
+            self.assertEqual(httpx.get(origin + "/ats/receipts/" + app_id).json(),
+                             {"status": "not_found"})
+            self.assertNotIn("unapproved@example.test", json.dumps(latest_preflight(self.store, app_id)))
 
     def test_ambiguous_duplicate_question_binding_stops_before_browser(self):
         answers = [*PROFILE["answers"],
@@ -96,8 +166,10 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
                     "id": "ui-country-answer-duplicate", "text": "Canada"}]
         with fixture_server() as origin:
             _, report = self.assert_review_before_browser(origin, dict(PROFILE, answers=answers))
-        self.assertEqual(report["result"], "FAIL")
-        self.assertEqual(report["missing"][0]["question_id"], "country")
+        self.assertEqual(report["result"], "UNKNOWN")
+        conflict = assess_answer_review("Country", answers)
+        self.assertEqual(conflict["reason"], "CONFLICTING_ANSWERS")
+        self.assertEqual(conflict["matches"], [])
         self.assertNotIn("Canada", json.dumps(report))
 
     def test_unapproved_exact_question_binding_stops_before_browser(self):
@@ -105,9 +177,9 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
         answers.append({**self.reviewed_answers()[1], "user_approved": False})
         with fixture_server() as origin:
             _, report = self.assert_review_before_browser(origin, dict(PROFILE, answers=answers))
-        self.assertEqual(report["result"], "FAIL")
+        self.assertFalse(answers[-1]["user_approved"])
         self.assertIn("remote", {row["question_id"] for row in report["missing"]})
-        self.assertNotIn("yes", json.dumps(report))
+        self.assertNotIn("2025550123", json.dumps(report))
 
     def test_edit_invalidated_question_answer_does_not_bind(self):
         edited = [
@@ -128,12 +200,7 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
             self.assertEqual(httpx.get(origin + "/_test/request-counts").json(),
                              {"review": 0, "submit": 0})
         self.assertEqual(result["state"], "REVIEW_REQUIRED")
-        self.assertEqual(report["result"], "UNKNOWN")
-        self.assertEqual(report["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
-        self.assertEqual(report["answer_review"][0]["question_id"], "country")
-        self.assertEqual(report["answer_review"][0]["reason"], "UNKNOWN_ANSWER")
-        self.assertTrue(report["answer_review"][0]["review_required"])
-        self.assertEqual(report["missing"][0]["question_id"], "country")
+        self.assert_all_held(report)
         self.assertNotIn("Changed after approval", json.dumps(report))
 
     def test_wrong_question_on_legacy_slot_id_does_not_fall_back_to_id(self):
@@ -142,18 +209,13 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
             *PROFILE["answers"][1:],
         ]
         with fixture_server() as origin:
-            self.store.save_profile(dict(PROFILE, answers=wrong_question))
+            profile_with_exact_country_marked_ordinary(
+                self.store, dict(PROFILE, answers=wrong_question))
             reviewed = self.store.profile("fixture")
             reviewed["answers"][0]["verified"] = True
             reviewed["answers"][0]["user_approved"] = True
             self.store.save_profile(reviewed)
             _, report = self.assert_review_before_browser(origin, None)
-        self.assertEqual(report["result"], "UNKNOWN")
-        self.assertEqual(report["reason"], "ANSWER_REVIEW_UNKNOWN_ANSWER")
-        self.assertEqual(report["answer_review"][0]["question_id"], "country")
-        self.assertEqual(report["answer_review"][0]["reason"], "UNKNOWN_ANSWER")
-        self.assertTrue(report["answer_review"][0]["review_required"])
-        self.assertEqual(report["missing"][0]["question_id"], "country")
         self.assertNotIn("United States", json.dumps(report))
 
     def test_optional_sensitive_question_never_binds_even_when_saved_answer_exists(self):
@@ -182,8 +244,11 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
 
             with patch.object(MockClient, "get", add_optional_sensitive_question), \
                     patch("services.applications.mock_adapter.sync_playwright") as browser:
-                record_mock_slot_reviews(self.store, app_id, origin)
-                result = apply_mock(self.store, app_id, origin, self.root)
+                held = apply_mock(self.store, app_id, origin, self.root)
+                self.assertEqual(held["state"], "REVIEW_REQUIRED")
+                self.assert_all_held(latest_preflight(self.store, app_id))
+                approvals = fixture_approvals(self.store, app_id, origin)
+                result = apply_mock(self.store, app_id, origin, self.root, owner_approval=approvals)
             receipt = httpx.get(origin + "/ats/receipts/" + app_id).json()
             counts = httpx.get(origin + "/_test/request-counts").json()
         self.assertEqual(result["state"], "REVIEW_REQUIRED")
@@ -212,7 +277,6 @@ class MockAnswerBindingFlowTests(unittest.TestCase):
 
             with patch.object(MockClient, "get", remove_country_label), \
                     patch("services.applications.mock_adapter.sync_playwright") as browser:
-                record_mock_slot_reviews(self.store, app_id, origin)
                 result = apply_mock(self.store, app_id, origin, self.root)
             receipt = httpx.get(origin + "/ats/receipts/" + app_id).json()
             counts = httpx.get(origin + "/_test/request-counts").json()

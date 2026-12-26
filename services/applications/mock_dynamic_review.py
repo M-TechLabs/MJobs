@@ -11,7 +11,7 @@ from sqlalchemy import select
 
 from packages.persistence import models as m
 from services.applications.mock_answer_bindings import (
-    MOCK_ANSWER_SLOTS, _eligible_fact, bind_mock_answer_slots, same_mock_question,
+    _eligible_fact, bind_mock_answer_slots, same_mock_question,
 )
 from services.applications.rehearsal_store import (
     RehearsalStoreError, acknowledge_application_rehearsal, get_application_rehearsal,
@@ -132,8 +132,6 @@ def _shape_choice_details(profile, preflight, controls):
         answer = answers[0] if len(answers) == 1 else {}
         fact = _eligible_fact(answer)
         answer_question = answer.get("question")
-        if not isinstance(answer_question, str):
-            answer_question = MOCK_ANSWER_SLOTS.get(answer_id)
         if (answer_id in seen_answers or fact is None
                 or not isinstance(answer_question, str)
                 or not same_mock_question(answer_question, row.get("question", ""))
