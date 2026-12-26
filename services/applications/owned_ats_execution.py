@@ -33,6 +33,12 @@ from services.applications.application_adapter import (
     bind_application_adapter,
 )
 from services.applications.answer_review_gate import unreviewed_answer_slots
+from services.applications.form_matching_wiring import (
+    FormMatchEvidenceError,
+    classify_match_control,
+    extract_form_match_controls,
+    match_form_fields,
+)
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
     bind_mock_answer_slots,
@@ -159,19 +165,62 @@ def _timeout(check, maximum=10000):
     return max(1, min(maximum, int(remaining() * 1000))) if callable(remaining) else maximum
 
 
+def review_native_form_matches(page, adapter, *, check):
+    """Review the owned adapter contract. Return only fixed IDs and decisions."""
+    if adapter.provider not in {"greenhouse", "lever", "ashby"}:
+        raise OwnedATSFixtureError("OWNED_ATS_PROVIDER_UNSUPPORTED")
+    selectors = {
+        key: ("#ashby-" + key.replace("_", "-") if adapter.provider == "ashby"
+              else f'[name="{key}"]')
+        for key in _LABELS
+    }
+    specs = [{"field_id": key, "label": label} for key, label in _LABELS.items()]
+    try:
+        controls = extract_form_match_controls(
+            page, selector_contract=selectors, check=check, review=True)
+    except FormMatchEvidenceError:
+        return {"status": "REVIEW_REQUIRED", "fields": []}
+    result = match_form_fields(specs, controls)
+    for row in result["fields"]:
+        if row["status"] != "MATCHED":
+            continue
+        control = result["controls"][row["control_id"]]
+        field = classify_match_control(control)
+        sensitivity = field["sensitivity"] if field else "UNKNOWN"
+        if sensitivity == "STANDARD":
+            continue
+        if (field and row["field_id"] == field["name"]
+                and _is_native_document_upload_field(field)
+                and not any(field[key] for key in (
+                    "labels", "nearby_text", "section_heading", "fieldset_legend"))):
+            continue
+        row.update(status="MANUAL_REVIEW_REQUIRED", control_id=None,
+                   reason=sensitivity + "_FIELD")
+        result["status"] = "REVIEW_REQUIRED"
+    return {"status": result["status"], "fields": result["fields"]}
+
+
 def _observe(page, native, check, adapter=None):
     check()
     if page.locator("[data-auth-required]").count():
         raise OwnedATSFixtureError("OWNED_ATS_AUTH_REQUIRED")
     if page.locator("[data-intervention]").count():
         raise OwnedATSFixtureError("OWNED_ATS_INTERVENTION_REQUIRED")
-    analysis = (adapter or _adapter(native)).analyze_page(page, check=check)
+    adapter = adapter or _adapter(native)
+    analysis = adapter.analyze_page(page, check=check)
     if isinstance(analysis, dict):
         if analysis.get("status") == "AUTH_REQUIRED":
             raise OwnedATSFixtureError("OWNED_ATS_AUTH_REQUIRED")
         if analysis.get("status") == "USER_INTERVENTION_REQUIRED":
             raise OwnedATSFixtureError("OWNED_ATS_INTERVENTION_REQUIRED")
+    matches = review_native_form_matches(page, adapter, check=check)
     fields = analysis.get("fields", [])
+    # A fallback is evidence for review only. It must agree with the exact
+    # reviewed slot and DOM position before any native interaction.
+    if (matches["status"] != "PASS"
+            or {row["field_id"]: row["control_id"] for row in matches["fields"]}
+            != {field.get("name"): f"control-{index}" for index, field in enumerate(fields)}):
+        raise OwnedATSFixtureError("OWNED_ATS_FORM_REVIEW_REQUIRED")
     if (analysis.get("status") != "PASS" or len(fields) != len(_LABELS)
             or {field.get("name") for field in fields} != set(_LABELS)
             or any((field.get("sensitivity") != "STANDARD"
