@@ -194,10 +194,9 @@ def test_debug_capture_directories_and_artifacts_have_private_acls(tmp_path):
         def locator(self, _selector):
             return object()
 
-        def screenshot(self, *, path, **_kwargs):
-            from pathlib import Path
-
-            Path(path).write_bytes(b"synthetic-redacted-screenshot")
+        def screenshot(self, **kwargs):
+            assert "path" not in kwargs
+            return b"synthetic-redacted-screenshot"
 
     root = tmp_path / "debug-captures"
     target = capture_browser_failure(

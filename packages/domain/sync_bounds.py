@@ -3,8 +3,8 @@
 The caller always returns within its monotonic timeout.  A worker stuck inside a
 native syscall cannot be force-killed in-process, so abandoned work is tracked
 by the caller and any late result is handed to an optional callback on the
-worker thread. Queued jobs that expire before starting invoke that callback
-with (None, BoundedCallTimeout). Callers must fail closed for abandoned work and must not reuse
+worker thread. Ordinary jobs that expire before starting invoke that
+callback with (None, BoundedCallTimeout). Callers must fail closed and not reuse
 state that the late operation still owns.
 """
 from __future__ import annotations
@@ -19,11 +19,12 @@ class BoundedCallTimeout(TimeoutError):
 
 
 class _Job:
-    __slots__ = ("fn", "on_late", "done", "lock", "abandoned", "result", "error")
+    __slots__ = ("fn", "on_late", "done", "lock", "abandoned", "result", "error", "run_if_abandoned")
 
-    def __init__(self, fn, on_late):
+    def __init__(self, fn, on_late, run_if_abandoned):
         self.fn = fn
         self.on_late = on_late
+        self.run_if_abandoned = run_if_abandoned
         self.done = threading.Event()
         self.lock = threading.Lock()
         self.abandoned = False
@@ -44,7 +45,8 @@ class BoundedCallPool:
         self._idle = 0
         self._workers = 0
 
-    def run(self, fn, timeout, *, on_late=None):
+    def run(self, fn, timeout, *, on_late=None, run_if_abandoned=False):
+        """Use run_if_abandoned only for mandatory cleanup of owned resources."""
         if not callable(fn):
             raise TypeError("Bounded call target must be callable")
         if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
@@ -52,7 +54,7 @@ class BoundedCallPool:
             raise ValueError("Bounded call timeout must be finite and non-negative")
         if timeout == 0:
             raise BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
-        job = _Job(fn, on_late)
+        job = _Job(fn, on_late, run_if_abandoned)
         with self._condition:
             self._jobs.append(job)
             if len(self._jobs) > self._idle and self._workers < self._max_workers:
@@ -88,7 +90,7 @@ class BoundedCallPool:
     @staticmethod
     def _execute(job):
         with job.lock:
-            skipped = job.abandoned
+            skipped = job.abandoned and not job.run_if_abandoned
         if skipped:
             # Never start expired work (especially a commit), but release
             # resources already owned by the caller when it queued the job.

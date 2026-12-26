@@ -23,6 +23,7 @@ from __future__ import annotations
 import threading
 
 from sqlalchemy.pool import QueuePool, SingletonThreadPool
+from sqlalchemy.pool.base import _ConnectionRecord
 
 from packages.domain.sync_bounds import BoundedCallPool, BoundedCallTimeout
 
@@ -56,6 +57,40 @@ _POOL_CLASSES = {}
 _DATABASE_POOL = BoundedCallPool("mjobs-database-bounds", max_workers=64)
 
 
+class _BoundedConnectionRecord(_ConnectionRecord):
+    """Cover SQLAlchemy's in-place reconnects as well as new pool entries."""
+
+    def __init__(self, pool):
+        self._pool = pool
+        super().__init__(pool)
+
+    def _ConnectionRecord__connect(self):
+        # SQLAlchemy 2.1 invokes this same private hook from __init__ and
+        # get_connection (hard/soft invalidation, recycling and failed ping).
+        # A timed-out worker must never mutate the slot returned to the pool.
+        bounds = self._pool._mjobs_database_bounds
+        if getattr(bounds._worker_state, "creating", False):
+            return super()._ConnectionRecord__connect()
+
+        prior_info = dict(self.record_info)
+
+        def reconnect():
+            candidate = _ConnectionRecord(self._pool, connect=False)
+            candidate.record_info.update(prior_info)
+            candidate.get_connection()
+            return candidate
+
+        candidate = bounds.create_record(reconnect)
+        self.info.update(candidate.info)
+        self.record_info.clear()
+        self.record_info.update(candidate.record_info)
+        self.finalize_callback.extend(candidate.finalize_callback)
+        self.starttime = candidate.starttime
+        self.fresh = candidate.fresh
+        self.dbapi_connection = candidate.dbapi_connection
+        candidate.dbapi_connection = None
+
+
 class _BoundedPoolMixin:
     """Bound pool disposal and carry bounds across Engine.dispose/recreate."""
 
@@ -72,7 +107,7 @@ class _BoundedPoolMixin:
         bounds = getattr(self, "_mjobs_database_bounds", None)
         if bounds is None:
             return super()._create_connection()
-        return bounds.create_record(super()._create_connection)
+        return bounds.create_record(lambda: _BoundedConnectionRecord(self))
 
     def dispose(self):
         bounds = getattr(self, "_mjobs_database_bounds", None)
@@ -157,7 +192,7 @@ class DatabaseBounds:
         self._pool_worker = _DATABASE_POOL
         self._lock = threading.Lock()
         self._abandoned = {}
-        self._creating = threading.local()
+        self._worker_state = threading.local()
         self._install_creator()
         self._install_dialect_methods()
         self._install_execution_context()
@@ -202,15 +237,15 @@ class DatabaseBounds:
     # -- connection creation (connect/DNS/network) ------------------------
     def create_record(self, factory):
         def create():
-            self._creating.active = True
+            self._worker_state.creating = True
             try:
                 return factory()
             finally:
-                self._creating.active = False
+                self._worker_state.creating = False
 
         def discard(record, _error):
             if record is not None:
-                record.close()
+                self._finalize_inline(record.close)
 
         try:
             return self._pool_worker.run(
@@ -237,9 +272,9 @@ class DatabaseBounds:
                     raise
                 return connection
 
-            # Initial creation already owns the entire connect deadline.
-            # An invalidated record may also reconnect in place.
-            if getattr(bounds._creating, "active", False):
+            # Store records own the whole deadline. Retain the creator bound
+            # for dialects whose pool class does not use our record factory.
+            if getattr(bounds._worker_state, "creating", False):
                 return connect_once()
 
             def close_late_connection(connection, _failure):
@@ -290,7 +325,7 @@ class DatabaseBounds:
         class BoundedExecutionContext(self.dialect.execution_ctx_cls):
             def create_cursor(self):
                 create = super().create_cursor
-                if getattr(bounds._creating, "active", False):
+                if getattr(bounds._worker_state, "creating", False):
                     return create()
                 connection = self.root_connection
                 cursor = bounds.network_call(connection, create)
@@ -340,7 +375,10 @@ class DatabaseBounds:
         bounds = self
 
         def wrapper(connection, *args, **kwargs):
-            if getattr(bounds._creating, "active", False):
+            if getattr(bounds._worker_state, "creating", False):
+                return original(connection, *args, **kwargs)
+            if (name in {"do_close", "do_terminate"}
+                    and getattr(bounds._worker_state, "finalizing", False)):
                 return original(connection, *args, **kwargs)
             raw = _raw_connection(connection)
             if bounds._is_abandoned(raw):
@@ -365,6 +403,8 @@ class DatabaseBounds:
                 silent = True
 
             def invoke():
+                if name == "do_terminate":
+                    return bounds._finalize_inline(original, connection, *args, **kwargs)
                 return original(connection, *args, **kwargs)
 
             owner = connection if name in {"do_rollback", "do_commit"} else None
@@ -374,18 +414,25 @@ class DatabaseBounds:
         return wrapper
 
     # -- pool finalization -------------------------------------------------
-    def finalize_pool(self, dispose):
-        def bounded_dispose():
-            dispose()
+    def _finalize_inline(self, fn, *args, **kwargs):
+        # Already inside a worker. A nested close (including do_terminate's
+        # do_close) must not queue behind its own job in a saturated pool.
+        self._worker_state.finalizing = True
+        try:
+            return fn(*args, **kwargs)
+        finally:
+            self._worker_state.finalizing = False
 
+    def finalize_pool(self, dispose):
         try:
             self._pool_worker.run(
-                bounded_dispose,
+                lambda: self._finalize_inline(dispose),
                 DATABASE_FINALIZE_TIMEOUT_SECONDS,
+                run_if_abandoned=True,
             )
         except BoundedCallTimeout:
-            # The caller is bounded now; any late closes remain owned by their
-            # own bounded lifecycle workers and abandoned-connection cleanup.
+            # Engine.dispose replaces the pool. The old pool remains owned
+            # by this job even when its deadline expired while queued.
             return None
         return None
 

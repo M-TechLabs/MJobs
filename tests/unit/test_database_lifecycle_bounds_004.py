@@ -72,6 +72,11 @@ class _Control:
                 return super().fetchall()
 
         class ControlledConnection(sqlite3.Connection):
+            def execute(self, statement, *args, **kwargs):
+                if statement == "PRAGMA foreign_keys=ON":
+                    control.wait("foreign_keys")
+                return super().execute(statement, *args, **kwargs)
+
             def cursor(self, *args, **kwargs):
                 control.wait("cursor")
                 kwargs.setdefault("factory", ControlledCursor)
@@ -180,6 +185,95 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
             self.assertTrue(self.control.close_event.wait(2))
         with self.store.engine.connect() as fresh:
             self.assertEqual(fresh.exec_driver_sql("select 1").scalar(), 1)
+
+    def test_reconnect_listener_is_bounded_and_cannot_overwrite_recovery(self):
+        engine = self.store.engine
+        for reason in ("invalidate", "soft", "ping", "recreated"):
+            with self.subTest(reason=reason):
+                if reason == "recreated":
+                    engine.dispose()
+                with engine.connect() as connection:
+                    if reason == "soft":
+                        connection.connection.invalidate(soft=True)
+                    elif reason != "ping":
+                        connection.invalidate()
+                self.control.close_event.clear()
+                entered, release = self.control.stall("foreign_keys")
+                self.addCleanup(release.set)
+                original_ping = engine.dialect.do_ping
+                with mock.patch.object(bounds_module, "DATABASE_CONNECT_TIMEOUT_SECONDS", .05), \
+                        mock.patch.object(engine.dialect, "do_ping",
+                                          (lambda _: False) if reason == "ping" else original_ping):
+                    started = time.monotonic()
+                    with self.assertRaisesRegex(DatabaseOperationTimeout, "DATABASE_CONNECT_TIMEOUT"):
+                        with engine.connect():
+                            self.fail("stalled reconnect returned a usable connection")
+                    self._assert_bounded(started, .3)
+                self.assertTrue(entered.is_set())
+                self.assertEqual(engine.pool.checkedout(), 0)
+                self.control.stalls.pop("foreign_keys")
+                self.control.close_event.clear()
+                with engine.connect() as recovered:
+                    raw = recovered.connection.driver_connection
+                    self.assertEqual(recovered.exec_driver_sql("PRAGMA foreign_keys").scalar(), 1)
+                    release.set()
+                    self.assertTrue(self.control.close_event.wait(2))
+                    self.assertIs(recovered.connection.driver_connection, raw)
+                    self.assertEqual(recovered.exec_driver_sql("select 1").scalar(), 1)
+
+    def test_late_record_and_termination_do_not_enqueue_behind_their_own_worker(self):
+        pool = bounds_module.BoundedCallPool("test-nested-cleanup", max_workers=1)
+        bounds = self.store.database_bounds
+        entered, release = self.control.stall("connect")
+        self.addCleanup(release.set)
+        with mock.patch.object(bounds, "_pool_worker", pool), \
+                mock.patch.object(bounds_module, "DATABASE_CONNECT_TIMEOUT_SECONDS", .1), \
+                mock.patch.object(bounds_module, "DATABASE_FINALIZE_TIMEOUT_SECONDS", 1):
+            with self.assertRaisesRegex(DatabaseOperationTimeout, "DATABASE_CONNECT_TIMEOUT"):
+                self.store.engine.connect()
+            self.assertTrue(entered.is_set())
+            self.control.unstall("connect")
+            self.assertTrue(self.control.close_event.wait(.5))
+            self.control.close_event.clear()
+            with self.store.engine.connect() as connection:
+                started = time.monotonic()
+                connection.invalidate()
+                self._assert_bounded(started, .5)
+                self.assertTrue(self.control.close_event.is_set())
+        self.assertEqual(self.control.close_count, 2)
+
+    def test_queued_pool_disposal_still_retires_raw_connections_after_drain(self):
+        for url in (self.url, "sqlite:///:memory:"):
+            with self.subTest(url=url):
+                store = Store(url)
+                self.addCleanup(store.engine.dispose)
+                with store.engine.connect() as connection:
+                    raw = connection.connection.driver_connection
+                old_pool = store.engine.pool
+                pool = bounds_module.BoundedCallPool("test-queued-disposal", max_workers=1)
+                entered, release = threading.Event(), threading.Event()
+                self.addCleanup(release.set)
+
+                def stall():
+                    entered.set()
+                    release.wait(5)
+
+                with mock.patch.object(store.database_bounds, "_pool_worker", pool), \
+                        mock.patch.object(bounds_module, "DATABASE_FINALIZE_TIMEOUT_SECONDS", .05):
+                    with self.assertRaises(bounds_module.BoundedCallTimeout):
+                        pool.run(stall, .1)
+                    self.assertTrue(entered.is_set())
+                    started = time.monotonic()
+                    store.engine.dispose()
+                    self._assert_bounded(started, .3)
+                    self.assertIsNot(old_pool, store.engine.pool)
+                    release.set()
+                    pool.run(lambda: None, 2)
+                    with self.assertRaises(sqlite3.ProgrammingError):
+                        raw.execute("select 1")
+                    self.assertFalse(store.database_bounds._is_abandoned(raw))
+                    with store.engine.connect() as fresh:
+                        self.assertEqual(fresh.exec_driver_sql("select 1").scalar(), 1)
 
     def test_queued_timeouts_close_every_connection_after_worker_drains(self):
         pool = bounds_module.BoundedCallPool("test-queued-cleanup", max_workers=1)

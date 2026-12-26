@@ -525,7 +525,6 @@ def _dom_snapshot(page, *, deadline, checkpoint):
             raise _CaptureControlSignal() from error
 
     def check_dom():
-        check_owner()
         if time.monotonic() >= dom_deadline:
             raise _DomDeadlineExpired()
 
@@ -639,7 +638,13 @@ def _dom_snapshot(page, *, deadline, checkpoint):
         check_dom()
         if not isinstance(value, dict) or set(value) != {"root"}:
             raise ValueError("Invalid diagnostic envelope")
-        return _sanitize_dom(value["root"], check_dom)
+        # Owner checks may execute multiple durable database reads. Keep
+        # them around every native phase and before returning the snapshot,
+        # while local traversal checks the same deadline on every node.
+        snapshot = _sanitize_dom(value["root"], check_dom)
+        check_owner()
+        check_dom()
+        return snapshot
     except _CaptureControlSignal:
         raise
     except _DomCancellationFailed as error:
