@@ -13,6 +13,7 @@ const report: AnalyticsReport = {
   window_start: '2026-09-08T00:00:00+00:00', window_end: '2026-12-06T00:00:00+00:00',
   jobs: {total: 3, timeline: [{date: '2026-12-01', count: 3}]},
   applications: {total: 2, timeline: [{date: '2026-12-02', count: 2}]},
+  confirmations_reported_by_you: 1,
   source_effectiveness: [{source_id: 'source-a', source: 'greenhouse · Example Board', jobs: 3, jobs_with_applications: 2, application_rate: 66.7}],
   company_source_effectiveness: [{source_id: 'company-source-a', source: 'Example Employer · greenhouse', jobs: 3, jobs_with_applications: 2, application_rate: 66.7}],
   source_attribution_coverage: {jobs_with_global_source: 3, jobs_without_global_source: 0, jobs_with_company_source: 3, jobs_without_company_source: 0},
@@ -52,6 +53,8 @@ describe('AnalyticsDashboard', () => {
     expect(html).toContain('Rejection rate');
     expect(html).toContain('Salary distribution');
     expect(html).toContain('ATS success rate');
+    expect(html).toContain('Confirmations reported by you');
+    expect(html).toContain('Reports do not affect ATS success.');
     expect(html).toContain('Manual-intervention rate');
     expect(html).toContain('Not enough recorded data');
     expect(html).toContain('user-reported pipeline outcomes');

@@ -42,10 +42,25 @@ export type ApplicationAnswerMatchResponse={
   candidates:ApplicationAnswerMatchCandidate[];
   /** Optional only for existing view fixtures; the network client requires this field. */
   story_references?:ApplicationAnswerStoryReference[];
+  ai_draft_status?:ApplicationAnswerAiDraftStatus;
+  ai_draft?:ApplicationAnswerAiDraft|null;
 };
 
 export type LoadedApplicationAnswerMatchResponse=ApplicationAnswerMatchResponse & {
   story_references:ApplicationAnswerStoryReference[];
+};
+
+export type ApplicationAnswerAiDraftStatus='READY'|'DISABLED'|'UNAVAILABLE';
+
+export type ApplicationAnswerAiDraft={
+  answer:string;
+  cited_fact_ids:string[];
+  task:'free_form_answers';
+  provider:string;
+  model:string;
+  review_required:true;
+  saved:false;
+  approved:false;
 };
 
 export type ApplicationAnswerSuggestionDraft={
@@ -104,6 +119,19 @@ const isCandidate=(value:unknown):value is ApplicationAnswerMatchCandidate=>{
     typeof value.verified==='boolean'&&typeof value.user_approved==='boolean';
 };
 
+const isAiDraftStatus=(value:unknown):value is ApplicationAnswerAiDraftStatus=>
+  value==='READY'||value==='DISABLED'||value==='UNAVAILABLE';
+
+const isAiDraft=(value:unknown):value is ApplicationAnswerAiDraft=>{
+  if(!isRecord(value))return false;
+  const cited=value.cited_fact_ids;
+  return isText(value.answer)&&value.answer.length<=10000&&
+    Array.isArray(cited)&&cited.length>=1&&cited.length<=50&&
+    cited.every(isText)&&new Set(cited).size===cited.length&&
+    value.task==='free_form_answers'&&isText(value.provider)&&isText(value.model)&&
+    value.review_required===true&&value.saved===false&&value.approved===false;
+};
+
 const isStoryFactProvenance=(value:unknown):value is ApplicationAnswerStoryFactProvenance=>{
   if(!isRecord(value))return false;
   return isText(value.fact_id)&&isText(value.fingerprint);
@@ -139,11 +167,11 @@ function requestFailure(status:number):AnswerMatchClientError {
     requestFailureMessage(status),status,status===408||status===429||(status>=500&&status<=599));
 }
 
-/** Fetches advisory candidates only; this never selects, saves, approves, exports, or fills an answer. */
-export async function matchApplicationAnswers(
+async function requestAnswerMatch(
   scope:ApplicationAnswerMatchScope,
   getActiveScope:()=>ApplicationAnswerMatchScope,
   fetcher:typeof fetch=globalThis.fetch,
+  options:{body?:Record<string,unknown>;expectAiDraft?:boolean}={},
 ):Promise<LoadedApplicationAnswerMatchResponse> {
   return withRequestDeadline(async fetcher => {
     if(!isText(scope?.profileId)||!isText(scope?.applicationId)||!isText(scope?.question))
@@ -163,7 +191,8 @@ export async function matchApplicationAnswers(
     try {
       response=await fetcher(
         `/profiles/${encodeURIComponent(scope.profileId)}/applications/${encodeURIComponent(scope.applicationId)}/answers/match`,
-        {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({question:scope.question})},
+        {method:'POST',headers:{'Content-Type':'application/json'},
+          body:JSON.stringify({question:scope.question,...(options.body||{})})},
       );
     } catch {
       assertCurrentScope();
@@ -188,6 +217,19 @@ export async function matchApplicationAnswers(
     if(!Array.isArray(payload.candidates)||payload.candidates.length>maxCandidates||!payload.candidates.every(isCandidate))
       throw invalidResponse();
     if(!isStoryReferenceList(payload.story_references))throw invalidResponse();
+    const hasAiFields='ai_draft_status' in payload||'ai_draft' in payload;
+    let ai:Pick<ApplicationAnswerMatchResponse,'ai_draft_status'|'ai_draft'>={};
+    if(options.expectAiDraft&&!hasAiFields)throw invalidResponse();
+    if(hasAiFields) {
+      if(!isAiDraftStatus(payload.ai_draft_status))throw invalidResponse();
+      if(payload.ai_draft_status==='READY') {
+        if(!isAiDraft(payload.ai_draft))throw invalidResponse();
+        ai={ai_draft_status:'READY',ai_draft:{...payload.ai_draft,cited_fact_ids:[...payload.ai_draft.cited_fact_ids]}};
+      } else {
+        if(payload.ai_draft!==null&&payload.ai_draft!==undefined)throw invalidResponse();
+        ai={ai_draft_status:payload.ai_draft_status,ai_draft:null};
+      }
+    }
 
     assertCurrentScope();
     return {
@@ -197,8 +239,29 @@ export async function matchApplicationAnswers(
       question:payload.question,
       candidates:payload.candidates.filter(candidate=>!isSensitiveSavedAnswerQuestion(candidate.question)),
       story_references:payload.story_references,
+      ...ai,
     };
   }, fetcher);
+}
+
+/** Fetches advisory candidates only; this never selects, saves, approves, exports, or fills an answer. */
+export function matchApplicationAnswers(
+  scope:ApplicationAnswerMatchScope,
+  getActiveScope:()=>ApplicationAnswerMatchScope,
+  fetcher:typeof fetch=globalThis.fetch,
+):Promise<LoadedApplicationAnswerMatchResponse> {
+  return requestAnswerMatch(scope,getActiveScope,fetcher);
+}
+
+/** Requests one unreviewed AI answer draft; selection, saving, and export remain separate. */
+export function draftApplicationAnswerWithAi(
+  scope:ApplicationAnswerMatchScope,
+  getActiveScope:()=>ApplicationAnswerMatchScope,
+  fetcher:typeof fetch=globalThis.fetch,
+):Promise<LoadedApplicationAnswerMatchResponse> {
+  return requestAnswerMatch(scope,getActiveScope,fetcher,{
+    body:{draft_with_ai:true},expectAiDraft:true,
+  });
 }
 
 /** Explicit click handler helper: returns only a bound, unreviewed draft proposal. */

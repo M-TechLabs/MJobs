@@ -613,7 +613,7 @@ _HISTORY_FIELDS = {
     "confirmed_company_names": {"id", "company_id", "company_name", "job_id", "created_at"},
     "job_matches": {"id", "job_id", "profile_version", "score", "missing", "components"},
     "applications": {"id", "job_id", "title", "company", "state", "target", "provider",
-                      "application_url", "created_at", "submitted_at"},
+                      "application_url", "created_at", "submitted_at", "receipt_attribution"},
     "application_tracking": {"id", "application_id", "action", "sequence", "timestamp",
                               "status", "attribution", "source", "applied_at",
                               "application_url"},
@@ -661,7 +661,13 @@ def _history_rows(payload, name, source_id):
             _fail("RESTORE_LINKAGE_INVALID")
         _optional_profile_scope(row, source_id)
         seen.add(identifier)
-        output.append(dict(row))
+        entry = dict(row)
+        # Export-only attribution is never evidence of a submission or a
+        # restorable receipt. The private receipt itself is excluded.
+        if name == "applications" and "receipt_attribution" in entry:
+            if entry.pop("receipt_attribution") != "reported by you":
+                _fail("RESTORE_LINKAGE_INVALID")
+        output.append(entry)
     return output
 
 

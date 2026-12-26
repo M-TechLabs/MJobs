@@ -75,6 +75,62 @@ def test_contract_ladder_maps_accessibility_dom_and_runs_ocr_as_final_fallback()
     assert REQUIREMENT_COLLECTION_PRECEDENCE[7] == "OCR_FALLBACK"
 
 
+class _ImagePage:
+    def __init__(self, content):
+        self.content = content
+
+    def locator(self, selector):
+        assert selector in {"article, [role~='article' i]", "dd img, [role~='definition' i] img"}
+        return self
+
+    def count(self):
+        return 1
+
+    def nth(self, index):
+        assert index == 0
+        return self
+
+    def evaluate(self, _script, content):
+        return content == self.content
+
+    def screenshot(self, **_kwargs):
+        return b"bounded-description-png"
+
+
+@pytest.mark.parametrize("attributes", [
+    'aria-label="Accessible" alt="Other"',
+    'alt="Accessible" title="Other"',
+    'title="Accessible"',
+])
+def test_image_names_take_precedence_over_ocr(attributes):
+    html = _card(fields=(
+        "<dt>Employer</dt><dd>Example Co</dd>"
+        f"<dt>Description</dt><dd><img {attributes}></dd>"
+    ))
+    postings = _accessibility_dom_postings(html, PAGE_URL, ORIGIN)
+    assert postings[0]["description"] == "Accessible"
+    assert "_ocr_provenance" not in postings[0]
+
+
+@pytest.mark.parametrize("attributes", ['aria-labelledby="elsewhere"', 'alt=""'])
+def test_unresolved_name_or_changed_render_cannot_authorize_ocr(attributes):
+    html = _card(fields=(
+        "<dt>Employer</dt><dd>Example Co</dd>"
+        f"<dt>Description</dt><dd><img {attributes}></dd>"
+    ))
+    source = AccessibilityDomCollection("fixture", check=_Check(), trusted_origin=ORIGIN)
+    page = _ImagePage(html if "aria-labelledby" in attributes else "changed")
+    with patch("services.applications.form_ocr.recognize_source_image") as recognize:
+        with pytest.raises(SourceError) as raised:
+            source._page_postings(
+                html, [], PAGE_URL, page=page,
+                page_call=lambda target, method, *args, **kwargs:
+                    getattr(target, method)(*args, **kwargs),
+            )
+    assert raised.value.code == "SOURCE_PAYLOAD_INVALID"
+    recognize.assert_not_called()
+
+
 def test_image_description_uses_ocr_only_after_accessibility_text_is_empty():
     image_card = _card(fields=(
         "<dt>Employer</dt><dd>Example Co</dd>"
@@ -82,20 +138,6 @@ def test_image_description_uses_ocr_only_after_accessibility_text_is_empty():
         "<dt>Location</dt><dd>Remote</dd><dt>Identifier</dt><dd>dom-17</dd>"
     ))
     source = AccessibilityDomCollection("fixture", check=_Check(), trusted_origin=ORIGIN)
-
-    class _CardLocator:
-        def count(self):
-            return 1
-
-        def nth(self, _index):
-            return self
-
-        def screenshot(self, **_kwargs):
-            return b"bounded-card-png"
-
-    class _Page:
-        def locator(self, _selector):
-            return _CardLocator()
 
     accepted_ocr = {
         "reason": "OCR_TEXT_REVIEW_REQUIRED", "invoked": True,
@@ -107,11 +149,12 @@ def test_image_description_uses_ocr_only_after_accessibility_text_is_empty():
     with patch("services.applications.form_ocr.recognize_source_image",
                return_value=accepted_ocr) as recognize:
         postings = source._page_postings(
-            image_card, [], PAGE_URL, page=_Page(),
+            image_card, [], PAGE_URL, page=_ImagePage(image_card),
             page_call=lambda target, method, *args, **kwargs:
                 getattr(target, method)(*args, **kwargs),
         )
     recognize.assert_called_once()
+    assert recognize.call_args.args == (b"bounded-description-png",)
     assert postings[0]["description"] == "Build resilient systems."
     assert postings[0]["_ocr_provenance"]["engine"] == "tesseract"
 
@@ -129,27 +172,13 @@ def test_accessible_description_skips_ocr_and_uncertain_ocr_fails_closed():
         "<dt>Location</dt><dd>Remote</dd>"
     ))
 
-    class _CardLocator:
-        def count(self):
-            return 1
-
-        def nth(self, _index):
-            return self
-
-        def screenshot(self, **_kwargs):
-            return b"bounded-card-png"
-
-    class _Page:
-        def locator(self, _selector):
-            return _CardLocator()
-
     with patch("services.applications.form_ocr.recognize_source_image", return_value={
             "reason": "OCR_TEXT_UNCERTAIN", "invoked": True,
             "confidence_min": 32, "truncated": False, "redacted": False,
     }):
         with pytest.raises(SourceError) as raised:
             source._page_postings(
-                image_card, [], PAGE_URL, page=_Page(),
+                image_card, [], PAGE_URL, page=_ImagePage(image_card),
                 page_call=lambda target, method, *args, **kwargs:
                     getattr(target, method)(*args, **kwargs),
             )

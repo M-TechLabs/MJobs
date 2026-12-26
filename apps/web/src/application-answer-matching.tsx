@@ -2,6 +2,7 @@ import React from 'react';
 import { isSensitiveSavedAnswerQuestion } from './saved-answer-question-policy';
 import {
   selectApplicationAnswerSuggestion,
+  type ApplicationAnswerAiDraft,
   type ApplicationAnswerMatchCandidate,
   type ApplicationAnswerMatchResponse,
   type ApplicationAnswerMatchScope,
@@ -21,6 +22,11 @@ export type ApplicationAnswerMatchingProps = {
   loading?: boolean;
   error?: string | null;
   onRetry?: () => void;
+  aiDraftStatus?: 'idle' | 'loading' | 'READY' | 'DISABLED' | 'UNAVAILABLE';
+  aiDraft?: ApplicationAnswerAiDraft | null;
+  aiDraftError?: string | null;
+  onDraftWithAi?: () => void;
+  onUseAiDraft?: (text: string) => void;
 };
 
 const methods: Record<ApplicationAnswerMatchCandidate['method'], string> = {
@@ -52,6 +58,11 @@ export function ApplicationAnswerMatching({
   loading = false,
   error = null,
   onRetry,
+  aiDraftStatus,
+  aiDraft = null,
+  aiDraftError = null,
+  onDraftWithAi,
+  onUseAiDraft,
 }: ApplicationAnswerMatchingProps) {
   const activeScope = { profileId, applicationId, question };
   const selectionThresholds: ApplicationAnswerSelectionThresholds = { minimumConfidence, minimumMatchScore };
@@ -82,6 +93,36 @@ export function ApplicationAnswerMatching({
     <button type="button" aria-label="Find saved answer matches" disabled={loading || !profileId || !applicationId || !question.trim()} onClick={onFindMatches}>
       Find saved answer matches
     </button>
+    {onDraftWithAi && <button type="button" aria-label="Draft answer with AI"
+      disabled={loading || aiDraftStatus === 'loading' || !profileId || !applicationId || !question.trim()}
+      onClick={onDraftWithAi}>
+      Draft answer with AI
+    </button>}
+
+    {(aiDraftStatus || aiDraft || aiDraftError) && <section aria-label="AI answer draft">
+      <h4>AI answer draft</h4>
+      {aiDraftStatus === 'loading'
+        ? <p role="status">Drafting an unreviewed answer from approved profile facts…</p>
+        : aiDraftError
+          ? <div role="alert"><p>{aiDraftError}</p></div>
+          : aiDraftStatus === 'DISABLED'
+            ? <p role="status">AI answer drafting is disabled for this profile. Reuse only approved saved answers.</p>
+            : aiDraftStatus === 'UNAVAILABLE'
+              ? <p role="status">No AI draft was generated. Review approved saved answers or write your own answer.</p>
+              : aiDraftStatus === 'READY' && aiDraft
+                ? <div>
+                  <p className="muted">AI-generated draft based only on supplied approved facts. Not saved, approved, or submitted. Edit and review before use.</p>
+                  <p><strong>Draft answer:</strong> {aiDraft.answer}</p>
+                  <p><strong>Cited approved facts:</strong> {aiDraft.cited_fact_ids.join(', ')}</p>
+                  <p><strong>Task:</strong> {aiDraft.task} · Provider: {aiDraft.provider} · Model: {aiDraft.model}</p>
+                  <button type="button" aria-label="Use AI draft (review required)"
+                    disabled={!onUseAiDraft}
+                    onClick={() => aiDraft && onUseAiDraft?.(aiDraft.answer)}>
+                    Use AI draft (review required)
+                  </button>
+                </div>
+                : <p role="status">No AI draft is available.</p>}
+    </section>}
 
     {loading
       ? <p role="status" aria-live="polite">Loading saved answer matches…</p>
