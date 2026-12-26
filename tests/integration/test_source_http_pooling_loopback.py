@@ -5,11 +5,13 @@ import socket
 import threading
 import time
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
+from types import SimpleNamespace
 
 import pytest
 
 from services.discovery import dice_preview
-from services.discovery.sources.http_client import SourceHttpClient
+from services.discovery.sources import http_client as http_client_module
+from services.discovery.sources.http_client import RateGate, SourceHttpClient
 from services.discovery.sources.errors import SourceError
 from services.discovery.sources.collect import _close_source_adapter
 from services.discovery.sources import yubhub as yubhub_module
@@ -169,13 +171,72 @@ def loopback_http_server(loopback_socket_guard):
         assert not thread.is_alive(), "loopback HTTP fixture thread did not stop"
 
 
+class _ScopedRateClock:
+    """Virtual monotonic clock; bound only to the HTTP client module in one test."""
+
+    def __init__(self, start):
+        self._now = start
+
+    def monotonic(self):
+        return self._now
+
+    def sleep(self, seconds):
+        self._now += seconds
+
+
+class _AdmissionRecordingGate(RateGate):
+    """Production RateGate that records each actual admission time."""
+
+    def __init__(self, clock):
+        super().__init__()
+        self._clock = clock
+        self.admissions = []
+
+    def wait(self, rate_limit, *, check,
+             poll_interval=http_client_module.CANCELLATION_POLL_INTERVAL,
+             remaining_seconds=None):
+        super().wait(rate_limit, check=check, poll_interval=poll_interval,
+                     remaining_seconds=remaining_seconds)
+        self.admissions.append((self._clock.monotonic(), rate_limit))
+
+
+class _UnpacedAdmissionRecordingGate(_AdmissionRecordingGate):
+    """Negative-control gate that admits every request without spacing."""
+
+    def wait(self, rate_limit, *, check,
+             poll_interval=http_client_module.CANCELLATION_POLL_INTERVAL,
+             remaining_seconds=None):
+        check()
+        self.admissions.append((self._clock.monotonic(), rate_limit))
+
+
+def _assert_paced_rate_gate_admissions(admissions):
+    assert len(admissions) >= 2, "pacing requires at least two admitted requests"
+    for (previous_time, _previous_rate), (current_time, current_rate) in zip(
+            admissions, admissions[1:]):
+        interval = 60.0 / current_rate
+        assert current_time - previous_time >= interval - 1e-9, (
+            f"rate gate admitted {current_rate}/min requests "
+            f"{current_time - previous_time:.6f}s apart; expected at least {interval:.6f}s"
+        )
+
+
 def test_dice_preview_reuses_one_connection_per_preview_without_cookies_or_cache(
         monkeypatch, loopback_http_server):
     server, _, state = loopback_http_server
+    clock = _ScopedRateClock(time.monotonic())
+    gate = _AdmissionRecordingGate(clock)
     monkeypatch.setattr(
         dice_preview, "DICE_MCP_ENDPOINT", f"http://127.0.0.1:{server.server_port}/rpc",
     )
-    monkeypatch.setattr(dice_preview, "_DICE_RATE_GATE", dice_preview.RateGate())
+    monkeypatch.setattr(dice_preview, "_DICE_RATE_GATE", gate)
+    # Replace only the HTTP client module's time binding: production RateGate
+    # pacing runs against a virtual clock while global time and other threads
+    # keep real monotonic/sleep behaviour.
+    monkeypatch.setattr(
+        http_client_module, "time",
+        SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep),
+    )
 
     for connection_count in (1, 2):
         assert len(dice_preview.search_dice_jobs("fixture")) == 1
@@ -191,8 +252,35 @@ def test_dice_preview_reuses_one_connection_per_preview_without_cookies_or_cache
         None, "fixture-session", "fixture-session",
     ] * 2
     assert all(cookie is None for _, _, _, cookie, _ in requests)
-    assert all(current[-1] - previous[-1] >= 0.8
-               for previous, current in zip(requests, requests[1:]))
+    admissions = gate.admissions
+    assert len(admissions) == len(requests) == 6
+    assert [rate for _timestamp, rate in admissions] == [60] * len(requests)
+    _assert_paced_rate_gate_admissions(admissions)
+
+
+def test_dice_preview_pacing_assertion_rejects_unpaced_rate_gate(
+        monkeypatch, loopback_http_server):
+    """Negative control: bypassing pacing fails the same admission assertion."""
+    server, _, state = loopback_http_server
+    clock = _ScopedRateClock(time.monotonic())
+    gate = _UnpacedAdmissionRecordingGate(clock)
+    monkeypatch.setattr(
+        dice_preview, "DICE_MCP_ENDPOINT", f"http://127.0.0.1:{server.server_port}/rpc",
+    )
+    monkeypatch.setattr(dice_preview, "_DICE_RATE_GATE", gate)
+    monkeypatch.setattr(
+        http_client_module, "time",
+        SimpleNamespace(monotonic=clock.monotonic, sleep=clock.sleep),
+    )
+
+    for _ in range(2):
+        assert len(dice_preview.search_dice_jobs("fixture")) == 1
+        assert state["connection_closed"].wait(timeout=2)
+
+    assert len(gate.admissions) == len(state["dice_requests"]) == 6
+    assert len({timestamp for timestamp, _rate in gate.admissions}) == 1
+    with pytest.raises(AssertionError, match="rate gate admitted 60/min requests"):
+        _assert_paced_rate_gate_admissions(gate.admissions)
 
 
 @pytest.fixture
