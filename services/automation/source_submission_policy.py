@@ -88,7 +88,7 @@ def resolve_source_submission_policy(
             matched = "PROVIDER"
 
     switches = _global_switches(profile)
-    global_auto_submit = bool(switches and switches.auto_submit_enabled is True)
+    global_auto_submit = bool(switches and not switches.paused and switches.auto_submit_enabled is True)
     if external_submissions_enabled is None:
         try:
             external = configured_submission_policy(

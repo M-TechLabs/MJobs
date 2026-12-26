@@ -20,7 +20,7 @@ class AutomationSwitchUpdate(BaseModel):
 
     @model_validator(mode="after")
     def require_all_switches(self):
-        if self.switches.model_fields_set != frozenset(AutomationGlobalSwitches.model_fields):
+        if self.switches.model_fields_set | {"paused"} != set(AutomationGlobalSwitches.model_fields):
             raise ValueError("Provide all six automation switches")
         return self
 
@@ -103,6 +103,9 @@ def create_automation_global_switches_router(store) -> APIRouter:
         if current_version != value.expected_version:
             raise HTTPException(409, {"code": "AUTOMATION_SWITCH_PROFILE_STALE"})
 
+        # Six-switch clients may edit preferences but cannot implicitly resume.
+        if "paused" not in value.switches.model_fields_set:
+            value.switches.paused = current_switches.get("paused", False)
         payload = _profile_save_payload(profile)
         payload["preferences"] = {
             **(profile.get("preferences") or {}),

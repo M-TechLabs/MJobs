@@ -31,6 +31,7 @@ class JobTasks458Tests(unittest.TestCase):
         self.url = f"sqlite:///{(self.root / 'tasks.db').as_posix()}"
         self.store = Store(self.url)
         self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
         self.store.save_profile(dict(PROFILE))
         self.store.save_profile({**PROFILE, "id": "other", "name": "Other Synthetic Applicant",
                                  "email": "other@example.invalid"})
@@ -131,6 +132,71 @@ class JobTasks458Tests(unittest.TestCase):
         later = datetime.fromisoformat(due_job_task_reminders(
             self.store, "fixture", at=now + timedelta(hours=3))[0]["reminder_at"])
         self.assertGreater(later, now)
+
+    def test_pause_all_keeps_due_reminder_once_without_scheduling_automation(self):
+        from fastapi.testclient import TestClient
+        from apps.api.main import create_app
+        from services.discovery.search_profiles import save_search_profile
+        from services.discovery.sources.collect import configure_source
+
+        client = TestClient(create_app(self.store, "http://127.0.0.1:1", self.root,
+                                       "redis://127.0.0.1:1/0", operation_mode="FIXTURE"))
+        self.addCleanup(client.close)
+        source = configure_source(self.store, "pause-board", jitter_seconds=0)
+        save_search_profile(self.store, {
+            "id": "pause-search", "profile_id": "fixture", "name": "Due search",
+            "enabled": True, "include_titles": ["Analyst"], "remote": "ANY",
+            "employment_types": [], "source_ids": [source],
+        })
+        now = datetime(2026, 10, 1, 17, tzinfo=timezone.utc)
+        task = create_job_task(self.store, "fixture", "task-job", "Review deadline",
+                               "2026-10-01T16:55", "UTC", "pause-task")
+        version = self.store.profile("fixture")["version"]
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.insert().values(
+                id="pause-match", job_id="task-job", profile_id="fixture",
+                profile_version=version, score=75, missing=[], components={},
+            ))
+
+        path = "/profiles/fixture/automation-switches"
+        initial = client.get(path).json()
+        choices = {**initial["switches"], "document_generation_enabled": False}
+        paused = client.put(path, json={"expected_version": initial["version"],
+                                        "switches": {**choices, "paused": True}})
+        self.assertEqual(paused.status_code, 200, paused.text)
+        saved = client.get(path).json()
+        self.assertEqual(saved, paused.json())
+        self.assertEqual(saved["switches"], {**choices, "paused": True})
+        self.assertFalse(saved["automation_policy"]["external_submission_enabled"])
+        self.assertEqual(client.put(path, json={"expected_version": initial["version"],
+                                                "switches": choices}).status_code, 409)
+
+        reopened = Store(self.url)
+        try:
+            profile = reopened.profile("fixture")
+            self.assertEqual(profile["version"], version)
+            self.assertEqual(profile["preferences"]["automation_switches"], saved["switches"])
+            with patch.object(scheduler_module, "publish_scheduler_heartbeat"):
+                for store in (self.store, reopened):
+                    tick = scheduler_module.scheduler_tick(store, object(), at=now)
+                    self.assertEqual(tick["scheduled"], [])
+                    self.assertEqual(store.count(m.operations.name), 0)
+                    pending = tick["job_task_reminders"]["profiles"][0]["pending"]
+                    self.assertEqual([r["task_id"] for r in pending], [task["id"]])
+                    visible = client.get("/profiles/fixture/task-reminders").json()
+                    self.assertEqual([r["reminder_id"] for r in visible], [pending[0]["reminder_id"]])
+                with reopened.engine.connect() as connection:
+                    queued = connection.execute(select(m.audit.c.id).where(
+                        m.audit.c.action == "JOB_TASK_REMINDER_QUEUED")).all()
+                self.assertEqual(len(queued), 1)
+
+                resumed = client.put(path, json={"expected_version": saved["version"],
+                                                  "switches": {**choices, "paused": False}})
+                self.assertEqual(resumed.json()["switches"], choices)
+                tick = scheduler_module.scheduler_tick(reopened, object(), at=now)
+                self.assertEqual([row["source_id"] for row in tick["scheduled"]], [source])
+        finally:
+            reopened.engine.dispose()
 
     def test_scheduler_tick_queues_due_reminder_once_and_preserves_it_after_restart(self):
         now = datetime.now(timezone.utc).replace(second=0, microsecond=0)

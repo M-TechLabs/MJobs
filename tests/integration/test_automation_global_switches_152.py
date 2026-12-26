@@ -184,6 +184,42 @@ class AutomationGlobalSwitchesApiTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 409, response.text)
                 self.assertEqual(self._work_counts(), before)
 
+    def test_pause_all_refuses_switch_governed_work_only_for_selected_profile(self):
+        switches = {**DEFAULT_SWITCHES, "ai_processing_enabled": True}
+        other = "unpaused"
+        self.store.save_profile(deepcopy(PROFILE) | {"id": other})
+        invalid = self._save_switches({**switches, "paused": "true"})
+        self.assertEqual(invalid.status_code, 422)
+        saved = self._save_switches({**switches, "paused": True})
+        self.assertEqual(saved.status_code, 200, saved.text)
+        current = saved.json()["automation_policy"]["current"]
+        self.assertEqual(current["discovery"], "OFF")
+        self.assertEqual(current["application_preparation"], "OFF")
+        self.assertEqual(current["document_generation"], "OFF")
+        self.assertEqual(current["final_unattended_submission"]["effective"], "OFF")
+        self.assertEqual(self._switch_read(other)["switches"], DEFAULT_SWITCHES)
+        before = self._work_counts()
+        for path, params, code in (
+            ("/discovery", {}, "AUTOMATION_DISCOVERY_DISABLED"),
+            ("/companies/discovery", {"company_name": "Example Company",
+                                      "reason": "USER_ADDED_COMPANY"},
+             "AUTOMATION_COMPANY_DISCOVERY_DISABLED"),
+            ("/applications", {"job_id": "a" * 64}, "AUTOMATION_APPLICATION_PREP_DISABLED"),
+            (f"/profiles/{self.profile_id}/ai-cost-plan/evaluate/queued",
+             {"request_id": "paused-ai"}, "AUTOMATION_AI_PROCESSING_DISABLED"),
+        ):
+            with self.subTest(path=path):
+                if not path.startswith("/profiles/"):
+                    params["profile_id"] = self.profile_id
+                response = self.client.post(path, json=params)
+                self.assertEqual(response.status_code, 409, response.text)
+                self.assertEqual(response.json()["detail"]["code"], code)
+                self.assertEqual(self._work_counts(), before)
+        updated = self._save_switches({**switches, "discovery_enabled": False})
+        self.assertTrue(updated.json()["switches"]["paused"])
+        resumed = self._save_switches({**updated.json()["switches"], "paused": False})
+        self.assertEqual(resumed.json()["switches"], {**switches, "discovery_enabled": False})
+
     def test_global_company_switch_does_not_override_profile_company_policy(self):
         payload = self._profile_payload()
         payload["preferences"]["company_discovery"]["company_discovery_enabled"] = False
