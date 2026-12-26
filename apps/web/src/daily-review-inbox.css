@@ -1,0 +1,386 @@
+/* Daily matched jobs inbox — scoped presentation layer (item 67).
+   Every selector stays under .daily-review-inbox so shared Review Queue and
+   review-queue.css rules are never restyled from here. */
+
+.daily-review-inbox.daily-inbox-section {
+  margin: 0 0 var(--space-8);
+  border-top: 1px solid var(--color-border);
+  padding-top: var(--space-4);
+  min-width: 0;
+}
+
+.daily-review-inbox.daily-inbox-section .daily-inbox-heading {
+  margin: 0 0 var(--space-4);
+  padding: 0;
+  gap: var(--space-4);
+}
+
+.daily-review-inbox.daily-inbox-section .daily-inbox-heading h2 {
+  margin: 0;
+  font-size: var(--type-section);
+  line-height: var(--line-heading);
+  letter-spacing: -0.01em;
+}
+
+.daily-review-inbox.daily-inbox-section .daily-inbox-heading p {
+  margin: var(--space-1) 0 0;
+  max-width: 70ch;
+  font-size: var(--type-sm);
+  color: var(--color-muted);
+}
+
+.daily-review-inbox .ledger-section-action {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+}
+
+.daily-review-inbox .daily-inbox-meta {
+  display: grid;
+  grid-template-columns: repeat(auto-fit, minmax(210px, 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin: 0 0 var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-row);
+  background: var(--color-surface);
+}
+
+.daily-review-inbox .daily-inbox-meta-item {
+  display: grid;
+  align-content: start;
+  gap: 2px;
+  min-width: 0;
+}
+
+.daily-review-inbox .daily-inbox-meta-label {
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  line-height: var(--line-row);
+  color: var(--color-muted);
+  letter-spacing: 0.01em;
+}
+
+.daily-review-inbox .daily-inbox-meta-item p {
+  margin: 0;
+  font-size: var(--type-xs);
+  line-height: var(--line-row);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.daily-review-inbox .daily-inbox-meta-batch p {
+  color: var(--color-muted);
+}
+
+.daily-review-inbox .daily-inbox-list {
+  list-style: none;
+  margin: 0;
+  padding: 0;
+  border-top: 1px solid var(--color-border);
+  border-bottom: 1px solid var(--color-border);
+}
+
+.daily-review-inbox .daily-inbox-list > li {
+  border-bottom: 1px solid var(--color-border);
+  min-width: 0;
+}
+
+.daily-review-inbox .daily-inbox-list > li:last-child {
+  border-bottom: 0;
+}
+
+.daily-review-inbox .daily-inbox-item {
+  display: grid;
+  gap: var(--space-3);
+  padding: var(--space-4);
+  background: var(--color-surface);
+  min-width: 0;
+  overflow-wrap: anywhere;
+}
+
+.daily-review-inbox .daily-inbox-item:hover {
+  background: var(--color-surface);
+}
+
+.daily-review-inbox .daily-inbox-item-head {
+  display: grid;
+  grid-template-columns: minmax(0, 1fr) auto;
+  align-items: start;
+  gap: var(--space-4);
+  min-width: 0;
+}
+
+.daily-review-inbox .daily-inbox-item-title {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.daily-review-inbox .daily-inbox-item-meta {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+  margin: 0;
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+}
+
+.daily-review-inbox .daily-inbox-item-meta time {
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+}
+
+.daily-review-inbox .daily-inbox-item-title h3 {
+  margin: 0;
+  font-size: var(--type-detail);
+  font-weight: var(--weight-title);
+  line-height: var(--line-heading);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.daily-review-inbox .daily-inbox-company {
+  margin: 0;
+  font-size: var(--type-sm);
+  line-height: var(--line-row);
+  color: var(--color-muted);
+}
+
+.daily-review-inbox .daily-inbox-actions {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  justify-content: flex-end;
+  gap: var(--space-2);
+  flex: 0 0 auto;
+}
+
+.daily-review-inbox .daily-inbox-actions .ui-button {
+  white-space: nowrap;
+}
+
+.daily-review-inbox .daily-inbox-actions button[aria-disabled="true"] {
+  background: var(--color-disabled);
+  color: var(--color-disabled-text);
+  border-color: var(--color-disabled-border);
+  opacity: 1;
+  cursor: not-allowed;
+}
+
+.daily-review-inbox .daily-inbox-rationale-toggle {
+  display: flex;
+  align-items: center;
+  gap: var(--space-2);
+  width: 100%;
+  min-height: var(--height-control-touch);
+  padding: var(--space-2) var(--space-3);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-row);
+  background: var(--color-surface);
+  color: var(--color-text);
+  font-size: var(--type-sm);
+  font-weight: var(--weight-label);
+  line-height: var(--line-row);
+  text-align: left;
+  cursor: pointer;
+}
+
+.daily-review-inbox .daily-inbox-rationale-toggle:hover {
+  background: var(--color-hover);
+}
+
+.daily-review-inbox .daily-inbox-rationale-toggle:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+}
+
+.daily-review-inbox .daily-inbox-rationale-icon {
+  flex: 0 0 auto;
+  color: var(--color-muted);
+  transform: rotate(-90deg);
+  transition: transform 150ms ease;
+}
+
+.daily-review-inbox .daily-inbox-rationale-toggle[aria-expanded="true"] .daily-inbox-rationale-icon {
+  transform: rotate(0deg);
+}
+
+.daily-review-inbox .daily-inbox-rationale-count {
+  margin-left: auto;
+  color: var(--color-muted);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-body);
+  white-space: nowrap;
+}
+
+.daily-review-inbox .daily-inbox-evidence {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-4);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-row);
+  background: var(--color-bg);
+  min-width: 0;
+}
+
+.daily-review-inbox .daily-inbox-evidence[hidden] {
+  display: none;
+}
+
+.daily-review-inbox .daily-inbox-evidence-col {
+  min-width: 0;
+}
+
+.daily-review-inbox .daily-inbox-evidence-col h4 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  line-height: var(--line-row);
+  letter-spacing: 0.01em;
+  color: var(--color-muted);
+}
+
+.daily-review-inbox .daily-inbox-evidence-col ul {
+  margin: 0;
+  padding-left: var(--space-4);
+  display: grid;
+  gap: var(--space-1);
+}
+
+.daily-review-inbox .daily-inbox-evidence-col li,
+.daily-review-inbox .daily-inbox-evidence-col p {
+  margin: 0;
+  font-size: var(--type-xs);
+  line-height: var(--line-row);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.daily-review-inbox .daily-inbox-evidence-col p {
+  color: var(--color-muted);
+}
+
+.daily-review-inbox .daily-inbox-evidence-col a {
+  color: var(--color-link);
+  overflow-wrap: anywhere;
+}
+
+.daily-review-inbox .daily-inbox-feedback {
+  margin: 0 0 var(--space-4);
+}
+
+.daily-review-inbox .daily-inbox-notes {
+  display: grid;
+  gap: var(--space-1);
+  margin: var(--space-3) 0 0;
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-row);
+  background: var(--color-surface);
+}
+
+.daily-review-inbox .daily-inbox-notes p {
+  margin: 0;
+  font-size: var(--type-xs);
+  line-height: var(--line-row);
+  color: var(--color-muted);
+}
+
+.daily-review-inbox .daily-inbox-notes .daily-inbox-manual-only {
+  color: var(--color-text);
+  font-weight: var(--weight-label);
+}
+
+@media (max-width: 1100px) {
+  .daily-review-inbox .daily-inbox-evidence {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+}
+
+@media (max-width: 780px) {
+  .daily-review-inbox.daily-inbox-section {
+    padding-top: var(--space-3);
+  }
+
+  .daily-review-inbox.daily-inbox-section .daily-inbox-heading {
+    flex-direction: column;
+    align-items: stretch;
+    gap: var(--space-3);
+  }
+
+  .daily-review-inbox .ledger-section-action {
+    justify-content: flex-start;
+  }
+
+  .daily-review-inbox .ledger-section-action .ui-button {
+    min-height: var(--height-control-touch);
+  }
+
+  .daily-review-inbox .daily-inbox-meta {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    padding: var(--space-3);
+    gap: var(--space-3);
+  }
+
+  .daily-review-inbox .daily-inbox-meta-window {
+    grid-column: 1;
+    grid-row: 1;
+  }
+
+  .daily-review-inbox .daily-inbox-meta-mix {
+    grid-column: 2;
+    grid-row: 1;
+  }
+
+  .daily-review-inbox .daily-inbox-meta-cutoff {
+    grid-column: 1 / -1;
+    grid-row: 2;
+  }
+
+  .daily-review-inbox .daily-inbox-meta-batch {
+    grid-column: 1 / -1;
+    grid-row: 3;
+  }
+
+  .daily-review-inbox .daily-inbox-item {
+    padding: var(--space-4) var(--space-3);
+    gap: var(--space-3);
+  }
+
+  .daily-review-inbox .daily-inbox-item-head {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+  }
+
+  .daily-review-inbox .daily-inbox-actions {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: var(--space-2);
+  }
+
+  .daily-review-inbox .daily-inbox-actions .ui-button {
+    width: 100%;
+    min-height: var(--height-control-touch);
+  }
+
+  .daily-review-inbox .daily-inbox-evidence {
+    grid-template-columns: minmax(0, 1fr);
+    gap: var(--space-3);
+    padding: var(--space-3);
+  }
+
+  .daily-review-inbox .daily-inbox-notes {
+    padding: var(--space-3);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .daily-review-inbox .daily-inbox-rationale-icon {
+    transition: none;
+  }
+}

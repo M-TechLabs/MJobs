@@ -1,0 +1,2781 @@
+[
+  {
+    "after-320-Dashboard": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "MAIN",
+        "",
+        "Your opportunities at a g",
+        0,
+        3693.34375,
+        "3px",
+        false
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          8
+        ]
+      ],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          78,
+          122,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          78,
+          122,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          148,
+          192,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          139,
+          183,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          298,
+          342,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-primary ui-button-default",
+          "Open jobs",
+          470.25,
+          514.25,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-320-Jobs": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "Jobs\n6",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          8
+        ]
+      ],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          98,
+          142,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          98,
+          142,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          168,
+          212,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          159,
+          203,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          300,
+          344,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-secondary ui-button-default",
+          "Capture a job",
+          520.09375,
+          564.09375,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-320-Applications": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "Applications\n1",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          10
+        ]
+      ],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          98,
+          142,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          98,
+          142,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          168,
+          212,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          159,
+          203,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          300,
+          344,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-primary",
+          "Log external application",
+          572.75,
+          612.75,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-320-Embedded": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "ui-button ui-button-primary",
+        "Log external application",
+        -974.25,
+        -934.25,
+        "3px",
+        false
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          10
+        ]
+      ],
+      "tabs": [
+        [
+          "BUTTON",
+          "ui-button ui-button-secondary ui-button-small",
+          "Refresh readiness",
+          459.046875,
+          503.046875,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "All readiness groups\nNewl",
+          610.640625,
+          654.640625,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "pipeline-stage-count-item num",
+          "Needs scoring: 2",
+          664.640625,
+          708.640625,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "pipeline-stage-count-item num",
+          "Needs review: 2",
+          664.640625,
+          708.640625,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "pipeline-stage-count-item num",
+          "Ready to prepare: 2",
+          712.640625,
+          756.640625,
+          "3px",
+          false
+        ],
+        [
+          "SUMMARY",
+          "",
+          "Readiness details \u00b7 2 rea",
+          382.421875,
+          418.421875,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-320-Pipeline": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Pipeline",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          8
+        ]
+      ],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          98,
+          142,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          98,
+          142,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          168,
+          212,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          159,
+          203,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          300,
+          344,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-quiet ui-button-small",
+          "Refresh all scores for th",
+          452.890625,
+          496.890625,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-320-Activity": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Activity",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          8
+        ]
+      ],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          68,
+          112,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          68,
+          112,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          138,
+          182,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          129,
+          173,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          270,
+          314,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-secondary ui-button-default",
+          "Refresh activity",
+          418.5,
+          462.5,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-320-Diagnostics": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Diagnostics",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          8
+        ],
+        [
+          "",
+          "More \u00b7 Diagnostics",
+          5
+        ]
+      ],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          98,
+          142,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          98,
+          142,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          168,
+          212,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          159,
+          203,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          300,
+          344,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-quiet ui-button-default",
+          "Open Sources",
+          586.5,
+          630.5,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-320-Profile": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Profile",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          8
+        ],
+        [
+          "",
+          "Resume history",
+          115
+        ],
+        [
+          "",
+          "Company discovery",
+          165
+        ],
+        [
+          "",
+          "Sensitive answer preferences",
+          215
+        ],
+        [
+          "",
+          "Settings transfer",
+          139
+        ],
+        [
+          "",
+          "Data export",
+          100
+        ]
+      ],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          98,
+          142,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          98,
+          142,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          168,
+          212,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          159,
+          203,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          300,
+          344,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-primary ui-button-default",
+          "Save profile",
+          545.28125,
+          585.28125,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-320-Settings": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Settings",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          8
+        ]
+      ],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          98,
+          142,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          98,
+          142,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          168,
+          212,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          159,
+          203,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          300,
+          344,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-secondary ui-button-default",
+          "Profile & backups",
+          501,
+          541,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-390-Dashboard": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "MAIN",
+        "",
+        "Your opportunities at a g",
+        0,
+        3373.671875,
+        "3px",
+        false
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          48,
+          92,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          48,
+          92,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          118,
+          162,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          109,
+          153,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          250,
+          294,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-primary ui-button-default",
+          "Open jobs",
+          397.5,
+          441.5,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-390-Jobs": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "Jobs\n6",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          68,
+          112,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          68,
+          112,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          138,
+          182,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          129,
+          173,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          270,
+          314,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-secondary ui-button-default",
+          "Capture a job",
+          470.296875,
+          514.296875,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-390-Applications": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "Applications\n1",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          68,
+          112,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          68,
+          112,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          138,
+          182,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          129,
+          173,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          270,
+          314,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-primary",
+          "Log external application",
+          518,
+          558,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-390-Embedded": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "ui-button ui-button-primary",
+        "Log external application",
+        -1004,
+        -964,
+        "3px",
+        false
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "BUTTON",
+          "ui-button ui-button-secondary ui-button-small",
+          "Refresh readiness",
+          409,
+          453,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "All readiness groups\nNewl",
+          560.59375,
+          604.59375,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "pipeline-stage-count-item num",
+          "Needs scoring: 2",
+          614.59375,
+          658.59375,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "pipeline-stage-count-item num",
+          "Needs review: 2",
+          614.59375,
+          658.59375,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "pipeline-stage-count-item num",
+          "Ready to prepare: 2",
+          614.59375,
+          658.59375,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "Readiness details \u00b7 2 rea",
+          808.375,
+          844.375,
+          "3px",
+          false
+        ]
+      ]
+    },
+    "after-390-Pipeline": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Pipeline",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          68,
+          112,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          68,
+          112,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          138,
+          182,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          129,
+          173,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          270,
+          314,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-quiet ui-button-small",
+          "Refresh all scores for th",
+          402.59375,
+          446.59375,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-390-Activity": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Activity",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          68,
+          112,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          68,
+          112,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          138,
+          182,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          129,
+          173,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          270,
+          314,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-secondary ui-button-default",
+          "Refresh activity",
+          418.5,
+          462.5,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-390-Diagnostics": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Diagnostics",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          98,
+          142,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          98,
+          142,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          168,
+          212,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          159,
+          203,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          300,
+          344,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-quiet ui-button-default",
+          "Open Sources",
+          565.5,
+          609.5,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-390-Profile": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Profile",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Resume history",
+          115
+        ],
+        [
+          "",
+          "Company discovery",
+          165
+        ],
+        [
+          "",
+          "Sensitive answer preferences",
+          215
+        ],
+        [
+          "",
+          "Settings transfer",
+          139
+        ],
+        [
+          "",
+          "Data export",
+          100
+        ],
+        [
+          "",
+          "Google Sheets tracker sync (append-",
+          352
+        ]
+      ],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          68,
+          112,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          68,
+          112,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          138,
+          182,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          129,
+          173,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          270,
+          314,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-primary ui-button-default",
+          "Save profile",
+          502.5,
+          542.5,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-390-Settings": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Settings",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          68,
+          112,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          68,
+          112,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          138,
+          182,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "",
+          129,
+          173,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          270,
+          314,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-secondary ui-button-default",
+          "Profile & backups",
+          446.25,
+          486.25,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-1440-Dashboard": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "MAIN",
+        "",
+        "Your opportunities at a g",
+        0,
+        2126.265625,
+        "3px",
+        false
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          65,
+          109,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "System\nLight\nDark",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          153.5,
+          193.5,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-primary ui-button-default",
+          "Open jobs",
+          208.875,
+          252.875,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-1440-Jobs": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Jobs\n6",
+        243,
+        283,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          65,
+          109,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "System\nLight\nDark",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          153.5,
+          193.5,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-secondary ui-button-default",
+          "Capture a job",
+          284.09375,
+          324.09375,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-1440-Applications": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Applications\n1",
+        375,
+        415,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          65,
+          109,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "System\nLight\nDark",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          153.5,
+          193.5,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-primary",
+          "Log external application",
+          259,
+          299,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-1440-Embedded": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "ui-button ui-button-primary",
+        "Log external application",
+        -964,
+        -924,
+        "3px",
+        false
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "BUTTON",
+          "ui-button ui-button-secondary ui-button-small",
+          "Refresh readiness",
+          429.875,
+          469.875,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "All readiness groups\nNewl",
+          609.859375,
+          649.859375,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "pipeline-stage-count-item num",
+          "Needs scoring: 2",
+          615.859375,
+          647.859375,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "pipeline-stage-count-item num",
+          "Needs review: 2",
+          615.859375,
+          647.859375,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "pipeline-stage-count-item num",
+          "Ready to prepare: 2",
+          615.859375,
+          647.859375,
+          "3px",
+          true
+        ],
+        [
+          "SUMMARY",
+          "",
+          "Readiness details \u00b7 2 rea",
+          794.453125,
+          819.25,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-1440-Pipeline": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Pipeline",
+        601.90625,
+        641.90625,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          65,
+          109,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "System\nLight\nDark",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          153.5,
+          193.5,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-quiet ui-button-small",
+          "Refresh all scores for th",
+          201.5,
+          241.5,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-1440-Activity": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Activity",
+        716.90625,
+        756.90625,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          65,
+          109,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "System\nLight\nDark",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          153.5,
+          193.5,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-secondary ui-button-default",
+          "Refresh activity",
+          267,
+          307,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-1440-Diagnostics": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Diagnostics",
+        501,
+        541,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          65,
+          109,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "System\nLight\nDark",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          153.5,
+          193.5,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-quiet ui-button-default",
+          "Open Sources",
+          267,
+          307,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-1440-Profile": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Profile",
+        560.90625,
+        600.90625,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Resume history",
+          115
+        ],
+        [
+          "",
+          "Company discovery",
+          165
+        ],
+        [
+          "",
+          "Sensitive answer preferences",
+          215
+        ],
+        [
+          "",
+          "Settings transfer",
+          139
+        ],
+        [
+          "",
+          "Data export",
+          100
+        ],
+        [
+          "",
+          "Google Sheets tracker sync (append-",
+          352
+        ]
+      ],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          65,
+          109,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "System\nLight\nDark",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          153.5,
+          193.5,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-primary ui-button-default",
+          "Save profile",
+          364,
+          404,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "after-1440-Settings": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Settings",
+        457,
+        497,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [],
+      "tabs": [
+        [
+          "SELECT",
+          "",
+          "Select a profile\nMorgan E",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "New profile",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "English\nSpanish",
+          65,
+          109,
+          "3px",
+          true
+        ],
+        [
+          "SELECT",
+          "",
+          "System\nLight\nDark",
+          67,
+          107,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "quiet",
+          "Resume first-run setup (3",
+          153.5,
+          193.5,
+          "3px",
+          true
+        ],
+        [
+          "BUTTON",
+          "ui-button ui-button-secondary ui-button-default",
+          "Profile & backups",
+          201.5,
+          241.5,
+          "3px",
+          true
+        ]
+      ]
+    },
+    "before-320-Dashboard": {
+      "overflow": 18,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "Dashboard",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          8
+        ]
+      ]
+    },
+    "before-320-Jobs": {
+      "overflow": 18,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "Jobs\n6",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          8
+        ]
+      ]
+    },
+    "before-320-Applications": {
+      "overflow": 18,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "Applications\n1",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          10
+        ]
+      ]
+    },
+    "before-320-Embedded": {
+      "overflow": 18,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "Applications\n1",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          10
+        ]
+      ]
+    },
+    "before-320-Pipeline": {
+      "overflow": 18,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Pipeline",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          8
+        ]
+      ]
+    },
+    "before-320-Activity": {
+      "overflow": 18,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Activity",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          8
+        ]
+      ]
+    },
+    "before-320-Diagnostics": {
+      "overflow": 18,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Diagnostics",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          8
+        ],
+        [
+          "",
+          "More \u00b7 Diagnostics",
+          5
+        ]
+      ]
+    },
+    "before-320-Profile": {
+      "overflow": 18,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Profile",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          8
+        ],
+        [
+          "",
+          "Resume history",
+          115
+        ],
+        [
+          "",
+          "Company discovery",
+          165
+        ],
+        [
+          "",
+          "Sensitive answer preferences",
+          215
+        ],
+        [
+          "",
+          "Settings transfer",
+          139
+        ],
+        [
+          "",
+          "Data export",
+          100
+        ]
+      ]
+    },
+    "before-320-Settings": {
+      "overflow": 18,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 734.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Settings",
+        740.625,
+        795,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Applications\n1",
+          8
+        ]
+      ]
+    },
+    "before-390-Dashboard": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "Dashboard",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    },
+    "before-390-Jobs": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "Jobs\n6",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    },
+    "before-390-Applications": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "Applications\n1",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    },
+    "before-390-Embedded": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "Applications\n1",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    },
+    "before-390-Pipeline": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Pipeline",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    },
+    "before-390-Activity": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Activity",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    },
+    "before-390-Diagnostics": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Diagnostics",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    },
+    "before-390-Profile": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Profile",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Resume history",
+          115
+        ],
+        [
+          "",
+          "Company discovery",
+          165
+        ],
+        [
+          "",
+          "Sensitive answer preferences",
+          215
+        ],
+        [
+          "",
+          "Settings transfer",
+          139
+        ],
+        [
+          "",
+          "Data export",
+          100
+        ],
+        [
+          "",
+          "Google Sheets tracker sync (append-",
+          352
+        ]
+      ]
+    },
+    "before-390-Settings": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 778.625,
+      "focus": [
+        "BUTTON",
+        "",
+        "More \u00b7 Settings",
+        784.625,
+        839,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    },
+    "before-1440-Dashboard": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Dashboard",
+        199,
+        239,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    },
+    "before-1440-Jobs": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Jobs\n6",
+        243,
+        283,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    },
+    "before-1440-Applications": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Applications\n1",
+        375,
+        415,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    },
+    "before-1440-Embedded": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Applications\n1",
+        374.765625,
+        414.765625,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    },
+    "before-1440-Pipeline": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Pipeline",
+        784,
+        824,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    },
+    "before-1440-Activity": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Activity",
+        717,
+        757,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    },
+    "before-1440-Diagnostics": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Diagnostics",
+        352,
+        392,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    },
+    "before-1440-Profile": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Profile",
+        497,
+        537,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": [
+        [
+          "",
+          "Resume history",
+          115
+        ],
+        [
+          "",
+          "Company discovery",
+          165
+        ],
+        [
+          "",
+          "Sensitive answer preferences",
+          215
+        ],
+        [
+          "",
+          "Settings transfer",
+          139
+        ],
+        [
+          "",
+          "Data export",
+          100
+        ],
+        [
+          "",
+          "Google Sheets tracker sync (append-",
+          352
+        ]
+      ]
+    },
+    "before-1440-Settings": {
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "nav": 900,
+      "focus": [
+        "BUTTON",
+        "",
+        "Settings",
+        308,
+        348,
+        "3px",
+        true
+      ],
+      "motion": 0,
+      "clip": []
+    }
+  },
+  []
+]

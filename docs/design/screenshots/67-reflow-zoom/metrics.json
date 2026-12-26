@@ -1,0 +1,3576 @@
+{
+  "schema": "mjobs-ui67-reflow-zoom-evidence-v1",
+  "metadata": {
+    "started_utc": "2026-12-26T08:29:42.006462+00:00",
+    "candidate_commit": "b7d8ce7c0247838ef4ffaa4830da7dd14a0a2318",
+    "candidate_parent": "514dc3f2da0673f21e35bf2ef8342c2308707fbc",
+    "candidate_tree": "5c7b23ccf82e54d9e0f26238b814f598c475a31e",
+    "candidate_branch": "MulattoTech/ui-67-focus-clearance",
+    "evidence_branch": "MulattoTech/ui67-reflow-zoom-evidence",
+    "zoom_emulation": {
+      "mode": "explicitly labeled equivalent CSS viewport for 200% browser zoom",
+      "browser_zoom_claimed": false,
+      "physical_viewport": "1440x900",
+      "css_viewport": "720x450",
+      "device_scale_factor": 2,
+      "note": "Headless Chromium context set to 720x450 CSS px with DPR 2, producing 1440x900 physical screenshots. This is the CSS layout viewport equivalent of 200% browser zoom at 1440x900; it is not a claim that the real Chromium browser-zoom UI control was used."
+    },
+    "fixture": {
+      "mode": "FIXTURE",
+      "store": "disposable temp SQLite",
+      "seed": "tests.browser.test_pipeline_layout_67._seed",
+      "profile": "fixture / Morgan Example / morgan@example.test",
+      "jobs": [
+        "Platform Engineer / Cedar Labs / 100 / ACTIVE",
+        "Product Operations Lead / Brightline Works / 91 / ACTIVE",
+        "Technical Writer / Fieldnote Studio / 64 / CLOSED",
+        "Data Engineer / Harborlight Systems / 82 / ACTIVE",
+        "Senior Data Analyst / Northstar Metrics / unscored / ACTIVE",
+        "Cloud Administrator / Example Systems Inc. / 52 / stale profile version / ACTIVE"
+      ],
+      "applications": [
+        "app-data / Senior Data Analyst / PREPARED / manual only / documents resume + cover-letter v1"
+      ],
+      "operations": [
+        "op-failed-preparation / PREPARE / FAILED / synthetic failure"
+      ],
+      "browser_storage": "localStorage mjobs-profile=fixture; mjobs-theme=<theme>; mjobs-first-run-wizard-hidden:fixture=1 (first-run wizard deferred)",
+      "network_guard": "All non-loopback requests aborted. Non-GET/HEAD/OPTIONS requests aborted except exact POST /profiles/fixture/jobs/job-*/resume-alignment-preview (read-only); none were observed on the captured routes."
+    },
+    "tools": {
+      "python": "3.12.10",
+      "playwright": "1.66.1",
+      "fastapi": "0.168.4",
+      "uvicorn": "0.58.0",
+      "sqlalchemy": "2.1.10",
+      "node": "v27.0.0-alpha.0.0.0",
+      "npm": "12.2.3",
+      "npm_command": "npm --prefix apps/web ci --no-audit --no-fund",
+      "build_command": "npm --prefix apps/web run build (tsc --noEmit && vite build)",
+      "chromium": "161.0.8219.4"
+    },
+    "reduced_scope": "Four routes (Dashboard, Jobs, Applications, Settings), two themes, one 200% zoom-equivalent CSS viewport plus one exploratory short-height probe; no full suite, no duplicate focus sweep, no product-source edits.",
+    "finished_utc": "2026-12-26T08:30:45.575223+00:00"
+  },
+  "routes": {
+    "dashboard-light": {
+      "url": "http://127.0.0.1:52338/",
+      "title": "MJobs \u00b7 Local workspace",
+      "viewport": {
+        "innerWidth": 720,
+        "innerHeight": 450,
+        "devicePixelRatio": 2,
+        "outerWidth": 720,
+        "outerHeight": 450
+      },
+      "document": {
+        "scrollWidth": 720,
+        "clientWidth": 720,
+        "scrollHeight": 3336,
+        "bodyScrollWidth": 720,
+        "overflowX": 0
+      },
+      "mainRect": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 3260.4375,
+        "width": 720,
+        "height": 3260.4375,
+        "display": "block",
+        "visibility": "visible",
+        "position": "static",
+        "overflowX": "visible"
+      },
+      "topbar": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 232,
+        "width": 720,
+        "height": 232,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "sticky",
+        "overflowX": "visible"
+      },
+      "bottomNav": {
+        "left": 0,
+        "top": 385,
+        "right": 720,
+        "bottom": 450,
+        "width": 720,
+        "height": 65,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "fixed",
+        "overflowX": "visible"
+      },
+      "bottomNavVisible": true,
+      "safety": {
+        "exists": true,
+        "visible": true,
+        "rect": {
+          "left": 242.921875,
+          "top": 170,
+          "right": 415.25,
+          "bottom": 221,
+          "width": 172.328125,
+          "height": 51,
+          "display": "flex",
+          "visibility": "visible",
+          "position": "static",
+          "overflowX": "visible"
+        },
+        "text": "Manual review only External submission OFF",
+        "hit": {
+          "x": 329.0859375,
+          "y": 195.5,
+          "hitTag": "SMALL",
+          "hitSelf": true
+        }
+      },
+      "headings": [
+        {
+          "i": 0,
+          "tag": "H1",
+          "text": "Your opportunities at a glance.",
+          "top": 10,
+          "left": 16
+        },
+        {
+          "i": 1,
+          "tag": "H2",
+          "text": "Next in this search",
+          "top": 302,
+          "left": 16
+        },
+        {
+          "i": 2,
+          "tag": "H2",
+          "text": "Recent source activity",
+          "top": 1497.171875,
+          "left": 16
+        },
+        {
+          "i": 3,
+          "tag": "H2",
+          "text": "No sources configured yet",
+          "top": 1627.421875,
+          "left": 248.921875
+        },
+        {
+          "i": 4,
+          "tag": "H2",
+          "text": "Dashboard metrics",
+          "top": 1841.421875,
+          "left": 16
+        },
+        {
+          "i": 5,
+          "tag": "H3",
+          "text": "Workspace totals",
+          "top": 2016.265625,
+          "left": 16
+        },
+        {
+          "i": 6,
+          "tag": "H3",
+          "text": "Jobs discovered today",
+          "top": 2079.0625,
+          "left": 16
+        },
+        {
+          "i": 7,
+          "tag": "H3",
+          "text": "Unique jobs",
+          "top": 2140.859375,
+          "left": 16
+        },
+        {
+          "i": 8,
+          "tag": "H3",
+          "text": "Duplicates merged",
+          "top": 2202.65625,
+          "left": 16
+        },
+        {
+          "i": 9,
+          "tag": "H3",
+          "text": "New companies",
+          "top": 2264.453125,
+          "left": 16
+        },
+        {
+          "i": 10,
+          "tag": "H3",
+          "text": "Direct company sources added",
+          "top": 2326.25,
+          "left": 16
+        },
+        {
+          "i": 11,
+          "tag": "H3",
+          "text": "Selected profile outcomes",
+          "top": 2400.046875,
+          "left": 16
+        },
+        {
+          "i": 12,
+          "tag": "H3",
+          "text": "Strong matches",
+          "top": 2462.84375,
+          "left": 16
+        },
+        {
+          "i": 13,
+          "tag": "H3",
+          "text": "Applications prepared",
+          "top": 2524.640625,
+          "left": 16
+        },
+        {
+          "i": 14,
+          "tag": "H3",
+          "text": "Applications submitted",
+          "top": 2603.234375,
+          "left": 16
+        },
+        {
+          "i": 15,
+          "tag": "H3",
+          "text": "Confirmations reported by you",
+          "top": 2665.03125,
+          "left": 16
+        },
+        {
+          "i": 16,
+          "tag": "H3",
+          "text": "Manual reviews",
+          "top": 2743.625,
+          "left": 16
+        },
+        {
+          "i": 17,
+          "tag": "H3",
+          "text": "Interviews",
+          "top": 2822.21875,
+          "left": 16
+        },
+        {
+          "i": 18,
+          "tag": "H3",
+          "text": "Offers",
+          "top": 2884.015625,
+          "left": 16
+        },
+        {
+          "i": 19,
+          "tag": "H2",
+          "text": "Task reminders",
+          "top": 3004.8125,
+          "left": 45
+        }
+      ],
+      "headingsDomOrder": [
+        "Your opportunities at a glance.",
+        "Next in this search",
+        "Recent source activity",
+        "No sources configured yet",
+        "Dashboard metrics",
+        "Workspace totals",
+        "Jobs discovered today",
+        "Unique jobs",
+        "Duplicates merged",
+        "New companies",
+        "Direct company sources added",
+        "Selected profile outcomes",
+        "Strong matches",
+        "Applications prepared",
+        "Applications submitted",
+        "Confirmations reported by you",
+        "Manual reviews",
+        "Interviews",
+        "Offers",
+        "Task reminders"
+      ],
+      "headingsVisualOrder": [
+        "Your opportunities at a glance.",
+        "Next in this search",
+        "Recent source activity",
+        "No sources configured yet",
+        "Dashboard metrics",
+        "Workspace totals",
+        "Jobs discovered today",
+        "Unique jobs",
+        "Duplicates merged",
+        "New companies",
+        "Direct company sources added",
+        "Selected profile outcomes",
+        "Strong matches",
+        "Applications prepared",
+        "Applications submitted",
+        "Confirmations reported by you",
+        "Manual reviews",
+        "Interviews",
+        "Offers",
+        "Task reminders"
+      ],
+      "headingOrderMatches": true,
+      "interactive": {
+        "count": 21,
+        "allWithinWidth": true,
+        "outsideWidth": []
+      },
+      "overflowers": [],
+      "scrollRegions": [],
+      "visibleLandmarks": [
+        {
+          "tag": "NAV",
+          "cls": "mobile-bottom-nav",
+          "rect": {
+            "left": 0,
+            "top": 385,
+            "right": 720,
+            "bottom": 450,
+            "width": 720,
+            "height": 65,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "fixed",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "MAIN",
+          "cls": "",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 3260.4375,
+            "width": 720,
+            "height": 3260.4375,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "HEADER",
+          "cls": "app-topbar",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 232,
+            "width": 720,
+            "height": 232,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "sticky",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "FOOTER",
+          "cls": "",
+          "rect": {
+            "left": 16,
+            "top": 3163.0625,
+            "right": 704,
+            "bottom": 3236.4375,
+            "width": 688,
+            "height": 73.375,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        }
+      ],
+      "bodyChildren": [
+        {
+          "tag": "DIV",
+          "id": "root",
+          "cls": ""
+        }
+      ],
+      "pageTextHead": "Skip to main content Dashboard Jobs 6 Applications 1 Review Queue More Your opportunities at a glance. Active profile Select a profile Morgan Example New profile Language English Spanish Manual review only External submission OFF Resume first-run setup (3/10) Next in this search Highest-ranked roles from your current jobs list. Open a row to review evidence and details. Open jobs Active profile Morgan Example Visible jobs (profile) 6 Applications 1 Awaiting review Review queue Enabled sources 0 Role and company Match Pay Source Platform Engineer Cedar Labs, Remote 100/100 \u2014 Exceptional Match Pay not listed greenhouse Product Operations Lead Brightline Works, Remote 91/100 \u2014 Excellent Match Pay not listed greenhouse Data Engineer Harborlight Systems, Remote 82/100 \u2014 Strong Match Pay not listed greenhouse Technical Writer Fieldnote Studio, Remote 64/100 \u2014 Possible Match Pay not listed greenhouse Cloud Administrator Example Systems Inc., Remote Not scored Pay not listed greenhouse Recent source activity Latest status and observed batch counts from configured discovery sources. No sources configured yet Add or enable an authorized source to track collection status and observed postings",
+      "route": "Dashboard",
+      "theme": "light",
+      "profile": "fixture",
+      "wizardHidden": true,
+      "screenshots": [
+        "dashboard-200-1440x900-light.png",
+        "dashboard-200-1440x900-light-full.png"
+      ],
+      "keyActions": [
+        {
+          "name": "Open jobs",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 306.75,
+            "width": 688,
+            "height": 44
+          }
+        },
+        {
+          "name": "Review queue",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 597.92,
+            "y": 306.75,
+            "width": 90.08,
+            "height": 44
+          }
+        },
+        {
+          "name": "First ranked job row",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 32,
+            "y": 302.75,
+            "width": 656,
+            "height": 51.98
+          }
+        },
+        {
+          "name": "Manage sources",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 293.42,
+            "y": 309.42,
+            "width": 133.14,
+            "height": 40
+          }
+        },
+        {
+          "name": "Refresh metrics",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 308.67,
+            "width": 127.5,
+            "height": 40
+          }
+        }
+      ],
+      "interactionChecks": [
+        {
+          "action": "Open jobs",
+          "result": "opened Jobs screen",
+          "overflowX": 0
+        }
+      ],
+      "external": [],
+      "writes": [],
+      "readOnlyPosts": [],
+      "pageErrors": []
+    },
+    "jobs-light": {
+      "url": "http://127.0.0.1:52338/",
+      "title": "MJobs \u00b7 Local workspace",
+      "viewport": {
+        "innerWidth": 720,
+        "innerHeight": 450,
+        "devicePixelRatio": 2,
+        "outerWidth": 720,
+        "outerHeight": 450
+      },
+      "document": {
+        "scrollWidth": 720,
+        "clientWidth": 720,
+        "scrollHeight": 2456,
+        "bodyScrollWidth": 720,
+        "overflowX": 0
+      },
+      "mainRect": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 2379.984375,
+        "width": 720,
+        "height": 2379.984375,
+        "display": "block",
+        "visibility": "visible",
+        "position": "static",
+        "overflowX": "visible"
+      },
+      "topbar": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 252,
+        "width": 720,
+        "height": 252,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "sticky",
+        "overflowX": "visible"
+      },
+      "bottomNav": {
+        "left": 0,
+        "top": 385,
+        "right": 720,
+        "bottom": 450,
+        "width": 720,
+        "height": 65,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "fixed",
+        "overflowX": "visible"
+      },
+      "bottomNavVisible": true,
+      "safety": {
+        "exists": true,
+        "visible": true,
+        "rect": {
+          "left": 16,
+          "top": 190,
+          "right": 188.328125,
+          "bottom": 241,
+          "width": 172.328125,
+          "height": 51,
+          "display": "flex",
+          "visibility": "visible",
+          "position": "static",
+          "overflowX": "visible"
+        },
+        "text": "Manual review only External submission OFF",
+        "hit": {
+          "x": 102.1640625,
+          "y": 215.5,
+          "hitTag": "SMALL",
+          "hitSelf": true
+        }
+      },
+      "headings": [
+        {
+          "i": 0,
+          "tag": "H1",
+          "text": "Find your next opportunity.",
+          "top": 10,
+          "left": 16
+        },
+        {
+          "i": 1,
+          "tag": "H2",
+          "text": "Jobs",
+          "top": 399,
+          "left": 16
+        },
+        {
+          "i": 2,
+          "tag": "H2",
+          "text": "Saved searches",
+          "top": 2306.609375,
+          "left": 16
+        },
+        {
+          "i": 3,
+          "tag": "H2",
+          "text": "No saved searches yet",
+          "top": 2707.40625,
+          "left": 266.984375
+        },
+        {
+          "i": 4,
+          "tag": "H3",
+          "text": "Collect jobs for this search",
+          "top": 3045,
+          "left": 45
+        },
+        {
+          "i": 5,
+          "tag": "H2",
+          "text": "Recently viewed",
+          "top": 3365.25,
+          "left": 17
+        },
+        {
+          "i": 6,
+          "tag": "H3",
+          "text": "Suggested job titles",
+          "top": 3690.75,
+          "left": 16
+        },
+        {
+          "i": 7,
+          "tag": "H2",
+          "text": "Preview Dice jobs",
+          "top": 4063.625,
+          "left": 17
+        }
+      ],
+      "headingsDomOrder": [
+        "Find your next opportunity.",
+        "Jobs",
+        "Saved searches",
+        "No saved searches yet",
+        "Collect jobs for this search",
+        "Recently viewed",
+        "Suggested job titles",
+        "Preview Dice jobs"
+      ],
+      "headingsVisualOrder": [
+        "Find your next opportunity.",
+        "Jobs",
+        "Saved searches",
+        "No saved searches yet",
+        "Collect jobs for this search",
+        "Recently viewed",
+        "Suggested job titles",
+        "Preview Dice jobs"
+      ],
+      "headingOrderMatches": true,
+      "interactive": {
+        "count": 42,
+        "allWithinWidth": true,
+        "outsideWidth": []
+      },
+      "overflowers": [],
+      "scrollRegions": [],
+      "visibleLandmarks": [
+        {
+          "tag": "NAV",
+          "cls": "mobile-bottom-nav",
+          "rect": {
+            "left": 0,
+            "top": 385,
+            "right": 720,
+            "bottom": 450,
+            "width": 720,
+            "height": 65,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "fixed",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "MAIN",
+          "cls": "",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 2379.984375,
+            "width": 720,
+            "height": 2379.984375,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "HEADER",
+          "cls": "app-topbar",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 252,
+            "width": 720,
+            "height": 252,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "sticky",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "FOOTER",
+          "cls": "",
+          "rect": {
+            "left": 16,
+            "top": 2282.609375,
+            "right": 704,
+            "bottom": 2355.984375,
+            "width": 688,
+            "height": 73.375,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        }
+      ],
+      "bodyChildren": [
+        {
+          "tag": "DIV",
+          "id": "root",
+          "cls": ""
+        }
+      ],
+      "pageTextHead": "Skip to main content Dashboard Jobs 6 Applications 1 Review Queue More Find your next opportunity. Active profile Select a profile Morgan Example New profile Language English Spanish Manual review only External submission OFF Resume first-run setup (3/10) Real applications require your own manual review and submission. This workspace cannot submit to an external employer. Jobs Showing 6 jobs on page 1 \u00b7 matching uses approved facts Capture a job Refresh matches Search jobs Filters Select Cedar Labs Platform Engineer Remote Remote 100/100 \u2014 Exceptional Match Pay Not reported Application provider route \u00b7 0 postings Posted Unknown DISCOVERY SOURCE Not recorded APPLICATION PROVIDER greenhouse Route-provider metadata does not prove verified ATS support. Select Brightline Works Product Operations Lead Remote Remote 91/100 \u2014 Excellent Match Pay Not reported Application provider route \u00b7 0 postings Posted Unknown DISCOVERY SOURCE Not recorded APPLICATION PROVIDER greenhouse Route-provider metadata does not prove verified ATS support. Select Harborlight Systems Data Engineer Remote Remote 82/100 \u2014 Strong Match Pay Not reported Application provider route \u00b7 0 postings Posted Unknown DISCOVERY ",
+      "route": "Jobs",
+      "theme": "light",
+      "profile": "fixture",
+      "wizardHidden": true,
+      "screenshots": [
+        "jobs-200-1440x900-light.png",
+        "jobs-200-1440x900-light-full.png"
+      ],
+      "keyActions": [
+        {
+          "name": "Search jobs input",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 306.8,
+            "width": 583.92,
+            "height": 44
+          }
+        },
+        {
+          "name": "Filters",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": "false",
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 611.92,
+            "y": 306.8,
+            "width": 92.08,
+            "height": 44
+          }
+        },
+        {
+          "name": "First job card",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 60,
+            "y": 198.8,
+            "width": 644,
+            "height": 259.41
+          }
+        },
+        {
+          "name": "Search tools and history",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 306.61,
+            "width": 688,
+            "height": 45
+          }
+        },
+        {
+          "name": "Capture a job",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 306.8,
+            "width": 340,
+            "height": 44
+          }
+        },
+        {
+          "name": "Refresh matches",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 364,
+            "y": 306.8,
+            "width": 340,
+            "height": 44
+          }
+        }
+      ],
+      "interactionChecks": [
+        {
+          "action": "Filters",
+          "result": "toggled",
+          "ariaExpanded": "true",
+          "advancedVisible": false,
+          "dialogVisible": true,
+          "dialog": {
+            "left": 0,
+            "top": 63,
+            "right": 720,
+            "bottom": 450,
+            "width": 720,
+            "height": 387,
+            "scrollWidth": 718,
+            "clientWidth": 718,
+            "overflowX": 0
+          },
+          "overflowX": 0
+        }
+      ],
+      "external": [],
+      "writes": [],
+      "readOnlyPosts": [],
+      "pageErrors": []
+    },
+    "applications-light": {
+      "url": "http://127.0.0.1:52338/",
+      "title": "MJobs \u00b7 Local workspace",
+      "viewport": {
+        "innerWidth": 720,
+        "innerHeight": 450,
+        "devicePixelRatio": 2,
+        "outerWidth": 720,
+        "outerHeight": 450
+      },
+      "document": {
+        "scrollWidth": 720,
+        "clientWidth": 720,
+        "scrollHeight": 3538,
+        "bodyScrollWidth": 720,
+        "overflowX": 0
+      },
+      "mainRect": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 3461.8125,
+        "width": 720,
+        "height": 3461.8125,
+        "display": "block",
+        "visibility": "visible",
+        "position": "static",
+        "overflowX": "visible"
+      },
+      "topbar": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 252,
+        "width": 720,
+        "height": 252,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "sticky",
+        "overflowX": "visible"
+      },
+      "bottomNav": {
+        "left": 0,
+        "top": 385,
+        "right": 720,
+        "bottom": 450,
+        "width": 720,
+        "height": 65,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "fixed",
+        "overflowX": "visible"
+      },
+      "bottomNavVisible": true,
+      "safety": {
+        "exists": true,
+        "visible": true,
+        "rect": {
+          "left": 16,
+          "top": 190,
+          "right": 188.328125,
+          "bottom": 241,
+          "width": 172.328125,
+          "height": 51,
+          "display": "flex",
+          "visibility": "visible",
+          "position": "static",
+          "overflowX": "visible"
+        },
+        "text": "Manual review only External submission OFF",
+        "hit": {
+          "x": 102.1640625,
+          "y": 215.5,
+          "hitTag": "SMALL",
+          "hitSelf": true
+        }
+      },
+      "headings": [
+        {
+          "i": 0,
+          "tag": "H1",
+          "text": "Track application progress.",
+          "top": 10,
+          "left": 16
+        },
+        {
+          "i": 1,
+          "tag": "H2",
+          "text": "Applications",
+          "top": 399,
+          "left": 16
+        },
+        {
+          "i": 2,
+          "tag": "H2",
+          "text": "1 logged application",
+          "top": 905,
+          "left": 16
+        },
+        {
+          "i": 3,
+          "tag": "H3",
+          "text": "Not tracked 1",
+          "top": 961.296875,
+          "left": 16
+        },
+        {
+          "i": 4,
+          "tag": "H2",
+          "text": "Your paper trail.",
+          "top": 1289.078125,
+          "left": 292
+        },
+        {
+          "i": 5,
+          "tag": "H2",
+          "text": "Log an application completed outside MJobs",
+          "top": 1475.078125,
+          "left": 16
+        },
+        {
+          "i": 6,
+          "tag": "H2",
+          "text": "Pipeline workbench",
+          "top": 1641.765625,
+          "left": 16
+        },
+        {
+          "i": 7,
+          "tag": "H3",
+          "text": "Needs scoring",
+          "top": 2039.15625,
+          "left": 16
+        },
+        {
+          "i": 8,
+          "tag": "H3",
+          "text": "Cloud Administrator",
+          "top": 2088.15625,
+          "left": 16
+        },
+        {
+          "i": 9,
+          "tag": "H3",
+          "text": "Senior Data Analyst",
+          "top": 2251.9375,
+          "left": 16
+        },
+        {
+          "i": 10,
+          "tag": "H3",
+          "text": "Needs review",
+          "top": 2471.71875,
+          "left": 16
+        },
+        {
+          "i": 11,
+          "tag": "H3",
+          "text": "Data Engineer",
+          "top": 2520.71875,
+          "left": 16
+        },
+        {
+          "i": 12,
+          "tag": "H3",
+          "text": "Technical Writer",
+          "top": 2684.5,
+          "left": 16
+        },
+        {
+          "i": 13,
+          "tag": "H3",
+          "text": "Ready to prepare",
+          "top": 2860.28125,
+          "left": 16
+        },
+        {
+          "i": 14,
+          "tag": "H3",
+          "text": "Platform Engineer",
+          "top": 2909.28125,
+          "left": 16
+        },
+        {
+          "i": 15,
+          "tag": "H3",
+          "text": "Product Operations Lead",
+          "top": 3117.0625,
+          "left": 16
+        }
+      ],
+      "headingsDomOrder": [
+        "Track application progress.",
+        "Applications",
+        "1 logged application",
+        "Not tracked 1",
+        "Your paper trail.",
+        "Log an application completed outside MJobs",
+        "Pipeline workbench",
+        "Needs scoring",
+        "Cloud Administrator",
+        "Senior Data Analyst",
+        "Needs review",
+        "Data Engineer",
+        "Technical Writer",
+        "Ready to prepare",
+        "Platform Engineer",
+        "Product Operations Lead"
+      ],
+      "headingsVisualOrder": [
+        "Track application progress.",
+        "Applications",
+        "1 logged application",
+        "Not tracked 1",
+        "Your paper trail.",
+        "Log an application completed outside MJobs",
+        "Pipeline workbench",
+        "Needs scoring",
+        "Cloud Administrator",
+        "Senior Data Analyst",
+        "Needs review",
+        "Data Engineer",
+        "Technical Writer",
+        "Ready to prepare",
+        "Platform Engineer",
+        "Product Operations Lead"
+      ],
+      "headingOrderMatches": true,
+      "interactive": {
+        "count": 35,
+        "allWithinWidth": true,
+        "outsideWidth": []
+      },
+      "overflowers": [],
+      "scrollRegions": [],
+      "visibleLandmarks": [
+        {
+          "tag": "NAV",
+          "cls": "mobile-bottom-nav",
+          "rect": {
+            "left": 0,
+            "top": 385,
+            "right": 720,
+            "bottom": 450,
+            "width": 720,
+            "height": 65,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "fixed",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "MAIN",
+          "cls": "",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 3461.8125,
+            "width": 720,
+            "height": 3461.8125,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "HEADER",
+          "cls": "app-topbar",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 252,
+            "width": 720,
+            "height": 252,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "sticky",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "FOOTER",
+          "cls": "",
+          "rect": {
+            "left": 16,
+            "top": 3364.4375,
+            "right": 704,
+            "bottom": 3437.8125,
+            "width": 688,
+            "height": 73.375,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        }
+      ],
+      "bodyChildren": [
+        {
+          "tag": "DIV",
+          "id": "root",
+          "cls": ""
+        }
+      ],
+      "pageTextHead": "Skip to main content Dashboard Jobs 6 Applications 1 Review Queue More Track application progress. Active profile Select a profile Morgan Example New profile Language English Spanish Manual review only External submission OFF Resume first-run setup (3/10) Real applications require your own manual review and submission. This workspace cannot submit to an external employer. Applications 1 logged application. Review saved documents, update reported stages, and track your paper trail. Log external application Logged 1 Needs attention 0 Prepared 1 Externally reported 0 List view Board view 0 applications selected Generate documents for selected applications Change selected status Choose a status Not tracked Saved Ready Applied (reported by you) Recruiter contact Interview Technical interview Final interview Offer Rejected Withdrawn Change status for selected applications 1 logged application Stages below are manual reports. They do not verify activity on an employer\u2019s site. Not tracked 1 Select Role, status, and origin Select Senior Data Analyst Northstar Metrics Prepared Manual only Channel: Greenhouse \u00b7 synthetic PREPARED \u00b7 documents v1 Your paper trail. Select an application to downl",
+      "route": "Applications",
+      "theme": "light",
+      "profile": "fixture",
+      "wizardHidden": true,
+      "screenshots": [
+        "applications-200-1440x900-light.png",
+        "applications-200-1440x900-light-full.png"
+      ],
+      "keyActions": [
+        {
+          "name": "Log external application",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 308.5,
+            "width": 688,
+            "height": 40
+          }
+        },
+        {
+          "name": "List view",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": "true",
+          "trialClick": "ok",
+          "box": {
+            "x": 20,
+            "y": 306.5,
+            "width": 339,
+            "height": 44
+          }
+        },
+        {
+          "name": "Board view",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": "false",
+          "trialClick": "ok",
+          "box": {
+            "x": 361,
+            "y": 306.5,
+            "width": 339,
+            "height": 44
+          }
+        },
+        {
+          "name": "Application row",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 28,
+            "y": 261.3,
+            "width": 664,
+            "height": 135.78
+          }
+        },
+        {
+          "name": "External application disclosure",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": "false",
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 305.08,
+            "width": 688,
+            "height": 47.5
+          }
+        },
+        {
+          "name": "Prepare application documents",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 307.06,
+            "width": 688,
+            "height": 44
+          }
+        }
+      ],
+      "interactionChecks": [
+        {
+          "action": "Board view",
+          "result": "pressed",
+          "ariaPressed": "true",
+          "overflowX": 0,
+          "scrollRegions": []
+        },
+        {
+          "action": "List view",
+          "result": "pressed",
+          "ariaPressed": "true"
+        },
+        {
+          "action": "External application disclosure",
+          "result": "toggled",
+          "ariaExpanded": "true",
+          "companyVisible": true,
+          "closedAriaExpanded": "false",
+          "overflowX": 0
+        }
+      ],
+      "external": [],
+      "writes": [],
+      "readOnlyPosts": [],
+      "pageErrors": []
+    },
+    "settings-light": {
+      "url": "http://127.0.0.1:52338/",
+      "title": "MJobs \u00b7 Local workspace",
+      "viewport": {
+        "innerWidth": 720,
+        "innerHeight": 450,
+        "devicePixelRatio": 2,
+        "outerWidth": 720,
+        "outerHeight": 450
+      },
+      "document": {
+        "scrollWidth": 720,
+        "clientWidth": 720,
+        "scrollHeight": 6625,
+        "bodyScrollWidth": 720,
+        "overflowX": 0
+      },
+      "mainRect": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 6549.375,
+        "width": 720,
+        "height": 6549.375,
+        "display": "block",
+        "visibility": "visible",
+        "position": "static",
+        "overflowX": "visible"
+      },
+      "topbar": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 252,
+        "width": 720,
+        "height": 252,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "sticky",
+        "overflowX": "visible"
+      },
+      "bottomNav": {
+        "left": 0,
+        "top": 385,
+        "right": 720,
+        "bottom": 450,
+        "width": 720,
+        "height": 65,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "fixed",
+        "overflowX": "visible"
+      },
+      "bottomNavVisible": true,
+      "safety": {
+        "exists": true,
+        "visible": true,
+        "rect": {
+          "left": 16,
+          "top": 190,
+          "right": 188.328125,
+          "bottom": 241,
+          "width": 172.328125,
+          "height": 51,
+          "display": "flex",
+          "visibility": "visible",
+          "position": "static",
+          "overflowX": "visible"
+        },
+        "text": "Manual review only External submission OFF",
+        "hit": {
+          "x": 102.1640625,
+          "y": 215.5,
+          "hitTag": "SMALL",
+          "hitSelf": true
+        }
+      },
+      "headings": [
+        {
+          "i": 0,
+          "tag": "H1",
+          "text": "Configure workspace settings.",
+          "top": 10,
+          "left": 16
+        },
+        {
+          "i": 1,
+          "tag": "H2",
+          "text": "Workspace & AI settings",
+          "top": 322,
+          "left": 16
+        },
+        {
+          "i": 2,
+          "tag": "H2",
+          "text": "AI task configuration",
+          "top": 719.5,
+          "left": 16
+        },
+        {
+          "i": 3,
+          "tag": "H3",
+          "text": "No-AI fallback modes",
+          "top": 3303.109375,
+          "left": 16
+        },
+        {
+          "i": 4,
+          "tag": "H2",
+          "text": "Provider credentials",
+          "top": 3930.859375,
+          "left": 16
+        },
+        {
+          "i": 5,
+          "tag": "H2",
+          "text": "AI cost controls",
+          "top": 4832.234375,
+          "left": 16
+        },
+        {
+          "i": 6,
+          "tag": "H3",
+          "text": "Profile AI usage",
+          "top": 5868.6875,
+          "left": 16
+        },
+        {
+          "i": 7,
+          "tag": "H3",
+          "text": "AI evaluation history",
+          "top": 6137.5625,
+          "left": 16
+        },
+        {
+          "i": 8,
+          "tag": "H2",
+          "text": "No saved evaluations",
+          "top": 6236.5625,
+          "left": 270.109375
+        }
+      ],
+      "headingsDomOrder": [
+        "Configure workspace settings.",
+        "Workspace & AI settings",
+        "AI task configuration",
+        "No-AI fallback modes",
+        "Provider credentials",
+        "AI cost controls",
+        "Profile AI usage",
+        "AI evaluation history",
+        "No saved evaluations"
+      ],
+      "headingsVisualOrder": [
+        "Configure workspace settings.",
+        "Workspace & AI settings",
+        "AI task configuration",
+        "No-AI fallback modes",
+        "Provider credentials",
+        "AI cost controls",
+        "Profile AI usage",
+        "AI evaluation history",
+        "No saved evaluations"
+      ],
+      "headingOrderMatches": true,
+      "interactive": {
+        "count": 43,
+        "allWithinWidth": true,
+        "outsideWidth": []
+      },
+      "overflowers": [],
+      "scrollRegions": [],
+      "visibleLandmarks": [
+        {
+          "tag": "NAV",
+          "cls": "mobile-bottom-nav",
+          "rect": {
+            "left": 0,
+            "top": 385,
+            "right": 720,
+            "bottom": 450,
+            "width": 720,
+            "height": 65,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "fixed",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "MAIN",
+          "cls": "",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 6549.375,
+            "width": 720,
+            "height": 6549.375,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "HEADER",
+          "cls": "app-topbar",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 252,
+            "width": 720,
+            "height": 252,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "sticky",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "FOOTER",
+          "cls": "",
+          "rect": {
+            "left": 16,
+            "top": 6452,
+            "right": 704,
+            "bottom": 6525.375,
+            "width": 688,
+            "height": 73.375,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        }
+      ],
+      "bodyChildren": [
+        {
+          "tag": "DIV",
+          "id": "root",
+          "cls": ""
+        }
+      ],
+      "pageTextHead": "Skip to main content Dashboard Jobs 6 Applications 1 Review Queue More \u00b7 Settings Configure workspace settings. Active profile Select a profile Morgan Example New profile Language English Spanish Manual review only External submission OFF Resume first-run setup (3/10) Workspace & AI settings Per-profile AI model routing, encrypted credentials, and deterministic cost caps. Profile backups and data export live on Profile. Profile & backups Active profile Morgan Example AI tasks enabled 0 of 7 Saved credentials 0 of 2 Score threshold \u2265 75 External apply OFF \u00b7 Review only AI task configuration Choose a provider and model independently for each task and profile. Ollama uses the configured loopback-only local service. Saving a selection does not make a model call. Save AI task settings Job parsing Extracts structured fields from captured postings. Disabled Fallback: deterministic Job parsing provider Disabled or local Ollama. Disabled Ollama (local) Job parsing model Select a provider to enter a model ID. Job scoring Advisory match review; OpenAI uses this profile\u2019s saved key when available. Disabled Fallback: deterministic Job scoring provider Disabled, local Ollama, or OpenAI. Disabled",
+      "route": "Settings",
+      "theme": "light",
+      "profile": "fixture",
+      "wizardHidden": true,
+      "screenshots": [
+        "settings-200-1440x900-light.png",
+        "settings-200-1440x900-light-full.png"
+      ],
+      "keyActions": [
+        {
+          "name": "Profile & backups",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 308.5,
+            "width": 688,
+            "height": 40
+          }
+        },
+        {
+          "name": "Save AI task settings",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 309.19,
+            "width": 688,
+            "height": 40
+          }
+        },
+        {
+          "name": "Job parsing provider",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 306.78,
+            "width": 688,
+            "height": 44
+          }
+        },
+        {
+          "name": "Preview AI work plan",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 309.02,
+            "width": 347.62,
+            "height": 40
+          }
+        },
+        {
+          "name": "Save AI cost policy",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 371.62,
+            "y": 309.02,
+            "width": 332.38,
+            "height": 40
+          }
+        }
+      ],
+      "interactionChecks": [
+        {
+          "action": "Job parsing provider select",
+          "result": "changed locally",
+          "modelEnabledAfterOllama": true,
+          "modelDisabledAfterRestore": true
+        }
+      ],
+      "external": [],
+      "writes": [],
+      "readOnlyPosts": [],
+      "pageErrors": []
+    },
+    "dashboard-dark": {
+      "url": "http://127.0.0.1:52338/",
+      "title": "MJobs \u00b7 Local workspace",
+      "viewport": {
+        "innerWidth": 720,
+        "innerHeight": 450,
+        "devicePixelRatio": 2,
+        "outerWidth": 720,
+        "outerHeight": 450
+      },
+      "document": {
+        "scrollWidth": 720,
+        "clientWidth": 720,
+        "scrollHeight": 3336,
+        "bodyScrollWidth": 720,
+        "overflowX": 0
+      },
+      "mainRect": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 3260.4375,
+        "width": 720,
+        "height": 3260.4375,
+        "display": "block",
+        "visibility": "visible",
+        "position": "static",
+        "overflowX": "visible"
+      },
+      "topbar": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 232,
+        "width": 720,
+        "height": 232,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "sticky",
+        "overflowX": "visible"
+      },
+      "bottomNav": {
+        "left": 0,
+        "top": 385,
+        "right": 720,
+        "bottom": 450,
+        "width": 720,
+        "height": 65,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "fixed",
+        "overflowX": "visible"
+      },
+      "bottomNavVisible": true,
+      "safety": {
+        "exists": true,
+        "visible": true,
+        "rect": {
+          "left": 242.921875,
+          "top": 170,
+          "right": 415.25,
+          "bottom": 221,
+          "width": 172.328125,
+          "height": 51,
+          "display": "flex",
+          "visibility": "visible",
+          "position": "static",
+          "overflowX": "visible"
+        },
+        "text": "Manual review only External submission OFF",
+        "hit": {
+          "x": 329.0859375,
+          "y": 195.5,
+          "hitTag": "SMALL",
+          "hitSelf": true
+        }
+      },
+      "headings": [
+        {
+          "i": 0,
+          "tag": "H1",
+          "text": "Your opportunities at a glance.",
+          "top": 10,
+          "left": 16
+        },
+        {
+          "i": 1,
+          "tag": "H2",
+          "text": "Next in this search",
+          "top": 302,
+          "left": 16
+        },
+        {
+          "i": 2,
+          "tag": "H2",
+          "text": "Recent source activity",
+          "top": 1497.171875,
+          "left": 16
+        },
+        {
+          "i": 3,
+          "tag": "H2",
+          "text": "No sources configured yet",
+          "top": 1627.421875,
+          "left": 248.921875
+        },
+        {
+          "i": 4,
+          "tag": "H2",
+          "text": "Dashboard metrics",
+          "top": 1841.421875,
+          "left": 16
+        },
+        {
+          "i": 5,
+          "tag": "H3",
+          "text": "Workspace totals",
+          "top": 2016.265625,
+          "left": 16
+        },
+        {
+          "i": 6,
+          "tag": "H3",
+          "text": "Jobs discovered today",
+          "top": 2079.0625,
+          "left": 16
+        },
+        {
+          "i": 7,
+          "tag": "H3",
+          "text": "Unique jobs",
+          "top": 2140.859375,
+          "left": 16
+        },
+        {
+          "i": 8,
+          "tag": "H3",
+          "text": "Duplicates merged",
+          "top": 2202.65625,
+          "left": 16
+        },
+        {
+          "i": 9,
+          "tag": "H3",
+          "text": "New companies",
+          "top": 2264.453125,
+          "left": 16
+        },
+        {
+          "i": 10,
+          "tag": "H3",
+          "text": "Direct company sources added",
+          "top": 2326.25,
+          "left": 16
+        },
+        {
+          "i": 11,
+          "tag": "H3",
+          "text": "Selected profile outcomes",
+          "top": 2400.046875,
+          "left": 16
+        },
+        {
+          "i": 12,
+          "tag": "H3",
+          "text": "Strong matches",
+          "top": 2462.84375,
+          "left": 16
+        },
+        {
+          "i": 13,
+          "tag": "H3",
+          "text": "Applications prepared",
+          "top": 2524.640625,
+          "left": 16
+        },
+        {
+          "i": 14,
+          "tag": "H3",
+          "text": "Applications submitted",
+          "top": 2603.234375,
+          "left": 16
+        },
+        {
+          "i": 15,
+          "tag": "H3",
+          "text": "Confirmations reported by you",
+          "top": 2665.03125,
+          "left": 16
+        },
+        {
+          "i": 16,
+          "tag": "H3",
+          "text": "Manual reviews",
+          "top": 2743.625,
+          "left": 16
+        },
+        {
+          "i": 17,
+          "tag": "H3",
+          "text": "Interviews",
+          "top": 2822.21875,
+          "left": 16
+        },
+        {
+          "i": 18,
+          "tag": "H3",
+          "text": "Offers",
+          "top": 2884.015625,
+          "left": 16
+        },
+        {
+          "i": 19,
+          "tag": "H2",
+          "text": "Task reminders",
+          "top": 3004.8125,
+          "left": 45
+        }
+      ],
+      "headingsDomOrder": [
+        "Your opportunities at a glance.",
+        "Next in this search",
+        "Recent source activity",
+        "No sources configured yet",
+        "Dashboard metrics",
+        "Workspace totals",
+        "Jobs discovered today",
+        "Unique jobs",
+        "Duplicates merged",
+        "New companies",
+        "Direct company sources added",
+        "Selected profile outcomes",
+        "Strong matches",
+        "Applications prepared",
+        "Applications submitted",
+        "Confirmations reported by you",
+        "Manual reviews",
+        "Interviews",
+        "Offers",
+        "Task reminders"
+      ],
+      "headingsVisualOrder": [
+        "Your opportunities at a glance.",
+        "Next in this search",
+        "Recent source activity",
+        "No sources configured yet",
+        "Dashboard metrics",
+        "Workspace totals",
+        "Jobs discovered today",
+        "Unique jobs",
+        "Duplicates merged",
+        "New companies",
+        "Direct company sources added",
+        "Selected profile outcomes",
+        "Strong matches",
+        "Applications prepared",
+        "Applications submitted",
+        "Confirmations reported by you",
+        "Manual reviews",
+        "Interviews",
+        "Offers",
+        "Task reminders"
+      ],
+      "headingOrderMatches": true,
+      "interactive": {
+        "count": 21,
+        "allWithinWidth": true,
+        "outsideWidth": []
+      },
+      "overflowers": [],
+      "scrollRegions": [],
+      "visibleLandmarks": [
+        {
+          "tag": "NAV",
+          "cls": "mobile-bottom-nav",
+          "rect": {
+            "left": 0,
+            "top": 385,
+            "right": 720,
+            "bottom": 450,
+            "width": 720,
+            "height": 65,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "fixed",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "MAIN",
+          "cls": "",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 3260.4375,
+            "width": 720,
+            "height": 3260.4375,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "HEADER",
+          "cls": "app-topbar",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 232,
+            "width": 720,
+            "height": 232,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "sticky",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "FOOTER",
+          "cls": "",
+          "rect": {
+            "left": 16,
+            "top": 3163.0625,
+            "right": 704,
+            "bottom": 3236.4375,
+            "width": 688,
+            "height": 73.375,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        }
+      ],
+      "bodyChildren": [
+        {
+          "tag": "DIV",
+          "id": "root",
+          "cls": ""
+        }
+      ],
+      "pageTextHead": "Skip to main content Dashboard Jobs 6 Applications 1 Review Queue More Your opportunities at a glance. Active profile Select a profile Morgan Example New profile Language English Spanish Manual review only External submission OFF Resume first-run setup (3/10) Next in this search Highest-ranked roles from your current jobs list. Open a row to review evidence and details. Open jobs Active profile Morgan Example Visible jobs (profile) 6 Applications 1 Awaiting review Review queue Enabled sources 0 Role and company Match Pay Source Platform Engineer Cedar Labs, Remote 100/100 \u2014 Exceptional Match Pay not listed greenhouse Product Operations Lead Brightline Works, Remote 91/100 \u2014 Excellent Match Pay not listed greenhouse Data Engineer Harborlight Systems, Remote 82/100 \u2014 Strong Match Pay not listed greenhouse Technical Writer Fieldnote Studio, Remote 64/100 \u2014 Possible Match Pay not listed greenhouse Cloud Administrator Example Systems Inc., Remote Not scored Pay not listed greenhouse Recent source activity Latest status and observed batch counts from configured discovery sources. No sources configured yet Add or enable an authorized source to track collection status and observed postings",
+      "route": "Dashboard",
+      "theme": "dark",
+      "profile": "fixture",
+      "wizardHidden": true,
+      "screenshots": [
+        "dashboard-200-1440x900-dark.png"
+      ],
+      "keyActions": [
+        {
+          "name": "Open jobs",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 306.75,
+            "width": 688,
+            "height": 44
+          }
+        },
+        {
+          "name": "Review queue",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 597.92,
+            "y": 306.75,
+            "width": 90.08,
+            "height": 44
+          }
+        },
+        {
+          "name": "First ranked job row",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 32,
+            "y": 302.75,
+            "width": 656,
+            "height": 51.98
+          }
+        },
+        {
+          "name": "Manage sources",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 293.42,
+            "y": 309.42,
+            "width": 133.14,
+            "height": 40
+          }
+        },
+        {
+          "name": "Refresh metrics",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 308.67,
+            "width": 127.5,
+            "height": 40
+          }
+        }
+      ],
+      "interactionChecks": [
+        {
+          "action": "Open jobs",
+          "result": "opened Jobs screen",
+          "overflowX": 0
+        }
+      ],
+      "external": [],
+      "writes": [],
+      "readOnlyPosts": [],
+      "pageErrors": []
+    },
+    "jobs-dark": {
+      "url": "http://127.0.0.1:52338/",
+      "title": "MJobs \u00b7 Local workspace",
+      "viewport": {
+        "innerWidth": 720,
+        "innerHeight": 450,
+        "devicePixelRatio": 2,
+        "outerWidth": 720,
+        "outerHeight": 450
+      },
+      "document": {
+        "scrollWidth": 720,
+        "clientWidth": 720,
+        "scrollHeight": 2456,
+        "bodyScrollWidth": 720,
+        "overflowX": 0
+      },
+      "mainRect": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 2379.984375,
+        "width": 720,
+        "height": 2379.984375,
+        "display": "block",
+        "visibility": "visible",
+        "position": "static",
+        "overflowX": "visible"
+      },
+      "topbar": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 252,
+        "width": 720,
+        "height": 252,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "sticky",
+        "overflowX": "visible"
+      },
+      "bottomNav": {
+        "left": 0,
+        "top": 385,
+        "right": 720,
+        "bottom": 450,
+        "width": 720,
+        "height": 65,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "fixed",
+        "overflowX": "visible"
+      },
+      "bottomNavVisible": true,
+      "safety": {
+        "exists": true,
+        "visible": true,
+        "rect": {
+          "left": 16,
+          "top": 190,
+          "right": 188.328125,
+          "bottom": 241,
+          "width": 172.328125,
+          "height": 51,
+          "display": "flex",
+          "visibility": "visible",
+          "position": "static",
+          "overflowX": "visible"
+        },
+        "text": "Manual review only External submission OFF",
+        "hit": {
+          "x": 102.1640625,
+          "y": 215.5,
+          "hitTag": "SMALL",
+          "hitSelf": true
+        }
+      },
+      "headings": [
+        {
+          "i": 0,
+          "tag": "H1",
+          "text": "Find your next opportunity.",
+          "top": 10,
+          "left": 16
+        },
+        {
+          "i": 1,
+          "tag": "H2",
+          "text": "Jobs",
+          "top": 399,
+          "left": 16
+        },
+        {
+          "i": 2,
+          "tag": "H2",
+          "text": "Saved searches",
+          "top": 2306.609375,
+          "left": 16
+        },
+        {
+          "i": 3,
+          "tag": "H2",
+          "text": "No saved searches yet",
+          "top": 2707.40625,
+          "left": 266.984375
+        },
+        {
+          "i": 4,
+          "tag": "H3",
+          "text": "Collect jobs for this search",
+          "top": 3045,
+          "left": 45
+        },
+        {
+          "i": 5,
+          "tag": "H2",
+          "text": "Recently viewed",
+          "top": 3365.25,
+          "left": 17
+        },
+        {
+          "i": 6,
+          "tag": "H3",
+          "text": "Suggested job titles",
+          "top": 3690.75,
+          "left": 16
+        },
+        {
+          "i": 7,
+          "tag": "H2",
+          "text": "Preview Dice jobs",
+          "top": 4063.625,
+          "left": 17
+        }
+      ],
+      "headingsDomOrder": [
+        "Find your next opportunity.",
+        "Jobs",
+        "Saved searches",
+        "No saved searches yet",
+        "Collect jobs for this search",
+        "Recently viewed",
+        "Suggested job titles",
+        "Preview Dice jobs"
+      ],
+      "headingsVisualOrder": [
+        "Find your next opportunity.",
+        "Jobs",
+        "Saved searches",
+        "No saved searches yet",
+        "Collect jobs for this search",
+        "Recently viewed",
+        "Suggested job titles",
+        "Preview Dice jobs"
+      ],
+      "headingOrderMatches": true,
+      "interactive": {
+        "count": 42,
+        "allWithinWidth": true,
+        "outsideWidth": []
+      },
+      "overflowers": [],
+      "scrollRegions": [],
+      "visibleLandmarks": [
+        {
+          "tag": "NAV",
+          "cls": "mobile-bottom-nav",
+          "rect": {
+            "left": 0,
+            "top": 385,
+            "right": 720,
+            "bottom": 450,
+            "width": 720,
+            "height": 65,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "fixed",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "MAIN",
+          "cls": "",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 2379.984375,
+            "width": 720,
+            "height": 2379.984375,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "HEADER",
+          "cls": "app-topbar",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 252,
+            "width": 720,
+            "height": 252,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "sticky",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "FOOTER",
+          "cls": "",
+          "rect": {
+            "left": 16,
+            "top": 2282.609375,
+            "right": 704,
+            "bottom": 2355.984375,
+            "width": 688,
+            "height": 73.375,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        }
+      ],
+      "bodyChildren": [
+        {
+          "tag": "DIV",
+          "id": "root",
+          "cls": ""
+        }
+      ],
+      "pageTextHead": "Skip to main content Dashboard Jobs 6 Applications 1 Review Queue More Find your next opportunity. Active profile Select a profile Morgan Example New profile Language English Spanish Manual review only External submission OFF Resume first-run setup (3/10) Real applications require your own manual review and submission. This workspace cannot submit to an external employer. Jobs Showing 6 jobs on page 1 \u00b7 matching uses approved facts Capture a job Refresh matches Search jobs Filters Select Cedar Labs Platform Engineer Remote Remote 100/100 \u2014 Exceptional Match Pay Not reported Application provider route \u00b7 0 postings Posted Unknown DISCOVERY SOURCE Not recorded APPLICATION PROVIDER greenhouse Route-provider metadata does not prove verified ATS support. Select Brightline Works Product Operations Lead Remote Remote 91/100 \u2014 Excellent Match Pay Not reported Application provider route \u00b7 0 postings Posted Unknown DISCOVERY SOURCE Not recorded APPLICATION PROVIDER greenhouse Route-provider metadata does not prove verified ATS support. Select Harborlight Systems Data Engineer Remote Remote 82/100 \u2014 Strong Match Pay Not reported Application provider route \u00b7 0 postings Posted Unknown DISCOVERY ",
+      "route": "Jobs",
+      "theme": "dark",
+      "profile": "fixture",
+      "wizardHidden": true,
+      "screenshots": [
+        "jobs-200-1440x900-dark.png"
+      ],
+      "keyActions": [
+        {
+          "name": "Search jobs input",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 306.8,
+            "width": 583.92,
+            "height": 44
+          }
+        },
+        {
+          "name": "Filters",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": "false",
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 611.92,
+            "y": 306.8,
+            "width": 92.08,
+            "height": 44
+          }
+        },
+        {
+          "name": "First job card",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 60,
+            "y": 198.8,
+            "width": 644,
+            "height": 259.41
+          }
+        },
+        {
+          "name": "Search tools and history",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 306.61,
+            "width": 688,
+            "height": 45
+          }
+        },
+        {
+          "name": "Capture a job",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 306.8,
+            "width": 340,
+            "height": 44
+          }
+        },
+        {
+          "name": "Refresh matches",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 364,
+            "y": 306.8,
+            "width": 340,
+            "height": 44
+          }
+        }
+      ],
+      "interactionChecks": [
+        {
+          "action": "Filters",
+          "result": "toggled",
+          "ariaExpanded": "true",
+          "advancedVisible": false,
+          "dialogVisible": true,
+          "dialog": {
+            "left": 0,
+            "top": 63,
+            "right": 720,
+            "bottom": 450,
+            "width": 720,
+            "height": 387,
+            "scrollWidth": 718,
+            "clientWidth": 718,
+            "overflowX": 0
+          },
+          "overflowX": 0
+        }
+      ],
+      "external": [],
+      "writes": [],
+      "readOnlyPosts": [],
+      "pageErrors": []
+    },
+    "applications-dark": {
+      "url": "http://127.0.0.1:52338/",
+      "title": "MJobs \u00b7 Local workspace",
+      "viewport": {
+        "innerWidth": 720,
+        "innerHeight": 450,
+        "devicePixelRatio": 2,
+        "outerWidth": 720,
+        "outerHeight": 450
+      },
+      "document": {
+        "scrollWidth": 720,
+        "clientWidth": 720,
+        "scrollHeight": 3538,
+        "bodyScrollWidth": 720,
+        "overflowX": 0
+      },
+      "mainRect": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 3461.8125,
+        "width": 720,
+        "height": 3461.8125,
+        "display": "block",
+        "visibility": "visible",
+        "position": "static",
+        "overflowX": "visible"
+      },
+      "topbar": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 252,
+        "width": 720,
+        "height": 252,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "sticky",
+        "overflowX": "visible"
+      },
+      "bottomNav": {
+        "left": 0,
+        "top": 385,
+        "right": 720,
+        "bottom": 450,
+        "width": 720,
+        "height": 65,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "fixed",
+        "overflowX": "visible"
+      },
+      "bottomNavVisible": true,
+      "safety": {
+        "exists": true,
+        "visible": true,
+        "rect": {
+          "left": 16,
+          "top": 190,
+          "right": 188.328125,
+          "bottom": 241,
+          "width": 172.328125,
+          "height": 51,
+          "display": "flex",
+          "visibility": "visible",
+          "position": "static",
+          "overflowX": "visible"
+        },
+        "text": "Manual review only External submission OFF",
+        "hit": {
+          "x": 102.1640625,
+          "y": 215.5,
+          "hitTag": "SMALL",
+          "hitSelf": true
+        }
+      },
+      "headings": [
+        {
+          "i": 0,
+          "tag": "H1",
+          "text": "Track application progress.",
+          "top": 10,
+          "left": 16
+        },
+        {
+          "i": 1,
+          "tag": "H2",
+          "text": "Applications",
+          "top": 399,
+          "left": 16
+        },
+        {
+          "i": 2,
+          "tag": "H2",
+          "text": "1 logged application",
+          "top": 905,
+          "left": 16
+        },
+        {
+          "i": 3,
+          "tag": "H3",
+          "text": "Not tracked 1",
+          "top": 961.296875,
+          "left": 16
+        },
+        {
+          "i": 4,
+          "tag": "H2",
+          "text": "Your paper trail.",
+          "top": 1289.078125,
+          "left": 292
+        },
+        {
+          "i": 5,
+          "tag": "H2",
+          "text": "Log an application completed outside MJobs",
+          "top": 1475.078125,
+          "left": 16
+        },
+        {
+          "i": 6,
+          "tag": "H2",
+          "text": "Pipeline workbench",
+          "top": 1641.765625,
+          "left": 16
+        },
+        {
+          "i": 7,
+          "tag": "H3",
+          "text": "Needs scoring",
+          "top": 2039.15625,
+          "left": 16
+        },
+        {
+          "i": 8,
+          "tag": "H3",
+          "text": "Cloud Administrator",
+          "top": 2088.15625,
+          "left": 16
+        },
+        {
+          "i": 9,
+          "tag": "H3",
+          "text": "Senior Data Analyst",
+          "top": 2251.9375,
+          "left": 16
+        },
+        {
+          "i": 10,
+          "tag": "H3",
+          "text": "Needs review",
+          "top": 2471.71875,
+          "left": 16
+        },
+        {
+          "i": 11,
+          "tag": "H3",
+          "text": "Data Engineer",
+          "top": 2520.71875,
+          "left": 16
+        },
+        {
+          "i": 12,
+          "tag": "H3",
+          "text": "Technical Writer",
+          "top": 2684.5,
+          "left": 16
+        },
+        {
+          "i": 13,
+          "tag": "H3",
+          "text": "Ready to prepare",
+          "top": 2860.28125,
+          "left": 16
+        },
+        {
+          "i": 14,
+          "tag": "H3",
+          "text": "Platform Engineer",
+          "top": 2909.28125,
+          "left": 16
+        },
+        {
+          "i": 15,
+          "tag": "H3",
+          "text": "Product Operations Lead",
+          "top": 3117.0625,
+          "left": 16
+        }
+      ],
+      "headingsDomOrder": [
+        "Track application progress.",
+        "Applications",
+        "1 logged application",
+        "Not tracked 1",
+        "Your paper trail.",
+        "Log an application completed outside MJobs",
+        "Pipeline workbench",
+        "Needs scoring",
+        "Cloud Administrator",
+        "Senior Data Analyst",
+        "Needs review",
+        "Data Engineer",
+        "Technical Writer",
+        "Ready to prepare",
+        "Platform Engineer",
+        "Product Operations Lead"
+      ],
+      "headingsVisualOrder": [
+        "Track application progress.",
+        "Applications",
+        "1 logged application",
+        "Not tracked 1",
+        "Your paper trail.",
+        "Log an application completed outside MJobs",
+        "Pipeline workbench",
+        "Needs scoring",
+        "Cloud Administrator",
+        "Senior Data Analyst",
+        "Needs review",
+        "Data Engineer",
+        "Technical Writer",
+        "Ready to prepare",
+        "Platform Engineer",
+        "Product Operations Lead"
+      ],
+      "headingOrderMatches": true,
+      "interactive": {
+        "count": 35,
+        "allWithinWidth": true,
+        "outsideWidth": []
+      },
+      "overflowers": [],
+      "scrollRegions": [],
+      "visibleLandmarks": [
+        {
+          "tag": "NAV",
+          "cls": "mobile-bottom-nav",
+          "rect": {
+            "left": 0,
+            "top": 385,
+            "right": 720,
+            "bottom": 450,
+            "width": 720,
+            "height": 65,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "fixed",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "MAIN",
+          "cls": "",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 3461.8125,
+            "width": 720,
+            "height": 3461.8125,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "HEADER",
+          "cls": "app-topbar",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 252,
+            "width": 720,
+            "height": 252,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "sticky",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "FOOTER",
+          "cls": "",
+          "rect": {
+            "left": 16,
+            "top": 3364.4375,
+            "right": 704,
+            "bottom": 3437.8125,
+            "width": 688,
+            "height": 73.375,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        }
+      ],
+      "bodyChildren": [
+        {
+          "tag": "DIV",
+          "id": "root",
+          "cls": ""
+        }
+      ],
+      "pageTextHead": "Skip to main content Dashboard Jobs 6 Applications 1 Review Queue More Track application progress. Active profile Select a profile Morgan Example New profile Language English Spanish Manual review only External submission OFF Resume first-run setup (3/10) Real applications require your own manual review and submission. This workspace cannot submit to an external employer. Applications 1 logged application. Review saved documents, update reported stages, and track your paper trail. Log external application Logged 1 Needs attention 0 Prepared 1 Externally reported 0 List view Board view 0 applications selected Generate documents for selected applications Change selected status Choose a status Not tracked Saved Ready Applied (reported by you) Recruiter contact Interview Technical interview Final interview Offer Rejected Withdrawn Change status for selected applications 1 logged application Stages below are manual reports. They do not verify activity on an employer\u2019s site. Not tracked 1 Select Role, status, and origin Select Senior Data Analyst Northstar Metrics Prepared Manual only Channel: Greenhouse \u00b7 synthetic PREPARED \u00b7 documents v1 Your paper trail. Select an application to downl",
+      "route": "Applications",
+      "theme": "dark",
+      "profile": "fixture",
+      "wizardHidden": true,
+      "screenshots": [
+        "applications-200-1440x900-dark.png"
+      ],
+      "keyActions": [
+        {
+          "name": "Log external application",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 308.5,
+            "width": 688,
+            "height": 40
+          }
+        },
+        {
+          "name": "List view",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": "true",
+          "trialClick": "ok",
+          "box": {
+            "x": 20,
+            "y": 306.5,
+            "width": 339,
+            "height": 44
+          }
+        },
+        {
+          "name": "Board view",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": "false",
+          "trialClick": "ok",
+          "box": {
+            "x": 361,
+            "y": 306.5,
+            "width": 339,
+            "height": 44
+          }
+        },
+        {
+          "name": "Application row",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 28,
+            "y": 261.3,
+            "width": 664,
+            "height": 135.78
+          }
+        },
+        {
+          "name": "External application disclosure",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": "false",
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 305.08,
+            "width": 688,
+            "height": 47.5
+          }
+        },
+        {
+          "name": "Prepare application documents",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 307.06,
+            "width": 688,
+            "height": 44
+          }
+        }
+      ],
+      "interactionChecks": [
+        {
+          "action": "Board view",
+          "result": "pressed",
+          "ariaPressed": "true",
+          "overflowX": 0,
+          "scrollRegions": []
+        },
+        {
+          "action": "List view",
+          "result": "pressed",
+          "ariaPressed": "true"
+        },
+        {
+          "action": "External application disclosure",
+          "result": "toggled",
+          "ariaExpanded": "true",
+          "companyVisible": true,
+          "closedAriaExpanded": "false",
+          "overflowX": 0
+        }
+      ],
+      "external": [],
+      "writes": [],
+      "readOnlyPosts": [],
+      "pageErrors": []
+    },
+    "settings-dark": {
+      "url": "http://127.0.0.1:52338/",
+      "title": "MJobs \u00b7 Local workspace",
+      "viewport": {
+        "innerWidth": 720,
+        "innerHeight": 450,
+        "devicePixelRatio": 2,
+        "outerWidth": 720,
+        "outerHeight": 450
+      },
+      "document": {
+        "scrollWidth": 720,
+        "clientWidth": 720,
+        "scrollHeight": 6625,
+        "bodyScrollWidth": 720,
+        "overflowX": 0
+      },
+      "mainRect": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 6549.375,
+        "width": 720,
+        "height": 6549.375,
+        "display": "block",
+        "visibility": "visible",
+        "position": "static",
+        "overflowX": "visible"
+      },
+      "topbar": {
+        "left": 0,
+        "top": 0,
+        "right": 720,
+        "bottom": 252,
+        "width": 720,
+        "height": 252,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "sticky",
+        "overflowX": "visible"
+      },
+      "bottomNav": {
+        "left": 0,
+        "top": 385,
+        "right": 720,
+        "bottom": 450,
+        "width": 720,
+        "height": 65,
+        "display": "grid",
+        "visibility": "visible",
+        "position": "fixed",
+        "overflowX": "visible"
+      },
+      "bottomNavVisible": true,
+      "safety": {
+        "exists": true,
+        "visible": true,
+        "rect": {
+          "left": 16,
+          "top": 190,
+          "right": 188.328125,
+          "bottom": 241,
+          "width": 172.328125,
+          "height": 51,
+          "display": "flex",
+          "visibility": "visible",
+          "position": "static",
+          "overflowX": "visible"
+        },
+        "text": "Manual review only External submission OFF",
+        "hit": {
+          "x": 102.1640625,
+          "y": 215.5,
+          "hitTag": "SMALL",
+          "hitSelf": true
+        }
+      },
+      "headings": [
+        {
+          "i": 0,
+          "tag": "H1",
+          "text": "Configure workspace settings.",
+          "top": 10,
+          "left": 16
+        },
+        {
+          "i": 1,
+          "tag": "H2",
+          "text": "Workspace & AI settings",
+          "top": 322,
+          "left": 16
+        },
+        {
+          "i": 2,
+          "tag": "H2",
+          "text": "AI task configuration",
+          "top": 719.5,
+          "left": 16
+        },
+        {
+          "i": 3,
+          "tag": "H3",
+          "text": "No-AI fallback modes",
+          "top": 3303.109375,
+          "left": 16
+        },
+        {
+          "i": 4,
+          "tag": "H2",
+          "text": "Provider credentials",
+          "top": 3930.859375,
+          "left": 16
+        },
+        {
+          "i": 5,
+          "tag": "H2",
+          "text": "AI cost controls",
+          "top": 4832.234375,
+          "left": 16
+        },
+        {
+          "i": 6,
+          "tag": "H3",
+          "text": "Profile AI usage",
+          "top": 5868.6875,
+          "left": 16
+        },
+        {
+          "i": 7,
+          "tag": "H3",
+          "text": "AI evaluation history",
+          "top": 6137.5625,
+          "left": 16
+        },
+        {
+          "i": 8,
+          "tag": "H2",
+          "text": "No saved evaluations",
+          "top": 6236.5625,
+          "left": 270.109375
+        }
+      ],
+      "headingsDomOrder": [
+        "Configure workspace settings.",
+        "Workspace & AI settings",
+        "AI task configuration",
+        "No-AI fallback modes",
+        "Provider credentials",
+        "AI cost controls",
+        "Profile AI usage",
+        "AI evaluation history",
+        "No saved evaluations"
+      ],
+      "headingsVisualOrder": [
+        "Configure workspace settings.",
+        "Workspace & AI settings",
+        "AI task configuration",
+        "No-AI fallback modes",
+        "Provider credentials",
+        "AI cost controls",
+        "Profile AI usage",
+        "AI evaluation history",
+        "No saved evaluations"
+      ],
+      "headingOrderMatches": true,
+      "interactive": {
+        "count": 43,
+        "allWithinWidth": true,
+        "outsideWidth": []
+      },
+      "overflowers": [],
+      "scrollRegions": [],
+      "visibleLandmarks": [
+        {
+          "tag": "NAV",
+          "cls": "mobile-bottom-nav",
+          "rect": {
+            "left": 0,
+            "top": 385,
+            "right": 720,
+            "bottom": 450,
+            "width": 720,
+            "height": 65,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "fixed",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "MAIN",
+          "cls": "",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 6549.375,
+            "width": 720,
+            "height": 6549.375,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "HEADER",
+          "cls": "app-topbar",
+          "rect": {
+            "left": 0,
+            "top": 0,
+            "right": 720,
+            "bottom": 252,
+            "width": 720,
+            "height": 252,
+            "display": "grid",
+            "visibility": "visible",
+            "position": "sticky",
+            "overflowX": "visible"
+          }
+        },
+        {
+          "tag": "FOOTER",
+          "cls": "",
+          "rect": {
+            "left": 16,
+            "top": 6452,
+            "right": 704,
+            "bottom": 6525.375,
+            "width": 688,
+            "height": 73.375,
+            "display": "block",
+            "visibility": "visible",
+            "position": "static",
+            "overflowX": "visible"
+          }
+        }
+      ],
+      "bodyChildren": [
+        {
+          "tag": "DIV",
+          "id": "root",
+          "cls": ""
+        }
+      ],
+      "pageTextHead": "Skip to main content Dashboard Jobs 6 Applications 1 Review Queue More \u00b7 Settings Configure workspace settings. Active profile Select a profile Morgan Example New profile Language English Spanish Manual review only External submission OFF Resume first-run setup (3/10) Workspace & AI settings Per-profile AI model routing, encrypted credentials, and deterministic cost caps. Profile backups and data export live on Profile. Profile & backups Active profile Morgan Example AI tasks enabled 0 of 7 Saved credentials 0 of 2 Score threshold \u2265 75 External apply OFF \u00b7 Review only AI task configuration Choose a provider and model independently for each task and profile. Ollama uses the configured loopback-only local service. Saving a selection does not make a model call. Save AI task settings Job parsing Extracts structured fields from captured postings. Disabled Fallback: deterministic Job parsing provider Disabled or local Ollama. Disabled Ollama (local) Job parsing model Select a provider to enter a model ID. Job scoring Advisory match review; OpenAI uses this profile\u2019s saved key when available. Disabled Fallback: deterministic Job scoring provider Disabled, local Ollama, or OpenAI. Disabled",
+      "route": "Settings",
+      "theme": "dark",
+      "profile": "fixture",
+      "wizardHidden": true,
+      "screenshots": [
+        "settings-200-1440x900-dark.png"
+      ],
+      "keyActions": [
+        {
+          "name": "Profile & backups",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 308.5,
+            "width": 688,
+            "height": 40
+          }
+        },
+        {
+          "name": "Save AI task settings",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 309.19,
+            "width": 688,
+            "height": 40
+          }
+        },
+        {
+          "name": "Job parsing provider",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 306.78,
+            "width": 688,
+            "height": 44
+          }
+        },
+        {
+          "name": "Preview AI work plan",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 16,
+            "y": 309.02,
+            "width": 347.62,
+            "height": 40
+          }
+        },
+        {
+          "name": "Save AI cost policy",
+          "count": 1,
+          "visible": true,
+          "enabled": true,
+          "ariaExpanded": null,
+          "ariaPressed": null,
+          "trialClick": "ok",
+          "box": {
+            "x": 371.62,
+            "y": 309.02,
+            "width": 332.38,
+            "height": 40
+          }
+        }
+      ],
+      "interactionChecks": [
+        {
+          "action": "Job parsing provider select",
+          "result": "changed locally",
+          "modelEnabledAfterOllama": true,
+          "modelDisabledAfterRestore": true
+        }
+      ],
+      "external": [],
+      "writes": [],
+      "readOnlyPosts": [],
+      "pageErrors": []
+    }
+  },
+  "shortHeightProbe": {
+    "url": "http://127.0.0.1:52338/",
+    "title": "MJobs \u00b7 Local workspace",
+    "viewport": {
+      "innerWidth": 390,
+      "innerHeight": 320,
+      "devicePixelRatio": 1,
+      "outerWidth": 390,
+      "outerHeight": 320
+    },
+    "document": {
+      "scrollWidth": 390,
+      "clientWidth": 390,
+      "scrollHeight": 3450,
+      "bodyScrollWidth": 390,
+      "overflowX": 0
+    },
+    "mainRect": {
+      "left": 0,
+      "top": 0,
+      "right": 390,
+      "bottom": 3373.671875,
+      "width": 390,
+      "height": 3373.671875,
+      "display": "block",
+      "visibility": "visible",
+      "position": "static",
+      "overflowX": "visible"
+    },
+    "topbar": {
+      "left": 0,
+      "top": 0,
+      "right": 390,
+      "bottom": 232,
+      "width": 390,
+      "height": 232,
+      "display": "grid",
+      "visibility": "visible",
+      "position": "sticky",
+      "overflowX": "visible"
+    },
+    "bottomNav": {
+      "left": 0,
+      "top": 254.625,
+      "right": 390,
+      "bottom": 320,
+      "width": 390,
+      "height": 65.375,
+      "display": "grid",
+      "visibility": "visible",
+      "position": "fixed",
+      "overflowX": "visible"
+    },
+    "bottomNavVisible": true,
+    "safety": {
+      "exists": true,
+      "visible": true,
+      "rect": {
+        "left": 118.390625,
+        "top": 170,
+        "right": 290.71875,
+        "bottom": 221,
+        "width": 172.328125,
+        "height": 51,
+        "display": "flex",
+        "visibility": "visible",
+        "position": "static",
+        "overflowX": "visible"
+      },
+      "text": "Manual review only External submission OFF",
+      "hit": {
+        "x": 204.5546875,
+        "y": 195.5,
+        "hitTag": "SMALL",
+        "hitSelf": true
+      }
+    },
+    "headings": [
+      {
+        "i": 0,
+        "tag": "H1",
+        "text": "Your opportunities at a glance.",
+        "top": 10,
+        "left": 16
+      },
+      {
+        "i": 1,
+        "tag": "H2",
+        "text": "Next in this search",
+        "top": 302,
+        "left": 16
+      },
+      {
+        "i": 2,
+        "tag": "H2",
+        "text": "Recent source activity",
+        "top": 1521.921875,
+        "left": 16
+      },
+      {
+        "i": 3,
+        "tag": "H2",
+        "text": "No sources configured yet",
+        "top": 1676.921875,
+        "left": 83.921875
+      },
+      {
+        "i": 4,
+        "tag": "H2",
+        "text": "Dashboard metrics",
+        "top": 1890.921875,
+        "left": 16
+      },
+      {
+        "i": 5,
+        "tag": "H3",
+        "text": "Workspace totals",
+        "top": 2110.3125,
+        "left": 16
+      },
+      {
+        "i": 6,
+        "tag": "H3",
+        "text": "Jobs discovered today",
+        "top": 2173.109375,
+        "left": 16
+      },
+      {
+        "i": 7,
+        "tag": "H3",
+        "text": "Unique jobs",
+        "top": 2234.90625,
+        "left": 16
+      },
+      {
+        "i": 8,
+        "tag": "H3",
+        "text": "Duplicates merged",
+        "top": 2296.703125,
+        "left": 16
+      },
+      {
+        "i": 9,
+        "tag": "H3",
+        "text": "New companies",
+        "top": 2358.5,
+        "left": 16
+      },
+      {
+        "i": 10,
+        "tag": "H3",
+        "text": "Direct company sources added",
+        "top": 2420.296875,
+        "left": 16
+      },
+      {
+        "i": 11,
+        "tag": "H3",
+        "text": "Selected profile outcomes",
+        "top": 2494.09375,
+        "left": 16
+      },
+      {
+        "i": 12,
+        "tag": "H3",
+        "text": "Strong matches",
+        "top": 2556.890625,
+        "left": 16
+      },
+      {
+        "i": 13,
+        "tag": "H3",
+        "text": "Applications prepared",
+        "top": 2618.6875,
+        "left": 16
+      },
+      {
+        "i": 14,
+        "tag": "H3",
+        "text": "Applications submitted",
+        "top": 2697.28125,
+        "left": 16
+      },
+      {
+        "i": 15,
+        "tag": "H3",
+        "text": "Confirmations reported by you",
+        "top": 2759.078125,
+        "left": 16
+      },
+      {
+        "i": 16,
+        "tag": "H3",
+        "text": "Manual reviews",
+        "top": 2837.671875,
+        "left": 16
+      },
+      {
+        "i": 17,
+        "tag": "H3",
+        "text": "Interviews",
+        "top": 2916.265625,
+        "left": 16
+      },
+      {
+        "i": 18,
+        "tag": "H3",
+        "text": "Offers",
+        "top": 2978.0625,
+        "left": 16
+      },
+      {
+        "i": 19,
+        "tag": "H2",
+        "text": "Task reminders",
+        "top": 3098.859375,
+        "left": 45
+      }
+    ],
+    "headingsDomOrder": [
+      "Your opportunities at a glance.",
+      "Next in this search",
+      "Recent source activity",
+      "No sources configured yet",
+      "Dashboard metrics",
+      "Workspace totals",
+      "Jobs discovered today",
+      "Unique jobs",
+      "Duplicates merged",
+      "New companies",
+      "Direct company sources added",
+      "Selected profile outcomes",
+      "Strong matches",
+      "Applications prepared",
+      "Applications submitted",
+      "Confirmations reported by you",
+      "Manual reviews",
+      "Interviews",
+      "Offers",
+      "Task reminders"
+    ],
+    "headingsVisualOrder": [
+      "Your opportunities at a glance.",
+      "Next in this search",
+      "Recent source activity",
+      "No sources configured yet",
+      "Dashboard metrics",
+      "Workspace totals",
+      "Jobs discovered today",
+      "Unique jobs",
+      "Duplicates merged",
+      "New companies",
+      "Direct company sources added",
+      "Selected profile outcomes",
+      "Strong matches",
+      "Applications prepared",
+      "Applications submitted",
+      "Confirmations reported by you",
+      "Manual reviews",
+      "Interviews",
+      "Offers",
+      "Task reminders"
+    ],
+    "headingOrderMatches": true,
+    "interactive": {
+      "count": 21,
+      "allWithinWidth": true,
+      "outsideWidth": []
+    },
+    "overflowers": [],
+    "scrollRegions": [],
+    "visibleLandmarks": [
+      {
+        "tag": "NAV",
+        "cls": "mobile-bottom-nav",
+        "rect": {
+          "left": 0,
+          "top": 254.625,
+          "right": 390,
+          "bottom": 320,
+          "width": 390,
+          "height": 65.375,
+          "display": "grid",
+          "visibility": "visible",
+          "position": "fixed",
+          "overflowX": "visible"
+        }
+      },
+      {
+        "tag": "MAIN",
+        "cls": "",
+        "rect": {
+          "left": 0,
+          "top": 0,
+          "right": 390,
+          "bottom": 3373.671875,
+          "width": 390,
+          "height": 3373.671875,
+          "display": "block",
+          "visibility": "visible",
+          "position": "static",
+          "overflowX": "visible"
+        }
+      },
+      {
+        "tag": "HEADER",
+        "cls": "app-topbar",
+        "rect": {
+          "left": 0,
+          "top": 0,
+          "right": 390,
+          "bottom": 232,
+          "width": 390,
+          "height": 232,
+          "display": "grid",
+          "visibility": "visible",
+          "position": "sticky",
+          "overflowX": "visible"
+        }
+      },
+      {
+        "tag": "FOOTER",
+        "cls": "",
+        "rect": {
+          "left": 16,
+          "top": 3257.109375,
+          "right": 374,
+          "bottom": 3349.671875,
+          "width": 358,
+          "height": 92.5625,
+          "display": "block",
+          "visibility": "visible",
+          "position": "static",
+          "overflowX": "visible"
+        }
+      }
+    ],
+    "bodyChildren": [
+      {
+        "tag": "DIV",
+        "id": "root",
+        "cls": ""
+      }
+    ],
+    "pageTextHead": "Skip to main content Dashboard Jobs 6 Applications 1 Review Queue More Your opportunities at a glance. Active profile Select a profile Morgan Example New profile Language English Spanish Manual review only External submission OFF Resume first-run setup (3/10) Next in this search Highest-ranked roles from your current jobs list. Open a row to review evidence and details. Open jobs Active profile Morgan Example Visible jobs (profile) 6 Applications 1 Awaiting review Review queue Enabled sources 0 Role and company Match Pay Source Platform Engineer Cedar Labs, Remote 100/100 \u2014 Exceptional Match Pay not listed greenhouse Product Operations Lead Brightline Works, Remote 91/100 \u2014 Excellent Match Pay not listed greenhouse Data Engineer Harborlight Systems, Remote 82/100 \u2014 Strong Match Pay not listed greenhouse Technical Writer Fieldnote Studio, Remote 64/100 \u2014 Possible Match Pay not listed greenhouse Cloud Administrator Example Systems Inc., Remote Not scored Pay not listed greenhouse Recent source activity Latest status and observed batch counts from configured discovery sources. No sources configured yet Add or enable an authorized source to track collection status and observed postings",
+    "theme": "light",
+    "route": "Dashboard",
+    "viewportLabel": "390x320 CSS",
+    "exploratory": true,
+    "external": [],
+    "writes": [],
+    "pageErrors": []
+  }
+}

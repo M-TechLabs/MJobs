@@ -20,6 +20,7 @@ from packages.persistence.store import Store
 from services.discovery.search_profiles import save_search_profile
 from services.discovery.sources.collect import configure_source
 from tests.integration.test_spine import PROFILE
+from tests.browser.jobs_ui import open_job_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -90,6 +91,7 @@ class JobsManualCollectionBrowserTests(unittest.TestCase):
         expect(saved_search.locator("option[value='manual-search']")).to_have_count(1)
         saved_search.select_option("manual-search")
         expect(saved_search).to_have_value("manual-search")
+        open_job_tools(page)
         panel = page.locator('section[aria-label="Collect jobs for saved search"]:visible').first
         expect(panel).to_be_visible()
         page.wait_for_load_state("networkidle")

@@ -10,8 +10,33 @@ import type { IconName } from './icons';
 import { RouteDestinationExplanation, type RouteExplanationData } from './route-destination-explanation';
 import { Button, EmptyState, StatusChip } from './ui/components';
 import { SavedLetterClaimSources } from './company-claim-sources';
+import type { MessageCatalog } from './i18n/catalog';
 
 export type ApplicationsViewMode = 'list' | 'board';
+
+type ApplicationStateLabels = MessageCatalog['applications']['states'];
+
+const APPLICATION_STATE_LABEL_KEYS: Record<string, keyof ApplicationStateLabels> = {
+  PREPARED: 'prepared',
+  DRY_RUN_COMPLETE: 'dryRunComplete',
+  READY_TO_SUBMIT: 'readyToReview',
+  SUBMITTED: 'submitted',
+  EXTERNALLY_APPLIED: 'externallyApplied',
+  CONFIRMED: 'confirmed',
+  AUTH_REQUIRED: 'authRequired',
+  USER_INTERVENTION_REQUIRED: 'userInterventionRequired',
+  REVIEW_REQUIRED: 'reviewRequired',
+  BLOCKED: 'blocked',
+  FAILED: 'failed',
+  ERROR: 'failed',
+  DEAD_LETTERED: 'failed',
+  CANCELLED: 'cancelled',
+  QUEUED: 'queued',
+  RUNNING: 'inProgress',
+  PREPARING: 'inProgress',
+  IN_PROGRESS: 'inProgress',
+  PENDING: 'inProgress',
+};
 
 export type ApplicationLedgerItem = {
   id: string;
@@ -43,12 +68,17 @@ export type ApplicationReviewData = PreviewConfidenceApplication & {
   adapter_knowledge?: ApplicationAdapterKnowledge | null;
 };
 
-export function applicationStateMeta(state: string): {
+export function applicationStateMeta(state: string, stateLabels?: ApplicationStateLabels): {
   label: string;
   variant: 'current' | 'stale' | 'degraded' | 'attribute';
   icon?: IconName;
 } {
-  const normalized = (state || '').toUpperCase();
+  const normalized = (state || '').trim().toUpperCase();
+  const localized = (fallback: string) => {
+    if (!stateLabels) return fallback;
+    const key = APPLICATION_STATE_LABEL_KEYS[normalized];
+    return key ? stateLabels[key] : stateLabels.unknown;
+  };
   if (['PREPARED', 'DRY_RUN_COMPLETE', 'READY_TO_SUBMIT', 'SUBMITTED', 'EXTERNALLY_APPLIED', 'CONFIRMED'].includes(normalized)) {
     const label = normalized === 'EXTERNALLY_APPLIED'
       ? 'Externally applied'
@@ -61,7 +91,7 @@ export function applicationStateMeta(state: string): {
             : normalized === 'CONFIRMED'
               ? 'Confirmed'
               : 'Prepared';
-    return { label, variant: 'current', icon: 'check' };
+    return { label: localized(label), variant: 'current', icon: 'check' };
   }
   if (['AUTH_REQUIRED', 'USER_INTERVENTION_REQUIRED', 'REVIEW_REQUIRED', 'BLOCKED'].includes(normalized)) {
     const label = normalized === 'AUTH_REQUIRED'
@@ -71,23 +101,25 @@ export function applicationStateMeta(state: string): {
         : normalized === 'BLOCKED'
           ? 'Blocked'
           : 'Needs review';
-    return { label, variant: 'degraded', icon: 'warning' };
+    return { label: localized(label), variant: 'degraded', icon: 'warning' };
   }
   if (['FAILED', 'ERROR', 'CANCELLED', 'DEAD_LETTERED'].includes(normalized)) {
     const label = normalized === 'CANCELLED' ? 'Cancelled' : 'Failed';
-    return { label, variant: 'degraded', icon: 'warning' };
+    return { label: localized(label), variant: 'degraded', icon: 'warning' };
   }
   if (['QUEUED', 'RUNNING', 'PREPARING', 'IN_PROGRESS', 'PENDING'].includes(normalized)) {
     const label = normalized === 'QUEUED' ? 'Queued' : 'In progress';
-    return { label, variant: 'stale', icon: 'clock' };
+    return { label: localized(label), variant: 'stale', icon: 'clock' };
   }
+  const fallback = normalized
+    ? normalized
+      .split('_')
+      .filter(Boolean)
+      .map((part, index) => (index === 0 ? part[0] + part.slice(1).toLowerCase() : part.toLowerCase()))
+      .join(' ') || 'Unknown state'
+    : 'Unknown state';
   return {
-    label: normalized
-      ? normalized
-        .split('_')
-        .map((part, index) => (index === 0 ? part[0] + part.slice(1).toLowerCase() : part.toLowerCase()))
-        .join(' ')
-      : 'Unknown state',
+    label: localized(fallback),
     variant: 'attribute',
   };
 }

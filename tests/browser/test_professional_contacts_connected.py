@@ -188,6 +188,11 @@ class ProfessionalContactsConnectedBrowserTests(unittest.TestCase):
                     card = contacts.get_by_role("article", name="Contact Taylor Updated", exact=True)
                     expect(card).to_contain_text("Revision 2")
 
+                    links_details = card.locator("details.contact-links-disclosure")
+                    expect(card.get_by_label("Linked record ID", exact=True)).to_be_hidden()
+                    links_details.locator(":scope > summary").click()
+                    expect(card.get_by_label("Linked record ID", exact=True)).to_be_visible()
+
                     card.get_by_role("combobox", name=re.compile(r"^Link type\b")).select_option(
                         "application",
                     )
@@ -222,6 +227,10 @@ class ProfessionalContactsConnectedBrowserTests(unittest.TestCase):
                         expect(card).to_contain_text(f"{link_type}: {label}")
                         expect(card).to_contain_text(entity_id)
 
+                    history_details = card.locator("details.contact-history-disclosure")
+                    expect(card.get_by_label("Note or interaction summary", exact=True)).to_be_hidden()
+                    history_details.locator(":scope > summary").click()
+                    expect(card.get_by_label("Note or interaction summary", exact=True)).to_be_visible()
                     history = card.get_by_role("list", name="Interaction history for Taylor Updated", exact=True)
                     for when, note in (
                         ("2026-12-10T09:30", "First synthetic follow-up"),

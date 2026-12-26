@@ -1,0 +1,1339 @@
+{
+  "source_dispatch": "ctx_9eb9d2814758",
+  "source_task": "task_7cb3e49947ab",
+  "source_evidence_root": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d",
+  "source_scope": "Item 67 early matched visual comparisons: Dashboard and Pipeline only; exact redesign-only child c60fb22d vs parent aee5f116; local synthetic preview evidence; separate from frozen usability audit, structural review, Jobs/Automation/kit review and active combined UI composition.",
+  "generated_at": "metadata captured 2026-12-26T10:06:25.474720+00:00 to 2026-12-26T10:06:42.924617+00:00 (selected pairs; see metadata.json for all pairs)",
+  "provenance": {
+    "before_commit": "aee5f11686c2106e2f5abf0511a9205a65380141",
+    "before_tree": "6fa2e4b8869a8c387fa1bc2c667b097bc38735e5",
+    "before_apps_web_tree": "a3033b20467278171e0339f3f2a7c0823a8f1124",
+    "before_worktree": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-before-aee5f",
+    "before_dirty": false,
+    "after_commit": "c60fb22d3677e13083315bd771155ecc1bf2552b",
+    "after_tree": "5c3ed5183d7a0d775de1468cde6c70e9ea051ed5",
+    "after_apps_web_tree": "55fffa4bb31a8af11a333c9a662f69127eb60a70",
+    "after_worktree": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-after-c60fb",
+    "after_dirty": false,
+    "candidate_relation": "c60fb22d is exact redesign-only child of aee5f116 (parent check: true); separate from combined preview base 4657d5ec and not merged/included in the docs composition."
+  },
+  "source_files": {
+    "README.md": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/README.md",
+      "bytes": 13744,
+      "sha256": "7f824097fc10436ba99da5f3faf8ca8b0ebc356e0290705ec40d4e48c4bea9be"
+    },
+    "metadata.json": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/metadata.json",
+      "bytes": 43584,
+      "sha256": "7b879455a665e3650910e31b17c51be0d2e146b668da7a937d14603d274ed7e5"
+    },
+    "metadata-before.json": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/metadata-before.json",
+      "bytes": 115415,
+      "sha256": "bdac07a9967b93d3afe001da8e25952962c90bdd9f5be0e1ca65da0c13aef924"
+    },
+    "metadata-after.json": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/metadata-after.json",
+      "bytes": 126124,
+      "sha256": "f17e26e8d4cf92f63ae512f132380050a24eb9e1371a1d5c3ad5baff3473657f"
+    },
+    "capture.py": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/capture.py",
+      "bytes": 35773,
+      "sha256": "d5d0abbf59bb274b72dc90194c6e3cd155c7e6de24b74f1ef965fadcf4a9bc52"
+    }
+  },
+  "build": {
+    "package_lock_sha256": "c6a6f03dbf4b10754b65b8f00434d753a45acbe3fad37a588c8ecb8a4d96a866",
+    "before": {
+      "dist_index": "H:\\DEV\\Orca\\workspaces\\MJobs\\ui67-dashpipe-visual-before-aee5f\\apps\\web\\dist\\index.html",
+      "dist_index_sha256": "1638f32a774d5b286264a10bdce55517c39596adb3ccf36c75d4a7910b1e2ba2",
+      "assets": [
+        {
+          "name": "index-CQcYaQye.css",
+          "bytes": 266940,
+          "sha256": "ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+        },
+        {
+          "name": "index-m9WMXJ5T.js",
+          "bytes": 1835465,
+          "sha256": "86d00b03768c83cb00e32c8703e76eb40d0cad35112d3c82b4027e6e38f30464"
+        }
+      ],
+      "package_lock_sha256": "c6a6f03dbf4b10754b65b8f00434d753a45acbe3fad37a588c8ecb8a4d96a866",
+      "npm_ci": "pinned by package-lock.json in apps/web",
+      "build_command": "npm ci && npm run build"
+    },
+    "after": {
+      "dist_index": "H:\\DEV\\Orca\\workspaces\\MJobs\\ui67-dashpipe-visual-after-c60fb\\apps\\web\\dist\\index.html",
+      "dist_index_sha256": "99cbfb4b0c3e3df79f8eb79c56abca99ea53c86623f24022116fa7ae06220c72",
+      "assets": [
+        {
+          "name": "index-BD1FZCbc.css",
+          "bytes": 338468,
+          "sha256": "58107d6407d9ac201f9b9bab82e12a0366b912e012a53cb4e1b662c584f1c24f"
+        },
+        {
+          "name": "index-rfDoAxux.js",
+          "bytes": 1875552,
+          "sha256": "44f427848eef7fb3917a8e51b7748711edc30769332aed1c66969745f4d66555"
+        }
+      ],
+      "package_lock_sha256": "c6a6f03dbf4b10754b65b8f00434d753a45acbe3fad37a588c8ecb8a4d96a866",
+      "npm_ci": "pinned by package-lock.json in apps/web",
+      "build_command": "npm ci && npm run build"
+    },
+    "runtime": {
+      "before": {
+        "python": "3.12.10",
+        "playwright": "1.66.1",
+        "browser": "headless Chromium (Playwright bundled)",
+        "browser_ui_used": false,
+        "gui_dialogs": false
+      },
+      "after": {
+        "python": "3.12.10",
+        "playwright": "1.66.1",
+        "browser": "headless Chromium (Playwright bundled)",
+        "browser_ui_used": false,
+        "gui_dialogs": false
+      }
+    }
+  },
+  "fixture": {
+    "fixture_identical_before_after": true,
+    "summary": "Fictional profile fixture = Morgan Example (fixture@example.invalid), second Riley Sample; six fictional .example.invalid jobs (scores 100,91,82,64,52,unscored), six matches/routes/postings; two configured sources (Harborlight Careers HEALTHY, Cedar Labs Board DEGRADED synthetic timeout); one PREPARED synthetic application with resume + cover letter documents; one failed synthetic preparation operation; workspace_mode FIXTURE; external_submission_enabled false.",
+    "before_fixture": {
+      "profile": {
+        "id": "fixture",
+        "name": "Morgan Example",
+        "email": "fixture@example.invalid"
+      },
+      "second_profile": {
+        "id": "second",
+        "name": "Riley Sample",
+        "email": "riley@example.invalid"
+      },
+      "workspace_mode": "FIXTURE",
+      "external_submission_enabled": false,
+      "jobs": [
+        {
+          "id": "job-platform",
+          "title": "Platform Engineer",
+          "company": "Cedar Labs",
+          "score": 100,
+          "status": "ACTIVE",
+          "current_profile_score": true,
+          "salary": [
+            140000,
+            170000
+          ]
+        },
+        {
+          "id": "job-ops",
+          "title": "Product Operations Lead",
+          "company": "Brightline Works",
+          "score": 91,
+          "status": "ACTIVE",
+          "current_profile_score": true,
+          "salary": [
+            110000,
+            135000
+          ]
+        },
+        {
+          "id": "job-failed",
+          "title": "Data Engineer",
+          "company": "Harborlight Systems",
+          "score": 82,
+          "status": "ACTIVE",
+          "current_profile_score": true,
+          "salary": [
+            120000,
+            145000
+          ]
+        },
+        {
+          "id": "job-closed",
+          "title": "Technical Writer",
+          "company": "Fieldnote Studio",
+          "score": 64,
+          "status": "CLOSED",
+          "current_profile_score": true,
+          "salary": [
+            80000,
+            96000
+          ]
+        },
+        {
+          "id": "job-cloud",
+          "title": "Cloud Administrator",
+          "company": "Example Systems Inc.",
+          "score": 52,
+          "status": "ACTIVE",
+          "current_profile_score": false,
+          "salary": null
+        },
+        {
+          "id": "job-data",
+          "title": "Senior Data Analyst",
+          "company": "Northstar Metrics",
+          "score": null,
+          "status": "ACTIVE",
+          "current_profile_score": true,
+          "salary": null
+        }
+      ],
+      "sources": [
+        {
+          "id": "source-harborlight",
+          "name": "Harborlight Careers",
+          "provider": "greenhouse",
+          "health_status": "HEALTHY",
+          "enabled": true
+        },
+        {
+          "id": "source-cedar",
+          "name": "Cedar Labs Board",
+          "provider": "lever",
+          "health_status": "DEGRADED",
+          "last_error": "Synthetic timeout",
+          "enabled": true
+        }
+      ],
+      "application": {
+        "id": "app-data",
+        "job_id": "job-data",
+        "state": "PREPARED",
+        "documents": [
+          "resume",
+          "cover-letter"
+        ]
+      },
+      "operation": {
+        "id": "op-failed-preparation",
+        "kind": "PREPARE",
+        "job_id": "job-failed",
+        "state": "FAILED"
+      },
+      "dates": {
+        "today": "2026-12-26",
+        "yesterday": "2026-12-25",
+        "today_stamp": "2026-12-26T09:00:00+00:00"
+      }
+    },
+    "after_fixture": {
+      "profile": {
+        "id": "fixture",
+        "name": "Morgan Example",
+        "email": "fixture@example.invalid"
+      },
+      "second_profile": {
+        "id": "second",
+        "name": "Riley Sample",
+        "email": "riley@example.invalid"
+      },
+      "workspace_mode": "FIXTURE",
+      "external_submission_enabled": false,
+      "jobs": [
+        {
+          "id": "job-platform",
+          "title": "Platform Engineer",
+          "company": "Cedar Labs",
+          "score": 100,
+          "status": "ACTIVE",
+          "current_profile_score": true,
+          "salary": [
+            140000,
+            170000
+          ]
+        },
+        {
+          "id": "job-ops",
+          "title": "Product Operations Lead",
+          "company": "Brightline Works",
+          "score": 91,
+          "status": "ACTIVE",
+          "current_profile_score": true,
+          "salary": [
+            110000,
+            135000
+          ]
+        },
+        {
+          "id": "job-failed",
+          "title": "Data Engineer",
+          "company": "Harborlight Systems",
+          "score": 82,
+          "status": "ACTIVE",
+          "current_profile_score": true,
+          "salary": [
+            120000,
+            145000
+          ]
+        },
+        {
+          "id": "job-closed",
+          "title": "Technical Writer",
+          "company": "Fieldnote Studio",
+          "score": 64,
+          "status": "CLOSED",
+          "current_profile_score": true,
+          "salary": [
+            80000,
+            96000
+          ]
+        },
+        {
+          "id": "job-cloud",
+          "title": "Cloud Administrator",
+          "company": "Example Systems Inc.",
+          "score": 52,
+          "status": "ACTIVE",
+          "current_profile_score": false,
+          "salary": null
+        },
+        {
+          "id": "job-data",
+          "title": "Senior Data Analyst",
+          "company": "Northstar Metrics",
+          "score": null,
+          "status": "ACTIVE",
+          "current_profile_score": true,
+          "salary": null
+        }
+      ],
+      "sources": [
+        {
+          "id": "source-harborlight",
+          "name": "Harborlight Careers",
+          "provider": "greenhouse",
+          "health_status": "HEALTHY",
+          "enabled": true
+        },
+        {
+          "id": "source-cedar",
+          "name": "Cedar Labs Board",
+          "provider": "lever",
+          "health_status": "DEGRADED",
+          "last_error": "Synthetic timeout",
+          "enabled": true
+        }
+      ],
+      "application": {
+        "id": "app-data",
+        "job_id": "job-data",
+        "state": "PREPARED",
+        "documents": [
+          "resume",
+          "cover-letter"
+        ]
+      },
+      "operation": {
+        "id": "op-failed-preparation",
+        "kind": "PREPARE",
+        "job_id": "job-failed",
+        "state": "FAILED"
+      },
+      "dates": {
+        "today": "2026-12-26",
+        "yesterday": "2026-12-25",
+        "today_stamp": "2026-12-26T09:00:00+00:00"
+      }
+    }
+  },
+  "network_and_safety_checks": {
+    "network_guard_before": {
+      "non_loopback_requests": [],
+      "non_get_requests": [],
+      "local_origin": "http://127.0.0.1:62777",
+      "local_requests_get_only": true
+    },
+    "network_guard_after": {
+      "non_loopback_requests": [],
+      "non_get_requests": [],
+      "local_origin": "http://127.0.0.1:63444",
+      "local_requests_get_only": true
+    },
+    "selected_pair_checks": {
+      "before_after_safety_manualReviewOnly_externalSubmissionOff": true,
+      "before_pipeline_disclaimer_noNewCollection": true,
+      "after_pipeline_disclaimer_noNewCollection": true,
+      "local_get_count_each_capture": 27,
+      "non_loopback_requests": 0,
+      "non_get_requests": 0,
+      "page_errors": 0,
+      "console_errors": 0,
+      "failed_responses": 0,
+      "horizontal_overflow": false,
+      "note": "Per source metadata/README: across all 12 state captures 0 non-loopback/non-GET requests, 0 page/console errors, 0 failed responses; each capture made 27 local GET requests including static assets, loopback fixture API reads and synthetic loopback /readiness ready; no Docker/host service/browser UI real data used."
+    },
+    "synthetic_readiness_note": "A synthetic loopback GET /readiness (status ready) was used only to avoid an irrelevant degraded Redis/worker badge in this isolated preview; no live-service readiness is claimed."
+  },
+  "selected_pairs_observations": {
+    "narrow_observed_changes": [
+      "Navigation/shell rendered items 19 before -> 18 after on both selected pairs: duplicate AI Settings workspace-tools button absent after, Settings remains with AI Settings alias; daily-work order and mobile labels unchanged (report; DOM metadata confirms selected desktop nav counts 19 -> 18).",
+      "Dashboard 1440 light: before Dashboard overview -> standalone scope strip Awaiting review 0 -> Dashboard metrics first; after Next in this search leads, scope strip integrates into ranked-roles ledger header, five ranked roles and Recent source activity follow, Dashboard metrics moves below; Awaiting review cell renders Review queue action instead of numeric 0; same 12 metric cards and five ranked roles; setup deferred in both.",
+      "Pipeline 1440 light: same counts Needs scoring 2 / Needs review 2 / Ready to prepare 2 and six rows; stage counts change from non-interactive SPAN text to BUTTON filter pills with aria-pressed=false; before 6 inline blocker lists (9 visible reason texts) and openBlockers 6; after six closed-by-default native details summaries Readiness details N reason(s) with openBlockers 0 and visibleBlockerTexts preserved in DOM; same grouping, one application history row, Prepare/Open actions, Unknown score — not treated as zero, safety/disclaimer copy; no horizontal overflow.",
+      "Not claimed from selected 4: only the two 1440-light desktop overview pairs are copied/visually inspected here; source report also covers 390 mobile disclosure and 1440 dark pairs (12 source PNGs) but those 8 other source images are not copied or newly inspected in this docs continuation."
+    ],
+    "selected_pair_states": {
+      "dashboard-desktop-overview-light": {
+        "before": {
+          "file": "before/dashboard-desktop-overview-light.png",
+          "png": {
+            "width": 1440,
+            "height": 900,
+            "bytes": 136376,
+            "sha256": "a5936f2cf84bdbc46c5b74d4f20f9fb3d3fe1e556c84d3782ddb90ba8d60b7ba"
+          },
+          "captured_at_utc": "2026-12-26T10:06:39.257248+00:00",
+          "visibleNavCount": 19,
+          "safety": {
+            "manualReviewOnly": true,
+            "externalSubmissionOff": true,
+            "pipelineDisclaimer": false,
+            "noNewCollection": false
+          },
+          "documentSize": {
+            "scrollWidth": 1440,
+            "clientWidth": 1440,
+            "scrollHeight": 2247,
+            "viewportHeight": 900,
+            "scrollX": 0,
+            "scrollY": 0,
+            "horizontalOverflow": false
+          },
+          "page_errors": [],
+          "console_errors": [],
+          "failed_responses": [],
+          "network_local_request_count": 27,
+          "visibleNav": [
+            {
+              "text": "Dashboard",
+              "destination": "Dashboard",
+              "current": "page"
+            },
+            {
+              "text": "Jobs6",
+              "destination": "Jobs",
+              "current": null
+            },
+            {
+              "text": "Saved Searches",
+              "destination": "Jobs",
+              "current": null
+            },
+            {
+              "text": "Companies",
+              "destination": "Sources",
+              "current": null
+            },
+            {
+              "text": "Applications1",
+              "destination": "Applications",
+              "current": null
+            },
+            {
+              "text": "Review Queue",
+              "destination": "Review Queue",
+              "current": null
+            },
+            {
+              "text": "Documents",
+              "destination": "Documents",
+              "current": null
+            },
+            {
+              "text": "Automation",
+              "destination": "Automation",
+              "current": null
+            },
+            {
+              "text": "Sources",
+              "destination": "Sources",
+              "current": null
+            },
+            {
+              "text": "Analytics",
+              "destination": "Analytics",
+              "current": null
+            },
+            {
+              "text": "Settings",
+              "destination": "AI Settings",
+              "current": null
+            },
+            {
+              "text": "Diagnostics",
+              "destination": "Diagnostics",
+              "current": null
+            },
+            {
+              "text": "Pipeline",
+              "destination": "Pipeline",
+              "current": null
+            },
+            {
+              "text": "Profile",
+              "destination": "Profile",
+              "current": null
+            },
+            {
+              "text": "Career Stories",
+              "destination": "Career Stories",
+              "current": null
+            },
+            {
+              "text": "Contacts",
+              "destination": "Contacts",
+              "current": null
+            },
+            {
+              "text": "Learning",
+              "destination": "Learning",
+              "current": null
+            },
+            {
+              "text": "AI Settings",
+              "destination": "AI Settings",
+              "current": null
+            },
+            {
+              "text": "Activity",
+              "destination": "Activity",
+              "current": null
+            }
+          ],
+          "dashboard": {
+            "present": true,
+            "heading": "Dashboard overview",
+            "scopeItems": [
+              "Active profileMorgan Example",
+              "Visible jobs (profile)6",
+              "Applications1",
+              "Awaiting review0",
+              "Enabled sources2"
+            ],
+            "roleRows": [
+              "Platform EngineerCedar Labs, Remote",
+              "Product Operations LeadBrightline Works, Hybrid",
+              "Data EngineerHarborlight Systems, Remote",
+              "Technical WriterFieldnote Studio, On site",
+              "Cloud AdministratorExample Systems Inc., Hybrid"
+            ],
+            "sourceRows": 3,
+            "metricCards": 12,
+            "sectionOrder": [
+              "page-header",
+              "dashboard-scope-strip",
+              "ledger-section",
+              "ledger-section",
+              "ledger-section"
+            ],
+            "metricsAsOf": "As of 2026-12-26 (UTC). Submission, interview, and offer totals use your reported application statuses; local MOCK confirmations are excluded.",
+            "allJobsLink": ""
+          },
+          "pipeline": {
+            "present": false,
+            "heading": "",
+            "rowCount": 0,
+            "groupHeadings": [],
+            "filterChips": [],
+            "blockersInlineCount": 0,
+            "openBlockers": 0,
+            "visibleBlockerTexts": [],
+            "diagnosticsSummaries": [],
+            "historyPresent": false,
+            "historyRows": 0,
+            "historyText": "",
+            "disclaimer": "",
+            "headerNote": ""
+          }
+        },
+        "after": {
+          "file": "after/dashboard-desktop-overview-light.png",
+          "png": {
+            "width": 1440,
+            "height": 900,
+            "bytes": 139450,
+            "sha256": "a84a9744e30cd181d494afbfaef07914fbbcc5a973d88a4357b551f17de25bef"
+          },
+          "captured_at_utc": "2026-12-26T10:06:25.474720+00:00",
+          "visibleNavCount": 18,
+          "safety": {
+            "manualReviewOnly": true,
+            "externalSubmissionOff": true,
+            "pipelineDisclaimer": false,
+            "noNewCollection": false
+          },
+          "documentSize": {
+            "scrollWidth": 1440,
+            "clientWidth": 1440,
+            "scrollHeight": 2059,
+            "viewportHeight": 900,
+            "scrollX": 0,
+            "scrollY": 0,
+            "horizontalOverflow": false
+          },
+          "page_errors": [],
+          "console_errors": [],
+          "failed_responses": [],
+          "network_local_request_count": 27,
+          "visibleNav": [
+            {
+              "text": "Dashboard",
+              "destination": "Dashboard",
+              "current": "page"
+            },
+            {
+              "text": "Jobs6",
+              "destination": "Jobs",
+              "current": null
+            },
+            {
+              "text": "Saved Searches",
+              "destination": "Jobs",
+              "current": null
+            },
+            {
+              "text": "Companies",
+              "destination": "Sources",
+              "current": null
+            },
+            {
+              "text": "Applications1",
+              "destination": "Applications",
+              "current": null
+            },
+            {
+              "text": "Review Queue",
+              "destination": "Review Queue",
+              "current": null
+            },
+            {
+              "text": "Documents",
+              "destination": "Documents",
+              "current": null
+            },
+            {
+              "text": "Automation",
+              "destination": "Automation",
+              "current": null
+            },
+            {
+              "text": "Sources",
+              "destination": "Sources",
+              "current": null
+            },
+            {
+              "text": "Analytics",
+              "destination": "Analytics",
+              "current": null
+            },
+            {
+              "text": "Settings",
+              "destination": "AI Settings",
+              "current": null
+            },
+            {
+              "text": "Diagnostics",
+              "destination": "Diagnostics",
+              "current": null
+            },
+            {
+              "text": "Pipeline",
+              "destination": "Pipeline",
+              "current": null
+            },
+            {
+              "text": "Profile",
+              "destination": "Profile",
+              "current": null
+            },
+            {
+              "text": "Career Stories",
+              "destination": "Career Stories",
+              "current": null
+            },
+            {
+              "text": "Contacts",
+              "destination": "Contacts",
+              "current": null
+            },
+            {
+              "text": "Learning",
+              "destination": "Learning",
+              "current": null
+            },
+            {
+              "text": "Activity",
+              "destination": "Activity",
+              "current": null
+            }
+          ],
+          "dashboard": {
+            "present": true,
+            "heading": "Next in this search",
+            "scopeItems": [
+              "Active profileMorgan Example",
+              "Visible jobs (profile)6",
+              "Applications1",
+              "Awaiting reviewReview queue",
+              "Enabled sources2"
+            ],
+            "roleRows": [
+              "Platform EngineerCedar Labs, Remote",
+              "Product Operations LeadBrightline Works, Hybrid",
+              "Data EngineerHarborlight Systems, Remote",
+              "Technical WriterFieldnote Studio, On site",
+              "Cloud AdministratorExample Systems Inc., Hybrid"
+            ],
+            "sourceRows": 2,
+            "metricCards": 12,
+            "sectionOrder": [
+              "page-header",
+              "dashboard-scope-strip",
+              "record-table",
+              "ledger-section",
+              "ledger-section"
+            ],
+            "metricsAsOf": "As of 2026-12-26 (UTC). Submission, interview, and offer totals use your reported application statuses; local MOCK confirmations are excluded.",
+            "allJobsLink": ""
+          },
+          "pipeline": {
+            "present": false,
+            "heading": "",
+            "rowCount": 0,
+            "groupHeadings": [],
+            "filterChips": [],
+            "blockersInlineCount": 0,
+            "openBlockers": 0,
+            "visibleBlockerTexts": [],
+            "diagnosticsSummaries": [],
+            "historyPresent": false,
+            "historyRows": 0,
+            "historyText": "",
+            "disclaimer": "",
+            "headerNote": ""
+          }
+        }
+      },
+      "pipeline-desktop-overview-light": {
+        "before": {
+          "file": "before/pipeline-desktop-overview-light.png",
+          "png": {
+            "width": 1440,
+            "height": 900,
+            "bytes": 127531,
+            "sha256": "ab0928dc8b6f929c7e9d61465ad9b40959c1b0979b68012ee43bbf3a3724b9fe"
+          },
+          "captured_at_utc": "2026-12-26T10:06:42.924617+00:00",
+          "visibleNavCount": 19,
+          "safety": {
+            "manualReviewOnly": true,
+            "externalSubmissionOff": true,
+            "pipelineDisclaimer": true,
+            "noNewCollection": true
+          },
+          "documentSize": {
+            "scrollWidth": 1440,
+            "clientWidth": 1440,
+            "scrollHeight": 1685,
+            "viewportHeight": 900,
+            "scrollX": 0,
+            "scrollY": 0,
+            "horizontalOverflow": false
+          },
+          "page_errors": [],
+          "console_errors": [],
+          "failed_responses": [],
+          "network_local_request_count": 27,
+          "visibleNav": [
+            {
+              "text": "Dashboard",
+              "destination": "Dashboard",
+              "current": null
+            },
+            {
+              "text": "Jobs6",
+              "destination": "Jobs",
+              "current": null
+            },
+            {
+              "text": "Saved Searches",
+              "destination": "Jobs",
+              "current": null
+            },
+            {
+              "text": "Companies",
+              "destination": "Sources",
+              "current": null
+            },
+            {
+              "text": "Applications1",
+              "destination": "Applications",
+              "current": null
+            },
+            {
+              "text": "Review Queue",
+              "destination": "Review Queue",
+              "current": null
+            },
+            {
+              "text": "Documents",
+              "destination": "Documents",
+              "current": null
+            },
+            {
+              "text": "Automation",
+              "destination": "Automation",
+              "current": null
+            },
+            {
+              "text": "Sources",
+              "destination": "Sources",
+              "current": null
+            },
+            {
+              "text": "Analytics",
+              "destination": "Analytics",
+              "current": null
+            },
+            {
+              "text": "Settings",
+              "destination": "AI Settings",
+              "current": null
+            },
+            {
+              "text": "Diagnostics",
+              "destination": "Diagnostics",
+              "current": null
+            },
+            {
+              "text": "Pipeline",
+              "destination": "Pipeline",
+              "current": "page"
+            },
+            {
+              "text": "Profile",
+              "destination": "Profile",
+              "current": null
+            },
+            {
+              "text": "Career Stories",
+              "destination": "Career Stories",
+              "current": null
+            },
+            {
+              "text": "Contacts",
+              "destination": "Contacts",
+              "current": null
+            },
+            {
+              "text": "Learning",
+              "destination": "Learning",
+              "current": null
+            },
+            {
+              "text": "AI Settings",
+              "destination": "AI Settings",
+              "current": null
+            },
+            {
+              "text": "Activity",
+              "destination": "Activity",
+              "current": null
+            }
+          ],
+          "dashboard": {
+            "present": false,
+            "heading": "",
+            "scopeItems": [],
+            "roleRows": [],
+            "sourceRows": 0,
+            "metricCards": 0,
+            "sectionOrder": [],
+            "metricsAsOf": "",
+            "allJobsLink": ""
+          },
+          "pipeline": {
+            "present": true,
+            "heading": "Pipeline workbench",
+            "rowCount": 6,
+            "groupHeadings": [
+              "Needs scoring",
+              "Cloud Administrator",
+              "Senior Data Analyst",
+              "Needs review",
+              "Data Engineer",
+              "Technical Writer",
+              "Ready to prepare",
+              "Platform Engineer",
+              "Product Operations Lead"
+            ],
+            "filterChips": [
+              {
+                "text": "Needs scoring: 2",
+                "tag": "SPAN",
+                "pressed": null
+              },
+              {
+                "text": "Needs review: 2",
+                "tag": "SPAN",
+                "pressed": null
+              },
+              {
+                "text": "Ready to prepare: 2",
+                "tag": "SPAN",
+                "pressed": null
+              }
+            ],
+            "blockersInlineCount": 6,
+            "openBlockers": 6,
+            "visibleBlockerTexts": [
+              "The profile changed since this job was scored.",
+              "Resume and cover letter have not been prepared.",
+              "The stored profile score is not usable.",
+              "Resume and cover letter have not been prepared.",
+              "The last preparation attempt failed and needs review.",
+              "This job is marked closed, filled, expired, or removed.",
+              "Resume and cover letter have not been prepared.",
+              "Resume and cover letter have not been prepared.",
+              "Resume and cover letter have not been prepared."
+            ],
+            "diagnosticsSummaries": [],
+            "historyPresent": true,
+            "historyRows": 1,
+            "historyText": "Application history1 logged applications for this profile. Stages below show only this page; “Applied” is your report and does not verify employer receipt.Page 1 · showing 1 of 1 applicationsRefresh historyNot tracked1 on this pageCompany & roleStageRecord stateActionNorthstar MetricsSenior Data AnalystNot trackedPREPARED / documents v1Open applicationPrevious applicationsNext applications",
+            "disclaimer": "Preparing documents only creates local application materials. Queue acceptance is not employer submission or confirmation.",
+            "headerNote": "Re-score known jobs using this profile. No new source collection or employer submission."
+          }
+        },
+        "after": {
+          "file": "after/pipeline-desktop-overview-light.png",
+          "png": {
+            "width": 1440,
+            "height": 900,
+            "bytes": 126678,
+            "sha256": "b043ff475bb1003dbfcf83d4d7af98adc0f333437f24c27ae35283c8a78becc1"
+          },
+          "captured_at_utc": "2026-12-26T10:06:29.192755+00:00",
+          "visibleNavCount": 18,
+          "safety": {
+            "manualReviewOnly": true,
+            "externalSubmissionOff": true,
+            "pipelineDisclaimer": true,
+            "noNewCollection": true
+          },
+          "documentSize": {
+            "scrollWidth": 1440,
+            "clientWidth": 1440,
+            "scrollHeight": 1677,
+            "viewportHeight": 900,
+            "scrollX": 0,
+            "scrollY": 0,
+            "horizontalOverflow": false
+          },
+          "page_errors": [],
+          "console_errors": [],
+          "failed_responses": [],
+          "network_local_request_count": 27,
+          "visibleNav": [
+            {
+              "text": "Dashboard",
+              "destination": "Dashboard",
+              "current": null
+            },
+            {
+              "text": "Jobs6",
+              "destination": "Jobs",
+              "current": null
+            },
+            {
+              "text": "Saved Searches",
+              "destination": "Jobs",
+              "current": null
+            },
+            {
+              "text": "Companies",
+              "destination": "Sources",
+              "current": null
+            },
+            {
+              "text": "Applications1",
+              "destination": "Applications",
+              "current": null
+            },
+            {
+              "text": "Review Queue",
+              "destination": "Review Queue",
+              "current": null
+            },
+            {
+              "text": "Documents",
+              "destination": "Documents",
+              "current": null
+            },
+            {
+              "text": "Automation",
+              "destination": "Automation",
+              "current": null
+            },
+            {
+              "text": "Sources",
+              "destination": "Sources",
+              "current": null
+            },
+            {
+              "text": "Analytics",
+              "destination": "Analytics",
+              "current": null
+            },
+            {
+              "text": "Settings",
+              "destination": "AI Settings",
+              "current": null
+            },
+            {
+              "text": "Diagnostics",
+              "destination": "Diagnostics",
+              "current": null
+            },
+            {
+              "text": "Pipeline",
+              "destination": "Pipeline",
+              "current": "page"
+            },
+            {
+              "text": "Profile",
+              "destination": "Profile",
+              "current": null
+            },
+            {
+              "text": "Career Stories",
+              "destination": "Career Stories",
+              "current": null
+            },
+            {
+              "text": "Contacts",
+              "destination": "Contacts",
+              "current": null
+            },
+            {
+              "text": "Learning",
+              "destination": "Learning",
+              "current": null
+            },
+            {
+              "text": "Activity",
+              "destination": "Activity",
+              "current": null
+            }
+          ],
+          "dashboard": {
+            "present": false,
+            "heading": "",
+            "scopeItems": [],
+            "roleRows": [],
+            "sourceRows": 0,
+            "metricCards": 0,
+            "sectionOrder": [],
+            "metricsAsOf": "",
+            "allJobsLink": ""
+          },
+          "pipeline": {
+            "present": true,
+            "heading": "Pipeline workbench",
+            "rowCount": 6,
+            "groupHeadings": [
+              "Needs scoring",
+              "Cloud Administrator",
+              "Senior Data Analyst",
+              "Needs review",
+              "Data Engineer",
+              "Technical Writer",
+              "Ready to prepare",
+              "Platform Engineer",
+              "Product Operations Lead"
+            ],
+            "filterChips": [
+              {
+                "text": "Needs scoring: 2",
+                "tag": "BUTTON",
+                "pressed": "false"
+              },
+              {
+                "text": "Needs review: 2",
+                "tag": "BUTTON",
+                "pressed": "false"
+              },
+              {
+                "text": "Ready to prepare: 2",
+                "tag": "BUTTON",
+                "pressed": "false"
+              }
+            ],
+            "blockersInlineCount": 6,
+            "openBlockers": 0,
+            "visibleBlockerTexts": [
+              "The profile changed since this job was scored.",
+              "Resume and cover letter have not been prepared.",
+              "The stored profile score is not usable.",
+              "Resume and cover letter have not been prepared.",
+              "The last preparation attempt failed and needs review.",
+              "This job is marked closed, filled, expired, or removed.",
+              "Resume and cover letter have not been prepared.",
+              "Resume and cover letter have not been prepared.",
+              "Resume and cover letter have not been prepared."
+            ],
+            "diagnosticsSummaries": [
+              {
+                "text": "Readiness details · 2 reasons for Cloud Administrator",
+                "open": false
+              },
+              {
+                "text": "Readiness details · 1 reason for Senior Data Analyst",
+                "open": false
+              },
+              {
+                "text": "Readiness details · 2 reasons for Data Engineer",
+                "open": false
+              },
+              {
+                "text": "Readiness details · 2 reasons for Technical Writer",
+                "open": false
+              },
+              {
+                "text": "Readiness details · 1 reason for Platform Engineer",
+                "open": false
+              },
+              {
+                "text": "Readiness details · 1 reason for Product Operations Lead",
+                "open": false
+              }
+            ],
+            "historyPresent": true,
+            "historyRows": 1,
+            "historyText": "Application history1 logged applications for this profile. Stages below show only this page; “Applied” is your report and does not verify employer receipt.Page 1 · showing 1 of 1 applicationsRefresh historyNot tracked1 on this pageCompany & roleStageRecord stateActionNorthstar MetricsSenior Data AnalystNot trackedPREPARED / documents v1Open applicationPrevious applicationsNext applications",
+            "disclaimer": "Preparing documents only creates local application materials. Queue acceptance is not employer submission or confirmation.",
+            "headerNote": "Re-score known jobs using this profile. No new source collection or employer submission."
+          }
+        }
+      }
+    }
+  },
+  "keyboard_followup": {
+    "commit": "055408026946b419b43cb099dee4b9141d27494c",
+    "parent": "c60fb22d3677e13083315bd771155ecc1bf2552b",
+    "tree": "2d74793f5cbc1f293918c9e2b05b617ee7b95306",
+    "changed_paths": [
+      "apps/web/src/job-card.css",
+      "tests/browser/test_jobs_selected_row_focus_67.py"
+    ],
+    "review_dispatch": "ctx_ce22c1f24524",
+    "independent_review_subject": "Scoped GO 05540802 — selected Jobs keyboard focus restored",
+    "review_scope": "Scoped GO for the prior selected Jobs row keyboard focus finding only on exact clean detached 0554080 atop c60fb22d: offline npm ci/build passed, all 48 Python pins matched, Playwright 1.63 headless loopback regression passed 4/4 cases at 390x844 and 667x375 light/dark with External submission OFF and zero outside requests/page errors; visually inspected 12 fresh PNGs; Enter on Back to jobs restored role1 with visible 3px solid inset ring at -3px offset and contrast 5.09 light / 6.90 dark; pointer return kept focus without :focus-visible and blur removed focus, both preserving only 1px selection accent.",
+    "non_claims": "Exact local follow-up only; not merged into composition or product, not published, no candidate-wide acceptance; author/frozen branches untouched; does not claim all other audit findings resolved."
+  },
+  "source_screenshot_hash_check": {
+    "total_source_images": 12,
+    "source_pairs": 6,
+    "originals_verified_against_readme": 12,
+    "bad_sources": [],
+    "unique_hashes_originals": 12,
+    "source_images_note": "12 source PNGs (6 matched pairs: Dashboard/Pipeline × desktop 1440 light+dark and mobile 390 light disclosure). best-two-pairs contains byte-identical copies of the 4 selected 1440-light desktop images.",
+    "all_source_images": [
+      {
+        "side": "before",
+        "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/before/dashboard-desktop-overview-dark.png",
+        "source_relative": "before/dashboard-desktop-overview-dark.png",
+        "bytes": 136434,
+        "sha256": "072bc0da4a4d72813bc463fcac50c72c3bf0ed9784afa0ba886bcd9226c0e087",
+        "readme_listed_hash": "072bc0da4a4d72813bc463fcac50c72c3bf0ed9784afa0ba886bcd9226c0e087"
+      },
+      {
+        "side": "before",
+        "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/before/dashboard-desktop-overview-light.png",
+        "source_relative": "before/dashboard-desktop-overview-light.png",
+        "bytes": 136376,
+        "sha256": "a5936f2cf84bdbc46c5b74d4f20f9fb3d3fe1e556c84d3782ddb90ba8d60b7ba",
+        "readme_listed_hash": "a5936f2cf84bdbc46c5b74d4f20f9fb3d3fe1e556c84d3782ddb90ba8d60b7ba"
+      },
+      {
+        "side": "before",
+        "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/before/dashboard-mobile-disclosure-light.png",
+        "source_relative": "before/dashboard-mobile-disclosure-light.png",
+        "bytes": 43504,
+        "sha256": "150c661e99bbe015f8db323188014d662492263ac6196092d78ba7fb9ccd0922",
+        "readme_listed_hash": "150c661e99bbe015f8db323188014d662492263ac6196092d78ba7fb9ccd0922"
+      },
+      {
+        "side": "before",
+        "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/before/pipeline-desktop-overview-dark.png",
+        "source_relative": "before/pipeline-desktop-overview-dark.png",
+        "bytes": 127777,
+        "sha256": "67d5d85933ba769302475106b7e7df4fa6d3c60a9bbd54476cfb7d20c890685e",
+        "readme_listed_hash": "67d5d85933ba769302475106b7e7df4fa6d3c60a9bbd54476cfb7d20c890685e"
+      },
+      {
+        "side": "before",
+        "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/before/pipeline-desktop-overview-light.png",
+        "source_relative": "before/pipeline-desktop-overview-light.png",
+        "bytes": 127531,
+        "sha256": "ab0928dc8b6f929c7e9d61465ad9b40959c1b0979b68012ee43bbf3a3724b9fe",
+        "readme_listed_hash": "ab0928dc8b6f929c7e9d61465ad9b40959c1b0979b68012ee43bbf3a3724b9fe"
+      },
+      {
+        "side": "before",
+        "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/before/pipeline-mobile-disclosure-light.png",
+        "source_relative": "before/pipeline-mobile-disclosure-light.png",
+        "bytes": 51429,
+        "sha256": "e15a2fc436e1095c0aa3a4eb9e34d287c854517f9f411e5cf19e05406222b3ca",
+        "readme_listed_hash": "e15a2fc436e1095c0aa3a4eb9e34d287c854517f9f411e5cf19e05406222b3ca"
+      },
+      {
+        "side": "after",
+        "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/after/dashboard-desktop-overview-dark.png",
+        "source_relative": "after/dashboard-desktop-overview-dark.png",
+        "bytes": 139631,
+        "sha256": "335d196c50d09fd7af49c703e681d8daba04313085a98556b94a1244c5aa0d16",
+        "readme_listed_hash": "335d196c50d09fd7af49c703e681d8daba04313085a98556b94a1244c5aa0d16"
+      },
+      {
+        "side": "after",
+        "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/after/dashboard-desktop-overview-light.png",
+        "source_relative": "after/dashboard-desktop-overview-light.png",
+        "bytes": 139450,
+        "sha256": "a84a9744e30cd181d494afbfaef07914fbbcc5a973d88a4357b551f17de25bef",
+        "readme_listed_hash": "a84a9744e30cd181d494afbfaef07914fbbcc5a973d88a4357b551f17de25bef"
+      },
+      {
+        "side": "after",
+        "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/after/dashboard-mobile-disclosure-light.png",
+        "source_relative": "after/dashboard-mobile-disclosure-light.png",
+        "bytes": 41386,
+        "sha256": "d8e1e850e580da9c9c66a4b985104ce7a56b15e1e78aea688576a3563c0f4744",
+        "readme_listed_hash": "d8e1e850e580da9c9c66a4b985104ce7a56b15e1e78aea688576a3563c0f4744"
+      },
+      {
+        "side": "after",
+        "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/after/pipeline-desktop-overview-dark.png",
+        "source_relative": "after/pipeline-desktop-overview-dark.png",
+        "bytes": 126893,
+        "sha256": "99a0978925220eac094b2f268887e3afce315dff60b0bafa68e6337d7c20eb23",
+        "readme_listed_hash": "99a0978925220eac094b2f268887e3afce315dff60b0bafa68e6337d7c20eb23"
+      },
+      {
+        "side": "after",
+        "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/after/pipeline-desktop-overview-light.png",
+        "source_relative": "after/pipeline-desktop-overview-light.png",
+        "bytes": 126678,
+        "sha256": "b043ff475bb1003dbfcf83d4d7af98adc0f333437f24c27ae35283c8a78becc1",
+        "readme_listed_hash": "b043ff475bb1003dbfcf83d4d7af98adc0f333437f24c27ae35283c8a78becc1"
+      },
+      {
+        "side": "after",
+        "source_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/after/pipeline-mobile-disclosure-light.png",
+        "source_relative": "after/pipeline-mobile-disclosure-light.png",
+        "bytes": 50580,
+        "sha256": "6b172ee4dac2e04c70d6c1fbc27a89e71aea3d8b7e3b54a0ffc12a645fb1c6e0",
+        "readme_listed_hash": "6b172ee4dac2e04c70d6c1fbc27a89e71aea3d8b7e3b54a0ffc12a645fb1c6e0"
+      }
+    ]
+  },
+  "selected_copies_verification": {
+    "selected_count": 4,
+    "all_copies_match_source": true,
+    "all_copies_match_originals": true,
+    "all_best_two_pairs_match_originals": true,
+    "selected_hashes_unique": true,
+    "selected_dimensions_all_1440x900": true,
+    "source_vs_selected_note": "12 source images verified; 4 selected 1440-light desktop overview copies tracked here; other 8 source images not copied."
+  },
+  "representative_captures": [
+    {
+      "file": "dashboard-desktop-overview-light-before.png",
+      "role": "Dashboard desktop overview light before",
+      "route": "Dashboard",
+      "side": "before",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 136376,
+      "sha256": "a5936f2cf84bdbc46c5b74d4f20f9fb3d3fe1e556c84d3782ddb90ba8d60b7ba",
+      "source_best_two_pairs_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/best-two-pairs/dashboard-desktop-overview-light-before.png",
+      "source_original_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/before/dashboard-desktop-overview-light.png",
+      "copy_sha256": "a5936f2cf84bdbc46c5b74d4f20f9fb3d3fe1e556c84d3782ddb90ba8d60b7ba",
+      "copy_bytes": 136376,
+      "copy_matches_source": true,
+      "copy_matches_original": true,
+      "best_two_pairs_matches_original": true
+    },
+    {
+      "file": "dashboard-desktop-overview-light-after.png",
+      "role": "Dashboard desktop overview light after",
+      "route": "Dashboard",
+      "side": "after",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 139450,
+      "sha256": "a84a9744e30cd181d494afbfaef07914fbbcc5a973d88a4357b551f17de25bef",
+      "source_best_two_pairs_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/best-two-pairs/dashboard-desktop-overview-light-after.png",
+      "source_original_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/after/dashboard-desktop-overview-light.png",
+      "copy_sha256": "a84a9744e30cd181d494afbfaef07914fbbcc5a973d88a4357b551f17de25bef",
+      "copy_bytes": 139450,
+      "copy_matches_source": true,
+      "copy_matches_original": true,
+      "best_two_pairs_matches_original": true
+    },
+    {
+      "file": "pipeline-desktop-overview-light-before.png",
+      "role": "Pipeline desktop overview light before",
+      "route": "Pipeline",
+      "side": "before",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 127531,
+      "sha256": "ab0928dc8b6f929c7e9d61465ad9b40959c1b0979b68012ee43bbf3a3724b9fe",
+      "source_best_two_pairs_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/best-two-pairs/pipeline-desktop-overview-light-before.png",
+      "source_original_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/before/pipeline-desktop-overview-light.png",
+      "copy_sha256": "ab0928dc8b6f929c7e9d61465ad9b40959c1b0979b68012ee43bbf3a3724b9fe",
+      "copy_bytes": 127531,
+      "copy_matches_source": true,
+      "copy_matches_original": true,
+      "best_two_pairs_matches_original": true
+    },
+    {
+      "file": "pipeline-desktop-overview-light-after.png",
+      "role": "Pipeline desktop overview light after",
+      "route": "Pipeline",
+      "side": "after",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "bytes": 126678,
+      "sha256": "b043ff475bb1003dbfcf83d4d7af98adc0f333437f24c27ae35283c8a78becc1",
+      "source_best_two_pairs_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/best-two-pairs/pipeline-desktop-overview-light-after.png",
+      "source_original_file": "H:/DEV/Orca/workspaces/MJobs/ui67-dashpipe-visual-evidence-c60fb22d/after/pipeline-desktop-overview-light.png",
+      "copy_sha256": "b043ff475bb1003dbfcf83d4d7af98adc0f333437f24c27ae35283c8a78becc1",
+      "copy_bytes": 126678,
+      "copy_matches_source": true,
+      "copy_matches_original": true,
+      "best_two_pairs_matches_original": true
+    }
+  ],
+  "limits": [
+    "Local synthetic preview visual comparison evidence only; no deployed-app evidence, final Impeccable/WCAG/screen-reader verdict, full-suite/CI result or merge/publication acceptance.",
+    "Redesign-only candidate c60fb22d vs parent aee5f116 is separate from the combined docs/composition base 4657d5ec; no product merge or inclusion is implied.",
+    "Only the 4 selected 1440-light desktop PNGs are tracked here; source has 12 images (6 pairs including mobile light disclosure and desktop dark) and those 8 other images are not copied.",
+    "Keyboard follow-up 0554080 is an exact local scoped follow-up on c60fb22d, not merged/published and not a claim all other audit findings are resolved."
+  ]
+}

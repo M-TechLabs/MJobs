@@ -364,15 +364,164 @@ export function SkillGapHeatmap({
 
     <UnknownRequirementsNotice count={data.unknown_requirements_job_count} maximum={data.jobs_examined} />
 
+    <LedgerSection
+      title="Skills without approved profile evidence"
+      description="“No approved profile evidence” means MJobs did not find approved evidence for that skill in your profile. It does not confirm that you lack the skill. These counts describe scored-job mentions and approved profile evidence, not a definitive judgment about your abilities."
+      action={<details className="learning-guide" aria-label="How to read this heatmap">
+        <summary>How to read this heatmap</summary>
+        <div className="learning-guide-body">
+          <p>“No approved profile evidence” means MJobs did not find approved evidence for that skill in your profile. It does not confirm that you lack the skill.</p>
+          <p>Unknown posting skill data is shown separately and is not counted as a profile evidence gap. This deterministic heatmap works when AI is disabled or unavailable.</p>
+          <p>Heatmap bars show raw distinct-job counts on a shared scored-job scale. The signals remain separate rather than being combined into a score.</p>
+        </div>
+      </details>}
+    >
+      <div className="learning-table-head" aria-hidden="true">
+        <span>Skill and evidence summary</span>
+        <span>Raw distinct-job counts (shared {totalJobs}-job scale)</span>
+      </div>
+
+      <div className="learning-skill-list" aria-label="Skill gap results">
+        {data.skills.map(item => {
+          const gapCount = count(item.no_approved_evidence_job_count);
+          const hasGap = gapCount > 0;
+          const evidenceSummary = count(item.evidence_jobs.length) === count(item.evidence_job_count)
+            ? `View ${jobs(item.evidence_job_count)} behind this skill`
+            : `View ${count(item.evidence_jobs.length)} of ${jobs(item.evidence_job_count)} behind this skill`;
+          return <article className="learning-skill-row" key={item.skill_id}>
+            <div className="learning-skill-main">
+              <div className="learning-skill-identity">
+                <div className="learning-skill-title-row">
+                  <h3>{item.skill}</h3>
+                  <StatusChip
+                    variant={hasGap ? 'stale' : 'current'}
+                    icon={hasGap ? 'clock' : 'check'}
+                  >
+                    {hasGap ? `${gapCount} ${gapCount === 1 ? 'gap' : 'gaps'}` : 'Evidence on file'}
+                  </StatusChip>
+                </div>
+                <p className="learning-skill-summary num">
+                  {gapCount} of {jobs(item.job_count)} have no approved profile evidence for this skill.
+                </p>
+                <p className="learning-skill-activity">
+                  <span className="learning-activity-label">Your reported history:</span>{' '}
+                  No approved evidence in {jobs(item.no_evidence_applied_job_count)} with a user-reported application and {jobs(item.no_evidence_interview_job_count)} with a user-reported interview.
+                </p>
+              </div>
+
+              <div className="learning-skill-signals" role="group" aria-label={`${item.skill} heatmap signals`}>
+                <HeatmapSignal label="Evidence-gap frequency" value={item.no_approved_evidence_job_count} total={data.jobs_examined} />
+                <HeatmapSignal label="Application-reported gaps" value={item.no_evidence_applied_job_count} total={data.jobs_examined} />
+                <HeatmapSignal label="Interview-reported gaps" value={item.no_evidence_interview_job_count} total={data.jobs_examined} />
+              </div>
+            </div>
+
+            <div className="learning-skill-disclosures">
+              <details className="learning-counts-details">
+                <summary aria-label={`View all job counts for ${item.skill}`}>View all job counts</summary>
+                <div className="learning-counts-body">
+                  <section className="learning-count-group" aria-label={`${item.skill} scored-job evidence counts`}>
+                    <h4>Scored-job evidence</h4>
+                    <dl className="learning-skill-metrics">
+                      <div>
+                        <dt>Required mentions without approved evidence</dt>
+                        <dd className="num">{jobs(item.no_evidence_required_job_count)}</dd>
+                      </div>
+                      <div>
+                        <dt>Required mentions</dt>
+                        <dd className="num">{jobs(item.required_job_count)}</dd>
+                      </div>
+                      <div>
+                        <dt>Preferred mentions</dt>
+                        <dd className="num">{jobs(item.preferred_job_count)}</dd>
+                      </div>
+                      <div>
+                        <dt>Nice-to-have mentions</dt>
+                        <dd className="num">{jobs(item.nice_to_have_job_count)}</dd>
+                      </div>
+                      <div>
+                        <dt>Approved profile evidence found</dt>
+                        <dd className="num">{jobs(item.approved_evidence_job_count)}</dd>
+                      </div>
+                      <div className="learning-metric-wide">
+                        <dt>Posting skill data unavailable</dt>
+                        <dd className="num">{count(item.unknown_posting_metadata_job_count)} of {jobs(item.job_count)} have unknown posting skill metadata for this skill.</dd>
+                      </div>
+                    </dl>
+                  </section>
+                  <section className="learning-count-group" aria-label={`${item.skill} reported history counts`}>
+                    <h4>Your reported history</h4>
+                    <dl className="learning-skill-metrics is-history">
+                      <div>
+                        <dt>Applications (reported by you)</dt>
+                        <dd className="num">{jobs(item.applied_job_count)}</dd>
+                      </div>
+                      <div>
+                        <dt>Interviews (reported by you)</dt>
+                        <dd className="num">{jobs(item.interview_job_count)}</dd>
+                      </div>
+                    </dl>
+                    <p className="learning-count-note">Based on statuses you reported; not employer-verified.</p>
+                  </section>
+                </div>
+              </details>
+
+              {item.evidence_job_count > 0 && <details className="learning-evidence-details">
+                <summary aria-label={`${evidenceSummary} for ${item.skill}`}>{evidenceSummary}</summary>
+                <ul className="learning-evidence-list" aria-label={`${item.skill} scored job evidence`}>
+                  {item.evidence_jobs.map(job => {
+                    const strengths = job.posting_strengths.map(value => {
+                      if (value === 'REQUIRED') return 'Required';
+                      if (value === 'PREFERRED') return 'Preferred';
+                      if (value === 'NICE_TO_HAVE') return 'Nice to have';
+                      return 'Posting requirement strength unknown';
+                    });
+                    const evidence = job.profile_evidence.map(value => {
+                      if (value === 'APPROVED') return 'approved profile evidence';
+                      if (value === 'NO_APPROVED_EVIDENCE') return 'no approved profile evidence';
+                      return 'profile evidence unknown';
+                    });
+                    return <li className="learning-evidence-item" key={job.job_id}>
+                      <div className="learning-evidence-head">
+                        <strong>{job.title || 'Untitled job'}</strong>
+                        <span>{job.company || 'Employer unknown'}</span>
+                      </div>
+                      <p>{[...strengths, ...evidence].join('; ')}</p>
+                      {(job.user_reported_applied || job.user_reported_interview) && (
+                        <div className="learning-evidence-flags">
+                          {job.user_reported_applied && <StatusChip variant="attribute">Application reported by you</StatusChip>}
+                          {job.user_reported_interview && <StatusChip variant="attribute">Interview reported by you</StatusChip>}
+                        </div>
+                      )}
+                    </li>;
+                  })}
+                </ul>
+                {item.evidence_jobs.length < item.evidence_job_count && <p className="learning-evidence-cap">
+                  Showing the ten most relevant scored jobs. Aggregate counts above use every current scored job.
+                </p>}
+              </details>}
+            </div>
+          </article>;
+        })}
+      </div>
+    </LedgerSection>
+
+    <p className="learning-footer-note">
+      This activity is based on statuses you reported; it does not verify employer receipt or interview attendance.
+    </p>
+
     {generateLearningPlan && <section className="learning-plan-region" aria-label="AI learning plan">
       <div className="learning-plan-bar">
         <div className="learning-plan-copy">
-          <h3>Optional learning plan</h3>
+          <div className="learning-plan-title-row">
+            <h3>Optional learning plan</h3>
+            <StatusChip variant="attribute">Suggested improvement</StatusChip>
+          </div>
           <p>Use the selected profile’s existing heatmap gaps to group an advisory learning plan. This is not a capability judgment.</p>
         </div>
         <div className="learning-plan-action">
           <Button
-            variant="primary"
+            variant="secondary"
             type="button"
             loading={learningPlanStatus === 'loading'}
             onClick={generateLearningPlan}
@@ -419,133 +568,5 @@ export function SkillGapHeatmap({
         </div>
       )}
     </section>}
-
-    <LedgerSection
-      title="Skills without approved profile evidence"
-      description="“No approved profile evidence” means MJobs did not find approved evidence for that skill in your profile. It does not confirm that you lack the skill. These counts describe scored-job mentions and approved profile evidence, not a definitive judgment about your abilities."
-      action={<details className="learning-guide" aria-label="How to read this heatmap">
-        <summary>How to read this heatmap</summary>
-        <div className="learning-guide-body">
-          <p>“No approved profile evidence” means MJobs did not find approved evidence for that skill in your profile. It does not confirm that you lack the skill.</p>
-          <p>Unknown posting skill data is shown separately and is not counted as a profile evidence gap. This deterministic heatmap works when AI is disabled or unavailable.</p>
-          <p>Heatmap bars show raw distinct-job counts on a shared scored-job scale. The signals remain separate rather than being combined into a score.</p>
-        </div>
-      </details>}
-    >
-      <div className="learning-table-head" aria-hidden="true">
-        <span>Skill and evidence summary</span>
-        <span>Raw distinct-job counts (shared {totalJobs}-job scale)</span>
-      </div>
-
-      <div className="learning-skill-list" aria-label="Skill gap results">
-        {data.skills.map(item => {
-          const gapCount = count(item.no_approved_evidence_job_count);
-          const hasGap = gapCount > 0;
-          return <article className="learning-skill-row" key={item.skill_id}>
-            <div className="learning-skill-main">
-              <div className="learning-skill-identity">
-                <div className="learning-skill-title-row">
-                  <h3>{item.skill}</h3>
-                  <StatusChip
-                    variant={hasGap ? 'stale' : 'current'}
-                    icon={hasGap ? 'clock' : 'check'}
-                  >
-                    {hasGap ? `${gapCount} ${gapCount === 1 ? 'gap' : 'gaps'}` : 'Evidence on file'}
-                  </StatusChip>
-                </div>
-                <p className="learning-skill-summary num">
-                  {gapCount} of {jobs(item.job_count)} have no approved profile evidence for this skill.
-                </p>
-                <p className="learning-skill-activity">
-                  No approved evidence in {jobs(item.no_evidence_applied_job_count)} with a user-reported application and {jobs(item.no_evidence_interview_job_count)} with a user-reported interview.
-                </p>
-              </div>
-
-              <div className="learning-skill-signals" role="group" aria-label={`${item.skill} heatmap signals`}>
-                <HeatmapSignal label="Evidence-gap frequency" value={item.no_approved_evidence_job_count} total={data.jobs_examined} />
-                <HeatmapSignal label="Application-reported gaps" value={item.no_evidence_applied_job_count} total={data.jobs_examined} />
-                <HeatmapSignal label="Interview-reported gaps" value={item.no_evidence_interview_job_count} total={data.jobs_examined} />
-              </div>
-            </div>
-
-            <dl className="learning-skill-metrics">
-              <div>
-                <dt>Required mentions without approved evidence</dt>
-                <dd className="num">{jobs(item.no_evidence_required_job_count)}</dd>
-              </div>
-              <div>
-                <dt>Required mentions</dt>
-                <dd className="num">{jobs(item.required_job_count)}</dd>
-              </div>
-              <div>
-                <dt>Preferred mentions</dt>
-                <dd className="num">{jobs(item.preferred_job_count)}</dd>
-              </div>
-              <div>
-                <dt>Nice-to-have mentions</dt>
-                <dd className="num">{jobs(item.nice_to_have_job_count)}</dd>
-              </div>
-              <div>
-                <dt>Posting skill data unavailable</dt>
-                <dd className="num">{count(item.unknown_posting_metadata_job_count)} of {jobs(item.job_count)} have unknown posting skill metadata for this skill.</dd>
-              </div>
-              <div>
-                <dt>Approved profile evidence found</dt>
-                <dd className="num">{jobs(item.approved_evidence_job_count)}</dd>
-              </div>
-              <div>
-                <dt>Applications (reported by you)</dt>
-                <dd className="num">{jobs(item.applied_job_count)}</dd>
-              </div>
-              <div>
-                <dt>Interviews (reported by you)</dt>
-                <dd className="num">{jobs(item.interview_job_count)}</dd>
-              </div>
-            </dl>
-
-            {item.evidence_job_count > 0 && <details className="learning-evidence-details">
-              <summary>{count(item.evidence_jobs.length) === count(item.evidence_job_count)
-                ? `View ${jobs(item.evidence_job_count)} behind this skill`
-                : `View ${count(item.evidence_jobs.length)} of ${jobs(item.evidence_job_count)} behind this skill`}</summary>
-              <ul className="learning-evidence-list" aria-label={`${item.skill} scored job evidence`}>
-                {item.evidence_jobs.map(job => {
-                  const strengths = job.posting_strengths.map(value => {
-                    if (value === 'REQUIRED') return 'Required';
-                    if (value === 'PREFERRED') return 'Preferred';
-                    if (value === 'NICE_TO_HAVE') return 'Nice to have';
-                    return 'Posting requirement strength unknown';
-                  });
-                  const evidence = job.profile_evidence.map(value => {
-                    if (value === 'APPROVED') return 'approved profile evidence';
-                    if (value === 'NO_APPROVED_EVIDENCE') return 'no approved profile evidence';
-                    return 'profile evidence unknown';
-                  });
-                  return <li className="learning-evidence-item" key={job.job_id}>
-                    <div className="learning-evidence-head">
-                      <strong>{job.title || 'Untitled job'}</strong>
-                      <span>{job.company || 'Employer unknown'}</span>
-                    </div>
-                    <p>{[...strengths, ...evidence].join('; ')}</p>
-                    {(job.user_reported_applied || job.user_reported_interview) && (
-                      <div className="learning-evidence-flags">
-                        {job.user_reported_applied && <StatusChip variant="attribute">Application reported by you</StatusChip>}
-                        {job.user_reported_interview && <StatusChip variant="attribute">Interview reported by you</StatusChip>}
-                      </div>
-                    )}
-                  </li>;
-                })}
-              </ul>
-              {item.evidence_jobs.length < item.evidence_job_count && <p className="learning-evidence-cap">
-                Showing the ten most relevant scored jobs. Aggregate counts above use every current scored job.
-              </p>}
-            </details>}
-          </article>;
-        })}
-      </div>
-    </LedgerSection>
-
-    <p className="learning-footer-note">
-      This activity is based on statuses you reported; it does not verify employer receipt or interview attendance.
-    </p>
   </section>;
 }

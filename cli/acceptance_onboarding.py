@@ -85,6 +85,7 @@ def _preflight(page, base_url):
 
 
 def _wizard_steps(page):
+    _reveal_jobs_setup(page)
     wizard = page.get_by_role('region', name='First-run setup', exact=True)
     expect(wizard).to_be_visible()
     rows = wizard.get_by_role('listitem')
@@ -97,6 +98,15 @@ def _wizard_steps(page):
         _require(state in {'Complete', 'Needs attention'}, 'FIRST_RUN_STEP_STATE_INVALID')
         observed.append(dict(id=identifier, complete=state == 'Complete'))
     return observed
+
+
+def _reveal_jobs_setup(page):
+    """Open the compact Jobs setup summary so the full ten-step list is visible."""
+    continue_button = page.get_by_role('button', name='Continue setup', exact=True)
+    if continue_button.count() and continue_button.is_visible():
+        continue_button.click()
+        expect(page.get_by_role('region', name='First-run setup', exact=True)).to_have_class(
+            'setup-strip is-expanded')
 
 
 def _acknowledgements(page, profile_id):
@@ -173,6 +183,7 @@ def begin_first_run(page, base_url, *, acceptance_run_id):
     profile_id = saved.value.json()['id']
     expect(page.get_by_label('Active profile', exact=True)).to_have_value(profile_id)
     expect(page.get_by_role('button', name='Save profile', exact=True)).to_be_enabled()
+    _reveal_jobs_setup(page)
     for label in CHOICES.values():
         wizard.get_by_role('button', name=label, exact=True).click()
     configuration = _configuration(page, origin, profile_id)
@@ -208,6 +219,7 @@ def observe_first_run(page, base_url, initial, *, search_profile_id=None, operat
         page.reload(wait_until='domcontentloaded')
         expect(page.get_by_label('Active profile', exact=True)).to_have_value(profile_id)
         expect(page.get_by_label('Active profile', exact=True)).to_be_enabled()
+        _reveal_jobs_setup(page)
         configuration = _configuration(page, origin, profile_id)
         history = _read(page, origin, '/profiles/' + quote(profile_id, safe='') + '/search-history?limit=100')
         _require(history['profile_id'] == profile_id, 'FIRST_RUN_PROFILE_CHANGED')

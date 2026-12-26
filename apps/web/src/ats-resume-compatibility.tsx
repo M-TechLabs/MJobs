@@ -206,6 +206,8 @@ export function AtsResumeCompatibility(props: {
   profileId: string;
   resumes: AtsCompatibilityDocument[];
   disabled?: boolean;
+  /** Documents renders the title in its disclosure summary and embeds the tool body. */
+  heading?: boolean;
 }) {
   const { t } = useLocale();
   const copy = t.atsCompatibility;
@@ -356,14 +358,19 @@ export function AtsResumeCompatibility(props: {
     ? reportedScoreLabel
     : copy.scoreHeading;
 
-  return <section className="ledger-section documents-tool-section" aria-label={copy.title}
+  const showHeading = props.heading !== false;
+  return <section
+    className={`ledger-section documents-tool-section${showHeading ? '' : ' documents-tool-section-embedded'}`}
+    aria-label={copy.title}
     data-profile-id={props.profileId}>
-    <div className="ledger-section-heading">
-      <div>
-        <h2>{copy.title}</h2>
-        <p>{copy.description}</p>
-      </div>
-    </div>
+    {showHeading
+      ? <div className="ledger-section-heading">
+          <div>
+            <h2>{copy.title}</h2>
+            <p>{copy.description}</p>
+          </div>
+        </div>
+      : <p className="documents-tool-description">{copy.description}</p>}
     {!props.profileId && <EmptyState
       title={t.common.noProfileTitle}
       reason={copy.noProfileReason}

@@ -29,6 +29,7 @@ from services.documents.history import application_documents
 from services.matching.engine import format_match_score
 from services.documents.templates import BASE_TEMPLATE
 from workers.tasks import execute_operation
+from tests.browser.jobs_ui import expand_job_setup
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -218,6 +219,7 @@ class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
 
                     wizard = page.get_by_role("region", name="First-run setup")
                     expect(wizard).to_be_visible()
+                    expand_job_setup(page)
                     wizard.get_by_role("button", name="Open profile", exact=True).click()
                     page.get_by_label("Full name", exact=True).fill("Synthetic Applicant")
                     page.get_by_label("Email", exact=True).fill("applicant@example.invalid")
@@ -258,6 +260,7 @@ class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
                     )
                     self.assertIs(profile_readback.json()["preferences"]["form_preparation_enabled"], True)
 
+                    expand_job_setup(page)
                     wizard.get_by_role("button", name="Choose sources", exact=True).click()
                     page.get_by_label("Board token", exact=True).fill("fixture")
                     page.get_by_role("button", name="Add board", exact=True).click()

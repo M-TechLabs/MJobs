@@ -877,7 +877,7 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         )
         expect(
             self.page.get_by_role("status", name="Application state", exact=True)
-        ).to_have_text("REVIEW_REQUIRED")
+        ).to_have_attribute("data-application-state", "REVIEW_REQUIRED")
         self.assertEqual(
             self.client_application()["question_preflight"]["result"], "UNKNOWN"
         )
@@ -1009,7 +1009,7 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
             )
         expect(
             self.page.get_by_role("status", name="Application state", exact=True)
-        ).to_have_text("CONFIRMED")
+        ).to_have_attribute("data-application-state", "CONFIRMED")
         final_app = self.client_application()
         self.assertEqual(final_app["state"], "CONFIRMED")
         self.assertEqual(final_app["confirmation"]["submission_count"], 1)
@@ -1053,7 +1053,7 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         self.open_application()
         expect(
             self.page.get_by_role("status", name="Application state", exact=True)
-        ).to_have_text("CONFIRMED")
+        ).to_have_attribute("data-application-state", "CONFIRMED")
         tracking = self.page.get_by_role(
             "region", name="Application tracking", exact=True
         )
@@ -1096,7 +1096,7 @@ class ContinuousCompanyPipelineBrowserTests(EncryptedMockSessionMixin, MockRunBr
         self.open_application()
         expect(
             self.page.get_by_role("status", name="Application state", exact=True)
-        ).to_have_text("CONFIRMED")
+        ).to_have_attribute("data-application-state", "CONFIRMED")
         expect(
             tracking.get_by_label("Manual application status", exact=True)
         ).to_have_value("APPLIED")

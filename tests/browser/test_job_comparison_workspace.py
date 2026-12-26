@@ -26,6 +26,7 @@ from sqlalchemy import select
 
 from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
+from tests.browser.jobs_ui import open_job_filters, open_job_tools
 
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -287,6 +288,7 @@ class JobComparisonWorkspaceBrowserTests(unittest.TestCase):
 
                     search = page.get_by_label("Saved search profile", exact=True)
                     search.select_option("candidate-search")
+                    open_job_tools(page)
                     expect(page.locator(".job-card").filter(
                         has_text="Cloud Systems Engineer")).to_be_visible()
                     expect(page.locator(".job-card").filter(
@@ -384,6 +386,7 @@ class JobComparisonWorkspaceBrowserTests(unittest.TestCase):
                             self.assertIs(membership["query"]["include_blacklisted"], blacklisted_on)
                             self.assertEqual([job["job_id"] for job in response.json()["jobs"]], selected_ids)
 
+                    open_job_filters(page)
                     title_filter = page.get_by_role("searchbox", name="Job title", exact=True)
                     # Both jobs still match the changed text. An older result must not reappear.
                     hold_comparison = True

@@ -159,7 +159,7 @@ describe('DashboardOverview (Career Ledger)', () => {
     await act(async () => { await Promise.resolve(); });
     const page = within(view.host);
 
-    expect(page.getByRole('heading', { level: 2, name: 'Dashboard overview' })).toBeTruthy();
+    expect(page.getByRole('heading', { level: 2, name: 'Next in this search' })).toBeTruthy();
     expect(page.queryByRole('heading', { level: 1 })).toBeNull();
 
     const scope = page.getByLabelText('Workspace and profile scope summary');
@@ -201,10 +201,23 @@ describe('DashboardOverview (Career Ledger)', () => {
     view.cleanup();
   });
 
+  it('offers the queue without claiming zero when its details have not loaded', () => {
+    const view = mount({ reviewQueueCount: null });
+    const scope = within(view.host).getByLabelText('Workspace and profile scope summary');
+    const queue = within(scope).getByRole('button', { name: 'Review queue' });
+    expect(queue.parentElement?.textContent).not.toContain('0');
+    fireEvent.click(queue);
+    expect(view.onOpenReviewQueue).toHaveBeenCalledOnce();
+    expect(view.host.querySelector('.page-header-action')?.textContent).toBe('Open jobs');
+    view.cleanup();
+  });
+
   it('chooses one primary next action by urgency: review queue, profile setup, then open jobs', () => {
     const review = mount({ reviewQueueCount: 2 });
     fireEvent.click(within(review.host).getByRole('button', { name: 'Review queue (2)' }));
     expect(review.onOpenReviewQueue).toHaveBeenCalledOnce();
+    fireEvent.click(within(review.host).getByRole('button', { name: 'Open all jobs' }));
+    expect(review.onOpenJobs).toHaveBeenCalledOnce();
     review.cleanup();
 
     const noProfile = mount({ profileId: '', profileName: '', jobs: [], sources: [] });

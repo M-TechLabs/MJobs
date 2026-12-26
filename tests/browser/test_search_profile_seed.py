@@ -16,6 +16,7 @@ from services.discovery.search_profiles import save_search_profile
 from services.discovery.search_semantics import classify_location, evaluate_search
 from services.discovery.sources.collect import configure_source
 from tests.integration.test_spine import PROFILE
+from tests.browser.jobs_ui import open_job_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -196,6 +197,7 @@ class SearchProfileSeedBrowserTests(unittest.TestCase):
                     page.get_by_role("button", name="Jobs", exact=True).click()
                     saved_search = page.get_by_label("Saved search profile", exact=True).last
                     saved_search.select_option("")
+                    open_job_tools(page)
                     page.get_by_label("Saved search name", exact=True).fill("Any title filters")
                     with page.expect_response(lambda response:
                             response.request.method == "PUT" and

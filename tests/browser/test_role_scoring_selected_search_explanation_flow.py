@@ -23,6 +23,7 @@ from tests.browser.visit_oracle import VisitOracle
 
 from apps.api.main import create_app
 from fixtures.browser_ports import bound_browser_socket
+from tests.browser.jobs_ui import open_job_tools
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.matching import build_explanation
@@ -292,6 +293,7 @@ class RoleScoringSelectedSearchExplanationBrowserTests(unittest.TestCase):
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                     page.reload(wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                    open_job_tools(page)
 
                     saved_search = page.get_by_label("Saved search profile", exact=True)
                     with page.expect_response(lambda response:

@@ -16,6 +16,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, now, upsert
 from services.company_discovery.sources import register_ats_tenant
 from tests.integration.test_spine import PROFILE
+from tests.browser.jobs_ui import open_job_filters, open_job_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -127,6 +128,7 @@ class JobSourceAtsSeparationBrowserTests(unittest.TestCase):
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                     page.reload(wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                    open_job_filters(page)
 
                     route_card = page.locator(".job-card").filter(has_text="Unverified mock route")
                     expect(route_card).to_be_visible()
@@ -167,6 +169,7 @@ class JobSourceAtsSeparationBrowserTests(unittest.TestCase):
                         page.get_by_label("Application provider", exact=True).select_option("mock-ats")
                     self.assertEqual([job["id"] for job in mock_route.value.json()["jobs"]],
                                      ["browser-source-ats-mock-route"])
+                    open_job_tools(page)
                     page.get_by_label("Saved search name", exact=True).fill("Mock route provider")
                     page.get_by_role("button", name="Save current filters", exact=True).click()
                     saved = page.get_by_label("Saved search profile", exact=True)
@@ -175,6 +178,7 @@ class JobSourceAtsSeparationBrowserTests(unittest.TestCase):
 
                     page.reload(wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                    open_job_filters(page)
                     saved = page.get_by_label("Saved search profile", exact=True)
                     expect(saved.locator("option", has_text="Mock route provider")).to_have_count(1)
                     with page.expect_response(lambda response:

@@ -483,6 +483,7 @@ class CompanySourceMonitoringBrowserTests(unittest.TestCase):
                                 and "/company-sources/view" in response.url) as company_view_response:
                             page.locator("#active-profile").select_option("fixture")
                         page.get_by_role("button", name="Sources", exact=True).click()
+                        page.locator(".sources-health-details > summary").click()
                         company_rows = company_view_response.value.json()["company_sources"]
                         persisted_source = next(row for row in company_rows if row["id"] == source["id"])
                         self.assertEqual(persisted_source["profile_id"], "fixture")

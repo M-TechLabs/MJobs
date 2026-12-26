@@ -1,0 +1,119 @@
+{
+  "desktop_1440_companies": {
+    "scrollWidth": 1440,
+    "innerWidth": 1440,
+    "overflow": false,
+    "scrollY": 2056,
+    "regionTop": 0,
+    "statusChips": [
+      "Active",
+      "Pinned",
+      "Disabled",
+      "Review required"
+    ],
+    "headerChips": [
+      "1 need review",
+      "3 enrolled"
+    ],
+    "safetyCallout": "Reviewed public feeds can be monitored below. Automatic checks require an enabled search profile covering all sources. Other source types and actions marked unavailable remain unsupported. External application submission remains OFF.",
+    "factsOpen": [
+      false,
+      false,
+      false
+    ],
+    "advisorOpen": [
+      false
+    ],
+    "verifyButtons": [
+      {
+        "text": "Verify \u2014 unavailable",
+        "disabled": true
+      },
+      {
+        "text": "Verify \u2014 unavailable",
+        "disabled": true
+      },
+      {
+        "text": "Verify \u2014 unavailable",
+        "disabled": true
+      }
+    ],
+    "verifyCopy": "When you choose Verify, MJobs may make bounded HTTPS requests to the saved employer site at https://harborlight-synthetic.example. Feed-based sources may also be read on that same origin. Employer-site requests do not include your profile, r\u00e9sum\u00e9, or application answers.",
+    "requests": {
+      "verifyOrUpdatePosts": [],
+      "external": []
+    }
+  },
+  "keyboard": {
+    "sourceDetails": {
+      "opened": true,
+      "openedExpected": true,
+      "closedWithEnter": true,
+      "focus": {
+        "focusVisible": true,
+        "outlineWidth": 3,
+        "outlineStyle": "solid"
+      }
+    },
+    "candidateFilters": {
+      "opened": true,
+      "openedExpected": true,
+      "closedWithEnter": true,
+      "focus": {
+        "focusVisible": true,
+        "outlineWidth": 3,
+        "outlineStyle": "solid"
+      }
+    },
+    "healthDetails": {
+      "opened": true,
+      "openedExpected": true,
+      "closedWithEnter": true,
+      "focus": {
+        "focusVisible": true,
+        "outlineWidth": 3,
+        "outlineStyle": "solid"
+      }
+    },
+    "advisorReport": {
+      "opened": true,
+      "openedExpected": true,
+      "closedWithEnter": true,
+      "focus": {
+        "focusVisible": true,
+        "outlineWidth": 3,
+        "outlineStyle": "solid"
+      }
+    }
+  },
+  "reduced_motion": {
+    "mediaMatches": true,
+    "chevronFound": true,
+    "transitionDuration": "1e-05s",
+    "transitionProperty": "transform",
+    "scrollBehavior": "auto",
+    "companiesRegionVisible": true,
+    "companiesRegionTop": 0
+  },
+  "mobile_390_companies": {
+    "scrollWidth": 390,
+    "innerWidth": 390,
+    "overflow": false,
+    "scrollY": 2745,
+    "regionTop": 336,
+    "topbarBottom": 193,
+    "headingTop": 356,
+    "headingBelowTopbar": true,
+    "statusChipsVisible": [
+      "Active",
+      "Pinned",
+      "Disabled",
+      "Review required"
+    ],
+    "safetyCalloutVisible": true,
+    "factsClosed": true,
+    "addSourceButtonVisible": true
+  },
+  "external_requests": [],
+  "page_errors": []
+}

@@ -102,6 +102,17 @@ class UserConfirmationMountedBrowserTests(unittest.TestCase):
                 )
             ).scalars()]
 
+    def _assert_application_state(self, page, state, label):
+        status = page.get_by_role("status", name="Application state", exact=True)
+        expect(status).to_be_visible()
+        if status.get_attribute("data-application-state") is None:
+            # Protected main exposes the raw state code on this status element.
+            expect(status).to_have_text(state)
+        else:
+            # The redesigned route exposes both the machine state and its label.
+            expect(status).to_have_attribute("data-application-state", state)
+            expect(status).to_have_text(label)
+
     def test_user_reported_confirmation_reads_back_after_restart_and_fresh_session(self):
         with tempfile.TemporaryDirectory(prefix="mjobs-mounted-user-confirmation-") as directory:
             root = Path(directory)
@@ -147,8 +158,18 @@ class UserConfirmationMountedBrowserTests(unittest.TestCase):
                                 page.get_by_role("navigation", name="Main navigation").get_by_role(
                                     "button", name="Applications", exact=False).click()
 
-                                page.get_by_label("External application company", exact=True).fill(
-                                    EXTERNAL_COMPANY)
+                                # The Applications header action opens the
+                                # accessible external-application disclosure on
+                                # the redesigned route and focuses its first
+                                # field; protected main keeps the form expanded
+                                # and focuses that same field.
+                                page.locator(".applications-screen .page-header").get_by_role(
+                                    "button", name="Log external application", exact=True).click()
+                                company = page.get_by_label(
+                                    "External application company", exact=True)
+                                expect(company).to_be_visible()
+                                expect(company).to_be_focused()
+                                company.fill(EXTERNAL_COMPANY)
                                 page.get_by_label("External application title", exact=True).fill(
                                     EXTERNAL_TITLE)
                                 page.get_by_label("External application URL", exact=True).fill(
@@ -223,9 +244,8 @@ class UserConfirmationMountedBrowserTests(unittest.TestCase):
                                     "button", name="Correct report", exact=True)).to_be_enabled()
                                 expect(confirm_region.get_by_role(
                                     "button", name="Undo report", exact=True)).to_be_enabled()
-                                expect(page.get_by_role(
-                                    "status", name="Application state", exact=True)).to_have_text(
-                                        "EXTERNALLY_APPLIED")
+                                self._assert_application_state(
+                                    page, "EXTERNALLY_APPLIED", "Externally applied")
                                 expect(page.locator(".app-confirmation-pre")).to_have_count(0)
 
                                 posts = sorted(request for request in requests if request[0] != "GET")
@@ -324,9 +344,8 @@ class UserConfirmationMountedBrowserTests(unittest.TestCase):
                                         "button", name="Correct report", exact=True)).to_be_enabled()
                                     expect(confirm_region.get_by_role(
                                         "button", name="Undo report", exact=True)).to_be_enabled()
-                                    expect(page.get_by_role(
-                                        "status", name="Application state", exact=True)).to_have_text(
-                                            "EXTERNALLY_APPLIED")
+                                    self._assert_application_state(
+                                        page, "EXTERNALLY_APPLIED", "Externally applied")
                                     expect(page.locator(".app-confirmation-pre")).to_have_count(0)
                                     expect(page.get_by_role(
                                         "region", name="Verify uncertain mock submission",

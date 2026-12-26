@@ -1,0 +1,1189 @@
+{
+  "generated_at_utc": "2026-12-26T07:40:35Z",
+  "source_head": "4657d5ec95800969523dab88a7f5960cb463bb0a",
+  "source_scope": "exact candidate 4657d5ec95800969523dab88a7f5960cb463bb0a; docs-only evidence",
+  "browser": "Playwright 1.66.1 headless Chromium 161.0.8219.4",
+  "fixture": {
+    "populated": "tests.browser.test_pipeline_layout_67._seed: Morgan Example profile, six synthetic jobs and one synthetic application",
+    "empty": "temporary synthetic SQLite with Morgan Example profile only: no jobs or applications",
+    "no-profile": "temporary synthetic SQLite with workspace mode only: no saved profile",
+    "routes": [
+      "Dashboard",
+      "Jobs"
+    ],
+    "viewports": [
+      [
+        1440,
+        900
+      ],
+      [
+        390,
+        844
+      ],
+      [
+        320,
+        800
+      ]
+    ],
+    "themes": [
+      "light",
+      "dark"
+    ],
+    "setup": "first-run wizard hidden in browser storage for populated/empty; reduced motion requested; loopback-only origin; non-loopback requests aborted"
+  },
+  "requests": {
+    "external_attempts_blocked": [],
+    "non_read_methods": []
+  },
+  "errors": [],
+  "captures": {
+    "dashboard/populated-1440-light.png": {
+      "scenario": "populated",
+      "route": "Dashboard",
+      "viewport": [
+        1440,
+        900
+      ],
+      "theme": "light",
+      "sha256": "0c91c47b271a8a2b228ce0c56b15654b7eeb0f208cc29a89362e4269d37ed1d5",
+      "documentWidth": 1440,
+      "viewportWidth": 1440,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources"
+      ],
+      "headings": [
+        "Daily work",
+        "Your opportunities at a glance.",
+        "Next in this search",
+        "Recent source activity"
+      ],
+      "navTop": null,
+      "navVisible": false,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Your opportunities at a glance.\nServices checking\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nAppearance\nSystem\nLight\nDark\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nNext in this search\n\nHig",
+      "persistenceSafetyOff": true
+    },
+    "jobs/populated-1440-light.png": {
+      "scenario": "populated",
+      "route": "Jobs",
+      "viewport": [
+        1440,
+        900
+      ],
+      "theme": "light",
+      "sha256": "7c16c22cb87da87db4dfcbf18f79dae95d48adff8d35518080517b6d796e7e50",
+      "documentWidth": 1440,
+      "viewportWidth": 1440,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "A closer look.\n\nSelect an opportunity to see its description, source evidence, and match explanation.",
+        ""
+      ],
+      "headings": [
+        "Daily work",
+        "Find your next opportunity.",
+        "Jobs",
+        "A closer look."
+      ],
+      "navTop": null,
+      "navVisible": false,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Find your next opportunity.\nServices checking\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nAppearance\nSystem\nLight\nDark\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nReal applications require yo",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/populated-1440-dark.png": {
+      "scenario": "populated",
+      "route": "Dashboard",
+      "viewport": [
+        1440,
+        900
+      ],
+      "theme": "dark",
+      "sha256": "6b436c270740e620c1c9df0a412b4210e5ff4fd55a50d7ca5c25834582031943",
+      "documentWidth": 1440,
+      "viewportWidth": 1440,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources"
+      ],
+      "headings": [
+        "Daily work",
+        "Your opportunities at a glance.",
+        "Next in this search",
+        "Recent source activity"
+      ],
+      "navTop": null,
+      "navVisible": false,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Your opportunities at a glance.\nServices checking\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nAppearance\nSystem\nLight\nDark\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nNext in this search\n\nHig",
+      "persistenceSafetyOff": true
+    },
+    "jobs/populated-1440-dark.png": {
+      "scenario": "populated",
+      "route": "Jobs",
+      "viewport": [
+        1440,
+        900
+      ],
+      "theme": "dark",
+      "sha256": "582430e815928a5375f3e50a6fb63c9ce01347419a247ec57a7726ca9a56ad45",
+      "documentWidth": 1440,
+      "viewportWidth": 1440,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "A closer look.\n\nSelect an opportunity to see its description, source evidence, and match explanation.",
+        ""
+      ],
+      "headings": [
+        "Daily work",
+        "Find your next opportunity.",
+        "Jobs",
+        "A closer look."
+      ],
+      "navTop": null,
+      "navVisible": false,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Find your next opportunity.\nServices checking\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nAppearance\nSystem\nLight\nDark\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nReal applications require yo",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/populated-390-light.png": {
+      "scenario": "populated",
+      "route": "Dashboard",
+      "viewport": [
+        390,
+        844
+      ],
+      "theme": "light",
+      "sha256": "04529680ea9bcd7b404782a453183bb00cfb267260eac3d50e350b42015aad85",
+      "documentWidth": 390,
+      "viewportWidth": 390,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources"
+      ],
+      "headings": [
+        "Your opportunities at a glance.",
+        "Next in this search",
+        "Recent source activity",
+        "No sources configured yet"
+      ],
+      "navTop": 778.6,
+      "navVisible": true,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Your opportunities at a glance.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nNext in this search\n\nHighest-ranked roles from your current jobs list. ",
+      "persistenceSafetyOff": true
+    },
+    "jobs/populated-390-light.png": {
+      "scenario": "populated",
+      "route": "Jobs",
+      "viewport": [
+        390,
+        844
+      ],
+      "theme": "light",
+      "sha256": "0612383c56fef0670f1a34762cf9064e3a81e5e49ffc6af08904a8e6ff207f58",
+      "documentWidth": 390,
+      "viewportWidth": 390,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        ""
+      ],
+      "headings": [
+        "Find your next opportunity.",
+        "Jobs",
+        "",
+        ""
+      ],
+      "navTop": 778.6,
+      "navVisible": true,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Find your next opportunity.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nReal applications require your own manual review and submission. This works",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/populated-390-dark.png": {
+      "scenario": "populated",
+      "route": "Dashboard",
+      "viewport": [
+        390,
+        844
+      ],
+      "theme": "dark",
+      "sha256": "94fef9a5e8b124c5992e93eecafb98e5da805d5009b6e13163dc6d6047592eb0",
+      "documentWidth": 390,
+      "viewportWidth": 390,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources"
+      ],
+      "headings": [
+        "Your opportunities at a glance.",
+        "Next in this search",
+        "Recent source activity",
+        "No sources configured yet"
+      ],
+      "navTop": 778.6,
+      "navVisible": true,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Your opportunities at a glance.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nNext in this search\n\nHighest-ranked roles from your current jobs list. ",
+      "persistenceSafetyOff": true
+    },
+    "jobs/populated-390-dark.png": {
+      "scenario": "populated",
+      "route": "Jobs",
+      "viewport": [
+        390,
+        844
+      ],
+      "theme": "dark",
+      "sha256": "68c060a3400e012053b4d50bbca4047f6c6a726817d76b376805d1a9a9569e8d",
+      "documentWidth": 390,
+      "viewportWidth": 390,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        ""
+      ],
+      "headings": [
+        "Find your next opportunity.",
+        "Jobs",
+        "",
+        ""
+      ],
+      "navTop": 778.6,
+      "navVisible": true,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Find your next opportunity.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nReal applications require your own manual review and submission. This works",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/populated-320-light.png": {
+      "scenario": "populated",
+      "route": "Dashboard",
+      "viewport": [
+        320,
+        800
+      ],
+      "theme": "light",
+      "sha256": "35191462e4205a6d48a09d940d1301e8b5636b7e66d636b55a227ce23d18b88c",
+      "documentWidth": 320,
+      "viewportWidth": 320,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources"
+      ],
+      "headings": [
+        "Your opportunities at a glance.",
+        "Next in this search",
+        "Recent source activity",
+        "No sources configured yet"
+      ],
+      "navTop": 734.6,
+      "navVisible": true,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Your opportunities at a glance.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nNext in this search\n\nHighest-ranked roles from your current jobs list. ",
+      "persistenceSafetyOff": true
+    },
+    "jobs/populated-320-light.png": {
+      "scenario": "populated",
+      "route": "Jobs",
+      "viewport": [
+        320,
+        800
+      ],
+      "theme": "light",
+      "sha256": "f00b37f136e38da1df342b5382f469673ff4a05fb7be2a8f0c9b7cd72751dde2",
+      "documentWidth": 320,
+      "viewportWidth": 320,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        ""
+      ],
+      "headings": [
+        "Find your next opportunity.",
+        "Jobs",
+        "",
+        ""
+      ],
+      "navTop": 734.6,
+      "navVisible": true,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Find your next opportunity.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nReal applications require your own manual review and submission. This works",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/populated-320-dark.png": {
+      "scenario": "populated",
+      "route": "Dashboard",
+      "viewport": [
+        320,
+        800
+      ],
+      "theme": "dark",
+      "sha256": "7462876f12fbc4c0cc9de723b7203555c6d613737d22ea95406264ea07488e6f",
+      "documentWidth": 320,
+      "viewportWidth": 320,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources"
+      ],
+      "headings": [
+        "Your opportunities at a glance.",
+        "Next in this search",
+        "Recent source activity",
+        "No sources configured yet"
+      ],
+      "navTop": 734.6,
+      "navVisible": true,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Your opportunities at a glance.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nNext in this search\n\nHighest-ranked roles from your current jobs list. ",
+      "persistenceSafetyOff": true
+    },
+    "jobs/populated-320-dark.png": {
+      "scenario": "populated",
+      "route": "Jobs",
+      "viewport": [
+        320,
+        800
+      ],
+      "theme": "dark",
+      "sha256": "f5b2abf5534293d7cdbb2461ac5234256c04d6a129b3de076ad4fbf1621782f1",
+      "documentWidth": 320,
+      "viewportWidth": 320,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        ""
+      ],
+      "headings": [
+        "Find your next opportunity.",
+        "Jobs",
+        "",
+        ""
+      ],
+      "navTop": 734.6,
+      "navVisible": true,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Find your next opportunity.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nReal applications require your own manual review and submission. This works",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/empty-1440-light.png": {
+      "scenario": "empty",
+      "route": "Dashboard",
+      "viewport": [
+        1440,
+        900
+      ],
+      "theme": "light",
+      "sha256": "bfd31be2cf5cabc334d260c314ac21f2c727303e9cc8dfa070638dd704b5ee5f",
+      "documentWidth": 1440,
+      "viewportWidth": 1440,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No jobs loaded yet\n\nEnable a source or capture a job manually to populate your search ledger.\n\nOpen jobs",
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources"
+      ],
+      "headings": [
+        "Daily work",
+        "Your opportunities at a glance.",
+        "Dashboard overview",
+        "No jobs loaded yet"
+      ],
+      "navTop": null,
+      "navVisible": false,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Your opportunities at a glance.\nServices checking\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nAppearance\nSystem\nLight\nDark\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nDashboard overview\n\nWork",
+      "persistenceSafetyOff": true
+    },
+    "jobs/empty-1440-light.png": {
+      "scenario": "empty",
+      "route": "Jobs",
+      "viewport": [
+        1440,
+        900
+      ],
+      "theme": "light",
+      "sha256": "e3fdf2d5ff941bc63329d0e31e0158ac1a9147ff937929a714020df495818a2e",
+      "documentWidth": 1440,
+      "viewportWidth": 1440,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No matching jobs yet.\n\nClear your filters, load a fictional demo, or configure a public job board in Sources.\n\nManage sources\nCapture a job",
+        ""
+      ],
+      "headings": [
+        "Daily work",
+        "Find your next opportunity.",
+        "Jobs",
+        "No matching jobs yet."
+      ],
+      "navTop": null,
+      "navVisible": false,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Find your next opportunity.\nServices checking\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nAppearance\nSystem\nLight\nDark\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nReal applications require yo",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/empty-1440-dark.png": {
+      "scenario": "empty",
+      "route": "Dashboard",
+      "viewport": [
+        1440,
+        900
+      ],
+      "theme": "dark",
+      "sha256": "2cd8182596e9071a65fefbca6ef12a2f8f3540182505e170dac2a46fea82623d",
+      "documentWidth": 1440,
+      "viewportWidth": 1440,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No jobs loaded yet\n\nEnable a source or capture a job manually to populate your search ledger.\n\nOpen jobs",
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources"
+      ],
+      "headings": [
+        "Daily work",
+        "Your opportunities at a glance.",
+        "Dashboard overview",
+        "No jobs loaded yet"
+      ],
+      "navTop": null,
+      "navVisible": false,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Your opportunities at a glance.\nServices checking\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nAppearance\nSystem\nLight\nDark\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nDashboard overview\n\nWork",
+      "persistenceSafetyOff": true
+    },
+    "jobs/empty-1440-dark.png": {
+      "scenario": "empty",
+      "route": "Jobs",
+      "viewport": [
+        1440,
+        900
+      ],
+      "theme": "dark",
+      "sha256": "f90e65cf4891db49827ecbf132345e9019e4a1062e584064e67ab9c615115be7",
+      "documentWidth": 1440,
+      "viewportWidth": 1440,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No matching jobs yet.\n\nClear your filters, load a fictional demo, or configure a public job board in Sources.\n\nManage sources\nCapture a job",
+        ""
+      ],
+      "headings": [
+        "Daily work",
+        "Find your next opportunity.",
+        "Jobs",
+        "No matching jobs yet."
+      ],
+      "navTop": null,
+      "navVisible": false,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Find your next opportunity.\nServices checking\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nAppearance\nSystem\nLight\nDark\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nReal applications require yo",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/empty-390-light.png": {
+      "scenario": "empty",
+      "route": "Dashboard",
+      "viewport": [
+        390,
+        844
+      ],
+      "theme": "light",
+      "sha256": "045b5da621b776a461fb18ce25088a9af11119233669aacacf0921c7b31d558e",
+      "documentWidth": 390,
+      "viewportWidth": 390,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No jobs loaded yet\n\nEnable a source or capture a job manually to populate your search ledger.\n\nOpen jobs",
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources"
+      ],
+      "headings": [
+        "Your opportunities at a glance.",
+        "Dashboard overview",
+        "No jobs loaded yet",
+        "Recent source activity"
+      ],
+      "navTop": 778.6,
+      "navVisible": true,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Your opportunities at a glance.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nDashboard overview\n\nWorkspace totals alongside outcomes and matches for",
+      "persistenceSafetyOff": true
+    },
+    "jobs/empty-390-light.png": {
+      "scenario": "empty",
+      "route": "Jobs",
+      "viewport": [
+        390,
+        844
+      ],
+      "theme": "light",
+      "sha256": "1d2614d549619c4db5c1f089f68f179883fdfe02ffac155a24700bb87754376a",
+      "documentWidth": 390,
+      "viewportWidth": 390,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No matching jobs yet.\n\nClear your filters, load a fictional demo, or configure a public job board in Sources.\n\nManage sources\nCapture a job",
+        ""
+      ],
+      "headings": [
+        "Find your next opportunity.",
+        "Jobs",
+        "No matching jobs yet.",
+        ""
+      ],
+      "navTop": 778.6,
+      "navVisible": true,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Find your next opportunity.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nReal applications require your own manual review and submission. This works",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/empty-390-dark.png": {
+      "scenario": "empty",
+      "route": "Dashboard",
+      "viewport": [
+        390,
+        844
+      ],
+      "theme": "dark",
+      "sha256": "78b9c7ba6c386fe71227826336b2a282af6097d7f4ec557d8b6ac6949baf6aad",
+      "documentWidth": 390,
+      "viewportWidth": 390,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No jobs loaded yet\n\nEnable a source or capture a job manually to populate your search ledger.\n\nOpen jobs",
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources"
+      ],
+      "headings": [
+        "Your opportunities at a glance.",
+        "Dashboard overview",
+        "No jobs loaded yet",
+        "Recent source activity"
+      ],
+      "navTop": 778.6,
+      "navVisible": true,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Your opportunities at a glance.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nDashboard overview\n\nWorkspace totals alongside outcomes and matches for",
+      "persistenceSafetyOff": true
+    },
+    "jobs/empty-390-dark.png": {
+      "scenario": "empty",
+      "route": "Jobs",
+      "viewport": [
+        390,
+        844
+      ],
+      "theme": "dark",
+      "sha256": "f19993a8a898c9b47b3a75df8fa4c31594a6b01300b343b0b8c960ea2b54d4dd",
+      "documentWidth": 390,
+      "viewportWidth": 390,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No matching jobs yet.\n\nClear your filters, load a fictional demo, or configure a public job board in Sources.\n\nManage sources\nCapture a job",
+        ""
+      ],
+      "headings": [
+        "Find your next opportunity.",
+        "Jobs",
+        "No matching jobs yet.",
+        ""
+      ],
+      "navTop": 778.6,
+      "navVisible": true,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Find your next opportunity.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nReal applications require your own manual review and submission. This works",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/empty-320-light.png": {
+      "scenario": "empty",
+      "route": "Dashboard",
+      "viewport": [
+        320,
+        800
+      ],
+      "theme": "light",
+      "sha256": "13e45e71bd178ecc3d0cd4ba148881cd7bd396a0e1d62c5a5218613778d784ff",
+      "documentWidth": 320,
+      "viewportWidth": 320,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No jobs loaded yet\n\nEnable a source or capture a job manually to populate your search ledger.\n\nOpen jobs",
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources"
+      ],
+      "headings": [
+        "Your opportunities at a glance.",
+        "Dashboard overview",
+        "No jobs loaded yet",
+        "Recent source activity"
+      ],
+      "navTop": 734.6,
+      "navVisible": true,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Your opportunities at a glance.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nDashboard overview\n\nWorkspace totals alongside outcomes and matches for",
+      "persistenceSafetyOff": true
+    },
+    "jobs/empty-320-light.png": {
+      "scenario": "empty",
+      "route": "Jobs",
+      "viewport": [
+        320,
+        800
+      ],
+      "theme": "light",
+      "sha256": "2ed231e7f41b7360060d04329dc18fe79bcf8c3ddeaa05678a7ad16b083122b1",
+      "documentWidth": 320,
+      "viewportWidth": 320,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No matching jobs yet.\n\nClear your filters, load a fictional demo, or configure a public job board in Sources.\n\nManage sources\nCapture a job",
+        ""
+      ],
+      "headings": [
+        "Find your next opportunity.",
+        "Jobs",
+        "No matching jobs yet.",
+        ""
+      ],
+      "navTop": 734.6,
+      "navVisible": true,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Find your next opportunity.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nReal applications require your own manual review and submission. This works",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/empty-320-dark.png": {
+      "scenario": "empty",
+      "route": "Dashboard",
+      "viewport": [
+        320,
+        800
+      ],
+      "theme": "dark",
+      "sha256": "ebb946cadd7d70d78530109d6dd4a5acbbef79e4456f602dbcdeede0962f1482",
+      "documentWidth": 320,
+      "viewportWidth": 320,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No jobs loaded yet\n\nEnable a source or capture a job manually to populate your search ledger.\n\nOpen jobs",
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources"
+      ],
+      "headings": [
+        "Your opportunities at a glance.",
+        "Dashboard overview",
+        "No jobs loaded yet",
+        "Recent source activity"
+      ],
+      "navTop": 734.6,
+      "navVisible": true,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Your opportunities at a glance.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nDashboard overview\n\nWorkspace totals alongside outcomes and matches for",
+      "persistenceSafetyOff": true
+    },
+    "jobs/empty-320-dark.png": {
+      "scenario": "empty",
+      "route": "Jobs",
+      "viewport": [
+        320,
+        800
+      ],
+      "theme": "dark",
+      "sha256": "9372bff4f86d2ae03dc1861a3aeb7245a172c1caa497631d60834a67a25a6324",
+      "documentWidth": 320,
+      "viewportWidth": 320,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No matching jobs yet.\n\nClear your filters, load a fictional demo, or configure a public job board in Sources.\n\nManage sources\nCapture a job",
+        ""
+      ],
+      "headings": [
+        "Find your next opportunity.",
+        "Jobs",
+        "No matching jobs yet.",
+        ""
+      ],
+      "navTop": 734.6,
+      "navVisible": true,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Find your next opportunity.\nActive profile\nSelect a profile\nMorgan Example\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nResume first-run setup (3/10)\nReal applications require your own manual review and submission. This works",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/no-profile-1440-light.png": {
+      "scenario": "no-profile",
+      "route": "Dashboard",
+      "viewport": [
+        1440,
+        900
+      ],
+      "theme": "light",
+      "sha256": "1f247d174d287b165fc97d9fe34fbf4a458d353d5d846014c30471c2e594200b",
+      "documentWidth": 1440,
+      "viewportWidth": 1440,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No jobs loaded yet\n\nEnable a source or capture a job manually to populate your search ledger.\n\nOpen jobs",
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources",
+        "No profile selected\n\nSelect a profile to view profile-scoped metrics."
+      ],
+      "headings": [
+        "Daily work",
+        "Your opportunities at a glance.",
+        "Dashboard overview",
+        "No jobs loaded yet"
+      ],
+      "navTop": null,
+      "navVisible": false,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Your opportunities at a glance.\nServices checking\nActive profile\nSelect a profile\nNew profile\nLanguage\nEnglish\nSpanish\nAppearance\nSystem\nLight\nDark\nManual review only\nExternal submission OFF\nSetup 0/10\nNext: Create profile\nDashboard overview\n\nWorkspace counts ",
+      "persistenceSafetyOff": true
+    },
+    "jobs/no-profile-1440-light.png": {
+      "scenario": "no-profile",
+      "route": "Jobs",
+      "viewport": [
+        1440,
+        900
+      ],
+      "theme": "light",
+      "sha256": "5bc512805f192659bc8b91fbb7fbdaec1568f2a50761803caf494e8b3be585e9",
+      "documentWidth": 1440,
+      "viewportWidth": 1440,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "Start with a profile.\n\nAdd your own sourced career facts, or explore the flow with fictional demo data.\n\nSet up my profile\nLoad fictional demo",
+        "No matching jobs yet.\n\nClear your filters, load a fictional demo, or configure a public job board in Sources.\n\nManage sources\nCapture a job"
+      ],
+      "headings": [
+        "Daily work",
+        "Find your next opportunity.",
+        "Jobs",
+        "Start with a profile."
+      ],
+      "navTop": null,
+      "navVisible": false,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Find your next opportunity.\nServices checking\nActive profile\nSelect a profile\nNew profile\nLanguage\nEnglish\nSpanish\nAppearance\nSystem\nLight\nDark\nManual review only\nExternal submission OFF\nSetup\n0/10\n\nNext: Create profile\n\nContinue setup\nSet up later\nReal applic",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/no-profile-1440-dark.png": {
+      "scenario": "no-profile",
+      "route": "Dashboard",
+      "viewport": [
+        1440,
+        900
+      ],
+      "theme": "dark",
+      "sha256": "991ceb89ae06e3a74de7e22a24322b45284bfc8194e3d38c859916e48cc4b210",
+      "documentWidth": 1440,
+      "viewportWidth": 1440,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No jobs loaded yet\n\nEnable a source or capture a job manually to populate your search ledger.\n\nOpen jobs",
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources",
+        "No profile selected\n\nSelect a profile to view profile-scoped metrics."
+      ],
+      "headings": [
+        "Daily work",
+        "Your opportunities at a glance.",
+        "Dashboard overview",
+        "No jobs loaded yet"
+      ],
+      "navTop": null,
+      "navVisible": false,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Your opportunities at a glance.\nServices checking\nActive profile\nSelect a profile\nNew profile\nLanguage\nEnglish\nSpanish\nAppearance\nSystem\nLight\nDark\nManual review only\nExternal submission OFF\nSetup 0/10\nNext: Create profile\nDashboard overview\n\nWorkspace counts ",
+      "persistenceSafetyOff": true
+    },
+    "jobs/no-profile-1440-dark.png": {
+      "scenario": "no-profile",
+      "route": "Jobs",
+      "viewport": [
+        1440,
+        900
+      ],
+      "theme": "dark",
+      "sha256": "56756c0996b29b86b1cf9e2b99269a3907420bc360be57685edfacb8e570fac9",
+      "documentWidth": 1440,
+      "viewportWidth": 1440,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "Start with a profile.\n\nAdd your own sourced career facts, or explore the flow with fictional demo data.\n\nSet up my profile\nLoad fictional demo",
+        "No matching jobs yet.\n\nClear your filters, load a fictional demo, or configure a public job board in Sources.\n\nManage sources\nCapture a job"
+      ],
+      "headings": [
+        "Daily work",
+        "Find your next opportunity.",
+        "Jobs",
+        "Start with a profile."
+      ],
+      "navTop": null,
+      "navVisible": false,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Find your next opportunity.\nServices checking\nActive profile\nSelect a profile\nNew profile\nLanguage\nEnglish\nSpanish\nAppearance\nSystem\nLight\nDark\nManual review only\nExternal submission OFF\nSetup\n0/10\n\nNext: Create profile\n\nContinue setup\nSet up later\nReal applic",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/no-profile-390-light.png": {
+      "scenario": "no-profile",
+      "route": "Dashboard",
+      "viewport": [
+        390,
+        844
+      ],
+      "theme": "light",
+      "sha256": "88c64aa45fcc6851d4339df3ec5fe7d7757d70722ae96cf9017e14e1a9edcb40",
+      "documentWidth": 390,
+      "viewportWidth": 390,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No jobs loaded yet\n\nEnable a source or capture a job manually to populate your search ledger.\n\nOpen jobs",
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources",
+        "No profile selected\n\nSelect a profile to view profile-scoped metrics."
+      ],
+      "headings": [
+        "Your opportunities at a glance.",
+        "Dashboard overview",
+        "No jobs loaded yet",
+        "Recent source activity"
+      ],
+      "navTop": 778.6,
+      "navVisible": true,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Your opportunities at a glance.\nActive profile\nSelect a profile\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nSetup 0/10\nNext: Create profile\nDashboard overview\n\nWorkspace counts only. Select a profile to see match scores and ",
+      "persistenceSafetyOff": true
+    },
+    "jobs/no-profile-390-light.png": {
+      "scenario": "no-profile",
+      "route": "Jobs",
+      "viewport": [
+        390,
+        844
+      ],
+      "theme": "light",
+      "sha256": "119166b256a18792e07f590571b9074debf362b8939e27e4006583f1acc246e4",
+      "documentWidth": 390,
+      "viewportWidth": 390,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "Start with a profile.\n\nAdd your own sourced career facts, or explore the flow with fictional demo data.\n\nSet up my profile\nLoad fictional demo",
+        "No matching jobs yet.\n\nClear your filters, load a fictional demo, or configure a public job board in Sources.\n\nManage sources\nCapture a job"
+      ],
+      "headings": [
+        "Find your next opportunity.",
+        "Jobs",
+        "Start with a profile.",
+        "No matching jobs yet."
+      ],
+      "navTop": 778.6,
+      "navVisible": true,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Find your next opportunity.\nActive profile\nSelect a profile\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nSetup\n0/10\n\nNext: Create profile\n\nContinue setup\nSet up later\nReal applications require your own manual review and submi",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/no-profile-390-dark.png": {
+      "scenario": "no-profile",
+      "route": "Dashboard",
+      "viewport": [
+        390,
+        844
+      ],
+      "theme": "dark",
+      "sha256": "fd8e67dbdf134871747d82ea80a4da5e6ec9e1849faa41b3736dbed5ed702e77",
+      "documentWidth": 390,
+      "viewportWidth": 390,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No jobs loaded yet\n\nEnable a source or capture a job manually to populate your search ledger.\n\nOpen jobs",
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources",
+        "No profile selected\n\nSelect a profile to view profile-scoped metrics."
+      ],
+      "headings": [
+        "Your opportunities at a glance.",
+        "Dashboard overview",
+        "No jobs loaded yet",
+        "Recent source activity"
+      ],
+      "navTop": 778.6,
+      "navVisible": true,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Your opportunities at a glance.\nActive profile\nSelect a profile\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nSetup 0/10\nNext: Create profile\nDashboard overview\n\nWorkspace counts only. Select a profile to see match scores and ",
+      "persistenceSafetyOff": true
+    },
+    "jobs/no-profile-390-dark.png": {
+      "scenario": "no-profile",
+      "route": "Jobs",
+      "viewport": [
+        390,
+        844
+      ],
+      "theme": "dark",
+      "sha256": "baab9f13d3c0fc9b656ad989781705b15a4d122186d7c11f7247292ee208c359",
+      "documentWidth": 390,
+      "viewportWidth": 390,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "Start with a profile.\n\nAdd your own sourced career facts, or explore the flow with fictional demo data.\n\nSet up my profile\nLoad fictional demo",
+        "No matching jobs yet.\n\nClear your filters, load a fictional demo, or configure a public job board in Sources.\n\nManage sources\nCapture a job"
+      ],
+      "headings": [
+        "Find your next opportunity.",
+        "Jobs",
+        "Start with a profile.",
+        "No matching jobs yet."
+      ],
+      "navTop": 778.6,
+      "navVisible": true,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Find your next opportunity.\nActive profile\nSelect a profile\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nSetup\n0/10\n\nNext: Create profile\n\nContinue setup\nSet up later\nReal applications require your own manual review and submi",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/no-profile-320-light.png": {
+      "scenario": "no-profile",
+      "route": "Dashboard",
+      "viewport": [
+        320,
+        800
+      ],
+      "theme": "light",
+      "sha256": "af456bd113d07c4532fe17a33ff8379ea6157c17db38a736c63f4cee6bb347b1",
+      "documentWidth": 320,
+      "viewportWidth": 320,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No jobs loaded yet\n\nEnable a source or capture a job manually to populate your search ledger.\n\nOpen jobs",
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources",
+        "No profile selected\n\nSelect a profile to view profile-scoped metrics."
+      ],
+      "headings": [
+        "Your opportunities at a glance.",
+        "Dashboard overview",
+        "No jobs loaded yet",
+        "Recent source activity"
+      ],
+      "navTop": 734.6,
+      "navVisible": true,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Your opportunities at a glance.\nActive profile\nSelect a profile\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nSetup 0/10\nNext: Create profile\nDashboard overview\n\nWorkspace counts only. Select a profile to see match scores and ",
+      "persistenceSafetyOff": true
+    },
+    "jobs/no-profile-320-light.png": {
+      "scenario": "no-profile",
+      "route": "Jobs",
+      "viewport": [
+        320,
+        800
+      ],
+      "theme": "light",
+      "sha256": "0cec6bb873f2e2b500bb4fb3c68b49ac00f5cb5056cf92609974f6bebfd6c9c6",
+      "documentWidth": 320,
+      "viewportWidth": 320,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "Start with a profile.\n\nAdd your own sourced career facts, or explore the flow with fictional demo data.\n\nSet up my profile\nLoad fictional demo",
+        "No matching jobs yet.\n\nClear your filters, load a fictional demo, or configure a public job board in Sources.\n\nManage sources\nCapture a job"
+      ],
+      "headings": [
+        "Find your next opportunity.",
+        "Jobs",
+        "Start with a profile.",
+        "No matching jobs yet."
+      ],
+      "navTop": 734.6,
+      "navVisible": true,
+      "focusToken": "#165dcc",
+      "canvasToken": "#f2f4f3",
+      "bodyTextStart": "Find your next opportunity.\nActive profile\nSelect a profile\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nSetup\n0/10\n\nNext: Create profile\n\nContinue setup\nSet up later\nReal applications require your own manual review and submi",
+      "persistenceSafetyOff": true
+    },
+    "dashboard/no-profile-320-dark.png": {
+      "scenario": "no-profile",
+      "route": "Dashboard",
+      "viewport": [
+        320,
+        800
+      ],
+      "theme": "dark",
+      "sha256": "76ec97acda0261bd270231f0b3196c6e51178f9fcfa4a66774b32e207fb036e5",
+      "documentWidth": 320,
+      "viewportWidth": 320,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "No jobs loaded yet\n\nEnable a source or capture a job manually to populate your search ledger.\n\nOpen jobs",
+        "No sources configured yet\n\nAdd or enable an authorized source to track collection status and observed postings.\n\nManage sources",
+        "No profile selected\n\nSelect a profile to view profile-scoped metrics."
+      ],
+      "headings": [
+        "Your opportunities at a glance.",
+        "Dashboard overview",
+        "No jobs loaded yet",
+        "Recent source activity"
+      ],
+      "navTop": 734.6,
+      "navVisible": true,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Your opportunities at a glance.\nActive profile\nSelect a profile\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nSetup 0/10\nNext: Create profile\nDashboard overview\n\nWorkspace counts only. Select a profile to see match scores and ",
+      "persistenceSafetyOff": true
+    },
+    "jobs/no-profile-320-dark.png": {
+      "scenario": "no-profile",
+      "route": "Jobs",
+      "viewport": [
+        320,
+        800
+      ],
+      "theme": "dark",
+      "sha256": "b7534b2146ce74fc12cf522ed8957faba76f7c2612ac78fff70d5f1cf657fdbf",
+      "documentWidth": 320,
+      "viewportWidth": 320,
+      "overflow": 0,
+      "safety": [
+        "Manual review only\nExternal submission OFF"
+      ],
+      "emptyStates": [
+        "Start with a profile.\n\nAdd your own sourced career facts, or explore the flow with fictional demo data.\n\nSet up my profile\nLoad fictional demo",
+        "No matching jobs yet.\n\nClear your filters, load a fictional demo, or configure a public job board in Sources.\n\nManage sources\nCapture a job"
+      ],
+      "headings": [
+        "Find your next opportunity.",
+        "Jobs",
+        "Start with a profile.",
+        "No matching jobs yet."
+      ],
+      "navTop": 734.6,
+      "navVisible": true,
+      "focusToken": "#a7d9cc",
+      "canvasToken": "#101c20",
+      "bodyTextStart": "Find your next opportunity.\nActive profile\nSelect a profile\nNew profile\nLanguage\nEnglish\nSpanish\nManual review only\nExternal submission OFF\nSetup\n0/10\n\nNext: Create profile\n\nContinue setup\nSet up later\nReal applications require your own manual review and submi",
+      "persistenceSafetyOff": true
+    }
+  }
+}
