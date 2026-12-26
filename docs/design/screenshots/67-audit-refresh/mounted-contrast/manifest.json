@@ -1,0 +1,745 @@
+{
+  "source_dispatch": "ctx_1de9987ea848",
+  "source_task": "task_e47f86dd7001",
+  "source_evidence_root": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226",
+  "exact_target_commit": "1e5b0c01a7b05247d2d84ebfa85da62c4b8f4f9a",
+  "target_commit_parent": "bb737034155fd38e2828c06694b005cb00bc878c",
+  "target_commit_tree": "62b2e2c380a8d5624d4a79247bc0dc046e1dfc7c",
+  "apps_web_tree_at_target": "425c1caf21cb43d8d14015980117baf8dccb0105",
+  "generated_at": "2026-12-26T09:29:51.972482+00:00",
+  "local_comparison_note": "Exact local comparison commit 1e5b0c01a7b05247d2d84ebfa85da62c4b8f4f9a (parent bb737034155fd38e2828c06694b005cb00bc878c, tree 62b2e2c380a8d5624d4a79247bc0dc046e1dfc7c, apps/web tree 425c1caf21cb43d8d14015980117baf8dccb0105) in a clean detached worktree; active combined UI work is separate and not included or implied. Local synthetic preview evidence only, not merge/release/publication/final acceptance.",
+  "source_files": {
+    "README.md": {
+      "source_path": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/README.md",
+      "bytes": 29267,
+      "sha256": "5d4768c1884dd774a92f7fa922cd9aa2956873aaca4a1cbf7d452480503f76dd"
+    },
+    "summary.json": {
+      "source_path": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/summary.json",
+      "bytes": 57886,
+      "sha256": "77eaef1ea4016753a6e7e85ca65550952e492e9788cca85f5c47a9b1d842cf60"
+    },
+    "measurements.json": {
+      "source_path": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/measurements.json",
+      "bytes": 1703838,
+      "sha256": "7e3bdd2a3e7947190950ffa865689a789d22ce6e22d45e018730190877cc4e5a"
+    },
+    "capture_contrast.py": {
+      "source_path": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/capture_contrast.py",
+      "bytes": 33886,
+      "sha256": "ccc29a819f7ecb8955972f76e935f806136f4636b52613779aa7a871154ac902"
+    },
+    "build_report.py": {
+      "source_path": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/build_report.py",
+      "bytes": 23515,
+      "sha256": "d56c147228ec3be5a279e2fb47ba09aa7640c9d8cf66f1c223b8ac2debba9875"
+    },
+    "capture.log": {
+      "source_path": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/capture.log",
+      "bytes": 10474,
+      "sha256": "8e28a43be70e61d9d2e384bf1734cb4817afb43f79a0191664263d77bd160904"
+    },
+    "npm-ci.log": {
+      "source_path": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/npm-ci.log",
+      "bytes": 151,
+      "sha256": "9b607fea92a242388bdbc99914b9724aca168ffe194af1ff26b4a24a57389e1c"
+    },
+    "npm-build.log": {
+      "source_path": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/npm-build.log",
+      "bytes": 890,
+      "sha256": "be42e72b0d281fa8f8db76ae03d74372c61044f917660000e550560da03b3e37"
+    }
+  },
+  "readme_listed_hash_checks": {
+    "capture_contrast.py": true,
+    "measurements.json": true,
+    "summary.json": true
+  },
+  "runtime": {
+    "python": "3.12.10",
+    "playwright": "1.66.1",
+    "platform": "Windows-11-10.0.26300-SP0",
+    "node": "v27.0.0-alpha.0.0.0",
+    "npm": "12.2.3",
+    "chromium": "161.0.8219.4"
+  },
+  "build": {
+    "dist_index_sha256": "9000dc3003676e6fd7c1d6c998ff2f94460972c6582a540b923335e7bdfc2c1d",
+    "npm_ci_log": {
+      "bytes": 151,
+      "sha256": "9b607fea92a242388bdbc99914b9724aca168ffe194af1ff26b4a24a57389e1c"
+    },
+    "npm_build_log": {
+      "bytes": 890,
+      "sha256": "be42e72b0d281fa8f8db76ae03d74372c61044f917660000e550560da03b3e37"
+    }
+  },
+  "scope": {
+    "protocol": "Headless Chromium 161.0.8219.4 / Playwright 1.66.1 on clean detached worktree at exact 1e5b0c01; pinned npm --prefix apps/web ci --no-audit --no-fund --prefer-offline and npm run build passed; approved fictional loopback fixture tests.browser.test_pipeline_layout_67._seed (six jobs, Morgan Example, app-data PREPARED) in fresh temporary SQLite FIXTURE; reduced motion, service workers blocked, loopback-only route guard; read-only audit all 20 variants zero writes/external requests/page errors.",
+    "scenarios": [
+      "jobs at-rest + opened filters",
+      "applications",
+      "review-queue-warning",
+      "review-queue-incomplete (temporary GET interception synthetic 503)",
+      "review-queue-empty (app-data CONFIRMED in temp SQLite, row preserved, no delete)"
+    ],
+    "viewports": [
+      "390x844",
+      "1440x900"
+    ],
+    "themes": [
+      "light",
+      "dark"
+    ],
+    "variant_count": 20,
+    "screenshot_count": 48,
+    "viewport_screenshots": 24,
+    "full_page_screenshots": 24,
+    "screenshot_note": "48 PNGs = 24 viewport + 24 full-page for 20 scenario/variant captures, including extra jobs opened-filters state per variant. All 48 source PNG hashes computed and unique; representative selected copies are viewport captures.",
+    "criteria": "WCAG 2.1 SC 1.4.3 Contrast (Minimum) normal-text 4.5:1; largest sampled font 18px/700 below large-text 18.66px bold cutoff, so all sampled rows used 4.5:1 threshold; SC 1.4.11 non-text/focus/hover/transients out of scope.",
+    "method": "Playwright computed color/background chain with ancestor source-over compositing onto white, opacity multiplied into foreground, gradients detected and 0 found, alpha/opacity checked and 0 found; only rendered elements (excluded display:none/visibility:hidden/zero-size/content-visibility:hidden/closed details); disabled controls excluded from active failure calculation and reported separately; aria-hidden incidental labels measured for completeness."
+  },
+  "results": {
+    "failures": [],
+    "disabled_below_threshold": [],
+    "all_variants_zero_failures": true,
+    "variant_count_all_pass": 20,
+    "measurement_group_count_all_pass": 24,
+    "measurement_group_note": "24 measurement groups = 20 scenario/viewport/theme variants plus 4 extra Jobs opened-filters groups (Jobs rest and filters_open are separate measurement groups per viewport/theme).",
+    "minimum_light": {
+      "ratio": 5.43,
+      "foreground": "#4f6168",
+      "background": "#e8ece9",
+      "element": ".job-card .job-ledger-chip Remote",
+      "viewport_theme": "390/1440 light",
+      "criterion": "4.5:1 normal text"
+    },
+    "minimum_dark": {
+      "ratio": 5.966,
+      "foreground": "#76d0b1",
+      "background": "#24423a",
+      "element": ".app-topbar .persistent-safety",
+      "viewport_theme": "390/1440 dark",
+      "criterion": "4.5:1 normal text"
+    },
+    "disabled_controls": "Applications disabled bulk controls measured 5.061 light (#53645f on #e4e8e6) / 5.600 dark (#b3c3bf on #344441) separately, exempt inactive controls.",
+    "incidental_aria_hidden": "Navigation count badges and Jobs/Review Queue column headings (aria-hidden) measured and pass.",
+    "composites": "0 sampled gradients, 0 sampled rows with foreground alpha < 1 or effective opacity < 1; ancestor backgrounds composited.",
+    "minima_by_scenario_variant": {
+      "jobs": {
+        "390-light": {
+          "rest": {
+            "sampled": 32,
+            "nonDisabledSampled": 32,
+            "minimumContrast": 5.43,
+            "threshold": 4.5,
+            "failures": 0
+          },
+          "filters_open": {
+            "sampled": 13,
+            "nonDisabledSampled": 13,
+            "minimumContrast": 6.356,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        },
+        "390-dark": {
+          "rest": {
+            "sampled": 32,
+            "nonDisabledSampled": 32,
+            "minimumContrast": 5.966,
+            "threshold": 4.5,
+            "failures": 0
+          },
+          "filters_open": {
+            "sampled": 13,
+            "nonDisabledSampled": 13,
+            "minimumContrast": 8.297,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        },
+        "1440-light": {
+          "rest": {
+            "sampled": 42,
+            "nonDisabledSampled": 42,
+            "minimumContrast": 5.43,
+            "threshold": 4.5,
+            "failures": 0
+          },
+          "filters_open": {
+            "sampled": 50,
+            "nonDisabledSampled": 50,
+            "minimumContrast": 5.863,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        },
+        "1440-dark": {
+          "rest": {
+            "sampled": 42,
+            "nonDisabledSampled": 42,
+            "minimumContrast": 5.966,
+            "threshold": 4.5,
+            "failures": 0
+          },
+          "filters_open": {
+            "sampled": 50,
+            "nonDisabledSampled": 50,
+            "minimumContrast": 9.491,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        }
+      },
+      "applications": {
+        "390-light": {
+          "measured": {
+            "sampled": 33,
+            "nonDisabledSampled": 33,
+            "minimumContrast": 5.863,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        },
+        "390-dark": {
+          "measured": {
+            "sampled": 33,
+            "nonDisabledSampled": 33,
+            "minimumContrast": 5.966,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        },
+        "1440-light": {
+          "measured": {
+            "sampled": 33,
+            "nonDisabledSampled": 33,
+            "minimumContrast": 5.863,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        },
+        "1440-dark": {
+          "measured": {
+            "sampled": 33,
+            "nonDisabledSampled": 33,
+            "minimumContrast": 5.966,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        }
+      },
+      "review-queue-warning": {
+        "390-light": {
+          "measured": {
+            "sampled": 19,
+            "nonDisabledSampled": 19,
+            "minimumContrast": 5.863,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        },
+        "390-dark": {
+          "measured": {
+            "sampled": 19,
+            "nonDisabledSampled": 19,
+            "minimumContrast": 5.966,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        },
+        "1440-light": {
+          "measured": {
+            "sampled": 20,
+            "nonDisabledSampled": 20,
+            "minimumContrast": 5.863,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        },
+        "1440-dark": {
+          "measured": {
+            "sampled": 20,
+            "nonDisabledSampled": 20,
+            "minimumContrast": 5.966,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        }
+      },
+      "review-queue-incomplete": {
+        "390-light": {
+          "measured": {
+            "sampled": 17,
+            "nonDisabledSampled": 17,
+            "minimumContrast": 5.863,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        },
+        "390-dark": {
+          "measured": {
+            "sampled": 17,
+            "nonDisabledSampled": 17,
+            "minimumContrast": 5.966,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        },
+        "1440-light": {
+          "measured": {
+            "sampled": 17,
+            "nonDisabledSampled": 17,
+            "minimumContrast": 5.863,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        },
+        "1440-dark": {
+          "measured": {
+            "sampled": 17,
+            "nonDisabledSampled": 17,
+            "minimumContrast": 5.966,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        }
+      },
+      "review-queue-empty": {
+        "390-light": {
+          "measured": {
+            "sampled": 13,
+            "nonDisabledSampled": 13,
+            "minimumContrast": 5.863,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        },
+        "390-dark": {
+          "measured": {
+            "sampled": 13,
+            "nonDisabledSampled": 13,
+            "minimumContrast": 5.966,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        },
+        "1440-light": {
+          "measured": {
+            "sampled": 13,
+            "nonDisabledSampled": 13,
+            "minimumContrast": 5.863,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        },
+        "1440-dark": {
+          "measured": {
+            "sampled": 13,
+            "nonDisabledSampled": 13,
+            "minimumContrast": 5.966,
+            "threshold": 4.5,
+            "failures": 0
+          }
+        }
+      }
+    }
+  },
+  "out_of_scope": [
+    "Focus geometry, loading states, Documents regressions, other routes/states, hover/active/transitional colors",
+    "Non-text control boundaries/icons (WCAG SC 1.4.11), board view of Applications, mobile filter groups collapsed at rest",
+    "Screen-reader behavior, zoom/reflow, Windows High Contrast, Safari/Firefox",
+    "Full unit/integration/browser suite, Docker, hosted CI",
+    "Final all-screen or WCAG/Impeccable acceptance; no merge/release/publication signal; active combined UI work is separate and not included/implied"
+  ],
+  "source_screenshots_verified": [
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/applications/applications-1440-dark-full.png",
+      "source_relative": "applications/applications-1440-dark-full.png",
+      "bytes": 232167,
+      "sha256": "bf49b22ac81e8da52f3b83ccf1338fc6faa7185526108cc29b006878b1383ca3"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/applications/applications-1440-dark.png",
+      "source_relative": "applications/applications-1440-dark.png",
+      "bytes": 115130,
+      "sha256": "39523114f423d4a48bb6d06cf495464072af45b2c59a13ec15fee7505ba5b3f8"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/applications/applications-1440-light-full.png",
+      "source_relative": "applications/applications-1440-light-full.png",
+      "bytes": 231991,
+      "sha256": "6f991ecee5a760d2da96aae11bcca083d5665369478163ace343f4ce5908d4fe"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/applications/applications-1440-light.png",
+      "source_relative": "applications/applications-1440-light.png",
+      "bytes": 114734,
+      "sha256": "66fbe1e90f340df6e600d9b700eeaab02fffb2b2dffafa448e385fadb2733232"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/applications/applications-390-dark-full.png",
+      "source_relative": "applications/applications-390-dark-full.png",
+      "bytes": 180877,
+      "sha256": "35afbd3f7c748660f2d3402007d2c046709eb97f17928f5d4115524acff770a2"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/applications/applications-390-dark.png",
+      "source_relative": "applications/applications-390-dark.png",
+      "bytes": 43732,
+      "sha256": "b506fc9c1440ffc1b9f9cd0dd8b0b3f34ab539d37d606aafadac49dfbd5e2bf2"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/applications/applications-390-light-full.png",
+      "source_relative": "applications/applications-390-light-full.png",
+      "bytes": 179629,
+      "sha256": "e219690e459e062bff0367a6878cf8fd60c7d3d5c1566599b2eda5f7144899dd"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/applications/applications-390-light.png",
+      "source_relative": "applications/applications-390-light.png",
+      "bytes": 43340,
+      "sha256": "344d45f36ad973f88436a27d5719ebf810c08d25968b004fd2394f17a96a7236"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs/jobs-1440-dark-full.png",
+      "source_relative": "jobs/jobs-1440-dark-full.png",
+      "bytes": 215652,
+      "sha256": "71d18b7115440902c113c1e8e175025ff7c7ba5ab5666eec2a7203d6379b5ab6"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs/jobs-1440-dark.png",
+      "source_relative": "jobs/jobs-1440-dark.png",
+      "bytes": 113620,
+      "sha256": "7c3f3c74a0e11de7eff19dd0037b7541bf1c2837908069ac6d9fc78073ded7c9"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs/jobs-1440-light-full.png",
+      "source_relative": "jobs/jobs-1440-light-full.png",
+      "bytes": 214513,
+      "sha256": "e228663ed2628cc1553fa0ffa20ce40d03803ebe243a132243fd70b0b6efe4ae"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs/jobs-1440-light.png",
+      "source_relative": "jobs/jobs-1440-light.png",
+      "bytes": 113035,
+      "sha256": "9ef50591aaa87e0e55967faf06b5b4615eac36b563970daaecf611188ceff98f"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs/jobs-390-dark-full.png",
+      "source_relative": "jobs/jobs-390-dark-full.png",
+      "bytes": 148265,
+      "sha256": "c2f51f96356aacef2d51a7ed0525d804d702206e37fa8cd5b3710e6dd9660d05"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs/jobs-390-dark.png",
+      "source_relative": "jobs/jobs-390-dark.png",
+      "bytes": 44875,
+      "sha256": "2109d682e2b985c5c5eba0e59a2736d4663c81e0a32448ac231eef5a64b0c200"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs/jobs-390-light-full.png",
+      "source_relative": "jobs/jobs-390-light-full.png",
+      "bytes": 144472,
+      "sha256": "fb158ebe47c5319300d7c83eafaf3f4391ac29435c97d9e4edc38f99d12c666e"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs/jobs-390-light.png",
+      "source_relative": "jobs/jobs-390-light.png",
+      "bytes": 44322,
+      "sha256": "5652f9bcf1505b663a9bd69ab47800b81c30162f06c4296c0066d2c634fa6f64"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs-filters-open/jobs-filters-open-1440-dark-full.png",
+      "source_relative": "jobs-filters-open/jobs-filters-open-1440-dark-full.png",
+      "bytes": 316378,
+      "sha256": "bf5fedb267fb61aa400b28bf1eb4bb8087c5b9e707c96d407d5015700a63016c"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs-filters-open/jobs-filters-open-1440-dark.png",
+      "source_relative": "jobs-filters-open/jobs-filters-open-1440-dark.png",
+      "bytes": 113666,
+      "sha256": "cb3a4984f4deabcf04812d2967c24e01ef6927927618bfc756cc9f7ebd02a721"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs-filters-open/jobs-filters-open-1440-light-full.png",
+      "source_relative": "jobs-filters-open/jobs-filters-open-1440-light-full.png",
+      "bytes": 314244,
+      "sha256": "7fdbea79c4aca6f844977bbd2485146ddf014f2409731934a118ad08284cfbee"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs-filters-open/jobs-filters-open-1440-light.png",
+      "source_relative": "jobs-filters-open/jobs-filters-open-1440-light.png",
+      "bytes": 113255,
+      "sha256": "5ce06261be5ab114abf47261c850e808b68343b09705044907312813d2f410a8"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs-filters-open/jobs-filters-open-390-dark-full.png",
+      "source_relative": "jobs-filters-open/jobs-filters-open-390-dark-full.png",
+      "bytes": 138553,
+      "sha256": "799812fc6ec3ded208ec39b2f085b6604cf71881d745aa28800dd62cb65f7f57"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs-filters-open/jobs-filters-open-390-dark.png",
+      "source_relative": "jobs-filters-open/jobs-filters-open-390-dark.png",
+      "bytes": 34847,
+      "sha256": "719188c945de1fb103310bd8c8ab2af3aa08124beb9f1820dbdff0de3d9ff446"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs-filters-open/jobs-filters-open-390-light-full.png",
+      "source_relative": "jobs-filters-open/jobs-filters-open-390-light-full.png",
+      "bytes": 134928,
+      "sha256": "d16822dd88101d3daac2af767ff8a1f39dbd3d8beee4d0980e47f5be94b6513f"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs-filters-open/jobs-filters-open-390-light.png",
+      "source_relative": "jobs-filters-open/jobs-filters-open-390-light.png",
+      "bytes": 34455,
+      "sha256": "8157d7d6242c0fd10a969b021ba3b0369792e3bf125a1a8cad91152dc3c25159"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-empty/review-queue-empty-1440-dark-full.png",
+      "source_relative": "review-queue-empty/review-queue-empty-1440-dark-full.png",
+      "bytes": 106144,
+      "sha256": "6b220fcefc415768ed21dd3c47fd927dc3d08b6194bf51e7388ddc14ca2a6130"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-empty/review-queue-empty-1440-dark.png",
+      "source_relative": "review-queue-empty/review-queue-empty-1440-dark.png",
+      "bytes": 101157,
+      "sha256": "86fb1a7ae9ec35f790a5a8879adb50e284ed63d9161ac781d94298f8cd9faaa7"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-empty/review-queue-empty-1440-light-full.png",
+      "source_relative": "review-queue-empty/review-queue-empty-1440-light-full.png",
+      "bytes": 105531,
+      "sha256": "2c27f1928b16e2c0f592baade5691e7e3a255ea65a2ddf310431a19b22515f78"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-empty/review-queue-empty-1440-light.png",
+      "source_relative": "review-queue-empty/review-queue-empty-1440-light.png",
+      "bytes": 100585,
+      "sha256": "c559b6ed69e803e2f2fa2ab7567ec2bd3103e25758a08d256c70d2f4bd18b120"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-empty/review-queue-empty-390-dark-full.png",
+      "source_relative": "review-queue-empty/review-queue-empty-390-dark-full.png",
+      "bytes": 70474,
+      "sha256": "f012503177e135e5540ef86a56e143fb57e810d3f89146108fb927b587cf0c88"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-empty/review-queue-empty-390-dark.png",
+      "source_relative": "review-queue-empty/review-queue-empty-390-dark.png",
+      "bytes": 44333,
+      "sha256": "8afdbb60e6ad83da6dbaa48b656b72a607a3fe7328084cfdaf42d1aacdf916d6"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-empty/review-queue-empty-390-light-full.png",
+      "source_relative": "review-queue-empty/review-queue-empty-390-light-full.png",
+      "bytes": 69695,
+      "sha256": "30a47030c9db9e33a49f50f6384ba5b949848e06a3a105f8c56120b2b3ca51a1"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-empty/review-queue-empty-390-light.png",
+      "source_relative": "review-queue-empty/review-queue-empty-390-light.png",
+      "bytes": 43876,
+      "sha256": "cf33c85a1fd0d302067f31659e76b4c15cfc63d56d2c3b93005db6bb94f68a73"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-incomplete/review-queue-incomplete-1440-dark-full.png",
+      "source_relative": "review-queue-incomplete/review-queue-incomplete-1440-dark-full.png",
+      "bytes": 123734,
+      "sha256": "f4bf1232d830e881fc64aaa25aaada424026459408df314e86c7e763a733a4d6"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-incomplete/review-queue-incomplete-1440-dark.png",
+      "source_relative": "review-queue-incomplete/review-queue-incomplete-1440-dark.png",
+      "bytes": 109300,
+      "sha256": "4ce869388097a8f14f390e664f9a56c120d1b6f66bc8eeb89647e330d7b16594"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-incomplete/review-queue-incomplete-1440-light-full.png",
+      "source_relative": "review-queue-incomplete/review-queue-incomplete-1440-light-full.png",
+      "bytes": 122881,
+      "sha256": "3d29a5d5ff5198bf0f457d9572b6a7a5be5ea79f66db73906f429182a6462d04"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-incomplete/review-queue-incomplete-1440-light.png",
+      "source_relative": "review-queue-incomplete/review-queue-incomplete-1440-light.png",
+      "bytes": 108659,
+      "sha256": "730e886b519d31ae8bb584719024c483e2a4fbaf909defa5abd5a3605d854bc2"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-incomplete/review-queue-incomplete-390-dark-full.png",
+      "source_relative": "review-queue-incomplete/review-queue-incomplete-390-dark-full.png",
+      "bytes": 84834,
+      "sha256": "53d5f99f2d5baa93b503b2f8bec48c399ec2dbd41a1f8f8c3dece4a3e45379ea"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-incomplete/review-queue-incomplete-390-dark.png",
+      "source_relative": "review-queue-incomplete/review-queue-incomplete-390-dark.png",
+      "bytes": 46352,
+      "sha256": "a71e35d96438d44c606d2ed1e765feb6f64f77545a36c45898462ecea531daeb"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-incomplete/review-queue-incomplete-390-light-full.png",
+      "source_relative": "review-queue-incomplete/review-queue-incomplete-390-light-full.png",
+      "bytes": 84067,
+      "sha256": "b8eb2e65d1ac4d164347263c7c3d0acc1682abd2bcde2391544cdd404b9e0266"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-incomplete/review-queue-incomplete-390-light.png",
+      "source_relative": "review-queue-incomplete/review-queue-incomplete-390-light.png",
+      "bytes": 45955,
+      "sha256": "9c7eefdd44b86ac8baa312a7321ab50c2bbca1de8a921375161e85943bd2f7f3"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-warning/review-queue-warning-1440-dark-full.png",
+      "source_relative": "review-queue-warning/review-queue-warning-1440-dark-full.png",
+      "bytes": 129926,
+      "sha256": "b6489a9137cb165468d65b98b8f623207824a26c714c2eba67d1f03e120a5c18"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-warning/review-queue-warning-1440-dark.png",
+      "source_relative": "review-queue-warning/review-queue-warning-1440-dark.png",
+      "bytes": 121047,
+      "sha256": "e48efee461b576ed839d9bb1b00634ee1ce364d30dc98bba3e831ff312635550"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-warning/review-queue-warning-1440-light-full.png",
+      "source_relative": "review-queue-warning/review-queue-warning-1440-light-full.png",
+      "bytes": 129099,
+      "sha256": "8febb8d14c885331da0255d37be739a044564ddd37fb14e6000b8d590fb453f1"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-warning/review-queue-warning-1440-light.png",
+      "source_relative": "review-queue-warning/review-queue-warning-1440-light.png",
+      "bytes": 120428,
+      "sha256": "859a6d5d1cf9797db15ece217eec0f5345cfb65a1439a6c0202d39637900a2a5"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-warning/review-queue-warning-390-dark-full.png",
+      "source_relative": "review-queue-warning/review-queue-warning-390-dark-full.png",
+      "bytes": 87065,
+      "sha256": "9300dc0cb0392e50863bb3e9901472f9816cc377c755bd4f5debaf069d893388"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-warning/review-queue-warning-390-dark.png",
+      "source_relative": "review-queue-warning/review-queue-warning-390-dark.png",
+      "bytes": 52148,
+      "sha256": "08080d72d276a1b794b305de4b11a87ef297fe889f7b3f8fe95bc065c2091002"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-warning/review-queue-warning-390-light-full.png",
+      "source_relative": "review-queue-warning/review-queue-warning-390-light-full.png",
+      "bytes": 85762,
+      "sha256": "4435314374fae7a45b767c8beef505aaa4cd98dd3a55c8b166078726be83067f"
+    },
+    {
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-warning/review-queue-warning-390-light.png",
+      "source_relative": "review-queue-warning/review-queue-warning-390-light.png",
+      "bytes": 51367,
+      "sha256": "18c134c0ea9b7069cbf63263f2da275b865f259f0b7e75cd9907a236c10db69d"
+    }
+  ],
+  "source_screenshot_hash_check": {
+    "total": 48,
+    "verified": 48,
+    "unique_hashes": 48
+  },
+  "representative_captures": [
+    {
+      "file": "jobs/jobs-390-light.png",
+      "scenario": "jobs",
+      "role": "390x844 light Jobs rest: mobile light; light minimum 5.430:1 Remote chip (#4f6168 on #e8ece9) visible in ledger list; persistent safety visible",
+      "bytes": 44322,
+      "sha256": "5652f9bcf1505b663a9bd69ab47800b81c30162f06c4296c0066d2c634fa6f64",
+      "copy_sha256": "5652f9bcf1505b663a9bd69ab47800b81c30162f06c4296c0066d2c634fa6f64",
+      "copy_bytes": 44322,
+      "copy_matches_source": true,
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs/jobs-390-light.png",
+      "copy_path": "docs/design/screenshots/67-audit-refresh/mounted-contrast/jobs/jobs-390-light.png"
+    },
+    {
+      "file": "jobs/jobs-390-dark.png",
+      "scenario": "jobs",
+      "role": "390x844 dark Jobs rest: mobile dark; dark minimum 5.966:1 persistent safety (#76d0b1 on #24423a) visible",
+      "bytes": 44875,
+      "sha256": "2109d682e2b985c5c5eba0e59a2736d4663c81e0a32448ac231eef5a64b0c200",
+      "copy_sha256": "2109d682e2b985c5c5eba0e59a2736d4663c81e0a32448ac231eef5a64b0c200",
+      "copy_bytes": 44875,
+      "copy_matches_source": true,
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs/jobs-390-dark.png",
+      "copy_path": "docs/design/screenshots/67-audit-refresh/mounted-contrast/jobs/jobs-390-dark.png"
+    },
+    {
+      "file": "jobs-filters-open/jobs-filters-open-1440-light.png",
+      "scenario": "jobs-filters-open",
+      "role": "1440x900 light Jobs filters open: desktop expanded filters, labels/hints/legend measured at >=5.863:1",
+      "bytes": 113255,
+      "sha256": "5ce06261be5ab114abf47261c850e808b68343b09705044907312813d2f410a8",
+      "copy_sha256": "5ce06261be5ab114abf47261c850e808b68343b09705044907312813d2f410a8",
+      "copy_bytes": 113255,
+      "copy_matches_source": true,
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/jobs-filters-open/jobs-filters-open-1440-light.png",
+      "copy_path": "docs/design/screenshots/67-audit-refresh/mounted-contrast/jobs-filters-open/jobs-filters-open-1440-light.png"
+    },
+    {
+      "file": "applications/applications-1440-light.png",
+      "scenario": "applications",
+      "role": "1440x900 light Applications: Prepared status chip, disabled bulk controls (5.061 light / 5.600 dark reported separately), empty detail state",
+      "bytes": 114734,
+      "sha256": "66fbe1e90f340df6e600d9b700eeaab02fffb2b2dffafa448e385fadb2733232",
+      "copy_sha256": "66fbe1e90f340df6e600d9b700eeaab02fffb2b2dffafa448e385fadb2733232",
+      "copy_bytes": 114734,
+      "copy_matches_source": true,
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/applications/applications-1440-light.png",
+      "copy_path": "docs/design/screenshots/67-audit-refresh/mounted-contrast/applications/applications-1440-light.png"
+    },
+    {
+      "file": "review-queue-warning/review-queue-warning-1440-light.png",
+      "scenario": "review-queue-warning",
+      "role": "1440x900 light Review Queue warning: 1 known blocker, Document validation status chip, blocker details/action",
+      "bytes": 120428,
+      "sha256": "859a6d5d1cf9797db15ece217eec0f5345cfb65a1439a6c0202d39637900a2a5",
+      "copy_sha256": "859a6d5d1cf9797db15ece217eec0f5345cfb65a1439a6c0202d39637900a2a5",
+      "copy_bytes": 120428,
+      "copy_matches_source": true,
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-warning/review-queue-warning-1440-light.png",
+      "copy_path": "docs/design/screenshots/67-audit-refresh/mounted-contrast/review-queue-warning/review-queue-warning-1440-light.png"
+    },
+    {
+      "file": "review-queue-incomplete/review-queue-incomplete-390-dark.png",
+      "scenario": "review-queue-incomplete",
+      "role": "390x844 dark Review Queue incomplete: synthetic 503 error state, 0 known blockers, error title/body and safety visible",
+      "bytes": 46352,
+      "sha256": "a71e35d96438d44c606d2ed1e765feb6f64f77545a36c45898462ecea531daeb",
+      "copy_sha256": "a71e35d96438d44c606d2ed1e765feb6f64f77545a36c45898462ecea531daeb",
+      "copy_bytes": 46352,
+      "copy_matches_source": true,
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-incomplete/review-queue-incomplete-390-dark.png",
+      "copy_path": "docs/design/screenshots/67-audit-refresh/mounted-contrast/review-queue-incomplete/review-queue-incomplete-390-dark.png"
+    },
+    {
+      "file": "review-queue-empty/review-queue-empty-390-light.png",
+      "scenario": "review-queue-empty",
+      "role": "390x844 light Review Queue empty: app-data CONFIRMED fixture, 0 known blockers, empty state and footer",
+      "bytes": 43876,
+      "sha256": "cf33c85a1fd0d302067f31659e76b4c15cfc63d56d2c3b93005db6bb94f68a73",
+      "copy_sha256": "cf33c85a1fd0d302067f31659e76b4c15cfc63d56d2c3b93005db6bb94f68a73",
+      "copy_bytes": 43876,
+      "copy_matches_source": true,
+      "source_file": "H:/MJobs-Local/reports/ui67-mounted-token-contrast-1e5b0c01-20261226/screenshots/review-queue-empty/review-queue-empty-390-light.png",
+      "copy_path": "docs/design/screenshots/67-audit-refresh/mounted-contrast/review-queue-empty/review-queue-empty-390-light.png"
+    }
+  ],
+  "copy_verification": {
+    "method": "SHA-256 per tracked copy against exact source plus all 48 source PNG hashes, 8 source top-file hashes and README-listed hashes",
+    "representative_copied": 7,
+    "all_copies_match_source": true,
+    "copied_hashes_unique": true,
+    "visual_inspection": "All 7 selected source viewport captures were visually inspected covering Jobs rest 390 light/dark, Jobs filters open 1440 light, Applications 1440 light, Review Queue warning 1440 light, incomplete 390 dark, empty 390 light; copies are byte-identical."
+  },
+  "limits_source_readme": "Local synthetic mounted-UI contrast evidence only, separate from active UI composition; no product source/docs edits, no public upload, no broad WCAG/Impeccable acceptance, not merge/release/publication signal. This docs continuation adds representative captures/manifest only and does not rerun browser, tests, Docker or code."
+}

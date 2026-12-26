@@ -4,6 +4,7 @@ import { DocumentLibrary, type DocumentLibrarySummary } from './document-library
 import { AtsResumeCompatibility } from './ats-resume-compatibility';
 import { LinkedInProfileImport } from './linkedin-profile-import';
 import type { Resume } from './resume-library';
+import { Icon } from './icons';
 import { message, supportedLocale } from './i18n/catalog';
 import { LocaleProvider, useLocale } from './i18n/locale-context';
 import './documents-screen.css';
@@ -36,6 +37,24 @@ export type DocumentsScreenProps = {
   onOpenProfile?: () => void;
 };
 
+function stickyTopInset(): number {
+  if (typeof window === 'undefined' || typeof document === 'undefined') return 0;
+  const viewportHeight = window.innerHeight || 0;
+  let inset = 0;
+  for (const element of Array.from(document.body.querySelectorAll<HTMLElement>('*'))) {
+    if (element.closest('#documents')) continue;
+    const style = window.getComputedStyle(element);
+    if (style.position !== 'sticky' && style.position !== 'fixed') continue;
+    if (style.display === 'none' || style.visibility === 'hidden') continue;
+    const rect = element.getBoundingClientRect();
+    if (rect.width <= 0 || rect.height <= 0) continue;
+    if (rect.top <= 4 && rect.bottom > 0 && rect.bottom < viewportHeight / 2) {
+      inset = Math.max(inset, rect.bottom);
+    }
+  }
+  return inset;
+}
+
 export function DocumentsScreen(props: DocumentsScreenProps) {
   const { hasProvider } = useLocale();
   if (hasProvider) {
@@ -65,7 +84,7 @@ function DocumentsScreenContent({
   onRestoreDocument,
   onOpenProfile,
 }: DocumentsScreenProps) {
-  const { locale, setLocale } = useLocale();
+  const { locale, setLocale, t } = useLocale();
   const [librarySummary, setLibrarySummary] = useState<DocumentLibrarySummary | null>(null);
   const [archiveFilter, setArchiveFilter] = useState<DocumentArchiveFilter>('all');
   const uploadAnchorRef = useRef<HTMLElement>(null);
@@ -88,10 +107,23 @@ function DocumentsScreenContent({
     const target = section.querySelector<HTMLElement>(
       'select[data-upload-kind="true"], select[aria-label="Document type"], input[type="file"]',
     );
-    if (typeof section.scrollIntoView === 'function') {
-      section.scrollIntoView({ behavior: 'smooth', block: 'nearest' });
+    const prefersReducedMotion = typeof window !== 'undefined'
+      && typeof window.matchMedia === 'function'
+      && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    // scrollIntoView adds the root's scroll padding to the anchor margin.
+    // Reserve only the sticky clearance the shell hasn't already provided.
+    const stickyInset = stickyTopInset();
+    if (stickyInset > 0) {
+      const rootPadding = parseFloat(getComputedStyle(document.documentElement).scrollPaddingTop) || 0;
+      const scrollMargin = Math.max(0, Math.ceil(stickyInset + 12 - rootPadding));
+      section.style.scrollMarginTop = `${scrollMargin}px`;
+    } else {
+      section.style.removeProperty('scroll-margin-top');
     }
-    target?.focus();
+    if (typeof section.scrollIntoView === 'function') {
+      section.scrollIntoView({ behavior: prefersReducedMotion ? 'auto' : 'smooth', block: 'start' });
+    }
+    target?.focus({ preventScroll: true });
   }
 
   return (
@@ -102,6 +134,19 @@ function DocumentsScreenContent({
         description={message(locale, 'description')}
         action={
           <div className="documents-header-actions">
+            {profileId && profileSaved ? (
+              <Button
+                variant="primary"
+                aria-controls="documents-upload"
+                onClick={focusUploadForm}
+              >
+                {message(locale, 'upload')}
+              </Button>
+            ) : profileId && !profileSaved && onOpenProfile ? (
+              <Button variant="primary" onClick={onOpenProfile}>
+                {message(locale, 'openProfile')}
+              </Button>
+            ) : undefined}
             <label className="documents-language-control">
               {message(locale, 'language')}
               <select
@@ -113,9 +158,6 @@ function DocumentsScreenContent({
                 <option value="es">{message(locale, 'spanish')}</option>
               </select>
             </label>
-            {profileId && profileSaved ? (
-              <Button variant="primary" onClick={focusUploadForm}>{message(locale, 'upload')}</Button>
-            ) : undefined}
           </div>
         }
       />
@@ -126,7 +168,7 @@ function DocumentsScreenContent({
           reason={message(locale, 'noProfileReason')}
           action={
             onOpenProfile ? (
-              <Button variant="secondary" onClick={onOpenProfile}>
+              <Button variant="primary" onClick={onOpenProfile}>
                 {message(locale, 'openProfile')}
               </Button>
             ) : undefined
@@ -157,7 +199,7 @@ function DocumentsScreenContent({
             </div>
           </dl>
 
-          <div ref={uploadAnchorRef as React.RefObject<HTMLDivElement>}>
+          <div id="documents-upload" ref={uploadAnchorRef as React.RefObject<HTMLDivElement>}>
             <DocumentLibrary
               key={`documents-${profileId}`}
               profileId={profileId}
@@ -243,12 +285,21 @@ function DocumentsScreenContent({
           )}
 
           <div className="documents-secondary-tools">
-            <AtsResumeCompatibility
-              key={`ats-compat:${profileId}`}
-              profileId={profileId}
-              resumes={resumes}
-              disabled={busy}
-            />
+            <details className="documents-tools-disclosure">
+              <summary>
+                <Icon name="chevron" size={15} />
+                <span>{t.atsCompatibility.title}</span>
+              </summary>
+              <div className="documents-tools-body">
+                <AtsResumeCompatibility
+                  key={`ats-compat:${profileId}`}
+                  profileId={profileId}
+                  resumes={resumes}
+                  disabled={busy}
+                  heading={false}
+                />
+              </div>
+            </details>
             <LinkedInProfileImport
               key={`linkedin-import-${profileId}`}
               profileId={profileId}

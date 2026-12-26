@@ -23,6 +23,7 @@ try:
 
     from apps.api.main import create_app
     from fixtures.browser_ports import bound_browser_socket
+    from tests.browser.jobs_ui import open_job_tools
     from packages.persistence import models as m
     from tests.browser.visit_oracle import VisitOracle
     from packages.persistence.store import Store
@@ -331,6 +332,7 @@ class RoleScoringProfileReloadMatchBrowserTests(unittest.TestCase):
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                     page.reload(wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                    open_job_tools(page)
                     # The first-run wizard and Jobs filter share this accessible label.
                     search = page.get_by_label("Saved search profile", exact=True).last
                     with page.expect_response(lambda response:
@@ -368,11 +370,14 @@ class RoleScoringProfileReloadMatchBrowserTests(unittest.TestCase):
 
                     page.reload(wait_until="domcontentloaded")
                     search = page.get_by_label("Saved search profile", exact=True).last
+                    expect(search).to_have_value("selected-search")
                     with page.expect_response(lambda response:
                         response.request.method == "GET"
                         and urlsplit(response.url).path ==
                         "/profiles/fixture/search-profiles/selected-search/role-scoring-profile"
                     ):
+                        search.select_option("other-search")
+                        open_job_tools(page)
                         search.select_option("selected-search")
                     editor = page.locator("section").filter(has=page.get_by_role(
                         "heading", name="Role-specific scoring profile", exact=True))
@@ -409,11 +414,14 @@ class RoleScoringProfileReloadMatchBrowserTests(unittest.TestCase):
                     # over the selected persisted job using this search's durable criteria.
                     page.reload(wait_until="domcontentloaded")
                     search = page.get_by_label("Saved search profile", exact=True).last
+                    expect(search).to_have_value("selected-search")
                     with page.expect_response(lambda response:
                         response.request.method == "GET"
                         and urlsplit(response.url).path ==
                         "/profiles/fixture/search-profiles/selected-search/role-scoring-profile"
                     ):
+                        search.select_option("other-search")
+                        open_job_tools(page)
                         search.select_option("selected-search")
                     editor = page.locator("section").filter(has=page.get_by_role(
                         "heading", name="Role-specific scoring profile", exact=True))
@@ -440,10 +448,14 @@ class RoleScoringProfileReloadMatchBrowserTests(unittest.TestCase):
 
                     page.reload(wait_until="domcontentloaded")
                     search = page.get_by_label("Saved search profile", exact=True).last
+                    expect(search).to_have_value("selected-search")
                     with page.expect_response(lambda response:
                         response.request.method == "GET"
                         and urlsplit(response.url).path == "/jobs"
+                        and "search_profile_id=selected-search" in response.url
                     ) as jobs_response:
+                        search.select_option("other-search")
+                        open_job_tools(page)
                         search.select_option("selected-search")
                     visible_job_ids = [
                         row["id"] for row in jobs_response.value.json()["jobs"]

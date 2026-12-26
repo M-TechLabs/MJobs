@@ -1,0 +1,326 @@
+{
+  "desktop": {
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "sections": [
+      {
+        "label": "Audit history",
+        "top": 577,
+        "height": 549
+      },
+      {
+        "label": "search-history-heading",
+        "top": 1150,
+        "height": 409
+      },
+      {
+        "label": "company-discovery-activity-heading",
+        "top": 1583,
+        "height": 276
+      },
+      {
+        "label": "Company discovery queue",
+        "top": 1583,
+        "height": 515
+      },
+      {
+        "label": "Saved operation progress",
+        "top": 2207,
+        "height": 610
+      },
+      {
+        "label": "Recorded operations",
+        "top": 2842,
+        "height": 243
+      },
+      {
+        "label": "Dead-letter queue",
+        "top": 3109,
+        "height": 602
+      },
+      {
+        "label": "Service health",
+        "top": 3821,
+        "height": 289
+      },
+      {
+        "label": "Worker health",
+        "top": 3821,
+        "height": 538
+      },
+      {
+        "label": "transient-retention-title",
+        "top": 4382,
+        "height": 598
+      },
+      {
+        "label": "retention-policy-heading",
+        "top": 4382,
+        "height": 1519
+      }
+    ],
+    "auditScroll": {
+      "clientHeight": 459,
+      "scrollHeight": 1053,
+      "overflowY": "auto",
+      "role": null,
+      "tabIndex": -1
+    },
+    "retentionFormInDetails": false,
+    "retentionDetailsOpen": null,
+    "scrollHeight": 6011,
+    "scrollWidth": 1440,
+    "overflow": false,
+    "ledger": {
+      "top": 259,
+      "bottom": 5901,
+      "height": 5642,
+      "width": 1100,
+      "left": 294,
+      "right": 1394
+    },
+    "header": {
+      "top": 267,
+      "bottom": 326,
+      "height": 59,
+      "width": 1100,
+      "left": 294,
+      "right": 1394
+    },
+    "refresh": {
+      "top": 267,
+      "bottom": 307,
+      "height": 40,
+      "width": 127,
+      "left": 1267,
+      "right": 1394
+    },
+    "scopeStrip": {
+      "top": 342,
+      "bottom": 416,
+      "height": 74,
+      "width": 1100,
+      "left": 294,
+      "right": 1394
+    },
+    "jumpNav": {
+      "top": 432,
+      "bottom": 468,
+      "height": 36,
+      "width": 1100,
+      "left": 294,
+      "right": 1394
+    },
+    "historyBand": {
+      "top": 500,
+      "bottom": 2098,
+      "height": 1598,
+      "width": 1100,
+      "left": 294,
+      "right": 1394
+    },
+    "auditSection": {
+      "top": 577,
+      "bottom": 1126,
+      "height": 549,
+      "width": 1100,
+      "left": 294,
+      "right": 1394
+    },
+    "auditList": {
+      "top": 666,
+      "bottom": 1719,
+      "height": 1053,
+      "width": 1098,
+      "left": 295,
+      "right": 1393
+    },
+    "auditItemCount": 22,
+    "auditFirstRow": {
+      "top": 667,
+      "height": 48
+    },
+    "scopeDisplay": "207.156px 207.172px 207.172px 207.172px 207.156px",
+    "filterControls": 0,
+    "detailsCount": 4,
+    "serviceChipText": "3 unavailable",
+    "sectionTitles": [
+      "Audit history",
+      "Search history",
+      "Company discovery activity",
+      "Company discovery",
+      "Background operations",
+      "Dead-letter queue",
+      "Service health",
+      "Worker health",
+      "Transient data retention",
+      "Retention settings"
+    ],
+    "bodyTextHasErrors": true
+  },
+  "mobile": {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "sections": [
+      {
+        "label": "Audit history",
+        "top": 884,
+        "height": 587
+      },
+      {
+        "label": "search-history-heading",
+        "top": 1495,
+        "height": 442
+      },
+      {
+        "label": "company-discovery-activity-heading",
+        "top": 1961,
+        "height": 332
+      },
+      {
+        "label": "Company discovery queue",
+        "top": 2318,
+        "height": 688
+      },
+      {
+        "label": "Saved operation progress",
+        "top": 3126,
+        "height": 762
+      },
+      {
+        "label": "Recorded operations",
+        "top": 3912,
+        "height": 299
+      },
+      {
+        "label": "Dead-letter queue",
+        "top": 4236,
+        "height": 851
+      },
+      {
+        "label": "Service health",
+        "top": 5208,
+        "height": 462
+      },
+      {
+        "label": "Worker health",
+        "top": 5694,
+        "height": 557
+      },
+      {
+        "label": "transient-retention-title",
+        "top": 6276,
+        "height": 785
+      },
+      {
+        "label": "retention-policy-heading",
+        "top": 7085,
+        "height": 2180
+      }
+    ],
+    "auditScroll": {
+      "clientHeight": 459,
+      "scrollHeight": 2362,
+      "overflowY": "auto",
+      "role": null,
+      "tabIndex": -1
+    },
+    "retentionFormInDetails": false,
+    "retentionDetailsOpen": null,
+    "scrollHeight": 9457,
+    "scrollWidth": 390,
+    "overflow": false,
+    "ledger": {
+      "top": 360,
+      "bottom": 9265,
+      "height": 8905,
+      "width": 358,
+      "left": 16,
+      "right": 374
+    },
+    "header": {
+      "top": 368,
+      "bottom": 503,
+      "height": 136,
+      "width": 358,
+      "left": 16,
+      "right": 374
+    },
+    "refresh": {
+      "top": 463,
+      "bottom": 503,
+      "height": 40,
+      "width": 358,
+      "left": 16,
+      "right": 374
+    },
+    "scopeStrip": {
+      "top": 519,
+      "bottom": 703,
+      "height": 184,
+      "width": 358,
+      "left": 16,
+      "right": 374
+    },
+    "jumpNav": {
+      "top": 719,
+      "bottom": 763,
+      "height": 44,
+      "width": 358,
+      "left": 16,
+      "right": 374
+    },
+    "historyBand": {
+      "top": 787,
+      "bottom": 3005,
+      "height": 2218,
+      "width": 358,
+      "left": 16,
+      "right": 374
+    },
+    "auditSection": {
+      "top": 884,
+      "bottom": 1471,
+      "height": 587,
+      "width": 358,
+      "left": 16,
+      "right": 374
+    },
+    "auditList": {
+      "top": 1011,
+      "bottom": 3373,
+      "height": 2362,
+      "width": 356,
+      "left": 17,
+      "right": 373
+    },
+    "auditItemCount": 22,
+    "auditFirstRow": {
+      "top": 1012,
+      "height": 112
+    },
+    "scopeDisplay": "173px 173px",
+    "filterControls": 0,
+    "detailsCount": 4,
+    "serviceChipText": "3 unavailable",
+    "sectionTitles": [
+      "Audit history",
+      "Search history",
+      "Company discovery activity",
+      "Company discovery",
+      "Background operations",
+      "Dead-letter queue",
+      "Service health",
+      "Worker health",
+      "Transient data retention",
+      "Retention settings"
+    ],
+    "bodyTextHasErrors": true
+  },
+  "external": [],
+  "pageErrors": []
+}

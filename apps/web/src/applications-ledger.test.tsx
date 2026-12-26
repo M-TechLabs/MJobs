@@ -10,6 +10,7 @@ import {
   applicationStateMeta,
   type ApplicationLedgerItem,
 } from './applications-ledger';
+import { catalogFor } from './i18n/catalog';
 
 const STAGES = ['SAVED', 'READY', 'APPLIED', 'INTERVIEW', 'WITHDRAWN'] as const;
 const stageLabel = (stage: string | null | undefined) => {
@@ -84,6 +85,49 @@ describe('applicationStateMeta and applicationOriginLabel', () => {
     });
     expect(applicationStateMeta('CUSTOM_WAIT')).toEqual({
       label: 'Custom wait',
+      variant: 'attribute',
+    });
+  });
+
+  it('localizes state labels through the catalog and falls back safely for unknown states', () => {
+    const en = catalogFor('en').applications.states;
+    const es = catalogFor('es').applications.states;
+    expect(applicationStateMeta('REVIEW_REQUIRED', en)).toEqual({
+      label: 'Needs review',
+      variant: 'degraded',
+      icon: 'warning',
+    });
+    expect(applicationStateMeta('REVIEW_REQUIRED', es)).toEqual({
+      label: 'Necesita revisión',
+      variant: 'degraded',
+      icon: 'warning',
+    });
+    expect(applicationStateMeta('DRY_RUN_COMPLETE', es)).toEqual({
+      label: 'Prueba en seco completada',
+      variant: 'current',
+      icon: 'check',
+    });
+    expect(applicationStateMeta('ERROR', es)).toEqual({
+      label: 'Fallida',
+      variant: 'degraded',
+      icon: 'warning',
+    });
+    expect(applicationStateMeta('PENDING', en)).toEqual({
+      label: 'In progress',
+      variant: 'stale',
+      icon: 'clock',
+    });
+    expect(applicationStateMeta(' prepared ', es).label).toBe('Preparada');
+    expect(applicationStateMeta('', en)).toEqual({
+      label: 'Unknown state',
+      variant: 'attribute',
+    });
+    expect(applicationStateMeta('   ', es)).toEqual({
+      label: 'Estado desconocido',
+      variant: 'attribute',
+    });
+    expect(applicationStateMeta('CUSTOM_WAIT', es)).toEqual({
+      label: 'Estado desconocido',
       variant: 'attribute',
     });
   });

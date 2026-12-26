@@ -1,0 +1,777 @@
+{
+  "schema": "mjobs-ui67-secondary-route-audit-evidence-v1",
+  "prepared_at_utc": "2026-12-26T11:53:57.122224+00:00",
+  "description": "Tracked representative primary captures and hash-bound manifest for UI67 secondary routes (Profile, Pipeline, Analytics, Activity) on exact cc616f5a deferred-setup evidence. Local synthetic preview evidence preservation only; no rerun, runtime claim, release, merge, publication or final acceptance promotion.",
+  "docs_branch_base": "f2b39c76f1f4d4d7eb5a648d309e3fbb511c6ae2",
+  "source_evidence": {
+    "authorized_root": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226",
+    "source_files": {
+      "manifest.json": {
+        "path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/manifest.json",
+        "bytes": 435359,
+        "sha256": "5084a16e56901c936bd1334a6e38bd5bdeb2572104498ffd419d3178810bef8e"
+      },
+      "README.md": {
+        "path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/README.md",
+        "bytes": 14322,
+        "sha256": "bb97d430d4b619425989aed716fcec8c07fa72dcb61da3f4ff08fc30fd267752"
+      },
+      "capture_harness.py": {
+        "path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/capture_harness.py",
+        "bytes": 82339,
+        "sha256": "746ac9d00bb494a9bd190cc46f3053b81c081e5b03a0371d96e941c91870bb31"
+      }
+    },
+    "source_manifest_capture_count": 30,
+    "source_manifest_all_hashes_verified": true,
+    "source_dispatch": "ctx_bccab5debf2e",
+    "source_task": "task_0279d366f1f8"
+  },
+  "exact_candidate": {
+    "head": "cc616f5a4b1654774a175e641bd7db53af648db0",
+    "tree": "fdd9d2196d28efdcccc53f22ed36b47bcdf2beab",
+    "web_tree": "8128e7bcdce33e1b8d13ddde867319539076ad1a",
+    "subject": "Exercise the external application disclosure and localized confirmation state",
+    "dist_index_sha256": "6790c6429a0cbf4ad4a952d13f17c9fafb5cb726e22167789151e332509a6fd5",
+    "captured_at_utc": "2026-12-26T11:50:36.299053+00:00",
+    "setup_state": "deferred first-run setup: localStorage['mjobs-first-run-wizard-hidden:fixture']='1'; setup strip absent; Resume first-run setup control visible",
+    "explicit_non_claims": [
+      "not exact child b99836c1 captures or runtime",
+      "not protected main runtime",
+      "no capture rerun",
+      "no final acceptance, merge, publication or acceptance promotion"
+    ]
+  },
+  "scope_distinction": {
+    "exact_candidate_captures": true,
+    "older_tracked_reference": "Only docs/design/screenshots/1851/README.md, 1850/README.md, 1848/README.md and 1856/README.md at the target tree were read as prior redesign context; those older tracked captures are from earlier revisions/baselines and are not exact-candidate proof.",
+    "tracked_selection_reason": "All 16 primary Profile/Pipeline/Analytics/Activity x 390x844/1440x900 x light/dark captures are tracked; the 14 keyboard/control/scrolled source captures remain only in the authorized source report and are hash-bound below.",
+    "caveats": [
+      "Exact cc616f5a deferred-setup captures only; the fresh 320px setup fix owned elsewhere was not captured or re-run.",
+      "No 320px captures, no setup-state captures, no core-route captures and no held M10 graph capture.",
+      "Profile/Pipeline/Analytics used the real isolated loopback FIXTURE fixture API with synthetic SQLite; Activity panel GETs used deterministic fictional localhost JSON plus a controlled local progress EventSource abort (the only console entry: Failed to load resource: net::ERR_FAILED).",
+      "All routes used deterministic synthetic degraded /readiness JSON (3 unavailable: queue/worker/scheduler); this is not a real local-service health claim.",
+      "Existing open keyboard-focus, M10, Jobs or setup findings were not re-tested, closed or promoted by this docs tracking commit."
+    ]
+  },
+  "source_capture_inventory": {
+    "total": 30,
+    "by_route": {
+      "Profile": 7,
+      "Pipeline": 8,
+      "Analytics": 7,
+      "Activity": 8
+    },
+    "verified_against_source_manifest": "30/30",
+    "entries": [
+      {
+        "source_path": "profile/profile-primary-390-light.png",
+        "route": "Profile",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "light",
+        "action": null,
+        "role": "Profile redesign at 390x844 light; deferred setup; entered by keyboard",
+        "bytes": 46929,
+        "sha256": "735ce12d48e0b343bd33e256e4a87fdb6522e0d0d03cb3f827fa0436c9154a09",
+        "tracked_copy": "captures/profile-390-light.png"
+      },
+      {
+        "source_path": "profile/profile-primary-390-dark.png",
+        "route": "Profile",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "dark",
+        "action": null,
+        "role": "Profile redesign at 390x844 dark; deferred setup; entered by keyboard",
+        "bytes": 47525,
+        "sha256": "168a81872ea3587cae9cac667f637caf0f83f99c32da71506f0bf5c1009ded74",
+        "tracked_copy": "captures/profile-390-dark.png"
+      },
+      {
+        "source_path": "profile/profile-primary-1440-light.png",
+        "route": "Profile",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "light",
+        "action": null,
+        "role": "Profile redesign at 1440x900 light; deferred setup; entered by keyboard",
+        "bytes": 115201,
+        "sha256": "a4a59cd34a727da5ec9ab0badec32e39f35187d4fb099212ff94ab483cda80b0",
+        "tracked_copy": "captures/profile-1440-light.png"
+      },
+      {
+        "source_path": "profile/profile-primary-1440-dark.png",
+        "route": "Profile",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "dark",
+        "action": null,
+        "role": "Profile redesign at 1440x900 dark; deferred setup; entered by keyboard",
+        "bytes": 115702,
+        "sha256": "13cabf36fd1bf39b3609cee40df9f57f415ab2adae263f5e76c940c9784645ab",
+        "tracked_copy": "captures/profile-1440-dark.png"
+      },
+      {
+        "source_path": "profile/profile-section-nav-keyboard-390-light.png",
+        "route": "Profile",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "light",
+        "action": "profile_section_nav_keyboard",
+        "role": "390x844 light Profile section nav keyboard focus and Enter jump to Resumes; focus target below sticky topbar",
+        "bytes": 41269,
+        "sha256": "b99dbb8215072629bf36571a018b08eaed28f8452db3243e6aeaeeb95be7a468",
+        "tracked_copy": null
+      },
+      {
+        "source_path": "profile/profile-preferences-disclosure-keyboard-1440-light.png",
+        "route": "Profile",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "light",
+        "action": "profile_preferences_disclosure_keyboard",
+        "role": "1440x900 light Profile Preferences and policies disclosure toggled by keyboard Enter; focus ring retained",
+        "bytes": 125956,
+        "sha256": "8232a9be46d0c39d510b9a6186ce94f046773ef703c540c3af2afcbe94901e12",
+        "tracked_copy": null
+      },
+      {
+        "source_path": "profile/profile-contact-390-dark.png",
+        "route": "Profile",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "dark",
+        "action": "profile_contact_scroll",
+        "role": "390x844 dark scrolled Profile Contact details controls visible",
+        "bytes": 36930,
+        "sha256": "92274a83fe0029c60431ee63c7dc8f68687026695ebce4f10e6d9846a70064a1",
+        "tracked_copy": null
+      },
+      {
+        "source_path": "pipeline/pipeline-primary-390-light.png",
+        "route": "Pipeline",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "light",
+        "action": null,
+        "role": "Pipeline redesign at 390x844 light; deferred setup; entered by keyboard",
+        "bytes": 51236,
+        "sha256": "809cc99fd5c82c2a7a03067fbe0d48740458c2031333431c8bf8c63c7dbe4fe9",
+        "tracked_copy": "captures/pipeline-390-light.png"
+      },
+      {
+        "source_path": "pipeline/pipeline-primary-390-dark.png",
+        "route": "Pipeline",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "dark",
+        "action": null,
+        "role": "Pipeline redesign at 390x844 dark; deferred setup; entered by keyboard",
+        "bytes": 52052,
+        "sha256": "bb832aa3e291df232cfcec7c1a4ebc74f4164cb3447f6d761028302b5cb5a3e0",
+        "tracked_copy": "captures/pipeline-390-dark.png"
+      },
+      {
+        "source_path": "pipeline/pipeline-primary-1440-light.png",
+        "route": "Pipeline",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "light",
+        "action": null,
+        "role": "Pipeline redesign at 1440x900 light; deferred setup; entered by keyboard",
+        "bytes": 127124,
+        "sha256": "162aaf5b1de94474480c0ae15dfaf28c25156096e276bc693ecd9c93425a53d3",
+        "tracked_copy": "captures/pipeline-1440-light.png"
+      },
+      {
+        "source_path": "pipeline/pipeline-primary-1440-dark.png",
+        "route": "Pipeline",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "dark",
+        "action": null,
+        "role": "Pipeline redesign at 1440x900 dark; deferred setup; entered by keyboard",
+        "bytes": 127199,
+        "sha256": "fb7b8e2ce0d282d60c89ebb3138492285c4bff21e22c4763ac06edf184263c7d",
+        "tracked_copy": "captures/pipeline-1440-dark.png"
+      },
+      {
+        "source_path": "pipeline/pipeline-stage-filter-keyboard-1440-light.png",
+        "route": "Pipeline",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "light",
+        "action": "pipeline_stage_filter_keyboard",
+        "role": "1440x900 light Pipeline stage filter chip activated by keyboard Space; aria-pressed and filtered status visible",
+        "bytes": 110848,
+        "sha256": "818368061363619a88b52ae57ffa440cbe60b5e0cddfb86651a2f221f8fb2cc3",
+        "tracked_copy": null
+      },
+      {
+        "source_path": "pipeline/pipeline-stage-filter-keyboard-390-light.png",
+        "route": "Pipeline",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "light",
+        "action": "pipeline_stage_filter_keyboard",
+        "role": "390x844 light Pipeline stage filter chip activated by keyboard Space; aria-pressed and filtered status visible",
+        "bytes": 55431,
+        "sha256": "558b95e9b0a2f89d876437764304f555db0956b113e1b3f5978fe98bc3de2029",
+        "tracked_copy": null
+      },
+      {
+        "source_path": "pipeline/pipeline-readiness-disclosure-keyboard-390-dark.png",
+        "route": "Pipeline",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "dark",
+        "action": "pipeline_readiness_disclosure_keyboard",
+        "role": "390x844 dark Pipeline readiness details disclosure opened by keyboard Enter; safe blockers and focus ring visible",
+        "bytes": 51199,
+        "sha256": "e272d3c65083baf33ef9071ad05e7b6bd683ce67cbe66e435a3c7e7bb045da2d",
+        "tracked_copy": null
+      },
+      {
+        "source_path": "pipeline/pipeline-history-390-light.png",
+        "route": "Pipeline",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "light",
+        "action": "pipeline_history_scroll",
+        "role": "390x844 light scrolled Pipeline Application history controls visible",
+        "bytes": 43998,
+        "sha256": "050b67a08a6a316203f68c60b92203ad94d1dd63ba4ab104af823cfade2d5512",
+        "tracked_copy": null
+      },
+      {
+        "source_path": "analytics/analytics-primary-390-light.png",
+        "route": "Analytics",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "light",
+        "action": null,
+        "role": "Analytics redesign at 390x844 light; deferred setup; entered by keyboard",
+        "bytes": 47759,
+        "sha256": "bda610d11022828d80f51b17bd357dc8b8705f449fb02abb1d76e88cd24cfb76",
+        "tracked_copy": "captures/analytics-390-light.png"
+      },
+      {
+        "source_path": "analytics/analytics-primary-390-dark.png",
+        "route": "Analytics",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "dark",
+        "action": null,
+        "role": "Analytics redesign at 390x844 dark; deferred setup; entered by keyboard",
+        "bytes": 48181,
+        "sha256": "6af676de3024917df290c2f3193021207a4618e6a4ac6aa9f17b02e751cf37ec",
+        "tracked_copy": "captures/analytics-390-dark.png"
+      },
+      {
+        "source_path": "analytics/analytics-primary-1440-light.png",
+        "route": "Analytics",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "light",
+        "action": null,
+        "role": "Analytics redesign at 1440x900 light; deferred setup; entered by keyboard",
+        "bytes": 108841,
+        "sha256": "db53614b802d638350bbb95a2a7f95c641384e7edfdfe70f5e388defbc1930f9",
+        "tracked_copy": "captures/analytics-1440-light.png"
+      },
+      {
+        "source_path": "analytics/analytics-primary-1440-dark.png",
+        "route": "Analytics",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "dark",
+        "action": null,
+        "role": "Analytics redesign at 1440x900 dark; deferred setup; entered by keyboard",
+        "bytes": 108581,
+        "sha256": "ce6b10578ce6ea0ba5814c85033d854923242f9278960a047e7ba02836acf18d",
+        "tracked_copy": "captures/analytics-1440-dark.png"
+      },
+      {
+        "source_path": "analytics/analytics-table-scroll-keyboard-390-light.png",
+        "route": "Analytics",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "light",
+        "action": "analytics_table_scroll_keyboard",
+        "role": "390x844 light Analytics scrollable table region focused by keyboard Tab; 3px focus ring visible",
+        "bytes": 43738,
+        "sha256": "a9760c9b35286c5c0e8edc8dfd6c8549e3bbb1ff2abd3d03db9254756c6014d9",
+        "tracked_copy": null
+      },
+      {
+        "source_path": "analytics/analytics-attribution-1440-light.png",
+        "route": "Analytics",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "light",
+        "action": "analytics_attribution_scroll",
+        "role": "1440x900 light scrolled Analytics Source attribution and Discovery speed details",
+        "bytes": 112840,
+        "sha256": "d51e91d964252e25c4aeab02155ec9f2ead7caa90873a125b58795f3555565a6",
+        "tracked_copy": null
+      },
+      {
+        "source_path": "analytics/analytics-resume-outcomes-1440-dark.png",
+        "route": "Analytics",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "dark",
+        "action": "analytics_resume_outcomes_scroll",
+        "role": "1440x900 dark scrolled Analytics Resume version outcomes time-window controls visible",
+        "bytes": 117293,
+        "sha256": "f6951d0d82566f6dfa3a934ea2cd35439a0b5a22c3b3d92f0bbf59d320eabd24",
+        "tracked_copy": null
+      },
+      {
+        "source_path": "activity/activity-primary-390-light.png",
+        "route": "Activity",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "light",
+        "action": null,
+        "role": "Activity redesign at 390x844 light; deferred setup; entered by keyboard",
+        "bytes": 48655,
+        "sha256": "75e1f2e218e9be410fde361b7b33fbd2436df400a09ff14a439b27a7d65fb32a",
+        "tracked_copy": "captures/activity-390-light.png"
+      },
+      {
+        "source_path": "activity/activity-primary-390-dark.png",
+        "route": "Activity",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "dark",
+        "action": null,
+        "role": "Activity redesign at 390x844 dark; deferred setup; entered by keyboard",
+        "bytes": 49515,
+        "sha256": "2604be83964b747023aded6e54387b7dc7da409f03684a021e86473c41538290",
+        "tracked_copy": "captures/activity-390-dark.png"
+      },
+      {
+        "source_path": "activity/activity-primary-1440-light.png",
+        "route": "Activity",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "light",
+        "action": null,
+        "role": "Activity redesign at 1440x900 light; deferred setup; entered by keyboard",
+        "bytes": 112282,
+        "sha256": "bddf4e2fbe1cecb7d91a71b979607776442da97fd98a96e9b78be5bbdde30ef4",
+        "tracked_copy": "captures/activity-1440-light.png"
+      },
+      {
+        "source_path": "activity/activity-primary-1440-dark.png",
+        "route": "Activity",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "dark",
+        "action": null,
+        "role": "Activity redesign at 1440x900 dark; deferred setup; entered by keyboard",
+        "bytes": 113762,
+        "sha256": "fac8750a403e2916c6221b51990a9b4832f97ea5dc8752ec08fc4cfe32a6d9dc",
+        "tracked_copy": "captures/activity-1440-dark.png"
+      },
+      {
+        "source_path": "activity/activity-audit-filter-keyboard-390-light.png",
+        "route": "Activity",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "light",
+        "action": "activity_audit_filter_keyboard",
+        "role": "390x844 light Activity audit search filter typed by keyboard with visible filtered count and Clear filters action",
+        "bytes": 47353,
+        "sha256": "0f220fb5ee4e06d2608005cc5390938e2d2d1374692bc70de9bf38effda29111",
+        "tracked_copy": null
+      },
+      {
+        "source_path": "activity/activity-retention-keyboard-1440-dark.png",
+        "route": "Activity",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "dark",
+        "action": "activity_retention_keyboard",
+        "role": "1440x900 dark Activity Retention settings and cleanup consent disclosure opened by keyboard Enter; controls visible",
+        "bytes": 155065,
+        "sha256": "b7c0798b453fc3da40fa8d5efb13940ebade263d8855b7e8ac8c443110efe1be",
+        "tracked_copy": null
+      },
+      {
+        "source_path": "activity/activity-operations-390-light.png",
+        "route": "Activity",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "light",
+        "action": "activity_operations_scroll",
+        "role": "390x844 light scrolled Activity Operations: progress, recorded operations and dead-letter controls visible",
+        "bytes": 40873,
+        "sha256": "3d3b8999bdae84c8a1d71db3a1930994f995ba8ced656c73c398ec68fec20e6d",
+        "tracked_copy": null
+      },
+      {
+        "source_path": "activity/activity-system-390-dark.png",
+        "route": "Activity",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "dark",
+        "action": "activity_system_scroll",
+        "role": "390x844 dark scrolled Activity System & retention: service health, worker health and retention region visible",
+        "bytes": 44009,
+        "sha256": "ea4ba550b87df9676bc4b4559df1146eff073b29b9e9d96e571ad5edb1f94718",
+        "tracked_copy": null
+      }
+    ]
+  },
+  "tracked_copy_inventory": {
+    "total": 16,
+    "source_capture_count": 30,
+    "count_distinction": "16 tracked byte-identical primary copies of 30 verified source captures; 14 targeted control/scrolled captures are not copied",
+    "by_route": {
+      "Profile": 4,
+      "Pipeline": 4,
+      "Analytics": 4,
+      "Activity": 4
+    },
+    "copy_verification": {
+      "matched_source_bytes_and_sha256": 16,
+      "unique_hashes": 16,
+      "bad": []
+    },
+    "entries": [
+      {
+        "tracked_path": "captures/profile-390-light.png",
+        "source_path": "profile/profile-primary-390-light.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/profile/profile-primary-390-light.png",
+        "route": "Profile",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "light",
+        "bytes": 46929,
+        "sha256": "735ce12d48e0b343bd33e256e4a87fdb6522e0d0d03cb3f827fa0436c9154a09",
+        "source_sha256": "735ce12d48e0b343bd33e256e4a87fdb6522e0d0d03cb3f827fa0436c9154a09",
+        "copy_matches_source": true,
+        "role": "Profile redesign at 390x844 light; deferred setup; entered by keyboard"
+      },
+      {
+        "tracked_path": "captures/profile-390-dark.png",
+        "source_path": "profile/profile-primary-390-dark.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/profile/profile-primary-390-dark.png",
+        "route": "Profile",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "dark",
+        "bytes": 47525,
+        "sha256": "168a81872ea3587cae9cac667f637caf0f83f99c32da71506f0bf5c1009ded74",
+        "source_sha256": "168a81872ea3587cae9cac667f637caf0f83f99c32da71506f0bf5c1009ded74",
+        "copy_matches_source": true,
+        "role": "Profile redesign at 390x844 dark; deferred setup; entered by keyboard"
+      },
+      {
+        "tracked_path": "captures/profile-1440-light.png",
+        "source_path": "profile/profile-primary-1440-light.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/profile/profile-primary-1440-light.png",
+        "route": "Profile",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "light",
+        "bytes": 115201,
+        "sha256": "a4a59cd34a727da5ec9ab0badec32e39f35187d4fb099212ff94ab483cda80b0",
+        "source_sha256": "a4a59cd34a727da5ec9ab0badec32e39f35187d4fb099212ff94ab483cda80b0",
+        "copy_matches_source": true,
+        "role": "Profile redesign at 1440x900 light; deferred setup; entered by keyboard"
+      },
+      {
+        "tracked_path": "captures/profile-1440-dark.png",
+        "source_path": "profile/profile-primary-1440-dark.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/profile/profile-primary-1440-dark.png",
+        "route": "Profile",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "dark",
+        "bytes": 115702,
+        "sha256": "13cabf36fd1bf39b3609cee40df9f57f415ab2adae263f5e76c940c9784645ab",
+        "source_sha256": "13cabf36fd1bf39b3609cee40df9f57f415ab2adae263f5e76c940c9784645ab",
+        "copy_matches_source": true,
+        "role": "Profile redesign at 1440x900 dark; deferred setup; entered by keyboard"
+      },
+      {
+        "tracked_path": "captures/pipeline-390-light.png",
+        "source_path": "pipeline/pipeline-primary-390-light.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/pipeline/pipeline-primary-390-light.png",
+        "route": "Pipeline",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "light",
+        "bytes": 51236,
+        "sha256": "809cc99fd5c82c2a7a03067fbe0d48740458c2031333431c8bf8c63c7dbe4fe9",
+        "source_sha256": "809cc99fd5c82c2a7a03067fbe0d48740458c2031333431c8bf8c63c7dbe4fe9",
+        "copy_matches_source": true,
+        "role": "Pipeline redesign at 390x844 light; deferred setup; entered by keyboard"
+      },
+      {
+        "tracked_path": "captures/pipeline-390-dark.png",
+        "source_path": "pipeline/pipeline-primary-390-dark.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/pipeline/pipeline-primary-390-dark.png",
+        "route": "Pipeline",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "dark",
+        "bytes": 52052,
+        "sha256": "bb832aa3e291df232cfcec7c1a4ebc74f4164cb3447f6d761028302b5cb5a3e0",
+        "source_sha256": "bb832aa3e291df232cfcec7c1a4ebc74f4164cb3447f6d761028302b5cb5a3e0",
+        "copy_matches_source": true,
+        "role": "Pipeline redesign at 390x844 dark; deferred setup; entered by keyboard"
+      },
+      {
+        "tracked_path": "captures/pipeline-1440-light.png",
+        "source_path": "pipeline/pipeline-primary-1440-light.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/pipeline/pipeline-primary-1440-light.png",
+        "route": "Pipeline",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "light",
+        "bytes": 127124,
+        "sha256": "162aaf5b1de94474480c0ae15dfaf28c25156096e276bc693ecd9c93425a53d3",
+        "source_sha256": "162aaf5b1de94474480c0ae15dfaf28c25156096e276bc693ecd9c93425a53d3",
+        "copy_matches_source": true,
+        "role": "Pipeline redesign at 1440x900 light; deferred setup; entered by keyboard"
+      },
+      {
+        "tracked_path": "captures/pipeline-1440-dark.png",
+        "source_path": "pipeline/pipeline-primary-1440-dark.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/pipeline/pipeline-primary-1440-dark.png",
+        "route": "Pipeline",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "dark",
+        "bytes": 127199,
+        "sha256": "fb7b8e2ce0d282d60c89ebb3138492285c4bff21e22c4763ac06edf184263c7d",
+        "source_sha256": "fb7b8e2ce0d282d60c89ebb3138492285c4bff21e22c4763ac06edf184263c7d",
+        "copy_matches_source": true,
+        "role": "Pipeline redesign at 1440x900 dark; deferred setup; entered by keyboard"
+      },
+      {
+        "tracked_path": "captures/analytics-390-light.png",
+        "source_path": "analytics/analytics-primary-390-light.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/analytics/analytics-primary-390-light.png",
+        "route": "Analytics",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "light",
+        "bytes": 47759,
+        "sha256": "bda610d11022828d80f51b17bd357dc8b8705f449fb02abb1d76e88cd24cfb76",
+        "source_sha256": "bda610d11022828d80f51b17bd357dc8b8705f449fb02abb1d76e88cd24cfb76",
+        "copy_matches_source": true,
+        "role": "Analytics redesign at 390x844 light; deferred setup; entered by keyboard"
+      },
+      {
+        "tracked_path": "captures/analytics-390-dark.png",
+        "source_path": "analytics/analytics-primary-390-dark.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/analytics/analytics-primary-390-dark.png",
+        "route": "Analytics",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "dark",
+        "bytes": 48181,
+        "sha256": "6af676de3024917df290c2f3193021207a4618e6a4ac6aa9f17b02e751cf37ec",
+        "source_sha256": "6af676de3024917df290c2f3193021207a4618e6a4ac6aa9f17b02e751cf37ec",
+        "copy_matches_source": true,
+        "role": "Analytics redesign at 390x844 dark; deferred setup; entered by keyboard"
+      },
+      {
+        "tracked_path": "captures/analytics-1440-light.png",
+        "source_path": "analytics/analytics-primary-1440-light.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/analytics/analytics-primary-1440-light.png",
+        "route": "Analytics",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "light",
+        "bytes": 108841,
+        "sha256": "db53614b802d638350bbb95a2a7f95c641384e7edfdfe70f5e388defbc1930f9",
+        "source_sha256": "db53614b802d638350bbb95a2a7f95c641384e7edfdfe70f5e388defbc1930f9",
+        "copy_matches_source": true,
+        "role": "Analytics redesign at 1440x900 light; deferred setup; entered by keyboard"
+      },
+      {
+        "tracked_path": "captures/analytics-1440-dark.png",
+        "source_path": "analytics/analytics-primary-1440-dark.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/analytics/analytics-primary-1440-dark.png",
+        "route": "Analytics",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "dark",
+        "bytes": 108581,
+        "sha256": "ce6b10578ce6ea0ba5814c85033d854923242f9278960a047e7ba02836acf18d",
+        "source_sha256": "ce6b10578ce6ea0ba5814c85033d854923242f9278960a047e7ba02836acf18d",
+        "copy_matches_source": true,
+        "role": "Analytics redesign at 1440x900 dark; deferred setup; entered by keyboard"
+      },
+      {
+        "tracked_path": "captures/activity-390-light.png",
+        "source_path": "activity/activity-primary-390-light.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/activity/activity-primary-390-light.png",
+        "route": "Activity",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "light",
+        "bytes": 48655,
+        "sha256": "75e1f2e218e9be410fde361b7b33fbd2436df400a09ff14a439b27a7d65fb32a",
+        "source_sha256": "75e1f2e218e9be410fde361b7b33fbd2436df400a09ff14a439b27a7d65fb32a",
+        "copy_matches_source": true,
+        "role": "Activity redesign at 390x844 light; deferred setup; entered by keyboard"
+      },
+      {
+        "tracked_path": "captures/activity-390-dark.png",
+        "source_path": "activity/activity-primary-390-dark.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/activity/activity-primary-390-dark.png",
+        "route": "Activity",
+        "viewport": {
+          "width": 390,
+          "height": 844
+        },
+        "theme": "dark",
+        "bytes": 49515,
+        "sha256": "2604be83964b747023aded6e54387b7dc7da409f03684a021e86473c41538290",
+        "source_sha256": "2604be83964b747023aded6e54387b7dc7da409f03684a021e86473c41538290",
+        "copy_matches_source": true,
+        "role": "Activity redesign at 390x844 dark; deferred setup; entered by keyboard"
+      },
+      {
+        "tracked_path": "captures/activity-1440-light.png",
+        "source_path": "activity/activity-primary-1440-light.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/activity/activity-primary-1440-light.png",
+        "route": "Activity",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "light",
+        "bytes": 112282,
+        "sha256": "bddf4e2fbe1cecb7d91a71b979607776442da97fd98a96e9b78be5bbdde30ef4",
+        "source_sha256": "bddf4e2fbe1cecb7d91a71b979607776442da97fd98a96e9b78be5bbdde30ef4",
+        "copy_matches_source": true,
+        "role": "Activity redesign at 1440x900 light; deferred setup; entered by keyboard"
+      },
+      {
+        "tracked_path": "captures/activity-1440-dark.png",
+        "source_path": "activity/activity-primary-1440-dark.png",
+        "source_absolute_path": "H:/MJobs-Local/reports/ui67-secondary-cc616f5a-20261226/activity/activity-primary-1440-dark.png",
+        "route": "Activity",
+        "viewport": {
+          "width": 1440,
+          "height": 900
+        },
+        "theme": "dark",
+        "bytes": 113762,
+        "sha256": "fac8750a403e2916c6221b51990a9b4832f97ea5dc8752ec08fc4cfe32a6d9dc",
+        "source_sha256": "fac8750a403e2916c6221b51990a9b4832f97ea5dc8752ec08fc4cfe32a6d9dc",
+        "copy_matches_source": true,
+        "role": "Activity redesign at 1440x900 dark; deferred setup; entered by keyboard"
+      }
+    ]
+  },
+  "boundaries": "Docs-only evidence preservation from authorized source report only; no product/test/historical docs edits, no parent docs refs or pending composition changes, no rerun, no GUI, no Docker, no provider calls and no publication.",
+  "capture_environment": {
+    "python": "3.12.10",
+    "playwright": "1.63.0",
+    "chromium": "153.0.8010.12",
+    "node24_build": "v24.18.1",
+    "npm": "12.2.3",
+    "pinned_venv": "H:\\DEV\\Orca\\workspaces\\MJobs\\ui67-secondary-cc616f5a\\.venv",
+    "build_commands": [
+      "npm --prefix apps/web ci --offline --no-audit --no-fund",
+      "npm --prefix apps/web run build"
+    ],
+    "note": "Build provenance is for exact cc616f5a in the separate clean capture checkout; no build was run for this docs-only tracking commit."
+  }
+}

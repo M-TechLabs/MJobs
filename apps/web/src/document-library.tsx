@@ -310,37 +310,39 @@ export function DocumentLibrary({
             </section>
           ))}
 
-          <div className="documents-generated-block">
-            <div className="documents-subhead">
-              <h3>{copy.generatedTitle}</h3>
-              <p>{copy.generatedDescription}</p>
-            </div>
-            {generatedApplications.map(application => (
-              <section key={application.application_id} className="documents-application-group">
-                <div className="documents-application-head">
-                  <div>
-                    <h4>{application.job_title} · {application.company}</h4>
-                    <p>{copy.applicationNote}</p>
+          {generatedApplications.length > 0 && (
+            <div className="documents-generated-block">
+              <div className="documents-subhead">
+                <h3>{copy.generatedTitle}</h3>
+                <p>{copy.generatedDescription}</p>
+              </div>
+              {generatedApplications.map(application => (
+                <section key={application.application_id} className="documents-application-group">
+                  <div className="documents-application-head">
+                    <div>
+                      <h4>{application.job_title} · {application.company}</h4>
+                      <p>{copy.applicationNote}</p>
+                    </div>
+                    {onEditApplication && (
+                      <Button
+                        type="button"
+                        variant="secondary"
+                        aria-label={`${copy.openSavedApplicationFor} ${application.job_title} ${copy.openSavedApplicationAt} ${application.company}`}
+                        onClick={() => onEditApplication(application.application_id)}
+                      >
+                        {copy.openSavedApplication}
+                      </Button>
+                    )}
                   </div>
-                  {onEditApplication && (
-                    <Button
-                      type="button"
-                      variant="secondary"
-                      aria-label={`${copy.openSavedApplicationFor} ${application.job_title} ${copy.openSavedApplicationAt} ${application.company}`}
-                      onClick={() => onEditApplication(application.application_id)}
-                    >
-                      {copy.openSavedApplication}
-                    </Button>
-                  )}
-                </div>
-                <DocumentHistory
-                  documents={library.generated.filter(
-                    row => row.application_id === application.application_id,
-                  )}
-                />
-              </section>
-            ))}
-          </div>
+                  <DocumentHistory
+                    documents={library.generated.filter(
+                      row => row.application_id === application.application_id,
+                    )}
+                  />
+                </section>
+              ))}
+            </div>
+          )}
 
           {!library.uploaded.length && !library.generated.length && (
             <EmptyState

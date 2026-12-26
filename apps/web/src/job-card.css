@@ -83,7 +83,8 @@
   box-shadow: none;
 }
 
-.bulk-selectable-card.job-ledger-item .job-card.job-ledger-row.selected {
+/* Keep the selected-row accent outline until keyboard focus replaces it with the focus ring. */
+.bulk-selectable-card.job-ledger-item .job-card.job-ledger-row.selected:not(:focus-visible) {
   outline: 0;
 }
 

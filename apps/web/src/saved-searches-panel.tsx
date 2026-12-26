@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useState } from 'react';
 import {
   isValidSavedSearchScheduleWindow,
   SavedSearchSchedule,
@@ -138,6 +138,10 @@ function isViewOnly(search: SavedSearchItem): boolean {
   return !!search.criteria.job_filters;
 }
 
+function isCompactViewport(): boolean {
+  return typeof window !== 'undefined' && window.innerWidth <= 780;
+}
+
 export type SavedSearchQuickLedgerProps = {
   profileId: string;
   searchProfiles: SavedSearchItem[];
@@ -182,7 +186,13 @@ export function SavedSearchQuickLedger({
         action={
           <>
             <StatusChip variant="attribute">{scoped.length} saved</StatusChip>
-            <Button type="button" variant="quiet" size="small" onClick={onManageInSources}>
+            <Button
+              type="button"
+              variant="quiet"
+              size="small"
+              className="saved-search-action saved-search-action-manage"
+              onClick={onManageInSources}
+            >
               Manage schedules
             </Button>
           </>
@@ -241,7 +251,7 @@ export function SavedSearchQuickLedger({
         ) : (
           <div className="saved-searches-table-wrap">
             <RecordTable label="Saved searches for this profile">
-              <RecordHeader columns={['Search and criteria', 'Scope', 'Status', 'Actions']} />
+              <RecordHeader columns={['Search and criteria', 'Status', 'Scope', 'Actions']} />
               {scoped.map(search => {
                 const viewOnly = isViewOnly(search);
                 const selected = search.id === selectedSearchProfileId;
@@ -268,20 +278,6 @@ export function SavedSearchQuickLedger({
                         </span>
                       </button>
                     </RecordCell>
-                    <RecordCell className="saved-search-cell-scope">
-                      <div className="saved-search-scope-block">
-                        <span>
-                          {viewOnly
-                            ? 'Workspace snapshot'
-                            : search.source_ids.length
-                              ? `${search.source_ids.length} selected source(s)`
-                              : 'All enabled sources'}
-                        </span>
-                        <time className="saved-search-meta num" dateTime={search.updated_at}>
-                          Updated {formatDate(search.updated_at)}
-                        </time>
-                      </div>
-                    </RecordCell>
                     <RecordCell className="saved-search-cell-status">
                       <div className="saved-search-status-stack">
                         {viewOnly ? (
@@ -296,31 +292,38 @@ export function SavedSearchQuickLedger({
                         )}
                       </div>
                     </RecordCell>
+                    <RecordCell className="saved-search-cell-scope">
+                      <div className="saved-search-scope-block">
+                        <span>
+                          {viewOnly
+                            ? 'Workspace snapshot'
+                            : search.source_ids.length
+                              ? `${search.source_ids.length} selected source(s)`
+                              : 'All enabled sources'}
+                        </span>
+                        <time className="saved-search-meta num" dateTime={search.updated_at}>
+                          Updated {formatDate(search.updated_at)}
+                        </time>
+                      </div>
+                    </RecordCell>
                     <RecordCell className="saved-search-cell-actions">
                       <div className="saved-search-row-actions">
                         <Button
                           type="button"
                           variant={selected ? 'quiet' : 'secondary'}
                           size="small"
+                          className="saved-search-action saved-search-action-apply"
                           disabled={busy}
                           onClick={() => onSelectSearch(selected ? '' : search.id)}
                         >
                           {selected ? 'Clear' : 'Apply'}
-                        </Button>
-                        <Button
-                          type="button"
-                          variant="quiet"
-                          size="small"
-                          disabled={busy}
-                          onClick={() => onEditSearch(search)}
-                        >
-                          Edit
                         </Button>
                         {!viewOnly && (
                           <Button
                             type="button"
                             variant="quiet"
                             size="small"
+                            className="saved-search-action saved-search-action-toggle"
                             disabled={busy}
                             onClick={() => onToggleEnabled(search)}
                           >
@@ -329,8 +332,19 @@ export function SavedSearchQuickLedger({
                         )}
                         <Button
                           type="button"
+                          variant="quiet"
+                          size="small"
+                          className="saved-search-action saved-search-action-edit"
+                          disabled={busy}
+                          onClick={() => onEditSearch(search)}
+                        >
+                          Edit
+                        </Button>
+                        <Button
+                          type="button"
                           variant="danger"
                           size="small"
+                          className="saved-search-action saved-search-action-delete"
                           aria-label={`Delete saved search ${search.name}`}
                           disabled={busy}
                           onClick={() => onDeleteSearch(search)}
@@ -416,13 +430,31 @@ export function SavedSearchesManagerSection({
   editorSlot,
   analyticsSlot,
 }: SavedSearchesManagerSectionProps) {
-  const [collapsedScheduleIds, setCollapsedScheduleIds] = useState<Record<string, boolean>>({});
-  const [editorCollapsed, setEditorCollapsed] = useState<boolean>(false);
+  const [compactViewport, setCompactViewport] = useState<boolean>(() => isCompactViewport());
+  const [scheduleOpenOverrides, setScheduleOpenOverrides] = useState<Record<string, boolean>>({});
+  const [editorOpenOverrides, setEditorOpenOverrides] = useState<Record<string, boolean>>({});
 
-  const isEditorOpen = Boolean(editingSearchId) || searchProfiles.length === 0 || !editorCollapsed;
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const updateViewport = () => setCompactViewport(isCompactViewport());
+    window.addEventListener('resize', updateViewport);
+    return () => window.removeEventListener('resize', updateViewport);
+  }, []);
+
+  const defaultScheduleOpen = !compactViewport;
+  const editorPreferenceKey = compactViewport ? 'compact' : 'wide';
+  const editorDefaultOpen = !compactViewport || searchProfiles.length === 0;
+  const isEditorOpen = Boolean(editingSearchId) || searchProfiles.length === 0
+    || (editorOpenOverrides[editorPreferenceKey] ?? editorDefaultOpen);
 
   const toggleSchedule = (searchId: string) => {
-    setCollapsedScheduleIds(current => ({ ...current, [searchId]: !current[searchId] }));
+    setScheduleOpenOverrides(current => ({
+      ...current,
+      [searchId]: !(current[searchId] ?? defaultScheduleOpen),
+    }));
+  };
+  const setEditorOpen = (open: boolean) => {
+    setEditorOpenOverrides(current => ({ ...current, [editorPreferenceKey]: open }));
   };
 
   return (
@@ -443,12 +475,13 @@ export function SavedSearchesManagerSection({
               type="button"
               variant="primary"
               size="small"
+              className="saved-search-action saved-search-action-new"
               onClick={() => {
-                setEditorCollapsed(false);
+                setEditorOpen(true);
                 onNewSearch?.();
               }}
             >
-              {isEditorOpen && !editingSearchId ? 'Creating search' : 'New search profile'}
+              New search profile
             </Button>
           )}
         </div>
@@ -506,20 +539,26 @@ export function SavedSearchesManagerSection({
       ) : (
         <div className="saved-searches-table-wrap">
           <RecordTable label="Saved search profiles">
-            <RecordHeader columns={['Search and criteria', 'Scope', 'Status', 'Actions']} />
+            <RecordHeader columns={['Search and criteria', 'Status', 'Scope', 'Actions']} />
             {searchProfiles.map(search => {
               const viewOnly = isViewOnly(search);
               const savedSchedule = getSavedSchedule(search);
               const hasScheduleDraft = Boolean(searchScheduleDrafts[search.id]);
               const schedule = searchScheduleDrafts[search.id] || savedSchedule;
-              const scheduleOpen = !viewOnly && (!collapsedScheduleIds[search.id] || hasScheduleDraft);
+              const scheduleOpen = !viewOnly && (hasScheduleDraft
+                || (scheduleOpenOverrides[search.id] ?? defaultScheduleOpen));
               const collection = getCollectionState(search);
               const locationMeta = formatLocationMeta(search);
               const optionalSkills = displayTechnologySkillPreferences(search.criteria.optional_skills);
               const scheduler = search.scheduler || search.criteria.scheduler;
+              const rowState = viewOnly ? 'is-view-only' : search.enabled ? 'is-enabled' : 'is-paused';
 
               return (
-                <div key={search.id} className="document saved-search-entry" role="rowgroup">
+                <div
+                  key={search.id}
+                  className={`document saved-search-entry ${rowState}${search.id === editingSearchId ? ' is-editing' : ''}`}
+                  role="rowgroup"
+                >
                   <RecordRow selected={search.id === editingSearchId}>
                     <RecordCell className="saved-search-cell-primary">
                       <div className="saved-search-primary-block">
@@ -565,6 +604,20 @@ export function SavedSearchesManagerSection({
                         )}
                       </div>
                     </RecordCell>
+                    <RecordCell className="saved-search-cell-status">
+                      <div className="saved-search-status-stack">
+                        {viewOnly ? (
+                          <StatusChip variant="attribute">View only</StatusChip>
+                        ) : search.enabled ? (
+                          <StatusChip variant="current" icon="check">Search enabled</StatusChip>
+                        ) : (
+                          <StatusChip variant="stale" icon="clock">Search paused</StatusChip>
+                        )}
+                        {!viewOnly && (
+                          <span className="saved-search-meta">{formatIntervalSummary(scheduler)}</span>
+                        )}
+                      </div>
+                    </RecordCell>
                     <RecordCell className="saved-search-cell-scope">
                       <div className="saved-search-scope-block">
                         <span>
@@ -581,20 +634,6 @@ export function SavedSearchesManagerSection({
                         )}
                       </div>
                     </RecordCell>
-                    <RecordCell className="saved-search-cell-status">
-                      <div className="saved-search-status-stack">
-                        {viewOnly ? (
-                          <StatusChip variant="attribute">View only</StatusChip>
-                        ) : search.enabled ? (
-                          <StatusChip variant="current" icon="check">Search enabled</StatusChip>
-                        ) : (
-                          <StatusChip variant="stale" icon="clock">Search paused</StatusChip>
-                        )}
-                        {!viewOnly && (
-                          <span className="saved-search-meta">{formatIntervalSummary(scheduler)}</span>
-                        )}
-                      </div>
-                    </RecordCell>
                     <RecordCell className="saved-search-cell-actions">
                       <div className="saved-search-row-actions">
                         {!viewOnly && (
@@ -602,6 +641,7 @@ export function SavedSearchesManagerSection({
                             type="button"
                             variant="secondary"
                             size="small"
+                            className="saved-search-action saved-search-action-collect"
                             disabled={busy || !collection.canCollect}
                             onClick={() => {
                               if (collection.collectionSource) {
@@ -614,24 +654,13 @@ export function SavedSearchesManagerSection({
                               : 'Collect for this search'}
                           </Button>
                         )}
-                        <Button
-                          type="button"
-                          variant="quiet"
-                          size="small"
-                          disabled={busy}
-                          onClick={() => {
-                            setEditorCollapsed(false);
-                            onEditSearch(search);
-                          }}
-                        >
-                          Edit search
-                        </Button>
                         {!viewOnly && (
                           <>
                             <Button
                               type="button"
                               variant="quiet"
                               size="small"
+                              className="saved-search-action saved-search-action-toggle"
                               disabled={busy}
                               onClick={() => onToggleEnabled(search)}
                             >
@@ -641,6 +670,20 @@ export function SavedSearchesManagerSection({
                               type="button"
                               variant="quiet"
                               size="small"
+                              className="saved-search-action saved-search-action-edit"
+                              disabled={busy}
+                              onClick={() => {
+                                setEditorOpen(true);
+                                onEditSearch(search);
+                              }}
+                            >
+                              Edit search
+                            </Button>
+                            <Button
+                              type="button"
+                              variant="quiet"
+                              size="small"
+                              className="saved-search-action saved-search-action-schedule"
                               aria-expanded={scheduleOpen}
                               onClick={() => toggleSchedule(search.id)}
                             >
@@ -651,6 +694,7 @@ export function SavedSearchesManagerSection({
                                 type="button"
                                 variant="danger"
                                 size="small"
+                                className="saved-search-action saved-search-action-delete"
                                 aria-label={`Delete saved search ${search.name}`}
                                 disabled={busy}
                                 onClick={() => onDeleteSearch(search)}
@@ -659,6 +703,21 @@ export function SavedSearchesManagerSection({
                               </Button>
                             )}
                           </>
+                        )}
+                        {viewOnly && (
+                          <Button
+                            type="button"
+                            variant="quiet"
+                            size="small"
+                            className="saved-search-action saved-search-action-edit"
+                            disabled={busy}
+                            onClick={() => {
+                              setEditorOpen(true);
+                              onEditSearch(search);
+                            }}
+                          >
+                            Edit search
+                          </Button>
                         )}
                       </div>
                     </RecordCell>
@@ -701,7 +760,7 @@ export function SavedSearchesManagerSection({
       )}
 
       {editorSlot && (
-        <div className="saved-search-editor-wrap">
+        <div className="saved-search-editor-wrap" id="saved-search-editor">
           <div className="saved-search-editor-header">
             <div>
               <h3>{editingSearchId ? 'Edit saved search' : 'Create a saved search'}</h3>
@@ -714,14 +773,20 @@ export function SavedSearchesManagerSection({
                 type="button"
                 variant="quiet"
                 size="small"
+                className="saved-search-action saved-search-editor-toggle"
                 aria-expanded={isEditorOpen}
-                onClick={() => setEditorCollapsed(closed => !closed)}
+                aria-controls={isEditorOpen ? 'saved-search-editor-body' : undefined}
+                onClick={() => setEditorOpen(!isEditorOpen)}
               >
                 {isEditorOpen ? 'Hide form' : 'Show form'}
               </Button>
             )}
           </div>
-          {isEditorOpen && editorSlot}
+          {isEditorOpen && (
+            <div className="saved-search-editor-body" id="saved-search-editor-body">
+              {editorSlot}
+            </div>
+          )}
         </div>
       )}
 

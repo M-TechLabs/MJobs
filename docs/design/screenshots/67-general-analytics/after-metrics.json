@@ -1,0 +1,950 @@
+{
+  "1440-light": {
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "theme": "light",
+    "title": "MJobs \u00b7 Local workspace",
+    "overflow": {
+      "innerWidth": 1440,
+      "documentScrollWidth": 1440,
+      "bodyScrollWidth": 1440,
+      "horizontal": false
+    },
+    "pageHeight": 3188,
+    "groupOrder": [
+      {
+        "heading": "Outcomes",
+        "rect": {
+          "x": 294,
+          "y": 267,
+          "width": 1100,
+          "height": 169
+        }
+      },
+      {
+        "heading": "Activity and match",
+        "rect": {
+          "x": 294,
+          "y": 455,
+          "width": 1100,
+          "height": 135
+        }
+      }
+    ],
+    "outcomesBeforeActivity": true,
+    "detailsBelowActivity": true,
+    "summaryDomOrder": [
+      "Interview rate",
+      "Rejection rate",
+      "ATS success rate",
+      "Confirmations reported by you",
+      "Manual-intervention rate",
+      "Jobs discovered",
+      "Applications created",
+      "Average match"
+    ],
+    "summaryVisualOrder": [
+      "Interview rate",
+      "Rejection rate",
+      "ATS success rate",
+      "Confirmations reported by you",
+      "Manual-intervention rate",
+      "Jobs discovered",
+      "Applications created",
+      "Average match"
+    ],
+    "summaryItemCount": 8,
+    "summaryGroupHeadings": [
+      "Outcomes",
+      "Activity and match",
+      "Supporting details"
+    ],
+    "tableCount": 6,
+    "tables": [
+      {
+        "role": "region",
+        "label": "Scrollable source table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 294,
+          "y": 941,
+          "width": 538,
+          "height": 147
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable company source table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 856,
+          "y": 941,
+          "width": 538,
+          "height": 147
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable salary table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 294,
+          "y": 1230,
+          "width": 1100,
+          "height": 80
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable discovery observations table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 294,
+          "y": 1750,
+          "width": 1100,
+          "height": 126
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable job attribution table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 294,
+          "y": 1971,
+          "width": 1100,
+          "height": 312
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable resume version table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 294,
+          "y": 2567,
+          "width": 1100,
+          "height": 361
+        }
+      }
+    ],
+    "allTablesKeyboardScrollable": true,
+    "timelineCount": 2,
+    "timelineBars": 7,
+    "timelineBarsHiddenFromAT": true,
+    "headings": [
+      "H2:Analytics",
+      "H3:Outcomes",
+      "H4:Interview rate",
+      "H4:Rejection rate",
+      "H4:ATS success rate",
+      "H4:Confirmations reported by you",
+      "H4:Manual-intervention rate",
+      "H3:Activity and match",
+      "H4:Jobs discovered",
+      "H4:Applications created",
+      "H4:Average match",
+      "H3:Supporting details",
+      "H4:Jobs over time",
+      "H4:Applications over time",
+      "H4:Source effectiveness",
+      "H4:Company-source effectiveness",
+      "H4:Salary distribution",
+      "H2:Source attribution",
+      "H3:Discovery speed",
+      "H3:Per-job attribution",
+      "H2:Resume version outcomes"
+    ],
+    "notes": [
+      "Source attribution is unavailable for 1 job; effectiveness for those jobs is unknown.",
+      "Application rate is jobs with applications divided by attributed jobs in this window. A job can appear under more than one source.",
+      "Source attribution is unavailable for 1 job; effectiveness for those jobs is unknown.",
+      "Application rate is jobs with applications divided by attributed jobs in this window. A job can appear under more than one source.",
+      "Salary values remain grouped by reported currency and pay period; values are not converted.",
+      "A job may appear under multiple observed sources; those associations are not causal. Interview and rejection rates use applications with a user-reported pipeline outcome. ATS success uses applications with a confirmed or unconfirmed submission outcome. Manual intervention reflects applications currently in a review or authentication state.",
+      "Application attribution follows the selected saved route and state. A saved state does not confirm external submission. Discovery speed compares saved observations only for jobs seen by multiple named sources; equal observation times remain ties.",
+      "Fieldnote Board had the most first observations across 3 comparable jobs. 0 job(s) had tied first observations.",
+      "A version is linked only when a user reports which prepared resume they used. This report does not verify employer receipt or submission. Offers, rejections, and withdrawals appear in separate columns; an application can appear in more than one outcome column if you report multiple outcomes.",
+      "A percentage appears only for a sample of at least 5 applications with a reported milestone. It is a minimum, because an unreported milestone is unknown rather than negative. Dates filter both when you applied or used each resume and when each milestone was observed."
+    ],
+    "outcomeBasisText": [
+      "1 of 2 \u00b7 user-reported pipeline outcomes",
+      "1 of 2 \u00b7 user-reported pipeline outcomes",
+      "1 of 2 \u00b7 confirmed or unconfirmed submission outcomes",
+      "Active reports for applications created in this window. Reports do not affect ATS success.",
+      "1 of 3 \u00b7 applications with recorded attempts",
+      "Recorded for this profile.",
+      "Preparation records created in this window.",
+      "3 current-profile-version scores."
+    ],
+    "contrast": {
+      "groupHeading": {
+        "color": [
+          22,
+          38,
+          46
+        ],
+        "background": [
+          242,
+          244,
+          243
+        ],
+        "ratio": 14.072976610873503
+      },
+      "summaryValue": {
+        "color": [
+          22,
+          38,
+          46
+        ],
+        "background": [
+          255,
+          255,
+          255
+        ],
+        "ratio": 15.546213142501893
+      },
+      "summaryDescription": {
+        "color": [
+          94,
+          111,
+          117
+        ],
+        "background": [
+          255,
+          255,
+          255
+        ],
+        "ratio": 5.241373563216026
+      },
+      "note": {
+        "color": [
+          79,
+          97,
+          104
+        ],
+        "background": [
+          242,
+          244,
+          243
+        ],
+        "ratio": 5.863236060409246
+      }
+    }
+  },
+  "390-light": {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "theme": "light",
+    "title": "MJobs \u00b7 Local workspace",
+    "overflow": {
+      "innerWidth": 390,
+      "documentScrollWidth": 390,
+      "bodyScrollWidth": 390,
+      "horizontal": false
+    },
+    "pageHeight": 4865,
+    "groupOrder": [
+      {
+        "heading": "Outcomes",
+        "rect": {
+          "x": 16,
+          "y": 398,
+          "width": 358,
+          "height": 379
+        }
+      },
+      {
+        "heading": "Activity and match",
+        "rect": {
+          "x": 16,
+          "y": 793,
+          "width": 358,
+          "height": 229
+        }
+      }
+    ],
+    "outcomesBeforeActivity": true,
+    "detailsBelowActivity": true,
+    "summaryDomOrder": [
+      "Interview rate",
+      "Rejection rate",
+      "ATS success rate",
+      "Confirmations reported by you",
+      "Manual-intervention rate",
+      "Jobs discovered",
+      "Applications created",
+      "Average match"
+    ],
+    "summaryVisualOrder": [
+      "Interview rate",
+      "Rejection rate",
+      "ATS success rate",
+      "Confirmations reported by you",
+      "Manual-intervention rate",
+      "Jobs discovered",
+      "Applications created",
+      "Average match"
+    ],
+    "summaryItemCount": 8,
+    "summaryGroupHeadings": [
+      "Outcomes",
+      "Activity and match",
+      "Supporting details"
+    ],
+    "tableCount": 6,
+    "tables": [
+      {
+        "role": "region",
+        "label": "Scrollable source table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 16,
+          "y": 1624,
+          "width": 358,
+          "height": 215
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable company source table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 16,
+          "y": 2005,
+          "width": 358,
+          "height": 194
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable salary table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 16,
+          "y": 2382,
+          "width": 358,
+          "height": 72
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable discovery observations table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 16,
+          "y": 2977,
+          "width": 358,
+          "height": 152
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable job attribution table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 16,
+          "y": 3242,
+          "width": 358,
+          "height": 459
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable resume version table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 16,
+          "y": 4132,
+          "width": 358,
+          "height": 337
+        }
+      }
+    ],
+    "allTablesKeyboardScrollable": true,
+    "timelineCount": 2,
+    "timelineBars": 7,
+    "timelineBarsHiddenFromAT": true,
+    "headings": [
+      "H2:Analytics",
+      "H3:Outcomes",
+      "H4:Interview rate",
+      "H4:Rejection rate",
+      "H4:ATS success rate",
+      "H4:Confirmations reported by you",
+      "H4:Manual-intervention rate",
+      "H3:Activity and match",
+      "H4:Jobs discovered",
+      "H4:Applications created",
+      "H4:Average match",
+      "H3:Supporting details",
+      "H4:Jobs over time",
+      "H4:Applications over time",
+      "H4:Source effectiveness",
+      "H4:Company-source effectiveness",
+      "H4:Salary distribution",
+      "H2:Source attribution",
+      "H3:Discovery speed",
+      "H3:Per-job attribution",
+      "H2:Resume version outcomes"
+    ],
+    "notes": [
+      "Source attribution is unavailable for 1 job; effectiveness for those jobs is unknown.",
+      "Application rate is jobs with applications divided by attributed jobs in this window. A job can appear under more than one source.",
+      "Source attribution is unavailable for 1 job; effectiveness for those jobs is unknown.",
+      "Application rate is jobs with applications divided by attributed jobs in this window. A job can appear under more than one source.",
+      "Salary values remain grouped by reported currency and pay period; values are not converted.",
+      "A job may appear under multiple observed sources; those associations are not causal. Interview and rejection rates use applications with a user-reported pipeline outcome. ATS success uses applications with a confirmed or unconfirmed submission outcome. Manual intervention reflects applications currently in a review or authentication state.",
+      "Application attribution follows the selected saved route and state. A saved state does not confirm external submission. Discovery speed compares saved observations only for jobs seen by multiple named sources; equal observation times remain ties.",
+      "Fieldnote Board had the most first observations across 3 comparable jobs. 0 job(s) had tied first observations.",
+      "A version is linked only when a user reports which prepared resume they used. This report does not verify employer receipt or submission. Offers, rejections, and withdrawals appear in separate columns; an application can appear in more than one outcome column if you report multiple outcomes.",
+      "A percentage appears only for a sample of at least 5 applications with a reported milestone. It is a minimum, because an unreported milestone is unknown rather than negative. Dates filter both when you applied or used each resume and when each milestone was observed."
+    ],
+    "outcomeBasisText": [
+      "1 of 2 \u00b7 user-reported pipeline outcomes",
+      "1 of 2 \u00b7 user-reported pipeline outcomes",
+      "1 of 2 \u00b7 confirmed or unconfirmed submission outcomes",
+      "Active reports for applications created in this window. Reports do not affect ATS success.",
+      "1 of 3 \u00b7 applications with recorded attempts",
+      "Recorded for this profile.",
+      "Preparation records created in this window.",
+      "3 current-profile-version scores."
+    ],
+    "contrast": {
+      "groupHeading": {
+        "color": [
+          22,
+          38,
+          46
+        ],
+        "background": [
+          242,
+          244,
+          243
+        ],
+        "ratio": 14.072976610873503
+      },
+      "summaryValue": {
+        "color": [
+          22,
+          38,
+          46
+        ],
+        "background": [
+          255,
+          255,
+          255
+        ],
+        "ratio": 15.546213142501893
+      },
+      "summaryDescription": {
+        "color": [
+          94,
+          111,
+          117
+        ],
+        "background": [
+          255,
+          255,
+          255
+        ],
+        "ratio": 5.241373563216026
+      },
+      "note": {
+        "color": [
+          79,
+          97,
+          104
+        ],
+        "background": [
+          242,
+          244,
+          243
+        ],
+        "ratio": 5.863236060409246
+      }
+    }
+  },
+  "1440-dark": {
+    "viewport": {
+      "width": 1440,
+      "height": 900
+    },
+    "theme": "dark",
+    "title": "MJobs \u00b7 Local workspace",
+    "overflow": {
+      "innerWidth": 1440,
+      "documentScrollWidth": 1440,
+      "bodyScrollWidth": 1440,
+      "horizontal": false
+    },
+    "pageHeight": 3188,
+    "groupOrder": [
+      {
+        "heading": "Outcomes",
+        "rect": {
+          "x": 294,
+          "y": 267,
+          "width": 1100,
+          "height": 169
+        }
+      },
+      {
+        "heading": "Activity and match",
+        "rect": {
+          "x": 294,
+          "y": 455,
+          "width": 1100,
+          "height": 135
+        }
+      }
+    ],
+    "outcomesBeforeActivity": true,
+    "detailsBelowActivity": true,
+    "summaryDomOrder": [
+      "Interview rate",
+      "Rejection rate",
+      "ATS success rate",
+      "Confirmations reported by you",
+      "Manual-intervention rate",
+      "Jobs discovered",
+      "Applications created",
+      "Average match"
+    ],
+    "summaryVisualOrder": [
+      "Interview rate",
+      "Rejection rate",
+      "ATS success rate",
+      "Confirmations reported by you",
+      "Manual-intervention rate",
+      "Jobs discovered",
+      "Applications created",
+      "Average match"
+    ],
+    "summaryItemCount": 8,
+    "summaryGroupHeadings": [
+      "Outcomes",
+      "Activity and match",
+      "Supporting details"
+    ],
+    "tableCount": 6,
+    "tables": [
+      {
+        "role": "region",
+        "label": "Scrollable source table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 294,
+          "y": 941,
+          "width": 538,
+          "height": 147
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable company source table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 856,
+          "y": 941,
+          "width": 538,
+          "height": 147
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable salary table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 294,
+          "y": 1230,
+          "width": 1100,
+          "height": 80
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable discovery observations table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 294,
+          "y": 1750,
+          "width": 1100,
+          "height": 126
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable job attribution table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 294,
+          "y": 1971,
+          "width": 1100,
+          "height": 312
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable resume version table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 294,
+          "y": 2567,
+          "width": 1100,
+          "height": 361
+        }
+      }
+    ],
+    "allTablesKeyboardScrollable": true,
+    "timelineCount": 2,
+    "timelineBars": 7,
+    "timelineBarsHiddenFromAT": true,
+    "headings": [
+      "H2:Analytics",
+      "H3:Outcomes",
+      "H4:Interview rate",
+      "H4:Rejection rate",
+      "H4:ATS success rate",
+      "H4:Confirmations reported by you",
+      "H4:Manual-intervention rate",
+      "H3:Activity and match",
+      "H4:Jobs discovered",
+      "H4:Applications created",
+      "H4:Average match",
+      "H3:Supporting details",
+      "H4:Jobs over time",
+      "H4:Applications over time",
+      "H4:Source effectiveness",
+      "H4:Company-source effectiveness",
+      "H4:Salary distribution",
+      "H2:Source attribution",
+      "H3:Discovery speed",
+      "H3:Per-job attribution",
+      "H2:Resume version outcomes"
+    ],
+    "notes": [
+      "Source attribution is unavailable for 1 job; effectiveness for those jobs is unknown.",
+      "Application rate is jobs with applications divided by attributed jobs in this window. A job can appear under more than one source.",
+      "Source attribution is unavailable for 1 job; effectiveness for those jobs is unknown.",
+      "Application rate is jobs with applications divided by attributed jobs in this window. A job can appear under more than one source.",
+      "Salary values remain grouped by reported currency and pay period; values are not converted.",
+      "A job may appear under multiple observed sources; those associations are not causal. Interview and rejection rates use applications with a user-reported pipeline outcome. ATS success uses applications with a confirmed or unconfirmed submission outcome. Manual intervention reflects applications currently in a review or authentication state.",
+      "Application attribution follows the selected saved route and state. A saved state does not confirm external submission. Discovery speed compares saved observations only for jobs seen by multiple named sources; equal observation times remain ties.",
+      "Fieldnote Board had the most first observations across 3 comparable jobs. 0 job(s) had tied first observations.",
+      "A version is linked only when a user reports which prepared resume they used. This report does not verify employer receipt or submission. Offers, rejections, and withdrawals appear in separate columns; an application can appear in more than one outcome column if you report multiple outcomes.",
+      "A percentage appears only for a sample of at least 5 applications with a reported milestone. It is a minimum, because an unreported milestone is unknown rather than negative. Dates filter both when you applied or used each resume and when each milestone was observed."
+    ],
+    "outcomeBasisText": [
+      "1 of 2 \u00b7 user-reported pipeline outcomes",
+      "1 of 2 \u00b7 user-reported pipeline outcomes",
+      "1 of 2 \u00b7 confirmed or unconfirmed submission outcomes",
+      "Active reports for applications created in this window. Reports do not affect ATS success.",
+      "1 of 3 \u00b7 applications with recorded attempts",
+      "Recorded for this profile.",
+      "Preparation records created in this window.",
+      "3 current-profile-version scores."
+    ],
+    "contrast": {
+      "groupHeading": {
+        "color": [
+          232,
+          240,
+          237
+        ],
+        "background": [
+          16,
+          28,
+          32
+        ],
+        "ratio": 14.986126526606133
+      },
+      "summaryValue": {
+        "color": [
+          232,
+          240,
+          237
+        ],
+        "background": [
+          27,
+          46,
+          49
+        ],
+        "ratio": 12.227483915917036
+      },
+      "summaryDescription": {
+        "color": [
+          179,
+          195,
+          191
+        ],
+        "background": [
+          27,
+          46,
+          49
+        ],
+        "ratio": 7.744286866784319
+      },
+      "note": {
+        "color": [
+          179,
+          195,
+          191
+        ],
+        "background": [
+          16,
+          28,
+          32
+        ],
+        "ratio": 9.491475404264307
+      }
+    }
+  },
+  "390-dark": {
+    "viewport": {
+      "width": 390,
+      "height": 844
+    },
+    "theme": "dark",
+    "title": "MJobs \u00b7 Local workspace",
+    "overflow": {
+      "innerWidth": 390,
+      "documentScrollWidth": 390,
+      "bodyScrollWidth": 390,
+      "horizontal": false
+    },
+    "pageHeight": 4865,
+    "groupOrder": [
+      {
+        "heading": "Outcomes",
+        "rect": {
+          "x": 16,
+          "y": 398,
+          "width": 358,
+          "height": 379
+        }
+      },
+      {
+        "heading": "Activity and match",
+        "rect": {
+          "x": 16,
+          "y": 793,
+          "width": 358,
+          "height": 229
+        }
+      }
+    ],
+    "outcomesBeforeActivity": true,
+    "detailsBelowActivity": true,
+    "summaryDomOrder": [
+      "Interview rate",
+      "Rejection rate",
+      "ATS success rate",
+      "Confirmations reported by you",
+      "Manual-intervention rate",
+      "Jobs discovered",
+      "Applications created",
+      "Average match"
+    ],
+    "summaryVisualOrder": [
+      "Interview rate",
+      "Rejection rate",
+      "ATS success rate",
+      "Confirmations reported by you",
+      "Manual-intervention rate",
+      "Jobs discovered",
+      "Applications created",
+      "Average match"
+    ],
+    "summaryItemCount": 8,
+    "summaryGroupHeadings": [
+      "Outcomes",
+      "Activity and match",
+      "Supporting details"
+    ],
+    "tableCount": 6,
+    "tables": [
+      {
+        "role": "region",
+        "label": "Scrollable source table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 16,
+          "y": 1624,
+          "width": 358,
+          "height": 215
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable company source table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 16,
+          "y": 2005,
+          "width": 358,
+          "height": 194
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable salary table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 16,
+          "y": 2382,
+          "width": 358,
+          "height": 72
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable discovery observations table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 16,
+          "y": 2977,
+          "width": 358,
+          "height": 152
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable job attribution table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 16,
+          "y": 3242,
+          "width": 358,
+          "height": 459
+        }
+      },
+      {
+        "role": "region",
+        "label": "Scrollable resume version table",
+        "tabIndex": "0",
+        "rect": {
+          "x": 16,
+          "y": 4132,
+          "width": 358,
+          "height": 337
+        }
+      }
+    ],
+    "allTablesKeyboardScrollable": true,
+    "timelineCount": 2,
+    "timelineBars": 7,
+    "timelineBarsHiddenFromAT": true,
+    "headings": [
+      "H2:Analytics",
+      "H3:Outcomes",
+      "H4:Interview rate",
+      "H4:Rejection rate",
+      "H4:ATS success rate",
+      "H4:Confirmations reported by you",
+      "H4:Manual-intervention rate",
+      "H3:Activity and match",
+      "H4:Jobs discovered",
+      "H4:Applications created",
+      "H4:Average match",
+      "H3:Supporting details",
+      "H4:Jobs over time",
+      "H4:Applications over time",
+      "H4:Source effectiveness",
+      "H4:Company-source effectiveness",
+      "H4:Salary distribution",
+      "H2:Source attribution",
+      "H3:Discovery speed",
+      "H3:Per-job attribution",
+      "H2:Resume version outcomes"
+    ],
+    "notes": [
+      "Source attribution is unavailable for 1 job; effectiveness for those jobs is unknown.",
+      "Application rate is jobs with applications divided by attributed jobs in this window. A job can appear under more than one source.",
+      "Source attribution is unavailable for 1 job; effectiveness for those jobs is unknown.",
+      "Application rate is jobs with applications divided by attributed jobs in this window. A job can appear under more than one source.",
+      "Salary values remain grouped by reported currency and pay period; values are not converted.",
+      "A job may appear under multiple observed sources; those associations are not causal. Interview and rejection rates use applications with a user-reported pipeline outcome. ATS success uses applications with a confirmed or unconfirmed submission outcome. Manual intervention reflects applications currently in a review or authentication state.",
+      "Application attribution follows the selected saved route and state. A saved state does not confirm external submission. Discovery speed compares saved observations only for jobs seen by multiple named sources; equal observation times remain ties.",
+      "Fieldnote Board had the most first observations across 3 comparable jobs. 0 job(s) had tied first observations.",
+      "A version is linked only when a user reports which prepared resume they used. This report does not verify employer receipt or submission. Offers, rejections, and withdrawals appear in separate columns; an application can appear in more than one outcome column if you report multiple outcomes.",
+      "A percentage appears only for a sample of at least 5 applications with a reported milestone. It is a minimum, because an unreported milestone is unknown rather than negative. Dates filter both when you applied or used each resume and when each milestone was observed."
+    ],
+    "outcomeBasisText": [
+      "1 of 2 \u00b7 user-reported pipeline outcomes",
+      "1 of 2 \u00b7 user-reported pipeline outcomes",
+      "1 of 2 \u00b7 confirmed or unconfirmed submission outcomes",
+      "Active reports for applications created in this window. Reports do not affect ATS success.",
+      "1 of 3 \u00b7 applications with recorded attempts",
+      "Recorded for this profile.",
+      "Preparation records created in this window.",
+      "3 current-profile-version scores."
+    ],
+    "contrast": {
+      "groupHeading": {
+        "color": [
+          232,
+          240,
+          237
+        ],
+        "background": [
+          16,
+          28,
+          32
+        ],
+        "ratio": 14.986126526606133
+      },
+      "summaryValue": {
+        "color": [
+          232,
+          240,
+          237
+        ],
+        "background": [
+          27,
+          46,
+          49
+        ],
+        "ratio": 12.227483915917036
+      },
+      "summaryDescription": {
+        "color": [
+          179,
+          195,
+          191
+        ],
+        "background": [
+          27,
+          46,
+          49
+        ],
+        "ratio": 7.744286866784319
+      },
+      "note": {
+        "color": [
+          179,
+          195,
+          191
+        ],
+        "background": [
+          16,
+          28,
+          32
+        ],
+        "ratio": 9.491475404264307
+      }
+    }
+  },
+  "capture": {
+    "phase": "after",
+    "origin": "http://127.0.0.1:53715",
+    "externalRequests": [],
+    "unexpectedRequests": [],
+    "writes": [],
+    "pageErrors": []
+  }
+}

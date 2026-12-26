@@ -19,6 +19,7 @@ from services.company_discovery.sources import upsert_company_job_source
 from services.discovery.company_feed import import_company_feed_jobs
 from services.discovery.search_profiles import save_search_profile
 from tests.integration.test_spine import PROFILE
+from tests.browser.jobs_ui import open_job_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 SEARCH_ID = "prefilter-discovery-flow-search"
@@ -187,6 +188,7 @@ class PrefilterDiscoveryFlowBrowserTests(unittest.TestCase):
                     page.goto(origin, wait_until="domcontentloaded")
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                     page.reload(wait_until="domcontentloaded")
+                    open_job_tools(page)
                     page.get_by_label("Saved search profile", exact=True).select_option(SEARCH_ID)
 
                     page.get_by_label("Included job titles", exact=True).fill("Systems Administrator")
@@ -197,6 +199,7 @@ class PrefilterDiscoveryFlowBrowserTests(unittest.TestCase):
 
                     # The saved criteria must be durable before requesting a preview.
                     page.reload(wait_until="domcontentloaded")
+                    open_job_tools(page)
                     page.get_by_label("Saved search profile", exact=True).select_option(SEARCH_ID)
                     expect(page.get_by_label("Included job titles", exact=True)).to_have_value(
                         "Systems Administrator")

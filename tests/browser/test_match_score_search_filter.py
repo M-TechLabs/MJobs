@@ -18,6 +18,7 @@ from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.discovery.scheduler import schedule_due_sources
 from tests.integration.test_spine import PROFILE
+from tests.browser.jobs_ui import open_job_filters, open_job_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -82,6 +83,7 @@ class MatchScoreSearchFilterBrowserTests(unittest.TestCase):
                     page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
                     page.reload(wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
+                    open_job_filters(page)
                     score = page.get_by_label("Minimum match score (%)", exact=True)
                     with page.expect_response(lambda response: response.url.startswith(origin + "/jobs?")
                             and "min_match_score=75" in response.url) as cutoff:
@@ -90,6 +92,7 @@ class MatchScoreSearchFilterBrowserTests(unittest.TestCase):
                                      ["Python Developer"])
                     expect(page.locator(".job-card").filter(has_text="Python Developer")).to_be_visible()
                     expect(page.locator(".job-card").filter(has_text="Data Engineer")).to_have_count(0)
+                    open_job_tools(page)
                     page.get_by_label("Saved search name", exact=True).fill("High score roles")
                     page.get_by_role("button", name="Save current filters", exact=True).click()
                     saved = page.get_by_label("Saved search profile", exact=True)
@@ -99,6 +102,7 @@ class MatchScoreSearchFilterBrowserTests(unittest.TestCase):
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
                     saved = page.get_by_label("Saved search profile", exact=True)
                     expect(saved.locator("option", has_text="High score roles")).to_have_count(1)
+                    open_job_filters(page)
                     with page.expect_response(lambda response: response.url.startswith(origin + "/jobs?")
                             and "min_match_score=75" in response.url
                             and "override_saved_match_score=true" in response.url) as restored:
@@ -128,6 +132,10 @@ class MatchScoreSearchFilterBrowserTests(unittest.TestCase):
                     expect(saved).to_have_value(selected_search_id)
                     expect(page.get_by_label("Minimum match score (%)", exact=True)).to_have_value("")
                     expect(page.locator(".job-card").filter(has_text="Data Engineer")).to_be_visible()
+                    page.get_by_label("Minimum match score (%)", exact=True).focus()
+                    page.locator(".jobs-filters-trigger").evaluate("el => el.click()")
+                    expect(page.locator(".jobs-filters-trigger")).to_be_focused()
+                    expect(page.locator(".jobs-filters-advanced")).to_have_count(0)
 
                     page.get_by_label("Active profile", exact=True).select_option("other")
                     isolated = page.get_by_label("Saved search profile", exact=True)

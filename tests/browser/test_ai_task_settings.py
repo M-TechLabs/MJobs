@@ -205,7 +205,7 @@ class AITaskSettingsBrowserTests(unittest.TestCase):
                     evaluations = page.get_by_role("region", name="AI evaluation history")
                     evaluations.get_by_role("button", name="Prepare reviewed documents", exact=True).click()
                     page.get_by_role("button", name="Prepare Application", exact=True).click()
-                    expect(page.get_by_role("button", name="AI Settings", exact=True)).to_be_visible()
+                    expect(page.get_by_role("button", name="Settings", exact=True)).to_be_visible()
                     self.assertTrue(prepared_requests)
                     self.assertIn("ai_evaluation_run_id", prepared_requests[-1])
                     navigate_to_tab(page, "AI Settings")

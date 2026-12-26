@@ -1,4 +1,4 @@
-import React, { useState } from 'react';
+import React, { useEffect, useMemo, useState } from 'react';
 import { CompanyDiscoveryActivity } from './company-discovery-activity';
 import {
   CompanyDiscoveryQueue,
@@ -85,6 +85,20 @@ function serviceSummary(ready: ActivityReadiness): { variant: 'current' | 'degra
     : { variant: 'degraded', label: `${degraded} unavailable` };
 }
 
+export function filterAuditEvents(
+  events: ActivityAuditEvent[],
+  query: string,
+  type: string,
+): ActivityAuditEvent[] {
+  const needle = query.trim().toLowerCase();
+  return events.filter(event => {
+    if (type !== 'all' && event.type !== type) return false;
+    if (!needle) return true;
+    return [event.summary, event.subject ?? '', event.company ?? '', event.type]
+      .some(value => value.toLowerCase().includes(needle));
+  });
+}
+
 export function ActivityLedger({
   profileId,
   profileLabel,
@@ -118,8 +132,33 @@ export function ActivityLedger({
   retentionSlot,
 }: ActivityLedgerProps) {
   const [refreshSignal, setRefreshSignal] = useState(0);
+  const [auditQuery, setAuditQuery] = useState('');
+  const [auditType, setAuditType] = useState('all');
   const service = serviceSummary(ready);
   const activeOpsCount = ops.filter(op => !terminalStates.has(op.state)).length;
+  const auditTypes = useMemo(
+    () => Array.from(new Set(auditEvents.map(event => event.type))).sort(),
+    [auditEvents],
+  );
+  const filteredAuditEvents = useMemo(
+    () => filterAuditEvents(auditEvents, auditQuery, auditType),
+    [auditEvents, auditQuery, auditType],
+  );
+  const auditFiltering = auditQuery.trim().length > 0 || auditType !== 'all';
+
+  useEffect(() => {
+    setAuditQuery('');
+    setAuditType('all');
+  }, [profileId]);
+
+  useEffect(() => {
+    if (auditType !== 'all' && !auditTypes.includes(auditType)) setAuditType('all');
+  }, [auditTypes, auditType]);
+
+  function clearAuditFilters() {
+    setAuditQuery('');
+    setAuditType('all');
+  }
 
   function handleRefreshAll() {
     setRefreshSignal(value => value + 1);
@@ -231,23 +270,78 @@ export function ActivityLedger({
               <p className="activity-section-note">Loading audit history…</p>
             </div>
           ) : auditEvents.length > 0 ? (
-            <div className="activity-audit-scroll">
-              <ol className="activity-audit-list" aria-label="Audit history">
-                {auditEvents.map(event => (
-                  <li key={event.id} data-audit-event-id={event.id}>
-                    <time>{formatStamp(event.timestamp)}</time>
-                    <span className="activity-audit-sep"> · </span>
-                    <span className="activity-audit-summary">
-                      <strong>{event.summary}</strong>
-                      {event.subject && event.subject !== 'Profile' ? ` · ${event.subject}` : ''}
-                      {event.company ? ` at ${event.company}` : ''}
-                    </span>
-                    <span className="activity-audit-sep"> · </span>
-                    <span className="activity-audit-type">{event.type}</span>
-                  </li>
-                ))}
-              </ol>
-            </div>
+            <>
+              <div className="activity-audit-tools">
+                <div className="activity-audit-filters" role="search" aria-label="Filter audit history">
+                  <label className="activity-filter-field" htmlFor="activity-audit-query">
+                    <span>Search audit events</span>
+                    <input
+                      id="activity-audit-query"
+                      type="search"
+                      value={auditQuery}
+                      placeholder="Summary, subject, or company"
+                      autoComplete="off"
+                      onChange={event => setAuditQuery(event.target.value)}
+                    />
+                  </label>
+                  <label className="activity-filter-field" htmlFor="activity-audit-type">
+                    <span>Event type</span>
+                    <select
+                      id="activity-audit-type"
+                      value={auditType}
+                      onChange={event => setAuditType(event.target.value)}
+                    >
+                      <option value="all">All event types</option>
+                      {auditTypes.map(type => <option key={type} value={type}>{type}</option>)}
+                    </select>
+                  </label>
+                  {auditFiltering && (
+                    <Button type="button" variant="quiet" size="small" onClick={clearAuditFilters}>
+                      Clear filters
+                    </Button>
+                  )}
+                </div>
+                {auditFiltering && (
+                  <p className="activity-audit-count" role="status" aria-live="polite">
+                    Showing {filteredAuditEvents.length} of {auditEvents.length} audit events. Filters affect this view only; recorded audit history is unchanged.
+                  </p>
+                )}
+              </div>
+              {filteredAuditEvents.length > 0 ? (
+                <div
+                  className="activity-audit-scroll"
+                  role="region"
+                  aria-label="Scrollable audit history"
+                  tabIndex={0}
+                >
+                  <ol className="activity-audit-list" aria-label="Audit history">
+                    {filteredAuditEvents.map(event => (
+                      <li key={event.id} data-audit-event-id={event.id}>
+                        <time>{formatStamp(event.timestamp)}</time>
+                        <span className="activity-audit-sep"> · </span>
+                        <span className="activity-audit-summary">
+                          <strong>{event.summary}</strong>
+                          {event.subject && event.subject !== 'Profile' ? ` · ${event.subject}` : ''}
+                          {event.company ? ` at ${event.company}` : ''}
+                        </span>
+                        <span className="activity-audit-sep"> · </span>
+                        <span className="activity-audit-type">{event.type}</span>
+                      </li>
+                    ))}
+                  </ol>
+                </div>
+              ) : (
+                <EmptyState
+                  title="No audit events match this filter"
+                  reason="Adjust or clear the filter to view recorded audit events."
+                  action={
+                    <Button type="button" variant="quiet" size="small" onClick={clearAuditFilters}>
+                      Clear audit filters
+                    </Button>
+                  }
+                />
+              )}
+            </>
           ) : (
             <EmptyState title="No audit events yet" reason="No user-facing audit history is available yet." />
           )}

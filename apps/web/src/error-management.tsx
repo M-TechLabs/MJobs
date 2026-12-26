@@ -1,4 +1,4 @@
-import React from 'react';
+import React, { useCallback, useRef } from 'react';
 import { CompanyDiscoveryRequests, type DiscoveryRequest } from './company-discovery-requests';
 import type { DiscoveryActivity } from './company-activity';
 import {
@@ -14,6 +14,7 @@ import {
   SkeletonRows,
   StatusChip,
 } from './ui/components';
+import './error-management.css';
 
 export type DiagnosticOperation = {
   id: string;
@@ -150,19 +151,19 @@ function OperationFailureRow({operation, deadLetter, deadLettersLoaded, busy, on
   const hasActions = (typeof jobId === 'string' && jobId.length > 0) || !!applicationId || canRetry || canDismiss;
 
   return <RecordRow className="diagnostics-failure-row" aria-label={`${operation.kind} failure`}>
-    <RecordCell className="diagnostics-cell-primary">
+    <RecordCell className="diagnostics-cell-primary" data-label="Operation">
       <div className="diagnostics-row-title">
         <strong>{operation.kind.replaceAll('_', ' ')}</strong>
         <StatusChip variant="degraded" icon="warning">{formatStateLabel(operation.state)}</StatusChip>
       </div>
     </RecordCell>
-    <RecordCell className="diagnostics-cell-code">
+    <RecordCell className="diagnostics-cell-code" data-label="Code and attempts">
       <div className="diagnostics-code-meta">
         {isSafeCode(rawError) ? <code className="diagnostics-code">{code}</code> : <span>{code}</span>}
         <span className="muted num">{attempts} attempt{attempts === 1 ? '' : 's'}</span>
       </div>
     </RecordCell>
-    <RecordCell className="diagnostics-cell-details">
+    <RecordCell className="diagnostics-cell-details" data-label="Details">
       <details className="diagnostics-details">
         <summary>Inspect failure</summary>
         <dl>
@@ -173,7 +174,7 @@ function OperationFailureRow({operation, deadLetter, deadLettersLoaded, busy, on
         </dl>
       </details>
     </RecordCell>
-    <RecordCell className="diagnostics-cell-actions">
+    <RecordCell className="diagnostics-cell-actions" data-label="Actions">
       {hasActions ? <div className="diagnostics-row-actions">
         {typeof jobId === 'string' && jobId.length > 0 && (
           <Button size="small" variant="secondary" disabled={busy} onClick={() => onOpenJob(jobId)}>Open Job</Button>
@@ -182,7 +183,7 @@ function OperationFailureRow({operation, deadLetter, deadLettersLoaded, busy, on
           <Button size="small" variant="secondary" disabled={busy} onClick={() => onOpenApplication(applicationId)}>Open Application</Button>
         )}
         {canRetry && (
-          <Button size="small" variant="secondary" disabled={busy} aria-label={`Retry ${operation.kind} operation`} onClick={() => onRetry(deadLetter!)}>Retry</Button>
+          <Button size="small" variant="primary" disabled={busy} aria-label={`Retry ${operation.kind} operation`} onClick={() => onRetry(deadLetter!)}>Retry</Button>
         )}
         {canDismiss && (
           <Button size="small" variant="quiet" disabled={busy} aria-label={`Dismiss ${operation.kind} operation`} onClick={() => onDismiss(deadLetter!)}>Dismiss</Button>
@@ -197,6 +198,31 @@ export function ErrorManagementDiagnostics(props: Props) {
     deadLettersLoaded = true, sources, discoveryRequests, discoveryActivity,
     onRetryOperation, onDismissOperation, onReviewDiscovery, onDismissDiscovery,
     onOpenJob, onOpenApplication, onOpenSources, onRefresh} = props;
+  const topbarCleanup = useRef<(() => void) | null>(null);
+  const attachRoot = useCallback((node: HTMLDivElement | null) => {
+    topbarCleanup.current?.();
+    topbarCleanup.current = null;
+    if (!node || typeof window === 'undefined') return;
+    const topbar = document.querySelector<HTMLElement>('.app-topbar');
+    if (!topbar) return;
+    const syncTopbarOffset = () => {
+      const position = window.getComputedStyle(topbar).position;
+      if (position !== 'sticky' && position !== 'fixed') {
+        node.style.removeProperty('--diagnostics-topbar-offset');
+        return;
+      }
+      const height = Math.ceil(topbar.getBoundingClientRect().height);
+      if (height > 0) node.style.setProperty('--diagnostics-topbar-offset', `${height}px`);
+    };
+    syncTopbarOffset();
+    const observer = typeof ResizeObserver === 'function' ? new ResizeObserver(syncTopbarOffset) : null;
+    observer?.observe(topbar);
+    window.addEventListener('resize', syncTopbarOffset);
+    topbarCleanup.current = () => {
+      observer?.disconnect();
+      window.removeEventListener('resize', syncTopbarOffset);
+    };
+  }, []);
   const failedOperations = operations.filter(isFailed);
   const deadLetterById = new Map(deadLetters.map(operation => [operation.id, operation]));
   const failedSources = sources.filter(source => source.health_status === 'FAILED' || !!source.last_error);
@@ -236,8 +262,46 @@ export function ErrorManagementDiagnostics(props: Props) {
   const monitoredWorkflows = monitoredEntries.length;
   const clearMonitoredCount = monitoredEntries.filter(entry => entry.count === 0).length;
   const summaryPlaceholder = loading ? 'Loading…' : loadError ? 'Unavailable' : null;
+  const activeFailuresUrgent = !summaryPlaceholder && totalFailures > 0;
+  const healthyWorkflowTable = (
+    <div className="diagnostics-summary-table">
+      <RecordTable label="Diagnostic workflow status">
+        <RecordHeader columns={['Workflow', 'Count', 'Status', 'Notes']} />
+        {healthyEntries.map(({category}) => {
+          const isAts = category.key === 'ats';
+          const needsProfile = !profileId && category.profileScoped;
+          const statusVariant = isAts || needsProfile ? 'attribute' : 'current';
+          const statusLabel = isAts ? 'Not retained' : needsProfile ? 'Profile required' : 'Clear';
+          const note = isAts
+            ? 'The current API does not retain standalone ATS detection failures.'
+            : needsProfile
+              ? 'Select a profile to view saved operation failures.'
+              : 'No recorded failures.';
+          return <RecordRow key={category.key} className="diagnostics-summary-row" aria-label={category.name}>
+            <RecordCell className="diagnostics-cell-primary" data-label="Workflow">
+              <div className="diagnostics-row-copy">
+                <strong>{category.name}</strong>
+                <span className="muted">{category.description}</span>
+              </div>
+            </RecordCell>
+            <RecordCell className="diagnostics-cell-count" data-label="Count">
+              <span className="num">0</span>
+            </RecordCell>
+            <RecordCell className="diagnostics-cell-status" data-label="Status">
+              <StatusChip variant={statusVariant} icon={statusVariant === 'current' ? 'check' : undefined}>
+                {statusLabel}
+              </StatusChip>
+            </RecordCell>
+            <RecordCell className="diagnostics-cell-notes" data-label="Notes">
+              <span className="muted">{note}</span>
+            </RecordCell>
+          </RecordRow>;
+        })}
+      </RecordTable>
+    </div>
+  );
 
-  return <div id="diagnostics" className="diagnostics-view" aria-label="Diagnostics page">
+  return <div id="diagnostics" ref={attachRoot} className="diagnostics-view" aria-label="Diagnostics page">
     <PageHeader
       headingLevel={2}
       title="Error management"
@@ -249,31 +313,27 @@ export function ErrorManagementDiagnostics(props: Props) {
     />
 
     <dl className="diagnostics-scope-strip" aria-label="Diagnostics summary">
-      <div>
-        <dt>Profile scope</dt>
-        <dd>{summaryPlaceholder ?? (profileId ? 'Selected' : 'None selected')}</dd>
-      </div>
-      <div>
-        <dt>Monitored workflows clear</dt>
-        <dd className="num">{summaryPlaceholder ?? `${clearMonitoredCount} of ${monitoredWorkflows}`}</dd>
-      </div>
-      <div>
+      <div className={`diagnostics-summary-stat${activeFailuresUrgent ? ' is-urgent' : ''}`}>
         <dt>Active failures</dt>
-        <dd className={`num${!summaryPlaceholder && totalFailures > 0 ? ' is-degraded' : ''}`}>
+        <dd className={`num diagnostics-summary-value${activeFailuresUrgent ? ' is-degraded' : ''}`}>
           {summaryPlaceholder ?? totalFailures}
         </dd>
       </div>
-      <div>
+      <div className="diagnostics-summary-stat">
         <dt>Retry available</dt>
-        <dd className="num">
+        <dd className="num diagnostics-summary-value">
           {summaryPlaceholder ?? (profileId && !deadLettersLoaded ? 'Checking…' : retryableCount)}
         </dd>
       </div>
+      <div className="diagnostics-summary-stat">
+        <dt>Monitored workflows clear</dt>
+        <dd className="num diagnostics-summary-value">{summaryPlaceholder ?? `${clearMonitoredCount} of ${monitoredWorkflows}`}</dd>
+      </div>
+      <div className="diagnostics-summary-stat">
+        <dt>Profile scope</dt>
+        <dd className="diagnostics-summary-value">{summaryPlaceholder ?? (profileId ? 'Selected' : 'None selected')}</dd>
+      </div>
     </dl>
-
-    <p className="diagnostics-retention-note muted">
-      Operation, company request, and discovery activity lists are bounded to recent records. Older retained failures remain available in Activity and their source workflows.
-    </p>
 
     {operationMode === 'PERSONAL' && (
       <div className="diagnostics-callout">
@@ -350,21 +410,21 @@ export function ErrorManagementDiagnostics(props: Props) {
                     <RecordHeader columns={['Source', 'Status', 'Error', 'Details']} />
                     {relatedSources.map(source => (
                       <RecordRow key={source.id} className="diagnostics-failure-row">
-                        <RecordCell className="diagnostics-cell-primary">
+                        <RecordCell className="diagnostics-cell-primary" data-label="Source">
                           <div className="diagnostics-source-title">
                             <strong>{source.name}</strong>
                             <span className="muted">{source.provider}</span>
                           </div>
                         </RecordCell>
-                        <RecordCell className="diagnostics-cell-status">
+                        <RecordCell className="diagnostics-cell-status" data-label="Status">
                           <StatusChip variant="degraded" icon="warning">{formatStateLabel(source.health_status)}</StatusChip>
                         </RecordCell>
-                        <RecordCell className="diagnostics-cell-code">
+                        <RecordCell className="diagnostics-cell-code" data-label="Error">
                           {isSafeCode(source.last_error)
                             ? <code className="diagnostics-code">{codeLabel(source.last_error)}</code>
                             : <span>{codeLabel(source.last_error)}</span>}
                         </RecordCell>
-                        <RecordCell className="diagnostics-cell-details">
+                        <RecordCell className="diagnostics-cell-details" data-label="Details">
                           <details className="diagnostics-details">
                             <summary>Inspect source</summary>
                             <dl>
@@ -400,10 +460,10 @@ export function ErrorManagementDiagnostics(props: Props) {
                     <RecordHeader columns={['Company', 'Message']} />
                     {relatedATS.map(row => (
                       <RecordRow key={row.id} className="diagnostics-failure-row">
-                        <RecordCell className="diagnostics-cell-primary">
+                        <RecordCell className="diagnostics-cell-primary" data-label="Company">
                           <strong>{row.details?.company || 'Company discovery'}</strong>
                         </RecordCell>
-                        <RecordCell className="diagnostics-cell-notes">
+                        <RecordCell className="diagnostics-cell-notes" data-label="Message">
                           <span>{row.details?.error}</span>
                         </RecordCell>
                       </RecordRow>
@@ -424,42 +484,20 @@ export function ErrorManagementDiagnostics(props: Props) {
           ? 'Workflows with no recorded recent failures.'
           : 'Recent failure status across all seven diagnostic workflows.'}
       >
-        <div className="diagnostics-summary-table">
-          <RecordTable label="Diagnostic workflow status">
-            <RecordHeader columns={['Workflow', 'Count', 'Status', 'Notes']} />
-            {healthyEntries.map(({category}) => {
-              const isAts = category.key === 'ats';
-              const needsProfile = !profileId && category.profileScoped;
-              const statusVariant = isAts || needsProfile ? 'attribute' : 'current';
-              const statusLabel = isAts ? 'Not retained' : needsProfile ? 'Profile required' : 'Clear';
-              const note = isAts
-                ? 'The current API does not retain standalone ATS detection failures.'
-                : needsProfile
-                  ? 'Select a profile to view saved operation failures.'
-                  : 'No recorded failures.';
-              return <RecordRow key={category.key} className="diagnostics-summary-row" aria-label={category.name}>
-                <RecordCell className="diagnostics-cell-primary">
-                  <div className="diagnostics-row-copy">
-                    <strong>{category.name}</strong>
-                    <span className="muted">{category.description}</span>
-                  </div>
-                </RecordCell>
-                <RecordCell className="diagnostics-cell-count">
-                  <span className="num">0</span>
-                </RecordCell>
-                <RecordCell className="diagnostics-cell-status">
-                  <StatusChip variant={statusVariant} icon={statusVariant === 'current' ? 'check' : undefined}>
-                    {statusLabel}
-                  </StatusChip>
-                </RecordCell>
-                <RecordCell className="diagnostics-cell-notes">
-                  <span className="muted">{note}</span>
-                </RecordCell>
-              </RecordRow>;
-            })}
-          </RecordTable>
-        </div>
+        {failingEntries.length > 0
+          ? <details className="diagnostics-disclosure diagnostics-health-disclosure">
+              <summary>Show {healthyEntries.length} clear {healthyEntries.length === 1 ? 'workflow' : 'workflows'}</summary>
+              {healthyWorkflowTable}
+            </details>
+          : healthyWorkflowTable}
       </LedgerSection>
     )}
+
+    <details className="diagnostics-disclosure diagnostics-retention-disclosure">
+      <summary>Record limits and retention</summary>
+      <p className="diagnostics-retention-note muted">
+        Operation, company request, and discovery activity lists are bounded to recent records. Older retained failures remain available in Activity and their source workflows.
+      </p>
+    </details>
   </div>;
 }

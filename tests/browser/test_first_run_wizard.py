@@ -24,6 +24,7 @@ from services.discovery.sources.collect import collect_source
 from services.discovery.matching import recalculate
 from tests.browser.test_profile_import import dispatch_queued_resume_extractions, resume_pdf
 from workers.tasks import execute_operation
+from tests.browser.jobs_ui import expand_job_setup, open_job_tools
 
 ROOT = Path(__file__).resolve().parents[2]
 
@@ -245,6 +246,7 @@ class FirstRunWizardBrowserTests(unittest.TestCase):
                         expect(page.get_by_role("heading", level=1)).to_be_visible()
                         wizard = page.get_by_role("region", name="First-run setup")
                         expect(wizard).to_be_visible()
+                        expand_job_setup(page)
                         expect(wizard.get_by_role("listitem")).to_have_count(10)
                         expect(wizard).to_contain_text("External submission stays off")
                         # Tab through the real browser's focus order into the
@@ -365,6 +367,7 @@ class FirstRunWizardBrowserTests(unittest.TestCase):
                         self.assertEqual(len(discovery_bodies), 2)
                         self.assertEqual(len(discovery_worker_results), 2)
 
+                        expand_job_setup(page)
                         wizard.get_by_role("button", name="Open resume library", exact=True).click()
                         page.get_by_label("Choose a resume (up to 10 MiB)").set_input_files({
                             "name": "synthetic-first-run.pdf",
@@ -410,6 +413,7 @@ class FirstRunWizardBrowserTests(unittest.TestCase):
                         self.assertTrue(all(item["verified"] for item in imported_facts), imported_facts)
                         self.assertTrue(all(item["user_approved"] for item in imported_facts), imported_facts)
                         page.reload(wait_until="domcontentloaded")
+                        expand_job_setup(page)
                         wizard = page.get_by_role("region", name="First-run setup")
                         expect(wizard.get_by_role("listitem").nth(2).get_by_text(
                             "Complete", exact=True)).to_be_visible()
@@ -435,6 +439,7 @@ class FirstRunWizardBrowserTests(unittest.TestCase):
                         self.assertTrue(source["enabled"], source)
                         source_id = source["id"]
                         page.reload(wait_until="domcontentloaded")
+                        expand_job_setup(page)
                         wizard = page.get_by_role("region", name="First-run setup")
                         expect(wizard.get_by_role("listitem").nth(7).get_by_text("Complete", exact=True)).to_be_visible()
                         wizard.get_by_role("button", name="Open saved searches", exact=True).click()
@@ -451,14 +456,16 @@ class FirstRunWizardBrowserTests(unittest.TestCase):
                             origin + f"/search-profiles?profile_id={profile_id}")
                         self.assertEqual(search_response.status, 200, search_response.text())
                         saved_search = next(item for item in search_response.json()["search_profiles"]
-                                            if item["name"] == "Remote Python engineer roles")
+                        if item["name"] == "Remote Python engineer roles")
                         page.reload(wait_until="domcontentloaded")
+                        expand_job_setup(page)
                         wizard = page.get_by_role("region", name="First-run setup")
                         expect(wizard.get_by_role("listitem").nth(3).get_by_text("Complete", exact=True)).to_be_visible()
                         automation_step = wizard.get_by_role("listitem").nth(8)
                         automation_step.get_by_role("button", name="Keep manual review only").click()
                         expect(automation_step.get_by_text("Complete", exact=True)).to_be_visible()
                         page.reload(wait_until="domcontentloaded")
+                        expand_job_setup(page)
                         wizard = page.get_by_role("region", name="First-run setup")
                         expect(wizard.get_by_role("listitem").nth(8).get_by_text("Complete", exact=True)).to_be_visible()
                         source = wizard.get_by_label("Enabled source for this search", exact=True)
@@ -560,6 +567,7 @@ class FirstRunWizardBrowserTests(unittest.TestCase):
                             page.get_by_label("Saved search profile", exact=True).select_option(saved_search["id"])
                         expect(page.locator(".job-card").filter(has_text="Accountant")).to_have_count(0)
                         expect(page.locator(".job-card").filter(has_text="Python Engineer")).to_have_count(1)
+                        open_job_tools(page)
                         employers = page.get_by_role("region", name="Saved employer rules", exact=True)
                         employers.get_by_label("Included employers", exact=True).fill("Synthetic Greenhouse Employer")
                         employers.get_by_label("Included employers", exact=True).press("End")
@@ -590,6 +598,8 @@ class FirstRunWizardBrowserTests(unittest.TestCase):
                         page.reload(wait_until="domcontentloaded")
                         page.get_by_role("button", name=re.compile(r"^Jobs")).click()
                         page.get_by_label("Saved search profile", exact=True).select_option(saved_search["id"])
+                        open_job_tools(page)
+                        expand_job_setup(page)
                         employers = page.get_by_role("region", name="Saved employer rules", exact=True)
                         expect(employers.get_by_label("Included employers", exact=True)).to_have_value(included_names)
                         expect(employers.get_by_label("Excluded employers", exact=True)).to_have_value("Staffing")
@@ -643,8 +653,10 @@ class FirstRunWizardBrowserTests(unittest.TestCase):
                         })
                         self.assertEqual(created_other.status, 200, created_other.text())
                         page.reload(wait_until="domcontentloaded")
+                        expand_job_setup(page)
                         page.get_by_label("Active profile", exact=True).select_option("employer-other")
                         page.get_by_role("button", name=re.compile(r"^Jobs")).click()
+                        open_job_tools(page)
                         page.get_by_label("Saved search profile", exact=True).select_option("other-employer-search")
                         expect(page.get_by_label("Excluded employers", exact=True)).to_have_value("Other private employer")
                         page.get_by_label("Active profile", exact=True).select_option(profile_id)
@@ -660,7 +672,9 @@ class FirstRunWizardBrowserTests(unittest.TestCase):
                         for reopened in (False, True):
                             if reopened:
                                 page.reload(wait_until="domcontentloaded")
+                                expand_job_setup(page)
                                 page.get_by_role("button", name=re.compile(r"^Jobs")).click()
+                                open_job_tools(page)
                                 with page.expect_response(lambda response:
                                         "/jobs?" in response.url
                                         and f"search_profile_id={saved_search['id']}" in response.url):

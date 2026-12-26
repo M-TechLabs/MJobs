@@ -744,6 +744,76 @@ def test_application_provider_label_uses_only_explicit_known_mapping(provider, l
     assert application_provider_label(provider) == label
 
 
+@pytest.mark.parametrize("state, label", [
+    ("PREPARED", "Prepared"),
+    ("DRY_RUN_COMPLETE", "Dry run complete"),
+    ("READY_TO_SUBMIT", "Ready to review"),
+    ("SUBMITTED", "Submitted"),
+    ("EXTERNALLY_APPLIED", "Externally applied"),
+    ("CONFIRMED", "Confirmed"),
+    ("AUTH_REQUIRED", "Needs sign-in"),
+    ("USER_INTERVENTION_REQUIRED", "Needs action"),
+    ("REVIEW_REQUIRED", "Needs review"),
+    ("BLOCKED", "Blocked"),
+    ("FAILED", "Failed"),
+    ("ERROR", "Failed"),
+    ("DEAD_LETTERED", "Failed"),
+    ("CANCELLED", "Cancelled"),
+    ("QUEUED", "Queued"),
+    ("RUNNING", "In progress"),
+    ("PREPARING", "In progress"),
+    ("IN_PROGRESS", "In progress"),
+    ("PENDING", "In progress"),
+    ("UNKNOWN_STATE", "Unknown state"),
+])
+def test_application_state_label_matches_visible_catalog_copy(state, label):
+    assert ui_e2e.application_state_label(state) == label
+
+
+def test_application_state_status_reads_attribute_and_visible_catalog_label(monkeypatch):
+    status = Mock()
+    page = Mock()
+    page.get_by_role.return_value = status
+    monkeypatch.setattr(ui_e2e, "expect", lambda target: target)
+
+    assert ui_e2e.application_state_status(
+        page, "REVIEW_REQUIRED", timeout=30000) is status
+    page.get_by_role.assert_called_once_with(
+        "status", name="Application state", exact=True)
+    status.to_have_attribute.assert_called_once_with(
+        "data-application-state", "REVIEW_REQUIRED", timeout=30000)
+    status.to_have_text.assert_called_once_with(
+        "Needs review", timeout=30000)
+
+    status.reset_mock()
+    page.reset_mock()
+    assert ui_e2e.application_state_status(page, "CONFIRMED") is status
+    status.to_have_attribute.assert_called_once_with(
+        "data-application-state", "CONFIRMED")
+    status.to_have_text.assert_called_once_with("Confirmed")
+
+
+@pytest.mark.parametrize("expected_state, attribute, visible, matches", [
+    ("REVIEW_REQUIRED", "REVIEW_REQUIRED", "Needs review", True),
+    ("REVIEW_REQUIRED", "REVIEW_REQUIRED", "REVIEW_REQUIRED", False),
+    ("DRY_RUN_COMPLETE", "DRY_RUN_COMPLETE", "Needs review", False),
+    ("REVIEW_REQUIRED", None, "Needs review", False),
+    ("CONFIRMED", "CONFIRMED", "Confirmed", True),
+])
+def test_application_state_matches_requires_raw_attribute_and_visible_label(
+        expected_state, attribute, visible, matches):
+    status = Mock()
+    status.get_attribute.return_value = attribute
+    status.inner_text.return_value = visible
+    page = Mock()
+    page.get_by_role.return_value = status
+
+    assert ui_e2e.application_state_matches(page, expected_state) is matches
+    status.get_attribute.assert_called_once_with("data-application-state")
+    page.get_by_role.assert_called_once_with(
+        "status", name="Application state", exact=True)
+
+
 def test_mock_run_request_identity_is_bound_when_operation_params_omit_request_id():
     from cli.ui_e2e import assert_mock_run_request_lineage
     from packages.persistence.store import identity

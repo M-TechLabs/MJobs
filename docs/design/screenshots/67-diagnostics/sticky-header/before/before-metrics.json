@@ -1,0 +1,364 @@
+{
+  "light-320": {
+    "width": 320,
+    "scrollY": 210,
+    "topbar": {
+      "position": "sticky",
+      "height": 282,
+      "bottom": 282,
+      "top": 0
+    },
+    "heading": {
+      "top": 246.5,
+      "bottom": 276.5,
+      "left": 16,
+      "right": 304,
+      "height": 30
+    },
+    "headingVisibleBelowTopbar": false,
+    "scrollMarginTop": "239px",
+    "headingCovered": {
+      "top": 246.5,
+      "bottom": 276.5,
+      "coveredByTopbar": true,
+      "hitTestSelf": false
+    },
+    "refreshButton": {
+      "top": 376.5,
+      "bottom": 420.5,
+      "coveredByTopbar": false,
+      "hitTestSelf": true
+    },
+    "openSourcesButton": {
+      "top": 376.5,
+      "bottom": 420.5,
+      "coveredByTopbar": false,
+      "hitTestSelf": true
+    },
+    "firstSummary": {
+      "top": 3647.6,
+      "bottom": 3691.6,
+      "coveredByTopbar": false,
+      "hitTestSelf": false
+    },
+    "overflow": false,
+    "scrollWidth": 320,
+    "ownedOverflow": [],
+    "topbarOffsetVar": "",
+    "rootTop": 448.5,
+    "headingText": "Error management",
+    "summaryValues": [
+      "5",
+      "1",
+      "2 of 6",
+      "Selected"
+    ],
+    "retentionOpen": false,
+    "healthOpen": false,
+    "pageErrors": [],
+    "theme": "light",
+    "height": 800
+  },
+  "light-390": {
+    "width": 390,
+    "scrollY": 210,
+    "topbar": {
+      "position": "sticky",
+      "height": 282,
+      "bottom": 282,
+      "top": 0
+    },
+    "heading": {
+      "top": 246.5,
+      "bottom": 276.5,
+      "left": 16,
+      "right": 374,
+      "height": 30
+    },
+    "headingVisibleBelowTopbar": false,
+    "scrollMarginTop": "239px",
+    "headingCovered": {
+      "top": 246.5,
+      "bottom": 276.5,
+      "coveredByTopbar": true,
+      "hitTestSelf": false
+    },
+    "refreshButton": {
+      "top": 355.5,
+      "bottom": 399.5,
+      "coveredByTopbar": false,
+      "hitTestSelf": true
+    },
+    "openSourcesButton": {
+      "top": 355.5,
+      "bottom": 399.5,
+      "coveredByTopbar": false,
+      "hitTestSelf": true
+    },
+    "firstSummary": {
+      "top": 3299.8,
+      "bottom": 3343.8,
+      "coveredByTopbar": false,
+      "hitTestSelf": false
+    },
+    "overflow": false,
+    "scrollWidth": 390,
+    "ownedOverflow": [],
+    "topbarOffsetVar": "",
+    "rootTop": 448.5,
+    "headingText": "Error management",
+    "summaryValues": [
+      "5",
+      "1",
+      "2 of 6",
+      "Selected"
+    ],
+    "retentionOpen": false,
+    "healthOpen": false,
+    "pageErrors": [],
+    "theme": "light",
+    "height": 844
+  },
+  "dark-320": {
+    "width": 320,
+    "scrollY": 210,
+    "topbar": {
+      "position": "sticky",
+      "height": 282,
+      "bottom": 282,
+      "top": 0
+    },
+    "heading": {
+      "top": 246.5,
+      "bottom": 276.5,
+      "left": 16,
+      "right": 304,
+      "height": 30
+    },
+    "headingVisibleBelowTopbar": false,
+    "scrollMarginTop": "239px",
+    "headingCovered": {
+      "top": 246.5,
+      "bottom": 276.5,
+      "coveredByTopbar": true,
+      "hitTestSelf": false
+    },
+    "refreshButton": {
+      "top": 376.5,
+      "bottom": 420.5,
+      "coveredByTopbar": false,
+      "hitTestSelf": true
+    },
+    "openSourcesButton": {
+      "top": 376.5,
+      "bottom": 420.5,
+      "coveredByTopbar": false,
+      "hitTestSelf": true
+    },
+    "firstSummary": {
+      "top": 3647.6,
+      "bottom": 3691.6,
+      "coveredByTopbar": false,
+      "hitTestSelf": false
+    },
+    "overflow": false,
+    "scrollWidth": 320,
+    "ownedOverflow": [],
+    "topbarOffsetVar": "",
+    "rootTop": 448.5,
+    "headingText": "Error management",
+    "summaryValues": [
+      "5",
+      "1",
+      "2 of 6",
+      "Selected"
+    ],
+    "retentionOpen": false,
+    "healthOpen": false,
+    "pageErrors": [],
+    "theme": "dark",
+    "height": 800
+  },
+  "dark-390": {
+    "width": 390,
+    "scrollY": 210,
+    "topbar": {
+      "position": "sticky",
+      "height": 282,
+      "bottom": 282,
+      "top": 0
+    },
+    "heading": {
+      "top": 246.5,
+      "bottom": 276.5,
+      "left": 16,
+      "right": 374,
+      "height": 30
+    },
+    "headingVisibleBelowTopbar": false,
+    "scrollMarginTop": "239px",
+    "headingCovered": {
+      "top": 246.5,
+      "bottom": 276.5,
+      "coveredByTopbar": true,
+      "hitTestSelf": false
+    },
+    "refreshButton": {
+      "top": 355.5,
+      "bottom": 399.5,
+      "coveredByTopbar": false,
+      "hitTestSelf": true
+    },
+    "openSourcesButton": {
+      "top": 355.5,
+      "bottom": 399.5,
+      "coveredByTopbar": false,
+      "hitTestSelf": true
+    },
+    "firstSummary": {
+      "top": 3299.8,
+      "bottom": 3343.8,
+      "coveredByTopbar": false,
+      "hitTestSelf": false
+    },
+    "overflow": false,
+    "scrollWidth": 390,
+    "ownedOverflow": [],
+    "topbarOffsetVar": "",
+    "rootTop": 448.5,
+    "headingText": "Error management",
+    "summaryValues": [
+      "5",
+      "1",
+      "2 of 6",
+      "Selected"
+    ],
+    "retentionOpen": false,
+    "healthOpen": false,
+    "pageErrors": [],
+    "theme": "dark",
+    "height": 844
+  },
+  "light-1440": {
+    "width": 1440,
+    "scrollY": 259,
+    "topbar": {
+      "position": "static",
+      "height": 129.5,
+      "bottom": -129.5,
+      "top": -259
+    },
+    "heading": {
+      "top": 8,
+      "bottom": 38,
+      "left": 294.1,
+      "right": 822.4,
+      "height": 30
+    },
+    "headingVisibleBelowTopbar": true,
+    "scrollMarginTop": "0px",
+    "headingCovered": {
+      "top": 8,
+      "bottom": 38,
+      "coveredByTopbar": false,
+      "hitTestSelf": true
+    },
+    "refreshButton": {
+      "top": 8,
+      "bottom": 48,
+      "coveredByTopbar": false,
+      "hitTestSelf": true
+    },
+    "openSourcesButton": {
+      "top": 8,
+      "bottom": 48,
+      "coveredByTopbar": false,
+      "hitTestSelf": true
+    },
+    "firstSummary": {
+      "top": 2060.8,
+      "bottom": 2100.8,
+      "coveredByTopbar": false,
+      "hitTestSelf": false
+    },
+    "overflow": false,
+    "scrollWidth": 1440,
+    "ownedOverflow": [],
+    "topbarOffsetVar": "",
+    "rootTop": 259,
+    "headingText": "Error management",
+    "summaryValues": [
+      "5",
+      "1",
+      "2 of 6",
+      "Selected"
+    ],
+    "retentionOpen": false,
+    "healthOpen": false,
+    "pageErrors": [],
+    "theme": "light",
+    "height": 900
+  },
+  "dark-1440": {
+    "width": 1440,
+    "scrollY": 259,
+    "topbar": {
+      "position": "static",
+      "height": 129.5,
+      "bottom": -129.5,
+      "top": -259
+    },
+    "heading": {
+      "top": 8,
+      "bottom": 38,
+      "left": 294.1,
+      "right": 822.4,
+      "height": 30
+    },
+    "headingVisibleBelowTopbar": true,
+    "scrollMarginTop": "0px",
+    "headingCovered": {
+      "top": 8,
+      "bottom": 38,
+      "coveredByTopbar": false,
+      "hitTestSelf": true
+    },
+    "refreshButton": {
+      "top": 8,
+      "bottom": 48,
+      "coveredByTopbar": false,
+      "hitTestSelf": true
+    },
+    "openSourcesButton": {
+      "top": 8,
+      "bottom": 48,
+      "coveredByTopbar": false,
+      "hitTestSelf": true
+    },
+    "firstSummary": {
+      "top": 2060.8,
+      "bottom": 2100.8,
+      "coveredByTopbar": false,
+      "hitTestSelf": false
+    },
+    "overflow": false,
+    "scrollWidth": 1440,
+    "ownedOverflow": [],
+    "topbarOffsetVar": "",
+    "rootTop": 259,
+    "headingText": "Error management",
+    "summaryValues": [
+      "5",
+      "1",
+      "2 of 6",
+      "Selected"
+    ],
+    "retentionOpen": false,
+    "healthOpen": false,
+    "pageErrors": [],
+    "theme": "dark",
+    "height": 900
+  },
+  "externalRequests": [],
+  "pageErrors": []
+}

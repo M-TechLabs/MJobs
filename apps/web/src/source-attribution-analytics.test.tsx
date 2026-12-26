@@ -72,6 +72,9 @@ describe('source attribution analytics view', () => {
     expect(container.textContent).not.toContain('secret-endpoint');
     expect(container.querySelectorAll('.table-scroll').length).toBe(2);
     expect(container.querySelector('.table-wrap')).toBeNull();
+    expect(container.querySelector(
+      '[role="region"][aria-label="Scrollable job attribution table"][tabindex="0"]',
+    )).not.toBeNull();
   });
 
   it('renders an empty state without a profile and a retryable error state on failure', async () => {

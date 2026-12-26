@@ -320,6 +320,8 @@ export function RetentionPolicyEditor({
         <p>Choose how long files covered by operator-configured transient retention rules are kept. Eligibility is limited to the server-configured root, file patterns, and path guards. This panel does not verify which files exist under that root.</p>
       </div>
     </div>
+    <details className="activity-settings-disclosure">
+      <summary>Retention settings and cleanup consent</summary>
     <div className="activity-retention-form">
     <p role="status" aria-live="polite" className="activity-notice">
       {policy.enabled && policy.pruning_allowed
@@ -395,6 +397,7 @@ export function RetentionPolicyEditor({
       <button type="button" className="ui-button ui-button-secondary ui-button-default" onClick={onSave} disabled={saveDisabled}>{saving ? 'Saving retention settings…' : 'Save retention settings'}</button>
     </div>
     </div>
+    </details>
   </section>;
 }
 

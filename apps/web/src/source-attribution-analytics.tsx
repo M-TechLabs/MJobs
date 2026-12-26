@@ -124,7 +124,12 @@ export function SourceAttributionAnalytics({ profileId }: { profileId: string })
               ? `${data.fastest_discovery.leader} had the most first observations across ${data.fastest_discovery.compared_jobs} comparable jobs.`
               : `No single source leads across ${data.fastest_discovery.compared_jobs} comparable jobs.`}
               {' '}{data.fastest_discovery.tied_jobs} job(s) had tied first observations.</p>}
-        {data.fastest_discovery.sources.length > 0 && <div className="analytics-table-scroll table-scroll" tabIndex={0}>
+        {data.fastest_discovery.sources.length > 0 && <div
+          className="analytics-table-scroll table-scroll"
+          role="region"
+          aria-label="Scrollable discovery observations table"
+          tabIndex={0}
+        >
           <table className="analytics-table analytics-table-wide">
             <thead><tr>
               <th scope="col">Source</th>
@@ -159,7 +164,12 @@ export function SourceAttributionAnalytics({ profileId }: { profileId: string })
               title="No saved jobs"
               reason="No saved jobs are available for attribution."
             />
-          : <div className="analytics-table-scroll table-scroll" tabIndex={0}>
+          : <div
+              className="analytics-table-scroll table-scroll"
+              role="region"
+              aria-label="Scrollable job attribution table"
+              tabIndex={0}
+            >
               <table className="analytics-table analytics-table-wide">
                 <thead><tr>
                   <th scope="col">Job</th>

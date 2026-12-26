@@ -1,0 +1,879 @@
+{
+  "source_dispatch": "ctx_9fbb68440c82",
+  "source_preview_head": "4657d5ec95800969523dab88a7f5960cb463bb0a",
+  "source_worktree": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec",
+  "source_evidence_root": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec",
+  "source_report": {
+    "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/M10_EVIDENCE_REPORT.md",
+    "source_sha256": "6b368d1bde438b43a2480b6cfe27f36336981502fc92d196e46f112671b80b44",
+    "tracked_copy": "docs/design/screenshots/67-audit-refresh/m10/source-report.md",
+    "tracked_sha256": "6b368d1bde438b43a2480b6cfe27f36336981502fc92d196e46f112671b80b44",
+    "tracked_copy_matches_source": true
+  },
+  "source_results": {
+    "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/m10-evidence-results.json",
+    "sha256": "12852140a165d98801688c4d00ad0fb3030ef5948ecfd5323fbcdf175ef6ffd5",
+    "bytes": 313959,
+    "note": "Full machine-readable source results are not copied into tracked docs; representative captures and exact summary metrics are recorded here."
+  },
+  "fictional_fixture": {
+    "companies": 4,
+    "sources": 5,
+    "jobs": 6,
+    "postings": 6,
+    "routes": 6,
+    "applications": 3,
+    "expected_nodes": 30,
+    "expected_edges": 26
+  },
+  "fictional_profile": "Rowan Evidence <rowan@example.test>",
+  "python": "3.12.10",
+  "browser_version": "161.0.8219.4",
+  "checks": {
+    "checks_total": 180,
+    "checks_passed": 166,
+    "checks_failed": 14,
+    "failed_checks": [
+      {
+        "scope": "320-light",
+        "name": "dedicated_legend_present",
+        "details": {
+          "dedicatedLegendCount": 0,
+          "note": "Observed: no dedicated legend element; node types render inside each node and edge types in the Relationships list."
+        }
+      },
+      {
+        "scope": "320-light",
+        "name": "node_label_fits_node_box",
+        "details": [
+          "Autonomy Simulation Engine…",
+          "Community Health Data Coor…",
+          "Embedded Controls Technici…",
+          "Senior Data Platform Engin…",
+          "Harborlight Autonomous Sys…",
+          "greenhouse · northwind-labs"
+        ]
+      },
+      {
+        "scope": "320-light",
+        "name": "last_relationship_clear_of_fixed_bottom_nav",
+        "details": {
+          "before": {
+            "top": 736.4375,
+            "bottom": 792.828125,
+            "navTop": 734.625,
+            "activeIsTarget": false
+          },
+          "after": {
+            "activeIsTarget": true,
+            "rect": {
+              "left": 29,
+              "top": 736.4375,
+              "right": 291,
+              "bottom": 792.828125
+            },
+            "navTop": 734.625,
+            "navBottom": 800,
+            "topbarBottom": 252,
+            "clearOfBottomNav": false,
+            "clearOfTopbar": true,
+            "elementAtPoint": {
+              "tag": "svg",
+              "cls": {},
+              "text": ""
+            },
+            "hitIsTargetOrChild": false,
+            "outlineStyle": "solid",
+            "outlineWidth": "3px",
+            "aria": "Employer source → feed posting: lever · northwind-labs-eu → NW-1002",
+            "pressed": "false"
+          }
+        }
+      },
+      {
+        "scope": "320-dark",
+        "name": "dedicated_legend_present",
+        "details": {
+          "dedicatedLegendCount": 0,
+          "note": "Observed: no dedicated legend element; node types render inside each node and edge types in the Relationships list."
+        }
+      },
+      {
+        "scope": "320-dark",
+        "name": "node_label_fits_node_box",
+        "details": [
+          "Autonomy Simulation Engine…",
+          "Community Health Data Coor…",
+          "Embedded Controls Technici…",
+          "Senior Data Platform Engin…",
+          "Harborlight Autonomous Sys…",
+          "greenhouse · northwind-labs"
+        ]
+      },
+      {
+        "scope": "320-dark",
+        "name": "last_relationship_clear_of_fixed_bottom_nav",
+        "details": {
+          "before": {
+            "top": 736.4375,
+            "bottom": 792.828125,
+            "navTop": 734.625,
+            "activeIsTarget": false
+          },
+          "after": {
+            "activeIsTarget": true,
+            "rect": {
+              "left": 29,
+              "top": 736.4375,
+              "right": 291,
+              "bottom": 792.828125
+            },
+            "navTop": 734.625,
+            "navBottom": 800,
+            "topbarBottom": 252,
+            "clearOfBottomNav": false,
+            "clearOfTopbar": true,
+            "elementAtPoint": {
+              "tag": "svg",
+              "cls": {},
+              "text": ""
+            },
+            "hitIsTargetOrChild": false,
+            "outlineStyle": "solid",
+            "outlineWidth": "3px",
+            "aria": "Employer source → feed posting: lever · northwind-labs-eu → NW-1002",
+            "pressed": "false"
+          }
+        }
+      },
+      {
+        "scope": "390-light",
+        "name": "dedicated_legend_present",
+        "details": {
+          "dedicatedLegendCount": 0,
+          "note": "Observed: no dedicated legend element; node types render inside each node and edge types in the Relationships list."
+        }
+      },
+      {
+        "scope": "390-light",
+        "name": "node_label_fits_node_box",
+        "details": [
+          "Autonomy Simulation Engine…",
+          "Community Health Data Coor…",
+          "Embedded Controls Technici…",
+          "Senior Data Platform Engin…",
+          "Harborlight Autonomous Sys…",
+          "greenhouse · northwind-labs"
+        ]
+      },
+      {
+        "scope": "390-light",
+        "name": "last_relationship_clear_of_fixed_bottom_nav",
+        "details": {
+          "before": {
+            "top": 780.3125,
+            "bottom": 836.703125,
+            "navTop": 778.625,
+            "activeIsTarget": false
+          },
+          "after": {
+            "activeIsTarget": true,
+            "rect": {
+              "left": 29,
+              "top": 780.3125,
+              "right": 361,
+              "bottom": 836.703125
+            },
+            "navTop": 778.625,
+            "navBottom": 844,
+            "topbarBottom": 252,
+            "clearOfBottomNav": false,
+            "clearOfTopbar": true,
+            "elementAtPoint": {
+              "tag": "svg",
+              "cls": {},
+              "text": ""
+            },
+            "hitIsTargetOrChild": false,
+            "outlineStyle": "solid",
+            "outlineWidth": "3px",
+            "aria": "Employer source → feed posting: lever · northwind-labs-eu → NW-1002",
+            "pressed": "false"
+          }
+        }
+      },
+      {
+        "scope": "390-dark",
+        "name": "dedicated_legend_present",
+        "details": {
+          "dedicatedLegendCount": 0,
+          "note": "Observed: no dedicated legend element; node types render inside each node and edge types in the Relationships list."
+        }
+      },
+      {
+        "scope": "390-dark",
+        "name": "node_label_fits_node_box",
+        "details": [
+          "Autonomy Simulation Engine…",
+          "Community Health Data Coor…",
+          "Embedded Controls Technici…",
+          "Senior Data Platform Engin…",
+          "Harborlight Autonomous Sys…",
+          "greenhouse · northwind-labs"
+        ]
+      },
+      {
+        "scope": "390-dark",
+        "name": "last_relationship_clear_of_fixed_bottom_nav",
+        "details": {
+          "before": {
+            "top": 780.3125,
+            "bottom": 836.703125,
+            "navTop": 778.625,
+            "activeIsTarget": false
+          },
+          "after": {
+            "activeIsTarget": true,
+            "rect": {
+              "left": 29,
+              "top": 780.3125,
+              "right": 361,
+              "bottom": 836.703125
+            },
+            "navTop": 778.625,
+            "navBottom": 844,
+            "topbarBottom": 252,
+            "clearOfBottomNav": false,
+            "clearOfTopbar": true,
+            "elementAtPoint": {
+              "tag": "svg",
+              "cls": {},
+              "text": ""
+            },
+            "hitIsTargetOrChild": false,
+            "outlineStyle": "solid",
+            "outlineWidth": "3px",
+            "aria": "Employer source → feed posting: lever · northwind-labs-eu → NW-1002",
+            "pressed": "false"
+          }
+        }
+      },
+      {
+        "scope": "1440-light",
+        "name": "dedicated_legend_present",
+        "details": {
+          "dedicatedLegendCount": 0,
+          "note": "Observed: no dedicated legend element; node types render inside each node and edge types in the Relationships list."
+        }
+      },
+      {
+        "scope": "1440-light",
+        "name": "node_label_fits_node_box",
+        "details": [
+          "Autonomy Simulation Engine…",
+          "Community Health Data Coor…",
+          "Embedded Controls Technici…",
+          "Senior Data Platform Engin…",
+          "Harborlight Autonomous Sys…",
+          "greenhouse · northwind-labs"
+        ]
+      }
+    ]
+  },
+  "observed_verdict": "PARTIAL - NO-GO for closing M10 (as reported by ctx_9fbb68440c82)",
+  "metrics": {
+    "320-light": {
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "theme": "light",
+      "documentScrollWidth": 320,
+      "bodyScrollWidth": 320,
+      "topbar": {
+        "height": 252,
+        "position": "sticky"
+      },
+      "bottomNav": {
+        "left": 0,
+        "top": 734.625,
+        "right": 320,
+        "bottom": 800,
+        "width": 320,
+        "height": 65.375
+      },
+      "map": {
+        "clientWidth": 260,
+        "scrollWidth": 1304,
+        "maxScrollLeft": 1044,
+        "clientHeight": 599,
+        "scrollHeight": 599,
+        "overflowX": "auto"
+      },
+      "svg": {
+        "width": 1280,
+        "height": 574.6875,
+        "minWidth": "1280px"
+      },
+      "nodeCount": 30,
+      "edgeButtons": 26,
+      "dedicatedLegendCount": 0,
+      "contrast": {
+        "minTypeContrast": 6.477031833442914,
+        "minLabelContrast": 15.546213142501893
+      },
+      "nodeLabelOverflow": [
+        {
+          "typeLabel": "Canonical job",
+          "label": "Autonomy Simulation Engine…",
+          "pastBoxPx": 11.11,
+          "past8pxPaddingPx": 19.11
+        },
+        {
+          "typeLabel": "Canonical job",
+          "label": "Community Health Data Coor…",
+          "pastBoxPx": 11.96,
+          "past8pxPaddingPx": 19.96
+        },
+        {
+          "typeLabel": "Canonical job",
+          "label": "Embedded Controls Technici…",
+          "pastBoxPx": 5.67,
+          "past8pxPaddingPx": 13.67
+        },
+        {
+          "typeLabel": "Canonical job",
+          "label": "Senior Data Platform Engin…",
+          "pastBoxPx": -1.4,
+          "past8pxPaddingPx": 6.6
+        },
+        {
+          "typeLabel": "Company",
+          "label": "Harborlight Autonomous Sys…",
+          "pastBoxPx": 9.66,
+          "past8pxPaddingPx": 17.66
+        },
+        {
+          "typeLabel": "Employer source",
+          "label": "greenhouse · northwind-labs",
+          "pastBoxPx": -1.72,
+          "past8pxPaddingPx": 6.28
+        }
+      ]
+    },
+    "320-dark": {
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "theme": "dark",
+      "documentScrollWidth": 320,
+      "bodyScrollWidth": 320,
+      "topbar": {
+        "height": 252,
+        "position": "sticky"
+      },
+      "bottomNav": {
+        "left": 0,
+        "top": 734.625,
+        "right": 320,
+        "bottom": 800,
+        "width": 320,
+        "height": 65.375
+      },
+      "map": {
+        "clientWidth": 260,
+        "scrollWidth": 1304,
+        "maxScrollLeft": 1044,
+        "clientHeight": 599,
+        "scrollHeight": 599,
+        "overflowX": "auto"
+      },
+      "svg": {
+        "width": 1280,
+        "height": 574.6875,
+        "minWidth": "1280px"
+      },
+      "nodeCount": 30,
+      "edgeButtons": 26,
+      "dedicatedLegendCount": 0,
+      "contrast": {
+        "minTypeContrast": 7.744286866784319,
+        "minLabelContrast": 12.227483915917036
+      },
+      "nodeLabelOverflow": [
+        {
+          "typeLabel": "Canonical job",
+          "label": "Autonomy Simulation Engine…",
+          "pastBoxPx": 11.11,
+          "past8pxPaddingPx": 19.11
+        },
+        {
+          "typeLabel": "Canonical job",
+          "label": "Community Health Data Coor…",
+          "pastBoxPx": 11.96,
+          "past8pxPaddingPx": 19.96
+        },
+        {
+          "typeLabel": "Canonical job",
+          "label": "Embedded Controls Technici…",
+          "pastBoxPx": 5.67,
+          "past8pxPaddingPx": 13.67
+        },
+        {
+          "typeLabel": "Canonical job",
+          "label": "Senior Data Platform Engin…",
+          "pastBoxPx": -1.4,
+          "past8pxPaddingPx": 6.6
+        },
+        {
+          "typeLabel": "Company",
+          "label": "Harborlight Autonomous Sys…",
+          "pastBoxPx": 9.66,
+          "past8pxPaddingPx": 17.66
+        },
+        {
+          "typeLabel": "Employer source",
+          "label": "greenhouse · northwind-labs",
+          "pastBoxPx": -1.72,
+          "past8pxPaddingPx": 6.28
+        }
+      ]
+    },
+    "390-light": {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "light",
+      "documentScrollWidth": 390,
+      "bodyScrollWidth": 390,
+      "topbar": {
+        "height": 252,
+        "position": "sticky"
+      },
+      "bottomNav": {
+        "left": 0,
+        "top": 778.625,
+        "right": 390,
+        "bottom": 844,
+        "width": 390,
+        "height": 65.375
+      },
+      "map": {
+        "clientWidth": 330,
+        "scrollWidth": 1304,
+        "maxScrollLeft": 974,
+        "clientHeight": 599,
+        "scrollHeight": 599,
+        "overflowX": "auto"
+      },
+      "svg": {
+        "width": 1280,
+        "height": 574.6875,
+        "minWidth": "1280px"
+      },
+      "nodeCount": 30,
+      "edgeButtons": 26,
+      "dedicatedLegendCount": 0,
+      "contrast": {
+        "minTypeContrast": 6.477031833442914,
+        "minLabelContrast": 15.546213142501893
+      },
+      "nodeLabelOverflow": [
+        {
+          "typeLabel": "Canonical job",
+          "label": "Autonomy Simulation Engine…",
+          "pastBoxPx": 11.11,
+          "past8pxPaddingPx": 19.11
+        },
+        {
+          "typeLabel": "Canonical job",
+          "label": "Community Health Data Coor…",
+          "pastBoxPx": 11.96,
+          "past8pxPaddingPx": 19.96
+        },
+        {
+          "typeLabel": "Canonical job",
+          "label": "Embedded Controls Technici…",
+          "pastBoxPx": 5.67,
+          "past8pxPaddingPx": 13.67
+        },
+        {
+          "typeLabel": "Canonical job",
+          "label": "Senior Data Platform Engin…",
+          "pastBoxPx": -1.4,
+          "past8pxPaddingPx": 6.6
+        },
+        {
+          "typeLabel": "Company",
+          "label": "Harborlight Autonomous Sys…",
+          "pastBoxPx": 9.66,
+          "past8pxPaddingPx": 17.66
+        },
+        {
+          "typeLabel": "Employer source",
+          "label": "greenhouse · northwind-labs",
+          "pastBoxPx": -1.72,
+          "past8pxPaddingPx": 6.28
+        }
+      ]
+    },
+    "390-dark": {
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "dark",
+      "documentScrollWidth": 390,
+      "bodyScrollWidth": 390,
+      "topbar": {
+        "height": 252,
+        "position": "sticky"
+      },
+      "bottomNav": {
+        "left": 0,
+        "top": 778.625,
+        "right": 390,
+        "bottom": 844,
+        "width": 390,
+        "height": 65.375
+      },
+      "map": {
+        "clientWidth": 330,
+        "scrollWidth": 1304,
+        "maxScrollLeft": 974,
+        "clientHeight": 599,
+        "scrollHeight": 599,
+        "overflowX": "auto"
+      },
+      "svg": {
+        "width": 1280,
+        "height": 574.6875,
+        "minWidth": "1280px"
+      },
+      "nodeCount": 30,
+      "edgeButtons": 26,
+      "dedicatedLegendCount": 0,
+      "contrast": {
+        "minTypeContrast": 7.744286866784319,
+        "minLabelContrast": 12.227483915917036
+      },
+      "nodeLabelOverflow": [
+        {
+          "typeLabel": "Canonical job",
+          "label": "Autonomy Simulation Engine…",
+          "pastBoxPx": 11.11,
+          "past8pxPaddingPx": 19.11
+        },
+        {
+          "typeLabel": "Canonical job",
+          "label": "Community Health Data Coor…",
+          "pastBoxPx": 11.96,
+          "past8pxPaddingPx": 19.96
+        },
+        {
+          "typeLabel": "Canonical job",
+          "label": "Embedded Controls Technici…",
+          "pastBoxPx": 5.67,
+          "past8pxPaddingPx": 13.67
+        },
+        {
+          "typeLabel": "Canonical job",
+          "label": "Senior Data Platform Engin…",
+          "pastBoxPx": -1.4,
+          "past8pxPaddingPx": 6.6
+        },
+        {
+          "typeLabel": "Company",
+          "label": "Harborlight Autonomous Sys…",
+          "pastBoxPx": 9.66,
+          "past8pxPaddingPx": 17.66
+        },
+        {
+          "typeLabel": "Employer source",
+          "label": "greenhouse · northwind-labs",
+          "pastBoxPx": -1.72,
+          "past8pxPaddingPx": 6.28
+        }
+      ]
+    },
+    "1440-light": {
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "theme": "light",
+      "documentScrollWidth": 1440,
+      "bodyScrollWidth": 1440,
+      "topbar": {
+        "height": 129.5,
+        "position": "static"
+      },
+      "bottomNav": null,
+      "map": {
+        "clientWidth": 1064,
+        "scrollWidth": 1304,
+        "maxScrollLeft": 240,
+        "clientHeight": 599,
+        "scrollHeight": 599,
+        "overflowX": "auto"
+      },
+      "svg": {
+        "width": 1280,
+        "height": 574.6875,
+        "minWidth": "1280px"
+      },
+      "nodeCount": 30,
+      "edgeButtons": 26,
+      "dedicatedLegendCount": 0,
+      "contrast": null,
+      "nodeLabelOverflow": [
+        {
+          "typeLabel": "Canonical job",
+          "label": "Autonomy Simulation Engine…",
+          "pastBoxPx": 11.11,
+          "past8pxPaddingPx": 19.11
+        },
+        {
+          "typeLabel": "Canonical job",
+          "label": "Community Health Data Coor…",
+          "pastBoxPx": 11.96,
+          "past8pxPaddingPx": 19.96
+        },
+        {
+          "typeLabel": "Canonical job",
+          "label": "Embedded Controls Technici…",
+          "pastBoxPx": 5.67,
+          "past8pxPaddingPx": 13.67
+        },
+        {
+          "typeLabel": "Canonical job",
+          "label": "Senior Data Platform Engin…",
+          "pastBoxPx": -1.4,
+          "past8pxPaddingPx": 6.6
+        },
+        {
+          "typeLabel": "Company",
+          "label": "Harborlight Autonomous Sys…",
+          "pastBoxPx": 9.66,
+          "past8pxPaddingPx": 17.66
+        },
+        {
+          "typeLabel": "Employer source",
+          "label": "greenhouse · northwind-labs",
+          "pastBoxPx": -1.72,
+          "past8pxPaddingPx": 6.28
+        }
+      ]
+    }
+  },
+  "source_screenshots_verified": [
+    {
+      "file": "m10-1440-light-desktop.png",
+      "bytes": 132754,
+      "sha256": "0858be25701d04f621795e3c65a43634a4f44538fecc35e05e20bc4bbacb7a9b",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-1440-light-desktop.png"
+    },
+    {
+      "file": "m10-1440-light-pan-right.png",
+      "bytes": 132353,
+      "sha256": "877b14ac038f1b411430a26a5c607a5277a2e8b07a6a251571ae0773ad6afd5d",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-1440-light-pan-right.png"
+    },
+    {
+      "file": "m10-320-dark-graph.png",
+      "bytes": 40515,
+      "sha256": "b881df4279ec287e929cfe868b99915405c29a1e517984f42d50c9139de3f271",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-320-dark-graph.png"
+    },
+    {
+      "file": "m10-320-dark-last-relationship-focus.png",
+      "bytes": 61450,
+      "sha256": "5d16680107ff642d33922f1b97f88a39bd69ee5c3f466e7a1239dc4f5ac8fae6",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-320-dark-last-relationship-focus.png"
+    },
+    {
+      "file": "m10-320-dark-pan-right.png",
+      "bytes": 32143,
+      "sha256": "62fae7e81ff815c17c7d0ad982d0d50fc7e00e968f9d30516fa575c84230ed9d",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-320-dark-pan-right.png"
+    },
+    {
+      "file": "m10-320-dark-relationships.png",
+      "bytes": 60238,
+      "sha256": "ab96c36dba7e02e40101b56d82fbf364869028d6858806080a17f6dcff977a5e",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-320-dark-relationships.png"
+    },
+    {
+      "file": "m10-320-light-graph.png",
+      "bytes": 39633,
+      "sha256": "cc52053882fee485a2c7ec5c2f720d914b0afb8577198562d268ee78566336dc",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-320-light-graph.png"
+    },
+    {
+      "file": "m10-320-light-last-relationship-focus.png",
+      "bytes": 60189,
+      "sha256": "a752d20dde061d384bc755afb47665f093f009591848586504fd7b5cf4760536",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-320-light-last-relationship-focus.png"
+    },
+    {
+      "file": "m10-320-light-pan-right.png",
+      "bytes": 31430,
+      "sha256": "4859362944d473169bb40e84e467d7cd3594d133cb7a3269523c60320359aec6",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-320-light-pan-right.png"
+    },
+    {
+      "file": "m10-320-light-relationships.png",
+      "bytes": 59157,
+      "sha256": "434ae1c1221fe14b13edda502fb6acbd7734a859d7c13b6704d655d9a9c3f031",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-320-light-relationships.png"
+    },
+    {
+      "file": "m10-390-dark-graph.png",
+      "bytes": 49689,
+      "sha256": "20b20cc875748d6f78f55902188164d92306db840feffa645d944842efc98302",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-390-dark-graph.png"
+    },
+    {
+      "file": "m10-390-dark-last-relationship-focus.png",
+      "bytes": 68550,
+      "sha256": "0793ccb1bd0b227de07c9b6c3c582cf9f792284c76cfc1b29d819e80a5dac03c",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-390-dark-last-relationship-focus.png"
+    },
+    {
+      "file": "m10-390-dark-pan-right.png",
+      "bytes": 38860,
+      "sha256": "20145c62be021a8675fe8d3c4c565212fc217223c47203dc4539a61c5d9df3d2",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-390-dark-pan-right.png"
+    },
+    {
+      "file": "m10-390-dark-relationships.png",
+      "bytes": 65597,
+      "sha256": "1a042e135a2f0ed09db3a1dc50b27afba53feee94147da02c6b12db2bdf68a2c",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-390-dark-relationships.png"
+    },
+    {
+      "file": "m10-390-light-graph.png",
+      "bytes": 48638,
+      "sha256": "9224184d4e7d4893f6368a3a555ba4df30e73c0dca52aa68fd4dfb998ebd2c13",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-390-light-graph.png"
+    },
+    {
+      "file": "m10-390-light-last-relationship-focus.png",
+      "bytes": 67135,
+      "sha256": "21f2c2ea921e8fa26740257cb04da99c49a4986c75ae11f3811ecfe7b9e485cd",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-390-light-last-relationship-focus.png"
+    },
+    {
+      "file": "m10-390-light-pan-right.png",
+      "bytes": 37940,
+      "sha256": "e8d3e905bd284d335aba0ff38034d4be3af2b7d41ffc463433ad8df579993314",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-390-light-pan-right.png"
+    },
+    {
+      "file": "m10-390-light-relationships.png",
+      "bytes": 64334,
+      "sha256": "5ac8a38893444b2b3a3fc8af1d30ce31fa255a87d9e7d000eeb1120a40b74058",
+      "path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-390-light-relationships.png"
+    }
+  ],
+  "representative_captures": [
+    {
+      "file": "m10-320-light-graph.png",
+      "role": "320x800 light graph, initial left Company column (node-label clipping visible; fixed summary focus ring)",
+      "bytes": 39633,
+      "sha256": "cc52053882fee485a2c7ec5c2f720d914b0afb8577198562d268ee78566336dc",
+      "source_sha256": "cc52053882fee485a2c7ec5c2f720d914b0afb8577198562d268ee78566336dc",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-320-light-graph.png"
+    },
+    {
+      "file": "m10-320-dark-graph.png",
+      "role": "320x800 dark graph, same initial left column",
+      "bytes": 40515,
+      "sha256": "b881df4279ec287e929cfe868b99915405c29a1e517984f42d50c9139de3f271",
+      "source_sha256": "b881df4279ec287e929cfe868b99915405c29a1e517984f42d50c9139de3f271",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-320-dark-graph.png"
+    },
+    {
+      "file": "m10-390-light-graph.png",
+      "role": "390x844 light graph, initial left column",
+      "bytes": 48638,
+      "sha256": "9224184d4e7d4893f6368a3a555ba4df30e73c0dca52aa68fd4dfb998ebd2c13",
+      "source_sha256": "9224184d4e7d4893f6368a3a555ba4df30e73c0dca52aa68fd4dfb998ebd2c13",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-390-light-graph.png"
+    },
+    {
+      "file": "m10-390-dark-graph.png",
+      "role": "390x844 dark graph, same initial left column",
+      "bytes": 49689,
+      "sha256": "20b20cc875748d6f78f55902188164d92306db840feffa645d944842efc98302",
+      "source_sha256": "20b20cc875748d6f78f55902188164d92306db840feffa645d944842efc98302",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-390-dark-graph.png"
+    },
+    {
+      "file": "m10-1440-light-desktop.png",
+      "role": "1440x900 light desktop comparison, initial view (Application column off-screen)",
+      "bytes": 132754,
+      "sha256": "0858be25701d04f621795e3c65a43634a4f44538fecc35e05e20bc4bbacb7a9b",
+      "source_sha256": "0858be25701d04f621795e3c65a43634a4f44538fecc35e05e20bc4bbacb7a9b",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-1440-light-desktop.png"
+    },
+    {
+      "file": "m10-1440-light-pan-right.png",
+      "role": "1440x900 light desktop panned right, showing Application column",
+      "bytes": 132353,
+      "sha256": "877b14ac038f1b411430a26a5c607a5277a2e8b07a6a251571ae0773ad6afd5d",
+      "source_sha256": "877b14ac038f1b411430a26a5c607a5277a2e8b07a6a251571ae0773ad6afd5d",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-1440-light-pan-right.png"
+    },
+    {
+      "file": "m10-320-light-pan-right.png",
+      "role": "320x800 light panned right, showing rightmost Application nodes reachable through map scroll",
+      "bytes": 31430,
+      "sha256": "4859362944d473169bb40e84e467d7cd3594d133cb7a3269523c60320359aec6",
+      "source_sha256": "4859362944d473169bb40e84e467d7cd3594d133cb7a3269523c60320359aec6",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-320-light-pan-right.png"
+    },
+    {
+      "file": "m10-320-light-last-relationship-focus.png",
+      "role": "320x800 light keyboard focus on last relationship hidden under fixed bottom nav",
+      "bytes": 60189,
+      "sha256": "a752d20dde061d384bc755afb47665f093f009591848586504fd7b5cf4760536",
+      "source_sha256": "a752d20dde061d384bc755afb47665f093f009591848586504fd7b5cf4760536",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-320-light-last-relationship-focus.png"
+    },
+    {
+      "file": "m10-390-dark-last-relationship-focus.png",
+      "role": "390x844 dark keyboard focus on last relationship hidden under fixed bottom nav",
+      "bytes": 68550,
+      "sha256": "0793ccb1bd0b227de07c9b6c3c582cf9f792284c76cfc1b29d819e80a5dac03c",
+      "source_sha256": "0793ccb1bd0b227de07c9b6c3c582cf9f792284c76cfc1b29d819e80a5dac03c",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-m10-evidence-4657d5ec/outputs/ui67-m10-evidence-4657d5ec/screenshots/m10-390-dark-last-relationship-focus.png"
+    }
+  ],
+  "copy_verification": {
+    "method": "SHA-256 comparison of each tracked copy against the exact source file",
+    "representative_copied": 9,
+    "all_copies_match_source": true,
+    "source_screenshots_present": 18,
+    "report_copy_matches_source": true,
+    "visual_inspection": "Representative graph and focus captures were visually inspected before copying and from tracked copies; labels, widths/themes, pan-right state, fixed-nav occlusion and safety text matched the report."
+  },
+  "limits": [
+    "Fictional 30-node/26-link graph only; truncation (300 nodes/600 edges), empty/error states and extreme label lengths were not exercised.",
+    "Exact scenarios: 320x800 light/dark, 390x844 light/dark, 1440x900 light; desktop dark was not captured.",
+    "Headless Chromium only; pointer-wheel and keyboard/scrollLeft panning tested, not real touch-drag gestures or screen readers.",
+    "Contrast computed from rendered SVG fill vs node rect fill, not a full WCAG/Impeccable audit; reduced-motion was not separately exercised for the chevron transition.",
+    "Bounded evidence slice, not acceptance closure, promotion, publication or release."
+  ]
+}

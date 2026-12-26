@@ -1,0 +1,354 @@
+{
+  "source_dispatch": "ctx_f55f22ec3854",
+  "source_task": "task_52cad64dc5ee",
+  "source_preview_head": "4657d5ec95800969523dab88a7f5960cb463bb0a",
+  "source_preview_tree": "606457eca21748e836be9f72447443fbbc536a55",
+  "web_tree_at_candidate": "a27617b15f1330219aeba64ca3e73b7294ce3162",
+  "source_evidence_root": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec",
+  "source_files": {
+    "EVIDENCE_SUMMARY.md": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/EVIDENCE_SUMMARY.md",
+      "bytes": 6469,
+      "sha256": "150c59566c26cd613536bacade2afc4d268ae29c5ff400a86ed680ab6cf20f9b",
+      "tracked_copy": "docs/design/screenshots/67-audit-refresh/setup-state/source-summary.md",
+      "tracked_sha256": "150c59566c26cd613536bacade2afc4d268ae29c5ff400a86ed680ab6cf20f9b"
+    },
+    "manifest.json": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/manifest.json",
+      "bytes": 57432,
+      "sha256": "9390893996c6681087fb737288e5314a79c7de5c3880adf77fde99017f13bb42"
+    },
+    "provenance.json": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/provenance.json",
+      "bytes": 482512,
+      "sha256": "4980717a60000118224d138bfe316685055e97e5521cb84eb142f2756c8a0171"
+    },
+    "npm-ci.log": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/npm-ci.log",
+      "bytes": 151,
+      "sha256": "ee73ee0f57b9bb819c293683d623afe152eb90fee380efa4c28f56ebedcd6f55"
+    },
+    "npm-build.log": {
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/npm-build.log",
+      "bytes": 890,
+      "sha256": "f8b860dea9ead101682c26a04aeee70c1fd4c3e2e22f23a51abb6c59e3be5544"
+    }
+  },
+  "generated_at_utc": "2026-12-26T02:14:27.423259-06:00",
+  "capture_count_source": 55,
+  "capture_count_by_scenario": {
+    "expanded-setup": 9,
+    "local-services-blocked": 6,
+    "local-services-degraded": 10,
+    "more-sheet": 4,
+    "more-sheet-active": 4,
+    "setup-blocked": 6,
+    "setup-blocked-expanded": 4,
+    "setup-zero": 12
+  },
+  "source_capture_hash_check": {
+    "verified": 55,
+    "total": 55,
+    "bad": []
+  },
+  "build": {
+    "package_lock_sha256": "c6a6f03dbf4b10754b65b8f00434d753a45acbe3fad37a588c8ecb8a4d96a866",
+    "requirements_lock_sha256": "0d2b46f83633cea05c38e2c09f7ca1be4c675423e3b93e30edd722d0b373ef1e",
+    "npm_ci_log": "npm-ci.log",
+    "npm_build_log": "npm-build.log",
+    "dist_index_html": "<!doctype html><html lang=\"en\"><head><meta charset=\"UTF-8\"/><meta name=\"viewport\" content=\"width=device-width,initial-scale=1\"/><meta name=\"theme-color\" content=\"#172c36\"/><title>MJobs · Local workspace</title>  <script type=\"module\" crossorigin src=\"/assets/index-DGbi0Q2c.js\"></script>\n  <link rel=\"stylesheet\" crossorigin href=\"/assets/index-DZda8VuT.css\">\n</head><body><div id=\"root\"></div></body></html>\n",
+    "dist_files": [
+      {
+        "path": "apps/web/dist/assets/index-DGbi0Q2c.js",
+        "bytes": 1863918,
+        "sha256": "04128ebae69e0c9a463dc1d84d923b4663e3a51b3b40c343b3269196eaaaefad"
+      },
+      {
+        "path": "apps/web/dist/assets/index-DZda8VuT.css",
+        "bytes": 335107,
+        "sha256": "c31282b866f4f283949ff2bca0dab6083cd1b4e797e1ba5f8f51e7b892123378"
+      },
+      {
+        "path": "apps/web/dist/index.html",
+        "bytes": 411,
+        "sha256": "fb8f0c6db7535045795ec9cb006e2b0027b8c89bf7349539f79ca0ca8232f990"
+      }
+    ]
+  },
+  "checks": {
+    "expected_head_exact": true,
+    "expected_tree_exact": true,
+    "tracked_tree_clean_after": true,
+    "all_files_hashed": true,
+    "all_screenshots_png_dimensions_recorded": true,
+    "all_requests_same_loopback_origin": true,
+    "all_browser_requests_read_only": true,
+    "all_fixture_sqlite_bytes_unchanged": true,
+    "all_fixture_table_counts_unchanged": true,
+    "no_page_errors": true,
+    "manual_review_only_and_submission_off_verified": true,
+    "actual_mounted_app_built_assets_verified": true
+  },
+  "issue_count": 0,
+  "issues": [],
+  "residual_gaps": [
+    "Headless Chromium mounted loopback captures only; no real device, touch, screen reader or full WCAG/Impeccable audit.",
+    "Local-service degraded state uses an isolated loopback API with intentionally unreachable Redis/workers (real 503 /readiness); the unavailable/blocked state is simulated by aborting the local /readiness request in the browser route and is labeled as such.",
+    "Setup-blocked state uses actual mounted setup rules with one unverified/unapproved pending fact and one uploaded synthetic resume; mounted completion count is 3/10 with Next: Review extracted facts (create profile, upload resume and the stored default application route preference count as complete), not the historical mockup's illustrative 1/10 value.",
+    "On mobile widths the mounted app hides the topbar .service-state status; local-service status is disclosed by opening the real Appearance and service status utilities disclosure (captured open for mobile degraded/unavailable evidence), while desktop shows it in the topbar and sidebar.",
+    "More sheet is mobile-only (320/390 here); desktop 1440 has the persistent sidebar/Workspace tools surface rather than the More dialog.",
+    "Expanded setup tall content is captured at viewport top plus selected full-page images; not every theme/width has a full-page image.",
+    "Prior populated/empty/no-profile Dashboard/Jobs captures and M10 graph captures were intentionally not repeated; no publication, PR, commit, merge, deployment or acceptance closure is claimed."
+  ],
+  "key_observations": [
+    "Real local-service degraded state uses an isolated loopback API with intentionally unreachable Redis/workers returning a real 503 from /readiness; unavailable/blocked state is simulated by aborting only the local /readiness request in the browser route and is labeled simulated.",
+    "Mounted setup-blocked count is actual 3/10 with Next: Review extracted facts and step 3 Needs attention; historical mockup illustrated 1/10.",
+    "Mobile topbar hides .service-state; status is disclosed by opening the real Appearance and service status utilities disclosure (captured open for mobile degraded/unavailable evidence), while desktop shows topbar and sidebar statuses.",
+    "More sheet is mobile-only at 320/390 and exposes 18 visible destinations with Current page markers; Settings maps to the AI Settings surface alias (no separate 19th button).",
+    "Expanded setup tall content captured at viewport top plus selected full-page images; Playwright full-page captures include fixed bottom navigation at original viewport seam and should not be used for fixed-overlay layout judgment.",
+    "All captures verified: exact head/tree, clean tracked tree, 0 horizontal overflow, 0 external/non-read/write requests, 0 page errors, fixture SQLite bytes/counts unchanged, persistent Manual review only / External submission OFF visible in every capture."
+  ],
+  "representative_captures": [
+    {
+      "file": "dashboard-setup-zero-390-light.png",
+      "role": "390x844 light: mounted setup 0/10, Next: Create profile, no profile selected",
+      "bytes": 44948,
+      "sha256": "88c64aa45fcc6851d4339df3ec5fe7d7757d70722ae96cf9017e14e1a9edcb40",
+      "source_sha256": "88c64aa45fcc6851d4339df3ec5fe7d7757d70722ae96cf9017e14e1a9edcb40",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/screenshots/dashboard-setup-zero-390-light.png",
+      "scenario": "setup-zero",
+      "route": "Dashboard",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "light",
+      "full_page": false,
+      "source_manifest_sha256": "88c64aa45fcc6851d4339df3ec5fe7d7757d70722ae96cf9017e14e1a9edcb40",
+      "source_width": 390,
+      "source_height": 844,
+      "horizontal_overflow": 0
+    },
+    {
+      "file": "jobs-setup-zero-1440-dark.png",
+      "role": "1440x900 dark: Jobs setup 0/10 on exact base, no profile selected; services degraded (fixture)",
+      "bytes": 97897,
+      "sha256": "9195c5c0561dfcc8c094fb17e1c3552d3423954d32776542a78fa3c1c1d57239",
+      "source_sha256": "9195c5c0561dfcc8c094fb17e1c3552d3423954d32776542a78fa3c1c1d57239",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/screenshots/jobs-setup-zero-1440-dark.png",
+      "scenario": "setup-zero",
+      "route": "Jobs",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "theme": "dark",
+      "full_page": false,
+      "source_manifest_sha256": "9195c5c0561dfcc8c094fb17e1c3552d3423954d32776542a78fa3c1c1d57239",
+      "source_width": 1440,
+      "source_height": 900,
+      "horizontal_overflow": 0
+    },
+    {
+      "file": "dashboard-setup-expanded-fullpage-390-light.png",
+      "role": "390x4046 light full-page: expanded 10-step setup opened by real mounted disclosure; fixed nav appears at original viewport seam (Playwright full-page artifact)",
+      "bytes": 175511,
+      "sha256": "c7d7b61709a12bfe70979973914bf2ef194e99edf533b7f00e0c7c4745802fc7",
+      "source_sha256": "c7d7b61709a12bfe70979973914bf2ef194e99edf533b7f00e0c7c4745802fc7",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/screenshots/dashboard-setup-expanded-fullpage-390-light.png",
+      "scenario": "expanded-setup",
+      "route": "Dashboard",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "light",
+      "full_page": true,
+      "source_manifest_sha256": "c7d7b61709a12bfe70979973914bf2ef194e99edf533b7f00e0c7c4745802fc7",
+      "source_width": 390,
+      "source_height": 4046,
+      "horizontal_overflow": 0
+    },
+    {
+      "file": "dashboard-setup-blocked-390-light.png",
+      "role": "390x844 light: mounted setup-blocked collapsed count is actual 3/10, Next: Review extracted facts (not mockup illustrative 1/10)",
+      "bytes": 45554,
+      "sha256": "20643c333e80616a312488cb6d64016bd0c09642a686f7330c0b4ec07e5e5dbe",
+      "source_sha256": "20643c333e80616a312488cb6d64016bd0c09642a686f7330c0b4ec07e5e5dbe",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/screenshots/dashboard-setup-blocked-390-light.png",
+      "scenario": "setup-blocked",
+      "route": "Dashboard",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "light",
+      "full_page": false,
+      "source_manifest_sha256": "20643c333e80616a312488cb6d64016bd0c09642a686f7330c0b4ec07e5e5dbe",
+      "source_width": 390,
+      "source_height": 844,
+      "horizontal_overflow": 0
+    },
+    {
+      "file": "dashboard-setup-blocked-expanded-390-dark.png",
+      "role": "390x844 dark: blocked expanded view; step 3 Review extracted facts Needs attention; steps 1-2 complete",
+      "bytes": 42094,
+      "sha256": "201d62b515504aa4aefffe70ff580e20195d599208bf86fdaba3ee7f8d761033",
+      "source_sha256": "201d62b515504aa4aefffe70ff580e20195d599208bf86fdaba3ee7f8d761033",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/screenshots/dashboard-setup-blocked-expanded-390-dark.png",
+      "scenario": "setup-blocked-expanded",
+      "route": "Dashboard",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "dark",
+      "full_page": false,
+      "source_manifest_sha256": "201d62b515504aa4aefffe70ff580e20195d599208bf86fdaba3ee7f8d761033",
+      "source_width": 390,
+      "source_height": 844,
+      "horizontal_overflow": 0
+    },
+    {
+      "file": "dashboard-more-sheet-390-light.png",
+      "role": "390x844 light: real mobile More pages dialog open with Current page Dashboard marker",
+      "bytes": 40330,
+      "sha256": "961618163940fd1f7aa26cca6a70853b0a473ec542c4753eaecda16ca90dc6fa",
+      "source_sha256": "961618163940fd1f7aa26cca6a70853b0a473ec542c4753eaecda16ca90dc6fa",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/screenshots/dashboard-more-sheet-390-light.png",
+      "scenario": "more-sheet",
+      "route": "Dashboard",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "light",
+      "full_page": false,
+      "source_manifest_sha256": "961618163940fd1f7aa26cca6a70853b0a473ec542c4753eaecda16ca90dc6fa",
+      "source_width": 390,
+      "source_height": 844,
+      "horizontal_overflow": 0
+    },
+    {
+      "file": "dashboard-more-active-sources-390-light.png",
+      "role": "390x844 light: More sheet with Current page Sources marker after real dialog navigation (18 visible destinations; Settings is AI Settings alias)",
+      "bytes": 38514,
+      "sha256": "683c5e5bdc96553167bfee42ecf21bac51a4b8ec962977cbc04149636fa060a2",
+      "source_sha256": "683c5e5bdc96553167bfee42ecf21bac51a4b8ec962977cbc04149636fa060a2",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/screenshots/dashboard-more-active-sources-390-light.png",
+      "scenario": "more-sheet-active",
+      "route": "Sources",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "light",
+      "full_page": false,
+      "source_manifest_sha256": "683c5e5bdc96553167bfee42ecf21bac51a4b8ec962977cbc04149636fa060a2",
+      "source_width": 390,
+      "source_height": 844,
+      "horizontal_overflow": 0
+    },
+    {
+      "file": "dashboard-local-services-degraded-1440-light.png",
+      "role": "1440x900 light: real loopback 503 /readiness degraded; desktop topbar and sidebar show Local services degraded",
+      "bytes": 103958,
+      "sha256": "a00af3608138abb9efbc11a6369f79b568d47d7f2bc44f61fbe083db07f19104",
+      "source_sha256": "a00af3608138abb9efbc11a6369f79b568d47d7f2bc44f61fbe083db07f19104",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/screenshots/dashboard-local-services-degraded-1440-light.png",
+      "scenario": "local-services-degraded",
+      "route": "Dashboard",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "theme": "light",
+      "full_page": false,
+      "source_manifest_sha256": "a00af3608138abb9efbc11a6369f79b568d47d7f2bc44f61fbe083db07f19104",
+      "source_width": 1440,
+      "source_height": 900,
+      "horizontal_overflow": 0
+    },
+    {
+      "file": "dashboard-local-services-degraded-320-light.png",
+      "role": "320x800 light: real loopback 503 /readiness degraded; real Appearance/service disclosure opened to show Local services degraded (mobile topbar hides .service-state)",
+      "bytes": 39248,
+      "sha256": "c71671dbe5553137f24f68876c4d9859b7f3982d8fa1b7cee1c98037a5db9daa",
+      "source_sha256": "c71671dbe5553137f24f68876c4d9859b7f3982d8fa1b7cee1c98037a5db9daa",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/screenshots/dashboard-local-services-degraded-320-light.png",
+      "scenario": "local-services-degraded",
+      "route": "Dashboard",
+      "viewport": {
+        "width": 320,
+        "height": 800
+      },
+      "theme": "light",
+      "full_page": false,
+      "source_manifest_sha256": "c71671dbe5553137f24f68876c4d9859b7f3982d8fa1b7cee1c98037a5db9daa",
+      "source_width": 320,
+      "source_height": 800,
+      "horizontal_overflow": 0
+    },
+    {
+      "file": "dashboard-local-services-unavailable-390-dark.png",
+      "role": "390x844 dark: local /readiness request aborted in browser route (simulated unavailable/blocked, labeled simulated); real Appearance/service disclosure open shows Local services unavailable",
+      "bytes": 47416,
+      "sha256": "55209a754afc694ed87923f7eff1f3f7e32c9aec16932cbc9f2194c476976002",
+      "source_sha256": "55209a754afc694ed87923f7eff1f3f7e32c9aec16932cbc9f2194c476976002",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/screenshots/dashboard-local-services-unavailable-390-dark.png",
+      "scenario": "local-services-blocked",
+      "route": "Dashboard",
+      "viewport": {
+        "width": 390,
+        "height": 844
+      },
+      "theme": "dark",
+      "full_page": false,
+      "source_manifest_sha256": "55209a754afc694ed87923f7eff1f3f7e32c9aec16932cbc9f2194c476976002",
+      "source_width": 390,
+      "source_height": 844,
+      "horizontal_overflow": 0
+    },
+    {
+      "file": "jobs-local-services-degraded-1440-light.png",
+      "role": "1440x900 light: Jobs route with real 503 /readiness degraded; desktop topbar and sidebar statuses visible",
+      "bytes": 111380,
+      "sha256": "49dad380b4845c205a25ee0a6a1eb17795e9feca9d8aa487e09200a4650e44ea",
+      "source_sha256": "49dad380b4845c205a25ee0a6a1eb17795e9feca9d8aa487e09200a4650e44ea",
+      "copy_matches_source": true,
+      "source_path": "H:/DEV/Orca/workspaces/MJobs/ui67-setup-state-evidence/outputs/ui67-setup-state-evidence-4657d5ec/screenshots/jobs-local-services-degraded-1440-light.png",
+      "scenario": "local-services-degraded",
+      "route": "Jobs",
+      "viewport": {
+        "width": 1440,
+        "height": 900
+      },
+      "theme": "light",
+      "full_page": false,
+      "source_manifest_sha256": "49dad380b4845c205a25ee0a6a1eb17795e9feca9d8aa487e09200a4650e44ea",
+      "source_width": 1440,
+      "source_height": 900,
+      "horizontal_overflow": 0
+    }
+  ],
+  "copy_verification": {
+    "method": "SHA-256 comparison of each tracked copy against exact source file plus source manifest/provenance hash checks",
+    "representative_copied": 11,
+    "all_copies_match_source": true,
+    "source_capture_count": 55,
+    "source_capture_count_verified": 55,
+    "summary_tracked_sha256": "150c59566c26cd613536bacade2afc4d268ae29c5ff400a86ed680ab6cf20f9b",
+    "summary_tracked_matches_source": true,
+    "visual_inspection": "All 11 representative source captures were visually inspected and selected tracked copies were re-inspected byte-identically; all tracked copies match source SHA-256 and all 55 source captures were hash-verified."
+  }
+}

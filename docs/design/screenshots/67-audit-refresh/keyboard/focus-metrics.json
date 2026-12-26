@@ -1,0 +1,2791 @@
+[
+  {
+    "after-320-Dashboard": [
+      [
+        "SELECT",
+        "",
+        "Select a profile\nMorgan E",
+        78,
+        122,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "New profile",
+        78,
+        122,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "English\nSpanish",
+        148,
+        192,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "",
+        139,
+        183,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "Resume first-run setup (3",
+        298,
+        342,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-default",
+        "Open jobs",
+        470.25,
+        514.25,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet dashboard-review-link",
+        "Review queue",
+        635.25,
+        679.25,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "dashboard-record-action",
+        "Platform Engineer\nCedar L",
+        652.25,
+        704.234375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "dashboard-record-action",
+        "Product Operations Lead\nB",
+        429.734375,
+        481.71875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "dashboard-record-action",
+        "Data Engineer\nHarborlight",
+        605.21875,
+        657.203125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "dashboard-record-action",
+        "Technical Writer\nFieldnot",
+        651.703125,
+        703.6875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "dashboard-record-action",
+        "Cloud Administrator\nExamp",
+        430.1875,
+        482.171875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Manage sources",
+        436.421875,
+        476.421875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Refresh metrics",
+        654.421875,
+        694.421875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "",
+        "Check all reminders",
+        514.78125,
+        558.78125,
+        "3px",
+        true
+      ]
+    ],
+    "after-320-Jobs": [
+      [
+        "SELECT",
+        "",
+        "Select a profile\nMorgan E",
+        98,
+        142,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "New profile",
+        98,
+        142,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "English\nSpanish",
+        168,
+        212,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "",
+        159,
+        203,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "Resume first-run setup (3",
+        300,
+        344,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Capture a job",
+        520.09375,
+        564.09375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-default",
+        "Refresh matches",
+        520.09375,
+        564.09375,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        617.09375,
+        661.09375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default jobs-filters-trigger",
+        "Filters",
+        617.09375,
+        661.09375,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        683.09375,
+        700.09375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "job-card job-ledger-row",
+        "Cedar Labs\nPlatform Engin",
+        506.09375,
+        799.875,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        341.875,
+        358.875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "job-card job-ledger-row",
+        "Brightline Works\nProduct ",
+        322.875,
+        616.65625,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        636.65625,
+        653.65625,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "job-card job-ledger-row",
+        "Harborlight Systems\nData ",
+        506.65625,
+        800.4375,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        341.4375,
+        358.4375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "job-card job-ledger-row",
+        "Fieldnote Studio\nTechnica",
+        322.4375,
+        616.21875,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        636.21875,
+        653.21875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "job-card job-ledger-row",
+        "Example Systems Inc.\nClou",
+        488.21875,
+        800.1875,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        341.1875,
+        358.1875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "job-card job-ledger-row",
+        "Northstar Metrics\nSenior ",
+        322.1875,
+        650.34375,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Search tools and history",
+        668.34375,
+        713.34375,
+        "3px",
+        true
+      ]
+    ],
+    "after-320-Applications": [
+      [
+        "SELECT",
+        "",
+        "Select a profile\nMorgan E",
+        98,
+        142,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "New profile",
+        98,
+        142,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "English\nSpanish",
+        168,
+        212,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "",
+        159,
+        203,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "Resume first-run setup (3",
+        300,
+        344,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary",
+        "Log external application",
+        572.75,
+        612.75,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "app-view-btn is-active",
+        "List view",
+        751.75,
+        795.75,
+        "3px",
+        false
+      ],
+      [
+        "BUTTON",
+        "app-view-btn",
+        "Board view",
+        751.75,
+        795.75,
+        "3px",
+        false
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        341.34375,
+        358.34375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "job-card app-ledger-row-btn",
+        "Senior Data Analyst\nNorth",
+        365.34375,
+        501.125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "app-disclosure-trigger",
+        "Log an application comple",
+        364.875,
+        434.875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-quiet ui-button-small",
+        "Refresh all scores for th",
+        682.046875,
+        726.046875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Refresh readiness",
+        734.046875,
+        778.046875,
+        "3px",
+        false
+      ],
+      [
+        "SELECT",
+        "",
+        "All readiness groups\nNewl",
+        377.640625,
+        421.640625,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "pipeline-stage-count-item num",
+        "Needs scoring: 2",
+        431.640625,
+        475.640625,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "pipeline-stage-count-item num",
+        "Needs review: 2",
+        431.640625,
+        475.640625,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "pipeline-stage-count-item num",
+        "Ready to prepare: 2",
+        479.640625,
+        523.640625,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 2 rea",
+        704.421875,
+        740.421875,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 1 rea",
+        382.203125,
+        418.203125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Open existing application",
+        420.203125,
+        464.203125,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 2 rea",
+        650.984375,
+        686.984375,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 2 rea",
+        381.765625,
+        417.765625,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 1 rea",
+        606.546875,
+        642.546875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-small",
+        "Prepare application docum",
+        644.546875,
+        688.546875,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 1 rea",
+        441.328125,
+        477.328125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-small",
+        "Prepare application docum",
+        479.328125,
+        523.328125,
+        "3px",
+        true
+      ]
+    ],
+    "after-320-Pipeline": [
+      [
+        "SELECT",
+        "",
+        "Select a profile\nMorgan E",
+        98,
+        142,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "New profile",
+        98,
+        142,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "English\nSpanish",
+        168,
+        212,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "",
+        159,
+        203,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "Resume first-run setup (3",
+        300,
+        344,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-quiet ui-button-small",
+        "Refresh all scores for th",
+        452.890625,
+        496.890625,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Refresh readiness",
+        504.890625,
+        548.890625,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "All readiness groups\nNewl",
+        640.484375,
+        684.484375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "pipeline-stage-count-item num",
+        "Needs scoring: 2",
+        694.484375,
+        738.484375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "pipeline-stage-count-item num",
+        "Needs review: 2",
+        694.484375,
+        738.484375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "pipeline-stage-count-item num",
+        "Ready to prepare: 2",
+        742.484375,
+        786.484375,
+        "3px",
+        false
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 2 rea",
+        381.96875,
+        417.96875,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 1 rea",
+        528.953125,
+        564.953125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Open existing application",
+        566.953125,
+        610.953125,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 2 rea",
+        764.4375,
+        800.4375,
+        "3px",
+        false
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 2 rea",
+        382.421875,
+        418.421875,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 1 rea",
+        584.90625,
+        620.90625,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-small",
+        "Prepare application docum",
+        622.90625,
+        666.90625,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 1 rea",
+        763.890625,
+        799.890625,
+        "3px",
+        false
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-small",
+        "Prepare application docum",
+        377.890625,
+        421.890625,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Refresh history",
+        692.578125,
+        736.578125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Open application",
+        465.578125,
+        509.578125,
+        "3px",
+        true
+      ]
+    ],
+    "after-320-Activity": [
+      [
+        "SELECT",
+        "",
+        "Select a profile\nMorgan E",
+        68,
+        112,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "New profile",
+        68,
+        112,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "English\nSpanish",
+        138,
+        182,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "",
+        129,
+        173,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "Resume first-run setup (3",
+        270,
+        314,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Refresh activity",
+        418.5,
+        462.5,
+        "3px",
+        true
+      ],
+      [
+        "A",
+        "",
+        "History",
+        646.09375,
+        690.09375,
+        "3px",
+        true
+      ],
+      [
+        "A",
+        "",
+        "Operations",
+        646.09375,
+        690.09375,
+        "3px",
+        true
+      ],
+      [
+        "A",
+        "",
+        "System & retention",
+        646.09375,
+        690.09375,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        328.28125,
+        372.28125,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "All event types\nPROFILE_U",
+        402.28125,
+        446.28125,
+        "3px",
+        true
+      ],
+      [
+        "DIV",
+        "activity-audit-scroll",
+        "12/26/2026, 1:30:56 AM\n\u00b7\n",
+        458.28125,
+        540.46875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-quiet ui-button-small",
+        "Refresh company discovery",
+        383.9375,
+        415.9375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-quiet ui-button-small",
+        "Refresh progress",
+        384.421875,
+        416.421875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-quiet ui-button-small",
+        "Retry status load",
+        384.40625,
+        416.40625,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-quiet ui-button-small",
+        "Reload settings",
+        645.390625,
+        677.390625,
+        "3px",
+        true
+      ]
+    ],
+    "after-320-Diagnostics": [
+      [
+        "BUTTON",
+        "ui-button ui-button-quiet ui-button-default",
+        "Open Sources",
+        586.5,
+        630.5,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Refresh diagnostics",
+        586.5,
+        630.5,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Inspect failure",
+        377.640625,
+        421.640625,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Open Job",
+        429.640625,
+        473.640625,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Show 6 clear workflows",
+        590.890625,
+        634.890625,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Record limits and retenti",
+        663.890625,
+        707.890625,
+        "3px",
+        true
+      ]
+    ],
+    "after-320-Profile": [
+      [
+        "SELECT",
+        "",
+        "Select a profile\nMorgan E",
+        98,
+        142,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "New profile",
+        98,
+        142,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "English\nSpanish",
+        168,
+        212,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "",
+        159,
+        203,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "Resume first-run setup (3",
+        300,
+        344,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-default",
+        "Save profile",
+        545.28125,
+        585.28125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "",
+        "Career facts",
+        636.28125,
+        680.28125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "",
+        "Answers",
+        636.28125,
+        680.28125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "",
+        "Resumes",
+        636.28125,
+        680.28125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "",
+        "Contact",
+        684.28125,
+        728.28125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "",
+        "Preferences",
+        684.28125,
+        728.28125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "",
+        "Data & backup",
+        684.28125,
+        728.28125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Add fact",
+        380.03125,
+        420.03125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Remove",
+        449.03125,
+        481.03125,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Skill\nSummary\nExperience\n",
+        520.03125,
+        564.03125,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        603.03125,
+        647.03125,
+        "3px",
+        true
+      ],
+      [
+        "TEXTAREA",
+        "",
+        "",
+        686.03125,
+        761.03125,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        328.03125,
+        372.03125,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        390.03125,
+        407.03125,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        419.03125,
+        436.03125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Remove",
+        471.03125,
+        503.03125,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Skill\nSummary\nExperience\n",
+        542.03125,
+        586.03125,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        625.03125,
+        669.03125,
+        "3px",
+        true
+      ]
+    ],
+    "after-320-Settings": [
+      [
+        "SELECT",
+        "",
+        "Select a profile\nMorgan E",
+        98,
+        142,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "New profile",
+        98,
+        142,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "English\nSpanish",
+        168,
+        212,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "",
+        159,
+        203,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "Resume first-run setup (3",
+        300,
+        344,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Profile & backups",
+        501,
+        541,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-default",
+        "Save AI task settings",
+        379.875,
+        419.875,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Disabled\nOllama (local)",
+        592.46875,
+        636.46875,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Disabled\nOllama (local)\nO",
+        377.65625,
+        421.65625,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Disabled\nOllama (local)",
+        711.046875,
+        755.046875,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Disabled\nOllama (local)",
+        378.234375,
+        422.234375,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Disabled\nOllama (local)",
+        711.625,
+        755.625,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Disabled\nOllama (local)",
+        377.8125,
+        421.8125,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Disabled\nOllama (local)",
+        728,
+        772,
+        "3px",
+        false
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        327.859375,
+        371.859375,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        656.25,
+        700.25,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Preview AI work plan",
+        380.21875,
+        420.21875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-default",
+        "Save AI cost policy",
+        428.21875,
+        468.21875,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "All profile candidates",
+        589.609375,
+        633.609375,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        656.40625,
+        700.40625,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        656.203125,
+        700.203125,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        656,
+        700,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        655.796875,
+        699.796875,
+        "3px",
+        true
+      ]
+    ],
+    "after-390-Dashboard": [
+      [
+        "SELECT",
+        "",
+        "Select a profile\nMorgan E",
+        48,
+        92,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "New profile",
+        48,
+        92,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "English\nSpanish",
+        118,
+        162,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "",
+        109,
+        153,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "Resume first-run setup (3",
+        250,
+        294,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-default",
+        "Open jobs",
+        397.5,
+        441.5,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet dashboard-review-link",
+        "Review queue",
+        545.5,
+        589.5,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "dashboard-record-action",
+        "Platform Engineer\nCedar L",
+        619.5,
+        671.484375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "dashboard-record-action",
+        "Product Operations Lead\nB",
+        695.984375,
+        747.96875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "dashboard-record-action",
+        "Data Engineer\nHarborlight",
+        452.46875,
+        504.453125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "dashboard-record-action",
+        "Technical Writer\nFieldnot",
+        627.953125,
+        679.9375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "dashboard-record-action",
+        "Cloud Administrator\nExamp",
+        696.4375,
+        748.421875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Manage sources",
+        457.921875,
+        497.921875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Refresh metrics",
+        675.921875,
+        715.921875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "",
+        "Check all reminders",
+        558.109375,
+        602.109375,
+        "3px",
+        true
+      ]
+    ],
+    "after-390-Jobs": [
+      [
+        "SELECT",
+        "",
+        "Select a profile\nMorgan E",
+        68,
+        112,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "New profile",
+        68,
+        112,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "English\nSpanish",
+        138,
+        182,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "",
+        129,
+        173,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "Resume first-run setup (3",
+        270,
+        314,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Capture a job",
+        470.296875,
+        514.296875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-default",
+        "Refresh matches",
+        470.296875,
+        514.296875,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        567.296875,
+        611.296875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default jobs-filters-trigger",
+        "Filters",
+        567.296875,
+        611.296875,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        659.296875,
+        676.296875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "job-card job-ledger-row",
+        "Cedar Labs\nPlatform Engin",
+        550.296875,
+        844.078125,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        363.078125,
+        380.078125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "job-card job-ledger-row",
+        "Brightline Works\nProduct ",
+        344.078125,
+        637.859375,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        657.859375,
+        674.859375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "job-card job-ledger-row",
+        "Harborlight Systems\nData ",
+        549.859375,
+        843.640625,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        363.640625,
+        380.640625,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "job-card job-ledger-row",
+        "Fieldnote Studio\nTechnica",
+        344.640625,
+        638.421875,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        658.421875,
+        675.421875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "job-card job-ledger-row",
+        "Example Systems Inc.\nClou",
+        532.421875,
+        844.390625,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        363.390625,
+        380.390625,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "job-card job-ledger-row",
+        "Northstar Metrics\nSenior ",
+        344.390625,
+        656.359375,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Search tools and history",
+        674.359375,
+        719.359375,
+        "3px",
+        true
+      ]
+    ],
+    "after-390-Applications": [
+      [
+        "SELECT",
+        "",
+        "Select a profile\nMorgan E",
+        68,
+        112,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "New profile",
+        68,
+        112,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "English\nSpanish",
+        138,
+        182,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "",
+        129,
+        173,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "Resume first-run setup (3",
+        270,
+        314,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary",
+        "Log external application",
+        518,
+        558,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "app-view-btn is-active",
+        "List view",
+        697,
+        741,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "app-view-btn",
+        "Board view",
+        697,
+        741,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        363.59375,
+        380.59375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "job-card app-ledger-row-btn",
+        "Senior Data Analyst\nNorth",
+        387.59375,
+        523.375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "app-disclosure-trigger",
+        "Log an application comple",
+        387.125,
+        457.125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-quiet ui-button-small",
+        "Refresh all scores for th",
+        684,
+        728,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Refresh readiness",
+        736,
+        780,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "All readiness groups\nNewl",
+        399.59375,
+        443.59375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "pipeline-stage-count-item num",
+        "Needs scoring: 2",
+        453.59375,
+        497.59375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "pipeline-stage-count-item num",
+        "Needs review: 2",
+        453.59375,
+        497.59375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "pipeline-stage-count-item num",
+        "Ready to prepare: 2",
+        453.59375,
+        497.59375,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 2 rea",
+        678.375,
+        714.375,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 1 rea",
+        808.15625,
+        844.15625,
+        "3px",
+        false
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Open existing application",
+        400.15625,
+        444.15625,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 2 rea",
+        630.9375,
+        666.9375,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 2 rea",
+        794.71875,
+        830.71875,
+        "3px",
+        false
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 1 rea",
+        403.5,
+        439.5,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-small",
+        "Prepare application docum",
+        441.5,
+        485.5,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 1 rea",
+        611.28125,
+        647.28125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-small",
+        "Prepare application docum",
+        649.28125,
+        693.28125,
+        "3px",
+        true
+      ]
+    ],
+    "after-390-Pipeline": [
+      [
+        "SELECT",
+        "",
+        "Select a profile\nMorgan E",
+        68,
+        112,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "New profile",
+        68,
+        112,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "English\nSpanish",
+        138,
+        182,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "",
+        129,
+        173,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "Resume first-run setup (3",
+        270,
+        314,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-quiet ui-button-small",
+        "Refresh all scores for th",
+        402.59375,
+        446.59375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Refresh readiness",
+        402.59375,
+        446.59375,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "All readiness groups\nNewl",
+        538.1875,
+        582.1875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "pipeline-stage-count-item num",
+        "Needs scoring: 2",
+        592.1875,
+        636.1875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "pipeline-stage-count-item num",
+        "Needs review: 2",
+        592.1875,
+        636.1875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "pipeline-stage-count-item num",
+        "Ready to prepare: 2",
+        592.1875,
+        636.1875,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 2 rea",
+        798.671875,
+        834.671875,
+        "3px",
+        false
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 1 rea",
+        403.65625,
+        439.65625,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Open existing application",
+        441.65625,
+        485.65625,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 2 rea",
+        650.140625,
+        686.140625,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 2 rea",
+        797.125,
+        833.125,
+        "3px",
+        false
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 1 rea",
+        403.609375,
+        439.609375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-small",
+        "Prepare application docum",
+        441.609375,
+        485.609375,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Readiness details \u00b7 1 rea",
+        594.59375,
+        630.59375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-small",
+        "Prepare application docum",
+        632.59375,
+        676.59375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Refresh history",
+        399.734375,
+        443.734375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Open application",
+        583.734375,
+        627.734375,
+        "3px",
+        true
+      ]
+    ],
+    "after-390-Activity": [
+      [
+        "SELECT",
+        "",
+        "Select a profile\nMorgan E",
+        68,
+        112,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "New profile",
+        68,
+        112,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "English\nSpanish",
+        138,
+        182,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "",
+        129,
+        173,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "Resume first-run setup (3",
+        270,
+        314,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Refresh activity",
+        418.5,
+        462.5,
+        "3px",
+        true
+      ],
+      [
+        "A",
+        "",
+        "History",
+        629.296875,
+        673.296875,
+        "3px",
+        true
+      ],
+      [
+        "A",
+        "",
+        "Operations",
+        629.296875,
+        673.296875,
+        "3px",
+        true
+      ],
+      [
+        "A",
+        "",
+        "System & retention",
+        629.296875,
+        673.296875,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        350.484375,
+        394.484375,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "All event types\nPROFILE_U",
+        424.484375,
+        468.484375,
+        "3px",
+        true
+      ],
+      [
+        "DIV",
+        "activity-audit-scroll",
+        "12/26/2026, 1:30:56 AM\n\u00b7\n",
+        480.484375,
+        562.671875,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-quiet ui-button-small",
+        "Refresh company discovery",
+        406.34375,
+        438.34375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-quiet ui-button-small",
+        "Refresh progress",
+        406.03125,
+        438.03125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-quiet ui-button-small",
+        "Retry status load",
+        406.125,
+        438.125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-quiet ui-button-small",
+        "Reload settings",
+        647.3125,
+        679.3125,
+        "3px",
+        true
+      ]
+    ],
+    "after-390-Diagnostics": [
+      [
+        "BUTTON",
+        "ui-button ui-button-quiet ui-button-default",
+        "Open Sources",
+        565.5,
+        609.5,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Refresh diagnostics",
+        565.5,
+        609.5,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Inspect failure",
+        400.453125,
+        444.453125,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Open Job",
+        452.453125,
+        496.453125,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Show 6 clear workflows",
+        613.703125,
+        657.703125,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "Record limits and retenti",
+        686.703125,
+        730.703125,
+        "3px",
+        true
+      ]
+    ],
+    "after-390-Profile": [
+      [
+        "SELECT",
+        "",
+        "Select a profile\nMorgan E",
+        68,
+        112,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "New profile",
+        68,
+        112,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "English\nSpanish",
+        138,
+        182,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "",
+        129,
+        173,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "Resume first-run setup (3",
+        270,
+        314,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-default",
+        "Save profile",
+        502.5,
+        542.5,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "",
+        "Career facts",
+        605.5,
+        649.5,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "",
+        "Answers",
+        605.5,
+        649.5,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "",
+        "Resumes",
+        605.5,
+        649.5,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "",
+        "Contact",
+        605.5,
+        649.5,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "",
+        "Preferences",
+        653.5,
+        697.5,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "",
+        "Data & backup",
+        653.5,
+        697.5,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Add fact",
+        401.5,
+        441.5,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Remove",
+        470.5,
+        502.5,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Skill\nSummary\nExperience\n",
+        541.5,
+        585.5,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        624.5,
+        668.5,
+        "3px",
+        true
+      ],
+      [
+        "TEXTAREA",
+        "",
+        "",
+        707.5,
+        782.5,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        699.5,
+        743.5,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        726.5,
+        743.5,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        726.5,
+        743.5,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-small",
+        "Remove",
+        778.5,
+        810.5,
+        "3px",
+        false
+      ],
+      [
+        "SELECT",
+        "",
+        "Skill\nSummary\nExperience\n",
+        399.5,
+        443.5,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        482.5,
+        526.5,
+        "3px",
+        true
+      ]
+    ],
+    "after-390-Settings": [
+      [
+        "SELECT",
+        "",
+        "Select a profile\nMorgan E",
+        68,
+        112,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "New profile",
+        68,
+        112,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "English\nSpanish",
+        138,
+        182,
+        "3px",
+        true
+      ],
+      [
+        "SUMMARY",
+        "",
+        "",
+        129,
+        173,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "quiet",
+        "Resume first-run setup (3",
+        270,
+        314,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Profile & backups",
+        446.25,
+        486.25,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-default",
+        "Save AI task settings",
+        402.125,
+        442.125,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Disabled\nOllama (local)",
+        614.71875,
+        658.71875,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Disabled\nOllama (local)\nO",
+        399.90625,
+        443.90625,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Disabled\nOllama (local)",
+        733.296875,
+        777.296875,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Disabled\nOllama (local)",
+        400.484375,
+        444.484375,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Disabled\nOllama (local)",
+        733.875,
+        777.875,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Disabled\nOllama (local)",
+        400.0625,
+        444.0625,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "Disabled\nOllama (local)",
+        750.25,
+        794.25,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        350.015625,
+        394.015625,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        699.609375,
+        743.609375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-secondary ui-button-default",
+        "Preview AI work plan",
+        402.484375,
+        442.484375,
+        "3px",
+        true
+      ],
+      [
+        "BUTTON",
+        "ui-button ui-button-primary ui-button-default",
+        "Save AI cost policy",
+        402.484375,
+        442.484375,
+        "3px",
+        true
+      ],
+      [
+        "SELECT",
+        "",
+        "All profile candidates",
+        544.078125,
+        588.078125,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        656.875,
+        700.875,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        699.671875,
+        743.671875,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        700.46875,
+        744.46875,
+        "3px",
+        true
+      ],
+      [
+        "INPUT",
+        "",
+        "",
+        700.265625,
+        744.265625,
+        "3px",
+        true
+      ]
+    ]
+  },
+  []
+]

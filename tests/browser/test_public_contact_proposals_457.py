@@ -232,17 +232,29 @@ class PublicContactProposalsBrowserTests(unittest.TestCase):
                     self.assertEqual(factory.closed, [PUBLIC_TEAM_URL])
 
                     expect(dialog).to_be_hidden()
-                    source_results = proposals.get_by_role("region", name="Public source results", exact=True)
-                    expect(source_results).to_contain_text("careers-team")
-                    expect(source_results).to_contain_text("Fetched")
-                    expect(source_results).to_contain_text("SOURCE_HOST_BLOCKED")
-                    expect(source_results).to_contain_text("SOURCE_NOT_ENABLED")
-
+                    results_disclosure = proposals.locator("details.proposal-source-results-disclosure")
+                    self.assertFalse(results_disclosure.evaluate("details => details.open"))
                     expect(proposals).to_contain_text("Riley Example")
                     expect(proposals).to_contain_text(PUBLIC_TEAM_URL)
                     expect(proposals).to_contain_text("Public source: careers-team")
                     expect(proposals).to_contain_text("Uncertainty: LOW")
                     expect(proposals).to_contain_text("Awaiting review")
+                    results_summary = results_disclosure.locator(":scope > summary")
+                    expect(results_summary).to_contain_text("Public source results")
+                    expect(results_summary).to_contain_text("3")
+                    results_summary.focus()
+                    page.keyboard.press("Enter")
+                    self.assertTrue(results_disclosure.evaluate("details => details.open"))
+                    focus = results_summary.evaluate(
+                        "node => ({outlineStyle: getComputedStyle(node).outlineStyle, "
+                        "outlineWidth: getComputedStyle(node).outlineWidth})")
+                    self.assertEqual(focus, {"outlineStyle": "solid", "outlineWidth": "3px"})
+                    source_results = proposals.get_by_role("region", name="Public source results", exact=True)
+                    expect(source_results).to_be_visible()
+                    expect(source_results).to_contain_text("careers-team")
+                    expect(source_results).to_contain_text("Fetched")
+                    expect(source_results).to_contain_text("SOURCE_HOST_BLOCKED")
+                    expect(source_results).to_contain_text("SOURCE_NOT_ENABLED")
 
                     with page.expect_response(lambda response:
                         response.request.method == "POST"

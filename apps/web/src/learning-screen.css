@@ -1,4 +1,4 @@
-/* Career Ledger Learning screen (#1854): token-only ruled layout, zero raw colors. */
+/* Career Ledger Learning screen (#1854, item 67): token-only ruled layout, zero raw colors. */
 .learning-ledger {
   min-width: 0;
   color: var(--color-text);
@@ -73,11 +73,406 @@
   max-width: 75ch;
 }
 
-/* Slim ruled learning-plan band (no tinted box competing with status semantics). */
-.learning-plan-region {
-  margin: 0 0 var(--space-4);
-  padding: var(--space-3) 0;
+/* Loading state helper paired with SkeletonRows. */
+.learning-loading-status {
+  margin: 0 0 var(--space-3);
+  font-size: var(--type-sm);
+  color: var(--color-muted);
+}
+
+/* Ruled LedgerSection tuning inside Learning. Keeps deterministic evidence first. */
+.learning-ledger .ledger-section {
+  margin-bottom: var(--space-4);
+  border-top: 0;
+}
+
+.learning-ledger .ledger-section-heading {
+  padding: 0 0 var(--space-3);
+  align-items: flex-start;
+}
+
+.learning-ledger .ledger-section-heading h2 {
+  font-size: var(--type-section);
+}
+
+.learning-ledger .ledger-section-heading p {
+  font-size: var(--type-xs);
+  line-height: var(--line-row);
+  color: var(--color-muted);
+  max-width: 72ch;
+}
+
+.learning-ledger .ledger-section-action {
+  max-width: 100%;
+}
+
+/* Native, keyboard-operable disclosure summaries with a visible focus ring. */
+.learning-guide {
+  margin: 0;
+  max-width: 100%;
+  font-size: var(--type-xs);
+}
+
+.learning-guide summary,
+.learning-counts-details summary,
+.learning-evidence-details summary {
+  cursor: pointer;
+  display: list-item;
+  list-style-position: inside;
+  width: fit-content;
+  max-width: 100%;
+  padding: var(--space-2) 0;
+  font-size: var(--type-sm);
+  line-height: var(--line-row);
+  font-weight: var(--weight-label);
+  color: var(--color-link);
+}
+
+.learning-guide summary {
+  white-space: nowrap;
+}
+
+.learning-guide summary:hover,
+.learning-counts-details summary:hover,
+.learning-evidence-details summary:hover {
+  text-decoration: underline;
+  text-underline-offset: 0.15em;
+}
+
+.learning-guide summary:focus-visible,
+.learning-counts-details summary:focus-visible,
+.learning-evidence-details summary:focus-visible {
+  outline: 3px solid var(--color-focus);
+  outline-offset: 2px;
+  border-radius: var(--radius-row);
+}
+
+.learning-guide[open] {
+  width: 100%;
+  max-width: 460px;
+  margin-top: var(--space-1);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+}
+
+.learning-guide-body {
+  display: grid;
+  gap: var(--space-2);
+  margin-top: var(--space-2);
+  max-width: 74ch;
+}
+
+.learning-guide-body p {
+  margin: 0;
+  font-size: var(--type-xs);
+  line-height: var(--line-body);
+  color: var(--color-muted);
+}
+
+/* Column header for desktop ruled skill rows. */
+.learning-table-head {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.9fr) minmax(0, 1.35fr);
+  gap: var(--space-6);
+  padding: var(--space-2) 0;
+  border-top: 1px solid var(--color-border);
   border-bottom: 1px solid var(--color-border);
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-muted);
+}
+
+/* Ruled skill rows: no nested shadows, generous but compact vertical separation. */
+.learning-skill-list {
+  display: grid;
+}
+
+.learning-skill-row {
+  padding: var(--space-4) 0;
+  border-bottom: 1px solid var(--color-border);
+  display: grid;
+  gap: var(--space-3);
+  min-width: 0;
+}
+
+.learning-skill-main {
+  display: grid;
+  grid-template-columns: minmax(220px, 0.9fr) minmax(0, 1.35fr);
+  gap: var(--space-6);
+  align-items: start;
+  min-width: 0;
+}
+
+.learning-skill-identity {
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.learning-skill-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.learning-skill-title-row h3 {
+  margin: 0;
+  font-size: var(--type-detail);
+  font-weight: var(--weight-title);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.learning-skill-summary {
+  margin: 0;
+  font-size: var(--type-sm);
+  line-height: var(--line-row);
+  color: var(--color-text);
+  max-width: 58ch;
+}
+
+.learning-skill-activity {
+  margin: 0;
+  font-size: var(--type-xs);
+  line-height: var(--line-row);
+  color: var(--color-muted);
+  max-width: 58ch;
+}
+
+.learning-activity-label {
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+}
+
+/* Signal meter bars — single calm accent with high-contrast track border. */
+.learning-skill-signals {
+  display: grid;
+  gap: var(--space-2);
+  padding: var(--space-3) var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+  min-width: 0;
+}
+
+.learning-signal {
+  display: grid;
+  grid-template-columns: minmax(168px, 1fr) minmax(90px, 1.8fr) auto;
+  align-items: center;
+  gap: var(--space-3);
+  font-size: var(--type-xs);
+  color: var(--color-text);
+}
+
+.learning-signal-label {
+  font-weight: var(--weight-control);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.learning-signal meter {
+  width: 100%;
+  height: 12px;
+  border: 1px solid var(--color-border-control);
+  border-radius: var(--radius-row);
+  background: var(--color-surface-raised);
+  overflow: hidden;
+  accent-color: var(--color-primary);
+}
+
+.learning-signal meter::-webkit-meter-bar {
+  background: var(--color-surface-raised);
+  border: 0;
+  border-radius: var(--radius-row);
+}
+
+.learning-signal meter::-webkit-meter-optimum-value,
+.learning-signal meter::-webkit-meter-suboptimum-value,
+.learning-signal meter::-webkit-meter-even-less-good-value {
+  background: var(--color-primary);
+  border-radius: 2px;
+}
+
+.learning-signal meter::-moz-meter-bar {
+  background: var(--color-primary);
+  border-radius: 2px;
+}
+
+.learning-signal output {
+  min-width: 4.5ch;
+  text-align: right;
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  color: var(--color-muted);
+  font-variant-numeric: tabular-nums;
+  white-space: nowrap;
+}
+
+/* Compact optional evidence disclosures kept in the row's action line. */
+.learning-skill-disclosures {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: flex-start;
+  gap: 0 var(--space-5);
+  min-width: 0;
+}
+
+.learning-skill-disclosures details {
+  min-width: 0;
+}
+
+.learning-skill-disclosures details[open] {
+  flex: 1 1 100%;
+}
+
+.learning-counts-details,
+.learning-evidence-details {
+  margin: 0;
+}
+
+/* Grouped job evidence counts and reported history stay compact and optional. */
+.learning-counts-body {
+  display: grid;
+  grid-template-columns: minmax(0, 1.35fr) minmax(0, 1fr);
+  gap: var(--space-4);
+  margin-top: var(--space-2);
+  padding: var(--space-4);
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+}
+
+.learning-count-group {
+  min-width: 0;
+}
+
+.learning-count-group h4 {
+  margin: 0 0 var(--space-2);
+  font-size: var(--type-xs);
+  line-height: var(--line-row);
+  font-weight: var(--weight-label);
+  color: var(--color-text);
+}
+
+.learning-skill-metrics {
+  display: grid;
+  grid-template-columns: repeat(3, minmax(0, 1fr));
+  gap: var(--space-3) var(--space-4);
+  margin: 0;
+  padding: 0;
+}
+
+.learning-skill-metrics.is-history {
+  grid-template-columns: repeat(2, minmax(0, 1fr));
+}
+
+.learning-skill-metrics > div {
+  display: grid;
+  gap: 2px;
+  min-width: 0;
+  align-content: start;
+}
+
+.learning-skill-metrics > .learning-metric-wide {
+  grid-column: 1 / -1;
+}
+
+.learning-skill-metrics dt {
+  font-size: var(--type-xs);
+  font-weight: var(--weight-body);
+  line-height: var(--line-row);
+  color: var(--color-muted);
+}
+
+.learning-skill-metrics dd {
+  margin: 0;
+  font-size: var(--type-xs);
+  font-weight: var(--weight-label);
+  line-height: var(--line-row);
+  color: var(--color-text);
+  overflow-wrap: anywhere;
+}
+
+.learning-count-note {
+  margin: var(--space-2) 0 0;
+  font-size: var(--type-xs);
+  line-height: var(--line-row);
+  color: var(--color-muted);
+  max-width: 46ch;
+}
+
+/* Evidence jobs disclosure. */
+.learning-evidence-list {
+  list-style: none;
+  margin: var(--space-2) 0 0;
+  padding: 0;
+  border: 1px solid var(--color-border);
+  border-radius: var(--radius-group);
+  background: var(--color-surface);
+}
+
+.learning-evidence-item {
+  padding: var(--space-2) var(--space-3);
+  border-bottom: 1px solid var(--color-border);
+  display: grid;
+  gap: var(--space-1);
+  min-width: 0;
+}
+
+.learning-evidence-item:last-child {
+  border-bottom: 0;
+}
+
+.learning-evidence-head {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: baseline;
+  gap: var(--space-1);
+  font-size: var(--type-sm);
+  color: var(--color-text);
+}
+
+.learning-evidence-head span {
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+}
+
+.learning-evidence-item p {
+  margin: 0;
+  font-size: var(--type-xs);
+  line-height: var(--line-row);
+  color: var(--color-muted);
+}
+
+.learning-evidence-flags {
+  display: flex;
+  flex-wrap: wrap;
+  gap: var(--space-2);
+  margin-top: var(--space-1);
+}
+
+.learning-evidence-cap {
+  margin: var(--space-2) 0 0;
+  font-size: var(--type-xs);
+  color: var(--color-muted);
+}
+
+.learning-footer-note {
+  margin: var(--space-3) 0 var(--space-5);
+  font-size: var(--type-xs);
+  line-height: var(--line-row);
+  color: var(--color-muted);
+  max-width: 75ch;
+}
+
+/* Optional suggested-improvement band, kept clearly separate from deterministic evidence. */
+.learning-plan-region {
+  margin: 0;
+  padding: var(--space-4) 0 0;
+  border-top: 1px solid var(--color-border);
 }
 
 .learning-plan-bar {
@@ -92,15 +487,22 @@
   flex: 1;
 }
 
-.learning-plan-copy h3 {
+.learning-plan-title-row {
+  display: flex;
+  flex-wrap: wrap;
+  align-items: center;
+  gap: var(--space-2);
+}
+
+.learning-plan-title-row h3 {
   margin: 0;
-  font-size: var(--type-sm);
-  font-weight: var(--weight-label);
+  font-size: var(--type-detail);
+  font-weight: var(--weight-title);
   color: var(--color-text);
 }
 
 .learning-plan-copy p {
-  margin: 2px 0 0;
+  margin: var(--space-1) 0 0;
   font-size: var(--type-xs);
   line-height: var(--line-row);
   color: var(--color-muted);
@@ -175,326 +577,6 @@
   border-bottom: 0;
 }
 
-/* Loading state helper paired with SkeletonRows. */
-.learning-loading-status {
-  margin: 0 0 var(--space-3);
-  font-size: var(--type-sm);
-  color: var(--color-muted);
-}
-
-/* Ruled LedgerSection tuning inside Learning. */
-.learning-ledger .ledger-section {
-  margin-bottom: var(--space-6);
-  border-top: 0;
-}
-
-.learning-ledger .ledger-section-heading {
-  padding: 0 0 var(--space-3);
-  align-items: flex-start;
-}
-
-.learning-ledger .ledger-section-heading h2 {
-  font-size: var(--type-section);
-}
-
-.learning-ledger .ledger-section-heading p {
-  font-size: var(--type-xs);
-  color: var(--color-muted);
-  max-width: 72ch;
-}
-
-/* Collapsible "How to read this heatmap" disclosure (replaces tall tinted card). */
-.learning-guide {
-  margin: 0;
-  font-size: var(--type-xs);
-}
-
-.learning-guide summary {
-  cursor: pointer;
-  padding: var(--space-1) 0;
-  font-size: var(--type-sm);
-  font-weight: var(--weight-label);
-  color: var(--color-link);
-  list-style-position: inside;
-  white-space: nowrap;
-}
-
-.learning-guide summary:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
-}
-
-.learning-guide[open] {
-  width: 100%;
-  max-width: 460px;
-  margin-top: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-group);
-  background: var(--color-surface);
-}
-
-.learning-guide-body {
-  display: grid;
-  gap: var(--space-2);
-  margin-top: var(--space-2);
-  max-width: 74ch;
-}
-
-.learning-guide-body p {
-  margin: 0;
-  font-size: var(--type-xs);
-  line-height: var(--line-body);
-  color: var(--color-muted);
-}
-
-/* Column header for desktop ruled skill rows. */
-.learning-table-head {
-  display: grid;
-  grid-template-columns: minmax(220px, 0.9fr) minmax(0, 1.35fr);
-  gap: var(--space-6);
-  padding: var(--space-2) 0;
-  border-top: 1px solid var(--color-border);
-  border-bottom: 1px solid var(--color-border);
-  font-size: var(--type-xs);
-  font-weight: var(--weight-label);
-  color: var(--color-muted);
-}
-
-/* Ruled skill rows: no nested borders/shadows, generous vertical separation. */
-.learning-skill-list {
-  display: grid;
-}
-
-.learning-skill-row {
-  padding: var(--space-5) 0;
-  border-bottom: 1px solid var(--color-border);
-  display: grid;
-  gap: var(--space-4);
-  min-width: 0;
-}
-
-.learning-skill-main {
-  display: grid;
-  grid-template-columns: minmax(220px, 0.9fr) minmax(0, 1.35fr);
-  gap: var(--space-6);
-  align-items: start;
-  min-width: 0;
-}
-
-.learning-skill-identity {
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.learning-skill-title-row {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: center;
-  gap: var(--space-2);
-}
-
-.learning-skill-title-row h3 {
-  margin: 0;
-  font-size: var(--type-detail);
-  font-weight: var(--weight-title);
-  color: var(--color-text);
-  overflow-wrap: anywhere;
-}
-
-.learning-skill-summary {
-  margin: 0;
-  font-size: var(--type-sm);
-  line-height: var(--line-row);
-  color: var(--color-text);
-  max-width: 58ch;
-}
-
-.learning-skill-activity {
-  margin: 0;
-  font-size: var(--type-xs);
-  line-height: var(--line-row);
-  color: var(--color-muted);
-  max-width: 58ch;
-}
-
-/* Signal meter bars — single calm accent with high-contrast track border. */
-.learning-skill-signals {
-  display: grid;
-  gap: var(--space-2);
-  padding: var(--space-3) var(--space-4);
-  border: 1px solid var(--color-border);
-  border-radius: var(--radius-group);
-  background: var(--color-surface);
-  min-width: 0;
-}
-
-.learning-signal {
-  display: grid;
-  grid-template-columns: minmax(168px, 1fr) minmax(90px, 1.8fr) auto;
-  align-items: center;
-  gap: var(--space-3);
-  font-size: var(--type-xs);
-  color: var(--color-text);
-}
-
-.learning-signal-label {
-  font-weight: var(--weight-control);
-  color: var(--color-text);
-  overflow-wrap: anywhere;
-}
-
-.learning-signal meter {
-  width: 100%;
-  height: 12px;
-  border: 1px solid var(--color-border-control);
-  border-radius: var(--radius-row);
-  background: var(--color-surface-raised);
-  overflow: hidden;
-  accent-color: var(--color-primary);
-}
-
-.learning-signal meter::-webkit-meter-bar {
-  background: var(--color-surface-raised);
-  border: 0;
-  border-radius: var(--radius-row);
-}
-
-.learning-signal meter::-webkit-meter-optimum-value,
-.learning-signal meter::-webkit-meter-suboptimum-value,
-.learning-signal meter::-webkit-meter-even-less-good-value {
-  background: var(--color-primary);
-  border-radius: 2px;
-}
-
-.learning-signal meter::-moz-meter-bar {
-  background: var(--color-primary);
-  border-radius: 2px;
-}
-
-.learning-signal output {
-  min-width: 4.5ch;
-  text-align: right;
-  font-size: var(--type-xs);
-  font-weight: var(--weight-label);
-  color: var(--color-muted);
-  font-variant-numeric: tabular-nums;
-  white-space: nowrap;
-}
-
-/* Compact 4-column metric matrix (2 clean rows of 4 instead of tall vertical stack). */
-.learning-skill-metrics {
-  display: grid;
-  grid-template-columns: repeat(4, minmax(0, 1fr));
-  gap: var(--space-3) var(--space-4);
-  margin: 0;
-  padding: var(--space-3) 0 0;
-  border-top: 1px solid var(--color-border);
-}
-
-.learning-skill-metrics > div {
-  display: grid;
-  gap: 2px;
-  min-width: 0;
-  align-content: start;
-}
-
-.learning-skill-metrics dt {
-  font-size: var(--type-xs);
-  font-weight: var(--weight-body);
-  line-height: var(--line-row);
-  color: var(--color-muted);
-}
-
-.learning-skill-metrics dd {
-  margin: 0;
-  font-size: var(--type-xs);
-  font-weight: var(--weight-label);
-  line-height: var(--line-row);
-  color: var(--color-text);
-  overflow-wrap: anywhere;
-}
-
-/* Evidence jobs disclosure. */
-.learning-evidence-details {
-  margin: 0;
-}
-
-.learning-evidence-details summary {
-  cursor: pointer;
-  display: inline-block;
-  padding: var(--space-1) 0;
-  font-size: var(--type-xs);
-  font-weight: var(--weight-label);
-  color: var(--color-link);
-}
-
-.learning-evidence-details summary:hover {
-  text-decoration: underline;
-  text-underline-offset: 0.15em;
-}
-
-.learning-evidence-list {
-  list-style: none;
-  margin: var(--space-2) 0 0;
-  padding: 0;
-  border-top: 1px solid var(--color-border);
-  background: var(--color-surface);
-  border-inline: 1px solid var(--color-border);
-  border-radius: var(--radius-group);
-}
-
-.learning-evidence-item {
-  padding: var(--space-3) var(--space-4);
-  border-bottom: 1px solid var(--color-border);
-  display: grid;
-  gap: var(--space-1);
-  min-width: 0;
-}
-
-.learning-evidence-head {
-  display: flex;
-  flex-wrap: wrap;
-  align-items: baseline;
-  gap: var(--space-1);
-  font-size: var(--type-sm);
-  color: var(--color-text);
-}
-
-.learning-evidence-head span {
-  font-size: var(--type-xs);
-  color: var(--color-muted);
-}
-
-.learning-evidence-item p {
-  margin: 0;
-  font-size: var(--type-xs);
-  line-height: var(--line-row);
-  color: var(--color-muted);
-}
-
-.learning-evidence-flags {
-  display: flex;
-  flex-wrap: wrap;
-  gap: var(--space-2);
-  margin-top: var(--space-1);
-}
-
-.learning-evidence-cap {
-  margin: var(--space-2) 0 0;
-  font-size: var(--type-xs);
-  color: var(--color-muted);
-}
-
-.learning-footer-note {
-  margin: var(--space-4) 0 0;
-  font-size: var(--type-xs);
-  line-height: var(--line-row);
-  color: var(--color-muted);
-  max-width: 75ch;
-}
-
 @media (max-width: 1100px) {
   .learning-scope-strip {
     grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -509,8 +591,8 @@
     gap: var(--space-3);
   }
 
-  .learning-skill-metrics {
-    grid-template-columns: repeat(2, minmax(0, 1fr));
+  .learning-counts-body {
+    grid-template-columns: minmax(0, 1fr);
   }
 
   .learning-plan-themes {
@@ -556,13 +638,33 @@
     gap: var(--space-2) var(--space-3);
   }
 
+  .learning-skill-metrics.is-history {
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+  }
+
+  .learning-counts-body {
+    padding: var(--space-3);
+  }
+
   .learning-ledger .ledger-section-heading {
     flex-direction: column;
     gap: var(--space-2);
   }
 
+  .learning-guide summary,
+  .learning-counts-details summary,
+  .learning-evidence-details summary {
+    min-height: var(--height-control-touch);
+    padding: var(--space-3) 0;
+    white-space: normal;
+  }
+
   .learning-guide summary {
     white-space: normal;
+  }
+
+  .learning-skill-disclosures {
+    gap: 0 var(--space-4);
   }
 }
 
@@ -586,5 +688,14 @@
   .learning-signal meter {
     grid-column: 1 / -1;
     grid-row: 2;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .learning-ledger,
+  .learning-ledger * {
+    scroll-behavior: auto !important;
+    transition: none !important;
+    animation: none !important;
   }
 }

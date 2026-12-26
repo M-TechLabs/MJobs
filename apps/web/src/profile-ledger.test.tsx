@@ -423,3 +423,204 @@ describe('MJ-REQ-107 legal declarations', () => {
     host.remove();
   });
 });
+
+describe('Profile management layout (item 67)', () => {
+  it('puts current selection, saved state, section navigation and the single save action in the management rail', () => {
+    const html = renderToStaticMarkup(<ProfileLedger {...makeProps()} />);
+
+    expect(html).toContain('class="profile-management-layout"');
+    expect(html).toContain('<aside class="profile-management-rail" aria-label="Profile management"');
+    expect(html).toContain('<form id="profile-editor-form" class="profile-editor-form" aria-label="Profile editor"');
+    expect(html).toMatch(/<button type="submit" form="profile-editor-form" class="ui-button ui-button-primary ui-button-default"[^>]*>Save profile<\/button>/);
+    expect((html.match(/Save profile/g) || [])).toHaveLength(1);
+    expect(html).toContain('class="profile-scope-active"');
+    expect(html).toContain('<dt>Active profile</dt><dd>Morgan Example</dd>');
+    expect(html).toContain('class="profile-status-row"');
+    expect(html).toContain('Saved profile');
+    expect(html).toMatch(/<button type="button" aria-current="location">Career facts<\/button>/);
+  });
+
+  it('distinguishes saved, unsaved, loading and new profile states', () => {
+    const saved = renderToStaticMarkup(<ProfileLedger {...makeProps()} />);
+    expect(saved).toContain('Saved profile');
+
+    const dirty = renderToStaticMarkup(
+      <ProfileLedger {...makeProps({
+        editor: makeProfile({ name: 'Morgan Updated' }),
+        baseline: makeProfile(),
+      })}
+      />,
+    );
+    expect(dirty).toContain('Unsaved changes');
+    expect(dirty).not.toContain('Saved profile</span>');
+
+    const loading = renderToStaticMarkup(
+      <ProfileLedger {...makeProps({ editor: makeProfile({ id: 'other-profile' }) })} />,
+    );
+    expect(loading).toContain('Loading profile');
+
+    const newProfileEditor = makeProfile({ id: '', name: '', email: '', facts: [], answers: [] });
+    const newProfile = renderToStaticMarkup(
+      <ProfileLedger {...makeProps({
+        profileId: '',
+        profileSaved: false,
+        editor: newProfileEditor,
+        baseline: null,
+      })}
+      />,
+    );
+    expect(newProfile).toContain('New profile');
+    expect(newProfile).toContain('<dt>Active profile</dt><dd>New unsaved profile</dd>');
+    expect(newProfile).toMatch(/<button type="button" aria-current="location">Contact<\/button>/);
+  });
+
+  it('moves the current-section marker on navigation and keeps focus on the target section', () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    try {
+      act(() => {
+        root.render(<ProfileLedger {...makeProps()} />);
+      });
+      const answersButton = Array.from(host.querySelectorAll<HTMLButtonElement>('.profile-section-nav button'))
+        .find(button => button.textContent === 'Answers');
+      expect(answersButton).toBeTruthy();
+      expect(answersButton?.getAttribute('aria-current')).toBeNull();
+      act(() => {
+        answersButton!.click();
+      });
+      expect(answersButton?.getAttribute('aria-current')).toBe('location');
+      expect(document.activeElement?.id).toBe('profile-answers');
+      const factsButton = Array.from(host.querySelectorAll<HTMLButtonElement>('.profile-section-nav button'))
+        .find(button => button.textContent === 'Career facts');
+      expect(factsButton?.getAttribute('aria-current')).toBeNull();
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('keeps the jumped section current when the previous section still spans the scroll probe', async () => {
+    (globalThis as { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
+    const host = document.createElement('div');
+    document.body.appendChild(host);
+    const root = createRoot(host);
+    const setRect = (id: string, top: number, height = 600) => {
+      const element = host.querySelector<HTMLElement>(`#${id}`)!;
+      Object.defineProperty(element, 'getBoundingClientRect', {
+        configurable: true,
+        value: () => ({
+          x: 0, y: top, top, left: 0, right: 500, bottom: top + height,
+          width: 500, height, toJSON: () => undefined,
+        }),
+      });
+    };
+    try {
+      act(() => {
+        root.render(<ProfileLedger {...makeProps()} />);
+      });
+      setRect('profile-facts', 600, 600);
+      setRect('profile-answers', 1200, 600);
+      setRect('profile-resumes', 1800, 600);
+      setRect('profile-contact', 2400, 600);
+      setRect('profile-preferences', 3000, 600);
+      setRect('profile-data', 3600, 600);
+      act(() => {
+        window.dispatchEvent(new Event('scrollend'));
+      });
+      const activeLabel = () => host.querySelector('.profile-section-nav button[aria-current="location"]')?.textContent;
+      expect(activeLabel()).toBe('Career facts');
+
+      const contactButton = Array.from(host.querySelectorAll<HTMLButtonElement>('.profile-section-nav button'))
+        .find(button => button.textContent === 'Contact');
+      expect(contactButton).toBeTruthy();
+      act(() => {
+        contactButton!.click();
+      });
+      expect(contactButton?.getAttribute('aria-current')).toBe('location');
+      expect(document.activeElement?.id).toBe('profile-contact');
+
+      // The previous Resumes section still reaches past the probe line after the jump settles.
+      setRect('profile-facts', -2600, 600);
+      setRect('profile-answers', -2000, 600);
+      setRect('profile-resumes', -300, 600);
+      setRect('profile-contact', 40, 2000);
+      setRect('profile-preferences', 2100, 600);
+      setRect('profile-data', 4000, 600);
+      act(() => {
+        window.dispatchEvent(new Event('scroll'));
+      });
+      expect(activeLabel()).toBe('Contact');
+      act(() => {
+        window.dispatchEvent(new Event('scrollend'));
+      });
+      expect(activeLabel()).toBe('Contact');
+      expect(contactButton?.getAttribute('aria-current')).toBe('location');
+      expect(document.activeElement?.id).toBe('profile-contact');
+    } finally {
+      act(() => root.unmount());
+      host.remove();
+    }
+  });
+
+  it('compacts optional contact metadata without hiding controls or losing resume, version, restore and privacy entry points', () => {
+    const html = renderToStaticMarkup(
+      <ProfileLedger {...makeProps({
+        resumes: [
+          {
+            id: 'resume-1',
+            profile_id: 'profile-1',
+            filename: 'fictional-resume.txt',
+            format: 'txt',
+            size_bytes: 100,
+            sha256: 'a'.repeat(64),
+            status: 'STORED_UNREVIEWED',
+            created_at: '2026-01-01T00:00:00Z',
+            series_id: 'series-1',
+            label: 'Engineering',
+            version: 1,
+          },
+          {
+            id: 'resume-2',
+            profile_id: 'profile-1',
+            filename: 'fictional-resume-v2.txt',
+            format: 'txt',
+            size_bytes: 120,
+            sha256: 'b'.repeat(64),
+            status: 'STORED_UNREVIEWED',
+            created_at: '2026-01-02T00:00:00Z',
+            series_id: 'series-1',
+            label: 'Engineering',
+            version: 2,
+          },
+        ],
+      })}
+      />,
+    );
+
+    expect(html).toContain('class="profile-field-grid profile-field-grid-compact profile-field-grid-four profile-contact-names"');
+    expect(html).toContain('class="profile-field-grid profile-field-grid-compact profile-field-grid-three"');
+    for (const label of [
+      'Middle name',
+      'Preferred name',
+      'Phone numbers (one per line)',
+      'Address line 2',
+      'GitHub',
+      'Portfolio',
+      'Criminal history declaration',
+      'Non-compete obligations',
+    ]) {
+      expect(html).toContain(label);
+    }
+    expect(html).toContain('Resume contact details are included only when you select that option.');
+    expect(html).toContain('Choose a resume (up to 10 MiB)');
+    expect(html).toContain('data-resume-version="1"');
+    expect(html).toContain('data-resume-version="2"');
+    expect(html).toContain('Download original');
+    expect(html).toContain('id="profile-restore-file"');
+    expect(html).toContain('Restore a profile backup');
+    expect(html).toContain('Data export');
+    expect(html).toContain('Move search profiles, automation rules, and source configuration');
+  });
+});

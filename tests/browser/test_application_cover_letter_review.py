@@ -169,7 +169,8 @@ class ApplicationCoverLetterReviewBrowserTests(unittest.TestCase):
         review = page.get_by_role("region", name="Application review", exact=True)
         expect(review).to_contain_text(self.job["title"])
         expect(review).to_contain_text(self.job["company"])
-        expect(page.get_by_role("status", name="Application state", exact=True)).to_have_text("PREPARED")
+        expect(page.get_by_role("status", name="Application state", exact=True)).to_have_attribute(
+            "data-application-state", "PREPARED")
 
     def _preview(self, panel):
         load = panel.get_by_role("button", name="Load cover letter review", exact=True)

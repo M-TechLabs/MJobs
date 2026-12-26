@@ -302,7 +302,9 @@ class ApplicationKitManifest465BrowserTests(unittest.TestCase):
                         self._capture(
                             page, region, "before-prepare-light-desktop")
                         self.assertEqual(
-                            page.get_by_role("status", name="Application state").inner_text(),
+                            page.get_by_role("status", name="Application state").get_attribute(
+                                "data-application-state"
+                            ),
                             "PREPARED",
                         )
 
@@ -461,7 +463,9 @@ class ApplicationKitManifest465BrowserTests(unittest.TestCase):
                             second,
                         )
                         self.assertEqual(
-                            page.get_by_role("status", name="Application state").inner_text(),
+                            page.get_by_role("status", name="Application state").get_attribute(
+                                "data-application-state"
+                            ),
                             "PREPARED",
                         )
                         self.assertEqual(external_requests, [])

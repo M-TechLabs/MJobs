@@ -1,6 +1,8 @@
-import React, { useLayoutEffect, useRef, useState } from 'react';
+import React, { useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
+import { Icon } from './icons';
 import { Button, EmptyState, ErrorState, StatusChip } from './ui/components';
 import './review-queue.css';
+import './daily-review-inbox.css';
 
 export type DailyReviewItem = {
   job_id: string;
@@ -66,6 +68,28 @@ type UiState = {
   error: DecisionError | null;
   notice: string | null;
 };
+
+const COMPACT_RATIONALE_QUERY = '(max-width: 780px)';
+
+/** Mobile keeps supporting detail on demand; desktop keeps the three evidence columns visible. */
+function useCompactRationale(): boolean {
+  const read = () => typeof window !== 'undefined' && typeof window.matchMedia === 'function'
+    && window.matchMedia(COMPACT_RATIONALE_QUERY).matches;
+  const [compact, setCompact] = useState(read);
+  useEffect(() => {
+    if (typeof window === 'undefined' || typeof window.matchMedia !== 'function') return;
+    const media = window.matchMedia(COMPACT_RATIONALE_QUERY);
+    const update = () => setCompact(media.matches);
+    update();
+    if (typeof media.addEventListener === 'function') {
+      media.addEventListener('change', update);
+      return () => media.removeEventListener('change', update);
+    }
+    media.addListener?.(update);
+    return () => media.removeListener?.(update);
+  }, []);
+  return compact;
+}
 
 const KIND_META: Record<DailyReviewItem['kind'], { label: string; variant: 'current' | 'stale' | 'degraded'; icon: 'check' | 'clock' | 'warning' }> = {
   NEW_MATCH: { label: 'New match', variant: 'current', icon: 'check' },
@@ -148,6 +172,75 @@ function summarizeKinds(items: DailyReviewItem[]): string {
   return parts.join(', ');
 }
 
+function DailyReviewItemCard({ item, busy, compactRationale, onDecide }: {
+  item: DailyReviewItem;
+  busy: BusyAction | null;
+  compactRationale: boolean;
+  onDecide: (jobId: string, decision: DailyReviewDecision) => void;
+}) {
+  const meta = KIND_META[item.kind];
+  const [rationaleOpen, setRationaleOpen] = useState(false);
+  const rationaleId = useId();
+  const supportingOpen = !compactRationale || rationaleOpen;
+  const supportingCount = item.match_rationale.length + item.source_evidence.length + item.unknowns.length;
+  return <li data-job-id={item.job_id}>
+    <article className={`daily-inbox-item${supportingOpen ? '' : ' is-supporting-collapsed'}`} aria-label={`${item.title} at ${item.company}`}>
+      <div className="daily-inbox-item-head">
+        <div className="daily-inbox-item-title">
+          <p className="daily-inbox-item-meta">
+            <StatusChip variant={meta.variant} icon={meta.icon}><strong>{meta.label}</strong></StatusChip>
+            <time dateTime={item.event_at}>{item.event_at}</time>
+          </p>
+          <h3>{item.title}</h3>
+          <p className="daily-inbox-company">{item.company}</p>
+        </div>
+        <div className="daily-inbox-actions">
+          <DecisionButton
+            variant="secondary"
+            busy={busy?.jobId === item.job_id && busy.status === 'REVIEWED'}
+            blocked={busy !== null}
+            onClick={() => onDecide(item.job_id, 'REVIEWED')}
+          >Mark reviewed</DecisionButton>
+          <DecisionButton
+            variant="quiet"
+            busy={busy?.jobId === item.job_id && busy.status === 'SNOOZED'}
+            blocked={busy !== null}
+            onClick={() => onDecide(item.job_id, 'SNOOZED')}
+          >Snooze</DecisionButton>
+        </div>
+      </div>
+      {compactRationale && <button
+        type="button"
+        className="daily-inbox-rationale-toggle"
+        aria-expanded={supportingOpen}
+        aria-controls={rationaleId}
+        onClick={() => setRationaleOpen(open => !open)}
+      >
+        <Icon name="chevron" size={16} className="daily-inbox-rationale-icon" />
+        <span>{supportingOpen ? 'Hide supporting rationale' : 'Show supporting rationale'}</span>
+        <span className="daily-inbox-rationale-count num" aria-hidden="true">{supportingCount} details</span>
+      </button>}
+      <div id={rationaleId} className="daily-inbox-evidence" hidden={!supportingOpen}>
+        <div className="daily-inbox-evidence-col">
+          <h4>Why it matched</h4>
+          {item.match_rationale.length ? <ul>{item.match_rationale.map((reason, index) => <li key={index}>{reason}</li>)}</ul> : <p>Match rationale unavailable.</p>}
+        </div>
+        <div className="daily-inbox-evidence-col">
+          <h4>Source and date evidence</h4>
+          {item.source_evidence.length ? <ul>{item.source_evidence.map((source, index) => <li key={`${source.source}-${index}`}>
+            {safeSourceHref(source.url) ? <a href={safeSourceHref(source.url)!} target="_blank" rel="noopener noreferrer">{source.source}</a> : source.source}
+            {source.posted_at ? ` · posted ${source.posted_at}` : ''}
+          </li>)}</ul> : <p>Source evidence unavailable.</p>}
+        </div>
+        <div className="daily-inbox-evidence-col">
+          <h4>Unknowns</h4>
+          {item.unknowns.length ? <ul>{item.unknowns.map((unknown, index) => <li key={index}>{unknown}</li>)}</ul> : <p>No additional unknowns recorded.</p>}
+        </div>
+      </div>
+    </article>
+  </li>;
+}
+
 /** Inbox presentation only; decisions are persisted by the profile-scoped API. */
 export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil, onDecision, onRefresh, headerAction }: Props) {
   const scopeKey = JSON.stringify([profileId, batchProfileId, batch.profile_version, batch.day, batch.timezone]);
@@ -190,6 +283,7 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
     ? `${batch.items.length} shown`
     : `${batch.items.length} item${batch.items.length === 1 ? '' : 's'}`;
   const kindSummary = summarizeKinds(batch.items);
+  const compactRationale = useCompactRationale();
 
   async function decide(jobId: string, decision: DailyReviewDecision) {
     if (!scopeMatches || currentState.busy) return;
@@ -226,8 +320,8 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
     }
   }
 
-  return <section className="daily-inbox-section" aria-label="Daily matched jobs inbox">
-    <div className="ledger-section-heading">
+  return <section className="daily-inbox-section daily-review-inbox" aria-label="Daily matched jobs inbox">
+    <div className="ledger-section-heading daily-inbox-heading">
       <div>
         <h2 ref={headingRef} tabIndex={-1}>Daily matched jobs</h2>
         <p>Matches and changes from today’s local review window.</p>
@@ -244,10 +338,22 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
       </div>
     </div> : <>
     <div className="daily-inbox-meta">
-      <p className="num">For {batch.day} · {batch.timezone}</p>
-      <p>Cutoff: <time dateTime={batch.cutoff_start}>{batch.cutoff_start}</time> to <time dateTime={batch.cutoff_end}>{batch.cutoff_end}</time></p>
-      <p className="num">Profile {profileId} · Batch version {batch.profile_version}</p>
-      {kindSummary && <p className="num">{kindSummary}</p>}
+      <div className="daily-inbox-meta-item daily-inbox-meta-window">
+        <span className="daily-inbox-meta-label">Review day</span>
+        <p className="num">For {batch.day} · {batch.timezone}</p>
+      </div>
+      <div className="daily-inbox-meta-item daily-inbox-meta-cutoff">
+        <span className="daily-inbox-meta-label">Cutoff window</span>
+        <p>Cutoff: <time dateTime={batch.cutoff_start}>{batch.cutoff_start}</time> to <time dateTime={batch.cutoff_end}>{batch.cutoff_end}</time></p>
+      </div>
+      <div className="daily-inbox-meta-item daily-inbox-meta-batch">
+        <span className="daily-inbox-meta-label">Batch scope</span>
+        <p className="num">Profile {profileId} · Batch version {batch.profile_version}</p>
+      </div>
+      {kindSummary && <div className="daily-inbox-meta-item daily-inbox-meta-mix">
+        <span className="daily-inbox-meta-label">Today’s mix</span>
+        <p className="num">{kindSummary}</p>
+      </div>}
     </div>
     {currentState.notice && <p className="daily-inbox-feedback" role="status" aria-live="polite">{currentState.notice}</p>}
     {currentState.error && <ErrorState
@@ -263,58 +369,17 @@ export function DailyReviewInbox({ profileId, batchProfileId, batch, snoozeUntil
           title="No daily items"
           reason="No new matched jobs or review items in this daily window."
         />
-      : <ol className="daily-inbox-list" ref={listRef}>{batch.items.map(item => {
-        const meta = KIND_META[item.kind];
-        return <li key={item.job_id} data-job-id={item.job_id}>
-          <article className="daily-inbox-item" aria-label={`${item.title} at ${item.company}`}>
-            <div className="daily-inbox-item-head">
-              <div className="daily-inbox-item-title">
-                <p className="daily-inbox-item-meta">
-                  <StatusChip variant={meta.variant} icon={meta.icon}><strong>{meta.label}</strong></StatusChip>
-                  <time dateTime={item.event_at}>{item.event_at}</time>
-                </p>
-                <h3>{item.title}</h3>
-                <p className="daily-inbox-company">{item.company}</p>
-              </div>
-              <div className="daily-inbox-actions">
-                <DecisionButton
-                  variant="secondary"
-                  busy={currentState.busy?.jobId === item.job_id && currentState.busy.status === 'REVIEWED'}
-                  blocked={currentState.busy !== null}
-                  onClick={() => void decide(item.job_id, 'REVIEWED')}
-                >Mark reviewed</DecisionButton>
-                <DecisionButton
-                  variant="quiet"
-                  busy={currentState.busy?.jobId === item.job_id && currentState.busy.status === 'SNOOZED'}
-                  blocked={currentState.busy !== null}
-                  onClick={() => void decide(item.job_id, 'SNOOZED')}
-                >Snooze</DecisionButton>
-              </div>
-            </div>
-            <div className="daily-inbox-evidence">
-              <div className="daily-inbox-evidence-col">
-                <h4>Why it matched</h4>
-                {item.match_rationale.length ? <ul>{item.match_rationale.map((reason, index) => <li key={index}>{reason}</li>)}</ul> : <p>Match rationale unavailable.</p>}
-              </div>
-              <div className="daily-inbox-evidence-col">
-                <h4>Source and date evidence</h4>
-                {item.source_evidence.length ? <ul>{item.source_evidence.map((source, index) => <li key={`${source.source}-${index}`}>
-                  {safeSourceHref(source.url) ? <a href={safeSourceHref(source.url)!} target="_blank" rel="noopener noreferrer">{source.source}</a> : source.source}
-                  {source.posted_at ? ` · posted ${source.posted_at}` : ''}
-                </li>)}</ul> : <p>Source evidence unavailable.</p>}
-              </div>
-              <div className="daily-inbox-evidence-col">
-                <h4>Unknowns</h4>
-                {item.unknowns.length ? <ul>{item.unknowns.map((unknown, index) => <li key={index}>{unknown}</li>)}</ul> : <p>No additional unknowns recorded.</p>}
-              </div>
-            </div>
-          </article>
-        </li>;
-      })}</ol>}
+      : <ol className="daily-inbox-list" ref={listRef}>{batch.items.map(item => <DailyReviewItemCard
+        key={item.job_id}
+        item={item}
+        busy={currentState.busy}
+        compactRationale={compactRationale}
+        onDecide={(jobId, decision) => void decide(jobId, decision)}
+      />)}</ol>}
     <div className="daily-inbox-notes">
       {batch.has_more && <p>More items are available beyond this bounded batch.</p>}
       {batch.candidate_scan_truncated === true && <p>This inbox checked the first 500 scored jobs.</p>}
-      <p>Reviewing this inbox never submits an application.</p>
+      <p className="daily-inbox-manual-only">Reviewing this inbox never submits an application.</p>
     </div>
     </>}
   </section>;

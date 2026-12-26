@@ -1,7 +1,7 @@
 // @vitest-environment jsdom
 import React, { act, type ReactElement, type ReactNode } from 'react';
 import type { Root } from 'react-dom/client';
-import { fireEvent, getByRole, queryByRole } from '@testing-library/dom';
+import { fireEvent, getAllByRole, getByRole, queryByRole, within } from '@testing-library/dom';
 import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from 'vitest';
 import { loadJobsCollectionIntents } from './jobs-manual-collection';
 
@@ -178,5 +178,58 @@ describe('Jobs workspace collection recovery', () => {
     expect(panel().textContent).not.toContain('Collection completed successfully');
     expect(getByRole(panel(), 'button', { name: 'Reconcile collection' })).toBeDefined();
     expect(fetcher.mock.calls.filter(([, init]) => init?.method === 'POST')).toHaveLength(1);
+  });
+
+  it('shows manual capture validation inside the form and clears it on Cancel without a global error', async () => {
+    activeFetch = vi.fn<typeof fetch>(async input => fixtureResponse(input));
+    await mountWorkspace();
+    await click(getAllByRole(container, 'button', { name: 'Capture a job' })[0]);
+    const form = getByRole(container, 'form', { name: 'Manual job capture' });
+    fireEvent.change(within(form).getByLabelText('Job title'), { target: { value: 'Synthetic Role' } });
+    fireEvent.change(within(form).getByLabelText('Company'), { target: { value: 'Synthetic Co' } });
+    fireEvent.change(within(form).getByLabelText('Job description'), { target: { value: 'Synthetic description.' } });
+    fireEvent.change(within(form).getByLabelText('Job reference URL'), { target: { value: 'https://jobs.example.invalid/role/error' } });
+    fireEvent.change(within(form).getByLabelText('Other source fields (JSON)'), { target: { value: '{' } });
+    await click(within(form).getByRole('button', { name: 'Save captured job' }));
+
+    const validation = within(form).getByRole('alert');
+    expect(validation.textContent).toContain('Other source fields must be valid JSON.');
+    expect(container.querySelectorAll('.jobs-capture-error')).toHaveLength(1);
+    expect(container.querySelector('main > .alert')).toBeNull();
+    expect(getByRole(container, 'form', { name: 'Manual job capture' })).toBeTruthy();
+
+    await click(within(form).getByRole('button', { name: 'Cancel' }));
+    expect(queryByRole(container, 'form', { name: 'Manual job capture' })).toBeNull();
+    expect(container.querySelectorAll('.jobs-capture-error')).toHaveLength(0);
+    expect(container.querySelector('main > .alert')).toBeNull();
+    expect(container.textContent).not.toContain('Other source fields must be valid JSON.');
+  });
+
+  it('keeps a rejected manual capture response inside the form and clears it on Cancel', async () => {
+    activeFetch = vi.fn<typeof fetch>(async (input, init) => {
+      const url = new URL(String(input), 'http://localhost');
+      if (url.pathname === '/jobs/manual') {
+        return Response.json({ detail: 'Enter a job reference URL or an application URL' }, { status: 422 });
+      }
+      return fixtureResponse(input);
+    });
+    await mountWorkspace();
+    await click(getAllByRole(container, 'button', { name: 'Capture a job' })[0]);
+    const form = getByRole(container, 'form', { name: 'Manual job capture' });
+    fireEvent.change(within(form).getByLabelText('Job title'), { target: { value: 'Synthetic Role' } });
+    fireEvent.change(within(form).getByLabelText('Company'), { target: { value: 'Synthetic Co' } });
+    fireEvent.change(within(form).getByLabelText('Job description'), { target: { value: 'Synthetic description.' } });
+    await click(within(form).getByRole('button', { name: 'Save captured job' }));
+    await act(async () => { await Promise.resolve(); });
+
+    const validation = within(form).getByRole('alert');
+    expect(validation.textContent).toContain('Enter a job reference URL or an application URL');
+    expect(container.querySelectorAll('.jobs-capture-error')).toHaveLength(1);
+    expect(container.querySelector('main > .alert')).toBeNull();
+
+    await click(within(form).getByRole('button', { name: 'Cancel' }));
+    expect(queryByRole(container, 'form', { name: 'Manual job capture' })).toBeNull();
+    expect(container.querySelectorAll('.jobs-capture-error')).toHaveLength(0);
+    expect(container.querySelector('main > .alert')).toBeNull();
   });
 });
