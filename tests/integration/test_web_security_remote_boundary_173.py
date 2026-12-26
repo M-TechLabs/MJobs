@@ -92,7 +92,14 @@ class RemoteSecurityBoundaryTests(unittest.TestCase):
             self.assertNotIn("strict-transport-security", response.headers)
 
     def test_public_host_origin_and_redirects_stay_https_behind_plain_http_backend(self):
-        app = self.app(PUBLIC_HOST)
+        # Give the real static fallback a directory with an index, regardless of
+        # whether the checkout has a frontend build.
+        redirect_path = "/assets/redirect-probe"
+        static_dir = self.root / "web" / "dist" / redirect_path.lstrip("/")
+        static_dir.mkdir(parents=True)
+        (static_dir / "index.html").write_text("<p>Redirect probe</p>", encoding="utf-8")
+        with patch("apps.api.main.__file__", str(self.root / "api" / "main.py")):
+            app = self.app(PUBLIC_HOST)
         # Cloudflare terminates TLS at the edge and forwards plain HTTP to the API.
         # The public origin must still be HTTPS, and redirects must never downgrade.
         for extra in ({}, {
@@ -102,13 +109,13 @@ class RemoteSecurityBoundaryTests(unittest.TestCase):
         }):
             with self.subTest(extra=extra):
                 redirect = asyncio.run(raw_asgi_request(
-                    app, "GET", "/profiles/",
+                    app, "GET", redirect_path,
                     {"host": PUBLIC_HOST, "origin": PUBLIC_ORIGIN, **extra},
                     scheme="http",
                 ))
                 self.assertEqual(redirect["status"], 307)
                 self.assertEqual(redirect["headers"]["location"],
-                                 f"https://{PUBLIC_HOST}/profiles")
+                                 f"{PUBLIC_ORIGIN}{redirect_path}/")
                 self.assertEqual(redirect["headers"]["strict-transport-security"], HSTS)
                 self.assertNotIn("set-cookie", redirect["headers"])
 
