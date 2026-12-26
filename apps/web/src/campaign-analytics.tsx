@@ -23,13 +23,24 @@ export type CampaignFunnelApplication = {
   campaign_configuration_version: string | null;
 };
 export type CampaignFunnelEvent = {
+  event_id: string;
   application_id: string;
   record_kind: 'PIPELINE_STATUS' | 'OBSERVED_OUTCOME';
   kind: string;
   occurred_at: string;
   attribution: string;
+  campaign_configuration_version: string | null;
+};
+type CampaignSearchRun = {
+  run_id: string;
+  finished_at: string;
+  status: 'COMPLETED' | 'FAILED' | 'CANCELLED';
+  new_jobs: number | null;
+  campaign_configuration_version: string | null;
 };
 export type CampaignDrilldown = {
+  search_runs: CampaignSearchRun[];
+  search_runs_truncated: boolean;
   qualified_matches: CampaignFunnelMatch[];
   applications: CampaignFunnelApplication[];
   responses: CampaignFunnelEvent[];
@@ -46,6 +57,7 @@ export type CampaignAnalyticsGroup = {
   campaign_id: string | null;
   campaign_name: string | null;
   source: string;
+  source_label?: string;
   sample_sizes: {
     search_runs: number;
     runs_with_new_job_counts: number;
@@ -137,6 +149,16 @@ function observationalRate(numerator: number | null, denominator: number): strin
 function shortConfigVersion(version: string | null): string | null {
   if (!version) return null;
   return version.length > 19 ? `${version.slice(0, 15)}…` : version;
+}
+
+function ConfigurationVersion({version}: {version: string}) {
+  return <span title={version}>config {shortConfigVersion(version)}</span>;
+}
+
+function FunnelEventRecord({label, record}: {label: string; record: CampaignFunnelEvent}) {
+  return <li>{label} · {record.application_id} · {record.kind} · {record.occurred_at}
+    {record.campaign_configuration_version && <> · <ConfigurationVersion version={record.campaign_configuration_version}/></>}
+  </li>;
 }
 
 function coverageLabel(coverage: CampaignAnalyticsGroup['attribution_coverage']): string {
@@ -236,7 +258,7 @@ function CampaignGroupCard({campaign}: {campaign: CampaignAnalyticsGroup}) {
         {coverageLabel(campaign.attribution_coverage)}
       </span>
     </div>
-    <p>Source: {campaign.source}</p>
+    <p>Source: {campaign.source_label || campaign.source}</p>
     <p>Search runs: {campaign.sample_sizes.search_runs}. Runs with job counts: {campaign.sample_sizes.runs_with_new_job_counts} of {campaign.sample_sizes.search_runs}; missing counts: {campaign.sample_sizes.runs_missing_new_job_counts}.</p>
     <p>Known newly discovered jobs: {campaign.known_new_jobs}. {campaign.discovered_jobs === null ? 'Complete discovered-job total is unknown because some runs have no count.' : `Discovered jobs: ${campaign.discovered_jobs}.`}</p>
     <p>{campaign.qualified_matches === null ? 'Qualified matches: unknown (no captured campaign match batches in this window).' : `Qualified matches: ${campaign.qualified_matches} from ${campaign.sample_sizes.match_results} captured match results.`}</p>
@@ -295,7 +317,22 @@ function CampaignGroupCard({campaign}: {campaign: CampaignAnalyticsGroup}) {
           <span className={`campaign-funnel-fill${day.discovered_jobs === null ? ' is-partial' : ''}`} style={{width: `${width}%`}}/>
         </span>
       </li>;
-    })}</ul> : <p>No daily events in this window.</p>}</section>
+    })}</ul> : <p>No daily events in this window.</p>}
+      {campaign.drilldown.search_runs.length > 0 && <details className="campaign-search-run-details">
+        <summary>Search run records</summary>
+        {campaign.drilldown.search_runs_truncated && <p>Showing {campaign.drilldown.search_runs.length} of {campaign.sample_sizes.search_runs} runs.</p>}
+        <ul className="campaign-drilldown-list" aria-label="Search runs">
+          {campaign.drilldown.search_runs.map(run => <li key={run.run_id}>
+            <time>{run.finished_at}</time> · {run.status.toLowerCase()} · {run.new_jobs === null
+              ? 'new job count unknown'
+              : `${run.new_jobs} new job${run.new_jobs === 1 ? '' : 's'}`} · {run.campaign_configuration_version
+              ? <ConfigurationVersion version={run.campaign_configuration_version}/>
+              : 'configuration version unknown'}
+            <br/>Run {run.run_id}
+          </li>)}
+        </ul>
+      </details>}
+    </section>
     <section aria-label="Funnel drill-through"><h4>Funnel drill-through</h4>
       <p>{campaign.drilldown.truncated ? 'Deduplicated records counted above; the displayed drill-through list is truncated.' : 'Deduplicated records counted above.'}</p>
       <p className="campaign-drilldown-reconciliation">
@@ -309,12 +346,12 @@ function CampaignGroupCard({campaign}: {campaign: CampaignAnalyticsGroup}) {
           ? <p>{activeStageSpec ? `No records for ${activeStageSpec.label.toLowerCase()} in this window.` : 'No attributed funnel records in this window.'}</p>
           : <ul className="campaign-drilldown-list">
             {show('qualified_matches') && campaign.drilldown.qualified_matches.map((record, index) => <li key={`match:${index}:${record.job_id}:${record.evaluated_at}`}>Qualified match · job {record.job_id} · score {record.score} · evaluated {record.evaluated_at}</li>)}
-            {show('applications') && campaign.drilldown.applications.map((record, index) => <li key={`application:${index}:${record.application_id}`}>Application · {record.application_id} · job {record.job_id} · {record.lineage_status}{record.campaign_configuration_version ? <> · <span title={record.campaign_configuration_version}>config {shortConfigVersion(record.campaign_configuration_version)}</span></> : ''} · created {record.created_at || 'unknown'}</li>)}
-            {show('responses') && campaign.drilldown.responses.map((record, index) => <li key={`response:${index}:${record.application_id}:${record.occurred_at}`}>Response · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
-            {show('interviews') && campaign.drilldown.interviews.map((record, index) => <li key={`interview:${index}:${record.application_id}:${record.occurred_at}`}>Interview · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
-            {show('offers') && campaign.drilldown.outcomes.offers.map((record, index) => <li key={`offer:${index}:${record.application_id}:${record.occurred_at}`}>Offer · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
-            {show('rejections') && campaign.drilldown.outcomes.rejections.map((record, index) => <li key={`rejection:${index}:${record.application_id}:${record.occurred_at}`}>Rejection · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
-            {show('withdrawals') && campaign.drilldown.outcomes.withdrawals.map((record, index) => <li key={`withdrawal:${index}:${record.application_id}:${record.occurred_at}`}>Withdrawal · {record.application_id} · {record.kind} · {record.occurred_at}</li>)}
+            {show('applications') && campaign.drilldown.applications.map((record, index) => <li key={`application:${index}:${record.application_id}`}>Application · {record.application_id} · job {record.job_id} · {record.lineage_status}{record.campaign_configuration_version && <> · <ConfigurationVersion version={record.campaign_configuration_version}/></>} · created {record.created_at || 'unknown'}</li>)}
+            {show('responses') && campaign.drilldown.responses.map(record => <FunnelEventRecord key={`response:${record.event_id}`} label="Response" record={record}/>)}
+            {show('interviews') && campaign.drilldown.interviews.map(record => <FunnelEventRecord key={`interview:${record.event_id}`} label="Interview" record={record}/>)}
+            {show('offers') && campaign.drilldown.outcomes.offers.map(record => <FunnelEventRecord key={`offer:${record.event_id}`} label="Offer" record={record}/>)}
+            {show('rejections') && campaign.drilldown.outcomes.rejections.map(record => <FunnelEventRecord key={`rejection:${record.event_id}`} label="Rejection" record={record}/>)}
+            {show('withdrawals') && campaign.drilldown.outcomes.withdrawals.map(record => <FunnelEventRecord key={`withdrawal:${record.event_id}`} label="Withdrawal" record={record}/>)}
             {show('unknown') && campaign.drilldown.outcomes.unknown.map((record, index) => <li key={`unknown:${index}:${record.application_id}`}>Unknown outcome · {record.application_id} · job {record.job_id} · {record.lineage_status} · created {record.created_at || 'unknown'}</li>)}
           </ul>}
     </section>
