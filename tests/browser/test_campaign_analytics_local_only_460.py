@@ -1,6 +1,8 @@
 """Mounted #460 readback of synthetic targets in a read-only SQLite fixture."""
 
+from contextlib import contextmanager
 from pathlib import Path
+import re
 from urllib.parse import urlsplit
 
 from fastapi.testclient import TestClient
@@ -15,7 +17,9 @@ from tests.integration.test_spine import PROFILE
 
 
 DIST = Path(__file__).resolve().parents[2] / "apps/web/dist"
-ORIGIN = "http://mjobs-fixture.test"
+# The browser origin stays inside Playwright routing. ASGI sees the normal loopback host.
+BROWSER_ORIGIN = "http://mjobs-fixture.test"
+TEST_CLIENT_ORIGIN = "http://127.0.0.1"
 PROFILE_ID = PROFILE["id"]
 CAMPAIGN_ID = "mixed-targets"
 CAMPAIGN_NAME = "Synthetic mixed-target campaign"
@@ -72,23 +76,57 @@ def _record_prepared_applications(store):
             ))
 
 
-@pytest.mark.skipif(not (DIST / "index.html").is_file(), reason="Build apps/web before browser acceptance")
-def test_mounted_campaign_distinguishes_synthetic_mock_from_real_target(tmp_path):
+@contextmanager
+def _campaign_readback(tmp_path):
     store = Store(f"sqlite:///{(tmp_path / 'campaign.db').as_posix()}")
     try:
         store.migrate()
         store.bind_workspace_mode("FIXTURE")
         _record_prepared_applications(store)
         app = create_app(store, "http://127.0.0.1:1", tmp_path, operation_mode="FIXTURE")
+        with TestClient(app, base_url=TEST_CLIENT_ORIGIN, follow_redirects=False) as client:
+            yield store, client
+    finally:
+        store.engine.dispose()
+
+
+def test_loopback_readback_returns_exact_synthetic_campaign_records(tmp_path):
+    with _campaign_readback(tmp_path) as (_, client):
+        assert client.get("/settings", headers={"Host": urlsplit(BROWSER_ORIGIN).netloc}).status_code == 400
+        settings = client.get("/settings").raise_for_status().json()
+        assert settings["operation_mode"] == "FIXTURE"
+        assert settings["external_submission_enabled"] is False
+
+        report = client.get(ANALYTICS_PATH).raise_for_status().json()
+        assert report["profile_id"] == PROFILE_ID
+        campaign, = report["campaigns"]
+        assert campaign["campaign_id"] == CAMPAIGN_ID
+        assert campaign["local_only"] == {
+            "applications": 1, "responses": 1, "interviews": 0,
+            "outcomes": {"offers": 0, "rejections": 0, "withdrawals": 0, "unknown": 1},
+        }
+        drilldown = campaign["drilldown"]
+        assert sorted((row["application_id"], row["job_id"], row["target"])
+                      for row in drilldown["applications"]) == [
+            ("app-mock", "job-mock", "MOCK"), ("app-real", "job-real", "REAL"),
+        ]
+        assert sorted((row["application_id"], row["target"]) for row in drilldown["responses"]) == [
+            ("app-mock", "MOCK"), ("app-real", "REAL"),
+        ]
+
+
+@pytest.mark.skipif(not (DIST / "index.html").is_file(), reason="Build apps/web before browser acceptance")
+def test_mounted_campaign_distinguishes_synthetic_mock_from_real_target(tmp_path):
+    with _campaign_readback(tmp_path) as (store, client):
         blocked_requests = []
 
-        with TestClient(app, base_url=ORIGIN, follow_redirects=False) as client, sync_playwright() as playwright:
-            assert client.get("/settings").json()["external_submission_enabled"] is False
+        with sync_playwright() as playwright:
+            assert client.get("/settings").raise_for_status().json()["external_submission_enabled"] is False
 
             def serve_readback(route):
                 request = route.request
                 url = urlsplit(request.url)
-                if f"{url.scheme}://{url.netloc}" != ORIGIN or request.method != "GET":
+                if f"{url.scheme}://{url.netloc}" != BROWSER_ORIGIN or request.method != "GET":
                     blocked_requests.append((request.method, url.path))
                     route.abort()
                 elif url.path in {"/ready", "/readiness"}:
@@ -107,7 +145,7 @@ def test_mounted_campaign_distinguishes_synthetic_mock_from_real_target(tmp_path
                 context.route("**/*", serve_readback)
                 page = context.new_page()
                 page.add_init_script(f"localStorage.setItem('mjobs-profile', '{PROFILE_ID}')")
-                page.goto(ORIGIN, wait_until="domcontentloaded")
+                page.goto(BROWSER_ORIGIN, wait_until="domcontentloaded")
                 expect(page.get_by_label("Active profile", exact=True)).to_have_value(PROFILE_ID)
                 page.get_by_role("button", name="Sources", exact=True).click()
                 mount = page.locator("section.ledger-section").filter(has=page.get_by_role(
@@ -116,20 +154,23 @@ def test_mounted_campaign_distinguishes_synthetic_mock_from_real_target(tmp_path
                 card = mount.get_by_role("region", name="Campaign analytics").locator("article").filter(
                     has=page.get_by_role("heading", name=CAMPAIGN_NAME, exact=True),
                 )
-                expect(card).to_contain_text(
+                expect(card.get_by_text(
                     "Local-only mock records included in these totals and rates (not real employer outcomes): "
-                    "1 application, 1 response, 0 interviews, 0 offers, 0 rejections, 0 withdrawals, 1 unknown outcome."
-                )
+                    "1 application, 1 response, 0 interviews, 0 offers, 0 rejections, 0 withdrawals, 1 unknown outcome.",
+                    exact=True,
+                )).to_be_visible()
                 chart = card.get_by_role("region", name="Funnel chart")
                 drill = card.get_by_role("region", name="Funnel drill-through")
-                for stage, label in (("applications", "Application"), ("responses", "Response")):
+                for stage, label in (("applications", "Application"), ("responses", "Response"),
+                                     ("unknown", "Unknown outcome")):
                     button = chart.locator(f"[data-stage='{stage}']")
                     expect(button).to_have_attribute("data-count", "2")
-                    expect(button).to_contain_text("1 local-only mock")
+                    expect(button.get_by_text("· 1 local-only mock", exact=True)).to_be_visible()
                     button.click()
-                    expect(drill.get_by_role("listitem")).to_have_count(2)
-                    mock = drill.get_by_role("listitem").filter(has_text=f"{label} · app-mock")
-                    real = drill.get_by_role("listitem").filter(has_text=f"{label} · app-real")
+                    rows = drill.get_by_role("listitem")
+                    expect(rows).to_have_count(2)
+                    mock = rows.filter(has_text=re.compile(rf"^{label} · app-mock ·"))
+                    real = rows.filter(has_text=re.compile(rf"^{label} · app-real ·"))
                     expect(mock.get_by_text("Local-only mock", exact=True)).to_be_visible()
                     expect(real).to_be_visible()
                     expect(real.get_by_text("Local-only mock", exact=True)).to_have_count(0)
@@ -140,7 +181,7 @@ def test_mounted_campaign_distinguishes_synthetic_mock_from_real_target(tmp_path
         with store.engine.connect() as connection:
             assert connection.execute(m.attempts.select()).first() is None
             rows = connection.execute(m.applications.select()).mappings().all()
-            assert {(row["target"], row["state"]) for row in rows} == {("MOCK", "PREPARED"), ("REAL", "PREPARED")}
+            assert sorted((row["id"], row["job_id"], row["target"], row["state"]) for row in rows) == [
+                ("app-mock", "job-mock", "MOCK", "PREPARED"), ("app-real", "job-real", "REAL", "PREPARED"),
+            ]
             assert all(row["submitted_at"] is None and row["confirmation"] is None for row in rows)
-    finally:
-        store.engine.dispose()
