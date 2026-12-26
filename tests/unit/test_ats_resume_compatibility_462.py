@@ -65,6 +65,12 @@ class AtsResumeCompatibility462Tests(unittest.TestCase):
         self.assertEqual([item["status"] for item in result["signals"]], ["OBSERVED", "OBSERVED"])
         self.assertEqual(result["score"], 100)
         self.assertEqual(result["score_kind"], "LOCAL_FORMAT_PARSE_COMPATIBILITY")
+        self.assertEqual(result["score_label"], "Compatibility with MJobs' own parser")
+        self.assertIn("MJobs' own parser", result["scoring_explanation"]["basis"])
+        self.assertIn(
+            "does not predict how any employer or vendor system reads a resume",
+            result["scoring_explanation"]["basis"],
+        )
         self.assertEqual(result["scoring_explanation"]["eligible_signal_ids"], ["format", "text"])
         self.assertTrue(all(item["evidence_refs"] and item["explanation"] for item in result["signals"]))
         self.assertEqual(result["profile"]["evidence"], [{
@@ -145,7 +151,13 @@ class AtsResumeCompatibility462Tests(unittest.TestCase):
         self.assertEqual(vendor_signal["applicability"], "UNKNOWN_PROVIDER_APPLICABILITY")
         self.assertIsNone(result["provider"])
         self.assertEqual(result["score"], 100)
+        self.assertEqual(result["score_label"], "Compatibility with MJobs' own parser")
         self.assertEqual(result["scoring_explanation"]["excluded_unknown_signal_ids"], ["vendor-format"])
+        self.assertEqual(result["scoring_explanation"]["eligible_signal_ids"], ["format", "text"])
+        self.assertIn(
+            "does not predict how any employer or vendor system reads a resume",
+            result["scoring_explanation"]["basis"],
+        )
 
     def test_stale_profile_and_missing_authority_remain_unknown(self):
         stale = self.evaluate(expires_on="2026-12-13")
@@ -213,6 +225,7 @@ class AtsResumeCompatibility462Tests(unittest.TestCase):
         self.assertEqual([item["status"] for item in result["signals"]], ["OBSERVED", "UNKNOWN"])
         self.assertIsNone(result["score"])
         self.assertIsNone(result["score_kind"])
+        self.assertIsNone(result["score_label"])
         self.assertIsNone(result["scoring_explanation"])
 
     def test_parser_timeout_or_start_failure_is_unknown_and_withholds_score(self):
@@ -241,7 +254,31 @@ class AtsResumeCompatibility462Tests(unittest.TestCase):
             self.assertEqual(result["input_sha256_after"], digest)
             self.assertIsNone(result["score"])
             self.assertIsNone(result["score_kind"])
+            self.assertIsNone(result["score_label"])
             self.assertIsNone(result["scoring_explanation"])
+
+    def test_no_vendor_specific_score_or_claim_is_emitted(self):
+        for vendor in ("greenhouse", "workday", "lever", "ashby", "icims", "oracle_taleo"):
+            with self.subTest(vendor=vendor):
+                result = self.evaluate(
+                    provider=vendor,
+                    detected_ats={"status": "MATCH", "provider": vendor, "confidence": 1.0},
+                )
+                self.assertIsNone(result["provider"])
+                self.assertEqual(result["score_kind"], "LOCAL_FORMAT_PARSE_COMPATIBILITY")
+                self.assertEqual(result["score_label"], "Compatibility with MJobs' own parser")
+                self.assertIn(
+                    "does not predict how any employer or vendor system reads a resume",
+                    result["scoring_explanation"]["basis"],
+                )
+                self.assertNotIn(vendor, result["score_label"].lower())
+                self.assertNotIn(vendor, result["scoring_explanation"]["basis"].lower())
+                for signal in result["signals"]:
+                    if signal["scope"] == "PROVIDER":
+                        self.assertEqual(signal["status"], "UNKNOWN")
+                        self.assertNotIn(
+                            signal["id"], result["scoring_explanation"]["eligible_signal_ids"]
+                        )
 
     def test_profile_records_are_not_mutated(self):
         selected = profile()
