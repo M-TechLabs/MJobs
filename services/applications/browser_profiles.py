@@ -8,41 +8,34 @@ from __future__ import annotations
 
 import json
 import os
-from pathlib import Path
 import re
 import stat
+from pathlib import Path
 
 from services.applications.browser_profile_acl import (
-    BrowserProfileACLError, begin_session, recover_pending_restore, session_blocked,
+    LOCK_NAME,
+    PENDING_NAME,
+    SESSION_NAME,
+    BrowserProfileACLError,
+    begin_session,
+    recover_pending_restore,
+    session_blocked,
 )
+from services.applications.browser_profile_inventory import check_type, inventory
 from services.documents.private_storage import (
     PrivateStorageError,
     create_private_directory,
+    require_private_chromium_log,
     require_private_directory,
     require_private_file_path,
 )
 
-
 _NAME = re.compile(r"[a-z][a-z0-9-]{0,31}\Z")
 _SELECTION = "browser-profile-selection.json"
-_COOKIE_DATABASES = (
-    # Playwright passes this selected directory as Chromium's user-data-dir;
-    # Chromium's default profile is Default. The first path is current, the
-    # second is the legacy pre-Network layout. MJobs default and named legacy
-    # selections each pass their selected directory as the same user-data-dir.
-    # No --profile-directory is supplied; Chromium may retain another internal
-    # last-used profile, so existing sibling Chromium profile directories
-    # (see _CHROMIUM_SUBPROFILE) receive the same admission checks.
-    ("Default", "Network", "Cookies"),
-    ("Default", "Cookies"),
-)
-# Chromium's other per-profile directory names inside one user-data-dir.
-_CHROMIUM_SUBPROFILE = re.compile(
-    r"(?:profile [1-9][0-9]{0,8}|guest profile|system profile)\Z", re.IGNORECASE)
-_COOKIE_DATABASE_SUFFIXES = ("", "-journal", "-shm", "-wal")
-# Other SQLite stores that sit directly in a Chromium profile directory and hold
-# stored passwords, autofill contact details/addresses and browsing history.
-_PROFILE_PRIVATE_DATABASES = ("Login Data", "Login Data For Account", "Web Data", "History")
+_CONTROL_FILES = (LOCK_NAME, PENDING_NAME, SESSION_NAME)
+# Minimise persisted diagnostics. Other Chromium launches can still create
+# the default log, which must pass its own private handle check on reuse.
+HEADLESS_PROFILE_ARGS = ["--disable-gpu", "--enable-logging=stderr", "--log-level=3"]
 _RESERVED = {"con", "prn", "aux", "nul", *(f"com{i}" for i in range(1, 10)),
              *(f"lpt{i}" for i in range(1, 10))}
 
@@ -127,8 +120,8 @@ def _profile_directory(path: Path, *, initialize: bool = False) -> bool:
         if initialize:
             raise BrowserProfileUnsafe() from None
         return False
-    if (not stat.S_ISDIR(metadata.st_mode)
-            or (os.name == "posix" and stat.S_IMODE(metadata.st_mode) & 0o077)):
+    check_type(metadata, directory=True)
+    if os.name == "posix" and (metadata.st_uid != os.geteuid() or stat.S_IMODE(metadata.st_mode) & 0o077):
         raise BrowserProfileUnsafe() from None
     _unalias(path)
     if os.name == "nt":
@@ -139,55 +132,24 @@ def _profile_directory(path: Path, *, initialize: bool = False) -> bool:
     return True
 
 
-def _chromium_profile_names(path: Path) -> tuple[str, ...]:
-    """Default plus every existing sibling Chromium profile directory name.
-
-    Names come from a closed pattern, so an unrelated user-controlled directory
-    is never opened. Each entry is later checked for aliases before any I/O.
-    """
-    names = set()
+def _check_profile_inventory(path: Path, selected: str | None) -> None:
+    """Check all stores and internals, before creating even a selection or lock."""
+    kind = "container" if selected else "root"
+    profile = path / selected if selected else path
     try:
-        with os.scandir(path) as entries:
-            for entry in entries:
-                if _CHROMIUM_SUBPROFILE.fullmatch(entry.name):
-                    names.add(entry.name)
-    except FileNotFoundError:
-        pass
-    return ("Default", *sorted(names, key=str.casefold))
-
-
-def _check_cookie_database_acls(path: Path) -> None:
-    """Refuse existing Windows Chromium cookie databases with broad ACLs."""
-    if os.name != "nt":
-        return
-    for profile_name in _chromium_profile_names(path):
-        # If a Chromium profile directory already exists, it controls creation
-        # and replacement of the cookie store even before its DB exists.
-        for parts in ((profile_name,), (profile_name, "Network")):
-            directory = path.joinpath(*parts)
-            _unalias(directory)
-            try:
-                directory.lstat()
-            except FileNotFoundError:
-                continue
-            _profile_directory(directory)
-        databases = [path.joinpath(profile_name, *layout[1:]) for layout in _COOKIE_DATABASES]
-        databases += [path.joinpath(profile_name, name) for name in _PROFILE_PRIVATE_DATABASES]
-        for database in databases:
-            for suffix in _COOKIE_DATABASE_SUFFIXES:
-                candidate = database.with_name(database.name + suffix)
-                _unalias(candidate)
-                try:
-                    metadata = candidate.lstat()
-                except FileNotFoundError:
-                    continue
-                if not stat.S_ISREG(metadata.st_mode):
-                    raise BrowserProfileUnsafe() from None
-                try:
-                    require_private_file_path(candidate, expected_root=path)
-                except PrivateStorageError:
-                    raise BrowserProfileUnsafe() from None
-                _unalias(candidate)
+        for target, info, directory in inventory(
+                path, kind, control_files=_CONTROL_FILES, selected=selected):
+            if os.name == "posix":
+                if info.st_uid != os.geteuid() or stat.S_IMODE(info.st_mode) & 0o077:
+                    raise BrowserProfileUnsafe()
+            elif directory:
+                require_private_directory(target)
+            elif target == profile / "Default" / "chrome_debug.log":
+                require_private_chromium_log(profile)
+            else:
+                require_private_file_path(target, expected_root=path)
+    except PrivateStorageError:
+        raise BrowserProfileUnsafe() from None
 
 
 def browser_profile_path(application_root: Path, *, initialize: bool = False) -> Path:
@@ -209,33 +171,33 @@ def browser_profile_path(application_root: Path, *, initialize: bool = False) ->
         for path in (root, selection):
             _unalias(path)
         existing_profile = _profile_directory(profile_root)
-        if selection.exists():
+        pinned = selection.exists()
+        if pinned:
             name = _read_selection(selection)
-        elif initialize:
-            # An existing unlabelled session predates selection support.
-            name = "default" if existing_profile else configured_browser_profile()
+        else:
+            name = "default" if existing_profile or not initialize else configured_browser_profile()
+        profile = profile_root if name == "default" else profile_root / name
+        if existing_profile:
+            _check_profile_inventory(profile_root, None if profile == profile_root else name)
+            if initialize and session_blocked(profile_root):
+                # Never create a manifest or directories while another session
+                # owns this profile or a restore is pending.
+                raise BrowserProfileUnsafe()
+        if initialize and not pinned:
             root.mkdir(parents=True, exist_ok=True)
             try:
                 descriptor = os.open(selection, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
             except FileExistsError:
-                name = _read_selection(selection)
+                if _read_selection(selection) != name:
+                    raise BrowserProfileUnsafe()
             else:
                 with os.fdopen(descriptor, "w", encoding="utf-8") as stream:
                     json.dump({"schema_version": 1, "name": name}, stream)
                     stream.flush()
                     os.fsync(stream.fileno())
-        else:
-            name = "default"
-        profile = profile_root if name == "default" else profile_root / name
         _profile_directory(profile_root, initialize=initialize)
         if profile != profile_root:
             _profile_directory(profile, initialize=initialize)
-        if initialize and session_blocked(profile_root):
-            # Another owned session holds the lock, or a previous browser exit was
-            # not attributed. Launch admission stays closed until that clears.
-            # Read-only lookups are not refused here. On Windows the cookie-store
-            # ACL check below can still refuse them while a browser is live.
-            raise BrowserProfileUnsafe()
         if os.name == "nt" and initialize:
             # Chromium creates these known cookie directories before writing its
             # database. Provision them inside the proven-owned selected profile
@@ -246,7 +208,6 @@ def browser_profile_path(application_root: Path, *, initialize: bool = False) ->
             default_profile = profile / "Default"
             _profile_directory(default_profile, initialize=True)
             _profile_directory(default_profile / "Network", initialize=True)
-        _check_cookie_database_acls(profile)
         return profile
     except OSError:
         # OS errors can contain private local paths. Consumers already handle
@@ -263,17 +224,22 @@ def begin_owned_browser_session(profile: Path, *, store=None):
     ``abandon`` on the returned session.
     """
     candidate = Path(profile).absolute()
-    for profile_root in (candidate, candidate.parent):
-        if profile_root.name != "browser-profile":
-            continue
-        root = profile_root.parent
-        expected = browser_profile_path(root)
-        if os.path.normcase(str(expected.absolute())) == os.path.normcase(str(candidate)):
-            try:
-                return begin_session(profile_root, candidate, store=store)
-            except BrowserProfileACLError:
-                raise BrowserProfileUnsafe() from None
-    raise BrowserProfileUnsafe()
+    # A legal named profile can itself be called "browser-profile". Its
+    # parent is the container in that case. Never retry the child as a
+    # default profile if the outer selection or inventory refuses it.
+    if os.path.normcase(candidate.parent.name) == "browser-profile":
+        profile_root = candidate.parent
+    elif os.path.normcase(candidate.name) == "browser-profile":
+        profile_root = candidate
+    else:
+        raise BrowserProfileUnsafe()
+    expected = browser_profile_path(profile_root.parent)
+    if expected != candidate:
+        raise BrowserProfileUnsafe()
+    try:
+        return begin_session(profile_root, expected, store=store)
+    except BrowserProfileACLError:
+        raise BrowserProfileUnsafe() from None
 
 
 def recover_browser_profile(application_root: Path) -> bool:

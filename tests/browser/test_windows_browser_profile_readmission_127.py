@@ -14,7 +14,7 @@ from urllib.parse import urlsplit
 from services.applications import browser_profiles
 from services.applications.browser_profiles import (
     BrowserProfileUnsafe,
-    begin_owned_browser_session,
+    HEADLESS_PROFILE_ARGS, begin_owned_browser_session,
     browser_profile_path,
 )
 from services.documents import private_storage
@@ -218,7 +218,7 @@ def _chromium_persistent_context(label: str, profile: Path, args: list[str]):
         playwright = manager.__enter__()
         stage = "launch_persistent_context"
         context = playwright.chromium.launch_persistent_context(
-            str(profile), headless=True, args=args,
+            str(profile), headless=True, args=[*HEADLESS_PROFILE_ARGS, *args],
         )
     except Exception as error:
         failure = _launch_failure_message(label, stage, error)

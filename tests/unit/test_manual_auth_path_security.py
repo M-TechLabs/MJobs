@@ -73,6 +73,11 @@ class _Store:
 
 def _create_broad_synthetic_cookie(path):
     """Create an empty cookie-path fixture with a broad DACL at creation time."""
+    _create_synthetic_profile_file(path, extra_grant="(A;;GR;;;BU)")
+
+
+def _create_synthetic_profile_file(path, *, deny="", extra_grant=""):
+    """Create a new, empty synthetic file with a specified test DACL."""
     import ctypes
     from ctypes import wintypes
 
@@ -89,8 +94,8 @@ def _create_broad_synthetic_cookie(path):
     if not convert_sid(user_sid, ctypes.byref(sid_text)) or not sid_text:
         raise RuntimeError("synthetic ACL fixture creation failed")
     try:
-        sddl = (f"O:{sid_text.value}G:SYD:P(A;;GA;;;{sid_text.value})"
-                "(A;;GA;;;SY)(A;;GA;;;BA)(A;;GR;;;BU)")
+        sddl = (f"O:{sid_text.value}G:SYD:P{deny}(A;;GA;;;{sid_text.value})"
+                f"(A;;GA;;;SY)(A;;GA;;;BA){extra_grant}")
         convert_sddl = advapi.ConvertStringSecurityDescriptorToSecurityDescriptorW
         convert_sddl.argtypes = [wintypes.LPCWSTR, wintypes.DWORD,
                                  ctypes.POINTER(wintypes.LPVOID),

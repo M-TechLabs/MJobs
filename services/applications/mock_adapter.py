@@ -1430,13 +1430,14 @@ def apply_mock(store, application_id, mock_origin, output_dir, submit=False, che
                             pass
                         raise
                 else:
-                    from services.applications.browser_profiles import browser_profile_path
-                    from services.applications.browser_profiles import begin_owned_browser_session
+                    from services.applications.browser_profiles import (
+                        HEADLESS_PROFILE_ARGS, begin_owned_browser_session, browser_profile_path,
+                    )
                     browser_profile = browser_profile_path(root, initialize=True)
                     owned_session = begin_owned_browser_session(browser_profile)
                     try:
                         context = playwright.chromium.launch_persistent_context(str(browser_profile), headless=True,
-                            args=["--disable-gpu"], timeout=_playwright_action_timeout_ms(check, 15000))
+                            args=HEADLESS_PROFILE_ARGS, timeout=_playwright_action_timeout_ms(check, 15000))
                     except BaseException:
                         # Launch failure does not prove the browser exited. Keep the gate closed.
                         owned_session.abandon()

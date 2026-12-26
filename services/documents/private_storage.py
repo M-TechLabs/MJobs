@@ -204,8 +204,8 @@ def _parse_self_relative_descriptor(descriptor: bytes):
     return descriptor[owner_offset:owner_offset + owner_size], acl_header, dacl_offset, acl_size
 
 
-def _dacl_sid_sets(handle):
-    """Return owner and all allow/deny trustee SIDs from a handle DACL."""
+def _dacl_sid_sets(handle, *, chromium_log: bool = False):
+    """Return owner and trustees, recognising one exact log-only restriction."""
     advapi, kernel, wintypes = _win32()
     get_security = advapi.GetSecurityInfo
     get_security.argtypes = [wintypes.HANDLE, ctypes.c_int, wintypes.DWORD,
@@ -280,6 +280,13 @@ def _dacl_sid_sets(handle):
             bytes_free=acl_info.bytes_free, reported_count=acl_info.ace_count,
             read_range=read_acl_range,
         )
+        if chromium_log and trustees and trustees[0][0] == 1:
+            # Chromium marks its log non-executable. Accept only a leading,
+            # explicit ACCESS_DENIED_ACE for FILE_EXECUTE (0x20), Everyone
+            # (S-1-1-0). No grant, inherited ACE or other deny is exempt.
+            deny_execute = bytes.fromhex("01001400 20000000 0101000000000001 00000000")
+            if read_acl_range(8, len(deny_execute)) == deny_execute:
+                trustees = trustees[1:]
         return owner_sid, trustees
     finally:
         local_free = kernel.LocalFree
@@ -288,9 +295,12 @@ def _dacl_sid_sets(handle):
         local_free(descriptor)
 
 
-def _check_acl(handle, *, directory: bool):
+def _check_acl(handle, *, directory: bool, chromium_log: bool = False):
     advapi, kernel, wintypes = _win32()
-    owner, trustees = _dacl_sid_sets(handle)
+    if chromium_log and not directory:
+        owner, trustees = _dacl_sid_sets(handle, chromium_log=True)
+    else:
+        owner, trustees = _dacl_sid_sets(handle)
     current_user = _token_user_sid(advapi, kernel, wintypes)
     system = _well_known_sid(advapi, 22, wintypes)  # WinLocalSystemSid
     administrators = _well_known_sid(advapi, 26, wintypes)  # WinBuiltinAdministratorsSid
@@ -667,14 +677,8 @@ def require_private_file_descriptor(descriptor: int) -> None:
 
 def require_private_file_path(path: str | Path, *, expected_root: str | Path) -> None:
     """Check a regular file on a no-follow handle confined to its admitted root."""
-    if os.name != "nt":
-        return
-    try:
+    if os.name == "nt":
         _require_private_file_path_windows(path, expected_root=expected_root)
-    except PrivateStorageError:
-        raise
-    except Exception:
-        raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE") from None
 
 
 def read_private_file_bytes(path: str | Path, *, expected_root: str | Path,
@@ -702,23 +706,33 @@ def _final_child_matches(parent_final: str, component: str, child_final: str) ->
     return child_final.casefold() == expected.casefold()
 
 
-def _require_private_file_path_windows(path: str | Path, *, expected_root: str | Path) -> None:
+def require_private_chromium_log(profile: Path) -> None:
+    """Check only the default Chromium diagnostic log on a confined handle."""
+    _require_private_file_path_windows(
+        profile / "Default" / "chrome_debug.log", expected_root=profile, chromium_log=True)
+
+
+def _require_private_file_path_windows(path: str | Path, *, expected_root: str | Path,
+                                       chromium_log: bool = False) -> None:
     """Verify each path component and the file on no-follow handles."""
-    _, kernel, wintypes = _win32()
-    handle = _open_private_file_path_windows(
-        path, expected_root=expected_root, desired_access=0x00020080,
-        share_mode=0x7)
     try:
-        return None
-    finally:
+        _, kernel, wintypes = _win32()
         close_handle = kernel.CloseHandle
         close_handle.argtypes = [wintypes.HANDLE]
         close_handle.restype = wintypes.BOOL
+        handle = _open_private_file_path_windows(
+            path, expected_root=expected_root, desired_access=0x00020080,
+            share_mode=0x7, chromium_log=chromium_log)
         close_handle(handle)
+    except PrivateStorageError:
+        raise
+    except Exception:
+        raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE") from None
 
 
 def _open_private_file_path_windows(path: str | Path, *, expected_root: str | Path,
-                                    desired_access: int, share_mode: int):
+                                    desired_access: int, share_mode: int,
+                                    chromium_log: bool = False):
     """Open and admit a confined file, returning its still-open verified handle."""
     _, kernel, wintypes = _win32()
     create_file = kernel.CreateFileW
@@ -765,13 +779,15 @@ def _open_private_file_path_windows(path: str | Path, *, expected_root: str | Pa
         if length == 0 or length >= len(buffer):
             raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
         if check_acl:
-            _check_acl(handle, directory=directory)
+            _check_acl(handle, directory=directory, chromium_log=chromium_log)
         return handle, buffer.value.rstrip("\\")
 
     try:
         target = Path(path).absolute()
         root = Path(expected_root).absolute()
         relative = target.relative_to(root)
+        if chromium_log and relative.parts != ("Default", "chrome_debug.log"):
+            raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
         if (not root.anchor or not relative.parts
                 or any(part in ("", ".", "..") for part in relative.parts)):
             raise PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")

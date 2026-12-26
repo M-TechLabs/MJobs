@@ -27,11 +27,13 @@ def test_new_profile_selection_is_isolated_and_pinned_across_environment_changes
         second = browser_profile_path(tmp_path / "app-two", initialize=True)
     assert first == tmp_path / "app-one/browser-profile/review"
     assert first != second and first.is_dir() and second.is_dir()
-    (first / "Cookies").write_bytes(b"synthetic-cookie")
+    create_private_directory(first / "Default")
+    (first / "Default/Cookies").touch(mode=0o600)
+    (first / "Default/Cookies").write_bytes(b"synthetic-cookie")
     with patch.dict(os.environ, {"MJOBS_BROWSER_PROFILE": "another"}):
         assert browser_profile_path(tmp_path / "app-one", initialize=True) == first
         assert browser_profile_path(tmp_path / "app-one") == first
-    assert (first / "Cookies").read_bytes() == b"synthetic-cookie"
+    assert (first / "Default/Cookies").read_bytes() == b"synthetic-cookie"
     assert json.loads((tmp_path / "app-one/browser-profile-selection.json").read_text()) == {
         "schema_version": 1, "name": "review"}
 
@@ -39,10 +41,12 @@ def test_new_profile_selection_is_isolated_and_pinned_across_environment_changes
 def test_legacy_session_is_preserved_even_when_default_changes(tmp_path):
     profile = tmp_path / "browser-profile"
     create_private_directory(profile, create_parents=True)
-    (profile / "Cookies").write_bytes(b"legacy-synthetic-cookie")
+    create_private_directory(profile / "Default")
+    (profile / "Default/Cookies").touch(mode=0o600)
+    (profile / "Default/Cookies").write_bytes(b"legacy-synthetic-cookie")
     with patch.dict(os.environ, {"MJOBS_BROWSER_PROFILE": "new-profile"}):
         assert browser_profile_path(tmp_path, initialize=True) == profile
-    assert (profile / "Cookies").read_bytes() == b"legacy-synthetic-cookie"
+    assert (profile / "Default/Cookies").read_bytes() == b"legacy-synthetic-cookie"
     assert json.loads((tmp_path / "browser-profile-selection.json").read_text())["name"] == "default"
 
 
