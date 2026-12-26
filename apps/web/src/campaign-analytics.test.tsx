@@ -315,6 +315,7 @@ describe('CampaignAnalytics', () => {
     expect(host.textContent).toContain('Observational rates: qualified 50.0% (1/2), response 50.0% (1/2), interview 50.0% (1/2), unknown outcome 50.0% (1/2).');
     expect(host.textContent).toContain('Campaign attribution includes explicit downstream lineage records.');
     expect(host.textContent).not.toContain('Local-only mock');
+    expect(host.textContent).not.toContain('breakdown unavailable');
     const chart = host.querySelector('section[aria-label="Funnel chart"]')!;
     expect(chart.querySelector('[data-stage="qualified_matches"]')?.getAttribute('data-count')).toBe('1');
     expect(chart.querySelector('[data-stage="applications"]')?.getAttribute('data-count')).toBe('2');
@@ -421,6 +422,96 @@ describe('CampaignAnalytics', () => {
     expect(findItem('Offer · app-real')?.textContent).not.toContain('Local-only mock');
     expect(findItem('Offer · app-mock')?.textContent).toContain('Local-only mock');
     expect(findItem('Unknown outcome · app-mock-unknown')?.textContent).toContain('Local-only mock');
+  });
+  it('marks local-only breakdown unavailable for legacy withdrawal events without a target', async () => {
+    const base = report('profile-a').campaigns[0];
+    const legacy: CampaignAnalyticsReport['campaigns'][number] = {
+      ...base,
+      applications: 1,
+      outcomes: {offers: 0, rejections: 0, withdrawals: 1, unknown: 0},
+      sample_sizes: {
+        ...base.sample_sizes, applications: 1, raw_application_events: 1,
+        deduplicated_application_events: 1,
+      },
+      attribution_coverage: 'DISCOVERY_AND_FUNNEL',
+      drilldown: {
+        ...base.drilldown,
+        applications: [{
+          application_id: 'app-real', job_id: 'job-real',
+          created_at: '2026-10-08T12:00:00.000000+00:00', state: 'PREPARED',
+          target: 'REAL', lineage_status: 'ATTRIBUTED',
+          campaign_configuration_version: null,
+        }],
+        outcomes: {
+          offers: [], rejections: [],
+          withdrawals: [{
+            event_id: 'legacy-withdrawal', application_id: 'app-real',
+            record_kind: 'PIPELINE_STATUS', kind: 'WITHDRAWN',
+            occurred_at: '2026-10-10T09:00:00.000000+00:00',
+            attribution: 'USER_REPORTED', campaign_configuration_version: null,
+          }],
+          unknown: [],
+        },
+        truncated: false,
+      },
+    };
+    await mount(<CampaignAnalytics profileId="profile-a" request={async () => report('profile-a', {campaigns: [legacy]})}/>);
+    expect(host.textContent).toContain(
+      'Local-only mock breakdown unavailable: some legacy records do not record a target.');
+    expect(host.textContent).not.toContain('records included in these totals');
+    const chart = host.querySelector('section[aria-label="Funnel chart"]')!;
+    expect(chart.querySelector('[data-stage="withdrawals"]')?.textContent).not.toContain('local-only mock');
+    const drill = host.querySelector('section[aria-label="Funnel drill-through"]')!;
+    const withdrawal = Array.from(drill.querySelectorAll('li'))
+      .find(item => item.textContent?.includes('Withdrawal · app-real'));
+    expect(withdrawal?.textContent).toContain('Target not recorded');
+    expect(withdrawal?.textContent).not.toContain('Local-only mock');
+    expect(drill.textContent).not.toContain('records included in these totals');
+  });
+  it('marks absent local-only breakdown unavailable for capped rows and keeps authoritative counts', async () => {
+    const base = report('profile-a').campaigns[0];
+    const application = {
+      application_id: 'app-real', job_id: 'job-real',
+      created_at: '2026-10-08T12:00:00.000000+00:00', state: 'PREPARED',
+      target: 'REAL', lineage_status: 'ATTRIBUTED' as const,
+      campaign_configuration_version: null,
+    };
+    const truncated: CampaignAnalyticsReport['campaigns'][number] = {
+      ...base,
+      applications: 501,
+      outcomes: {offers: 0, rejections: 0, withdrawals: 0, unknown: 501},
+      sample_sizes: {...base.sample_sizes, applications: 501, outcome_unknown: 501},
+      attribution_coverage: 'DISCOVERY_AND_FUNNEL',
+      drilldown: {
+        ...base.drilldown,
+        applications: [application],
+        outcomes: {offers: [], rejections: [], withdrawals: [], unknown: [application]},
+        truncated: true,
+      },
+    };
+    await mount(<CampaignAnalytics profileId="profile-a" request={async () => report('profile-a', {campaigns: [truncated]})}/>);
+    expect(host.textContent).toContain(
+      'Local-only mock breakdown unavailable: capped drill-through rows are incomplete.');
+    expect(host.textContent).not.toContain('records included in these totals');
+    let chart = host.querySelector('section[aria-label="Funnel chart"]')!;
+    expect(chart.querySelector('[data-stage="applications"]')?.textContent).not.toContain('local-only mock');
+    expect(chart.querySelector('[data-stage="unknown"]')?.textContent).not.toContain('local-only mock');
+
+    const authoritative: CampaignAnalyticsReport['campaigns'][number] = {
+      ...truncated,
+      local_only: {
+        applications: 3, responses: 0, interviews: 0,
+        outcomes: {offers: 0, rejections: 0, withdrawals: 0, unknown: 2},
+      },
+    };
+    await act(async () => {root!.render(<CampaignAnalytics profileId="profile-a" request={async () => report('profile-a', {campaigns: [authoritative]})}/>);});
+    await act(async () => {});
+    expect(host.textContent).not.toContain('breakdown unavailable');
+    expect(host.textContent).toContain(
+      'Local-only mock records included in these totals and rates (not real employer outcomes): 3 applications, 0 responses, 0 interviews, 0 offers, 0 rejections, 0 withdrawals, 2 unknown outcomes.');
+    chart = host.querySelector('section[aria-label="Funnel chart"]')!;
+    expect(chart.querySelector('[data-stage="applications"]')?.textContent).toContain('3 local-only mock');
+    expect(chart.querySelector('[data-stage="unknown"]')?.textContent).toContain('2 local-only mock');
   });
   it('does not present cross-window stage events as ratios of in-window applications', async () => {
     const base = report('profile-a').campaigns[0];
