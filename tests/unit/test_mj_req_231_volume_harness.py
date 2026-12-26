@@ -230,6 +230,95 @@ class MjReq231VolumeHarnessTests(unittest.TestCase):
                 limit=harness.PAGE_SIZE,
             )
 
+    def test_deterministic_seeded_page_id_helpers(self):
+        self.assertEqual(
+            harness.expected_job_ids(3),
+            ["scale-job-000000", "scale-job-000001", "scale-job-000002"],
+        )
+        self.assertEqual(
+            harness.expected_company_source_ids(3),
+            ["scale-source-00000", "scale-source-00001", "scale-source-00002"],
+        )
+        self.assertEqual(
+            harness.expected_application_history_ids(5),
+            [
+                "scale-app-00004",
+                "scale-app-00003",
+                "scale-app-00002",
+                "scale-app-00001",
+                "scale-app-00000",
+            ],
+        )
+        self.assertEqual(
+            harness.expected_application_history_ids(7),
+            [f"scale-app-{index:05d}" for index in range(6, -1, -1)],
+        )
+
+    def test_sqlite_plan_classification_detects_scan_and_index(self):
+        scan = harness.classify_sqlite_plan_lines(
+            ["(8, 5, 128, 'SCAN audit_events')"]
+        )
+        self.assertEqual(scan, {"scans_audit_events": True, "uses_audit_index": False})
+        search = harness.classify_sqlite_plan_lines([
+            "(9, 5, 136, 'SEARCH audit_events USING INDEX "
+            "ix_audit_events_action_entity_timestamp (action=? AND entity_id=?)')"
+        ])
+        self.assertEqual(search, {"scans_audit_events": False, "uses_audit_index": True})
+        self.assertEqual(
+            harness.classify_sqlite_plan_lines(["SCAN audit_events", "USE TEMP B-TREE"]),
+            {"scans_audit_events": True, "uses_audit_index": False},
+        )
+
+    def test_sqlite_audit_query_plans_capture_scan_and_index_observations(self):
+        from sqlalchemy import create_engine
+
+        engine = create_engine("sqlite://")
+        try:
+            with engine.begin() as connection:
+                connection.exec_driver_sql(
+                    "CREATE TABLE audit_events (id TEXT PRIMARY KEY, entity_id TEXT, "
+                    "action TEXT, payload TEXT, timestamp TEXT)"
+                )
+                connection.exec_driver_sql(
+                    "CREATE INDEX ix_audit_events_action_entity_timestamp "
+                    "ON audit_events (action, entity_id, timestamp)"
+                )
+                connection.exec_driver_sql(
+                    "INSERT INTO audit_events VALUES ('1', 'entity-1', 'ACTION', '{}', 't1')"
+                )
+
+            class FakeStore:
+                pass
+
+            store = FakeStore()
+            store.engine = engine
+            measured = [
+                (
+                    "SELECT row_number() over () AS rank FROM audit_events "
+                    "WHERE action = ? AND entity_id = ?",
+                    ("ACTION", "entity-1"),
+                    1,
+                ),
+                (
+                    "SELECT DISTINCT payload FROM audit_events WHERE payload = ?",
+                    ("{}",),
+                    1,
+                ),
+                ("SELECT id FROM another_table", (), 0),
+            ]
+            plans = harness.sqlite_audit_query_plans(store, measured)
+        finally:
+            engine.dispose()
+        self.assertEqual(
+            [plan["kind"] for plan in plans],
+            ["company_source_history", "profile_company_association"],
+        )
+        by_kind = {plan["kind"]: plan for plan in plans}
+        self.assertTrue(by_kind["company_source_history"]["uses_audit_index"])
+        self.assertFalse(by_kind["company_source_history"]["scans_audit_events"])
+        self.assertTrue(by_kind["profile_company_association"]["scans_audit_events"])
+        self.assertTrue(by_kind["company_source_history"]["plan"])
+
     def test_cli_refuses_without_opt_in_before_any_seeding(self):
         env = {
             harness.OPT_IN_ENV: "0",

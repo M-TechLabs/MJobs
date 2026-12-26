@@ -20,6 +20,10 @@ The API checks request explicit 40-row pages. The Jobs view does not send a
 browser phase asserts that default remains bounded and pages/disjointly
 advances without growing retained heap.
 
+API checks also assert deterministic seeded page order for jobs, application
+history, and company sources, and record SQLite ``EXPLAIN QUERY PLAN`` details
+for audit_events reads as observations (no timing thresholds).
+
 Safety guards are intentionally fail-closed:
   * MJOBS_RUN_MJREQ231_HIGHER_VOLUME=1 is required for every run.
   * The higher profile additionally requires a non-empty coordinated slot
@@ -55,6 +59,7 @@ SLOT_ENV = "MJOBS_MJREQ231_VOLUME_SLOT"
 PAGE_SIZE = 40
 JOBS_UI_PAGE_SIZE = 200
 HISTORY_CAP = 20
+AUDIT_INDEX_NAME = "ix_audit_events_action_entity_timestamp"
 LEGACY_APPLICATION_LIMIT = 200
 LEGACY_COMPANY_SOURCE_LIMIT = 100
 MAX_RETAINED_HEAP_SPREAD_BYTES = 4 * 1024 * 1024
@@ -285,6 +290,69 @@ def assert_disjoint_pages(label: str, first_ids: Sequence[str], second_ids: Sequ
     if overlap:
         sample = sorted(overlap)[:3]
         raise AssertionError(f"{label} pages overlapped on {len(overlap)} ids, e.g. {sample}")
+
+
+def expected_job_ids(count: int) -> list[str]:
+    """Seeded Jobs order for the default score/title/id sort (all scores null)."""
+    return [f"scale-job-{index:06d}" for index in range(count)]
+
+
+def expected_company_source_ids(count: int) -> list[str]:
+    """Seeded company-source order: company name then source id both increase with index."""
+    return [f"scale-source-{index:05d}" for index in range(count)]
+
+
+def expected_application_history_ids(count: int) -> list[str]:
+    """Seeded history order: created_at desc, id desc; each hour holds three ids."""
+    ordered = sorted(range(count), key=lambda index: (index // 3, index), reverse=True)
+    return [f"scale-app-{index:05d}" for index in ordered]
+
+
+def classify_sqlite_plan_lines(plan_lines: Sequence[str]) -> dict[str, bool]:
+    lines = [str(line) for line in plan_lines]
+    return {
+        "scans_audit_events": any("SCAN audit_events" in line for line in lines),
+        "uses_audit_index": any(AUDIT_INDEX_NAME in line for line in lines),
+    }
+
+
+def sqlite_audit_query_plans(
+    store,
+    measured: Sequence[tuple[str, Any, int]],
+    *,
+    table: str = "audit_events",
+) -> list[dict[str, Any]]:
+    """Capture deterministic SQLite EXPLAIN QUERY PLAN details for audit reads.
+
+    The plans are recorded as observations, not timing thresholds. The harness
+    asserts only that the expected audit query shapes are present when SQLite is
+    the active dialect.
+    """
+    if store.engine.dialect.name != "sqlite":
+        return []
+    plans: list[dict[str, Any]] = []
+    with store.engine.connect() as connection:
+        for statement, params, returned_rows in measured:
+            lower = statement.lower()
+            if table not in lower:
+                continue
+            raw = connection.exec_driver_sql(
+                "EXPLAIN QUERY PLAN " + statement, params
+            ).fetchall()
+            lines = [str(row[-1]) for row in raw]
+            if _is_history_query(statement):
+                kind = "company_source_history"
+            elif "distinct" in lower:
+                kind = "profile_company_association"
+            else:
+                kind = "other_audit_query"
+            plans.append({
+                "kind": kind,
+                "returned_rows": returned_rows,
+                "plan": lines,
+                **classify_sqlite_plan_lines(lines),
+            })
+    return sorted(plans, key=lambda item: item["kind"])
 
 
 def _parameter_values(parameters: Any) -> list[Any]:
@@ -642,10 +710,16 @@ def run_api_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
     if len(jobs_ids_2) != PAGE_SIZE:
         raise AssertionError(f"jobs page 2 returned {len(jobs_ids_2)} rows, expected {PAGE_SIZE}")
     assert_disjoint_pages("jobs", jobs_ids_1, jobs_ids_2)
+    expected_jobs = expected_job_ids(profile.jobs)
+    if jobs_ids_1 != expected_jobs[:PAGE_SIZE]:
+        raise AssertionError("jobs page 1 did not match deterministic seeded sort order")
+    if jobs_ids_2 != expected_jobs[PAGE_SIZE:PAGE_SIZE * 2]:
+        raise AssertionError("jobs page 2 did not match deterministic seeded sort order")
     observations["jobs"] = {
         "page1_rows": len(jobs_ids_1),
         "page2_rows": len(jobs_ids_2),
         "pages_disjoint": True,
+        "deterministic_order": True,
         "page1_s": round(elapsed, 4),
         "page2_s": round(elapsed2, 4),
     }
@@ -663,6 +737,8 @@ def run_api_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
             f"/applications history page 1 failed: {response.status_code} {response.text[:200]}"
         )
     history_body = response.json()
+    if history_body.get("limit") != PAGE_SIZE:
+        raise AssertionError("application history page 1 limit metadata mismatch")
     history_ids_1 = page_row_ids(
         "application history page 1",
         history_body,
@@ -683,9 +759,12 @@ def run_api_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
     )
     if response2.status_code != 200:
         raise AssertionError(f"/applications history page 2 failed: {response2.status_code}")
+    history_body_2 = response2.json()
+    if history_body_2.get("limit") != PAGE_SIZE:
+        raise AssertionError("application history page 2 limit metadata mismatch")
     history_ids_2 = page_row_ids(
         "application history page 2",
-        response2.json(),
+        history_body_2,
         rows_key="applications",
         limit=PAGE_SIZE,
         expected_total=profile.applications,
@@ -696,6 +775,15 @@ def run_api_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
             f"application history page 2 returned {len(history_ids_2)} rows, expected {PAGE_SIZE}"
         )
     assert_disjoint_pages("application history", history_ids_1, history_ids_2)
+    expected_history = expected_application_history_ids(profile.applications)
+    if history_ids_1 != expected_history[:PAGE_SIZE]:
+        raise AssertionError(
+            "application history page 1 did not match deterministic newest/id order"
+        )
+    if history_ids_2 != expected_history[PAGE_SIZE:PAGE_SIZE * 2]:
+        raise AssertionError(
+            "application history page 2 did not match deterministic newest/id order"
+        )
 
     legacy_response, _legacy_elapsed = _timed_request(
         lambda: client.get("/applications", params={"profile_id": "fixture"})
@@ -723,6 +811,7 @@ def run_api_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
         "page1_rows": len(history_ids_1),
         "page2_rows": len(history_ids_2),
         "pages_disjoint": True,
+        "deterministic_order": True,
         "legacy_rows": len(legacy_rows),
         "legacy_pending_count": legacy_body.get("pending_count"),
         "page1_s": round(elapsed, 4),
@@ -738,6 +827,8 @@ def run_api_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
             f"/company-sources/view page 1 failed: {response.status_code} {response.text[:200]}"
         )
     source_body = response.json()
+    if source_body.get("limit") != PAGE_SIZE:
+        raise AssertionError("company source page 1 limit metadata mismatch")
     source_ids_1 = page_row_ids(
         "company source page 1",
         source_body,
@@ -756,6 +847,11 @@ def run_api_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
         expect_history_rows=PAGE_SIZE * HISTORY_CAP,
         expect_availability_rows=PAGE_SIZE,
     )
+    audit_plans = sqlite_audit_query_plans(store, measured)
+    if store.engine.dialect.name == "sqlite" and len(audit_plans) != 2:
+        raise AssertionError(
+            f"Expected two audit_events query plans on company source page, got {len(audit_plans)}"
+        )
     source_cursor = source_body.get("next_cursor")
     response2, measured2, _elapsed2 = _measure_request(
         store,
@@ -767,9 +863,12 @@ def run_api_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
         raise AssertionError(
             f"/company-sources/view page 2 failed: {response2.status_code}"
         )
+    source_body_2 = response2.json()
+    if source_body_2.get("limit") != PAGE_SIZE:
+        raise AssertionError("company source page 2 limit metadata mismatch")
     source_ids_2 = page_row_ids(
         "company source page 2",
-        response2.json(),
+        source_body_2,
         rows_key="company_sources",
         limit=PAGE_SIZE,
         expected_total=profile.sources,
@@ -780,6 +879,11 @@ def run_api_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
             f"company source page 2 returned {len(source_ids_2)} rows, expected {PAGE_SIZE}"
         )
     assert_disjoint_pages("company source", source_ids_1, source_ids_2)
+    expected_sources = expected_company_source_ids(profile.sources)
+    if source_ids_1 != expected_sources[:PAGE_SIZE]:
+        raise AssertionError("company source page 1 did not match deterministic order")
+    if source_ids_2 != expected_sources[PAGE_SIZE:PAGE_SIZE * 2]:
+        raise AssertionError("company source page 2 did not match deterministic order")
     assert_company_source_sql_bounds(
         measured2,
         limit=PAGE_SIZE,
@@ -810,7 +914,9 @@ def run_api_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
         "page1_rows": len(source_ids_1),
         "page2_rows": len(source_ids_2),
         "pages_disjoint": True,
+        "deterministic_order": True,
         "sql_bounds": sql_bounds,
+        "sql_plans": audit_plans,
         "legacy_rows": len(legacy_source_rows),
         "page1_s": round(elapsed, 4),
     }
