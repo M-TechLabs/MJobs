@@ -1,5 +1,7 @@
 """Optional explicit document languages persist on reviewed resume workspace exports."""
 import io
+import hashlib
+import json
 import tempfile
 import unittest
 from pathlib import Path
@@ -9,9 +11,11 @@ from docx.oxml.ns import qn
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
+from sqlalchemy import select
 
 from apps.api.resume_workspace_editor import create_resume_workspace_editor_router
 from fixtures.mock_server import fixture_server
+from packages.persistence.resume_workspace import resume_workspace_revisions
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.resume_templates import list_resume_templates
@@ -243,6 +247,135 @@ class ResumeWorkspaceDocumentLanguageTests(unittest.TestCase):
         self.assertEqual(revision["document_language"], "es")
         self.assertNotIn("source_language", revision)
         self.assert_document_language(self.client, revision["version"], "es")
+
+    def test_changed_removed_and_added_language_with_same_request_id_conflict(self):
+        spanish_preview = self.client.post(
+            self.path + "/preview",
+            json=self.preview_body(source_language="es-MX", document_language="es"),
+        )
+        self.assertEqual(spanish_preview.status_code, 200, spanish_preview.text)
+        spanish_data = spanish_preview.json()
+        saved = self.client.put(
+            self.path,
+            json=self.save_body(
+                spanish_data, "language-binding-save",
+                source_language="es-MX", document_language="es",
+            ),
+        )
+        self.assertEqual(saved.status_code, 200, saved.text)
+        self.assertEqual(self.store.count("resume_workspace_revisions"), 1)
+        for overrides in (
+            {"source_language": "fr", "document_language": "es"},
+            {"source_language": "es-MX", "document_language": "fr"},
+        ):
+            with self.subTest(changed=overrides):
+                changed = self.client.put(
+                    self.path,
+                    json=self.save_body(
+                        spanish_data, "language-binding-save", **overrides,
+                    ),
+                )
+                self.assertEqual(changed.status_code, 409, changed.text)
+                self.assertEqual(
+                    changed.json()["detail"]["code"],
+                    "RESUME_WORKSPACE_REQUEST_CONFLICT",
+                )
+                self.assertEqual(self.store.count("resume_workspace_revisions"), 1)
+        removed = self.client.put(
+            self.path,
+            json=self.save_body(spanish_data, "language-binding-save"),
+        )
+        self.assertEqual(removed.status_code, 409, removed.text)
+        self.assertEqual(
+            removed.json()["detail"]["code"], "RESUME_WORKSPACE_REQUEST_CONFLICT",
+        )
+        self.assertEqual(self.store.count("resume_workspace_revisions"), 1)
+
+        plain_preview = self.client.post(self.path + "/preview", json=self.preview_body())
+        self.assertEqual(plain_preview.status_code, 200, plain_preview.text)
+        plain_saved = self.client.put(
+            self.path,
+            json=self.save_body(
+                plain_preview.json(), "legacy-binding-save", expected_version=1,
+            ),
+        )
+        self.assertEqual(plain_saved.status_code, 200, plain_saved.text)
+        self.assertEqual(self.store.count("resume_workspace_revisions"), 2)
+        added = self.client.put(
+            self.path,
+            json=self.save_body(
+                plain_preview.json(), "legacy-binding-save",
+                expected_version=1,
+                source_language="es-MX", document_language="es",
+            ),
+        )
+        self.assertEqual(added.status_code, 409, added.text)
+        self.assertEqual(
+            added.json()["detail"]["code"], "RESUME_WORKSPACE_REQUEST_CONFLICT",
+        )
+        self.assertEqual(self.store.count("resume_workspace_revisions"), 2)
+
+    def test_same_language_case_normalized_replay_is_idempotent(self):
+        preview = self.client.post(
+            self.path + "/preview",
+            json=self.preview_body(source_language="ES-mx", document_language="ES"),
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        preview_data = preview.json()
+        self.assertEqual(preview_data["source_language"], "es-mx")
+        self.assertEqual(preview_data["document_language"], "es")
+        saved = self.client.put(
+            self.path,
+            json=self.save_body(
+                preview_data, "case-normalized-language-save",
+                source_language="ES-mx", document_language="ES",
+            ),
+        )
+        self.assertEqual(saved.status_code, 200, saved.text)
+        original = saved.json()["workspace_revision"]
+        replay = self.client.put(
+            self.path,
+            json=self.save_body(
+                preview_data, "case-normalized-language-save",
+                source_language="es-MX", document_language="es",
+            ),
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertTrue(replay.json()["replayed"])
+        self.assertEqual(replay.json()["workspace_revision"], original)
+        self.assertEqual(self.store.count("resume_workspace_revisions"), 1)
+
+    def test_unchanged_legacy_no_language_replay_keeps_fingerprint(self):
+        preview = self.client.post(self.path + "/preview", json=self.preview_body())
+        self.assertEqual(preview.status_code, 200, preview.text)
+        preview_data = preview.json()
+        save_body = self.save_body(preview_data, "legacy-fingerprint-control")
+        saved = self.client.put(self.path, json=save_body)
+        self.assertEqual(saved.status_code, 200, saved.text)
+        revision = saved.json()["workspace_revision"]
+        self.assertEqual(self.store.count("resume_workspace_revisions"), 1)
+
+        legacy_payload = {
+            "expected_version": None,
+            "profile_version": self.profile["version"],
+            "job_fingerprint": self.job_fingerprint,
+            "template_id": self.template["template_id"],
+            "sections": self.sections,
+            "preview_fingerprint": preview_data["preview_fingerprint"],
+        }
+        legacy_fingerprint = hashlib.sha256(json.dumps(
+            legacy_payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+        ).encode("utf-8")).hexdigest()
+        with self.store.engine.connect() as connection:
+            stored = connection.execute(select(resume_workspace_revisions).where(
+                resume_workspace_revisions.c.id == revision["id"],
+            )).mappings().one()
+        self.assertEqual(stored["payload_fingerprint"], legacy_fingerprint)
+        replay = self.client.put(self.path, json=save_body)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertTrue(replay.json()["replayed"])
+        self.assertEqual(replay.json()["workspace_revision"], revision)
+        self.assertEqual(self.store.count("resume_workspace_revisions"), 1)
 
 
 if __name__ == "__main__":

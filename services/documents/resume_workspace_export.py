@@ -53,7 +53,9 @@ def save_reviewed_resume_workspace_export(store, *, profile_id: str, job_id: str
     if type(preview_fingerprint) is not str or not _SHA256.fullmatch(preview_fingerprint):
         raise ResumeWorkspaceError("RESUME_WORKSPACE_PREVIEW_STALE",
                                    "Refresh and review the current workspace preview before saving.")
-    explicit_workspace_language_metadata(source_language, document_language)
+    language_metadata = explicit_workspace_language_metadata(
+        source_language, document_language,
+    )
 
     catalog = {row["template_id"]: row for row in list_resume_templates()}
     template = catalog.get(template_id)
@@ -67,6 +69,8 @@ def save_reviewed_resume_workspace_export(store, *, profile_id: str, job_id: str
         "sections": sections,
         "preview_fingerprint": preview_fingerprint,
     }
+    if language_metadata:
+        payload["language"] = language_metadata
     payload_fingerprint = hashlib.sha256(json.dumps(
         payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
     ).encode("utf-8")).hexdigest()
