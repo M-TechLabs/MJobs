@@ -14,7 +14,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.answer_review_fixtures import (
     profile_with_exact_country_marked_ordinary,
-    record_mock_slot_reviews,
+    fixture_approvals,
 )
 from tests.integration.test_spine import PROFILE
 from sqlalchemy import select, update
@@ -150,10 +150,12 @@ class ApplicationSupportingDocumentTests(unittest.TestCase):
                 connection.execute(update(m.routes).where(
                     m.routes.c.id == route_id,
                 ).values(url=f"{origin}/ats/apply/{route['requisition']}"))
-            record_mock_slot_reviews(self.store, self.application_id, origin)
-
+            held = apply_mock(self.store, self.application_id, origin, self.root, submit=False)
+            self.assertEqual(held["state"], "REVIEW_REQUIRED")
+            approvals = fixture_approvals(self.store, self.application_id, origin, submit=False)
             result = apply_mock(
                 self.store, self.application_id, origin, self.root, submit=False,
+                owner_approval=approvals,
             )
             self.assertEqual(result["state"], "DRY_RUN_COMPLETE")
             with self.store.engine.connect() as connection:
