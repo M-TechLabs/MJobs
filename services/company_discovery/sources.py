@@ -7,7 +7,7 @@ import math
 import re
 from urllib.parse import urlsplit, urlunsplit
 
-from sqlalchemy import String, and_, cast, func, or_, select, update
+from sqlalchemy import String, and_, cast, func, literal, or_, select, union_all, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now, upsert
@@ -25,6 +25,14 @@ _COLLECTION_STRATEGIES = {
 }
 _UNSET = object()
 _ORIGIN_CONTEXT_BATCH_SIZE = 64
+_COMPANY_SOURCE_HISTORY_ACTIONS = (
+    "COMPANY_SOURCE_DISCOVERED",
+    "COMPANY_FEED_IMPORT_COMPLETE",
+    "COMPANY_SOURCE_REFRESHED",
+    "COMPANY_SOURCE_REFRESH_FAILED",
+    "COMPANY_SOURCE_MIGRATION_REVIEW",
+    "COMPANY_SOURCE_MONITORING_REVIEWED",
+)
 
 _RELEVANT_MATCH_MINIMUM_SCORE = next(
     threshold for threshold, category, _label in CATEGORY_THRESHOLDS
@@ -879,6 +887,27 @@ def list_company_source_view_page(store, profile_id=None, *, company_id=None, co
     )
 
 
+def _company_source_history_page_query(ids, source_entity_ids):
+    """Latest-20 history page query using the composite audit action/entity index."""
+    source_key = m.audit.c.payload["company_source_id"].as_string()
+    action_values = union_all(*[
+        select(literal(action, String(64)).label("action"))
+        for action in _COMPANY_SOURCE_HISTORY_ACTIONS
+    ]).subquery("company_source_history_actions")
+    ranked = select(m.audit, source_key.label("source_id"), func.row_number().over(
+        partition_by=source_key, order_by=(m.audit.c.timestamp.desc(), m.audit.c.id.desc())).label("rank"))
+    # Equality against the small action-values relation lets SQLite plan the
+    # existing (action, entity_id, timestamp) index for the page's entity ids.
+    ranked = ranked.join(
+        action_values, m.audit.c.action == action_values.c.action
+    ).where(
+        m.audit.c.entity_id.in_(source_entity_ids),
+        source_key.in_(ids),
+    ).subquery()
+    return select(ranked).where(ranked.c.rank <= 20).order_by(
+        ranked.c.source_id, ranked.c.rank).limit(len(ids) * 20)
+
+
 def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, connection=None, at=None,
                                    limit=None, offset=0):
     from services.company_discovery.quality import company_source_quality
@@ -959,25 +988,16 @@ def _list_company_source_view_impl(store, profile_id=None, *, company_id=None, c
             if company_id is not None:
                 matched_query = matched_query.where(m.company_sources.c.company_id == company_id)
             relevant = dict(c.execute(matched_query).all())
-        source_key = m.audit.c.payload["company_source_id"].as_string()
         # History actions store either the company id (discovery/feed import)
         # or the source id (monitoring/refresh/migration) as entity_id. Bounding
         # this lookup to the page's companies and sources keeps the audit scan
         # proportional to the page instead of the stored source history.
         source_entity_ids = sorted(set(ids) | company_ids)
-        ranked = select(m.audit, source_key.label("source_id"), func.row_number().over(
-            partition_by=source_key, order_by=(m.audit.c.timestamp.desc(), m.audit.c.id.desc())).label("rank"))
-        # Action comes first: SQLite then skips JSON parsing for every other audit row.
-        ranked = ranked.where(m.audit.c.action.in_([
-            "COMPANY_SOURCE_DISCOVERED", "COMPANY_FEED_IMPORT_COMPLETE", "COMPANY_SOURCE_REFRESHED",
-            "COMPANY_SOURCE_REFRESH_FAILED", "COMPANY_SOURCE_MIGRATION_REVIEW", "COMPANY_SOURCE_MONITORING_REVIEWED"]),
-            m.audit.c.entity_id.in_(source_entity_ids),
-            source_key.in_(ids)).subquery()
         events = {}
         projected_event_rows = []
         origin_contexts = []
-        for event in c.execute(select(ranked).where(ranked.c.rank <= 20).order_by(
-                ranked.c.source_id, ranked.c.rank).limit(len(ids) * 20)).mappings():
+        for event in c.execute(_company_source_history_page_query(
+                ids, source_entity_ids)).mappings():
             projected = _view_event(event)
             source_row = rows_by_id.get(event["source_id"])
             if source_row is not None:

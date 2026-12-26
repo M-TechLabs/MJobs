@@ -355,6 +355,26 @@ def sqlite_audit_query_plans(
     return sorted(plans, key=lambda item: item["kind"])
 
 
+def assert_audit_query_plans(plans: Sequence[Mapping[str, Any]]) -> None:
+    """Require both company-source audit query shapes to use the existing index."""
+    expected_kinds = {"company_source_history", "profile_company_association"}
+    by_kind = {
+        plan.get("kind"): plan
+        for plan in plans
+        if plan.get("kind") in expected_kinds
+    }
+    if set(by_kind) != expected_kinds:
+        raise AssertionError(
+            "Expected company-source history and profile-company audit plans, got "
+            f"{sorted(str(kind) for kind in by_kind)}"
+        )
+    for kind, plan in sorted(by_kind.items()):
+        if not plan.get("uses_audit_index") or plan.get("scans_audit_events"):
+            raise AssertionError(
+                f"{kind} audit query did not use {AUDIT_INDEX_NAME}: {plan.get('plan')}"
+            )
+
+
 def _parameter_values(parameters: Any) -> list[Any]:
     if isinstance(parameters, Mapping):
         return list(parameters.values())
@@ -848,10 +868,8 @@ def run_api_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
         expect_availability_rows=PAGE_SIZE,
     )
     audit_plans = sqlite_audit_query_plans(store, measured)
-    if store.engine.dialect.name == "sqlite" and len(audit_plans) != 2:
-        raise AssertionError(
-            f"Expected two audit_events query plans on company source page, got {len(audit_plans)}"
-        )
+    if store.engine.dialect.name == "sqlite":
+        assert_audit_query_plans(audit_plans)
     source_cursor = source_body.get("next_cursor")
     response2, measured2, _elapsed2 = _measure_request(
         store,

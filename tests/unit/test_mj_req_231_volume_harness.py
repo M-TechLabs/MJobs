@@ -319,6 +319,30 @@ class MjReq231VolumeHarnessTests(unittest.TestCase):
         self.assertTrue(by_kind["profile_company_association"]["scans_audit_events"])
         self.assertTrue(by_kind["company_source_history"]["plan"])
 
+    def test_audit_query_plan_assertion_requires_index_for_both_queries(self):
+        good = [
+            {
+                "kind": "company_source_history",
+                "uses_audit_index": True,
+                "scans_audit_events": False,
+                "plan": ["SEARCH audit_events USING INDEX ix_audit_events_action_entity_timestamp"],
+            },
+            {
+                "kind": "profile_company_association",
+                "uses_audit_index": True,
+                "scans_audit_events": False,
+                "plan": ["SEARCH audit_events USING INDEX ix_audit_events_action_entity_timestamp"],
+            },
+        ]
+        harness.assert_audit_query_plans(good)
+        with self.assertRaisesRegex(AssertionError, "company_source_history audit query did not use"):
+            harness.assert_audit_query_plans([
+                {**good[0], "uses_audit_index": False, "scans_audit_events": True},
+                good[1],
+            ])
+        with self.assertRaisesRegex(AssertionError, "Expected company-source history"):
+            harness.assert_audit_query_plans([good[1]])
+
     def test_cli_refuses_without_opt_in_before_any_seeding(self):
         env = {
             harness.OPT_IN_ENV: "0",
