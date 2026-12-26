@@ -18,6 +18,8 @@ from services.applications.form_classification_receipts import ACTION
 from services.applications.submission_admission import authorize_submission
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 
@@ -35,9 +37,12 @@ class MJReq140FormClassificationBrowserTests(unittest.TestCase):
 
     def prepared(self, origin):
         discover(self.store, origin, "fixture")
+        verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs()
                    if row["requisition"] == "B")
-        return prepare(self.store, job["id"], "fixture", self.root)
+        application_id = prepare(self.store, job["id"], "fixture", self.root)
+        record_mock_slot_reviews(self.store, application_id, origin)
+        return application_id
 
     def receipt_rows(self, application_id, store=None):
         store = store or self.store

@@ -544,7 +544,8 @@ describe('application route discovery', () => {
     };
     for (const [provider, tenant] of [
       ['greenhouse', 'newco'], ['lever', 'global:newco'], ['ashby', 'newco'],
-      ['workable', 'newco'], ['smartrecruiters', 'newco'], ['jobvite', 'newco'],
+      ['workable', 'newco'], ['recruitee', 'newco'], ['recruitee', 'a'],
+      ['smartrecruiters', 'newco'], ['jobvite', 'newco'],
       ['workday', 'newco'],
     ] as const) {
       const validated = validateBlockedAtsDiscoveryReceipt(
@@ -560,11 +561,46 @@ describe('application route discovery', () => {
       {provider: 'greenhouse', tenant: 'embed', verified: false},
       {provider: 'ashby', tenant: 'new/co', verified: false},
       {provider: 'workday', tenant: 'new_co', verified: false},
+      {provider: 'recruitee', tenant: 'www', verified: false},
+      {provider: 'recruitee', tenant: 'api', verified: false},
+      {provider: 'recruitee', tenant: 'new_co', verified: false},
+      {provider: 'recruitee', tenant: '-newco', verified: false},
+      {provider: 'recruitee', tenant: 'newco-', verified: false},
+      {provider: 'recruitee', tenant: 'a'.repeat(64), verified: false},
     ]) {
       expect(validateBlockedAtsDiscoveryReceipt(
         {...base, ats_hint: hint}, destinationA.source_route_id, 'prof-1', 'job-1',
       )).toBeNull();
     }
+  });
+
+  it('labels a Recruitee blocked hint from the validated receipt', async () => {
+    const blockedResult: ApplicationRouteDiscoveryResult = {
+      source_route_id: destinationA.source_route_id,
+      status: 'BLOCKED',
+    };
+    const onDiscoverBlockedAts = vi.fn<NonNullable<Props['onDiscoverBlockedAts']>>()
+      .mockResolvedValue({
+        profile_id: 'prof-1',
+        job_id: 'job-1',
+        route_id: destinationA.source_route_id,
+        status: 'BLOCKED',
+        ats_hint: {provider: 'recruitee', tenant: 'newco', verified: false},
+        discovery_request: {
+          id: 'req-1', state: 'NEEDS_ORIGIN_REVIEW', status: 'NEEDS_ORIGIN_REVIEW',
+          revision: 1, reasons: ['NEW_ATS_TENANT'],
+        },
+      });
+    await render(props({
+      profileId: 'prof-1',
+      jobId: 'job-1',
+      onCheck: vi.fn(async () => blockedResult),
+      onDiscoverBlockedAts,
+    }));
+    await click(checkLabel);
+    await click('Request ATS discovery review');
+    expect(container.textContent).toContain('unverified Recruitee tenant “newco”');
+    expect(container.textContent).toContain('still requires origin review');
   });
 
   it('labels a non-Greenhouse blocked hint from the validated receipt', async () => {

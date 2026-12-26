@@ -9,6 +9,7 @@ import { BulkSelectCheckbox } from './bulk-actions';
 import type { IconName } from './icons';
 import { RouteDestinationExplanation, type RouteExplanationData } from './route-destination-explanation';
 import { Button, EmptyState, StatusChip } from './ui/components';
+import { SavedLetterClaimSources } from './company-claim-sources';
 
 export type ApplicationsViewMode = 'list' | 'board';
 
@@ -19,12 +20,17 @@ export type ApplicationLedgerItem = {
   state: string;
   target: string;
   profile_id: string;
+  route_id?: string;
+  route_provider?: string | null;
+  route_tenant?: string | null;
   document_version: number;
   pipeline_status?: string | null;
   external_reports?: { source: string; applied_at: string; application_url?: string; sequence: number; timestamp: string }[];
 };
 
 export type ApplicationReviewDocument = PreviewConfidenceDocument & {
+  generation_context?: unknown;
+  company_claims?: unknown;
   fact_ids: string[];
   files: Record<string, unknown>;
 };
@@ -90,6 +96,12 @@ export function applicationOriginLabel(application: Pick<ApplicationLedgerItem, 
   if (application.target === 'MOCK') return 'Fictional mock';
   if ((application.external_reports?.length || 0) > 0) return 'Externally reported';
   return 'Manual only';
+}
+
+export function applicationChannelLabel(application: Pick<ApplicationLedgerItem, 'route_provider' | 'route_tenant'>): string | null {
+  if (!application.route_provider) return null;
+  const provider = application.route_provider.replace(/[-_]+/g, ' ').replace(/\b\w/g, letter => letter.toUpperCase());
+  return application.route_tenant ? `${provider} · ${application.route_tenant}` : provider;
 }
 
 export function ApplicationsScopeStrip({
@@ -172,6 +184,7 @@ function ApplicationLedgerRow({
   const metaId = `${rowId}-meta`;
   const state = applicationStateMeta(application.state);
   const origin = applicationOriginLabel(application);
+  const channel = applicationChannelLabel(application);
 
   return (
     <div
@@ -203,6 +216,7 @@ function ApplicationLedgerRow({
           <span className="app-ledger-cell-status" id={metaId}>
             <StatusChip variant={state.variant} icon={state.icon}>{state.label}</StatusChip>
             <span className="app-ledger-origin">{origin}</span>
+            {channel && <span className="app-ledger-channel">Channel: {channel}</span>}
             <span className="app-ledger-ref num">{application.state} · documents v{application.document_version}</span>
           </span>
         </button>
@@ -270,6 +284,7 @@ export function ApplicationsPipelineList({
                 {group.rows.map(application => {
                   const state = applicationStateMeta(application.state);
                   const origin = applicationOriginLabel(application);
+                  const channel = applicationChannelLabel(application);
                   const selected = selectedApplicationId === application.id;
                   return (
                     <div className="bulk-selectable-card app-board-card-wrap" key={application.id}>
@@ -292,6 +307,7 @@ export function ApplicationsPipelineList({
                           <span className="tag">{origin}</span>
                         </span>
                         <span className="app-ledger-title">{application.title}</span>
+                        {channel && <span className="app-ledger-channel">Channel: {channel}</span>}
                         <span className="app-board-card-foot">
                           <StatusChip variant={state.variant} icon={state.icon}>{state.label}</StatusChip>
                           <span className="app-ledger-ref num">{application.state} · documents v{application.document_version}</span>
@@ -414,6 +430,7 @@ export function ApplicationReviewLedger({
               {letter.preview_text}
             </pre>
           )}
+          {letter?.preview_text && <SavedLetterClaimSources letter={letter} />}
         </dd>
         <dt>All answers</dt>
         <dd>

@@ -225,8 +225,8 @@ class CampaignConfigurationPersistenceTests(unittest.TestCase):
             "updated_at": campaign["updated_at"],
         }, configuration
 
-    def record_campaign_run(self, snapshot):
-        return record_search_history(self.store, {
+    def record_campaign_run(self, snapshot, *, profile_version="__omit__"):
+        run = {
             "run_id": "campaign-run-1", "profile_id": "campaign-profile",
             "search_profile_id": "campaign-1", "campaign_id": "campaign-1",
             "source": "synthetic-source", "query": "systems engineer",
@@ -234,7 +234,27 @@ class CampaignConfigurationPersistenceTests(unittest.TestCase):
             "started_at": "2026-12-14T08:00:00Z", "finished_at": "2026-12-14T08:00:01Z",
             "status": "COMPLETED", "results": 1, "new_jobs": 1,
             "duplicates": 0, "errors": [], "campaign_snapshot": snapshot,
-        })
+        }
+        if profile_version != "__omit__":
+            run["profile_version"] = profile_version
+        return record_search_history(self.store, run)
+
+    def test_profile_version_is_persisted_with_campaign_snapshot_and_validated(self):
+        self.save_campaign()
+        _, snapshot, _ = self.snapshot_for_campaign()
+        version = self.store.profile("campaign-profile")["version"]
+        recorded = self.record_campaign_run(snapshot, profile_version=version)
+        self.assertEqual(recorded["profile_version"], version)
+        runs = list_search_history(
+            self.store, "campaign-profile", search_profile_id="campaign-1",
+        )["runs"]
+        self.assertEqual(runs[0]["profile_version"], version)
+
+        for invalid in ("", "A" * 64, "0" * 63, None, 123, ["0" * 64]):
+            with self.subTest(invalid=invalid):
+                with self.assertRaisesRegex(
+                        ValueError, "SEARCH_HISTORY_PROFILE_VERSION_INVALID"):
+                    self.record_campaign_run(snapshot, profile_version=invalid)
 
     def test_save_persists_configuration_and_partial_edits_preserve_it(self):
         self.save_campaign()

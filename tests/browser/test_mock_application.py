@@ -18,6 +18,8 @@ from services.applications.form_analysis import analyze_form_page
 from services.applications.preflight import build_preflight_result
 from services.discovery.pipeline import discover, MockClient
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import build_preflight_reviews, record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 
@@ -38,8 +40,11 @@ class MockApplicationTests(unittest.TestCase):
         if profile is not None:
             self.store.save_profile(profile)
         discover(self.store, origin, "fixture")
+        verify_discovered_jobs(self.store)
         job = next(row for row in self.store.jobs() if row["requisition"] == "B")
-        return prepare(self.store, job["id"], "fixture", self.root)
+        application_id = prepare(self.store, job["id"], "fixture", self.root)
+        record_mock_slot_reviews(self.store, application_id, origin)
+        return application_id
 
     def history(self, profile_id="fixture", store=None):
         store = store or self.store
@@ -246,11 +251,14 @@ class MockApplicationTests(unittest.TestCase):
                 optional["options"] = {"malformed": True}
                 legal_preflight_results.append(build_preflight_result(
                     profile, route, questionnaire, {"resume", "cover-letter"},
-                    application_id=app_id)["result"])
+                    application_id=app_id, reviewed_answers=build_preflight_reviews(
+                        profile, app_id, route, questionnaire))["result"])
                 return httpx.Response(response.status_code, json=questionnaire,
                                       request=response.request)
 
             with patch.object(MockClient, "get", malformed_optional_control):
+                record_mock_slot_reviews(self.store, app_id, origin)
+                legal_preflight_results.clear()
                 with patch("services.applications.mock_adapter.sync_playwright") as browser_start:
                     result = apply_mock(self.store, app_id, origin, self.root)
                     browser_start.assert_not_called()
@@ -532,6 +540,7 @@ class MockApplicationTests(unittest.TestCase):
             app_id = self.prepared(origin)
             with self.store.engine.begin() as connection:
                 connection.execute(update(m.routes).where(m.routes.c.id == self.store.application(app_id)["route_id"]).values(url=origin + "/ats/apply/B?challenge=true"))
+            record_mock_slot_reviews(self.store, app_id, origin)
             stopped = apply_mock(self.store, app_id, origin, self.root, submit=True,
                                  request_id="challenge-initial-submit")
             self.assertEqual(stopped["state"], "USER_INTERVENTION_REQUIRED")
@@ -564,6 +573,7 @@ class MockApplicationTests(unittest.TestCase):
                     ).status_code, 409)
                     page.get_by_role("button", name="Complete fictional challenge",
                                      exact=True).click()
+                    page.locator("form").wait_for(state="visible")
                     self.assertFalse(page.locator('[data-intervention="CAPTCHA"]').count())
                     self.assertTrue(page.locator("form").is_visible())
                     self.assertTrue(any(cookie["name"] == "mock_challenge_session"
@@ -603,6 +613,7 @@ class MockApplicationTests(unittest.TestCase):
                 connection.execute(update(m.routes).where(
                     m.routes.c.id == self.store.application(app_id)["route_id"]
                 ).values(url=origin + "/ats/apply/B?auth_expired=true"))
+            record_mock_slot_reviews(self.store, app_id, origin)
 
             result = apply_mock(self.store, app_id, origin, self.root, submit=True)
 
@@ -813,6 +824,7 @@ class MockApplicationTests(unittest.TestCase):
                     m.routes.c.id == application["route_id"])).mappings().one()
                 connection.execute(update(m.routes).where(m.routes.c.id == route["id"]).values(
                     url=origin + "/ats/apply/B?dynamic=known"))
+            record_mock_slot_reviews(self.store, app_id, origin)
 
             result = apply_mock(self.store, app_id, origin, self.root)
 
@@ -855,6 +867,7 @@ class MockApplicationTests(unittest.TestCase):
                     m.routes.c.id == application["route_id"])).mappings().one()
                 connection.execute(update(m.routes).where(m.routes.c.id == route["id"]).values(
                     url=origin + "/ats/apply/B?dynamic=unknown"))
+            record_mock_slot_reviews(self.store, app_id, origin)
 
             def check():
                 return None

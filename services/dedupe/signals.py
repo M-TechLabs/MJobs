@@ -11,7 +11,11 @@ from services.normalization.jobs import normalize_company_name
 
 
 TRACKING_QUERY_PREFIXES = ("utm_",)
-TRACKING_QUERY_KEYS = {"ref", "source", "campaign", "tracking", "trk"}
+TRACKING_QUERY_KEYS = {
+    "ref", "source", "campaign", "tracking", "trk",
+    "gh_src", "lever-source",
+    "fbclid", "gclid", "msclkid", "li_fat_id", "mc_cid", "mc_eid",
+}
 
 
 def canonical_application_url(value):

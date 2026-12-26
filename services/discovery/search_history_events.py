@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime, timezone
+import re
 from typing import Any
 
 from services.discovery.search_history import (
@@ -18,6 +19,7 @@ _TERMINAL_STATUS = {
     "DEAD_LETTERED": "FAILED",
     "CANCELLED": "CANCELLED",
 }
+_PROFILE_VERSION_PATTERN = re.compile(r"^[0-9a-f]{64}$")
 
 
 def _as_text(value: Any, *, allow_empty: bool = False) -> str | None:
@@ -153,6 +155,10 @@ def build_search_history_record(
             and campaign_snapshot.get("id") == campaign_id):
         record["campaign_id"] = campaign_id
         record["campaign_snapshot"] = campaign_snapshot
+        profile_version = params.get("profile_version")
+        if (isinstance(profile_version, str)
+                and _PROFILE_VERSION_PATTERN.fullmatch(profile_version)):
+            record["profile_version"] = profile_version
     if status == "COMPLETED" and details.get("posting_activity") is not None:
         try:
             activity = normalize_posting_activity(details["posting_activity"], counts["results"])

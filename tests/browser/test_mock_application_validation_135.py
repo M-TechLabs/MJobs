@@ -14,6 +14,7 @@ from playwright.sync_api import sync_playwright as real_sync_playwright
 from sqlalchemy import select
 
 from fixtures.mock_server import fixture_server
+from packages.domain.safety import Decision
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications import mock_adapter
@@ -22,6 +23,7 @@ from services.applications.errors import ApplicationValidationError
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
@@ -96,6 +98,44 @@ class _ObservedContext:
                           else "/ats/%72eview/B")
                 route.fulfill(response=response, body=response.text().replace(
                     'action="/ats/review/B"', f'action="{action}"'))
+                return
+            if (self._recorder.mutation in {
+                    "review_tamper_country",
+                    "review_tamper_remote",
+                    "review_tamper_resume",
+                    "review_tamper_cover",
+                }
+                    and request.method == "GET" and "/ats/apply/" in request.url):
+                response = route.fetch()
+                if self._recorder.mutation == "review_tamper_country":
+                    mutation_body = (
+                        'const country = document.querySelector(\'[name="country"]\');'
+                        'country.add(new Option("Canada", "Canada"));'
+                        'country.value = "Canada";'
+                    )
+                elif self._recorder.mutation == "review_tamper_remote":
+                    mutation_body = (
+                        'document.querySelector(\'[name="remote"]\').value = "no";'
+                    )
+                else:
+                    field_name = ("resume"
+                                  if self._recorder.mutation == "review_tamper_resume"
+                                  else "cover")
+                    mutation_body = (
+                        'const transfer = new DataTransfer();'
+                        f'transfer.items.add(new File(["%PDF-1.4\\n%tampered-{field_name}\\n"], '
+                        f'"tampered-{field_name}.pdf", {{type: "application/pdf"}}));'
+                        f'document.querySelector(\'[name="{field_name}"]\').files = transfer.files;'
+                    )
+                injected = f"""<script>
+                document.addEventListener("click", (event) => {{
+                  if (event.target.closest("button[type=submit]")) {{
+                    {mutation_body}
+                  }}
+                }}, true);
+                </script>"""
+                route.fulfill(response=response,
+                              body=response.text().replace("</form>", injected + "</form>"))
                 return
             if (self._recorder.mutation in {
                     "submit_action_trailing_slash", "submit_action_encoded",
@@ -295,7 +335,11 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                 real_authorize = mock_adapter.authorize_submission
 
                 def observed_authorize(*args, **kwargs):
-                    decision = real_authorize(*args, **kwargs)
+                    decision = (
+                        Decision(allowed=False, reasons=("POLICY_BLOCKED",))
+                        if mutation == "policy_denied"
+                        else real_authorize(*args, **kwargs)
+                    )
                     policy = args[3] if len(args) > 3 else kwargs.get("policy")
                     decisions.append({
                         "allowed": decision.allowed,
@@ -348,6 +392,12 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                                 "record_browser_profile_auth_required",
                                 side_effect=observed_auth_required), \
                             question_patch:
+                        record_mock_slot_reviews(
+                            store, app_id, origin,
+                            # Keep the deliberately unexpected sensitive question
+                            # unanswered so preflight must stop before review.
+                            slots={} if mutation == "sensitive_question" else None,
+                        )
                         check = None
                         if remaining_seconds is not None:
                             check = lambda: None
@@ -655,6 +705,40 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                     blocked_action["attempts"][0]["state"], "SUBMISSION_UNCONFIRMED")
                 self.assertEqual(
                     self._audits(blocked_action, "APPLICATION_SUBMITTED"), [])
+
+    def test_mock_ats_blocks_payload_tampering_and_policy_denial(self):
+        # 1/4/5/6: Click-time tampering of required answers or uploaded PDFs
+        # must be rejected before the review POST reaches the mock ATS.
+        for mutation in (
+            "review_tamper_country",
+            "review_tamper_remote",
+            "review_tamper_resume",
+            "review_tamper_cover",
+        ):
+            with self.subTest(mutation=mutation):
+                blocked = self._run_flow(mutation=mutation)
+                self.assertIsInstance(blocked["error"], ApplicationValidationError)
+                self.assertEqual(blocked["application"]["state"], "REVIEW_REQUIRED")
+                self.assertEqual(blocked["request_counts"], {"review": 0, "submit": 0})
+                self.assertEqual(blocked["receipt"], {"status": "not_found"})
+                self.assertEqual(blocked["attempts"][0]["state"], "REVIEW_REQUIRED")
+                self.assertEqual(self._audits(blocked, "SUBMITTING"), [])
+                self.assertEqual(self._audits(blocked, "APPLICATION_SUBMITTED"), [])
+
+        # 10: A denied authorization decision must stop cleanly at POLICY_GATE
+        # before any submit click or SUBMITTING audit.
+        denied = self._run_flow(mutation="policy_denied")
+        self.assertIsNone(denied["error"])
+        self.assertEqual(len(denied["decisions"]), 1)
+        self.assertFalse(denied["decisions"][0]["allowed"])
+        self.assertEqual(denied["decisions"][0]["reasons"], ["POLICY_BLOCKED"])
+        self.assertEqual(denied["application"]["state"], "REVIEW_REQUIRED")
+        self.assertIn("POLICY_GATE", denied["application"]["trace"])
+        self.assertEqual(denied["request_counts"], {"review": 1, "submit": 0})
+        self.assertEqual(denied["receipt"], {"status": "not_found"})
+        self.assertEqual(denied["attempts"][0]["state"], "REVIEW_REQUIRED")
+        self.assertEqual(self._audits(denied, "SUBMITTING"), [])
+        self.assertEqual(self._audits(denied, "APPLICATION_SUBMITTED"), [])
 
 
 if __name__ == "__main__":

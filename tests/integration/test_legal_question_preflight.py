@@ -17,6 +17,7 @@ from services.applications.preflight import (
 )
 from services.discovery.pipeline import MockClient, discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import build_preflight_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
@@ -52,7 +53,10 @@ class LegalQuestionPreflightTests(unittest.TestCase):
         }
 
     def evaluate(self, profile, item):
-        return build_preflight_result(profile, ROUTE, questionnaire(item), {"resume", "cover-letter"})
+        metadata = questionnaire(item)
+        return build_preflight_result(
+            profile, ROUTE, metadata, {"resume", "cover-letter"}, application_id="app-legal",
+            reviewed_answers=build_preflight_reviews(profile, "app-legal", ROUTE, metadata))
 
     def test_explicit_work_authorization_and_sponsorship_mappings_are_supported_without_echo(self):
         authorization = "Authorized to work in the United States"
@@ -253,7 +257,7 @@ class LegalQuestionPreflightTests(unittest.TestCase):
         profile = self.profile()
         profile["preferences"]["salary_expectations"] = "USD 90000-110000 annually"
         mismapped = self.evaluate(profile, question(
-            "What is your desired compensation?", "preferences.salary_expectations",
+            "What is your current compensation?", "preferences.salary_expectations",
             "unsupported-salary-prompt"))
         self.assertEqual(mismapped["result"], "UNKNOWN")
         self.assertEqual(mismapped["mappings"], [])

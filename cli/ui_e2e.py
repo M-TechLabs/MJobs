@@ -1521,6 +1521,29 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
             "job_id": scoped_job_id,
         }, operation
 
+    def record_mock_slot_reviews(target_profile_id, target_application_id, form_fingerprint):
+        current_profile = request("/profiles/" + target_profile_id)
+        for slot_id, label in (
+            ("country", "Country"),
+            ("remote", "Remote role"),
+            ("fixture_question", "Approved fixture answer"),
+        ):
+            answer = next(
+                row for row in current_profile["answers"]
+                if row.get("question") == label
+                or (row.get("question") is None and row.get("id") == slot_id)
+            )
+            response = context.request.post(
+                base_url + f"/profiles/{target_profile_id}/applications/{target_application_id}/answers/review",
+                data={
+                    "question_id": slot_id,
+                    "question": label,
+                    "answer_id": answer["id"],
+                    "form_fingerprint": form_fingerprint,
+                },
+            )
+            assert response.status == 201, (slot_id, response.status, response.text())
+
     class CheckpointActions(list):
         def append(self, value):
             if value.get("result") == "PASS":
@@ -2944,6 +2967,25 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 actions.append({"action": "Explicit new reviewed run clears only the prior terminal browser intent; blocked operation and stale preflight remain readable", "result": "PASS", "boundary": "Connected React UI → public run receipt/operation APIs"})
 
             dry_run_lineage = None
+            if onboarding:
+                record_mock_slot_reviews(
+                    profile_id,
+                    identifier,
+                    paused_application["question_preflight"]["metadata_fingerprint"],
+                )
+            else:
+                page.get_by_role("button", name="Run dry-run", exact=True).click()
+                expect(page.get_by_role("status", name="Application state", exact=True)).to_have_text(
+                    "REVIEW_REQUIRED", timeout=30000)
+                paused_default = request("/profiles/" + profile_id + "/applications/" + identifier)
+                default_preflight = paused_default.get("question_preflight") or {}
+                assert default_preflight.get("reason") == "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED", default_preflight
+                record_mock_slot_reviews(
+                    profile_id,
+                    identifier,
+                    default_preflight["metadata_fingerprint"],
+                )
+                page.get_by_role("button", name="Start a new reviewed run", exact=True).click()
             if acceptance_run_id is not None and onboarding:
                 with page.expect_response(lambda response:
                         response.request.method == "POST"
@@ -3492,12 +3534,22 @@ def run(base_url, evidence_path, onboarding=False, acceptance_run_id=None,
                 response = context.request.get(base_url + path)
                 assert response.ok, 'Persistence download failed'
                 return response.body()
-            sources = request('/company-sources')['company_sources']
+            from cli.company_source_pages import read_company_source_registry_pages
+            from urllib.parse import urlencode as _urlencode_sources
+            def _read_all_company_sources():
+                def _fail(code):
+                    raise AssertionError(f'Invalid company sources response: {code}')
+                return read_company_source_registry_pages(
+                    lambda params: request('/company-sources?' + _urlencode_sources(params)),
+                    fail=_fail,
+                    error_code='COMPANY_SOURCE_RESPONSE_INVALID',
+                )
+            sources = _read_all_company_sources()
             assert sources, 'Persistence proof requires a seeded company source'
             pinned = context.request.put(base_url + '/company-sources/' + sources[0]['id'] + '/pin',
                                          data={'pinned': True})
             assert pinned.ok, 'Synthetic company source control did not persist'
-            assert next(row for row in request('/company-sources')['company_sources']
+            assert next(row for row in _read_all_company_sources()
                         if row['id'] == sources[0]['id'])['priority'] == 'USER_PINNED'
             local_persistence = persistence.collect(request, read_bytes, profile_id, identifier)
             if onboarding:

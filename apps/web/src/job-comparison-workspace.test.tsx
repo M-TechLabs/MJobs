@@ -173,7 +173,7 @@ describe('job comparison workspace', () => {
       response: loaded.response,
     })} />);
     expect(html).toContain('Saved match score');
-    expect(html).toContain('82/100');
+    expect(html).toContain('82/100 — Strong Match');
     expect(html).toContain('saved_match');
     expect(html).toContain('match:job-a:skills');
     expect(html).toContain('The stored skill signal matched the job snapshot.');
@@ -196,7 +196,7 @@ describe('job comparison workspace', () => {
       response: noRequirements,
     })} />);
     expect(html).toContain('Platform Engineer');
-    expect(html).toContain('UNKNOWN');
+    expect(html).toContain('UNKNOWN (MATCH_SCORE_MISSING)');
     expect(html).toContain('MATCH_SCORE_MISSING');
     expect(html).toContain('SCORING_CONTRIBUTIONS_MISSING');
     expect(html).toContain('REQUIREMENTS_MISSING');
@@ -422,6 +422,7 @@ describe('job comparison workspace', () => {
     const html = renderToStaticMarkup(<JobComparisonWorkspaceView
       {...viewProps({ response: reconciled })} />);
     expect(html).toContain('55.37');
+    expect(html).toContain('55.4/100 — Weak Match');
     expect(html).toContain('66.67');
     expect(html).toContain('-8.3');
     expect(html).toContain('-3');
@@ -430,5 +431,22 @@ describe('job comparison workspace', () => {
     expect(html).toContain('Contribution reconciliation for');
     expect(html).toContain('Contribution total:');
     expect(html).toContain('reconciled');
+  });
+
+  it('explains why an unscored job has no saved match score without inventing a number', () => {
+    const html = renderToStaticMarkup(<JobComparisonWorkspaceView {...viewProps()} />);
+    expect(html).toContain('Saved match score for Platform Engineer');
+    expect(html).toContain('UNKNOWN (MATCH_SCORE_MISSING)');
+    expect(html).not.toContain('0/100 — Poor Match');
+
+    const withoutUnknown: JobComparisonResponse = {
+      ...response,
+      unknowns: response.unknowns.filter(row => row.category !== 'match_score'),
+    };
+    const fallbackHtml = renderToStaticMarkup(
+      <JobComparisonWorkspaceView {...viewProps({ response: withoutUnknown })} />,
+    );
+    expect(fallbackHtml).toContain('UNKNOWN (no saved match score)');
+    expect(fallbackHtml).not.toContain('0/100 — Poor Match');
   });
 });

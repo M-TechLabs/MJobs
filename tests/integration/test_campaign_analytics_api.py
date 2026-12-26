@@ -165,6 +165,7 @@ class CampaignAnalyticsApiTests(unittest.TestCase):
                         "offers": [],
                         "rejections": [],
                         "withdrawals": [],
+                        "unknown": [],
                     },
                     "truncated": False,
                 },

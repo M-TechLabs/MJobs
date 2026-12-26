@@ -16,6 +16,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.documents.history import application_documents
 from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
@@ -170,6 +171,7 @@ class FixtureCompanyIdentityTests(unittest.TestCase):
                     result = execute_operation(prepared.json()["operation_id"])
                 self.assertEqual(result["status"], "COMPLETED", result)
                 application_id = prepared.json()["application_id"]
+                record_mock_slot_reviews(self.store, application_id, origin)
                 queued = client.post(
                     f"/profiles/fixture/applications/{application_id}/mock-run",
                     json={"submit": True},

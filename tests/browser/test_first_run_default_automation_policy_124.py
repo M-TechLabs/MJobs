@@ -22,6 +22,7 @@ from cli.ui_navigation import navigate_to_tab
 from fixtures.browser_ports import bound_browser_socket
 from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
+from services.company_discovery.domains import confirm_company_name
 from services.discovery.sources.collect import collect_source
 from services.discovery.matching import recalculate
 from services.documents.history import application_documents
@@ -299,6 +300,10 @@ class FirstRunDefaultAutomationPolicy124Tests(unittest.TestCase):
                     self.assertEqual(persisted_match["profile_version"], profile_version, "MATCH_VERSION_MISMATCH")
                     self.assertEqual(persisted_match["score"], score, "MATCH_SCORE_MISMATCH")
                     self.assertTrue(source_requests, "Controlled source transport must be exercised")
+                    confirm_company_name(
+                        store, scored_job["company_id"], scored_job["company"],
+                        profile_id=profile_id, job_id=scored_job["id"],
+                    )
 
                     navigate_to_tab(page, "Jobs")
                     card = page.locator(".job-grid .job-list .job-card").filter(

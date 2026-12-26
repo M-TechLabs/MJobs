@@ -2,6 +2,7 @@ import React from 'react';
 import {useEffect,useRef,useState} from 'react';
 import {api} from './api';
 import {ResumeComparison} from './resume-comparison';
+import {SavedLetterClaimSources} from './company-claim-sources';
 
 export type SavedResumeQualityAudit = {
   schema_version:1;
@@ -35,6 +36,7 @@ export type SavedResumeRegenerationAudit = {
 };
 
 export type GeneratedDocument = {
+  company_claims?:unknown;
   id:string;application_id?:string;job_id?:string;profile_id:string;kind:string;version:number;profile_version:string;fact_ids:string[];
   files:Record<string,string>;sha256:Record<string,string>;template:string;
   preview_text?:string|null;preview_error?:string|null;avoid_list_error?:string|null;
@@ -46,7 +48,7 @@ export type GeneratedDocument = {
   created_at:string|null;generation_model:string|null;
   facts_used:{fact_id:string;kind:string;text:string;source:string;confidence:number;verified:boolean;user_approved:boolean}[];
   missing_fact_ids:string[];
-  generation_context?:{mode:string;ai_proposal?:{provider:string;model:string;draft_id:string;source_profile_version:string;source_fact_ids:string[];review_policy:string};profile_version?:string;job_id?:string;job_title?:string;job_skills?:string[];target_fingerprint?:string;matched_skills?:Record<string,string[]>;original_fact_ids?:string[];ordered_fact_ids?:string[];selection_mode?:string;selected_fact_ids?:string[];omitted_fact_ids?:string[];emphasized_fact_ids?:string[];contact_header?:string[];fact_rephrases?:{fact_id:string;text:string;reviewed:boolean;review_policy:string}[];bullet_adjustment?:{mode?:string;matched_responsibilities?:Record<string,string[]>;selected_reasons?:Record<string,string[]>};role_lens?:{id:string;version:number;display_name:string;selection_reason:'EXPLICIT'|'ROLE_MATCH'|'GENERAL_FALLBACK';fact_ids:string[];emphasized_fact_ids:string[];story_ids:string[];emphasized_story_ids:string[];document_fact_ids?:string[];document_emphasized_fact_ids?:string[]};story_refs?:{story_id:string;revision:number;title:string;profile_version:string;fact_ids:string[];fact_fingerprints:{fact_id:string;fingerprint:string}[];text_sha256:string}[];review_required?:boolean;style?:string;length?:string;skills?:string[];skill_strengths?:Record<string,string>;responsibilities?:string[];company_identity?:string;items?:{question:string;answer_id?:string|null;source:string;confidence:number|null;answer_mode:string}[]}|null;
+  generation_context?:{mode:string;ai_proposal?:{provider:string;model:string;draft_id:string;source_profile_version:string;source_fact_ids:string[];review_policy:string};profile_version?:string;job_id?:string;job_title?:string;job_skills?:string[];target_fingerprint?:string;matched_skills?:Record<string,string[]>;original_fact_ids?:string[];ordered_fact_ids?:string[];selection_mode?:string;selected_fact_ids?:string[];omitted_fact_ids?:string[];emphasized_fact_ids?:string[];contact_header?:string[];fact_rephrases?:{fact_id:string;text:string;reviewed:boolean;review_policy:string}[];bullet_adjustment?:{mode?:string;matched_responsibilities?:Record<string,string[]>;selected_reasons?:Record<string,string[]>};role_lens?:{id:string;version:number;display_name:string;selection_reason:'EXPLICIT'|'ROLE_MATCH'|'GENERAL_FALLBACK';fact_ids:string[];emphasized_fact_ids:string[];story_ids:string[];emphasized_story_ids:string[];document_fact_ids?:string[];document_emphasized_fact_ids?:string[]};story_refs?:{story_id:string;revision:number;title:string;profile_version:string;fact_ids:string[];fact_fingerprints:{fact_id:string;fingerprint:string}[];text_sha256:string}[];review_required?:boolean;style?:string;length?:string;skills?:string[];skill_strengths?:Record<string,string>;responsibilities?:string[];company_identity?:string;company_identity_origin?:string;items?:{question:string;answer_id?:string|null;source:string;confidence:number|null;answer_mode:string}[]}|null;
 };
 
 function normalizedAuditTerm(value:string):string {
@@ -256,7 +258,7 @@ function SavedResumeRegenerationCheck({document}:{document:GeneratedDocument}) {
   </section>;
 }
 
-type CoverLetterPreview = Pick<GeneratedDocument,'id'|'application_id'|'profile_id'|'kind'|'version'|'preview_text'|'preview_error'|'avoid_list_error'>;
+type CoverLetterPreview = Pick<GeneratedDocument,'id'|'application_id'|'profile_id'|'kind'|'version'|'preview_text'|'preview_error'|'avoid_list_error'|'generation_context'|'company_claims'>;
 export type CoverLetterLineChange={kind:'Added'|'Removed';line:string};
 
 export function coverLetterLineDiff(beforeText:string,afterText:string):CoverLetterLineChange[] {
@@ -333,8 +335,8 @@ function CoverLetterComparison({documents}:{documents:GeneratedDocument[]}) {
     <button type="button" disabled={busy||earlier.id===later.id} onClick={()=>void compare()}>{busy?'Loading validated previews…':'Compare selected cover letters'}</button>
     {error&&<p role="alert">Cover-letter comparison unavailable: {error}</p>}
     {result&&<section aria-label="Cover-letter comparison result"><p>Version {result.earlier.version} and version {result.later.version} are immutable saved revisions. Text below comes from the validated application history previews.</p><section aria-label="Cover-letter changes"><h4>Changed lines</h4>{changes.length?<ul>{changes.map((change,index)=><li key={`${change.kind}-${index}`}><strong>{change.kind}</strong><pre>{change.line}</pre></li>)}</ul>:<p>No text changes between these revisions.</p>}</section><div className="resume-comparison-texts">
-      <section><h4>Cover letter · v{result.earlier.version}</h4><pre>{result.earlier.preview_text}</pre></section>
-      <section><h4>Cover letter · v{result.later.version}</h4><pre>{result.later.preview_text}</pre></section>
+      <section><h4>Cover letter · v{result.earlier.version}</h4><pre>{result.earlier.preview_text}</pre><SavedLetterClaimSources letter={result.earlier}/></section>
+      <section><h4>Cover letter · v{result.later.version}</h4><pre>{result.later.preview_text}</pre><SavedLetterClaimSources letter={result.later}/></section>
     </div></section>}
   </section>;
 }
@@ -343,7 +345,7 @@ export function DocumentHistory({documents}:{documents:GeneratedDocument[]}) {
   const comparisonScope=documents.map(row=>`${row.profile_id}/${row.application_id||''}`).join('|');
   return <><ResumeComparison key={documents.map(row=>row.id).join('|')} documents={documents}/><CoverLetterComparison key={comparisonScope} documents={documents}/>{documents.map(document=><section className="document" key={document.id} aria-label={`${document.kind} version ${document.version}`}>
     <strong>{document.kind} · v{document.version}</strong>
-    {document.kind==='cover-letter'&&document.generation_context?.mode==='JOB_SPECIFIC_APPROVED_FACTS'&&<p>Job-specific deterministic draft · {document.generation_context.length} · {document.generation_context.style}. Posting skill evidence: {document.generation_context.skills?.map(skill=>`${skill} (${document.generation_context?.skill_strengths?.[skill]?.replaceAll('_',' ').toLowerCase()||'unknown'})`).join(', ')||'none recorded'}. Employer identity: {document.generation_context.company_identity==='USER_ENTERED_UNVERIFIED'?'entered manually; verify against the source':'source listed'}.</p>}
+    {document.kind==='cover-letter'&&document.generation_context?.mode==='JOB_SPECIFIC_APPROVED_FACTS'&&<p>Job-specific deterministic draft · {document.generation_context.length} · {document.generation_context.style}. Posting skill evidence: {document.generation_context.skills?.map(skill=>`${skill} (${document.generation_context?.skill_strengths?.[skill]?.replaceAll('_',' ').toLowerCase()||'unknown'})`).join(', ')||'none recorded'}. Employer identity: {document.generation_context.company_identity==='USER_ENTERED_UNVERIFIED'?'entered manually; verify against the source':document.generation_context.company_identity_origin==='USER_ENTERED'?'entered manually; confirmed':'source listed'}.</p>}
     {document.kind==='cover-letter'&&document.generation_context?.story_refs?.length&&<section aria-label="Reused career stories"><p>Reused reviewed story revisions · user-authored text preserved verbatim · manual review required before use.</p><ul>{document.generation_context.story_refs.map(story=><li key={`${story.story_id}:${story.revision}`}>{story.title} · revision {story.revision} · linked facts {story.fact_ids.join(', ')}</li>)}</ul></section>}
     {document.kind==='resume'&&document.generation_context?.story_refs?.length&&<section aria-label="Reused career stories"><p>Reused reviewed story revisions · exact user-authored wording · manual review required before use.</p><ul>{document.generation_context.story_refs.map(story=><li key={`${story.story_id}:${story.revision}`}>{story.title} · revision {story.revision} · linked facts {story.fact_ids.join(', ')}</li>)}</ul></section>}
     {document.kind==='application-answer-export'&&document.generation_context?.mode==='REVIEWED_APPLICATION_ANSWERS'&&<><p>Manually reviewed application answers · profile snapshot {document.generation_context.profile_version?.slice(0,10)}. This export does not fill or submit an employer form.</p><ul>{document.generation_context.items?.map((item,index)=><li key={`${item.question}-${index}`}>{item.question} · {item.answer_mode==='REVIEWED_REUSE'?'reused with explicit review':'entered for this application'} · {item.source}{item.confidence!==null?` · ${item.confidence}% confidence`:''}</li>)}</ul>{document.story_citations?.length?<section aria-label="Saved story citations"><h4>Reviewed story citations</h4><ul>{document.story_citations.map(citation=><li key={`${citation.item_index}:${citation.story_id}:${citation.revision}`}>Answer {citation.item_index+1} · story revision {citation.story_id} v{citation.revision} · source facts {citation.fact_provenance.map(fact=>fact.fact_id).join(', ')}</li>)}</ul><p>These provenance references were saved separately from the exported answer text.</p></section>:null}</>}
@@ -357,7 +359,7 @@ export function DocumentHistory({documents}:{documents:GeneratedDocument[]}) {
     {document.kind==='cover-letter'&&document.preview_error&&<p role="alert" className="safety">{document.preview_error} Downloads are disabled until a valid version is prepared.</p>}
     {document.kind==='resume'&&document.preview_error&&<p role="alert" className="safety">{document.preview_error} Downloads are disabled until a valid version is prepared.</p>}
     {document.avoid_list_error&&<p role="alert" className="safety">{document.avoid_list_error}. Downloads are disabled until you prepare content that follows the current avoid list.</p>}
-    {document.kind==='cover-letter'&&document.preview_text&&<details><summary>Preview validated cover letter</summary><pre className="description" style={{whiteSpace:'pre-wrap',fontFamily:'inherit'}}>{document.preview_text}</pre></details>}
+    {document.kind==='cover-letter'&&document.preview_text&&<details><summary>Preview validated cover letter</summary><pre className="description" style={{whiteSpace:'pre-wrap',fontFamily:'inherit'}}>{document.preview_text}</pre><SavedLetterClaimSources letter={document}/></details>}
     {document.kind==='resume'&&document.preview_text&&<details><summary>Preview validated resume</summary><pre className="description" style={{whiteSpace:'pre-wrap',fontFamily:'inherit'}}>{document.preview_text}</pre></details>}
     {document.kind==='resume'&&<SavedResumeKeywordCheck document={document}/>}
     {document.kind==='resume'&&<SavedResumeRegenerationCheck document={document}/>}

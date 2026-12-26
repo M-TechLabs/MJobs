@@ -427,6 +427,9 @@ def configure_source(store, tenant, provider="greenhouse", enabled=True, poll_in
     elif provider == "workable":
         from services.discovery.sources.workable import tenant_identifier as workable_tenant_identifier
         tenant = workable_tenant_identifier(tenant)
+    elif provider == "smartrecruiters":
+        from services.discovery.sources.smartrecruiters import tenant_identifier as smartrecruiters_tenant_identifier
+        tenant = smartrecruiters_tenant_identifier(tenant)
     else:
         tenant = str(tenant or "default").strip().casefold()
     values = (poll_interval, concurrency, request_timeout, rate_limit, jitter_seconds)
@@ -1248,7 +1251,9 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     raise
                 record_discovery_requests(connection, {entry[2] for entry in pending_candidates}, profile,
                     new_company_ids=new_companies,
-                    **({'aggregator_bootstrap_candidates': bootstrap, **parent_lineage} if bootstrap else {}))
+                    aggregator_bootstrap_candidates=bootstrap,
+                    allow_source_less=collection_operation is None,
+                    **parent_lineage)
             completion = {"jobs_seen": len(normalized), "duplicates": duplicate_postings,
                           "rejected": rejected, "provider": source["provider"],
                           "posting_activity": posting_activity}
@@ -1361,10 +1366,12 @@ def collect_source(store, source_id, profile_id, profile_version=None, check=Non
                     "error_category": operation_category,
                     "provider": source["provider"],
                 })
-        if (bound is not None and profile_id is not None
-                and source["provider"] in {"greenhouse", "lever"}):
-            from services.company_discovery.source_failure import queue_broken_source_rediscovery
-            if failure_kind is not None:
+        if bound is not None and profile_id is not None and failure_kind is not None:
+            from services.company_discovery.source_failure import (
+                FIRST_PARTY_PROVIDERS,
+                queue_broken_source_rediscovery,
+            )
+            if source["provider"] in FIRST_PARTY_PROVIDERS:
                 try:
                     queue_broken_source_rediscovery(
                         store, source_id, profile_id, failure_kind,

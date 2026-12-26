@@ -10,7 +10,6 @@ import re
 import shutil
 import stat
 from pathlib import Path
-from pathlib import PurePosixPath
 from uuid import uuid4
 
 from docx import Document
@@ -27,6 +26,11 @@ from services.company_discovery.company_context import approved_company_context_
 from services.documents.failure_status import (
     validate_generated_output_bytes,
     validate_generated_outputs,
+)
+from services.documents.language import (
+    resolve_language_metadata,
+    set_docx_run_language,
+    set_pdf_document_language,
 )
 from services.documents.render import render_pdf
 from services.documents.validation import validate_assertions
@@ -97,13 +101,20 @@ def _safe_rmtree(path: Path, *, boundary_root: Path, ignore_errors: bool = False
     shutil.rmtree(path, ignore_errors=ignore_errors)
 
 
+def _artifact_parts(relative: object) -> list[str]:
+    """Validate stored slash-separated names before native path normalization."""
+    if not isinstance(relative, str) or any(c in relative for c in ("\\", ":", "\x00")):
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
+    parts = relative.split("/")
+    # Empty components include rooted paths. Windows can strip trailing dots
+    # and spaces, so reject those aliases as well as literal dot segments.
+    if any(part in ("", ".", "..") or part.endswith((".", " ")) for part in parts):
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
+    return parts
+
+
 def _saved_artifact_path(application_root: Path, relative: object) -> Path:
-    if not isinstance(relative, str) or not relative or "\\" in relative:
-        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
-    parts = Path(relative).parts
-    if Path(relative).is_absolute() or any(part in ("", ".", "..") for part in parts):
-        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
-    path = application_root.joinpath(*parts)
+    path = application_root.joinpath(*_artifact_parts(relative))
     if _has_reparse_component(path):
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
     try:
@@ -155,10 +166,7 @@ def _windows_handle_info(handle, *, directory: bool) -> str:
 
 def _read_confined_artifact_windows(application_root: Path, relative: str) -> bytes:
     """Read through checked Windows handles rooted at the configured path."""
-    parts = PurePosixPath(relative).parts
-    if (not parts or "\\" in relative or relative.startswith("/")
-            or any(part in ("", ".", "..") for part in parts)):
-        raise ValueError("artifact path is invalid")
+    parts = _artifact_parts(relative)
 
     import ctypes
     import msvcrt
@@ -233,10 +241,7 @@ def _read_confined_artifact_windows(application_root: Path, relative: str) -> by
 
 def _read_confined_artifact_posix(application_root: Path, relative: str) -> bytes:
     """Read a saved artifact through a no-follow descriptor-relative walk."""
-    parts = PurePosixPath(relative).parts
-    if (not parts or "\\" in relative or relative.startswith("/")
-            or any(part in ("", ".", "..") for part in parts)):
-        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PATH_INVALID")
+    parts = _artifact_parts(relative)
 
     nofollow = getattr(os, "O_NOFOLLOW", None)
     directory_flag = getattr(os, "O_DIRECTORY", None)
@@ -454,6 +459,7 @@ def materialize_reviewed_preview(
     preview: dict,
     preview_sha256: str,
     request_id: str,
+    reviewed_text: str | None = None,
 ) -> dict:
     """Persist one immutable future-version row without promoting the application."""
     if (not isinstance(application_id, str)
@@ -462,7 +468,10 @@ def materialize_reviewed_preview(
     # Application IDs are identity() digests. Reconstruct the validated path
     # component so request text never becomes a filesystem path directly.
     application_path_id = f"{int(application_id, 16):064x}"
-    if hashlib.sha256(preview["preview_text"].encode("utf-8")).hexdigest() != preview_sha256:
+    text = preview["preview_text"] if reviewed_text is None else reviewed_text
+    if (not isinstance(text, str) or not text.strip() or len(text) > 20000
+            or "\r" in text or "\x00" in text
+            or hashlib.sha256(text.encode("utf-8")).hexdigest() != preview_sha256):
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PREVIEW_MISMATCH")
     application = store.application(application_id)
     if application["profile_id"] != profile["id"] or application["job_id"] != job["id"]:
@@ -475,17 +484,22 @@ def materialize_reviewed_preview(
         "reviewed-cover-letter", application_id,
         expected_base_document_version, target_version,
     )
+    language_metadata = resolve_language_metadata(
+        store, profile["id"], job["id"], application_id=application_id,
+    )
     with store.engine.connect() as identity_connection:
         require_verified_company(company_identity_verified(
             identity_connection, job["id"], job["company_id"], profile["id"],
             job.get("company")))
-    paragraphs, generated_context = build_cover_letter(
+    generated_paragraphs, generated_context = build_cover_letter(
         profile, with_verified_company_identity(job), profile["facts"], preview["style"], preview["length"],
     )
-    if "\n\n".join(paragraphs) != preview["preview_text"]:
+    if "\n\n".join(generated_paragraphs) != preview["preview_text"]:
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PREVIEW_MISMATCH")
+    paragraphs = generated_paragraphs if reviewed_text is None else text.splitlines()
     context = {
         **generated_context,
+        **language_metadata,
         "review_status": "APPROVED",
         "approval_request_id": request_id,
         "reviewed_preview_sha256": preview_sha256,
@@ -497,11 +511,24 @@ def materialize_reviewed_preview(
         "style": preview["style"],
         "length": preview["length"],
         "source_fact_fingerprints": preview["source_fact_fingerprints"],
+        "company_claims": preview.get("company_claims", []),
     }
-    claim_validation = validate_assertions(
-        "cover-letter", paragraphs, profile, generated_context["fact_ids"], job["title"],
-        COVER_LETTER_TEMPLATE, generation_context=context,
-    )
+    if reviewed_text is None:
+        claim_validation = validate_assertions(
+            "cover-letter", paragraphs, profile, generated_context["fact_ids"], job["title"],
+            COVER_LETTER_TEMPLATE, generation_context=context,
+        )
+    else:
+        from services.documents.validation import validate_reviewed_cover_letter_edit
+        claim_validation = validate_reviewed_cover_letter_edit(
+            paragraphs, profile, generated_context["fact_ids"], preview.get("company_claims"),
+            baseline_text=preview.get("preview_text"),
+        )
+        context["user_edited"] = True
+        context["edited_text_sha256"] = preview_sha256
+        context["generated_preview_sha256"] = hashlib.sha256(
+            preview["preview_text"].encode("utf-8"),
+        ).hexdigest()
     context["claim_validation"] = claim_validation
 
     configured_root = Path(output_dir)
@@ -541,7 +568,9 @@ def materialize_reviewed_preview(
         document.styles["Normal"].font.name = "Arial"
         document.styles["Normal"].font.size = Pt(11)
         for text in paragraphs:
-            document.add_paragraph(text)
+            paragraph = document.add_paragraph(text)
+            for run in paragraph.runs:
+                set_docx_run_language(run, language_metadata["document_language"])
         paths = {
             "docx": staging / "cover-letter.docx",
             "pdf": staging / "cover-letter.pdf",
@@ -552,6 +581,7 @@ def materialize_reviewed_preview(
             "\n".join(paragraphs) + "\n", encoding="utf-8", newline="\n",
         ))
         atomic_generate(paths["pdf"], lambda path: render_pdf(path, paragraphs))
+        set_pdf_document_language(paths["pdf"], language_metadata["document_language"])
         validate_generated_outputs(paths)
         record = {
             "id": document_id,

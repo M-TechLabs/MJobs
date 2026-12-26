@@ -1,4 +1,4 @@
-"""Bounded cursor pagination for GET /company-sources/view callers.
+"""Bounded cursor pagination for GET /company-sources/view and GET /company-sources callers.
 
 When a caller supplies ``limit`` (or ``cursor``), the API returns the paginated
 envelope: ``company_sources``, ``total_count``, ``limit``, ``has_more`` and
@@ -14,17 +14,9 @@ ENVELOPE_FIELDS = frozenset({
 })
 
 
-def read_company_source_pages(fetch, profile_id, *, fail, error_code,
-                              max_rows=DEFAULT_MAX_SOURCE_ROWS,
-                              page_limit=COMPANY_SOURCE_PAGE_LIMIT):
-    """Fetch every page for one profile.
-
-    ``fetch(params)`` performs ``GET /company-sources/view`` with the supplied
-    query parameters and returns the decoded JSON body. ``fail(error_code)``
-    is called on any invalid, incomplete or changing response and must raise.
-    """
-    if not isinstance(profile_id, str) or not profile_id:
-        fail(error_code)
+def _read_paged_company_sources(fetch, base_params, *, fail, error_code,
+                                max_rows=DEFAULT_MAX_SOURCE_ROWS,
+                                page_limit=COMPANY_SOURCE_PAGE_LIMIT):
     if (type(max_rows) is not int or max_rows < 1
             or type(page_limit) is not int or not 1 <= page_limit <= 100):
         raise ValueError("invalid company source page bounds")
@@ -35,7 +27,7 @@ def read_company_source_pages(fetch, profile_id, *, fail, error_code,
     total_count = None
     max_pages = (max_rows + page_limit - 1) // page_limit + 1
     for _ in range(max_pages):
-        params = {"profile_id": profile_id, "limit": page_limit}
+        params = {**base_params, "limit": page_limit}
         if cursor is not None:
             params["cursor"] = cursor
         page = fetch(params)
@@ -79,3 +71,40 @@ def read_company_source_pages(fetch, profile_id, *, fail, error_code,
         return rows
     fail(error_code)
     raise RuntimeError("fail callback did not raise")
+
+
+def read_company_source_pages(fetch, profile_id, *, fail, error_code,
+                              max_rows=DEFAULT_MAX_SOURCE_ROWS,
+                              page_limit=COMPANY_SOURCE_PAGE_LIMIT):
+    """Fetch every page for one profile from GET /company-sources/view.
+
+    ``fetch(params)`` performs ``GET /company-sources/view`` with the supplied
+    query parameters and returns the decoded JSON body. ``fail(error_code)``
+    is called on any invalid, incomplete or changing response and must raise.
+    """
+    if not isinstance(profile_id, str) or not profile_id:
+        fail(error_code)
+    return _read_paged_company_sources(
+        fetch, {"profile_id": profile_id},
+        fail=fail, error_code=error_code, max_rows=max_rows, page_limit=page_limit,
+    )
+
+
+def read_company_source_registry_pages(fetch, *, company_id=None, fail, error_code,
+                                       max_rows=DEFAULT_MAX_SOURCE_ROWS,
+                                       page_limit=COMPANY_SOURCE_PAGE_LIMIT):
+    """Fetch every page from GET /company-sources, optionally scoped by company_id.
+
+    ``fetch(params)`` performs ``GET /company-sources`` with the supplied query
+    parameters and returns the decoded JSON body. ``fail(error_code)`` is called
+    on any invalid, incomplete or changing response and must raise.
+    """
+    base_params = {}
+    if company_id is not None:
+        if not isinstance(company_id, str) or not company_id:
+            fail(error_code)
+        base_params["company_id"] = company_id
+    return _read_paged_company_sources(
+        fetch, base_params,
+        fail=fail, error_code=error_code, max_rows=max_rows, page_limit=page_limit,
+    )

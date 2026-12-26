@@ -416,10 +416,20 @@ def test_discovery_prefers_public_json_over_atom_and_falls_back_stably_without_b
 ):
     _forbid_browser(monkeypatch)
     origin = "https://employer.example"
+    documentation_url = "https://developers.greenhouse.io/job-board.html"
+    monkeypatch.setattr(
+        "services.company_discovery.flywheel._fetch_external_feed_documentation",
+        lambda url, _check: SimpleNamespace(
+            url=url,
+            text=(f'<a href="{origin}/jobs.json">JSON feed</a>'
+                  f'<a href="{origin}/jobs.atom">Atom feed</a>'),
+        ),
+    )
     careers_html = (
         "<html><head>"
         '<link rel="alternate" type="application/atom+xml" href="/jobs.atom">'
         '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+        f'<link rel="documentation" href="{documentation_url}">'
         "</head><body><h1>Careers</h1></body></html>"
     )
     json_body = json.dumps({
@@ -466,8 +476,8 @@ def test_discovery_prefers_public_json_over_atom_and_falls_back_stably_without_b
         sources = list_company_job_sources(primary_store, primary["company"]["company_id"])
         primary_source = next(row for row in sources if row["endpoint"] == f"{origin}/jobs.json")
         assert primary_source["collection_strategy"] == "PUBLIC_JSON"
-        # The exact declaration behind preference survives database reopen;
-        # it does not fabricate independently verified endpoint documentation.
+        # The exact same-origin declaration and separate documentation proof
+        # behind preference survive database reopen.
         reopened = Store(str(primary_store.engine.url))
         try:
             with reopened.engine.connect() as connection:
@@ -478,13 +488,19 @@ def test_discovery_prefers_public_json_over_atom_and_falls_back_stably_without_b
             assert feed_audit["feed_declaration"] == {
                 "page_url": f"{origin}/careers", "media_type": "application/feed+json",
                 "basis": "EXPLICIT_JSON_FEED", "endpoint_documentation_verified": True,
+                "same_origin_declaration_verified": True,
+                "external_documentation_url": documentation_url,
+                "external_documentation_verified": True,
                 "verification": {
                     "status": "VERIFIED",
-                    "basis": "SAME_ORIGIN_DECLARATION_AND_OBSERVED_FORMAT",
+                    "basis": "SAME_ORIGIN_EXTERNAL_DOCUMENTATION_AND_OBSERVED_FORMAT",
                     "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
                     "precedence_order": 2,
                     "observed_media_type": "JSON_FEED",
                     "observed_format": "JSON_FEED",
+                    "external_documentation_url": documentation_url,
+                    "external_documentation_basis": "EXACT_ENDPOINT_REFERENCE",
+                    "external_documentation_redirect_chain": [documentation_url, documentation_url],
                     "reasons": [],
                 },
             }

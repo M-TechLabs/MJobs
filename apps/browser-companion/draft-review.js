@@ -310,7 +310,38 @@
           || !validText(context.source_url, 2048)
           || !/^https?:\/\//i.test(context.source_url)) return false;
     }
-    return true;
+    return companyClaimsText(response) !== null;
+  }
+
+  // Source sentences for every company claim in the letter, or null when any
+  // claim cannot be shown. The local API checks words only, never meaning.
+  function companyClaimsText(response) {
+    const context = response.company_context;
+    const claims = response.company_claims;
+    if (context === null) {
+      return claims === undefined || (Array.isArray(claims) && !claims.length) ? '' : null;
+    }
+    if (!Array.isArray(claims) || !claims.length || claims.length > 50) return null;
+    const typed = context.content_origin === 'USER_PROVIDED';
+    const lines = ['MJobs checks only that the quoted words appear on the source. It does not check meaning.'];
+    for (const claim of claims) {
+      if (!claim || !validText(claim.text, 20000) || !Array.isArray(claim.sources)
+          || (typed ? claim.sources.length > 0 : claim.sources.length === 0)) return null;
+      lines.push('', `Company claim: ${claim.text}`);
+      if (typed) {
+        lines.push(`No source sentence was captured for text you typed. Check it yourself at ${context.source_url}`);
+      }
+      for (const source of claim.sources) {
+        if (!source || !validText(source.sentence, 20000) || !source.sentence.trim()
+            || !Array.isArray(source.preceding)
+            || !source.preceding.every(text => validText(text, 20000))
+            || typeof source.cut_off !== 'boolean') return null;
+        for (const text of source.preceding) lines.push(`Text just before: ${text}`);
+        lines.push(`Source sentence: ${source.sentence}`);
+        if (source.cut_off) lines.push('The captured page text ends here, so this sentence may be incomplete.');
+      }
+    }
+    return lines.join('\n');
   }
 
   function validateCoverLetterApplication(application, expected) {
@@ -375,6 +406,8 @@
         || row.job_id !== expected.jobId
         || row.profile_version !== expected.profileVersion
         || saved.review_status !== 'APPROVED'
+        || saved.user_edited !== true
+        || saved.edited_text_sha256 !== expected.previewSha256
         || saved.base_document_version !== expected.baseDocumentVersion
         || saved.profile_id !== expected.profileId
         || saved.profile_version !== expected.profileVersion
@@ -501,6 +534,9 @@
         backendOrigin: identity.backendOrigin,
       },
       previewText: response.preview_text,
+      companyClaimTexts: (response.company_claims || []).map(claim => claim.text),
+      companyClaimsHaveSources: (response.company_claims || []).every(claim => claim.sources.length > 0),
+      companyClaimsText: companyClaimsText(response),
       beforeText,
       beforeStyle,
       beforeLength,
@@ -510,6 +546,25 @@
         content_status: response.company_context.content_status,
         source_url: response.company_context.source_url,
       },
+    };
+  }
+
+  // User edits remain bound to the exact verified preview. Every company claim
+  // must retain its generated, source-grounded wording before it can be saved.
+  function adaptCoverLetterEdit({ reviewed, text }) {
+    if (!reviewed || reviewed.status !== 'READY_FOR_USER_REVIEW'
+        || !reviewed.identity || !validText(text, MAX_COVER_TEXT) || !text.trim()
+        || reviewed.companyClaimsHaveSources !== true
+        || !Array.isArray(reviewed.companyClaimTexts)
+        || reviewed.companyClaimTexts.some(claim => typeof claim !== 'string'
+          || !claim.trim() || !text.includes(claim))) return blocked();
+    return {
+      status: 'READY_FOR_REVIEW',
+      identity: reviewed.identity,
+      beforeText: reviewed.previewText,
+      afterText: text,
+      factEvidence: reviewed.factEvidence,
+      companyClaimsText: reviewed.companyClaimsText,
     };
   }
 
@@ -764,7 +819,7 @@
   }
 
   const api = {
-    adaptResumeDraftReview, adaptCoverLetterPreview, adaptResumeDraftEdit,
+    adaptResumeDraftReview, adaptCoverLetterPreview, adaptCoverLetterEdit, adaptResumeDraftEdit,
     validateResumeSaveReceipt, validateCoverLetterApplication,
     validateCoverLetterSaveReceipt, validateReviewedCoverLetterReadback,
     coverIssuedFingerprints, resumePreviewFingerprint, sha256Hex,

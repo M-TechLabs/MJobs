@@ -20,6 +20,7 @@ from services.applications.preflight import (
     persist_preflight,
     questionnaire_fingerprint,
 )
+from tests.answer_review_fixtures import build_preflight_reviews
 
 
 _QUESTIONS = (
@@ -108,9 +109,12 @@ def prepare_mock_admission_review(store, application_id, *, request_id):
     if expected.get("status") != "PASS" or observed.get("status") != "PASS":
         raise ValueError("MOCK_ADMISSION_FIXTURE_CLASSIFICATION_UNAVAILABLE")
 
+    reviews = build_preflight_reviews(
+        profile, application_id, route, questionnaire, form_fingerprint=fingerprint,
+    )
     preflight = build_preflight_result(
         profile, route, questionnaire, {row["kind"] for row in documents},
-        application_id=application_id,
+        application_id=application_id, reviewed_answers=reviews,
     )
     if preflight.get("result") != "PASS":
         raise ValueError("MOCK_ADMISSION_FIXTURE_PREFLIGHT_UNAVAILABLE")

@@ -19,6 +19,7 @@ from services.applications.mock_adapter import (
 )
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
@@ -41,6 +42,7 @@ class MockFixtureContextBoundary295Tests(unittest.TestCase):
         job = next(row for row in self.store.jobs("fixture")
                    if row["requisition"] == "B")
         self.application_id = prepare(self.store, job["id"], "fixture", self.root)
+        record_mock_slot_reviews(self.store, self.application_id, self.origin)
 
     def session(self, **overrides):
         values = {

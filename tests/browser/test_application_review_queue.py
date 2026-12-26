@@ -159,7 +159,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                 "verified": True, "user_approved": True,
             }, {
                 "id": "azure-alternate-answer",
-                "question": "Describe your experience managing Azure subscriptions at work.",
+                "question": QUESTION.lower(),
                 "text": "An alternate synthetic answer from the profile bank.",
                 "source": "Synthetic alternate profile", "confidence": 91,
                 "verified": True, "user_approved": True,
@@ -424,6 +424,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                     sensitive.get_by_label("I reviewed this exact answer for this job").check()
 
                     # Review and export are explicitly per-application; there is no submit action here.
+                    documents_before_export = store.count("documents")
                     with page.expect_response(lambda response: response.url.endswith("/answers/export")) as exported:
                         page.get_by_role("button", name="Save reviewed answers and export TXT").click()
                     self.assertEqual(exported.value.status, 201)
@@ -434,7 +435,7 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                         "button", name=job["title"], exact=False).click()
                     export_document = page.get_by_role("region", name="application-answer-export version 1")
                     expect(export_document.get_by_text("Manually reviewed application answers", exact=False)).to_be_visible()
-                    self.assertEqual(store.count("documents"), 3)
+                    self.assertEqual(store.count("documents"), documents_before_export + 1)
                     self.assertEqual(store.application(application_id)["state"], application_before["state"])
                     self.assertEqual(store.application(application_id)["confirmation"], application_before["confirmation"])
                     self.assertEqual(store.count("application_attempts"), 0)
@@ -680,9 +681,8 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                 document_kinds,
                 application_id=stale_sensitive_app_id,
             )
-            stale_sensitive_preflight["document_version"] = stale_sensitive_app["document_version"]
+            stale_sensitive_preflight["document_version"] = stale_sensitive_app["document_version"] + 1
             persist_preflight(store, stale_sensitive_app_id, stale_sensitive_preflight)
-            prepare(store, "stale-sensitive-job", "fixture", root, cover_letter_style="direct")
             self.assertEqual(
                 latest_preflight(store, stale_sensitive_app_id)["reason"],
                 "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION",
@@ -697,9 +697,8 @@ class ApplicationReviewQueueBrowserTests(unittest.TestCase):
                 document_kinds,
                 application_id=stale_auth_app_id,
             )
-            stale_auth_preflight["document_version"] = stale_auth_app["document_version"]
+            stale_auth_preflight["document_version"] = stale_auth_app["document_version"] + 1
             persist_preflight(store, stale_auth_app_id, stale_auth_preflight)
-            prepare(store, "stale-auth-job", "fixture", root, cover_letter_style="direct")
             store.transition(stale_auth_app_id, ["PREPARED"], "AUTH_REQUIRED", "AUTH_REQUIRED")
             self.assertEqual(
                 latest_preflight(store, stale_auth_app_id)["reason"], "UNSUPPORTED_ATS"

@@ -900,7 +900,7 @@ def _promote_queued_priority(connection, request):
 
 def record_discovery_requests(connection, job_ids, profile=None, *, new_company_ids=(),
                               aggregator_bootstrap_candidates=None, parent_operation_id=None,
-                              parent_operation_attempt=None):
+                              parent_operation_attempt=None, allow_source_less=True):
     """Acquire coalesced request locks in one order after all job/match writes."""
     keys = []
     for job in connection.execute(select(m.jobs).where(m.jobs.c.id.in_(sorted(set(job_ids))))).mappings():
@@ -909,13 +909,273 @@ def record_discovery_requests(connection, job_ids, profile=None, *, new_company_
             source_id = connection.execute(select(m.posting_value_candidates.c.company_source_id).where(
                 m.posting_value_candidates.c.id == selected)).scalar_one()
             keys.append((job['company_id'], source_id, job['id'], selected))
+        else:
+            # A canonical/manual job can have a real match without posting lineage.
+            # Only a separately verified employer origin may authorize its trigger.
+            keys.append((job['company_id'], '', job['id'], None))
     for company_id, _, job_id, selected in sorted(keys):
-        record_discovery_request(connection, job_id, profile, is_new_company=company_id in new_company_ids,
+        if selected is None:
+            if parent_operation_id is None and allow_source_less:
+                queue_source_less_discovery(connection, job_id, profile, 'HIGH_MATCH_JOB')
+            continue
+        if (allow_source_less and parent_operation_id is None
+                and not has_verified_company_source_binding(connection, job_id)):
+            result = queue_source_less_discovery(connection, job_id, profile, 'HIGH_MATCH_JOB')
+            if result['status'] in {'QUEUED', 'ALREADY_MONITORED'}:
+                continue
+        request_id = record_discovery_request(connection, job_id, profile, is_new_company=company_id in new_company_ids,
             expected_candidate_id=selected,
             aggregator_bootstrap_candidate=(aggregator_bootstrap_candidates or {}).get(selected)
                 if isinstance(aggregator_bootstrap_candidates, dict) else None,
             parent_operation_id=parent_operation_id,
             parent_operation_attempt=parent_operation_attempt)
+        if request_id is None and parent_operation_id is None and allow_source_less:
+            queue_source_less_discovery(connection, job_id, profile, 'HIGH_MATCH_JOB')
+
+
+def _verified_company_source_binding(connection, job, candidate, source):
+    """Require posting, candidate, quality receipt and collector to agree exactly."""
+    collector_id = source.get('collector_source_id')
+    posting = connection.execute(select(m.postings).where(
+        m.postings.c.id == candidate['posting_id'])).mappings().one_or_none()
+    quality = connection.execute(select(m.source_quality_observations).where(
+        m.source_quality_observations.c.id == candidate['quality_observation_id'])).mappings().one_or_none()
+    attributes = (candidate.get('normalized') or {}).get('attributes')
+    if (posting is None or quality is None or not isinstance(attributes, dict)
+            or candidate['company_source_id'] not in {None, source['id']}
+            or posting['job_id'] != job['id'] or job['company_id'] != source['company_id']
+            or posting['source_url'] != source['endpoint']
+            or quality['source_endpoint'] != source['endpoint']
+            or not quality['succeeded'] or not quality['available']
+            or attributes.get('source_endpoint') != source['endpoint']):
+        return False
+    if not collector_id:
+        # Explicit company-feed source lineage remains valid without a global
+        # collector; its exact endpoint and successful quality receipt are bound.
+        return candidate['company_source_id'] == source['id'] and quality['company_source_id'] == source['id']
+    collector = connection.execute(select(m.job_sources).where(
+        m.job_sources.c.id == collector_id)).mappings().one_or_none()
+    return bool(
+        collector is not None and posting is not None and quality is not None
+        and collector['enabled'] and collector['provider'] == source['provider']
+        and collector['tenant'] == source['tenant']
+        and (candidate['company_source_id'] in {None, source['id']})
+        and quality['company_source_id'] in {None, source['id']}
+        and quality['configured_source_id'] == collector_id
+        and attributes.get('provider', source['provider']) == source['provider']
+        and attributes.get('tenant', source['tenant']) == source['tenant']
+        and attributes.get('source_endpoint', source['endpoint']) == source['endpoint']
+        and attributes.get('source_id', source['id']) in {source['id'], collector_id})
+
+
+def has_verified_company_source_binding(connection, job_id):
+    """Return whether a job's selected posting has one exact collector binding."""
+    job = connection.execute(select(m.jobs).where(m.jobs.c.id == job_id)).mappings().one_or_none()
+    if job is None:
+        return False
+    selected = (job['attributes'].get('source_resolution') or {}).get('selected_candidate_id')
+    if not selected:
+        return False
+    candidate = connection.execute(select(m.posting_value_candidates).where(
+        m.posting_value_candidates.c.id == selected)).mappings().one_or_none()
+    if candidate is None:
+        return False
+    source = connection.execute(select(m.company_sources).where(
+        m.company_sources.c.id == candidate['company_source_id'])).mappings().one_or_none()
+    return bool(source and _verified_company_source_binding(connection, job, candidate, source))
+
+
+def queue_source_less_discovery(connection, job_id, profile, reason, *, company_id=None,
+                                request_token=None):
+    """Queue discovery from a canonical job only when its employer origin is verified.
+
+    This path deliberately does not infer a company website from an aggregator,
+    collector, application URL, or company name. Existing verified domain evidence
+    is the only binding that can move the intent to the public discovery outbox.
+    """
+    if reason not in {'HIGH_MATCH_JOB', 'USER_PREFERRED_COMPANY'}:
+        raise ValueError('DISCOVERY_TRIGGER_INVALID')
+    if not profile:
+        return {'status': 'NOT_QUEUED', 'reason': 'PROFILE_REQUIRED'}
+    job = (connection.execute(select(m.jobs).where(m.jobs.c.id == job_id)).mappings().one_or_none()
+           if job_id else None)
+    if job_id and (job is None or job['attributes'].get('fictional')):
+        return {'status': 'NOT_QUEUED', 'reason': 'JOB_NOT_ELIGIBLE'}
+    company_id = job['company_id'] if job is not None else company_id
+    if company_id is None:
+        return {'status': 'NOT_QUEUED', 'reason': 'JOB_COMPANY_REQUIRED'}
+    company = connection.execute(select(m.companies).where(
+        m.companies.c.id == company_id)).mappings().one_or_none()
+    if company is None:
+        return {'status': 'NOT_QUEUED', 'reason': 'COMPANY_NOT_FOUND'}
+    current_profile = Store._profile_on(connection, profile['id'])
+    if current_profile is None or current_profile['version'] != profile['version']:
+        return {'status': 'NOT_QUEUED', 'reason': 'PROFILE_CHANGED'}
+    policy = (current_profile.get('preferences') or {}).get('company_discovery') or {}
+    if policy.get('company_discovery_enabled', True) is not True:
+        return {'status': 'NOT_QUEUED', 'reason': 'COMPANY_DISCOVERY_DISABLED'}
+    if reason == 'HIGH_MATCH_JOB':
+        score = connection.execute(select(m.matches.c.score).where(
+            m.matches.c.job_id == job_id,
+            m.matches.c.profile_id == profile['id'],
+            m.matches.c.profile_version == profile['version'])).scalar_one_or_none()
+        if score is None or score < policy.get('priority_match_for_discovery', 80):
+            return {'status': 'NOT_QUEUED', 'reason': 'HIGH_MATCH_THRESHOLD_NOT_MET'}
+    website, evidence = _origin(connection, company_id)
+    if website is None or not evidence:
+        return {'status': 'NOT_QUEUED', 'reason': 'EMPLOYER_ORIGIN_UNVERIFIED'}
+    from services.company_discovery.public_resolution import resolve_public_company
+    from services.discovery.pause import is_company_paused
+    from workers.dispatch import enqueue_operation
+    if is_company_paused(connection, company_id):
+        return {'status': 'NOT_QUEUED', 'reason': 'COMPANY_AUTOMATION_PAUSED'}
+    candidate = {'company_name': company['name'], 'company_website': website,
+                 'trigger_evidence': [reason]}
+    resolved = resolve_public_company(None, candidate, connection=connection)
+    if resolved['company_id'] != company_id:
+        return {'status': 'NOT_QUEUED', 'reason': 'COMPANY_IDENTITY_CONFLICT'}
+    if reason == 'HIGH_MATCH_JOB':
+        completed = connection.execute(select(m.operations.c.id).where(
+            m.operations.c.kind == 'COMPANY_DISCOVER',
+            m.operations.c.entity_id == company_id,
+            m.operations.c.state == 'COMPLETED',
+            m.operations.c.params['profile_id'].as_string() == profile['id'],
+            m.operations.c.params['profile_version'].as_string() == profile['version'],
+        ).limit(1)).scalar_one_or_none()
+        if completed is not None:
+            return {'status': 'NOT_QUEUED', 'reason': 'DISCOVERY_ALREADY_COMPLETED'}
+    if _has_healthy_direct_source(connection, company_id, website):
+        return {'status': 'ALREADY_MONITORED', 'company_id': company_id, 'operation_id': None,
+                'reason': reason}
+    trigger_id = identity('company-discovery-source-less-trigger-v1', profile['id'],
+                          profile['version'], company_id, job_id, reason, request_token)
+    prior = connection.execute(select(m.audit.c.payload).where(
+        m.audit.c.id == trigger_id,
+        m.audit.c.entity_id == profile['id'],
+        m.audit.c.action == 'COMPANY_DISCOVERY_SOURCELESS_TRIGGER')).scalar_one_or_none()
+    if isinstance(prior, dict):
+        return prior['response']
+    hourly_cap = policy.get('max_new_company_discoveries_per_hour', 12)
+    cutoff = (datetime.fromisoformat(now().replace('Z', '+00:00')) - timedelta(hours=1)).isoformat()
+    recent = connection.execute(select(m.audit.c.id).where(
+        m.audit.c.entity_id == profile['id'],
+        m.audit.c.action == 'COMPANY_DISCOVERY_SOURCELESS_TRIGGER',
+        m.audit.c.timestamp >= cutoff,
+    )).scalars().all()
+    if len(recent) >= hourly_cap:
+        return {'status': 'NOT_QUEUED', 'reason': 'DISCOVERY_RATE_LIMIT'}
+    params = {
+        'candidate': candidate,
+        'fetch_mode': 'PUBLIC_HTTPS',
+        'trigger_reason': reason,
+        'profile_id': profile['id'],
+        'profile_version': profile['version'],
+        'trigger_job_id': job_id,
+        'source_binding': {'method': 'VERIFIED_COMPANY_DOMAIN', **evidence[0]},
+        'resolution': {'company_id': company_id, 'confidence': resolved['confidence'],
+                       'evidence': resolved['evidence']},
+    }
+    if request_token is not None:
+        params['request_token'] = request_token
+    if reason == 'HIGH_MATCH_JOB':
+        params['dispatch_priority'] = 'HIGH'
+    operation_id = enqueue_operation(None, 'COMPANY_DISCOVER', company_id, params,
+                                     connection=connection)
+    response = {'status': 'QUEUED', 'company_id': company_id, 'operation_id': operation_id,
+                'reason': reason}
+    connection.execute(m.audit.insert().values(
+        id=trigger_id, entity_id=profile['id'], action='COMPANY_DISCOVERY_SOURCELESS_TRIGGER',
+        payload={'company_id': company_id, 'job_id': job_id, 'reason': reason,
+                 'operation_id': operation_id, 'response': response}, timestamp=now()))
+    return response
+
+
+def authorize_source_less_discovery(store, operation, *, connection=None):
+    """Revalidate source-less trigger proof before public reads and enrollment."""
+    from contextlib import nullcontext
+    from services.company_discovery.public_resolution import resolve_public_company
+    from services.discovery.pause import is_company_paused
+
+    with (nullcontext(connection) if connection is not None else store.engine.connect()) as conn:
+        params = operation.get('params') if isinstance(operation, dict) else None
+        if (operation.get('kind') != 'COMPANY_DISCOVER' or not isinstance(params, dict)
+                or params.get('trigger_reason') not in {'HIGH_MATCH_JOB', 'USER_PREFERRED_COMPANY'}
+                or params.get('fetch_mode') != 'PUBLIC_HTTPS' or params.get('discovery_request_id')
+                or params.get('monitoring_source_id')):
+            raise ValueError('DISCOVERY_TRIGGER_INVALID')
+        company_id = operation.get('entity_id')
+        profile_id = params.get('profile_id')
+        profile_version = params.get('profile_version')
+        profile = Store._profile_on(conn, profile_id) if isinstance(profile_id, str) else None
+        if (profile is None or profile.get('version') != profile_version
+                or ((profile.get('preferences') or {}).get('company_discovery') or {}).get(
+                    'company_discovery_enabled', True) is not True):
+            raise ValueError('DISCOVERY_PROFILE_CHANGED')
+        job_id = params.get('trigger_job_id')
+        if job_id is not None:
+            job = conn.execute(select(m.jobs).where(m.jobs.c.id == job_id)).mappings().one_or_none()
+            if job is None or job['company_id'] != company_id or job['attributes'].get('fictional'):
+                raise ValueError('DISCOVERY_SOURCE_CHANGED')
+        elif params.get('trigger_reason') == 'HIGH_MATCH_JOB':
+            raise ValueError('DISCOVERY_TRIGGER_INVALID')
+        if params.get('trigger_reason') == 'HIGH_MATCH_JOB':
+            policy = (profile.get('preferences') or {}).get('company_discovery') or {}
+            score = conn.execute(select(m.matches.c.score).where(
+                m.matches.c.job_id == job_id, m.matches.c.profile_id == profile_id,
+                m.matches.c.profile_version == profile_version)).scalar_one_or_none()
+            if score is None or score < policy.get('priority_match_for_discovery', 80):
+                raise ValueError('DISCOVERY_MATCH_THRESHOLD_NOT_MET')
+        else:
+            request_token = params.get('request_token')
+            if not isinstance(request_token, str) or not request_token:
+                raise ValueError('DISCOVERY_TRIGGER_INVALID')
+            preference_id = identity('company-preference', 1, profile_id, request_token)
+            preference = conn.execute(select(m.audit.c.payload).where(
+                m.audit.c.id == preference_id,
+                m.audit.c.entity_id == profile_id,
+                m.audit.c.action == 'COMPANY_PREFERENCE')).scalar_one_or_none()
+            from services.matching.company_preferences import _latest_by_company
+            preference_rows = conn.execute(select(
+                m.audit.c.id, m.audit.c.entity_id, m.audit.c.payload, m.audit.c.timestamp,
+            ).where(
+                m.audit.c.entity_id == profile_id,
+                m.audit.c.action == 'COMPANY_PREFERENCE',
+            ).order_by(m.audit.c.timestamp, m.audit.c.id)).mappings().all()
+            current_preference = _latest_by_company(preference_rows).get(company_id)
+            if (not isinstance(preference, dict) or preference.get('company_id') != company_id
+                    or preference.get('status') != 'PREFERRED'
+                    or not current_preference or current_preference.get('status') != 'PREFERRED'):
+                raise ValueError('DISCOVERY_PREFERENCE_CHANGED')
+        trigger_id = identity('company-discovery-source-less-trigger-v1', profile_id,
+                              profile_version, company_id, job_id,
+                              params['trigger_reason'], params.get('request_token'))
+        receipt = conn.execute(select(m.audit.c.payload).where(
+            m.audit.c.id == trigger_id,
+            m.audit.c.entity_id == profile_id,
+            m.audit.c.action == 'COMPANY_DISCOVERY_SOURCELESS_TRIGGER')).scalar_one_or_none()
+        if (not isinstance(receipt, dict) or receipt.get('company_id') != company_id
+                or receipt.get('job_id') != job_id or receipt.get('reason') != params['trigger_reason']
+                or receipt.get('operation_id') != operation.get('id')):
+            raise ValueError('DISCOVERY_TRIGGER_INVALID')
+        company = conn.execute(select(m.companies).where(
+            m.companies.c.id == company_id)).mappings().one_or_none()
+        candidate = params.get('candidate')
+        binding = params.get('source_binding')
+        website, evidence = _origin(conn, company_id)
+        expected_binding = ({'method': 'VERIFIED_COMPANY_DOMAIN', **evidence[0]}
+                            if website is not None and evidence else None)
+        if (company is None or not isinstance(candidate, dict)
+                or candidate.get('company_name') != company['name']
+                or candidate.get('company_website') != website
+                or binding != expected_binding or not expected_binding
+                or is_company_paused(conn, company_id)):
+            raise ValueError('DISCOVERY_DOMAIN_AUTHORIZATION_CHANGED')
+        resolved = resolve_public_company(None, candidate, connection=conn)
+        if resolved['company_id'] != company_id:
+            raise ValueError('DISCOVERY_COMPANY_IDENTITY_CHANGED')
+        if _has_healthy_direct_source(conn, company_id, website):
+            raise ValueError('COMPANY_ALREADY_MONITORED')
+        return {'company_id': company_id, 'domain_evidence': expected_binding}
 
 
 def record_blocked_ats_discovery_request(connection, job_id, profile, *, expected_candidate_id,

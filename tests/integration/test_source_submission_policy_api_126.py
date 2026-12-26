@@ -251,6 +251,44 @@ class SourceSubmissionPolicyApiTests(unittest.TestCase):
         settings = self.client.get("/settings")
         self.assertIs(settings.json()["external_submission_enabled"], False)
 
+    def test_corrupt_stored_preferences_fail_closed_on_read_and_save(self):
+        from sqlalchemy import select, update
+        from packages.persistence import models as m
+
+        before = self._read()
+        for bad_preferences in (None, ["corrupt"], "corrupt", False, 0):
+            with self.subTest(bad_preferences=repr(bad_preferences)):
+                with self.store.engine.begin() as connection:
+                    row = connection.execute(select(m.profile_versions).where(
+                        m.profile_versions.c.profile_id == self.profile_id,
+                    )).mappings().one()
+                    contact = deepcopy(row["contact"])
+                    contact["preferences"] = bad_preferences
+                    connection.execute(update(m.profile_versions).where(
+                        m.profile_versions.c.id == row["id"]).values(contact=contact))
+
+                read_resp = self.client.get(
+                    self._url(), params={"provider": "greenhouse"},
+                )
+                self.assertEqual(read_resp.status_code, 409, read_resp.text)
+                self.assertEqual(
+                    read_resp.json()["detail"]["code"],
+                    "SOURCE_SUBMISSION_POLICY_INVALID",
+                )
+
+                save_resp = self.client.put(
+                    self._url(),
+                    json={
+                        "expected_version": before["version"],
+                        "policy": CUSTOM_POLICY,
+                    },
+                )
+                self.assertEqual(save_resp.status_code, 409, save_resp.text)
+                self.assertEqual(
+                    save_resp.json()["detail"]["code"],
+                    "SOURCE_SUBMISSION_POLICY_INVALID",
+                )
+
 
 if __name__ == "__main__":
     unittest.main()

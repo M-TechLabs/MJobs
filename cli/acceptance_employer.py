@@ -164,6 +164,7 @@ def observe_employer_journey(page, request, profile_id, navigate, observe, initi
         card = page.locator('.company-source-card[data-source-id="' + source['id'] + '"]')
         expect(card).to_be_visible()
         expect(card.get_by_role('heading', name=source['company_name'], exact=True)).to_be_visible()
+        card.get_by_text('Capabilities, link observations, and quality', exact=True).click()
         def fact(label):
             return card.locator('dt').filter(has_text=re.compile('^' + re.escape(label) + '$')).locator('..').locator('dd')
         expect(fact('ATS')).to_have_text('mock-ats / example')

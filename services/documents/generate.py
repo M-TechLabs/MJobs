@@ -18,7 +18,11 @@ from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
 from services.ai.prompt_provenance import capture_document
 from services.career_profile import story_selection
-from services.dedupe.routes import persist_route_choices, plan_application_routes, qualify_route_authority
+from services.dedupe.routes import (
+    application_channel_policy, distinct_proven_channels, persist_route_choices,
+    plan_application_routes, plan_preparation_application, qualify_route_authority,
+    route_channel_proof, route_underlying_key, same_application_channel,
+)
 from services.dedupe.source_values import require_route_review
 from services.applications.knowledge import application_adapter_knowledge
 from services.documents import tailor
@@ -32,6 +36,13 @@ COVER_LETTER_COMPANY_UNVERIFIED_CODE = "COVER_LETTER_COMPANY_UNVERIFIED"
 from services.documents.errors import PreparationError
 from services.documents.failure_status import DOCUMENT_GENERATION_FAILED, validate_generated_outputs
 from services.documents.history import application_documents
+from services.documents.language import (
+    declared_application_language_metadata,
+    document_language_metadata,
+    resolve_language_metadata,
+    set_docx_run_language,
+    set_pdf_document_language,
+)
 from services.documents.jd_quality import audit_and_regenerate
 from services.documents.page_fit import fit_to_page_target
 from services.documents.private_storage import PrivateStorageError, create_private_directory
@@ -53,13 +64,14 @@ PREPARATION_CONFIG_KEYS = (
     "cover_letter_story_job_fingerprint", "resume_story_ids",
     "resume_story_job_fingerprint", "expected_job_fingerprint",
     "ai_evaluation_run_id", "preserve_fact_ids", "resolved_route_id", "ai_resume_review",
+    "source_language", "document_language",
     "campaign_id", "campaign_configuration_version",
 )
 REQUIRED_PREPARATION_CONFIG_KEYS = frozenset(
     key for key in PREPARATION_CONFIG_KEYS
     if key not in {
-        "resolved_route_id", "ai_resume_review", "campaign_id",
-        "campaign_configuration_version",
+        "resolved_route_id", "ai_resume_review", "source_language", "document_language",
+        "campaign_id", "campaign_configuration_version",
     }
 )
 
@@ -131,6 +143,14 @@ def application_preparation_config(store, application):
                 # resume the route actually pinned to this application.
                 resolved["route_mode"] = "THIS_ROUTE"
                 resolved["route_id"] = route
+                if ("source_language" not in resolved
+                        or "document_language" not in resolved):
+                    declared = declared_application_language_metadata(
+                        connection, application["profile_id"], application["job_id"],
+                        application_id=application["id"],
+                    )
+                    if declared is not None:
+                        resolved.update(declared)
     if resolved is not None:
         resolved["preserve_fact_ids"] = current_pins()
         return resolved
@@ -149,6 +169,7 @@ def preparation_config(*, route_mode, route_id, tailor_resume, tailor_fact_ids,
                        resume_story_ids, resume_story_job_fingerprint,
                        expected_job_fingerprint, ai_evaluation_run_id,
                        preserve_fact_ids=None, resolved_route_id=None, ai_resume_review=None,
+                       source_language="en", document_language=None,
                        campaign_id=None, campaign_configuration_version=None):
     values = locals()
     return {key: values[key] for key in PREPARATION_CONFIG_KEYS}
@@ -273,12 +294,16 @@ def _page_fit_api_result(page_fit):
 
 def preview_resume_page_fit(store, profile_id, job_id, output_dir, target_pdf_pages,
                             resume_story_ids=None, resume_story_job_fingerprint=None,
-                            expected_profile_version=None):
+                            expected_profile_version=None, source_language=None,
+                            document_language=None):
     """Render a transient measured PDF preview without creating an application or revision."""
     if type(target_pdf_pages) is not int or not 1 <= target_pdf_pages <= 20:
         raise ValueError('target_pdf_pages must be an integer from 1 through 20')
     profile = store.profile(profile_id)
     job = store.job(job_id, profile_id)
+    language_metadata = resolve_language_metadata(
+        store, profile_id, job_id, source_language, document_language,
+    )
     selected_stories = []
     if resume_story_ids is not None:
         if (expected_profile_version != profile['version']
@@ -330,6 +355,7 @@ def preview_resume_page_fit(store, profile_id, job_id, output_dir, target_pdf_pa
         if row['fact_id'] in emphasized}
     _generate_document_artifact(preview_pdf_path, lambda path: render_pdf(
         path, paragraphs, heading_indices=headings, bold_indices=bold_indices))
+    set_pdf_document_language(preview_pdf_path, language_metadata['document_language'])
     return {
         'page_fit': _page_fit_api_result(page_fit),
         'preview_pdf_path': str(preview_pdf_path),
@@ -337,6 +363,7 @@ def preview_resume_page_fit(store, profile_id, job_id, output_dir, target_pdf_pa
         'job_fingerprint': tailor.target_fingerprint(job),
         'resume_story_ids': list(resume_story_ids) if resume_story_ids is not None else None,
         'resume_story_job_fingerprint': resume_story_job_fingerprint,
+        **language_metadata,
     }
 
 
@@ -374,12 +401,18 @@ def generate_resume_page_fit_preview(store, profile_id, job_id, output_dir, prev
         current_job = store.job(job_id, profile_id)
         if tailor.target_fingerprint(current_job) != job_fingerprint:
             raise ValueError('resume page-fit preview target changed')
+        language_metadata = resolve_language_metadata(
+            store, profile_id, job_id,
+            preview.get('source_language'), preview.get('document_language'),
+        )
         application_id = prepare(
             store, job_id, profile_id, output_dir, profile_version=profile_version,
             tailor_resume=True, resume_page_target=page_fit['page_target'],
             resume_page_fit_job_fingerprint=job_fingerprint,
             resume_story_ids=preview.get('resume_story_ids'),
-            resume_story_job_fingerprint=preview.get('resume_story_job_fingerprint'))
+            resume_story_job_fingerprint=preview.get('resume_story_job_fingerprint'),
+            source_language=language_metadata['source_language'],
+            document_language=language_metadata['document_language'])
         rows = application_documents(store, application_id)
         resume = next(row for row in rows if row['kind'] == 'resume' and
                       row['version'] == store.application(application_id)['document_version'])
@@ -470,7 +503,8 @@ def _resolved_role_lens(store, profile, job, profile_id, role_lens_id,
     }
 
 
-def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=None, route_mode="DEFAULT", route_id=None, tailor_resume=False, tailor_fact_ids=None, tailor_fact_rewrites=None, include_resume_contact=False, cover_letter_style="professional", cover_letter_length="normal", resume_page_target=None, resume_page_fit_job_fingerprint=None, role_lens_id=None, expected_role_lens_version=None, cover_letter_story_ids=None, cover_letter_story_job_fingerprint=None, resume_story_ids=None, resume_story_job_fingerprint=None, expected_job_fingerprint=None, ai_evaluation_run_id=None, reprepare_expected=None, preserve_fact_ids=None, resolved_route_id=None, reviewed_cover_letter_document_id=None, reviewed_cover_letter_sha256=None, ai_resume_review=None, campaign_id=None, campaign_configuration_version=None, application_registry=None):
+def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=None, route_mode="DEFAULT", route_id=None, tailor_resume=False, tailor_fact_ids=None, tailor_fact_rewrites=None, include_resume_contact=False, cover_letter_style="professional", cover_letter_length="normal", resume_page_target=None, resume_page_fit_job_fingerprint=None, role_lens_id=None, expected_role_lens_version=None, cover_letter_story_ids=None, cover_letter_story_job_fingerprint=None, resume_story_ids=None, resume_story_job_fingerprint=None, expected_job_fingerprint=None, ai_evaluation_run_id=None, reprepare_expected=None, preserve_fact_ids=None, resolved_route_id=None, reviewed_cover_letter_document_id=None, reviewed_cover_letter_sha256=None, ai_resume_review=None, source_language="en", document_language=None, campaign_id=None, campaign_configuration_version=None, application_registry=None):
+    language_metadata = document_language_metadata(source_language, document_language)
     if ((reviewed_cover_letter_document_id is None)
             != (reviewed_cover_letter_sha256 is None)):
         raise ValueError('reviewed cover-letter ID and hash must be selected together')
@@ -512,6 +546,8 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
         preserve_fact_ids=preserve_fact_ids,
         resolved_route_id=None,
         ai_resume_review=ai_resume_review,
+        source_language=language_metadata["source_language"],
+        document_language=language_metadata["document_language"],
         campaign_id=campaign_id,
         campaign_configuration_version=campaign_configuration_version,
     )
@@ -689,6 +725,18 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 "The selected application route changed; review the route before preparing again",
             )
         saved_preparation_config["resolved_route_id"] = route["id"]
+        try:
+            channel_policy = application_channel_policy(profile)
+        except ValueError as error:
+            raise PreparationError(str(error), "Review the application channel policy") from None
+        routes_by_id = {item["id"]: item for item in routes}
+        existing_applications = [
+            dict(row) for row in connection.execute(select(m.applications).where(
+                m.applications.c.job_id == job_id,
+                m.applications.c.profile_id == profile_id,
+            ).order_by(m.applications.c.created_at, m.applications.c.id)
+                .with_for_update()).mappings()
+        ]
         from services.company_discovery.company_context import company_identity_verified
         # Cover letters are blocked for unverified companies; the resume and
         # other non-letter artifacts are still prepared, without a letter.
@@ -703,10 +751,65 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 profile, with_verified_company_identity(job), profile["facts"],
                 cover_letter_style, cover_letter_length, selected_stories=selected_stories)
             cover_letter_context["job_id"] = job["id"]
+            cover_letter_context.update(language_metadata)
         if role_lens and cover_letter_context is not None:
             cover_letter_context["role_lens"] = role_lens
             cover_letter_context["job_snapshot"]["role_lens"] = role_lens
-        prior = connection.execute(select(m.applications).where(m.applications.c.job_id == job_id, m.applications.c.profile_id == profile_id).with_for_update()).mappings().one_or_none()
+        planned_channel_mode = "REPREPARE"
+        if reprepare_expected is not None:
+            expected_application_id = (
+                reprepare_expected.get("application_id")
+                if isinstance(reprepare_expected, dict) else None
+            )
+            matched = [
+                application for application in existing_applications
+                if application["id"] == expected_application_id
+            ]
+            prior = matched[0] if len(matched) == 1 else None
+            if prior is not None:
+                prior_route = routes_by_id.get(prior["route_id"])
+                if (prior_route is None
+                        or not same_application_channel(prior_route, route)):
+                    if (channel_policy == "SEPARATE_APPLICATIONS"
+                            and prior_route is not None
+                            and distinct_proven_channels(prior_route, route)):
+                        raise PreparationError(
+                            "APPLICATION_CHANNEL_SCOPE_CONFLICT",
+                            "Prepare this distinct channel as its own application",
+                        )
+                for application in existing_applications:
+                    if application["id"] == prior["id"]:
+                        continue
+                    other_route = routes_by_id.get(application["route_id"])
+                    if (application["route_id"] == route["id"]
+                            or (other_route is not None
+                                and same_application_channel(other_route, route))):
+                        raise PreparationError(
+                            "APPLICATION_CHANNEL_SCOPE_CONFLICT",
+                            "The selected route belongs to another saved application channel",
+                        )
+        else:
+            try:
+                planned = plan_preparation_application(
+                    job_id, profile_id, route, existing_applications,
+                    routes_by_id, channel_policy,
+                )
+            except ValueError as error:
+                code = str(error)
+                if code not in {
+                    "APPLICATION_CHANNEL_EVIDENCE_REQUIRED",
+                    "APPLICATION_CHANNEL_AMBIGUOUS",
+                    "APPLICATION_CHANNEL_POLICY_INVALID",
+                }:
+                    raise
+                raise PreparationError(
+                    code,
+                    "Evidence does not prove a distinct submission channel for a separate application"
+                    if code == "APPLICATION_CHANNEL_EVIDENCE_REQUIRED" else
+                    "The saved application channel cannot be resolved unambiguously",
+                ) from error
+            prior = planned["existing"]
+            planned_channel_mode = planned["mode"]
         reprepare_audit = None
         reviewed_cover_letter = None
         if reprepare_expected is not None:
@@ -758,6 +861,19 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                         document_id=reviewed_cover_letter_document_id,
                         preview_sha256=reviewed_cover_letter_sha256,
                     )
+                    reviewed_language = (
+                        reviewed_cover_letter.get("generation_context") or {}
+                    )
+                    if ("source_language" in reviewed_language
+                            or "document_language" in reviewed_language):
+                        if (reviewed_language.get("source_language")
+                                != language_metadata["source_language"]
+                                or reviewed_language.get("document_language")
+                                != language_metadata["document_language"]):
+                            raise PreparationError(
+                                "COVER_LETTER_REVIEW_SELECTION_STALE",
+                                "The reviewed cover letter language changed; review and approve it again",
+                            )
                 except ReviewedCoverLetterError as error:
                     raise PreparationError(
                         error.code,
@@ -778,6 +894,8 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 (resume_page_target is not None and prior_page_fit is not None and
                  prior_page_fit.get('target_page_count') == resume_page_target))
             prior_resume_context = (prior_resume['generation_context'] or {}) if prior_resume else {}
+            same_language = all(prior_resume_context.get(key) == value
+                                for key, value in language_metadata.items())
             same_ai_proposal = prior_resume_context.get('ai_proposal') == ai_proposal
             same_resume_stories = bool(prior_resume and
                 prior_resume_context.get('story_refs', []) == resume_story_refs and
@@ -816,7 +934,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 or (prior_campaign_id == campaign_id
                     and prior_campaign_version == effective_campaign_version)
             )
-            if same_campaign and same_route and reviewed_cover_letter is None and prior["profile_version"] == profile["version"] and same_mode and same_target and same_selection and same_rephrases and same_ai_proposal and same_page_fit and same_resume_stories and same_letter and prior['state'] != 'REVIEW_REQUIRED':
+            if same_campaign and same_route and reviewed_cover_letter is None and prior["profile_version"] == profile["version"] and same_mode and same_target and same_selection and same_rephrases and same_ai_proposal and same_page_fit and same_resume_stories and same_language and same_letter and prior['state'] != 'REVIEW_REQUIRED':
                 persist_route_choices(connection, prior["id"], route_plan)
                 return prior["id"]
             if prior["state"] not in ("PREPARED", "DRY_RUN_COMPLETE", "REVIEW_REQUIRED"):
@@ -846,7 +964,10 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                     )
         selected = select_verified_facts([Fact(id=row["fact_id"], **{key: row[key] for key in ("text", "source", "verified", "user_approved", "confidence")})
                                           for row in eligible], [row["fact_id"] for row in eligible])
-        application_id = identity(job_id, profile_id)
+        application_id = prior["id"] if prior else identity(job_id, profile_id)
+        if (reprepare_expected is None and prior is None
+                and planned_channel_mode == "NEW_SEPARATE_CHANNEL"):
+            application_id = planned["application_id"]
         revision = prior["document_version"] + 1 if prior else 1
         relative = profile["version"] + "/" + str(revision)
         # A hashed name does not prevent an existing parent junction/symlink
@@ -1070,6 +1191,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                                  if can_regenerate_for_quality else None),
         )
         context = dict(context or {})
+        context.update(language_metadata)
         context['jd_quality_audit'] = quality_audit
         for kind, paragraphs in kinds.items():
             output_path = 'resume' if kind == 'resume' else 'cover letter'
@@ -1104,6 +1226,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             for index,text in enumerate(paragraphs):
                 paragraph=document.add_paragraph(style='Heading 1' if index in headings else 'Normal')
                 run=paragraph.add_run(text)
+                set_docx_run_language(run, language_metadata['document_language'])
                 if index in bold_indices:run.bold=True
             docx_path = staging / f"{kind}.docx"
             pdf_path = staging / f"{kind}.pdf"
@@ -1113,6 +1236,7 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 '\n'.join(paragraphs) + '\n', encoding='utf-8', newline='\n'))
             _generate_document_artifact(pdf_path, lambda path: render_pdf(
                 path, paragraphs, heading_indices=headings, bold_indices=bold_indices))
+            set_pdf_document_language(pdf_path, language_metadata['document_language'])
             validate_generated_outputs({'docx': docx_path, 'pdf': pdf_path, 'txt': txt_path})
             artifact_sha256 = {path.suffix[1:]: hashlib.sha256(path.read_bytes()).hexdigest()
                                for path in (docx_path, pdf_path, txt_path)}
@@ -1159,6 +1283,9 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 "route_ids": [option["preferred_route"]["id"]
                               for option in route_plan["selected"]],
                 "route_mode": route_plan["mode"],
+                "route_channel_proof": route_channel_proof(route),
+                "application_channel_policy": channel_policy,
+                "application_channel_mode": planned_channel_mode,
                 "preparation_config": saved_preparation_config,
                 "document_kinds": sorted({record["kind"] for record in current_records}),
                 "adapter_knowledge": application_adapter_knowledge(
@@ -1182,6 +1309,10 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
             "omitted_documents": omitted_documents,
             "document_version": revision, "route_ids": selected_route_ids,
             "route_mode": route_plan["mode"],
+            "route_channel_proof": route_channel_proof(route),
+            "application_channel_policy": channel_policy,
+            "application_channel_mode": planned_channel_mode,
+            "channel_identity": route_channel_proof(route) or route_underlying_key(route),
             "preparation_config": saved_preparation_config,
             "document_kinds": sorted({record["kind"] for record in current_records}),
             "adapter_knowledge": application_adapter_knowledge(

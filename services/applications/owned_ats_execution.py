@@ -32,6 +32,7 @@ from services.applications.application_adapter import (
     ApplicationContext,
     bind_application_adapter,
 )
+from services.applications.answer_review_gate import unreviewed_answer_slots
 from services.applications.mock_answer_bindings import (
     MOCK_ANSWER_SLOTS,
     bind_mock_answer_slots,
@@ -160,12 +161,16 @@ def _timeout(check, maximum=10000):
 
 def _observe(page, native, check, adapter=None):
     check()
-    if page.locator("[data-auth-required], [data-intervention]").count():
+    if page.locator("[data-auth-required]").count():
+        raise OwnedATSFixtureError("OWNED_ATS_AUTH_REQUIRED")
+    if page.locator("[data-intervention]").count():
         raise OwnedATSFixtureError("OWNED_ATS_INTERVENTION_REQUIRED")
     analysis = (adapter or _adapter(native)).analyze_page(page, check=check)
-    if (isinstance(analysis, dict)
-            and analysis.get("status") == "USER_INTERVENTION_REQUIRED"):
-        raise OwnedATSFixtureError("OWNED_ATS_INTERVENTION_REQUIRED")
+    if isinstance(analysis, dict):
+        if analysis.get("status") == "AUTH_REQUIRED":
+            raise OwnedATSFixtureError("OWNED_ATS_AUTH_REQUIRED")
+        if analysis.get("status") == "USER_INTERVENTION_REQUIRED":
+            raise OwnedATSFixtureError("OWNED_ATS_INTERVENTION_REQUIRED")
     fields = analysis.get("fields", [])
     if (analysis.get("status") != "PASS" or len(fields) != len(_LABELS)
             or {field.get("name") for field in fields} != set(_LABELS)
@@ -210,6 +215,19 @@ def read_native_questionnaire(client, route):
             or not _HASH.fullmatch(questionnaire["contract_sha256"])):
         raise OwnedATSFixtureError("OWNED_ATS_QUESTIONNAIRE_UNAVAILABLE")
     forwarding = _forwarding(native, client.origin, "metadata-observation", "metadata-observation", submit=False)
+    def stop_for_barrier(barrier):
+        finish_step("FAILED")
+        current_state = store.application(application["id"])["state"]
+        return _stop_for_detected_barrier(
+            store, application["id"], barrier, current_state=current_state,
+        )
+
+    def check_page_barrier(page):
+        barrier = _page_barrier(page)
+        if barrier is not None:
+            return stop_for_barrier(barrier)
+        return None
+
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, args=["--disable-gpu"],
                                              timeout=_timeout(client.check, 15000))
@@ -381,7 +399,12 @@ def execute_native(*, store, application, route, client, root, profile, document
                    confidence, check, start_step, finish_step,
                    context: ApplicationContext | None = None):
     """Run actual adapters behind existing preflight, reservation and consent gates."""
-    from services.applications.mock_adapter import _authorize, _receipt
+    from services.applications.mock_adapter import (
+        _authorize,
+        _page_barrier,
+        _receipt,
+        _stop_for_detected_barrier,
+    )
 
     store.assert_workspace_mode("FIXTURE")
     native = native_route(route, client.origin)
@@ -403,6 +426,9 @@ def execute_native(*, store, application, route, client, root, profile, document
     adapter = bind_application_adapter(_adapter(native), context, native["provider"])
     adapter_confidence = derive_adapter_confidence(adapter)
     reviewed_profile, reviewed_fields = _review_profile(profile, context.answer_bank)
+    if unreviewed_answer_slots(
+            store, application, route, profile, preflight, context.answer_bank):
+        raise OwnedATSFixtureError("OWNED_ATS_FIELD_REVIEW_REQUIRED")
 
     def current_check():
         check()
@@ -430,6 +456,19 @@ def execute_native(*, store, application, route, client, root, profile, document
 
     if callable(getattr(check, "remaining_seconds", None)):
         current_check.remaining_seconds = check.remaining_seconds
+    def stop_for_barrier(barrier):
+        finish_step("FAILED")
+        current_state = store.application(application["id"])["state"]
+        return _stop_for_detected_barrier(
+            store, application["id"], barrier, current_state=current_state,
+        )
+
+    def check_page_barrier(page):
+        barrier = _page_barrier(page)
+        if barrier is not None:
+            return stop_for_barrier(barrier)
+        return None
+
     with sync_playwright() as playwright:
         browser = playwright.chromium.launch(headless=True, args=["--disable-gpu"],
                                              timeout=_timeout(current_check, 15000))
@@ -452,8 +491,15 @@ def execute_native(*, store, application, route, client, root, profile, document
                         native["provider"], adapter)
                 except Exception:
                     implementation_revision_before = None
-                template, analysis, observed, control_required = _observe(
-                    page, native, facade, adapter)
+                try:
+                    template, analysis, observed, control_required = _observe(
+                        page, native, facade, adapter)
+                except OwnedATSFixtureError as error:
+                    if str(error) == "OWNED_ATS_AUTH_REQUIRED":
+                        return stop_for_barrier("AUTH")
+                    if str(error) == "OWNED_ATS_INTERVENTION_REQUIRED":
+                        return stop_for_barrier(_page_barrier(page) or "INTERVENTION")
+                    raise
                 try:
                     observed_at_utc = observation_time_utc()
                 except Exception:
@@ -511,16 +557,28 @@ def execute_native(*, store, application, route, client, root, profile, document
                 finish_step("COMPLETED")
                 start_step("FILL_CONTACT")
                 for field in ("name", "email"):
+                    stopped = check_page_barrier(page)
+                    if stopped is not None:
+                        return stopped
                     page.locator(f'[name="{field}"]').fill(profile[field], timeout=_timeout(facade))
                     if page.locator(f'[name="{field}"]').input_value() != profile[field]:
                         raise OwnedATSFixtureError("OWNED_ATS_ANSWER_READBACK_MISMATCH")
+                stopped = check_page_barrier(page)
+                if stopped is not None:
+                    return stopped
                 finish_step("COMPLETED")
                 start_step("UPLOAD_RESUME")
+                stopped = check_page_barrier(page)
+                if stopped is not None:
+                    return stopped
                 result = prepare_reviewed_fixture(page, contract, current=current, check=facade)
                 record_verified_uploads(store, application["id"], attempt_id, result["documents"])
                 finish_step("COMPLETED")
                 start_step("VALIDATE")
                 facade()
+                stopped = check_page_barrier(page)
+                if stopped is not None:
+                    return stopped
                 if page.locator("form").evaluate("form => form.checkValidity()", timeout=_timeout(facade)) is not True:
                     raise OwnedATSFixtureError("OWNED_ATS_FORM_INVALID")
                 store.transition(application["id"], ["FILLING"], "READY_TO_SUBMIT", "VALIDATE")

@@ -370,3 +370,49 @@ def test_deeply_nested_jsonld_is_rejected_via_api_without_server_error(tmp_path)
     assert result["outbound_action"] == "NONE"
     assert factory.closed == [url]
     store.engine.dispose()
+
+
+def test_role_evidence_without_recruiter_label_still_requires_review_and_conflict_gate(tmp_path):
+    store = _store(tmp_path)
+    url = "https://careers.example.test/engineering"
+    factory = FixturePublicSourceFactory({url: "team_page_ambiguous_role.html"})
+    client = _client(store, factory)
+
+    created = client.post(
+        f"{OWNER}/public-sources",
+        json=_body("non-recruiter-role", _source("eng-team", url)))
+    assert created.status_code == 201, created.text
+    proposal = created.json()["proposals"][0]
+    assert proposal["attributed_name"] == "Jordan Example"
+    assert proposal["role_excerpt"] == "Engineering Manager"
+    assert proposal["disposition"] == "AWAITING_USER_REVIEW"
+    assert proposal["review_reasons"] == []
+    assert proposal["uncertainty"] == {"level": "LOW", "reasons": []}
+    assert proposal["crm_handoff"]["status"] == "NOT_REVIEWED"
+
+    # Nothing enters the CRM until explicit user review.
+    assert client.get("/profiles/fixture/professional-contacts").json()["contacts"] == []
+
+    # Conflicting identity without recruiter/hiring-manager wording still requires review.
+    conflict_page = (
+        '<!doctype html><html><head><script type="application/ld+json">'
+        '{"@context":"https://schema.org","@graph":['
+        '{"@type":"Person","name":"Jordan Example","jobTitle":"Engineering Manager"},'
+        '{"@type":"Person","name":"Casey Example","jobTitle":"Staff Engineer"}'
+        ']}</script></head><body></body></html>'
+    ).encode("utf-8")
+    conflict_url = "https://careers.example.test/engineering-conflict"
+    conflict_factory = FixturePublicSourceFactory({conflict_url: conflict_page})
+    conflict_client = _client(store, conflict_factory)
+    conflicted = conflict_client.post(
+        f"{OWNER}/public-sources",
+        json=_body("non-recruiter-conflict", _source("eng-conflict", conflict_url)))
+    assert conflicted.status_code == 201, conflicted.text
+    items = conflicted.json()["proposals"]
+    assert {item["attributed_name"] for item in items} == {"Jordan Example", "Casey Example"}
+    assert all(item["disposition"] == "REVIEW_REQUIRED" for item in items)
+    assert all(item["review_reasons"] == ["CONFLICTING_IDENTITIES"] for item in items)
+    assert all(item["crm_handoff"] is None for item in items)
+    assert all(item["uncertainty"] == {"level": "HIGH", "reasons": ["IDENTITY_CONFLICT"]}
+               for item in items)
+    store.engine.dispose()

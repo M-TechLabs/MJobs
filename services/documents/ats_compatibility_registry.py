@@ -38,10 +38,12 @@ PROFILE_APPLICABILITY_GENERIC = "GENERIC_LOCAL_ONLY"
 PROFILE_APPLICABILITY_PROVIDER = "PROVIDER_SCOPED_UNVERIFIED"
 
 LIMITATIONS = (
-    "These are local format and text-parser observations for the selected bytes, "
-    "not an employer hiring score, ranking, or prediction of hiring outcomes.",
-    "Provider-specific applicability and rules remain UNKNOWN unless verified "
-    "provider applicability and source evidence exist.",
+    "This score measures compatibility with MJobs' own parser only and does not "
+    "predict how any employer or vendor system reads a resume. It is not an "
+    "employer hiring score, ranking, or prediction of hiring outcomes.",
+    "Vendor-specific resume profiles are moved to after 1.0; provider-specific "
+    "applicability and rules remain UNKNOWN unless verified provider applicability "
+    "and source evidence exist.",
     "The original document was read only; no resume bytes, facts, or profile "
     "versions were modified.",
 )
@@ -57,8 +59,8 @@ _BUILTIN_EVIDENCE = (
     b"MJobs local resume parser contract, version 1.\n"
     b"Accepted input: PDF, DOCX and UTF-8 TXT files of at most 10 MiB.\n"
     b"Observation: whether readable text was extracted from the selected bytes.\n"
-    b"Scope: MJobs's own local parser only. This is not evidence about how any "
-    b"applicant tracking system reads, ranks or rejects a document.\n"
+    b"Scope: Compatibility with MJobs' own parser only. This does not predict "
+    b"how any employer or vendor system reads a resume, ranks it, or rejects it.\n"
 )
 
 
@@ -186,7 +188,8 @@ def _summary(row, evidence_rows: list, *, as_of: str | None) -> dict:
     rules = deepcopy(row["rules"]) if type(row["rules"]) is list else []
     limitations = [
         "Profile applicability is limited to the recorded rule scope and source "
-        "evidence; provider-specific applicability is unverified.",
+        "evidence; vendor-specific resume profiles are moved to after 1.0 and "
+        "provider-specific applicability is unverified.",
     ]
     if any(rule.get("evaluator") == "PROVIDER_RULE_UNAVAILABLE" for rule in rules):
         limitations.append(
@@ -252,8 +255,8 @@ def _builtin_record() -> tuple[dict, list[dict]]:
             "scope": "GENERIC",
             "evaluator": "LOCAL_FORMAT_SUPPORTED",
             "confidence": 1.0,
-            "explanation": "MJobs's local parser accepts this file format. This says "
-                           "nothing about which formats an employer's ATS accepts.",
+            "explanation": "MJobs' own parser accepts this file format. This does not "
+                           "predict how any employer or vendor system reads a resume.",
             "evidence_refs": [_BUILTIN_EVIDENCE_ID],
         },
         {
@@ -261,8 +264,9 @@ def _builtin_record() -> tuple[dict, list[dict]]:
             "scope": "GENERIC",
             "evaluator": "LOCAL_PARSER_TEXT_AVAILABLE",
             "confidence": 1.0,
-            "explanation": "MJobs's local parser extracted readable text from these "
-                           "bytes. An employer's ATS may parse them differently.",
+            "explanation": "MJobs' own parser extracted readable text from these bytes. "
+                           "This does not predict how any employer or vendor system "
+                           "reads a resume.",
             "evidence_refs": [_BUILTIN_EVIDENCE_ID],
         },
     ]
@@ -537,6 +541,7 @@ def _unknown_result(
         "signals": [],
         "score": None,
         "score_kind": None,
+        "score_label": None,
         "scoring_explanation": None,
         "limitations": list(LIMITATIONS) + list(extra_limitations),
     }
@@ -698,8 +703,11 @@ def evaluate_document_compatibility(
                     _choose_profile(generic_rows, checked_as_of) or BUILTIN_PROFILE_ID
                 )
                 extra_limitations = (
-                    "No provider-scoped compatibility profile is registered for "
-                    "this ATS provider; only generic local observations are shown.",
+                    "Vendor-specific resume profiles are moved to after 1.0. No "
+                    "provider-scoped compatibility profile is registered for this "
+                    "ATS provider; only generic compatibility with MJobs' own parser "
+                    "is shown, and it does not predict how any employer or vendor "
+                    "system reads a resume.",
                 )
 
     evaluation = evaluate_ats_resume_compatibility(

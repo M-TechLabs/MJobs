@@ -22,7 +22,12 @@ from sqlalchemy.orm import Session
 from sqlalchemy.pool import QueuePool
 
 from packages.domain.safety import Fact
-from packages.domain.profile import AutomationGlobalSwitches, ContactDetails, JobPreferences
+from packages.domain.profile import (
+    AutomationGlobalSwitches,
+    ContactDetails,
+    JobPreferences,
+    LEGAL_DECLARATION_FIELDS,
+)
 from packages.domain.operation_mode import WorkspaceModeError, parse_operation_mode
 from packages.persistence import models as m
 from services.normalization.jobs import canonical_job_view, raw_posting_view
@@ -244,12 +249,24 @@ class Store:
                 **incoming_preferences,
                 'form_preparation_enabled': previous_preferences['form_preparation_enabled'],
             }
+        if ('application_channel_policy' not in incoming_preferences
+                and 'application_channel_policy' in previous_preferences):
+            incoming_preferences = {
+                **incoming_preferences,
+                'application_channel_policy': previous_preferences['application_channel_policy'],
+            }
         if ('automation_switches' not in incoming_preferences
                 and 'automation_switches' in previous_preferences):
             incoming_preferences = {
                 **incoming_preferences,
                 'automation_switches': previous_preferences['automation_switches'],
             }
+        # A client that does not know the legal declarations must not erase them.
+        # Withdrawal is explicit: send an empty string.
+        preserved = {field: previous_preferences[field] for field in LEGAL_DECLARATION_FIELDS
+                     if field not in incoming_preferences and field in previous_preferences}
+        if preserved:
+            incoming_preferences = {**incoming_preferences, **preserved}
         if ('application_rules' not in incoming_preferences
                 and 'application_rules' in previous_preferences):
             incoming_preferences = {
@@ -436,10 +453,16 @@ class Store:
             "confidence": row["confidence"],
         } for row in profile.get("facts", [])]
         facts.sort(key=lambda row: row["id"])
-        # Document exclusions and local preparation do not affect job relevance.
-        preferences = {key: value for key, value in profile.get("preferences", {}).items()
-                      if key not in {"avoid_terms", "form_preparation_enabled",
-                                     "application_rules"}}
+        # Document exclusions, local preparation and legal declarations do not
+        # affect job relevance.
+        ignored = {"avoid_terms", "form_preparation_enabled",
+                   "application_channel_policy", "application_rules",
+                   *LEGAL_DECLARATION_FIELDS}
+        stored_preferences = profile.get("preferences", {})
+        if not isinstance(stored_preferences, dict):
+            raise ValueError("Stored profile preferences must be a mapping")
+        preferences = {key: value for key, value in stored_preferences.items()
+                      if key not in ignored}
         return {"facts": facts, "preferences": preferences}
 
     def profile(self, profile_id, version=None, connection=None):
@@ -471,6 +494,8 @@ class Store:
             values = snapshot(saved)
             data.update(values["contact"])
             data.setdefault('contact', ContactDetails().model_dump())
+            if 'preferences' in data and not isinstance(data['preferences'], dict):
+                raise ValueError("Stored profile preferences must be a mapping")
             data.setdefault('preferences', JobPreferences().model_dump())
             data['preferences'].setdefault('form_preparation_enabled', True)
             data['preferences'].setdefault(
@@ -995,7 +1020,6 @@ class Store:
                 raise ValueError("application_capability must be a known application capability")
         with self.engine.connect() if connection is None else nullcontext(connection) as connection:
             profile = self.profile(profile_id, connection=connection) if profile_id else None
-            counts = select(m.postings.c.job_id, func.count().label("posting_count")).group_by(m.postings.c.job_id).subquery()
             display_routes = select(m.routes.c.job_id, func.min(m.routes.c.id).label("route_id")).group_by(m.routes.c.job_id).subquery()
             # job_matches has no DB uniqueness constraint; pick one row per job for the active profile version.
             current_matches = (
@@ -1007,9 +1031,20 @@ class Store:
                 .group_by(m.matches.c.job_id)
                 .subquery()
             )
+            primary_application_id = (
+                select(m.applications.c.id)
+                .where(
+                    m.applications.c.job_id == m.jobs.c.id,
+                    m.applications.c.profile_id == profile_id,
+                )
+                .order_by(m.applications.c.created_at, m.applications.c.id)
+                .limit(1)
+                .correlate(m.jobs)
+                .scalar_subquery()
+            )
             selected_columns = [m.jobs, m.companies.c.name.label("company"), m.routes.c.provider,
                 m.routes.c.url.label("application_url"),
-                counts.c.posting_count, m.matches.c.score.label("match_score"), m.matches.c.components.label("match_components"), m.matches.c.missing,
+                m.matches.c.score.label("match_score"), m.matches.c.components.label("match_components"), m.matches.c.missing,
                 m.applications.c.state.label("application_state"), m.applications.c.id.label("application_id")]
             if application_capability is not None:
                 # The displayed provider and URL come from this exact persisted
@@ -1020,10 +1055,9 @@ class Store:
                 m.jobs.join(m.companies, m.jobs.c.company_id == m.companies.c.id)
                 .join(display_routes, display_routes.c.job_id == m.jobs.c.id)
                 .join(m.routes, m.routes.c.id == display_routes.c.route_id)
-                .outerjoin(counts, counts.c.job_id == m.jobs.c.id)
                 .outerjoin(current_matches, current_matches.c.job_id == m.jobs.c.id)
                 .outerjoin(m.matches, m.matches.c.id == current_matches.c.match_id)
-                .outerjoin(m.applications, (m.applications.c.job_id == m.jobs.c.id) & (m.applications.c.profile_id == profile_id)))
+                .outerjoin(m.applications, m.applications.c.id == primary_application_id))
             if job_ids is not None:
                 statement = statement.where(m.jobs.c.id.in_(job_ids))
             if exclude_closed:
@@ -1418,7 +1452,9 @@ class Store:
                         scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,
                         search_at=search_at, application_registry=application_registry,
                     )
-                return ordered_rows[offset:] if limit is None else ordered_rows[offset:offset + limit]
+                page = ordered_rows[offset:] if limit is None else ordered_rows[offset:offset + limit]
+                self._attach_posting_counts(connection, page)
+                return page
             elif sort in {"salary_high", "salary_low"}:
                 attributes = m.jobs.c.attributes
                 currency_is_usd = attributes["salary_currency"].as_string() == "USD"
@@ -1473,11 +1509,33 @@ class Store:
                         scoped_arrangement=scoped_arrangement, arrangement_basis=arrangement_basis,
                         search_at=search_at, application_registry=application_registry,
                     )
-                return selected[offset:] if limit is None else selected[offset:offset + limit]
+                page = selected[offset:] if limit is None else selected[offset:offset + limit]
+                self._attach_posting_counts(connection, page)
+                return page
             bounded_statement = statement if limit is None else statement.limit(limit)
             if offset:
                 bounded_statement = bounded_statement.offset(offset)
-            return [canonical_job_view(dict(row)) for row in connection.execute(bounded_statement).mappings()]
+            page = [canonical_job_view(dict(row)) for row in connection.execute(bounded_statement).mappings()]
+            self._attach_posting_counts(connection, page)
+            return page
+
+    @staticmethod
+    def _attach_posting_counts(connection, rows):
+        """Enrich only the selected job page with counts from historical postings."""
+        job_ids = [row["id"] for row in rows]
+        for row in rows:
+            row["posting_count"] = 0
+        # Keep explicit, unbounded job-ID lookups within SQLite's bind limit too.
+        for start in range(0, len(job_ids), 900):
+            batch = job_ids[start:start + 900]
+            counts = connection.execute(
+                select(m.postings.c.job_id, func.count().label("posting_count"))
+                .where(m.postings.c.job_id.in_(batch))
+                .group_by(m.postings.c.job_id)
+            ).all()
+            count_by_job = {job_id: count for job_id, count in counts}
+            for row in rows[start:start + 900]:
+                row["posting_count"] = count_by_job.get(row["id"], 0)
 
     @staticmethod
     def _select_job_rows(connection, rows, expected, limit, search_criteria=None, row_filter=None,
@@ -1557,9 +1615,22 @@ class Store:
 
     def job_application_summary(self, profile_id, job_id):
         """Return only the selected profile's bounded application summary for a job."""
+        summaries = self.job_application_summaries(profile_id, job_id)
+        if not summaries:
+            return None
+        primary = summaries[0]
+        return {
+            key: primary[key] for key in (
+                "id", "profile_id", "job_id", "title", "company",
+                "state", "target", "document_version",
+            )
+        }
+
+    def job_application_summaries(self, profile_id, job_id):
+        """Return all separately tracked application channels for one job/profile."""
         self.profile(profile_id)
         with self.engine.connect() as connection:
-            row = connection.execute(select(
+            rows = connection.execute(select(
                 m.applications.c.id,
                 m.applications.c.profile_id,
                 m.applications.c.job_id,
@@ -1568,17 +1639,26 @@ class Store:
                 m.applications.c.state,
                 m.applications.c.target,
                 m.applications.c.document_version,
+                m.applications.c.route_id,
+                m.routes.c.provider.label("route_provider"),
+                m.routes.c.url.label("application_url"),
+                m.applications.c.created_at,
+                m.applications.c.submitted_at,
             ).join(m.jobs, m.jobs.c.id == m.applications.c.job_id)
              .join(m.companies, m.companies.c.id == m.jobs.c.company_id)
+             .join(m.routes, m.routes.c.id == m.applications.c.route_id)
              .where(
                  m.applications.c.profile_id == profile_id,
                  m.applications.c.job_id == job_id,
-             )).mappings().one_or_none()
-            return dict(row) if row else None
+             ).order_by(m.applications.c.created_at, m.applications.c.id)).mappings()
+            return [dict(row) for row in rows]
 
     def applications(self, profile_id=None):
         with self.engine.connect() as connection:
-            statement = select(m.applications, m.jobs.c.title, m.companies.c.name.label("company"), m.routes.c.url.label("application_url")).join(m.jobs,
+            statement = select(m.applications, m.jobs.c.title, m.companies.c.name.label("company"),
+                m.routes.c.url.label("application_url"),
+                m.routes.c.provider.label("route_provider"),
+                m.routes.c.tenant.label("route_tenant")).join(m.jobs,
                 m.jobs.c.id == m.applications.c.job_id).join(m.companies, m.companies.c.id == m.jobs.c.company_id).join(m.routes, m.routes.c.id == m.applications.c.route_id)
             if profile_id:
                 statement = statement.where(m.applications.c.profile_id == profile_id)

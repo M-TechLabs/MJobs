@@ -1188,3 +1188,28 @@ The live PR queue is above its soft cap (83 development PRs, 16 drafts); #1154 i
 - Focused exact-code suite: 24 passed, 6 subtests passed in 8.00s. Repository policy, scoped secret scan (0 findings), catalogue, progress validation, dashboard and commit provenance pass. Full unit, PG/Redis, browser, Compose, hosted CI and independent review were NOT_RUN in this light-local continuation. The earlier broad prepush timed out in `tests/unit` at 289.2s on the previous branch state. Full results: `docs/evidence/2026-12-22-mj-req-074-profile-priority-restart.json`.
 - Live issue #75 remains OPEN/PARTIAL. Seven signal dimensions have explicit focused coverage (relevant jobs, match score, new-job frequency, application success, interview outcomes, user preference and recency), and all five classes have tests (USER_PINNED, HIGH, NORMAL, LOW, DORMANT). Prepared body at `docs/evidence/2026-12-22-mj-req-074-pr-body.md` uses `Refs #75` and states local test limits; no PR was opened or pushed.
 - Do not touch #1913 migration `20261222sf01`; #75 migration `20261221cp01` stays first in sequence. Next: coordinator decides whether the prepared partial PR body and current local evidence are sufficient to publish; exact-head hosted checks/review remain pending.
+
+## 2026-12-23 — #108 / MJ-REQ-107 legal declaration controls and paraphrase guards (local, PARTIAL)
+
+Branch `MulattoTech/dsh-108` from `origin/main` `2254469b0`, with `origin/main` `7bae7457a` and
+latest `origin/main` `c5c5fc3db` merged (no rebase/force); carries unpublished #108 commits
+`d426d0d63` and `29ab65218` from
+`MulattoTech/finish-108-luna` without touching that branch or its worktree. Local only: unpushed, no
+PR; review NO-GO paraphrase bypasses fixed locally. Details, executed checks, open checklist and
+NOT_RUN gaps are in `docs/evidence/2026-12-22-mj-req-107-legal-declarations.md`. Next: connected
+browser save/reload/withdraw run, independent re-review, hosted CI and integration.
+
+### #2196 refreshed acceptance records after #2175 — 2026-12-25
+
+- Branch `codex/acceptance-records-123-148-135-468-460-465` includes current `origin/main` `604da263c73f6e74f97b1679608726329f7ed5ec`, merged normally. Acceptance record commit `a8820c5015fb57af8026b545a46ac017e2e36bdc` is published to PR #2196, OPEN/DRAFT targeting `main`.
+- Refreshed #123/MJ-REQ-122 PASS for the amended 1.0 review-handoff scope; #148/MJ-REQ-147 PARTIAL because actual provider submit-once was NOT_RUN; #135/MJ-REQ-134 PARTIAL because real provider upload acceptance is NOT_RUN; #468/MJ-REF-057 PASS after issue #101 closed and all three criteria remained met; #460/MJ-REF-049 PARTIAL because #459/MJ-REF-048 and campaign-lineage criteria remain partial; #465/MJ-REF-054 PARTIAL because MJ-REQ-137 remains PARTIAL. The #465 headless prepare/review/download browser check was rerun after `npm ci` and a successful web build: 1 passed in 7.71s.
+- Planning reconciler, catalogue validator, progress validator, dashboard check and `git diff --check` passed. On published head `a8820c5015fb57af8026b545a46ac017e2e36bdc`, `CI - fast` is QUEUED; the secret scan, dependency review and comment-only first-pass review workers are SKIPPED, and independent review is NOT_RUN. No issue was closed and no external provider/submission was used.
+
+
+### Stacked acceptance record batch #126/#143/#385/#150/#154/#402 — 2026-12-25
+
+- Branch `codex/acceptance-records-126-143-385-150-154-402` starts at #2196 head `87d65ae6589b4bc7205ba40ef26a7faf239cde89`; draft PR #2217 is OPEN at head `3b84bc7b70e9aee9d01f8027c94df82744c66750`, based on the #2196 branch. #2196 remains OPEN/non-draft and merge is pending. Records/tests were verified on `80faed5f3fbb46e0db2c6f127ae1cd095a984fe5` (#2208 merge); current `origin/main` later moved to `c7586d35c63d5d177af7efecbb099c532c40e608` with only nonoverlapping #135/#136 probe paths.
+- Current results: #126/MJ-REQ-125 PASS; #143/MJ-REQ-142 PARTIAL because two worker-resume browser checks ended `BLOCKED/BROWSER_PROFILE_UNSAFE`; #385/MJ-REF-015 PARTIAL because runtime fallback/failure persistence and default budget-configuration gaps remain; #150/MJ-REQ-149 PASS; #154/MJ-REQ-153 PASS across six local pause/resume scopes; #402/MJ-REF-032 PASS for the owner-approved local-only bridge criteria. #458/MJ-REF-047 remains PARTIAL after #154 PASS because MJ-PR-034/042/055/073 are incomplete; its application-linked UI is now mounted but application-linked browser E2E remains NOT_RUN.
+- Focused current-main checks are recorded in `docs/evidence/2026-12-25-acceptance-records-126-143-385-150-154-402.md`. Python tests passed for #126 (35, 77 subtests), #150 (84, 190 subtests), #154 (67, 8 subtests), #385 (151, 159 subtests), #402 real-app proof (7), and #458 (33). #143 browser run had 1 pass and 2 failures; web checks include #385 27/27 and current production build PASS. No provider or employer submission was made.
+- Review follow-up reran `npm ci` (16:39:52–16:39:59Z) and `npm run build` (16:40:09–16:40:20Z) on current main `c7586d35c63d5d177af7efecbb099c532c40e608`, then browser checks in order: #143 (16:40:30–16:41:08Z, 1 pass/2 `BROWSER_PROFILE_UNSAFE` failures), #154 (16:41:13–16:41:20Z, 1 pass), #458 (16:41:25–16:41:38Z, 1 pass), #402 (16:41:43–16:41:48Z, 7 pass). The reference matrix and progress dashboard were regenerated with `generated_at` `2026-12-25T16:43:23Z`.
+- Next: after #2196 merges, integrate current `origin/main` without force-push, retarget PR #2217 to `main`, and refresh acceptance if any tested inputs changed. Keep #2217 draft until required checks and exact-head review qualify it.

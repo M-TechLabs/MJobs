@@ -412,7 +412,7 @@
         "MJ-REQ-077",
         "MJ-REQ-083"
       ],
-      "sha256": "e553ae0e6634c94206b31f4784e943b76f70ba15ae4f4d4739afe3f17b5a1a65"
+      "sha256": "73ba8e6917a24c3708ac1e19cd1a1b84a57c9f9712916540f305a061c5203529"
     },
     {
       "path": "services/dedupe/AREA.md",
@@ -452,12 +452,12 @@
         "MJ-REQ-017.S06",
         "MJ-REQ-017.S09"
       ],
-      "sha256": "7c523c0e4acf7b23e6df94191d1b5e91f3c8676843bd5cda42856f10295d7b0c"
+      "sha256": "66a76b2d10b53eaa49dc049b405f4506734e70bc12afebd5427cc4cc752a965b"
     },
     {
       "path": "services/documents/AREA.md",
       "title": "Factual documents",
-      "summary": "Own verified-fact DOCX/PDF/TXT preparation and version/provenance/hash records. Also own profile-scoped base-resume storage. PDF, DOCX and UTF-8 TXT uploads are bounded to 10 MiB, validated before storage, marked STORED_UNREVIEWED, and checksum-checked on download. Uploads never create or approve CareerFacts. Private originals live in the document volume's uploads directory, so the offline database/document backup must preserve metadata and bytes together. Interface: prepare(store, job_id, profile_id, output_dir) -> application_id. Requirements: MJ-REQ-092 through 099; MJ095 remains partial. Depend on domain safety/persistence, python-docx/reportlab. Default preparation is deterministic. Explicit AI wording proposals require user review and immutable fact references; never invent qualifications. Private files reside under ignored outputs or the document volume, scoped to application and immutable profile version. Test: python -m unittest tests.integration.test_spine tests.integration.test_resume_upload. Named base resumes retain immutable version entries in resume_revisions; repeated uploads within a series are idempotent and version allocation locks the profile. Repeated content keeps the first authoritative filename, media type, format, and stored path even when a later request uses a different matching extension. Native extraction and review belong to services/career_profile. Tailored resume generation now also emphasizes a responsibility bullet only when that approved fact contains an exact matched target-job skill. New tailored and selected-fact revisions use distinct immutable template/model identifiers; older revisions retain their prior skill-only meaning. Exact wording remains unchanged and the match is validated in history/comparison. Broader summary adjustment, factual rephrasing, advanced chronology and document regeneration remain incomplete. Bounded local scanned-PDF OCR and its review gates are owned by career_profile.",
+      "summary": "Cover-letter previews list each company claim with every whole captured source sentence that quotes it and the text just before (`company_claim_sources.py`). Generated claims are checked word for word only; a meaning (entailment) check is deferred to after 1.0 and not met (#2159). Typed company text has no captured sentence. Saved letters keep the context snapshot they were built from, and application document history derives the same claims from it, so direct Prepare and reviewed letters show them too. Tests: unit.test_company_claim_sources and browser.test_cover_letter_claim_sources.",
       "requirements": [
         "MJ-REF-003",
         "MJ-REF-010",
@@ -469,7 +469,7 @@
         "MJ-REQ-156",
         "MJ-REQ-269"
       ],
-      "sha256": "b5869a01386f7bb88ee8c5e07a8b59cc1d9485f554150037d832764c0bcad665"
+      "sha256": "a3d2bdfa89985c0d3dc1a81ac7a0b588df68d08d70a39fe4ce428cbb00c2ff62"
     },
     {
       "path": "services/normalization/AREA.md",

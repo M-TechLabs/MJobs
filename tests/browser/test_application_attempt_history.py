@@ -25,6 +25,8 @@ from services.applications.attempt_history import (
 from services.applications.mock_adapter import FixtureMockBrowserSession, apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 ROOT = Path(__file__).resolve().parents[2]
@@ -46,8 +48,10 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
             cleanup.callback(store.engine.dispose)
             store.migrate(); store.bind_workspace_mode("FIXTURE"); store.save_profile(dict(PROFILE))
             discover(store, fixture, "fixture")
+            verify_discovered_jobs(store)
             job = store.jobs("fixture")[0]
             app_id = prepare(store, job["id"], "fixture", root)
+            record_mock_slot_reviews(store, app_id, fixture)
             dry_request_id = "browser-request-1"
             dry_session = FixtureMockBrowserSession(
                 operation_id=dry_request_id, application_id=app_id,
@@ -195,7 +199,9 @@ class AttemptHistoryBrowserTests(unittest.TestCase):
             try:
                 store.migrate(); store.bind_workspace_mode("FIXTURE"); store.save_profile(dict(PROFILE))
                 discover(store, fixture, "fixture")
+                verify_discovered_jobs(store)
                 app_id = prepare(store, store.jobs("fixture")[0]["id"], "fixture", root)
+                record_mock_slot_reviews(store, app_id, fixture)
                 def fail_after_navigation():
                     if store.application(app_id)["state"] == "FILLING":
                         raise RuntimeError("PRIVATE_BROWSER_VALUE must not enter history")

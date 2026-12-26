@@ -19,6 +19,8 @@ from services.applications.attempt_history import read_attempt_history, AttemptC
 from services.applications.mock_adapter import apply_mock
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 
 
@@ -51,12 +53,16 @@ class UploadIntegrityBrowserTests(unittest.TestCase):
         self.store.migrate(); self.store.bind_workspace_mode("FIXTURE"); self.store.save_profile(dict(PROFILE))
         self.fixture = fixture_server(); self.origin = self.fixture.__enter__()
         discover(self.store, self.origin, "fixture")
+        verify_discovered_jobs(self.store)
         self.app_id = prepare(self.store, self.store.jobs("fixture")[0]["id"], "fixture", self.root)
+        record_mock_slot_reviews(self.store, self.app_id, self.origin)
         with self.store.engine.connect() as connection:
             self.documents = [dict(row) for row in connection.execute(select(m.documents).where(
                 m.documents.c.application_id == self.app_id)).mappings()]
         self.resume = next(row for row in self.documents if row["kind"] == "resume")
         self.resume_path = self.root / self.app_id / self.resume["files"]["pdf"]
+        self.cover_letter = next(row for row in self.documents if row["kind"] == "cover-letter")
+        self.cover_letter_path = self.root / self.app_id / self.cover_letter["files"]["pdf"]
 
     def tearDown(self):
         self.fixture.__exit__(None, None, None); self.store.engine.dispose(); self.temp.cleanup()
@@ -150,6 +156,83 @@ class UploadIntegrityBrowserTests(unittest.TestCase):
             with self.assertRaisesRegex(upload_integrity.UploadIntegrityError, "BROWSER_BYTES_MISMATCH"):
                 apply_mock(self.store, self.app_id, self.origin, self.root)
         self.assertEqual(resume_checks, 2)
+        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
+        attempt = read_attempt_history(self.store, "fixture", self.app_id)["attempts"][0]
+        self.assertEqual(attempt["state"], "REVIEW_REQUIRED")
+        self.assertEqual(attempt["error_code"], "UPLOAD_INTEGRITY_FAILED")
+        self.assertEqual(attempt["verified_uploads"], [])
+
+    def test_cover_letter_changed_after_early_validation_is_rejected_before_browser(self):
+        original = mock_adapter._preflight
+        def change_after_validation(*args, **kwargs):
+            result = original(*args, **kwargs)
+            self.cover_letter_path.write_bytes(b"%PDF-unverified cover letter replacement")
+            return result
+        with patch.object(mock_adapter, "_preflight", side_effect=change_after_validation), \
+             patch.object(mock_adapter, "sync_playwright", side_effect=AssertionError("No browser allowed")):
+            with self.assertRaisesRegex(upload_integrity.UploadIntegrityError, "CONTENT_CHANGED"):
+                apply_mock(self.store, self.app_id, self.origin, self.root)
+        self.assertEqual(self.store.count("application_attempts"), 0)
+        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
+
+    def test_late_cover_letter_browser_replacement_is_blocked_before_review(self):
+        original = upload_integrity.verify_file_selection
+        cover_checks = 0
+        def tamper_before_final_readback(locator, snapshots, **kwargs):
+            nonlocal cover_checks
+            if snapshots[0].kind == "cover-letter":
+                cover_checks += 1
+                if cover_checks == 2:
+                    locator.evaluate("""input => {
+                        const changed = new DataTransfer();
+                        changed.items.add(new File(['%PDF-tampered cover letter'], input.files[0].name,
+                            {type: 'application/pdf'}));
+                        input.files = changed.files;
+                    }""")
+            return original(locator, snapshots, **kwargs)
+        with patch.object(upload_integrity, "verify_file_selection", side_effect=tamper_before_final_readback):
+            with self.assertRaisesRegex(upload_integrity.UploadIntegrityError, "BROWSER_BYTES_MISMATCH"):
+                apply_mock(self.store, self.app_id, self.origin, self.root)
+        self.assertEqual(cover_checks, 2)
+        self.assertEqual(self.counts(), {"review": 0, "submit": 0})
+        attempt = read_attempt_history(self.store, "fixture", self.app_id)["attempts"][0]
+        self.assertEqual(attempt["state"], "REVIEW_REQUIRED")
+        self.assertEqual(attempt["error_code"], "UPLOAD_INTEGRITY_FAILED")
+        self.assertEqual(attempt["verified_uploads"], [])
+
+    def test_late_supporting_document_browser_replacement_is_blocked_before_review(self):
+        client = TestClient(create_app(self.store, self.origin, self.root,
+            "redis://127.0.0.1:1/0", operation_mode="FIXTURE"))
+        try:
+            content = b"Synthetic supporting evidence for tamper check."
+            uploaded = client.post("/profiles/fixture/document-library", content=content,
+                headers={"Content-Type": "text/plain", "X-Filename": "support.txt",
+                         "X-Document-Kind": "SUPPORTING_DOCUMENT", "X-Document-Label": "Test support"})
+            self.assertEqual(uploaded.status_code, 201, uploaded.text)
+            revision = uploaded.json()["revision_id"]
+            selected = client.put(f"/profiles/fixture/applications/{self.app_id}/supporting-documents",
+                json={"revision_ids": [revision], "request_id": "tamper-supporting-file"})
+            self.assertEqual(selected.status_code, 200, selected.text)
+        finally:
+            client.close()
+        original = upload_integrity.verify_file_selection
+        supporting_checks = 0
+        def tamper_before_final_readback(locator, snapshots, **kwargs):
+            nonlocal supporting_checks
+            if snapshots[0].kind == "supporting-document":
+                supporting_checks += 1
+                if supporting_checks == 2:
+                    locator.evaluate("""input => {
+                        const changed = new DataTransfer();
+                        changed.items.add(new File(['Tampered supporting content.'], input.files[0].name,
+                            {type: 'text/plain'}));
+                        input.files = changed.files;
+                    }""")
+            return original(locator, snapshots, **kwargs)
+        with patch.object(upload_integrity, "verify_file_selection", side_effect=tamper_before_final_readback):
+            with self.assertRaisesRegex(upload_integrity.UploadIntegrityError, "BROWSER_BYTES_MISMATCH"):
+                apply_mock(self.store, self.app_id, self.origin, self.root)
+        self.assertEqual(supporting_checks, 2)
         self.assertEqual(self.counts(), {"review": 0, "submit": 0})
         attempt = read_attempt_history(self.store, "fixture", self.app_id)["attempts"][0]
         self.assertEqual(attempt["state"], "REVIEW_REQUIRED")

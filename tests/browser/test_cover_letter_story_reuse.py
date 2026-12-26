@@ -16,6 +16,7 @@ from fixtures.browser_ports import bound_browser_socket
 from fixtures.mock_server import fixture_server
 from packages.persistence.store import Store
 from services.career_profile.story_bank import create_story, review_story
+from services.company_discovery.fixture_identity import confirm_fixture_company_identity
 from services.discovery.pipeline import discover
 from services.documents.tailor import target_fingerprint
 from tests.integration.test_spine import PROFILE
@@ -37,6 +38,7 @@ class CoverLetterStoryReuseBrowserTests(unittest.TestCase):
             with fixture_server() as source_origin:
                 discover(store, source_origin, "fixture")
             job = store.jobs()[0]
+            confirm_fixture_company_identity(store, "fixture", job["id"], job["company"])
             profile = store.profile("fixture")
             fact = next(row for row in profile["facts"]
                         if row.get("fact_id", row.get("id")) == "python")

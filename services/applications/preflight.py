@@ -11,6 +11,11 @@ from sqlalchemy.exc import NoResultFound
 from packages.persistence import models as m
 from packages.persistence.store import now
 from services.answers.review import assess_answer_review, is_review_sensitive_question
+from services.answers.legal_question_patterns import (
+    LEGAL_QUESTION_CLASSES,
+    legal_question_classes,
+)
+from services.applications.answer_review_gate import preflight_reviewed_answer_ids
 from services.documents.answers import (
     DEFAULT_ANSWER_CONFIDENCE_POLICY,
     validate_answer_confidence_policy,
@@ -19,76 +24,20 @@ from services.documents.answers import (
 
 _IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 _PROFILE_PATH = re.compile(r"^[A-Za-z0-9_-]{1,80}(?:\.[A-Za-z0-9_-]{1,80})?$")
-_UNEXPECTED_SENSITIVE_QUESTION = re.compile(
-    r"\b(?:race|ethnic\w*|gender|sex|sexual orientation|disabilit\w*|veteran\w*|relig\w*|"
-    r"date of birth|birth date|social security(?: number)?|ssn|national id|national origin|"
-    r"age|marital|citizenship|citizen|authoriz\w*|work authorization|"
-    r"eligible to work|work eligibility|right to work|permi(?:tted|ssion) to work|allow\w* to work|"
-    r"visa|sponsorship|criminal|convict\w*|felon\w*|background (?:check|screen\w*)|"
-    r"legally authorized|salary expectation\w*|salary range|"
-    r"desired compensation|compensation expectation\w*|non[ -]?compete|conflict\w* of interest|"
-    r"minimum age|years? (?:old|of age)|(?:at least|over) (?:18|eighteen)|18\s*\+|"
-    r"attest\w*|certif(?:y|ies)|legal\s+certif\w*|under\s+penalty|"
-    r"true\s+and\s+(?:complete|correct)|accurate\s+and\s+complete|"
-    r"sworn|affidavit|"
-    r"(?:acknowledg\w*|confirm)\s+(?:that\s+)?(?:all\s+)?(?:the\s+)?information)(?=\W|$)",
-    re.IGNORECASE)
 _PROFILE_PATHS = {
     "name", "email", "preferences.work_authorization", "preferences.sponsorship_needs",
     "preferences.salary_expectations", "preferences.criminal_history_attestation",
     "preferences.minimum_age_attestation", "preferences.conflict_of_interest_disclosure",
     "preferences.legal_certifications", "preferences.non_compete_obligations",
 }
-_LEGAL_PROFILE_PATHS = {
-    "preferences.work_authorization", "preferences.sponsorship_needs",
-    "preferences.salary_expectations", "preferences.criminal_history_attestation",
-    "preferences.minimum_age_attestation", "preferences.conflict_of_interest_disclosure",
-    "preferences.legal_certifications", "preferences.non_compete_obligations",
-}
-_SUPPORTED_WORK_AUTHORIZATION_QUESTION = re.compile(
-    r"^\s*(?:(?:are you\s+)?(?:legally\s+)?authorized to work|"
-    r"(?:are you\s+)?legally authorized for employment|"
-    r"(?:are you\s+)?(?:eligible|permitted) to work|"
-    r"(?:do you have\s+)?legal permission to work|"
-    r"(?:what is your\s+)?work authorization)(?:\s+in\s+(?:the\s+)?"
-    r"(?:u\.?s\.?a?\.?|united states|canada|country of employment))?\s*[?.!]?$",
-    re.IGNORECASE)
-_SUPPORTED_SPONSORSHIP_QUESTION = re.compile(
-    r"^\s*(?:do|will|would) you (?:(?:now|currently)(?: or in the future)? )?"
-    r"(?:need|require) (?:employer )?(?:visa )?sponsorship"
-    r"(?: for (?:employment )?visa(?: status)?)?\s*[?.!]?$", re.IGNORECASE)
-_SUPPORTED_SALARY_EXPECTATIONS_QUESTION = re.compile(
-    r"^\s*what are your salary expectations\?\s*$", re.IGNORECASE)
-# MJ-REQ-107: exact single-class wording only; anything else stays UNKNOWN.
-_SUPPORTED_CRIMINAL_HISTORY_QUESTION = re.compile(
-    r"^\s*have you ever been convicted of (?:a|any) (?:felony|crime)\s*[?.!]?$",
-    re.IGNORECASE)
-_SUPPORTED_MINIMUM_AGE_QUESTION = re.compile(
-    r"^\s*are you (?:at least|over) (?:18|eighteen)(?: years(?: old| of age)?)?\s*[?.!]?$",
-    re.IGNORECASE)
-_SUPPORTED_CONFLICT_OF_INTEREST_QUESTION = re.compile(
-    r"^\s*do you have any conflicts? of interest\s*[?.!]?$", re.IGNORECASE)
-_SUPPORTED_LEGAL_CERTIFICATION_QUESTION = re.compile(
-    r"^\s*do you certify that (?:the )?information (?:provided )?(?:in this application )?"
-    r"is true and (?:complete|correct)\s*[?.!]?$", re.IGNORECASE)
-_SUPPORTED_NON_COMPETE_QUESTION = re.compile(
-    r"^\s*are you (?:currently )?subject to (?:a|any) non[ -]?compete (?:agreement|obligation)s?"
-    r"\s*[?.!]?$", re.IGNORECASE)
-_LEGAL_QUESTION_CLASSES = {
-    "preferences.work_authorization": _SUPPORTED_WORK_AUTHORIZATION_QUESTION,
-    "preferences.sponsorship_needs": _SUPPORTED_SPONSORSHIP_QUESTION,
-    "preferences.salary_expectations": _SUPPORTED_SALARY_EXPECTATIONS_QUESTION,
-    "preferences.criminal_history_attestation": _SUPPORTED_CRIMINAL_HISTORY_QUESTION,
-    "preferences.minimum_age_attestation": _SUPPORTED_MINIMUM_AGE_QUESTION,
-    "preferences.conflict_of_interest_disclosure": _SUPPORTED_CONFLICT_OF_INTEREST_QUESTION,
-    "preferences.legal_certifications": _SUPPORTED_LEGAL_CERTIFICATION_QUESTION,
-    "preferences.non_compete_obligations": _SUPPORTED_NON_COMPETE_QUESTION,
-}
+_LEGAL_PROFILE_PATHS = set(LEGAL_QUESTION_CLASSES)
+_LEGAL_QUESTION_CLASSES = LEGAL_QUESTION_CLASSES
 _AMBIGUOUS_WORK_AUTHORIZATION = re.compile(
     r"\b(?:unknown|unspecified|not specified|not sure|unsure|uncertain|maybe|"
     r"i think|i believe|i expect|i hope|i guess|i assume|think|believe|expect|hope|guess|assume|"
     r"probably|likely|possibly|potentially|might|may|could|should|"
     r"prefer not to answer|decline to answer|do not know|don't know)\b", re.IGNORECASE)
+_RESTRICTIVE_COVENANT = re.compile(r"\brestrictive\s+covenants?\b", re.IGNORECASE)
 _FACT_KEYS = {"fact_ids", "answer_ids", "profile_paths", "document_kinds", "application_context"}
 _DOCUMENT_KINDS = {"resume", "cover-letter"}
 _APPLICATION_CONTEXT = {"application_id"}
@@ -183,7 +132,9 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
                            document_kinds: set[str], application_id: str | None = None,
                            expected_answer_review_fingerprints: dict | None = None,
                            answer_confidence_policy: dict | None = None,
-                           review_profile_answers=None) -> dict:
+                           review_profile_answers=None,
+                           reviewed_answers=None,
+                           review_form_fingerprint: str | None = None) -> dict:
     """Evaluate supported structured questions against one immutable profile snapshot."""
     if route.get("provider") != "mock-ats" or route.get("tenant") != "example":
         return _unknown(profile, route, questionnaire, document_kinds, "UNSUPPORTED_ATS")
@@ -239,6 +190,7 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
         and isinstance(row.get("fact_id", row.get("id")), str)
     } if isinstance(review_answers, (list, tuple)) else {}
     missing = []
+    unreviewed_missing = []
     seen = set()
     for question in questionnaire["questions"]:
         if (not isinstance(question, dict)
@@ -295,8 +247,28 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             expected_answer_review_fingerprints is not None
             and mapping is not None and bool(mapping["answer_ids"])
         )
+        mapped_eligible_ids = (set() if mapping is None else
+                               set(mapping["answer_ids"]) & set(answer_ids))
+        form_fp_for_review = (review_form_fingerprint
+                              if isinstance(review_form_fingerprint, str)
+                              else result["metadata_fingerprint"])
+        reviewed_ids = (
+            preflight_reviewed_answer_ids(
+                reviewed_answers,
+                {"answers": review_answers if isinstance(review_answers, (list, tuple)) else []},
+                application_id=application_id,
+                route=route,
+                form_fingerprint=form_fp_for_review,
+                question_id=question["id"],
+                question_label=question["label"],
+                mapping_ids=mapping["answer_ids"],
+            )
+            if mapping is not None and mapping["answer_ids"] else set()
+        )
+        unreviewed_mapped_ids = mapped_eligible_ids - reviewed_ids
         if (mapped_question_answer_ids or sensitive_question or incomplete_mapped_review
-                or expected_review_requested):
+                or expected_review_requested
+                or (question["required"] and unreviewed_mapped_ids)):
             if expected_answer_review_fingerprints is None:
                 expected = None
             elif (isinstance(expected_answer_review_fingerprints, dict)
@@ -312,18 +284,26 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
                 question["label"], review_answers, effective_answer_policy,
                 expected_fingerprint=expected,
             )
+            legacy_unreviewed = bool(
+                not mapped_question_answer_ids
+                and not sensitive_question
+                and not incomplete_mapped_review
+                and not expected_review_requested
+                and unreviewed_mapped_ids
+            )
             matched_ids = {match["answer_id"] for match in assessment["matches"]}
             missing_mapped_match = bool(mapped_question_answer_ids - matched_ids)
-            review_required = (assessment["review_required"] or missing_mapped_match
-                               or incomplete_mapped_review)
             if incomplete_mapped_review:
                 review_reason = "UNKNOWN_ANSWER"
-            elif assessment["reason"] is not None:
+            elif assessment["reason"] is not None and not legacy_unreviewed:
                 review_reason = assessment["reason"]
             elif missing_mapped_match:
                 review_reason = "UNKNOWN_ANSWER"
+            elif unreviewed_mapped_ids:
+                review_reason = "APPLICATION_REVIEW_REQUIRED"
             else:
                 review_reason = None
+            review_required = review_reason is not None
             gate = {
                 "question_id": question["id"],
                 "fingerprint": assessment["fingerprint"],
@@ -332,18 +312,26 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             }
             result.setdefault("answer_review", []).append(gate)
             if review_required and question["required"]:
-                reason = ("UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"
-                          if review_reason == "SENSITIVE_QUESTION"
-                          and _is_unexpected_sensitive_question(question)
-                          else "ANSWER_REVIEW_" + review_reason)
-                blocked = _unknown(
-                    profile, route, questionnaire, document_kinds, reason,
-                )
-                blocked["answer_review"] = result["answer_review"]
-                blocked["missing"] = [{
-                    "question_id": question["id"], "question": question["label"],
-                }]
-                return blocked
+                if review_reason == "APPLICATION_REVIEW_REQUIRED":
+                    missing_entry = {
+                        "question_id": question["id"], "question": question["label"],
+                    }
+                    if mapping is not None:
+                        missing_entry.update(mapping)
+                    unreviewed_missing.append(missing_entry)
+                else:
+                    reason = ("UNEXPECTED_SENSITIVE_REQUIRED_QUESTION"
+                              if review_reason == "SENSITIVE_QUESTION"
+                              and _is_unexpected_sensitive_question(question)
+                              else "ANSWER_REVIEW_" + review_reason)
+                    blocked = _unknown(
+                        profile, route, questionnaire, document_kinds, reason,
+                    )
+                    blocked["answer_review"] = result["answer_review"]
+                    blocked["missing"] = [{
+                        "question_id": question["id"], "question": question["label"],
+                    }]
+                    return blocked
         if (question["required"] and _is_unexpected_sensitive_question(question)
                 and legal_path is None):
             sensitive = _unknown(profile, route, questionnaire, document_kinds,
@@ -354,8 +342,9 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
             if result.get("answer_review"):
                 sensitive["answer_review"] = result["answer_review"]
             return sensitive
-        if (question["required"] and mapping is not None and legal_path is None
-                and (_legal_question_classes(question)
+        profile_mapping = mapping is not None and bool(mapping["profile_paths"])
+        if (mapping is not None and legal_path is None
+                and ((profile_mapping and is_review_sensitive_question(question["label"]))
                      or any(path in _LEGAL_PROFILE_PATHS
                             for path in mapping["profile_paths"]))):
             return _unknown(profile, route, questionnaire, document_kinds,
@@ -394,8 +383,21 @@ def build_preflight_result(profile: dict, route: dict, questionnaire: dict | Non
         if any(absent.values()):
             missing.append({"question_id": question["id"], "question": question["label"],
                             **absent})
-    result["missing"] = missing
-    result["result"] = "FAIL" if missing else "PASS"
+    if missing:
+        result["missing"] = missing
+        result["result"] = "FAIL"
+        return result
+    if unreviewed_missing:
+        blocked = _unknown(
+            profile, route, questionnaire, document_kinds,
+            "ANSWER_REVIEW_APPLICATION_REVIEW_REQUIRED",
+        )
+        blocked["answer_review"] = result["answer_review"]
+        blocked["mappings"] = result["mappings"]
+        blocked["missing"] = unreviewed_missing
+        return blocked
+    result["missing"] = []
+    result["result"] = "PASS"
     return result
 
 
@@ -405,9 +407,7 @@ def _profile_value(profile, path):
 
 
 def _legal_question_classes(question):
-    label = question["label"]
-    return [key for key, pattern in _LEGAL_QUESTION_CLASSES.items()
-            if pattern.fullmatch(label) is not None]
+    return legal_question_classes(question["label"])
 
 
 def _legal_profile_mapping(question, mapping):
@@ -433,7 +433,7 @@ def _legal_profile_value(profile, path):
         return False
     value = preferences.get(path.split(".", 1)[1])
     if path == "preferences.sponsorship_needs":
-        return value in {"REQUIRED", "NOT_REQUIRED"}
+        return isinstance(value, str) and value in {"REQUIRED", "NOT_REQUIRED"}
     if not isinstance(value, str):
         return False
     normalized = " ".join(value.split()).casefold()
@@ -443,7 +443,12 @@ def _legal_profile_value(profile, path):
 
 def _is_unexpected_sensitive_question(question):
     """Recognize high-risk/legal question wording without evaluating any answers."""
-    return _UNEXPECTED_SENSITIVE_QUESTION.search(question["label"]) is not None
+    # Restrictive covenants are review-sensitive wording, but they were never a
+    # preflight "unexpected required question" class; keep their historical
+    # ANSWER_REVIEW_SENSITIVE_QUESTION reason while stripping only that cue so
+    # any additional unexpected category on the same label is still detected.
+    label = _RESTRICTIVE_COVENANT.sub(" ", question["label"])
+    return is_review_sensitive_question(label)
 
 
 def _bounded_string_list(value, *, maximum, pattern=None, label=False):
@@ -710,7 +715,7 @@ def _safe_answer_review_metadata(rows):
     """Keep only value-free answer-review gate evidence in the audit record."""
     allowed_reasons = {
         None, "CHANGED_ANSWER", "UNKNOWN_ANSWER", "SENSITIVE_QUESTION",
-        "CONFLICTING_ANSWERS",
+        "CONFLICTING_ANSWERS", "APPLICATION_REVIEW_REQUIRED",
     }
     if not isinstance(rows, list) or len(rows) > MAX_QUESTIONS:
         return []

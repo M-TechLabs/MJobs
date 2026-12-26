@@ -119,8 +119,8 @@
       </section>
 
       <section aria-labelledby="cover-letter-title">
-        <h2 id="cover-letter-title">Review cover letter preview</h2>
-        <p class="hint">Available only after the page matches one saved MJobs job. Builds a read-only cover letter draft from the saved job and your approved profile facts, verifies every cited fact, and compares it with your previous preview for the same job. Nothing is saved or submitted.</p>
+        <h2 id="cover-letter-title">Edit cover letter draft</h2>
+        <p class="hint">Available only after the page matches one saved MJobs job. Builds a draft from the saved job and approved profile facts, verifies its provenance and company claims, and lets you edit and save a reviewed revision. Company claims must retain their source-grounded wording. Nothing is submitted.</p>
         <label for="cover-style">Cover letter style</label>
         <select id="cover-style">
           <option value="professional">Professional</option>
@@ -137,14 +137,20 @@
           <option value="very short">Very short</option>
           <option value="detailed">Detailed</option>
         </select>
-        <button id="cover-preview-button" type="button" disabled>Preview cover letter draft</button>
+        <button id="cover-preview-button" type="button" disabled>Load cover letter draft</button>
         <p id="cover-status" class="hint" role="status" aria-live="polite">Match this page to a saved job to enable a cover letter preview.</p>
         <div id="cover-result" hidden>
           <p id="cover-baseline-note" class="hint"></p>
-          <h3>Previously previewed cover letter</h3>
+          <label for="cover-editor">Cover letter draft</label>
+          <textarea id="cover-editor" maxlength="20000" rows="14" spellcheck="true" disabled></textarea>
+          <button id="cover-edit-preview-button" type="button" disabled>Preview edited draft</button>
+          <p id="cover-edit-status" class="hint" role="status" aria-live="polite">Load and verify a draft before editing.</p>
+          <h3>Before</h3>
           <pre id="cover-before"></pre>
-          <h3>Cover letter preview</h3>
+          <h3>After</h3>
           <pre id="cover-after"></pre>
+          <h3>Company claim source sentences</h3>
+          <pre id="cover-claims"></pre>
           <h3>Changes</h3>
           <pre id="cover-diff" aria-label="Changes between the previous and current cover letter previews"></pre>
           <h3>Verified fact provenance</h3>

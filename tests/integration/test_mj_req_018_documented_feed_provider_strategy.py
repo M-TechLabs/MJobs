@@ -253,6 +253,7 @@ def _documented_feed_pages(media_type):
         f"{origin}/careers": (
             "<html><head>"
             f"<link rel='alternate' type='{media_type}' title='Jobs feed' href='/jobs.json'>"
+            "<link rel='documentation' href='https://developers.greenhouse.io/job-board.html'>"
             "</head><body><h1>Careers</h1></body></html>"
         ),
         f"{origin}/jobs.json": json.dumps({
@@ -279,6 +280,15 @@ def _documented_feed_pages(media_type):
 def test_verified_documented_feed_is_persisted_after_database_reopen(tmp_path, monkeypatch):
     _forbid_browser(monkeypatch)
     origin = "https://employer.example"
+    documentation_url = "https://developers.greenhouse.io/job-board.html"
+    fetched_docs = []
+    monkeypatch.setattr(
+        "services.company_discovery.flywheel._fetch_external_feed_documentation",
+        lambda url, _check: (fetched_docs.append(url) or SimpleNamespace(
+            url=url,
+            text=f'<html><a href="{origin}/jobs.json">Employer public JSON feed</a></html>',
+        )),
+    )
     store = _fixture_store(tmp_path, "documented-feed-verified.db")
     try:
         client = _OfflineClient(
@@ -297,6 +307,7 @@ def test_verified_documented_feed_is_persisted_after_database_reopen(tmp_path, m
         assert client.requests == [
             f"{origin}/", f"{origin}/careers", f"{origin}/jobs.json",
         ]
+        assert fetched_docs == [documentation_url]
     finally:
         store.engine.dispose()
 
@@ -312,13 +323,19 @@ def test_verified_documented_feed_is_persisted_after_database_reopen(tmp_path, m
         assert declaration["media_type"] == "application/feed+json"
         assert declaration["basis"] == "EXPLICIT_JSON_FEED"
         assert declaration["endpoint_documentation_verified"] is True
+        assert declaration["same_origin_declaration_verified"] is True
+        assert declaration["external_documentation_verified"] is True
+        assert declaration["external_documentation_url"] == documentation_url
         assert declaration["verification"] == {
             "status": "VERIFIED",
-            "basis": "SAME_ORIGIN_DECLARATION_AND_OBSERVED_FORMAT",
+            "basis": "SAME_ORIGIN_EXTERNAL_DOCUMENTATION_AND_OBSERVED_FORMAT",
             "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
             "precedence_order": 2,
             "observed_media_type": "JSON_FEED",
             "observed_format": "JSON_FEED",
+            "external_documentation_url": documentation_url,
+            "external_documentation_basis": "EXACT_ENDPOINT_REFERENCE",
+            "external_documentation_redirect_chain": [documentation_url, documentation_url],
             "reasons": [],
         }
     finally:
@@ -330,6 +347,14 @@ def test_mislabeled_documented_feed_is_admitted_only_at_lower_structured_json_ti
 ):
     _forbid_browser(monkeypatch)
     origin = "https://employer.example"
+    documentation_url = "https://developers.greenhouse.io/job-board.html"
+    monkeypatch.setattr(
+        "services.company_discovery.flywheel._fetch_external_feed_documentation",
+        lambda url, _check: SimpleNamespace(
+            url=url,
+            text=f'<html><a href="{origin}/jobs.json">Employer public JSON feed</a></html>',
+        ),
+    )
     store = _fixture_store(tmp_path, "documented-feed-unverified.db")
     try:
         client = _OfflineClient(
@@ -351,6 +376,7 @@ def test_mislabeled_documented_feed_is_admitted_only_at_lower_structured_json_ti
         audit = next(row for row in audits if row.get("endpoint") == f"{origin}/jobs.json")
         declaration = audit["feed_declaration"]
         assert declaration["endpoint_documentation_verified"] is False
+        assert declaration["same_origin_declaration_verified"] is False
         assert declaration["verification"]["status"] == "UNVERIFIED"
         assert declaration["verification"]["precedence_tier"] == "PUBLIC_STRUCTURED_JSON"
         assert declaration["verification"]["precedence_order"] == 4

@@ -221,9 +221,13 @@ def with_verified_company_identity(job):
     """Copy a job whose company identity was proven by the server-side gate.
 
     Records VERIFIED in the generated context so the letter's history states the
-    proof it was generated under. Only call after require_verified_company passed.
+    proof it was generated under. Preserves manual-entry provenance when the
+    job's company name was originally user-entered. Only call after
+    require_verified_company passed.
     """
     attributes = dict(job.get("attributes") or {}) if isinstance(job.get("attributes"), dict) else {}
+    if attributes.get("company_identity") == "USER_ENTERED_UNVERIFIED":
+        attributes["company_identity_origin"] = "USER_ENTERED"
     attributes["company_identity"] = "VERIFIED"
     return {**job, "attributes": attributes}
 
@@ -342,6 +346,8 @@ def build_cover_letter(profile, job, facts, style="professional", length="normal
                                         "approved_company_context": company_context},
                          "responsibility_evidence": responsibilities},
     }
+    if attributes.get("company_identity_origin") == "USER_ENTERED":
+        context["company_identity_origin"] = "USER_ENTERED"
     if story_refs:
         context["story_refs"] = story_refs
         context["review_required"] = True
