@@ -531,16 +531,25 @@ function isLocalOnlyTarget(target?: string | null): boolean {
   return target === 'MOCK';
 }
 
+function isExternalReportedTarget(target?: string | null): boolean {
+  return target === 'EXTERNAL_REPORTED';
+}
+
 function isKnownTarget(target?: string | null): boolean {
-  return target === 'MOCK' || target === 'REAL';
+  return target === 'MOCK' || target === 'REAL' || isExternalReportedTarget(target);
 }
 
 function LocalOnlyMarker() {
   return <> · <strong>Local-only mock</strong></>;
 }
 
+function ExternalReportedMarker() {
+  return <> · <strong>Externally reported</strong></>;
+}
+
 function TargetStatusMarker({target}: {target?: string | null}) {
   if (isLocalOnlyTarget(target)) return <LocalOnlyMarker/>;
+  if (isExternalReportedTarget(target)) return <ExternalReportedMarker/>;
   if (isKnownTarget(target)) return null;
   return <> · <strong>Target not recorded</strong></>;
 }
