@@ -52,6 +52,8 @@ def _forbid_browser(monkeypatch):
 
     monkeypatch.setattr("services.discovery.sources.browser.BrowserCollection", _fail)
     monkeypatch.setattr("services.discovery.sources.registry._browser_factory", _fail)
+    monkeypatch.setattr("services.discovery.sources.browser_runtime.bounded_playwright", _fail)
+    monkeypatch.setattr("services.applications.form_ocr.recognize_source_image", _fail)
 
 
 def _structured_transport(provider: str, *, tenant: str = "example") -> httpx.MockTransport:

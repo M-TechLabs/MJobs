@@ -22,8 +22,10 @@ from services.applications.form_ocr import (
 )
 from services.applications.form_rendered_observer import (
     AVAILABLE_ABSENT,
+    AVAILABLE_USABLE,
     validate_rendered_form_observation,
 )
+from services.applications.provider_registry import is_builtin_provider
 from services.applications.form_source_precedence import (
     MANUAL_REVIEW_REQUIRED,
     OCR_FALLBACK_ELIGIBLE,
@@ -380,10 +382,18 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None,
     dom_available = _DOM_SOURCE_AVAILABLE
     accessibility_available = _ACCESSIBILITY_TREE_AVAILABLE
     candidate_ocr_image = ocr_image
+    # The built-in static parsers report a valid form without native controls
+    # as NO_FORM_CONTROLS. Only the offline observer can distinguish a custom
+    # visual from an empty form. Never substitute a caller image for that proof.
+    no_controls = (
+        params["provider"] in {"greenhouse", "lever", "recruitee"}
+        and is_builtin_provider(params["provider"], registry=registry)
+        and analysis == {"status": "REVIEW_REQUIRED", "reason": "NO_FORM_CONTROLS", "fields": []}
+        and candidate_ocr_image is None
+    )
     if (observe_rendered_form is not None
             and not analysis["fields"]
-            and analysis["status"] == "ANALYZED"
-            and analysis["reason"] is None
+            and (no_controls or (analysis["status"] == "ANALYZED" and analysis["reason"] is None))
             and dom_available is None
             and accessibility_available is None):
         observation = None
@@ -411,6 +421,12 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None,
                     and accessibility_available == AVAILABLE_ABSENT
                     and validated_observation.screenshot_png is not None):
                 candidate_ocr_image = validated_observation.screenshot_png
+            if no_controls and (
+                    candidate_ocr_image is not None
+                    or AVAILABLE_USABLE in (dom_available, accessibility_available)):
+                # This establishes metadata absence for precedence only. The
+                # empty-field result below always remains review-only.
+                analysis = {"status": "ANALYZED", "reason": None, "fields": []}
 
     source_precedence = derive_form_source_precedence(
         analysis,
