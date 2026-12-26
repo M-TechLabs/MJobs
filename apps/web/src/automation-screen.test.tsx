@@ -35,6 +35,7 @@ function baseProps(overrides: Partial<AutomationScreenProps> = {}): AutomationSc
     companySchedules: [
       {
         id: 'co-1',
+        companyId: 'company-example',
         companyName: 'Example Systems',
         enabled: true,
         intervalSeconds: 7200,
@@ -262,6 +263,7 @@ describe('Career Ledger Automation screen (#1855)', () => {
           companySchedules: [
             {
               id: 'co-1',
+              companyId: 'company-1',
               companyName: 'Example Systems',
               enabled: true,
               intervalSeconds: 7200,
@@ -270,6 +272,7 @@ describe('Career Ledger Automation screen (#1855)', () => {
             },
             {
               id: 'co-2',
+              companyId: 'company-2',
               companyName: 'Paused Labs',
               enabled: true,
               intervalSeconds: 3600,
@@ -277,7 +280,7 @@ describe('Career Ledger Automation screen (#1855)', () => {
               nextDue: '2026-12-20T19:00:00Z',
             },
           ],
-          pausedCompanyIds: ['co-2'],
+          pausedCompanyIds: ['company-2'],
           onToggleCompanyPause,
         })}
       />,
@@ -291,8 +294,76 @@ describe('Career Ledger Automation screen (#1855)', () => {
     const resumeBtn = getByRole(table, 'button', {name: 'Resume all automation for Paused Labs'});
     await act(async () => fireEvent.click(pauseBtn));
     await act(async () => fireEvent.click(resumeBtn));
-    expect(onToggleCompanyPause).toHaveBeenNthCalledWith(1, 'co-1', true);
-    expect(onToggleCompanyPause).toHaveBeenNthCalledWith(2, 'co-2', false);
+    expect(onToggleCompanyPause).toHaveBeenNthCalledWith(1, 'company-1', true);
+    expect(onToggleCompanyPause).toHaveBeenNthCalledWith(2, 'company-2', false);
+  });
+
+  it('keys company-wide pause by authoritative companyId across sources and never uses source id', async () => {
+    const onToggleCompanyPause = vi.fn();
+    await act(async () => root!.render(
+      <AutomationScreen
+        {...baseProps({
+          companySchedules: [
+            {
+              id: 'source-one',
+              companyId: 'company-shared',
+              companyName: 'Same Company',
+              enabled: true,
+              intervalSeconds: 3600,
+              status: 'HEALTHY',
+              nextDue: '2026-12-20T18:00:00Z',
+            },
+            {
+              id: 'source-two',
+              companyId: 'company-shared',
+              companyName: 'Same Company',
+              enabled: true,
+              intervalSeconds: 7200,
+              status: 'SCHEDULED',
+              nextDue: '2026-12-20T19:00:00Z',
+            },
+          ],
+          pausedCompanyIds: ['company-shared'],
+          onToggleCompanyPause,
+        })}
+      />,
+    ));
+    const table = getByRole(container, 'table', {name: 'Company discovery schedule'});
+    expect(table.querySelectorAll('.status-chip').length).toBe(4);
+    expect(table.textContent?.match(/Company paused/g)).toHaveLength(2);
+    const buttons = table.querySelectorAll('button');
+    expect(buttons).toHaveLength(2);
+    expect(buttons[0].getAttribute('aria-label')).toBe('Resume all automation for Same Company');
+    await act(async () => fireEvent.click(buttons[0]));
+    expect(onToggleCompanyPause).toHaveBeenCalledWith('company-shared', false);
+  });
+
+  it('presents company-wide scope and fails closed when the authoritative companyId is missing', () => {
+    const html = renderToStaticMarkup(
+      <AutomationScreen
+        {...baseProps({
+          companySchedules: [{
+            id: 'source-without-company',
+            companyName: 'Unmapped Company',
+            enabled: true,
+            intervalSeconds: 3600,
+            status: 'HEALTHY',
+            nextDue: '2026-12-20T18:00:00Z',
+          }],
+          onToggleCompanyPause: vi.fn(),
+        })}
+      />,
+    );
+    const doc = new JSDOM(html).window.document;
+    const scope = doc.querySelector('.automation-company-pause-scope');
+    expect(scope?.textContent).toContain('Company-wide pause');
+    expect(scope?.textContent).toContain('associated profiles');
+    expect(scope?.textContent).toContain('Source-level pauses, monitoring settings');
+    expect(scope?.textContent).toContain('External submission remains OFF');
+    expect(scope?.textContent).toContain('manual review');
+    const action = doc.querySelector('.automation-company-action');
+    expect(action?.textContent).toContain('Company ID unavailable');
+    expect(action?.querySelector('button')).toBeNull();
   });
 
   it('keeps safety, status, policy, and limits visible while secondary notes and rules are closed disclosures', () => {

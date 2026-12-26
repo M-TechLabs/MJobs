@@ -145,7 +145,7 @@ import {
 } from './job-application-actions';
 import { RouteDestinationExplanation, type RouteExplanationData } from './route-destination-explanation';
 import { FirstRunWizard, type FirstRunWizardStep } from './first-run-wizard';
-import {AutomationScreen} from './automation-screen';
+import {AutomationScreenConnected} from './automation-screen-connected';
 import {MainNavigation, firstRunNavigationTarget, navigationSurface, tabTitle, type AutomationQueueDepth, type Tab} from './navigation';
 import {SourceAttributionAnalytics} from './source-attribution-analytics';
 import {ResumeOutcomeAnalytics} from './resume-outcome-analytics';
@@ -3141,7 +3141,7 @@ function App() {
         profileId={profileId}
         api={api}
       />}
-      {contentTab==='Automation'&&<AutomationScreen
+      {contentTab==='Automation'&&<AutomationScreenConnected
         profileId={profileId}
         profileName={activeProfileName}
         busy={!!busy}
@@ -3154,7 +3154,7 @@ function App() {
         limits={automationSettings?{hourly:automationSettings.submission_limits.hourly,daily:automationSettings.submission_limits.daily,company:automationSettings.submission_limits.company}:null}
         sourceSchedules={sources.map(source=>({id:source.id,name:source.name,enabled:source.enabled,intervalSeconds:source.poll_interval,status:source.health_status}))}
         savedSearchSchedules={searchProfiles.flatMap(search=>search.scheduler?[{id:search.id,name:search.name,enabled:search.enabled&&search.scheduler.enabled,intervalSeconds:search.scheduler.interval_seconds}]:[])}
-        companySchedules={companySources.flatMap(source=>source.monitoring?[{id:source.id,companyName:source.company_name,enabled:source.enabled&&source.monitoring.enabled,intervalSeconds:source.monitoring.poll_interval,status:source.monitoring.status,nextDue:source.monitoring.next_due}]:[])}
+        companySchedules={companySources.flatMap(source=>source.monitoring?[{id:source.id,companyId:source.company_id,companyName:source.company_name,enabled:source.enabled&&source.monitoring.enabled,intervalSeconds:source.monitoring.poll_interval,status:source.monitoring.status,nextDue:source.monitoring.next_due}]:[])}
         companySchedulesPagination={{
           pageRowCount: companySources.length,
           totalCount: companySourcesTotalCount,
