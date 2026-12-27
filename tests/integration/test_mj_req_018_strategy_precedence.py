@@ -239,7 +239,7 @@ def test_discovery_prefers_official_ats_api_over_advertised_feeds_without_browse
         if feed_page == "no-qualifying-board":
             statuses[careers] = 404
             expected_requests.extend([
-                f"{origin}/jobs.json", f"{origin}/posting/1", f"{origin}/jobs.xml",
+                f"{origin}/jobs.xml", f"{origin}/jobs.json", f"{origin}/posting/1",
             ])
         client = _OfflinePublicClient(pages, statuses=statuses)
         real_collect = collect_source

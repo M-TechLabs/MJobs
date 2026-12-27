@@ -29,7 +29,9 @@ from services.company_discovery.fetch_policy import bounded_get
 from services.company_discovery.quality import record_known_feed_failure
 from services.company_discovery.resolution import resolve_company
 from services.company_discovery.public_resolution import resolve_public_company
-from services.company_discovery.public_client import PublicFetchError, HTTPStatusError as PublicHTTPStatusError
+from services.company_discovery.public_client import (
+    PublicCompanyClient, PublicFetchError, HTTPStatusError as PublicHTTPStatusError,
+)
 from services.company_discovery.ats_provider_contracts import public_ats_provider_contract
 from services.company_discovery.search import search_company_careers
 from services.company_discovery.sources import register_ats_tenant, upsert_company_job_source
@@ -45,6 +47,9 @@ _MAX_SITEMAP_FETCHES = 5
 _MAX_CHILD_SITEMAPS = 3
 _MAX_SITEMAP_CAREER_PAGES = 10
 _MAX_LINKED_CAREER_PAGES = 5
+# machine_readable_job_endpoints exposes at most one reviewed external
+# documentation URL per page; verify it at most once per discovery operation.
+_MAX_FEED_DOCUMENTATION_FETCHES = 1
 _DISCOVERY_ENDPOINT_BINDING_ACTION = "COMPANY_SOURCE_ENDPOINT_BOUND"
 _MONITORED_FEED_TYPES = {
     "RSS": {"application/rss+xml", "application/atom+xml"},
@@ -746,110 +751,155 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             if fallback is not None:
                 feeds = [fallback]
         first_feed_result = None
+        first_feed_rank = None
         feed_failures = []
-        gone_feed_count = 0
-        gone_feed_fallback_added = False
-        for feed_index, feed in enumerate(feeds, start=1):
-            check()
-            feed_available = None
-            try:
-                if feed.get("_inline"):
-                    feed_response = careers
-                    feed_available = True
-                    feed_jobs = feed["_items"]
-                else:
-                    feed_response = bounded_get(client, feed["url"], str(careers.url))
-                    feed_available = True
-                    feed_jobs = parse_public_job_feed(feed_response.text, feed["strategy"])
-                    if "declaration" in feed:
-                        headers = getattr(feed_response, "headers", None)
-                        response_media_type = None
-                        try:
-                            if headers is not None:
-                                response_media_type = headers.get("content-type")
-                                if response_media_type is None:
-                                    for key, value in headers.items():
-                                        if str(key).casefold() == "content-type":
-                                            response_media_type = value
-                                            break
-                        except (AttributeError, TypeError):
+
+        def admitted_feeds():
+            gone_feed_count = 0
+            gone_feed_fallback_added = False
+            documentation_cache = {}
+            documentation_fetches = 0
+            feed_succeeded = False
+            for feed_index, feed in enumerate(feeds, start=1):
+                check()
+                feed_rank = {"RSS": 3, "PUBLIC_JSON": 4, "PUBLIC_HTML": 5}.get(
+                    feed["strategy"], 9,
+                )
+                try:
+                    if feed.get("_inline"):
+                        feed_response = careers
+                        feed_jobs = feed["_items"]
+                    else:
+                        feed_response = bounded_get(client, feed["url"], str(careers.url))
+                        feed_jobs = parse_public_job_feed(feed_response.text, feed["strategy"])
+                        if "declaration" in feed:
+                            headers = getattr(feed_response, "headers", None)
                             response_media_type = None
-                        external_documentation_body = None
-                        external_documentation_url = None
-                        external_documentation_redirect_chain = None
-                        declared_documentation_url = feed["declaration"].get(
-                            "external_documentation_url")
-                        if (isinstance(declared_documentation_url, str)
-                                and _external_documentation_url_reason(
-                                    declared_documentation_url) is None):
                             try:
-                                documentation_response = _fetch_external_feed_documentation(
-                                    declared_documentation_url, check)
-                                external_documentation_body = documentation_response.text
-                                external_documentation_url = str(
-                                    getattr(documentation_response, "url", "") or "") or None
-                                external_documentation_redirect_chain = [
-                                    str(getattr(hop, "url", "") or "")
-                                    for hop in getattr(documentation_response, "history", ())
+                                if headers is not None:
+                                    response_media_type = headers.get("content-type")
+                                    if response_media_type is None:
+                                        for key, value in headers.items():
+                                            if str(key).casefold() == "content-type":
+                                                response_media_type = value
+                                                break
+                            except (AttributeError, TypeError):
+                                response_media_type = None
+                            external_documentation_body = None
+                            external_documentation_url = None
+                            external_documentation_redirect_chain = None
+                            declared_documentation_url = feed["declaration"].get(
+                                "external_documentation_url")
+                            if (isinstance(declared_documentation_url, str)
+                                    and _external_documentation_url_reason(
+                                        declared_documentation_url) is None):
+                                if declared_documentation_url not in documentation_cache:
+                                    if documentation_fetches < _MAX_FEED_DOCUMENTATION_FETCHES:
+                                        documentation_fetches += 1
+                                        try:
+                                            documentation_response = (
+                                                _fetch_external_feed_documentation(
+                                                    declared_documentation_url, check,
+                                                )
+                                            )
+                                            cached_body = documentation_response.text
+                                            cached_url = str(
+                                                getattr(documentation_response, "url", "") or "",
+                                            ) or None
+                                            cached_chain = [
+                                                str(getattr(hop, "url", "") or "")
+                                                for hop in getattr(
+                                                    documentation_response, "history", (),
+                                                )
+                                            ]
+                                            documentation_cache[declared_documentation_url] = (
+                                                cached_body, cached_url, cached_chain,
+                                            )
+                                        except (httpx.HTTPError, ValueError, PublicFetchError):
+                                            documentation_cache[declared_documentation_url] = (
+                                                None, None, None,
+                                            )
+                                    else:
+                                        documentation_cache[declared_documentation_url] = (
+                                            None, None, None,
+                                        )
+                                (external_documentation_body,
+                                 external_documentation_url,
+                                 external_documentation_redirect_chain
+                                 ) = documentation_cache[
+                                    declared_documentation_url
                                 ]
-                            except (httpx.HTTPError, ValueError, PublicFetchError):
-                                # External documentation is review provenance,
-                                # not a prerequisite for safely parsing the feed.
-                                external_documentation_body = None
-                                external_documentation_url = None
-                        admission = documented_feed_admission(
-                            feed,
-                            body=feed_response.text,
-                            response_media_type=response_media_type,
-                            final_url=str(getattr(feed_response, "url", "") or "") or None,
-                            external_documentation_body=external_documentation_body,
-                            external_documentation_url=external_documentation_url,
-                            external_documentation_redirect_chain=(
-                                external_documentation_redirect_chain),
-                        )
-                        feed = admission["feed"]
-            except (httpx.HTTPError, ValueError, PublicFetchError) as failure:
-                if not feed.get("_inline"):
-                    record_known_feed_failure(store, company_id=resolved['company_id'],
-                        career_url=str(careers.url), endpoint=feed['url'], strategy=feed['strategy'],
-                        available=False, error_code='SOURCE_UNAVAILABLE')
-                status = failure.status_code if isinstance(failure, PublicHTTPStatusError) else None
-                exact_gone_response = False
-                if (not feed.get("_inline") and isinstance(failure, PublicHTTPStatusError)
-                        and status in {404, 410} and failure.final_url
-                        and failure.redirect_count == 0):
-                    exact_gone_response = str(failure.final_url) == str(feed["url"])
-                if exact_gone_response:
-                    gone_feed_count += 1
-                recoverable_after_success = (first_feed_result is not None
-                    and (not isinstance(failure, PublicFetchError)
-                         or isinstance(failure, PublicHTTPStatusError) and 500 <= status < 600))
-                if isinstance(failure, PublicFetchError) and not (
-                        isinstance(failure, PublicHTTPStatusError) and status in {404, 410}
-                        or recoverable_after_success):
-                    raise
-                failure_code = (failure.code if isinstance(failure, PublicFetchError) else
-                                'SOURCE_HTTP_ERROR' if isinstance(failure, httpx.HTTPError) else
-                                'SOURCE_UNAVAILABLE')
-                feed_failures.append({"feed_index": feed_index, "strategy": feed['strategy'],
-                                      "error_code": failure_code})
-                # Only after every advertised feed endpoint has returned a direct,
-                # same-URL 404/410 may the already-fetched HTML inventory be used.
-                # The list is iterated live so this single bounded fallback follows
-                # those higher-precedence attempts in the existing import path.
-                if (advertised_feed_count > 0 and feed_index == advertised_feed_count
-                        and gone_feed_count == advertised_feed_count and first_feed_result is None
-                        and not gone_feed_fallback_added):
-                    fallback = structured_html_fallback(after_advertised_feed=True)
-                    if fallback is not None:
-                        gone_feed_fallback_added = True
-                        feeds.append(fallback)
-                continue
+                            admission = documented_feed_admission(
+                                feed,
+                                body=feed_response.text,
+                                response_media_type=response_media_type,
+                                final_url=str(getattr(feed_response, "url", "") or "") or None,
+                                external_documentation_body=external_documentation_body,
+                                external_documentation_url=external_documentation_url,
+                                external_documentation_redirect_chain=(
+                                    external_documentation_redirect_chain),
+                            )
+                            feed = admission["feed"]
+                            feed_rank = admission["precedence_order"]
+                except (httpx.HTTPError, ValueError, PublicFetchError) as failure:
+                    if not feed.get("_inline"):
+                        record_known_feed_failure(store, company_id=resolved['company_id'],
+                            career_url=str(careers.url), endpoint=feed['url'], strategy=feed['strategy'],
+                            available=False, error_code='SOURCE_UNAVAILABLE')
+                    status = failure.status_code if isinstance(failure, PublicHTTPStatusError) else None
+                    exact_gone_response = False
+                    if (not feed.get("_inline") and isinstance(failure, PublicHTTPStatusError)
+                            and status in {404, 410} and failure.final_url
+                            and failure.redirect_count == 0):
+                        exact_gone_response = str(failure.final_url) == str(feed["url"])
+                    if exact_gone_response:
+                        gone_feed_count += 1
+                    recoverable_after_success = (feed_succeeded
+                        and (not isinstance(failure, PublicFetchError)
+                             or isinstance(failure, PublicHTTPStatusError) and 500 <= status < 600))
+                    if isinstance(failure, PublicFetchError) and not (
+                            isinstance(failure, PublicHTTPStatusError) and status in {404, 410}
+                            or recoverable_after_success):
+                        raise
+                    failure_code = (failure.code if isinstance(failure, PublicFetchError) else
+                                    'SOURCE_HTTP_ERROR' if isinstance(failure, httpx.HTTPError) else
+                                    'SOURCE_UNAVAILABLE')
+                    feed_failures.append({"feed_index": feed_index, "strategy": feed['strategy'],
+                                          "error_code": failure_code})
+                    # Only after every advertised feed endpoint has returned a direct,
+                    # same-URL 404/410 may the already-fetched HTML inventory be used.
+                    # The list is iterated live so this single bounded fallback follows
+                    # those higher-precedence attempts in the existing import path.
+                    if (advertised_feed_count > 0 and feed_index == advertised_feed_count
+                            and gone_feed_count == advertised_feed_count and not feed_succeeded
+                            and not gone_feed_fallback_added):
+                        fallback = structured_html_fallback(after_advertised_feed=True)
+                        if fallback is not None:
+                            gone_feed_fallback_added = True
+                            feeds.append(fallback)
+                    continue
+                feed_succeeded = True
+                yield feed_rank, feed, feed_response, feed_jobs
+                # Official ATS APIs are handled above. A verified documented
+                # feed has the best remaining rank, and ties keep the first candidate.
+                if (preserve_source_id
+                        and feed.get("declaration", {}).get("endpoint_documentation_verified")):
+                    return
+
+        candidates = admitted_feeds()
+        if preserve_source_id:
+            # Resolve documented precedence before comparing against the retained
+            # source. Only the winning candidate can propose a migration.
+            best_feed = min(candidates, key=lambda item: item[0], default=None)
+            candidates = () if best_feed is None else (best_feed,)
+
+        for feed_rank, feed, feed_response, feed_jobs in candidates:
             company_domain = normalize_domain(str(homepage.url)) or ""
             source_provider = ("rss" if feed["strategy"] == "RSS" else
                                "json_feed" if feed["strategy"] == "PUBLIC_JSON" else "structured_html")
             source_tenant = resolved["company_id"]
             if preserve_source_id:
+                check()
                 from services.company_discovery.sources import _url
                 normalized_endpoint = _url(feed['url'], 'ENDPOINT')
                 normalized_careers_url = _url(str(careers.url), 'CAREER_URL')
@@ -1233,8 +1283,9 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             }
             if feed_failures:
                 result["feed_errors"] = list(feed_failures)
-            if first_feed_result is None:
+            if first_feed_result is None or feed_rank < first_feed_rank:
                 first_feed_result = result
+                first_feed_rank = feed_rank
         if first_feed_result is not None:
             if feed_failures:
                 first_feed_result["feed_errors"] = list(feed_failures)
