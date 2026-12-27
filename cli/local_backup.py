@@ -114,8 +114,17 @@ def _required_receipt_ids(project: str, environment: dict[str, str]) -> set[str]
 def _read_receipts(path: Path) -> dict:
     if not path.is_file() or path.is_symlink() or path.stat().st_size > MAX_RECEIPT_SNAPSHOT_BYTES:
         raise BackupError("Fixture receipt snapshot is missing, unsafe or exceeds its size limit")
+
+    def unique(pairs):
+        result = {}
+        for key, value in pairs:
+            if key in result:
+                raise ValueError()
+            result[key] = value
+        return result
+
     try:
-        receipts = json.loads(path.read_text(encoding="utf-8"))
+        receipts = json.loads(path.read_text(encoding="utf-8"), object_pairs_hook=unique)
         if not isinstance(receipts, dict):
             raise ValueError()
         fields = {"application_id", "requisition", "receipt", "timestamp", "confirmation_url",
