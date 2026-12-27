@@ -235,6 +235,45 @@ class CampaignAnalyticsQueryContractTests(unittest.TestCase):
             {"code": "CAMPAIGN_ANALYTICS_WINDOW_INVALID"},
         )
 
+    def test_out_of_utc_range_offset_selectors_fail_closed(self):
+        endpoint = "/profiles/fixture/campaign-analytics"
+        for query in (
+            "?start_at=9999-12-31T23:59:59-05:00",
+            "?end_at=0001-01-01T00:00:00%2B05:00",
+        ):
+            with self.subTest(query=query):
+                response = self.client.get(endpoint + query)
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(
+                    response.json()["detail"],
+                    {"code": "CAMPAIGN_ANALYTICS_WINDOW_INVALID"},
+                )
+                self.assertNotIn("campaigns", response.json())
+
+        missing = self.client.get(
+            "/profiles/missing/campaign-analytics"
+            "?start_at=9999-12-31T23:59:59-05:00",
+        )
+        self.assertEqual(missing.status_code, 422, missing.text)
+        self.assertEqual(
+            missing.json()["detail"],
+            {"code": "CAMPAIGN_ANALYTICS_WINDOW_INVALID"},
+        )
+
+        for params, field, expected in (
+            ({"start_at": "0001-01-01T00:00:00Z"}, "start_at",
+             "0001-01-01T00:00:00.000000+00:00"),
+            ({"end_at": "9999-12-31T23:59:59Z"}, "end_at",
+             "9999-12-31T23:59:59.000000+00:00"),
+        ):
+            with self.subTest(params=params):
+                response = self.client.get(endpoint, params=params)
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertEqual(
+                    response.json()["window"][field], expected,
+                )
+                self.assertEqual(len(response.json()["campaigns"]), 1)
+
 
 if __name__ == "__main__":
     unittest.main()

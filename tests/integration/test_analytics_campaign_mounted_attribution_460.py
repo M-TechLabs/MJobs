@@ -791,6 +791,71 @@ class CampaignMountedAttribution460Tests(unittest.TestCase):
         )
         self.assertNotIn("campaigns", response.json())
 
+        def group_of(report_body, campaign_id, source):
+            return next(
+                group for group in report_body["campaigns"]
+                if (group["campaign_id"], group["source"])
+                == (campaign_id, source)
+            )
+
+        def assert_response_invalid(mutated):
+            with patch(
+                "services.discovery.campaign_analytics.campaign_analytics",
+                return_value=mutated,
+            ):
+                response = self.client.get(
+                    "/profiles/fixture/campaign-analytics",
+                    params={"start_at": WINDOW_START},
+                )
+            self.assertEqual(response.status_code, 500, response.text)
+            self.assertEqual(
+                response.json()["detail"],
+                {"code": "CAMPAIGN_ANALYTICS_RESPONSE_INVALID"},
+            )
+            self.assertNotIn("campaigns", response.json())
+
+        attributed_wrong_coverage = deepcopy(mismatch)
+        group_of(
+            attributed_wrong_coverage, "campaign-a", "feed-a",
+        )["attribution_coverage"] = "UNATTRIBUTED"
+        assert_response_invalid(attributed_wrong_coverage)
+
+        unattributed_wrong_name = deepcopy(mismatch)
+        group_of(
+            unattributed_wrong_name, None, "feed-a",
+        )["campaign_name"] = "Campaign A revised"
+        assert_response_invalid(unattributed_wrong_name)
+
+        unattributed_batches = deepcopy(mismatch)
+        group_of(
+            unattributed_batches, None, "feed-b",
+        )["sample_sizes"]["match_batches"] = 1
+        assert_response_invalid(unattributed_batches)
+
+        mismatched_drilldown = deepcopy(mismatch)
+        group_of(
+            mismatched_drilldown, "campaign-a", "feed-a",
+        )["drilldown"]["responses"].pop()
+        assert_response_invalid(mismatched_drilldown)
+
+        missing_event_attribution = deepcopy(mismatch)
+        group_of(
+            missing_event_attribution, "campaign-a", "feed-a",
+        )["drilldown"]["responses"][0]["attribution"] = ""
+        assert_response_invalid(missing_event_attribution)
+
+        wrong_coverage_funnel = deepcopy(mismatch)
+        group_of(
+            wrong_coverage_funnel, "campaign-a", "feed-a",
+        )["attribution_coverage"] = "DISCOVERY_ONLY"
+        assert_response_invalid(wrong_coverage_funnel)
+
+        mismatched_time_series = deepcopy(mismatch)
+        group_of(
+            mismatched_time_series, "campaign-a", "feed-a",
+        )["time_series"][0]["known_new_jobs"] = 0
+        assert_response_invalid(mismatched_time_series)
+
     def test_ordinary_mounted_analytics_routes_remain_read_only(self):
         # The ordinary routes defined in main.py and apps/api/analytics.py are
         # exercised read-only against the same isolated synthetic store.

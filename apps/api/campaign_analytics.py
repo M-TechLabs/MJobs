@@ -3,6 +3,7 @@ from __future__ import annotations
 
 from collections.abc import Mapping
 from datetime import datetime, timezone
+import math
 import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
@@ -31,6 +32,10 @@ _DRILLDOWN_LIST_FIELDS = (
     "search_runs", "qualified_matches", "applications",
     "responses", "interviews",
 )
+_LINEAGE_STATUSES = frozenset({
+    "ATTRIBUTED", "MISSING", "AMBIGUOUS", "INVALID",
+})
+_RECORD_KINDS = frozenset({"PIPELINE_STATUS", "OBSERVED_OUTCOME"})
 _ISO_WINDOW_VALUE = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
     r"(?:[Tt ][0-9]{2}:[0-9]{2}"
@@ -78,6 +83,88 @@ def _nonnegative_int(value) -> bool:
     return type(value) is int and value >= 0
 
 
+def _nonempty_text(value) -> bool:
+    return isinstance(value, str) and bool(value.strip())
+
+
+def _valid_configuration_version(value) -> bool:
+    return value is None or _nonempty_text(value)
+
+
+def _valid_application_record(value) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    return (
+        _nonempty_text(value.get("application_id"))
+        and _nonempty_text(value.get("job_id"))
+        and (value.get("created_at") is None
+             or _nonempty_text(value.get("created_at")))
+        and _nonempty_text(value.get("state"))
+        and _nonempty_text(value.get("target"))
+        and value.get("lineage_status") in _LINEAGE_STATUSES
+        and _valid_configuration_version(
+            value.get("campaign_configuration_version"),
+        )
+    )
+
+
+def _valid_event_record(value) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    return (
+        _nonempty_text(value.get("event_id"))
+        and _nonempty_text(value.get("application_id"))
+        and value.get("record_kind") in _RECORD_KINDS
+        and _nonempty_text(value.get("kind"))
+        and _nonempty_text(value.get("occurred_at"))
+        and _nonempty_text(value.get("attribution"))
+        and _valid_configuration_version(
+            value.get("campaign_configuration_version"),
+        )
+    )
+
+
+def _valid_match_record(value) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    score = value.get("score")
+    return (
+        _nonempty_text(value.get("job_id"))
+        and _nonempty_text(value.get("evaluated_at"))
+        and not isinstance(score, bool)
+        and isinstance(score, (int, float))
+        and math.isfinite(score)
+    )
+
+
+def _valid_search_run_record(value) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    new_jobs = value.get("new_jobs")
+    return (
+        _nonempty_text(value.get("run_id"))
+        and _nonempty_text(value.get("finished_at"))
+        and _nonempty_text(value.get("status"))
+        and (new_jobs is None or _nonnegative_int(new_jobs))
+        and _valid_configuration_version(
+            value.get("campaign_configuration_version"),
+        )
+    )
+
+
+def _drilldown_reconciles(
+    records: list,
+    count: int,
+    truncated: bool,
+    validate_item,
+) -> bool:
+    if not all(validate_item(item) for item in records):
+        return False
+    if truncated:
+        return len(records) <= count
+    return len(records) == count
+
+
 def _validate_campaign_analytics_response(
     report,
     profile_id: str,
@@ -117,11 +204,24 @@ def _validate_campaign_analytics_response(
             raise _response_invalid()
         if campaign_id is None and coverage != "UNATTRIBUTED":
             raise _response_invalid()
+        if campaign_id is not None and coverage == "UNATTRIBUTED":
+            raise _response_invalid()
+        campaign_name = group.get("campaign_name")
+        if campaign_name is not None and not isinstance(campaign_name, str):
+            raise _response_invalid()
+        if campaign_id is None and campaign_name not in (None, ""):
+            raise _response_invalid()
+        if "source_label" in group and not _nonempty_text(group.get("source_label")):
+            raise _response_invalid()
         sample_sizes = group.get("sample_sizes")
         if not isinstance(sample_sizes, Mapping) or any(
             not _nonnegative_int(sample_sizes.get(field))
             for field in _SAMPLE_SIZE_FIELDS
         ):
+            raise _response_invalid()
+        if (sample_sizes.get("runs_with_new_job_counts")
+                + sample_sizes.get("runs_missing_new_job_counts")
+                != sample_sizes.get("search_runs")):
             raise _response_invalid()
         qualified_matches = group.get("qualified_matches")
         if qualified_matches is not None and not _nonnegative_int(qualified_matches):
@@ -134,6 +234,82 @@ def _validate_campaign_analytics_response(
             for field in _OUTCOME_FIELDS
         ):
             raise _response_invalid()
+        if campaign_id is None and sample_sizes.get("match_batches") != 0:
+            raise _response_invalid()
+        if sample_sizes.get("match_batches") == 0 and qualified_matches is not None:
+            raise _response_invalid()
+        if sample_sizes.get("match_batches") > 0 and qualified_matches is None:
+            raise _response_invalid()
+        if (qualified_matches is not None
+                and sample_sizes.get("match_results") < qualified_matches):
+            raise _response_invalid()
+        if sample_sizes.get("applications") != group.get("applications"):
+            raise _response_invalid()
+        if sample_sizes.get("outcome_unknown") != outcomes.get("unknown"):
+            raise _response_invalid()
+        deduplicated = (
+            group.get("responses") + group.get("interviews")
+            + outcomes.get("offers") + outcomes.get("rejections")
+            + outcomes.get("withdrawals")
+        )
+        if sample_sizes.get("deduplicated_application_events") != deduplicated:
+            raise _response_invalid()
+        if (sample_sizes.get("raw_application_events")
+                < sample_sizes.get("deduplicated_application_events")):
+            raise _response_invalid()
+        if coverage == "DISCOVERY_ONLY" and (
+            sample_sizes.get("match_batches") != 0
+            or qualified_matches is not None
+            or any(group.get(field) != 0 for field in _COUNT_FIELDS)
+            or any(outcomes.get(field) != 0 for field in _OUTCOME_FIELDS)
+        ):
+            raise _response_invalid()
+        if coverage == "DISCOVERY_AND_FUNNEL" and (
+            sample_sizes.get("match_batches") == 0
+            and not any(group.get(field) > 0 for field in _COUNT_FIELDS)
+            and not any(outcomes.get(field) > 0 for field in _OUTCOME_FIELDS)
+        ):
+            raise _response_invalid()
+        known_new_jobs = group.get("known_new_jobs")
+        if not _nonnegative_int(known_new_jobs):
+            raise _response_invalid()
+        discovered_jobs = group.get("discovered_jobs")
+        if discovered_jobs is not None and not _nonnegative_int(discovered_jobs):
+            raise _response_invalid()
+        if discovered_jobs is not None and discovered_jobs != known_new_jobs:
+            raise _response_invalid()
+        configurations = group.get("configurations")
+        if (not isinstance(configurations, list)
+                or any(not isinstance(item, Mapping) for item in configurations)):
+            raise _response_invalid()
+        if campaign_id is None and configurations:
+            raise _response_invalid()
+        time_series = group.get("time_series")
+        if not isinstance(time_series, list):
+            raise _response_invalid()
+        for day in time_series:
+            if not isinstance(day, Mapping):
+                raise _response_invalid()
+            if not _nonempty_text(day.get("date")):
+                raise _response_invalid()
+            if any(not _nonnegative_int(day.get(field)) for field in (
+                    "search_runs", "runs_with_new_job_counts",
+                    "known_new_jobs")):
+                raise _response_invalid()
+            if (day.get("discovered_jobs") is not None
+                    and not _nonnegative_int(day.get("discovered_jobs"))):
+                raise _response_invalid()
+        if (sum(day["search_runs"] for day in time_series)
+                != sample_sizes.get("search_runs")):
+            raise _response_invalid()
+        if (sum(day["runs_with_new_job_counts"] for day in time_series)
+                != sample_sizes.get("runs_with_new_job_counts")):
+            raise _response_invalid()
+        if (sum(day["known_new_jobs"] for day in time_series)
+                != known_new_jobs):
+            raise _response_invalid()
+        if sample_sizes.get("search_runs") == 0 and discovered_jobs is not None:
+            raise _response_invalid()
         drilldown = group.get("drilldown")
         if not isinstance(drilldown, Mapping):
             raise _response_invalid()
@@ -144,6 +320,44 @@ def _validate_campaign_analytics_response(
         if not isinstance(drilldown_outcomes, Mapping) or any(
             not isinstance(drilldown_outcomes.get(field), list)
             for field in _OUTCOME_FIELDS
+        ):
+            raise _response_invalid()
+        search_runs_truncated = drilldown.get("search_runs_truncated")
+        truncated = drilldown.get("truncated")
+        if not isinstance(search_runs_truncated, bool) or not isinstance(truncated, bool):
+            raise _response_invalid()
+        if not _drilldown_reconciles(
+            drilldown["search_runs"], sample_sizes["search_runs"],
+            search_runs_truncated, _valid_search_run_record,
+        ):
+            raise _response_invalid()
+        if qualified_matches is None:
+            if drilldown["qualified_matches"]:
+                raise _response_invalid()
+        elif not _drilldown_reconciles(
+            drilldown["qualified_matches"], qualified_matches,
+            truncated, _valid_match_record,
+        ):
+            raise _response_invalid()
+        if not _drilldown_reconciles(
+            drilldown["applications"], group["applications"],
+            truncated, _valid_application_record,
+        ):
+            raise _response_invalid()
+        for field in ("responses", "interviews"):
+            if not _drilldown_reconciles(
+                drilldown[field], group[field], truncated, _valid_event_record,
+            ):
+                raise _response_invalid()
+        for field in ("offers", "rejections", "withdrawals"):
+            if not _drilldown_reconciles(
+                drilldown_outcomes[field], outcomes[field],
+                truncated, _valid_event_record,
+            ):
+                raise _response_invalid()
+        if not _drilldown_reconciles(
+            drilldown_outcomes["unknown"], outcomes["unknown"],
+            truncated, _valid_application_record,
         ):
             raise _response_invalid()
 
@@ -159,9 +373,16 @@ def _validate_campaign_analytics_query(request: Request) -> None:
         if _ISO_WINDOW_VALUE.fullmatch(value) is None:
             raise _invalid_query()
         try:
-            _DATETIME_QUERY_ADAPTER.validate_python(value)
+            parsed = _DATETIME_QUERY_ADAPTER.validate_python(value)
         except ValidationError:
             raise _invalid_query() from None
+        if parsed.tzinfo is not None and parsed.utcoffset() is not None:
+            try:
+                parsed.astimezone(timezone.utc)
+            except (OverflowError, ValueError):
+                raise HTTPException(
+                    422, detail={"code": "CAMPAIGN_ANALYTICS_WINDOW_INVALID"},
+                ) from None
 
 
 def create_campaign_analytics_router(store) -> APIRouter:

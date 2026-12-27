@@ -458,6 +458,42 @@ describe('CampaignAnalytics dashboard and filter provenance readback', () => {
     expect(drillB.textContent).toContain('No attributed funnel records in this window.');
   });
 
+  it('shows durable event attribution and record kind in funnel drill-through', async () => {
+    const base = baseGroup();
+    const funnel = report('profile-a', {
+      campaigns: [{
+        ...base,
+        outcomes: {...base.outcomes, offers: 2},
+        drilldown: {
+          ...base.drilldown,
+          outcomes: {
+            ...base.drilldown.outcomes,
+            offers: [
+              ...base.drilldown.outcomes.offers,
+              {
+                event_id: 'observed-offer-1',
+                application_id: 'app-2',
+                record_kind: 'OBSERVED_OUTCOME',
+                kind: 'OFFER',
+                occurred_at: '2026-10-14T09:00:00.000000+00:00',
+                attribution: 'USER_REPORTED_EMAIL',
+                campaign_configuration_version: null,
+              },
+            ],
+          },
+        },
+      }],
+    });
+    await mount(<CampaignAnalytics profileId="profile-a" request={async () => funnel}/>);
+    const drill = host.querySelector('section[aria-label="Funnel drill-through"]')!;
+    expect(drill.textContent).toContain(
+      'Response · app-1 · RECRUITER_CONTACT · 2026-10-09T09:00:00.000000+00:00 · USER_REPORTED · PIPELINE_STATUS',
+    );
+    expect(drill.textContent).toContain(
+      'Offer · app-2 · OFFER · 2026-10-14T09:00:00.000000+00:00 · USER_REPORTED_EMAIL · OBSERVED_OUTCOME',
+    );
+  });
+
   it('rejects malformed optional flow readback fields and applies the 100-row cap per section', () => {
     const valid = flowPayload('profile-a', 'op-1');
     const parsed = parsePipelineFlowReadback(valid, 'profile-a', 'op-1');

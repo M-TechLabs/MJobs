@@ -427,12 +427,28 @@ function SearchRunFlowReadback({profileId, runId, flowRequest}: {
   </div>;
 }
 
+const ISO_WINDOW_BOUND = /^(\d{4}-\d{2}-\d{2})[Tt ](\d{2}):(\d{2})(?::(\d{2})(?:[.,](\d+))?)?(Z|z|[+-]\d{2}:?\d{2})?$/;
+
 function apiWindowBound(value?: string): string | null {
   if (!value) return null;
-  const milliseconds = Date.parse(value);
+  const match = value.match(ISO_WINDOW_BOUND);
+  if (!match) {
+    const milliseconds = Date.parse(value);
+    if (!Number.isFinite(milliseconds)) return null;
+    return `${new Date(milliseconds).toISOString().slice(0, 19)}.000000+00:00`;
+  }
+  const [, date, hours, minutes, seconds = '00', fraction = '', zoneRaw = 'Z'] = match;
+  const zone = zoneRaw.toUpperCase() === 'Z'
+    ? 'Z'
+    : zoneRaw.length === 5
+      ? `${zoneRaw.slice(0, 3)}:${zoneRaw.slice(3)}`
+      : zoneRaw;
+  const milliseconds = Date.parse(
+    `${date}T${hours}:${minutes}:${seconds}${fraction ? `.${fraction}` : ''}${zone}`,
+  );
   if (!Number.isFinite(milliseconds)) return null;
-  const fraction = value.match(/T\d{2}:\d{2}:\d{2}(?:\.(\d+))?/i)?.[1] || '';
-  return `${new Date(milliseconds).toISOString().slice(0, 19)}.${fraction.slice(0, 6).padEnd(6, '0')}+00:00`;
+  const fractionPart = fraction.slice(0, 6).padEnd(6, '0');
+  return `${new Date(milliseconds).toISOString().slice(0, 19)}.${fractionPart}+00:00`;
 }
 
 const UTC_DATE = /^\d{4}-\d{2}-\d{2}$/;
@@ -520,6 +536,7 @@ function ConfigurationVersion({version}: {version: string}) {
 
 function FunnelEventRecord({label, record}: {label: string; record: CampaignFunnelEvent}) {
   return <li>{label} · {record.application_id} · {record.kind} · {record.occurred_at}
+    {' · '}{record.attribution || 'attribution unknown'}{' · '}{record.record_kind || 'record kind unknown'}
     {record.campaign_configuration_version && <> · <ConfigurationVersion version={record.campaign_configuration_version}/></>}
   </li>;
 }

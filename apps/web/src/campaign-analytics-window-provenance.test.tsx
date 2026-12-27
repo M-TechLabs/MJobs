@@ -143,7 +143,7 @@ describe('CampaignAnalytics window and durable readback provenance', () => {
   it('canonicalizes offset and fractional UTC window props and fails closed on non-canonical response bounds', async () => {
     const canonicalStart = '2026-10-08T00:00:00.000000+00:00';
     const canonicalEnd = '2026-10-10T04:59:59.123456+00:00';
-    const request = vi.fn(async () => report('profile-a', {
+    const request = vi.fn(async (_path: string) => report('profile-a', {
       window: {start_at: canonicalStart, end_at: canonicalEnd},
       campaigns: [baseGroup({campaign_name: 'Offset window campaign'})],
     }));
@@ -208,6 +208,32 @@ describe('CampaignAnalytics window and durable readback provenance', () => {
     expect(host.textContent).toContain(
       'Window: 2024-02-29T00:00:00.000000+00:00 through 2024-02-29T23:59:59.999999+00:00.',
     );
+    expect(host.querySelector('[role="alert"]')).toBeNull();
+  });
+
+  it('accepts API-valid space, comma-fraction, lowercase and colonless-offset window props', async () => {
+    const startAt = '2026-10-08 00:00:00,5Z';
+    const endAt = '2026-10-09t23:59:59,750000999+0530';
+    const request = vi.fn(async (_path: string) => report('profile-a', {
+      window: {
+        start_at: '2026-10-08T00:00:00.500000+00:00',
+        end_at: '2026-10-09T18:29:59.750000+00:00',
+      },
+      campaigns: [baseGroup({campaign_name: 'ISO compatible window campaign'})],
+    }));
+    await mount(<CampaignAnalytics
+      profileId="profile-a"
+      startAt={startAt}
+      endAt={endAt}
+      request={request}
+    />);
+    const path = request.mock.calls[0][0];
+    const params = new URL(path, 'http://localhost').searchParams;
+    expect(params.get('start_at')).toBe(startAt);
+    expect(params.get('end_at')).toBe(endAt);
+    expect(host.textContent).toContain('ISO compatible window campaign');
+    expect(host.textContent).toContain('2026-10-08T00:00:00.500000+00:00');
+    expect(host.textContent).toContain('2026-10-09T18:29:59.750000+00:00');
     expect(host.querySelector('[role="alert"]')).toBeNull();
   });
 
