@@ -121,13 +121,18 @@ class RemoteProviderCancellationTests(unittest.TestCase):
                     server.socket = server_context.wrap_socket(server.socket, server_side=True)
                     thread = threading.Thread(target=server.serve_forever, daemon=True)
                     thread.start()
-                    read_timeout = .15 if mode == "read-timeout" else None
 
-                    def client_factory(_read_timeout=read_timeout, **kwargs):
-                        timeout = kwargs["timeout"]
-                        if _read_timeout is not None:
-                            timeout = httpx.Timeout(connect=2, read=_read_timeout, write=2, pool=2)
-                        return httpx.Client(trust_env=False, verify=client_context, timeout=timeout)
+                    def start_body_timeout(response):
+                        # HTTPX runs response hooks after headers and before streaming.
+                        self.assertTrue(started.wait(2), "TLS loopback response body never started")
+                        response.request.extensions["timeout"]["read"] = .15
+
+                    def client_factory(**kwargs):
+                        if mode == "read-timeout":
+                            # Use the fixture's startup bound until the first body byte is sent.
+                            kwargs["timeout"] = httpx.Timeout(2)
+                            kwargs["event_hooks"] = {"response": [start_body_timeout]}
+                        return httpx.Client(verify=client_context, **kwargs)
 
                     provider = OpenAICompatibleProvider(
                         base_url=f"https://127.0.0.1:{server.server_port}",
