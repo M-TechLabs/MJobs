@@ -725,18 +725,25 @@ class OwnedPublicSourceContainment(OwnedPublicContainment):
                        and row.get("id") not in prior_ids for row in operations):
                 return None
             binding = self._read_stripe_child_binding()
-            _require(set(binding) == {"state", "operation_id", "params_sha256"}
+            _require(set(binding) == {"state", "operation_id", "public_params"}
                      and binding.get("state") == "BOUND"
                      and SHA256.fullmatch(str(binding.get("operation_id")))
-                     and SHA256.fullmatch(str(binding.get("params_sha256"))),
+                     and isinstance(binding.get("public_params"), dict),
                      "NATIVE_EMPLOYER_CHILD_SCOPE_CHANGED")
         child_id = binding["operation_id"]
         rows = [row for row in operations if row.get("id") == child_id]
         _require(child_id not in prior_ids and len(rows) == 1, "NATIVE_EMPLOYER_CHILD_SCOPE_CHANGED")
         row = rows[0]
+        params = row.get("params")
+        projection_digest = row.get("public_params_sha256")
+        # Expected minimized public fields come from the authorized persisted
+        # binding readback, never from a response self-reported hash.
         _require(row.get("kind") == "COMPANY_DISCOVER" and row.get("entity_id") == COMPANY_ID
-                 and isinstance(row.get("params"), dict)
-                 and _canonical_digest(row["params"]) == binding["params_sha256"]
+                 and isinstance(params, dict)
+                 and params == binding["public_params"]
+                 and isinstance(projection_digest, str)
+                 and SHA256.fullmatch(projection_digest) is not None
+                 and projection_digest == _canonical_digest(params)
                  and type(row.get("attempt_count")) is int and 0 <= row["attempt_count"] <= 1
                  and row.get("retry_count") == 0 and row.get("cancel_requested") is False
                  and row.get("state") in ACTIVE_COLLECTION_STATES | CHILD_TERMINAL,
