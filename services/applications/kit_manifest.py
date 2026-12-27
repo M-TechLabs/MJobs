@@ -49,6 +49,13 @@ def _digest_map(value, allowed_formats):
     return dict(value)
 
 
+def _failed_artifact_marker(artifact: dict) -> bool:
+    """A failed artifact must stay unbound instead of exposing a prior export."""
+    states = artifact.get("states")
+    return ("generation_error" in artifact
+            or (isinstance(states, list) and "generation_failed" in states))
+
+
 def _validate_persisted_manifest(connection, row) -> None:
     """Verify the persisted identity and its document-backed artifact versions."""
     manifest = row["manifest"]
@@ -94,6 +101,8 @@ def _validate_persisted_manifest(connection, row) -> None:
             if any(key in artifact for key in ("artifact_id", "version", "sha256")):
                 raise ApplicationKitManifestMismatch(row["application_id"])
             continue
+        if _failed_artifact_marker(artifact):
+            raise ApplicationKitManifestMismatch(row["application_id"])
         if not isinstance(artifact_id, str) or not artifact_id:
             raise ApplicationKitManifestMismatch(row["application_id"])
         document = connection.execute(select(m.documents).where(
@@ -137,6 +146,8 @@ def _validate_persisted_manifest(connection, row) -> None:
         if any(key in follow_up for key in ("artifact_id", "version", "sha256")):
             raise ApplicationKitManifestMismatch(row["application_id"])
     else:
+        if _failed_artifact_marker(follow_up):
+            raise ApplicationKitManifestMismatch(row["application_id"])
         follow_sha = _digest_map(follow_up.get("sha256"), _ANSWER_SHA_FORMATS)
         if (isinstance(follow_up.get("version"), bool)
                 or not isinstance(follow_up.get("version"), int)

@@ -7,6 +7,8 @@ lineage validation without provider, network or submission behavior.
 from __future__ import annotations
 
 import hashlib
+import json
+from copy import deepcopy
 from pathlib import Path
 from unittest.mock import patch
 
@@ -23,6 +25,29 @@ from tests.integration.verified_company_fixture import verify_job_company
 
 PROFILE_ID = "fixture"
 QUESTION = "Preferred working language?"
+IDENTITY_FIELDS = ("schema", "profile", "job", "artifacts", "context_states", "mode")
+
+
+def _resign_manifest(manifest):
+    canonical = json.dumps(
+        {key: manifest.get(key) for key in IDENTITY_FIELDS},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    digest = hashlib.sha256(canonical).hexdigest()
+    manifest["manifest_id"] = digest
+    manifest["identity_sha256"] = digest
+    return digest
+
+
+def _replace_persisted_manifest(store, app_id, manifest_version, manifest):
+    digest = _resign_manifest(manifest)
+    with store.engine.begin() as connection:
+        connection.execute(update(m.application_kit_manifests).where(
+            m.application_kit_manifests.c.application_id == app_id,
+            m.application_kit_manifests.c.manifest_version == manifest_version,
+        ).values(manifest=manifest, manifest_id=digest))
+    return digest
 
 
 def _create_application(tmp_path: Path, *, name: str, applied: bool = False):
@@ -318,6 +343,244 @@ def test_reopened_mismatched_persisted_manifest_and_digests_fail_closed(tmp_path
                 m.audit.c.action == "APPLICATION_KIT_PREPARED",
             )).all()
             assert len(audits) == 1
+            application = connection.execute(select(
+                m.applications.c.state, m.applications.c.submitted_at,
+            ).where(m.applications.c.id == app_id)).one()
+            assert tuple(application) == ("PREPARED", None)
+            assert connection.execute(select(m.operations.c.id)).first() is None
+    finally:
+        reopened.engine.dispose()
+
+
+def test_reopened_readback_refuses_unbound_and_failed_artifact_bindings(tmp_path):
+    store, database, output, app_id = _create_application(
+        tmp_path, name="binding-refusal")
+    fingerprint, _ = _insert_mocked_documents(store, app_id)
+    base = f"/profiles/{PROFILE_ID}/applications/{app_id}"
+    manifest_url = base + "/application-kit-manifest"
+    versions_url = base + "/application-kit-manifests"
+    version = store.profile(PROFILE_ID)["version"]
+    answer_id = f"{app_id}-answer-export"
+
+    with _client(store, output) as client:
+        first = client.post(manifest_url).json()
+        assert first["manifest_version"] == 1
+        assert first["artifacts"]["draft_answers"]["state"] == "missing"
+        with store.engine.begin() as connection:
+            connection.execute(m.documents.insert().values(
+                id=answer_id,
+                application_id=app_id,
+                kind="application-answer-export",
+                version=1,
+                profile_version=version,
+                files={},
+                fact_ids=[],
+                sha256={"txt": hashlib.sha256(b"synthetic answers").hexdigest()},
+                template="fixture",
+                created_at="2026-12-27T00:00:00Z",
+                generation_context={
+                    "job_fingerprint": fingerprint,
+                    "items": [{"question": QUESTION, "answer_id": "answer-1"}],
+                },
+            ))
+        second = client.post(manifest_url).json()
+        assert second["manifest_version"] == 2
+        assert second["artifacts"]["draft_answers"]["artifact_id"] == answer_id
+        assert "generation_failed" not in second["artifacts"]["draft_answers"]["states"]
+    store.engine.dispose()
+
+    reopened = Store(f"sqlite:///{database.as_posix()}")
+    try:
+        with _client(reopened, output) as client:
+            assert client.get(versions_url + "/1").json() == first
+            assert client.get(versions_url + "/2").json() == second
+
+            def assert_mismatch(response):
+                assert response.status_code == 409, response.text
+                assert response.json()["detail"]["code"] == (
+                    "APPLICATION_KIT_MANIFEST_CHANGED")
+
+            # An unbound missing artifact carrying a stale binding fails closed.
+            unbound_missing = deepcopy(first)
+            unbound_missing["artifacts"]["draft_answers"].update({
+                "artifact_id": "unbound-document",
+                "version": 1,
+                "sha256": {"txt": "a" * 64},
+            })
+            _replace_persisted_manifest(reopened, app_id, 1, unbound_missing)
+            assert_mismatch(client.get(versions_url + "/1"))
+            _replace_persisted_manifest(reopened, app_id, 1, deepcopy(first))
+            assert client.get(versions_url + "/1").json() == first
+
+            # A non-missing artifact without its document binding fails closed.
+            unbound_ready = deepcopy(second)
+            unbound_ready["artifacts"]["tailored_resume"]["artifact_id"] = None
+            _replace_persisted_manifest(reopened, app_id, 2, unbound_ready)
+            assert_mismatch(client.get(versions_url + "/latest"))
+            assert_mismatch(client.get(versions_url + "/2"))
+            assert_mismatch(client.post(manifest_url))
+            _replace_persisted_manifest(reopened, app_id, 2, deepcopy(second))
+            assert client.get(versions_url + "/latest").json() == second
+
+            # A missing follow-up carrying an artifact binding fails closed.
+            unbound_follow_up = deepcopy(second)
+            unbound_follow_up["artifacts"]["follow_up"].update({
+                "artifact_id": "unbound-follow-up",
+                "version": 1,
+                "sha256": {"txt": "b" * 64},
+            })
+            _replace_persisted_manifest(reopened, app_id, 2, unbound_follow_up)
+            assert_mismatch(client.get(versions_url + "/latest"))
+            _replace_persisted_manifest(reopened, app_id, 2, deepcopy(second))
+
+            # The old failed-export shape (generation_failed with the prior
+            # answer export still bound) must fail closed on reopened readback.
+            failed_bound = deepcopy(second)
+            failed_draft = failed_bound["artifacts"]["draft_answers"]
+            failed_draft["states"] = ["generation_failed", "unsupported"]
+            failed_draft["generation_error"] = "ANSWER_EXPORT_FAILED"
+            failed_draft["review_required"] = True
+            _replace_persisted_manifest(reopened, app_id, 2, failed_bound)
+            assert_mismatch(client.get(versions_url + "/latest"))
+            assert_mismatch(client.get(versions_url + "/2"))
+            assert_mismatch(client.post(manifest_url))
+            # Earlier normal history remains readable while the failed binding
+            # is refused.
+            assert client.get(versions_url + "/1").json() == first
+
+        with reopened.engine.connect() as connection:
+            assert connection.execute(select(
+                m.application_kit_manifests.c.manifest_version,
+            ).where(
+                m.application_kit_manifests.c.application_id == app_id,
+            ).order_by(m.application_kit_manifests.c.manifest_version)).scalars().all() == [1, 2]
+            assert connection.execute(select(
+                m.applications.c.state, m.applications.c.submitted_at,
+            ).where(m.applications.c.id == app_id)).one() == ("PREPARED", None)
+            assert connection.execute(select(m.operations.c.id)).first() is None
+    finally:
+        reopened.engine.dispose()
+
+
+def test_normal_historical_reopen_against_current_composition(tmp_path):
+    from services.applications.kit_manifest import _build_manifest_on_connection
+
+    store, database, output, app_id = _create_application(
+        tmp_path, name="history-composition", applied=True)
+    base = f"/profiles/{PROFILE_ID}/applications/{app_id}"
+    manifest_url = base + "/application-kit-manifest"
+    versions_url = base + "/application-kit-manifests"
+    version = store.profile(PROFILE_ID)["version"]
+    with store.engine.connect() as connection:
+        fingerprint = _build_manifest_on_connection(
+            store, connection, PROFILE_ID, app_id)["job"]["fingerprint"]
+
+    def insert_documents(document_version, doc_profile_version, job_fingerprint):
+        with store.engine.begin() as connection:
+            for kind in ("resume", "cover-letter"):
+                digests = {
+                    fmt: hashlib.sha256(
+                        f"v{document_version} {kind} {fmt}".encode("utf-8")
+                    ).hexdigest()
+                    for fmt in ("docx", "pdf", "txt")
+                }
+                connection.execute(m.documents.insert().values(
+                    id=f"{app_id}-{kind}-v{document_version}",
+                    application_id=app_id,
+                    kind=kind,
+                    version=document_version,
+                    profile_version=doc_profile_version,
+                    files={},
+                    fact_ids=["python"],
+                    sha256=digests,
+                    template="fixture",
+                    created_at="2026-12-27T00:00:00Z",
+                    generation_context={"job_fingerprint": job_fingerprint},
+                ))
+
+    insert_documents(1, version, fingerprint)
+    with _client(store, output) as client:
+        first_response = client.post(manifest_url)
+        assert first_response.status_code == 200, first_response.text
+        first = first_response.json()
+        assert first["manifest_version"] == 1
+        assert set(first["artifacts"]["tailored_resume"]["sha256"]) == {
+            "docx", "pdf", "txt"}
+        assert first["artifacts"]["follow_up"]["state"] == "review_required"
+
+        # Advance the current job, profile and document composition.
+        with store.engine.begin() as connection:
+            connection.execute(update(m.jobs).where(
+                m.jobs.c.id == "history-composition-job",
+            ).values(title="Synthetic Binding Engineer II"))
+        changed = deepcopy(dict(PROFILE))
+        changed["name"] = "Alex Composition Updated"
+        updated_version = store.save_profile(changed)
+        assert updated_version != version
+        with store.engine.connect() as connection:
+            updated_fingerprint = _build_manifest_on_connection(
+                store, connection, PROFILE_ID, app_id)["job"]["fingerprint"]
+        assert updated_fingerprint != fingerprint
+        insert_documents(2, updated_version, updated_fingerprint)
+        answer_id = f"{app_id}-answer-export-v2"
+        with store.engine.begin() as connection:
+            connection.execute(m.documents.insert().values(
+                id=answer_id,
+                application_id=app_id,
+                kind="application-answer-export",
+                version=2,
+                profile_version=updated_version,
+                files={},
+                fact_ids=[],
+                sha256={"txt": hashlib.sha256(b"updated answers").hexdigest()},
+                template="fixture",
+                created_at="2026-12-27T00:00:00Z",
+                generation_context={
+                    "job_fingerprint": updated_fingerprint,
+                    "items": [{"question": QUESTION, "answer_id": "answer-2"}],
+                },
+            ))
+            connection.execute(m.applications.update().where(
+                m.applications.c.id == app_id,
+            ).values(document_version=2))
+
+        second_response = client.post(manifest_url)
+        assert second_response.status_code == 200, second_response.text
+        second = second_response.json()
+        assert second["manifest_version"] == 2
+        assert second["manifest_id"] != first["manifest_id"]
+        assert second["job"]["fingerprint"] == updated_fingerprint
+        assert second["profile"]["version"] == updated_version
+        assert second["artifacts"]["tailored_resume"]["version"] == 2
+        assert second["artifacts"]["draft_answers"]["artifact_id"] == answer_id
+        assert second["artifacts"]["draft_answers"]["version"] == 2
+    store.engine.dispose()
+
+    reopened = Store(f"sqlite:///{database.as_posix()}")
+    try:
+        with _client(reopened, output) as client:
+            historical = client.get(versions_url + "/1")
+            assert historical.status_code == 200, historical.text
+            assert historical.json() == first
+            latest = client.get(versions_url + "/latest")
+            assert latest.status_code == 200, latest.text
+            assert latest.json() == second
+            assert client.get(versions_url + "/2").json() == second
+            replay = client.post(manifest_url)
+            assert replay.status_code == 200, replay.text
+            assert replay.json() == second
+
+        with reopened.engine.connect() as connection:
+            assert connection.execute(select(
+                m.application_kit_manifests.c.manifest_version,
+            ).where(
+                m.application_kit_manifests.c.application_id == app_id,
+            ).order_by(m.application_kit_manifests.c.manifest_version)).scalars().all() == [1, 2]
+            ids = connection.execute(select(m.documents.c.id).where(
+                m.documents.c.application_id == app_id,
+            )).scalars().all()
+            assert f"{app_id}-resume-v1" in ids
+            assert f"{app_id}-resume-v2" in ids
             application = connection.execute(select(
                 m.applications.c.state, m.applications.c.submitted_at,
             ).where(m.applications.c.id == app_id)).one()
