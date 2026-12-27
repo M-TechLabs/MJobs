@@ -74,10 +74,15 @@ record, issue, PR, setting, runtime, or external state was changed or run.
   records, not native archive or deployed-restart proof.
 - On current main, the old #301 receipt's `tested.source_sha256` matches only
   2 of 8 paths (`tests/integration/test_source_ats_failure_continuity.py` and
-  `tests/browser/test_full_application_e2e_encrypted_session_295.py`); six
-  changed paths are the mock/browser/worker/web inputs and three test files.
-  Its recorded source hashes therefore stay bound to that historical run and
-  are not relabeled as current-main proof.
+  `tests/browser/test_full_application_e2e_encrypted_session_295.py`); the six
+  changed paths are the three source files
+  `services/applications/mock_adapter.py`,
+  `services/applications/browser_profiles.py` and `workers/tasks.py`, plus the
+  three tests `tests/integration/test_mock_fixture_context_boundary_295.py`,
+  `tests/integration/test_mock_browser_profile_refusal_172.py` and
+  `tests/integration/test_product_outcome_sustain_300.py`. No web path appears
+  in `tested.source_sha256`. Its recorded source hashes therefore stay bound
+  to that historical run and are not relabeled as current-main proof.
 
 ## Existing #301 synthetic archive-to-CLI probe and unrun gates
 
