@@ -30,6 +30,11 @@ from services.documents.ats_resume_compatibility import (
     _profile_valid,
     evaluate_ats_resume_compatibility,
 )
+from services.documents.ats_applicability import (
+    ApplicationEmployerTenantApplicability,
+    AtsApplicabilityError,
+    resolve_application_employer_tenant_applicability,
+)
 from services.documents.library import read_library_document
 from services.documents.uploads import UploadIntegrityError, read_resume
 
@@ -699,6 +704,7 @@ def evaluate_document_compatibility(
     ats_provider: object = None,
     ats_profile_id: object = None,
     as_of: object = None,
+    application_id: object = None,
 ) -> dict:
     """Read one profile-owned resume and evaluate it without mutating state."""
 
@@ -734,6 +740,8 @@ def evaluate_document_compatibility(
     selected_profile_id: str | None = None
     profile_scope: str | None = None
     extra_limitations: tuple[str, ...] = ()
+    provider_applicability = None
+    applicability_authority = None
     if type(as_of) is not str or len(as_of) != 10:
         return _unknown_result(
             "EVALUATION_DATE_INVALID",
@@ -813,6 +821,38 @@ def evaluate_document_compatibility(
                     "system reads a resume.",
                 )
 
+    if application_id is not None:
+        try:
+            resolution = resolve_application_employer_tenant_applicability(
+                store,
+                owner_profile_id,
+                application_id,
+            )
+        except AtsApplicabilityError as error:
+            _fail(error.code, str(error), error.status_code)
+        provider_applicability = {
+            "status": resolution["status"],
+            "basis": resolution["basis"],
+            "application_id": resolution["application_id"],
+            "route_id": resolution["route_id"],
+            "provider": resolution["provider"],
+            "tenant_sha256": resolution["tenant_sha256"],
+        }
+        applicability_authority = ApplicationEmployerTenantApplicability(resolution)
+        if resolution["status"] == "VERIFIED":
+            extra_limitations += (
+                "Provider applicability is limited to the verified persisted "
+                "employer/tenant ATS route evidence for the selected application; "
+                "provider-scoped rules remain UNKNOWN without verified provider "
+                "rule evidence.",
+            )
+        else:
+            extra_limitations += (
+                "No verified employer/tenant ATS route evidence exists for the "
+                "selected application; provider-specific applicability remains "
+                "UNKNOWN and provider-scoped rules remain UNKNOWN.",
+            )
+
     evaluation = evaluate_ats_resume_compatibility(
         document_bytes,
         record.get("format"),
@@ -820,8 +860,17 @@ def evaluate_document_compatibility(
         registry_authority=AtsCompatibilityRegistry(store),
         selected_document_sha256=record.get("sha256"),
         as_of=checked_as_of,
+        applicability_authority=applicability_authority,
     )
     result = dict(evaluation)
+    if provider_applicability is not None:
+        if result.get("reason") == "TRUSTED_PROVIDER_APPLICABILITY_MISMATCH":
+            extra_limitations += (
+                "The verified employer/tenant ATS provider for the selected "
+                "application does not match the selected compatibility profile; "
+                "no provider-specific compatibility signals are reported.",
+            )
+        result["provider_applicability"] = provider_applicability
     input_sha256_after = result.get("input_sha256_after")
     document_unchanged = (
         result.get("document_sha256") == document_sha256
