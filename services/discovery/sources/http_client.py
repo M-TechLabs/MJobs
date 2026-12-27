@@ -635,7 +635,8 @@ class SourceHttpClient:
                                 raise cancellation_errors[0]
                             if time.monotonic() >= budget_deadline:
                                 raise self._budget_exhausted() from exc
-                        elif absolute_deadline is not None:
+                        elif (absolute_deadline is not None
+                              and time.monotonic() >= absolute_deadline):
                             # An explicit operation deadline remains
                             # authoritative even when a raw provider timeout
                             # arrives late; an early provider timeout stays a
@@ -653,11 +654,31 @@ class SourceHttpClient:
                     if policy.raw_transport_errors:
                         # Cancellation and the local deadline still win over a
                         # late transport error, just as for timeout exceptions.
-                        request_check()
-                        if cancellation_errors:
-                            raise cancellation_errors[0]
-                        if budget_deadline is not None and time.monotonic() >= budget_deadline:
-                            raise self._budget_exhausted() from exc
+                        budget_expired = (
+                            budget_deadline is not None
+                            and time.monotonic() >= budget_deadline
+                        )
+                        deadline_expired = (
+                            absolute_deadline is not None
+                            and time.monotonic() >= absolute_deadline
+                        )
+                        if budget_expired or deadline_expired:
+                            request_check()
+                            if cancellation_errors:
+                                raise cancellation_errors[0]
+                            if (budget_deadline is not None
+                                    and time.monotonic() >= budget_deadline):
+                                raise self._budget_exhausted() from exc
+                            if (absolute_deadline is not None
+                                    and time.monotonic() >= absolute_deadline):
+                                raise SourceError("SOURCE_TIME_LIMIT") from exc
+                        elif budget_deadline is None and absolute_deadline is None:
+                            # Without a client-known deadline the worker stop
+                            # remains the local authority and keeps its exact
+                            # exception identity.
+                            request_check()
+                            if cancellation_errors:
+                                raise cancellation_errors[0]
                         raise
                     request_check()
                     self._log("SOURCE_NETWORK_ERROR", retry_seconds=120)
