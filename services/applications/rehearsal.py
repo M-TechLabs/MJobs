@@ -175,7 +175,10 @@ def _latest_analysis(store, application, profile_id, profile):
                 != [{key: field[key] for key in identity_keys}
                     for field in dynamic_review["fields"]]):
             raise RehearsalError("FORM_ANALYSIS_INVALID")
-    return {"status": analysis["status"], "reason": reason, "fields": fields}, payload
+    normalized = {"status": analysis["status"], "reason": reason, "fields": fields}
+    if dynamic_review is not None:
+        normalized["dynamic_review"] = dynamic_review
+    return normalized, payload
 
 
 def _validate_operation_snapshot(store, application, profile_id, profile, payload):

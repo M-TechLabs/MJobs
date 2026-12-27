@@ -778,6 +778,85 @@ class ApplicationFormReviewFlowTests(unittest.TestCase):
         finally:
             reopened.engine.dispose()
 
+    def test_workday_dynamic_review_change_invalidates_rehearsal_acknowledgement(self):
+        route_url = (
+            "https://fixture.wd5.myworkdayjobs.com/en-US/Careers/job/"
+            "Software_Engineer_R130"
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == self.store.application(self.application_id)["route_id"],
+            ).values(
+                provider="workday", tenant="fixture", requisition="R130", url=route_url,
+            ))
+
+        def page(label):
+            return (
+                f"<form><label for='email'>{label}</label>"
+                "<input id='email' name='email' type='email' "
+                "data-workday-conditional='false' "
+                "data-workday-repeatable='false'></form>"
+            ).encode()
+
+        path = self._complete_review(
+            "workday-dynamic-review-a", html=page("Email address A"),
+            expected_url=route_url,
+        )
+        first_analysis = self.client.get(path + "/latest").json()["analysis"]
+        self.assertEqual(first_analysis["status"], "REVIEW_REQUIRED")
+        self.assertIn("dynamic_review", first_analysis)
+
+        rehearsal_path = f"/profiles/fixture/applications/{self.application_id}/rehearsal"
+        first = self.client.get(rehearsal_path)
+        self.assertEqual(first.status_code, 200, first.text)
+        first_preview = first.json()
+        self.assertFalse(first_preview["ready"])
+        self.assertIn("MANUAL_REVIEW_REQUIRED", first_preview["blockers"])
+        acknowledged = self.client.post(
+            rehearsal_path + "/reviews",
+            json={"request_id": "rehearsal-dynamic-a",
+                  "fingerprint": first_preview["fingerprint"],
+                  "acknowledged": True},
+        )
+        self.assertEqual(acknowledged.status_code, 200, acknowledged.text)
+        self.assertEqual(
+            self.client.get(rehearsal_path).json()["latest_review"]["fingerprint"],
+            first_preview["fingerprint"],
+        )
+
+        self._complete_review(
+            "workday-dynamic-review-b", html=page("Email address B"),
+            expected_url=route_url,
+        )
+        second_analysis = self.client.get(path + "/latest").json()["analysis"]
+        self.assertEqual(
+            {key: second_analysis[key] for key in ("status", "reason", "fields")},
+            {key: first_analysis[key] for key in ("status", "reason", "fields")},
+        )
+        self.assertNotEqual(
+            second_analysis["dynamic_review"]["fingerprint"],
+            first_analysis["dynamic_review"]["fingerprint"],
+        )
+        second = self.client.get(rehearsal_path)
+        self.assertEqual(second.status_code, 200, second.text)
+        second_preview = second.json()
+        self.assertNotEqual(
+            second_preview["fingerprint"], first_preview["fingerprint"],
+        )
+        self.assertEqual(second_preview["fields"], first_preview["fields"])
+        self.assertIsNone(second_preview["latest_review"])
+        stale = self.client.post(
+            rehearsal_path + "/reviews",
+            json={"request_id": "rehearsal-dynamic-stale",
+                  "fingerprint": first_preview["fingerprint"],
+                  "acknowledged": True},
+        )
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(
+            stale.json()["detail"]["code"], "APPLICATION_REHEARSAL_STALE",
+        )
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
     def test_unsupported_or_malformed_requests_never_queue_a_fetch(self):
         path = f"/profiles/fixture/applications/{self.application_id}/form-reviews"
         malformed = self.client.post(path, json={"request_id": "bad id", "submit": True})
