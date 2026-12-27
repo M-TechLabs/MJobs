@@ -697,6 +697,87 @@ class ApplicationFormReviewFlowTests(unittest.TestCase):
             self.assertNotIn(private_value, str(operation["params"]))
             self.assertNotIn(private_value, str(audit))
 
+    def test_workday_unlabeled_required_field_reads_back_as_review_state(self):
+        route_url = (
+            "https://fixture.wd5.myworkdayjobs.com/en-US/Careers/job/"
+            "Software_Engineer_R129"
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == self.store.application(self.application_id)["route_id"],
+            ).values(
+                provider="workday", tenant="fixture", requisition="R129", url=route_url,
+            ))
+
+        request_id = "workday-unlabeled-required"
+        html = (
+            "<form>"
+            "<input id='custom-question-1' name='custom_question' type='text' "
+            "required aria-label='' value='PRIVATE_WORKDAY_UNLABELED_VALUE' "
+            "data-workday-conditional='false' data-workday-repeatable='false'>"
+            "</form>"
+        ).encode()
+        path = self._complete_review(request_id, html=html, expected_url=route_url)
+
+        exact = self.client.get(f"{path}/{request_id}")
+        latest = self.client.get(path + "/latest")
+        self.assertEqual(exact.status_code, 200, exact.text)
+        self.assertEqual(latest.status_code, 200, latest.text)
+        payload = exact.json()
+        self.assertEqual(payload["state"], "COMPLETED")
+        self.assertEqual(payload["analysis"]["status"], "REVIEW_REQUIRED")
+        self.assertEqual(payload["analysis"]["reason"], "MANUAL_REVIEW_REQUIRED")
+        self.assertEqual(payload["analysis"]["fields"], [{
+            "id": "custom-question-1", "name": "custom_question",
+            "type": "text", "required": True,
+            "review_reason": "UNLABELED_REQUIRED_FIELD",
+        }])
+        self.assertEqual(latest.json(), payload)
+        self.assertNotIn("PRIVATE_WORKDAY_UNLABELED_VALUE", exact.text)
+        self.assertNotIn("PRIVATE_WORKDAY_UNLABELED_VALUE", latest.text)
+
+        reopened = Store(self.database_url)
+        try:
+            with TestClient(create_app(
+                reopened, "http://127.0.0.1:1", self.root,
+                "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
+            )) as client:
+                historical = client.get(f"{path}/{request_id}")
+                current = client.get(path + "/latest")
+                self.assertEqual(historical.status_code, 200, historical.text)
+                self.assertEqual(current.status_code, 200, current.text)
+                self.assertEqual(historical.json(), payload)
+                self.assertEqual(current.json(), payload)
+                self.assertNotIn("PRIVATE_WORKDAY_UNLABELED_VALUE", historical.text)
+
+                rehearsal = client.get(
+                    f"/profiles/fixture/applications/{self.application_id}/rehearsal")
+                self.assertEqual(rehearsal.status_code, 200, rehearsal.text)
+                preview = rehearsal.json()
+                self.assertFalse(preview["ready"])
+                self.assertFalse(preview["submission_enabled"])
+                self.assertEqual(preview["fields"], [{
+                    "key": "custom_question", "label": "custom_question",
+                    "type": "text", "required": True, "value": None,
+                    "source": "UNRESOLVED",
+                    "reason_code": "FORM_FIELD_REVIEW_REQUIRED",
+                }])
+                for blocker in ("MANUAL_REVIEW_REQUIRED",
+                                "FORM_FIELD_REVIEW_REQUIRED",
+                                "REQUIRED_FIELD_UNRESOLVED"):
+                    self.assertIn(blocker, preview["blockers"])
+
+                dynamic = client.get(
+                    f"/profiles/fixture/applications/{self.application_id}/dynamic-fields")
+                self.assertEqual(dynamic.status_code, 200, dynamic.text)
+                self.assertEqual(dynamic.json()["status"], "REVIEW_REQUIRED")
+                self.assertEqual(
+                    [field["id"] for field in dynamic.json()["fields"]],
+                    ["custom-question-1"],
+                )
+        finally:
+            reopened.engine.dispose()
+
     def test_unsupported_or_malformed_requests_never_queue_a_fetch(self):
         path = f"/profiles/fixture/applications/{self.application_id}/form-reviews"
         malformed = self.client.post(path, json={"request_id": "bad id", "submit": True})
