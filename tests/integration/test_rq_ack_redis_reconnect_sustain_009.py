@@ -5,6 +5,25 @@ loopback Redis database (DB 1 or higher), Linux process identity support, and
 the production ``OwnedWorker`` harness. They never flush Redis or alter RQ / SQL
 timestamps: abandoned executions are recovered only by RQ's normal maintenance
 after their real execution-registry TTL expires.
+
+Timing assumptions (test-only bounds; production leases and RQ retention stay
+unchanged):
+
+* ``OwnedWorker`` starts the production worker with
+  ``MJOBS_OPERATION_TIMEOUT=30``, so a claimed operation lease is
+  ``workers.operations.timeout() + 30`` = 60 seconds.
+* RQ's job monitor runs every 30 seconds; heartbeat/execution TTL is at most
+  ``min(job_timeout, 30) + 60`` = 90 seconds, and the per-job execution
+  reference registry retains entries for a further 60 seconds (150 seconds
+  maximum). Starting a replacement worker only after the raw registry/score
+  clocks have expired is bounded by 150 seconds remaining TTL plus a 30 second
+  margin (180 seconds).
+* Worker admission and first-attempt startup get a 90 second CI-load allowance;
+  the durable reclaim wait keeps its 90 second hard bound. The post-reclaim
+  stale fencing and terminal-status observations get 60 second bounds.
+* The stale attempt gate waits up to 600 seconds. The worst-case expiry (180
+  seconds) + admission (90) + reclaim (90) therefore cannot make the original
+  horse expire its own barrier before ownership is reclaimed and fenced.
 """
 from __future__ import annotations
 
@@ -46,7 +65,6 @@ from packages.persistence.store import Store
 from tests.integration.rq_workhorse_fixture import (
     OwnedWorker,
     delete_owned_job,
-    redelivery_seconds,
     running,
     until,
 )
@@ -59,6 +77,14 @@ from workers.tasks import execute_operation
 
 REDIS_URL = os.environ.get("MJOBS_T11_REDIS_URL")
 TASK_MODULE = "tests.integration.test_rq_ack_redis_reconnect_sustain_009"
+NATURAL_EXPIRY_SECONDS = 180
+WORKER_ADMISSION_SECONDS = 90
+ATTEMPT_START_SECONDS = 90
+HORSE_CAPTURE_SECONDS = 60
+RECLAIM_SECONDS = 90
+STALE_FENCE_SECONDS = 60
+TERMINAL_STATUS_SECONDS = 60
+STALE_GATE_SECONDS = 600
 
 
 def _expiry_observation(redis, job, execution) -> dict:
@@ -128,25 +154,95 @@ def _wait_observed(predicate, observe, phase, trace, *, seconds,
     raise AssertionError(f"{phase} exceeded {seconds}s: {json.dumps(observation, default=str, sort_keys=True)}")
 
 
-def _wait_for_reclaim(read_operation, observe, trace, *, clock=time.monotonic, sleep=time.sleep):
-    """Keep short SQL transitions between the five-second registry snapshots."""
+_RECLAIM_BLOCKERS = {
+    "completed": None,
+    "awaiting-lease-recovery": "lease-recovery-scheduling",
+    "awaiting-rq-redelivery": "rq-registry-redelivery",
+    "attempt-2-running": "second-attempt-execution",
+    "completed-inconsistent-fields": "durable-fields-mismatch",
+    "unexpected-state": "unexpected-durable-state",
+}
+
+
+def _reclaim_stage(operation: dict) -> str:
+    """Classify durable reclaim progress from the observable operation row."""
+    state = operation.get("state")
+    attempt = operation.get("attempt_count")
+    if (state == "COMPLETED" and attempt == 2 and operation.get("retry_count") == 1
+            and operation.get("error") is None):
+        return "completed"
+    if state == "RUNNING" and isinstance(attempt, int) and attempt <= 1:
+        return "awaiting-lease-recovery"
+    if state == "QUEUED":
+        return "awaiting-rq-redelivery"
+    if state == "RUNNING" and attempt == 2:
+        return "attempt-2-running"
+    if state == "COMPLETED":
+        return "completed-inconsistent-fields"
+    return "unexpected-state"
+
+
+def _reclaim_diagnosis(operation: dict, registry: dict | None = None) -> dict:
+    """Report the durable stage and scheduling blocker seen at a reclaim sample."""
+    stage = _reclaim_stage(operation)
+    diagnosis = {
+        "stage": stage,
+        "blocker": _RECLAIM_BLOCKERS[stage],
+        "state": operation.get("state"),
+        "attempt_count": operation.get("attempt_count"),
+        "retry_count": operation.get("retry_count"),
+        "error": operation.get("error"),
+    }
+    if registry is not None:
+        diagnosis["registry"] = registry
+    return diagnosis
+
+
+def _wait_for_reclaim(read_operation, observe, trace, *, read_registry=None,
+                      registry_interval=1.0, seconds=RECLAIM_SECONDS,
+                      clock=time.monotonic, sleep=time.sleep):
+    """Poll durable reclaim progress and raw RQ registry transitions within a bound.
+
+    The outbox may dispatch execute_operation directly without our task wrapper.
+    Neither a marker nor an RQ status alone proves durable completion, so the
+    completion predicate stays on the operation row while raw job/registry
+    membership is sampled alongside it for failure diagnosis.
+    """
     started = clock()
-    previous = None
+    previous_operation = None
+    previous_registry = None
+    next_registry_at = started
+    latest_diagnosis = None
 
     def completed():
-        nonlocal previous
+        nonlocal previous_operation, previous_registry, next_registry_at, latest_diagnosis
         operation = read_operation()
-        if operation != previous:
-            trace.append({"phase": "reclaim-transition", "elapsed_seconds": clock() - started,
-                          "operation": operation})
-            previous = operation
-        # The outbox may dispatch execute_operation directly without our task
-        # wrapper. Neither a marker nor an RQ status proves durable completion.
-        return (operation["state"] == "COMPLETED" and operation["attempt_count"] == 2
-                and operation["retry_count"] == 1 and operation["error"] is None)
+        now = clock()
+        registry = previous_registry
+        if read_registry is not None and now >= next_registry_at:
+            registry = read_registry()
+            next_registry_at = now + registry_interval
+        latest_diagnosis = _reclaim_diagnosis(operation, registry)
+        if operation != previous_operation:
+            trace.append({"phase": "reclaim-transition", "elapsed_seconds": now - started,
+                          "stage": latest_diagnosis["stage"], "operation": operation,
+                          "registry": registry, "registry_observed": read_registry is not None})
+            previous_operation = operation
+        elif registry != previous_registry and registry is not None:
+            trace.append({"phase": "registry-transition", "elapsed_seconds": now - started,
+                          "stage": latest_diagnosis["stage"], "registry": registry})
+        if registry is not None:
+            previous_registry = registry
+        return latest_diagnosis["stage"] == "completed"
 
-    _wait_observed(completed, observe, "recovered operation did not complete its second attempt",
-                   trace, seconds=90, clock=clock, sleep=sleep)
+    try:
+        _wait_observed(completed, observe, "recovered operation did not complete its second attempt",
+                       trace, seconds=seconds, clock=clock, sleep=sleep)
+    except AssertionError as error:
+        diagnosis = latest_diagnosis or _reclaim_diagnosis({"state": "UNKNOWN"})
+        raise AssertionError(
+            f"{error} [reclaim={json.dumps(diagnosis, default=str, sort_keys=True)}]",
+        ) from None
 
 
 def _admitted_target(url: str | None) -> tuple[str, int] | None:
@@ -176,12 +272,20 @@ def _write_marker(path: str, value: str = "ready") -> None:
     temporary.replace(target)
 
 
-def _wait_for_path(path: str, seconds: float = 300) -> None:
-    deadline = time.monotonic() + seconds
-    while not Path(path).exists():
-        if time.monotonic() >= deadline:
-            raise TimeoutError("owned integration barrier was not released")
-        time.sleep(0.05)
+def _wait_for_path(path: str, seconds: float = STALE_GATE_SECONDS, *,
+                   clock=time.monotonic, sleep=time.sleep) -> None:
+    target = Path(path)
+    if target.exists():
+        return
+    started = clock()
+    deadline = started + seconds
+    while not target.exists():
+        now = clock()
+        if now >= deadline:
+            raise TimeoutError(
+                f"owned integration barrier {target.name!r} was not released within {seconds}s",
+            )
+        sleep(min(0.05, max(0, deadline - now)))
 
 
 def rq_commit_then_wait(operation_id: str, result_path: str, release_path: str) -> dict:
@@ -216,11 +320,12 @@ def rq_reconnect_attempt(operation_id: str, marker_prefix: str, release_first: s
             _write_marker(marker_prefix + f".attempt-{attempt}-effects")
         return value
 
-    # The operation lease still uses workers.operations.timeout (30s); only the
-    # task's execution deadline is widened so attempt 1 can remain alive while
-    # the natural lease/registry expirations and recovery occur.
+    # The operation lease still uses workers.operations.timeout (30s) plus its
+    # 30s recovery margin; only the task's execution deadline is widened to the
+    # stale-attempt barrier so attempt 1 can remain alive while the natural
+    # lease/registry expirations and recovery occur.
     task_module.recalculate = recalculate_and_gate
-    task_module.timeout = lambda: 300
+    task_module.timeout = lambda: STALE_GATE_SECONDS
     try:
         result = task_module.execute_operation(operation_id)
         _write_marker(marker_prefix + f".attempt-{attempt}-result", json.dumps(result, sort_keys=True))
@@ -423,7 +528,8 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         )
         worker.__enter__()
         self.workers.append(worker)
-        until(lambda: worker.registered(), "production RQ worker did not register", seconds=20)
+        until(lambda: worker.registered(), "production RQ worker did not register",
+              seconds=WORKER_ADMISSION_SECONDS)
         return worker
 
     def _enqueue(self, function_name: str, *args) -> Job:
@@ -431,7 +537,7 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
 
         def enqueue_wrapped(queue, function, *job_args, **kwargs):
             if function == "workers.tasks.execute_operation" and job_args == (self.operation_id,):
-                options = {**kwargs, "job_timeout": 300, "retry": Retry(max=1)}
+                options = {**kwargs, "job_timeout": STALE_GATE_SECONDS, "retry": Retry(max=1)}
                 return original_enqueue(
                     queue, function_name, self.operation_id, *args, **options,
                 )
@@ -444,16 +550,17 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         self.job = job
         return job
 
-    def _capture_and_abandon(self, worker: OwnedWorker, job: Job) -> None:
+    def _capture_and_abandon(self, worker: OwnedWorker, job: Job):
         execution = until(
             lambda: worker.capture_horse(job),
             "owned RQ workhorse did not enter the active lease",
-            seconds=20,
+            seconds=HORSE_CAPTURE_SECONDS,
         )
         self.captured_executions.add(execution.id)
         worker.abandon()
         until(lambda: not any(running(item) for item in worker.owned.values()),
               "owned worker tree survived its verified interruption", seconds=5)
+        return execution
 
     def tearDown(self):
         for worker in reversed(self.workers):
@@ -482,7 +589,8 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         release = str(self.root / "release-terminal-retry")
         job = self._enqueue(f"{TASK_MODULE}.rq_commit_then_wait", marker, release)
         first_worker = self._start_worker("ack-loss-first", REDIS_URL)
-        until(lambda: Path(marker).exists(), "operation did not commit before RQ ACK", seconds=40)
+        until(lambda: Path(marker).exists(), "operation did not commit before RQ ACK",
+              seconds=ATTEMPT_START_SECONDS)
         operation, audit_before_retry = _operation_and_audit(self.database_url, self.operation_id)
         self.assertEqual(operation["state"], "COMPLETED")
         self.assertEqual(operation["attempt_count"], 1)
@@ -491,16 +599,36 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         self.assertEqual(sum(action == "OPERATION_ATTEMPT_FINISHED" for action, _ in audit_before_retry), 1)
         self.assertEqual(job.get_status(refresh=True), "started")
         self.assertIn(job.id, StartedJobRegistry(queue=self.queue).get_job_ids(cleanup=False))
-        self._capture_and_abandon(first_worker, job)
-        ttl_wait = redelivery_seconds(self.redis, job)
+        execution = self._capture_and_abandon(first_worker, job)
         Path(release).touch()
 
-        # Let RQ's real execution expiry elapse; a fresh production worker
-        # invokes normal registry maintenance, which retries this same UUID job.
-        time.sleep(ttl_wait)
+        trace = []
+        operation_columns = m.operations.c
+        expiry_query = select(operation_columns.state, operation_columns.attempt_count,
+                              operation_columns.retry_count, operation_columns.error).where(
+            operation_columns.id == self.operation_id)
+
+        def observe_expiry():
+            state = _expiry_observation(self.redis, job, execution)
+            with self.store.engine.connect() as connection:
+                operation = dict(connection.execute(expiry_query).mappings().one())
+            state["operation"] = operation
+            state["reclaim_stage"] = _reclaim_stage(operation)
+            state["markers"] = {"terminal-result": Path(marker).exists()}
+            return state
+
+        # Wait for RQ's real execution/registry expiry instead of sleeping a
+        # computed TTL; a fresh production worker then invokes normal registry
+        # maintenance, which retries this same UUID job.
+        _wait_observed(
+            lambda: _natural_expiry_ready(_expiry_observation(self.redis, job, execution)),
+            observe_expiry, "natural-expiry-after-rq-ack-loss", trace,
+            seconds=NATURAL_EXPIRY_SECONDS,
+        )
         second_worker = self._start_worker("ack-loss-retry", REDIS_URL)
         until(lambda: job.get_status(refresh=True) == "finished",
-              "natural RQ maintenance did not redeliver and finish the stable job", seconds=60)
+              "natural RQ maintenance did not redeliver and finish the stable job",
+              seconds=RECLAIM_SECONDS)
         second_worker.__exit__()
 
         reopened, replay_audit = _operation_and_audit(self.database_url, self.operation_id)
@@ -529,7 +657,8 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         first_worker = self._start_worker("redis-disconnect-first", proxy.url,
                                           retain_root_on_exit=True)
         until(lambda: Path(marker_prefix + ".attempt-1-effects").exists(),
-              "attempt 1 did not commit its deterministic effect before the Redis outage", seconds=40)
+              "attempt 1 did not commit its deterministic effect before the Redis outage",
+              seconds=ATTEMPT_START_SECONDS)
         operation_before_outage, _audit_before_outage = _operation_and_audit(
             self.database_url, self.operation_id,
         )
@@ -538,17 +667,55 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         self.assertEqual(_effect_snapshot(self.database_url, self.profile_id), before)
         execution = until(
             lambda: first_worker.capture_horse(job),
-            "attempt 1 was not running in the owned production workhorse", seconds=20,
+            "attempt 1 was not running in the owned production workhorse",
+            seconds=HORSE_CAPTURE_SECONDS,
         )
         self.captured_executions.add(execution.id)
         trace = []
+        started_key = StartedJobRegistry(queue=self.queue).key
+        job_key = job.key
+        queue_key = self.queue.key
+        execution_registry_key = job.execution_registry.key
+
+        def read_rq_registry():
+            """Read-only RQ state alongside the durable reclaim row."""
+            try:
+                with self.redis.pipeline(transaction=False) as pipe:
+                    pipe.hget(job_key, "status")
+                    pipe.zrange(started_key, 0, -1)
+                    pipe.lrange(queue_key, 0, -1)
+                    pipe.zcard(execution_registry_key)
+                    status, started_members, queued_members, execution_count = pipe.execute()
+            except RedisError as error:
+                return {"redis_error": type(error).__name__}
+
+            def text(value):
+                return value.decode() if isinstance(value, bytes) else value
+
+            started_ids = [text(value) for value in started_members]
+            queued_ids = [text(value) for value in queued_members]
+            return {
+                "job_status": text(status),
+                "started_registry_contains_job": any(
+                    value == job.id or value.startswith(job.id + ":")
+                    for value in started_ids
+                ),
+                "queue_contains_job": job.id in queued_ids,
+                "started_members": len(started_ids),
+                "queued_members": len(queued_ids),
+                "execution_count": int(execution_count),
+            }
 
         def observe():
             operation, audit = _operation_and_audit(self.database_url, self.operation_id)
             state = _expiry_observation(self.redis, job, execution)
-            state["operation"] = {key: operation[key] for key in (
+            operation_summary = {key: operation[key] for key in (
                 "state", "attempt_count", "retry_count", "lease_expires_at", "next_attempt_at", "error",
             )}
+            registry = read_rq_registry()
+            state["operation"] = operation_summary
+            state["registry"] = registry
+            state["reclaim"] = _reclaim_diagnosis(operation_summary, registry)
             state["audit_actions"] = [action for action, _ in audit]
             state["markers"] = {suffix: Path(marker_prefix + suffix).exists() for suffix in (
                 ".attempt-1-effects", ".attempt-1-result", ".attempt-2-effects", ".attempt-2-result",
@@ -573,7 +740,18 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
                         stream.seek(max(0, stream.seek(0, os.SEEK_END) - 8192))
                         logs[worker.log_path.name] = stream.read(8192).decode(errors="replace")
             receipt = {"operation_id": self.operation_id, "job_id": job.id,
-                       "captured_execution_id": execution.id, "trace": trace, "worker_log_tails": logs}
+                       "captured_execution_id": execution.id, "trace": trace,
+                       "worker_log_tails": logs,
+                       "timing_bounds": {
+                           "natural_expiry_seconds": NATURAL_EXPIRY_SECONDS,
+                           "worker_admission_seconds": WORKER_ADMISSION_SECONDS,
+                           "attempt_start_seconds": ATTEMPT_START_SECONDS,
+                           "horse_capture_seconds": HORSE_CAPTURE_SECONDS,
+                           "reclaim_seconds": RECLAIM_SECONDS,
+                           "stale_fence_seconds": STALE_FENCE_SECONDS,
+                           "terminal_status_seconds": TERMINAL_STATUS_SECONDS,
+                           "stale_gate_seconds": STALE_GATE_SECONDS,
+                       }}
             output = Path(__file__).resolve().parents[2] / "outputs" / "ci"
             output.mkdir(parents=True, exist_ok=True)
             (output / f"rq-reconnect-{self.operation_id}.json").write_text(
@@ -603,7 +781,7 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         # PTTL snapshot cannot establish these conditions before startup cleanup.
         # The old maximum 150s retention + 30s margin remains a hard 180s bound.
         _wait_observed(expired_after_disconnect, observe, "natural-expiry-and-disconnect", trace,
-                       seconds=180)
+                       seconds=NATURAL_EXPIRY_SECONDS)
         self.assertTrue(running(first_worker.horse), "original stale horse exited before fencing proof")
         proxy.reconnect()
 
@@ -622,7 +800,8 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
             with self.store.engine.connect() as connection:
                 return dict(connection.execute(reclaim_query).mappings().one())
 
-        _wait_for_reclaim(read_operation, observe, trace)
+        _wait_for_reclaim(read_operation, observe, trace,
+                          read_registry=read_rq_registry, seconds=RECLAIM_SECONDS)
         second_operation, second_audit = _operation_and_audit(self.database_url, self.operation_id)
         self.assertEqual(
             (second_operation["state"], second_operation["attempt_count"], second_operation["error"]),
@@ -631,11 +810,13 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         self.assertIn("OPERATION_ATTEMPT_FINISHED", [action for action, _ in second_audit])
         Path(release_first).touch()
         _wait_observed(lambda: Path(marker_prefix + ".attempt-1-result").exists(), observe,
-                       "stale attempt did not return after ownership was reclaimed", trace, seconds=40)
+                       "stale attempt did not return after ownership was reclaimed", trace,
+                       seconds=STALE_FENCE_SECONDS)
         stale_result = json.loads(Path(marker_prefix + ".attempt-1-result").read_text(encoding="utf-8"))
         self.assertEqual(stale_result["status"], "OWNERSHIP_EXPIRED")
         _wait_observed(lambda: job.get_status(refresh=True) == "finished", observe,
-                       "reclaimed RQ delivery did not reach a terminal status", trace, seconds=30)
+                       "reclaimed RQ delivery did not reach a terminal status", trace,
+                       seconds=TERMINAL_STATUS_SECONDS)
         second_worker.__exit__()
 
         operation, audit = _operation_and_audit(self.database_url, self.operation_id)

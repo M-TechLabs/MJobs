@@ -1,11 +1,20 @@
 """Portable negative controls for the #1888 test-only expiry observer."""
+from pathlib import Path
+import socket
+import socketserver
+import threading
+import time
 from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
 from tests.integration.test_rq_ack_redis_reconnect_sustain_009 import (
+    _RedisDisconnectProxy,
     _expiry_observation,
     _natural_expiry_ready,
+    _reclaim_diagnosis,
+    _reclaim_stage,
+    _wait_for_path,
     _wait_for_reclaim,
     _wait_observed,
 )
@@ -70,6 +79,85 @@ class ExpiryObservationTests(unittest.TestCase):
 
 
 class ObservedWaitTests(unittest.TestCase):
+    def test_reclaim_records_registry_transitions_alongside_operation(self):
+        now, trace = [0.0], []
+        states = iter([
+            dict(state="RUNNING", attempt_count=1, retry_count=0, error=None),
+            dict(state="QUEUED", attempt_count=1, retry_count=1, error="LEASE_EXPIRED"),
+            dict(state="RUNNING", attempt_count=2, retry_count=1, error=None),
+            dict(state="RUNNING", attempt_count=2, retry_count=1, error=None),
+            dict(state="COMPLETED", attempt_count=2, retry_count=1, error=None),
+        ])
+        registry_states = iter([
+            {"job_status": "started", "started_registry_contains_job": True,
+             "queue_contains_job": False, "execution_count": 1},
+            {"job_status": "queued", "started_registry_contains_job": False,
+             "queue_contains_job": True, "execution_count": 1},
+            {"job_status": "started", "started_registry_contains_job": True,
+             "queue_contains_job": False, "execution_count": 2},
+            {"job_status": "finished", "started_registry_contains_job": False,
+             "queue_contains_job": False, "execution_count": 2},
+            {"job_status": "finished", "started_registry_contains_job": False,
+             "queue_contains_job": False, "execution_count": 2},
+        ])
+
+        def sleep(seconds):
+            now[0] += 0.5
+
+        _wait_for_reclaim(
+            lambda: next(states), lambda: {"observations": len(trace)}, trace,
+            read_registry=lambda: next(registry_states), registry_interval=0.5,
+            clock=lambda: now[0], sleep=sleep,
+        )
+        registry_entries = [entry for entry in trace if entry["phase"] == "registry-transition"]
+        self.assertEqual(len(registry_entries), 1)
+        self.assertEqual(registry_entries[0]["stage"], "attempt-2-running")
+        self.assertEqual(registry_entries[0]["registry"]["job_status"], "finished")
+        self.assertEqual(
+            [entry["stage"] for entry in trace if entry["phase"] == "reclaim-transition"],
+            ["awaiting-lease-recovery", "awaiting-rq-redelivery",
+             "attempt-2-running", "completed"],
+        )
+        self.assertTrue(trace[-1]["satisfied"])
+
+    def test_reclaim_timeout_reports_scheduling_blocker_and_bounded_deadline(self):
+        cases = (
+            (dict(state="RUNNING", attempt_count=1, retry_count=0, error=None),
+             "lease-recovery-scheduling"),
+            (dict(state="QUEUED", attempt_count=1, retry_count=1, error="LEASE_EXPIRED"),
+             "rq-registry-redelivery"),
+            (dict(state="RUNNING", attempt_count=2, retry_count=1, error=None),
+             "second-attempt-execution"),
+            (dict(state="COMPLETED", attempt_count=2, retry_count=0, error=None),
+             "durable-fields-mismatch"),
+        )
+        for operation, blocker in cases:
+            with self.subTest(blocker=blocker):
+                now, trace = [0.0], []
+
+                def sleep(seconds):
+                    now[0] += 90
+
+                with self.assertRaisesRegex(
+                        AssertionError, rf'exceeded 90s.*"blocker": "{blocker}"'):
+                    _wait_for_reclaim(
+                        lambda: dict(operation),
+                        lambda: {"operation": operation, "jitter": now[0]}, trace,
+                        read_registry=lambda: {"job_status": "started"},
+                        clock=lambda: now[0], sleep=sleep,
+                    )
+                self.assertEqual(now[0], 90)
+                self.assertTrue(trace[-1]["deadline_exhausted"])
+                self.assertEqual(trace[-1]["elapsed_seconds"], 90)
+
+    def test_reclaim_stage_requires_exact_durable_completion_fields(self):
+        complete = dict(state="COMPLETED", attempt_count=2, retry_count=1, error=None)
+        self.assertEqual(_reclaim_stage(complete), "completed")
+        self.assertEqual(_reclaim_diagnosis(complete)["blocker"], None)
+        for change in ({"attempt_count": 1}, {"retry_count": 0}, {"error": "LEASE_EXPIRED"}):
+            with self.subTest(change=change):
+                self.assertNotEqual(_reclaim_stage({**complete, **change}), "completed")
+
     def test_reclaim_records_fast_transitions_and_accepts_markerless_redispatch(self):
         now, trace = [0.0], []
         states = iter([("RUNNING", 1, 0), ("QUEUED", 1, 1), ("RUNNING", 2, 1),
@@ -135,3 +223,96 @@ class ObservedWaitTests(unittest.TestCase):
             _wait_observed(late_result, lambda: {"late": True}, "result", trace,
                            seconds=2, clock=lambda: now[0], sleep=lambda seconds: None)
         self.assertFalse(trace[0]["satisfied"])
+
+
+class BarrierWaitTests(unittest.TestCase):
+    def test_barrier_timeout_is_bounded_and_names_the_missing_barrier(self):
+        now = [0.0]
+        missing = Path(__file__).resolve().parent / "__synthetic_missing_barrier__"
+        self.assertFalse(missing.exists())
+
+        def sleep(seconds):
+            now[0] += 15
+
+        with self.assertRaisesRegex(TimeoutError, "synthetic_missing_barrier.*within 30s"):
+            _wait_for_path(str(missing), 30, clock=lambda: now[0], sleep=sleep)
+        self.assertEqual(now[0], 30)
+
+    def test_existing_barrier_returns_without_sleeping(self):
+        _wait_for_path(__file__, clock=lambda: self.fail("existing barrier must return immediately"),
+                       sleep=lambda seconds: self.fail("existing barrier must not sleep"))
+
+
+class DisconnectProxyTests(unittest.TestCase):
+    class _EchoHandler(socketserver.BaseRequestHandler):
+        def handle(self):
+            while True:
+                data = self.request.recv(65536)
+                if not data:
+                    return
+                self.request.sendall(data)
+
+    class _EchoServer(socketserver.ThreadingTCPServer):
+        allow_reuse_address = True
+        daemon_threads = True
+        block_on_close = False
+
+    def setUp(self):
+        self.backend = self._EchoServer(("127.0.0.1", 0), self._EchoHandler)
+        self.backend_thread = threading.Thread(target=self.backend.serve_forever, daemon=True)
+        self.backend_thread.start()
+        self.addCleanup(self._stop_backend)
+        self.proxy = _RedisDisconnectProxy("127.0.0.1", self.backend.server_address[1], 1)
+        self.addCleanup(self.proxy.close)
+
+    def _stop_backend(self):
+        self.backend.shutdown()
+        self.backend.server_close()
+        self.backend_thread.join(timeout=3)
+
+    def _connect(self):
+        client = socket.create_connection(
+            ("127.0.0.1", self.proxy.server.server_address[1]), timeout=3,
+        )
+        self.addCleanup(client.close)
+        client.settimeout(3)
+        return client
+
+    @staticmethod
+    def _round_trip(client, payload):
+        client.sendall(payload)
+        received = b""
+        while len(received) < len(payload):
+            chunk = client.recv(len(payload) - len(received))
+            if not chunk:
+                break
+            received += chunk
+        return received
+
+    def test_disconnect_drops_owned_pairs_and_reconnect_accepts_new_connections(self):
+        client = self._connect()
+        self.assertEqual(self._round_trip(client, b"ping"), b"ping")
+        self.proxy.disconnect()
+        try:
+            self.assertEqual(client.recv(16), b"")
+        except (ConnectionError, OSError):
+            pass  # A closed socket or EOF both prove the owned pair was dropped.
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            with self.proxy.lock:
+                if not self.proxy.pairs:
+                    break
+            time.sleep(0.01)
+        with self.proxy.lock:
+            self.assertEqual(self.proxy.pairs, set())
+
+        blocked = self._connect()
+        try:
+            blocked.sendall(b"while-disabled")
+            self.assertEqual(blocked.recv(32), b"")
+        except (ConnectionError, OSError):
+            pass  # The disabled relay may reset before the EOF.
+
+        self.proxy.reconnect()
+        reconnected = self._connect()
+        self.assertEqual(self._round_trip(reconnected, b"after-reconnect"), b"after-reconnect")
