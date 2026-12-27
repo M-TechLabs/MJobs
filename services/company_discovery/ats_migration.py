@@ -514,20 +514,42 @@ def record_ats_migration_review(
                 "payload": existing_payload,
                 "replay": True,
             }
+        blocking_review_conflict = False
         for row, pending_payload in pending:
-            if (
+            same_target = (
                 pending_payload.get("provider") == payload["provider"]
                 and pending_payload.get("tenant") == payload["tenant"]
                 and pending_payload.get("endpoint") == payload["endpoint"]
                 and pending_payload.get("source_version") == payload["source_version"]
-            ):
+            )
+            if not same_target:
+                blocking_review_conflict = True
+                continue
+            same_operation = (
+                pending_payload.get("monitoring_operation_id") == operation_id
+                and pending_payload.get("monitoring_revision") == monitoring_revision
+            )
+            if not same_operation:
+                blocking_review_conflict = True
+                continue
+            pending_attempt = pending_payload.get("monitoring_operation_attempt")
+            if pending_attempt == operation_attempt:
                 return {
                     "proposal_id": row["id"],
                     "proposal_digest": proposal_digest(pending_payload),
                     "payload": pending_payload,
                     "replay": True,
                 }
-        if pending:
+            if (
+                type(pending_attempt) is int
+                and pending_attempt < operation_attempt
+            ):
+                # The worker crashed or lost its lease after recording review
+                # for an earlier attempt. Keep the old audit immutable but let
+                # the current retry attempt record a fresh reviewable proposal.
+                continue
+            blocking_review_conflict = True
+        if blocking_review_conflict:
             raise ValueError("ATS_MIGRATION_REVIEW_CONFLICT")
         connection.execute(
             m.audit.insert().values(
@@ -635,6 +657,7 @@ def evaluate_preserved_ats_enrollment(
         "previous_source_id": previous["id"],
         "proposal_id": recorded["proposal_id"],
         "proposal_digest": recorded["proposal_digest"],
+        "source_version": recorded["payload"]["source_version"],
         "replay": recorded["replay"],
         "provider": validation["provider"],
         "tenant": validation["tenant"],

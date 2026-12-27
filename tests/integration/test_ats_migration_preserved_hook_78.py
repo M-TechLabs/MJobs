@@ -1,16 +1,19 @@
 """Issue #78 / MJ-REQ-077: preserved-source enrollment hook negative controls."""
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.company_discovery.ats_migration import (
     approve_ats_migration,
     evaluate_preserved_ats_enrollment,
+    list_pending_ats_migration_proposals,
 )
 from services.discovery.sources.lever import Lever
+from workers.operations import claim, recover_expired
 import tests.integration.test_ats_migration_persisted_78 as persisted
 
 
@@ -251,6 +254,103 @@ class PreservedAtsEnrollmentHook78Tests(unittest.TestCase):
             expected_source_version=payload["source_version"],
             operation_id=operation_id,
             operation_attempt=attempt,
+            approved=True,
+        )
+        self.assertTrue(approved["approved"])
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        with self.store.engine.connect() as connection:
+            sources = {
+                row["id"]: dict(row)
+                for row in connection.execute(
+                    select(m.company_sources)
+                ).mappings()
+            }
+        self.assertFalse(sources[self.bound["id"]]["enabled"])
+        self.assertTrue(sources[approved["replacement_source_id"]]["enabled"])
+        self.assertEqual(self._history_rows(self.store), history)
+
+    def test_lease_recovery_allows_fresh_attempt_review_while_old_proposal_stays_inert(self):
+        operation_id, first_attempt = self._claim_rediscovery()
+        history = self._history_rows(self.store)
+        first = self._evaluate_lever(operation_id=operation_id)
+        self.assertEqual(first["outcome"], "REVIEW_REQUIRED")
+        self.assertFalse(first["replay"])
+        first_proposal_id = first["proposal_id"]
+        self.assertEqual(
+            len(self._pending_reviews(self.store, self.bound["id"])), 1
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(
+                update(m.operations)
+                .where(m.operations.c.id == operation_id)
+                .values(
+                    lease_expires_at=(
+                        datetime.now(timezone.utc) - timedelta(seconds=1)
+                    ).isoformat()
+                )
+            )
+        self.assertEqual(recover_expired(self.store), 1)
+        recovered = self._operation_row(operation_id)
+        self.assertEqual(recovered["state"], "QUEUED")
+        self.assertEqual(recovered["error"], "LEASE_EXPIRED")
+        self.assertEqual(recovered["attempt_count"], first_attempt)
+        reclaimed = claim(self.store, operation_id)
+        self.assertIsNotNone(reclaimed)
+        second_attempt = reclaimed["attempt_count"]
+        self.assertEqual(second_attempt, first_attempt + 1)
+
+        second = self._evaluate_lever(operation_id=operation_id)
+        self.assertEqual(second["outcome"], "REVIEW_REQUIRED")
+        self.assertFalse(second["replay"])
+        second_proposal_id = second["proposal_id"]
+        self.assertNotEqual(second_proposal_id, first_proposal_id)
+        self.assertEqual(
+            len(self._pending_reviews(self.store, self.bound["id"])), 2
+        )
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        self._block_operation(self.store, operation_id)
+        eligible = [
+            row
+            for row in self._pending_reviews(self.store, self.bound["id"])
+            if row["payload"]["monitoring_operation_attempt"] == second_attempt
+        ]
+        self.assertEqual(len(eligible), 1)
+        self.assertEqual(eligible[0]["id"], second_proposal_id)
+        listed = list_pending_ats_migration_proposals(self.store, 10)
+        self.assertEqual([row["proposal_id"] for row in listed], [second_proposal_id])
+        with self.assertRaisesRegex(
+            ValueError, "ATS_MIGRATION_OPERATION_STALE"
+        ):
+            approve_ats_migration(
+                self.store,
+                first_proposal_id,
+                first["proposal_digest"],
+                expected_source_id=self.bound["id"],
+                expected_source_version=first["source_version"],
+                operation_id=operation_id,
+                operation_attempt=first_attempt,
+                approved=True,
+            )
+        with self.store.engine.connect() as connection:
+            source = dict(
+                connection.execute(
+                    select(m.company_sources).where(
+                        m.company_sources.c.id == self.bound["id"]
+                    )
+                ).mappings().one()
+            )
+        self.assertTrue(source["enabled"])
+        self.assertEqual(self._history_rows(self.store), history)
+        approved = approve_ats_migration(
+            self.store,
+            second_proposal_id,
+            second["proposal_digest"],
+            expected_source_id=self.bound["id"],
+            expected_source_version=second["source_version"],
+            operation_id=operation_id,
+            operation_attempt=second_attempt,
             approved=True,
         )
         self.assertTrue(approved["approved"])
