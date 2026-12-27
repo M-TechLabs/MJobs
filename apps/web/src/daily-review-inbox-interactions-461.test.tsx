@@ -241,7 +241,7 @@ describe('daily review inbox interaction gaps (#461)', () => {
     expect(request).toHaveBeenCalledTimes(2);
   });
 
-  it('clears a stale decision error when Reload batch returns the same profile version', async () => {
+  it('retains timeout uncertainty when Reload batch returns the same profile version', async () => {
     const batch = makeBatch();
     let getCount = 0;
     const request = vi.fn(async (_path: string, init?: RequestInit): Promise<unknown> => {
@@ -254,18 +254,18 @@ describe('daily review inbox interaction gaps (#461)', () => {
 
     await render('profile-a', request);
     await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
-    expect(getByRole(inbox(), 'alert').textContent).toContain(
+    expect(getByRole(container, 'alert').textContent).toContain(
       'The review choice timed out before confirmation.',
     );
 
-    await click(getByRole(inbox(), 'button', { name: 'Reload batch' }));
+    await click(getByRole(container, 'button', { name: 'Reload batch' }));
     await act(async () => { await flushPromises(); });
     expect(getCount).toBe(2);
     expect(getByText(inbox(), 'No new matched jobs or review items in this daily window.')).toBeTruthy();
-    expect(queryByRole(inbox(), 'alert')).toBeNull();
+    expect(getByRole(container, 'alert').textContent).toContain('The review choice timed out before confirmation.');
   });
 
-  it('keeps the retry request identity after Reload batch clears a stale decision error', async () => {
+  it('keeps the retry request identity after Reload batch retains a timeout', async () => {
     const batch = makeBatch();
     let getCount = 0;
     let putCount = 0;
@@ -287,15 +287,15 @@ describe('daily review inbox interaction gaps (#461)', () => {
 
     await render('profile-a', request);
     await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
-    expect(getByRole(inbox(), 'alert').textContent).toContain(
+    expect(getByRole(container, 'alert').textContent).toContain(
       'The review choice timed out before confirmation.',
     );
 
-    await click(getByRole(inbox(), 'button', { name: 'Reload batch' }));
+    await click(getByRole(container, 'button', { name: 'Reload batch' }));
     await act(async () => { await flushPromises(); });
     expect(getCount).toBe(2);
     expect(getByText(inbox(), 'Synthetic Interactions Engineer')).toBeTruthy();
-    expect(queryByRole(inbox(), 'alert')).toBeNull();
+    expect(getByRole(container, 'alert').textContent).toContain('The review choice timed out before confirmation.');
 
     await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
     await act(async () => { await flushPromises(); });
@@ -566,7 +566,7 @@ describe('daily review inbox interaction gaps (#461)', () => {
 
     await render('profile-a', timeoutRequest);
     await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
-    expect(getByRole(inbox(), 'alert').textContent).toContain(
+    expect(getByRole(container, 'alert').textContent).toContain(
       'The review choice timed out before confirmation.',
     );
 
@@ -601,7 +601,7 @@ describe('daily review inbox interaction gaps (#461)', () => {
 
     await render('profile-a', request);
     await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
-    expect(getByRole(inbox(), 'alert').textContent).toContain(
+    expect(getByRole(container, 'alert').textContent).toContain(
       'The review choice timed out before confirmation.',
     );
 
@@ -659,7 +659,7 @@ describe('daily review inbox interaction gaps (#461)', () => {
     });
     await render('profile-a', request);
     await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
-    expect(getByRole(inbox(), 'alert').textContent).toContain('The review choice timed out before confirmation.');
+    expect(getByRole(container, 'alert').textContent).toContain('The review choice timed out before confirmation.');
     await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
     await act(async () => { await flushPromises(); });
     expect(getByRole(container, 'alert').textContent).toContain('The review choice timed out before confirmation.');
@@ -695,6 +695,34 @@ describe('daily review inbox interaction gaps (#461)', () => {
     await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
     await act(async () => { await flushPromises(); });
     expect(getByRole(container, 'alert').textContent).toContain('The review choice timed out before confirmation.');
+  });
+
+  it('describes an initial timeout as an unknown outcome', async () => {
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> =>
+      init?.method === 'PUT'
+        ? Promise.reject(Object.assign(new Error('timeout'), { code: 'REQUEST_TIMEOUT' }))
+        : Promise.resolve(makeBatch()));
+    await render('profile-a', request);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    const alert = getByRole(container, 'alert');
+    expect(alert.textContent).toContain('Decision outcome unknown');
+    expect(alert.textContent).not.toContain('Decision not saved');
+  });
+
+  it('does not issue a fresh decision after an uncertain write and profile version change', async () => {
+    let getCount = 0;
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') return Promise.reject(Object.assign(new Error('timeout'), { code: 'REQUEST_TIMEOUT' }));
+      getCount += 1;
+      return Promise.resolve(getCount === 1 ? makeBatch() : makeBatch({ profile_version: VERSION_B }));
+    });
+    await render('profile-a', request);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
+    await act(async () => { await flushPromises(); });
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+    expect(getByText(container, 'The review choice timed out before confirmation.')).toBeTruthy();
   });
 
   it('fails closed on a timezone-naive item event_at timestamp', async () => {

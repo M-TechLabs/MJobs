@@ -379,7 +379,9 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     if (!current || current.profile_version !== decision.expected_profile_version ||
         current.day !== decision.day || current.timezone !== decision.timezone ||
         !current.items.some(item => item.job_id === jobId)) throw new Error('Daily inbox item is no longer current.');
-    if (state.decisionError?.code === 'REQUEST_TIMEOUT' && state.decisionError.jobId !== jobId) {
+    if (state.decisionError?.code === 'REQUEST_TIMEOUT' &&
+        (state.decisionError.jobId !== jobId ||
+         state.decisionError.expectedProfileVersion !== decision.expected_profile_version)) {
       throw new Error('Resolve the earlier timed-out decision before reviewing another item.');
     }
 
@@ -444,11 +446,19 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
           details: decisionErrorDetails(error),
           supersededByBatch: false,
         };
-        setState(previous => previous.scope === expectedScope && previous.generation === expectedGeneration
-          ? { ...previous, decisionError: previous.decisionError?.code === 'REQUEST_TIMEOUT'
-            ? { ...previous.decisionError, supersededByBatch: true }
-            : nextDecisionError }
-          : previous);
+        setState(previous => {
+          if (previous.scope !== expectedScope || previous.generation !== expectedGeneration) return previous;
+          const timeout = previous.decisionError?.code === 'REQUEST_TIMEOUT'
+            ? previous.decisionError
+            : nextDecisionError.code === 'REQUEST_TIMEOUT' ? nextDecisionError : null;
+          return {
+            ...previous,
+            // Replace the batch reference so the held presentation component clears
+            // its generic failure alert; the connected component owns the timeout notice.
+            batch: timeout && previous.batch ? { ...previous.batch } : previous.batch,
+            decisionError: timeout ? { ...timeout, supersededByBatch: true } : nextDecisionError,
+          };
+        });
         if (retryDeferredRefresh) {
           setRefreshState(value => ({ token: value.token + 1, explicitReload: false }));
         }
