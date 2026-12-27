@@ -203,6 +203,43 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
         self.assertEqual(body["current_step"], "FINALIZING")
         self.assertEqual(body["recovery_metadata"], {"action": "NONE"})
 
+    def test_invalid_tier_is_independent_on_ordinary_and_progress_readback(self):
+        identifier = "priority-tier-172"
+        self._insert(identifier, kind="PREPARE", state="QUEUED", attempt_count=0)
+        valid = self._params("request-priority-tier-172")["preparation_priority"]
+        for label, invalid in (("bool", True), ("negative", -1), ("high", 6),
+                               ("text", self.sentinel), ("nested", {"private": self.sentinel})):
+            with self.subTest(case=label):
+                params = {"request_id": "request-priority-tier-172",
+                          "preparation_priority": {**valid, "tier": invalid}}
+                with self.store.engine.begin() as connection:
+                    connection.execute(m.operations.update().where(
+                        m.operations.c.id == identifier).values(params=params))
+                before = self._rows(identifier)
+                for path in (f"/operations/{identifier}", "/operations?profile_id=fixture"):
+                    response = self.client.get(path)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertNotIn(self.sentinel, response.text)
+                    body = response.json()
+                    if "operations" in body:
+                        body = next(row for row in body["operations"] if row["id"] == identifier)
+                    priority = body["params"]["preparation_priority"]
+                    self.assertNotIn("tier", priority)
+                    self.assertEqual(priority["queue_priority"], valid["queue_priority"])
+                    self.assertEqual(priority["enqueued_at"], valid["enqueued_at"])
+                    self.assertEqual(body["public_params_sha256"], canonical_digest(body["params"]))
+                for path in ("/profiles/fixture/operations/progress",
+                             f"/profiles/fixture/operations/{identifier}/progress"):
+                    response = self.client.get(path)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertNotIn(self.sentinel, response.text)
+                    body = response.json()
+                    if "operations" in body:
+                        body = next(row for row in body["operations"]
+                                    if row["operation_id"] == identifier)
+                    self.assertNotIn("preparation_priority", body)
+                self.assertEqual(self._rows(identifier), before)
+
     def test_priority_scalars_are_validated_on_ordinary_and_progress_readback(self):
         identifier = "priority-scalars-172"
         self._insert(identifier, kind="PREPARE", state="QUEUED", attempt_count=0)
@@ -244,6 +281,11 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
                     self.assertEqual("queue_priority" in priority, queue_valid)
                     self.assertEqual("enqueued_at" in priority, time_valid)
                     self.assertEqual(priority["tier"], legacy["tier"])
+                    self.assertEqual(priority["policy"], legacy["policy"])
+                    self.assertEqual(priority["match_score"], legacy["match_score"])
+                    self.assertEqual(priority["freshness_band"], legacy["freshness_band"])
+                    for field in ("timestamp_source", "timestamp_kind", "timestamp_state"):
+                        self.assertNotIn(field, priority)
                     if queue_valid:
                         self.assertEqual(priority["queue_priority"], params["preparation_priority"]["queue_priority"])
                     if time_valid:
@@ -252,6 +294,14 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertNotIn(self.sentinel, response.text)
                 self.assertEqual("preparation_priority" in response.json(), queue_valid and time_valid)
+                if queue_valid and time_valid:
+                    projected = response.json()["preparation_priority"]
+                    self.assertEqual(projected["tier"], legacy["tier"])
+                    self.assertEqual(projected["queue_priority"], params["preparation_priority"]["queue_priority"])
+                    self.assertEqual(projected["enqueued_at"], params["preparation_priority"]["enqueued_at"])
+                    for field in ("timestamp_source", "timestamp_kind", "timestamp_state"):
+                        self.assertEqual(projected[field], "UNKNOWN")
+                    self.assertEqual(projected["basis"], "APPROVED_SKILL_EVIDENCE_AND_UNKNOWN_RECENCY")
                 self.assertEqual(self._rows(identifier)["params"], params)
 
 

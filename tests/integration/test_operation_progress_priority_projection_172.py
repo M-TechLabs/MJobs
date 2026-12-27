@@ -106,14 +106,29 @@ class OperationProgressPriorityProjectionTests(unittest.TestCase):
         identifier = "priority-variants-172"
         self._insert(identifier, self._params())
         base = self._params()
+        base["preparation_priority"].update({
+            "tier": 2, "queue_priority": "NORMAL",
+            "enqueued_at": "2026-12-27T00:00:00Z",
+        })
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == identifier).values(params=base))
+        for path in ("/profiles/fixture/operations/progress",
+                     f"/profiles/fixture/operations/{identifier}/progress"):
+            self.assertEqual(self._read(identifier, path)["preparation_priority"]["tier"], 2)
         variants = {
+            "policy_invalid": {"policy": self.sentinel},
             "tier_bool": {"tier": True},
+            "tier_negative": {"tier": -1},
             "tier_range": {"tier": 6},
             "tier_string": {"tier": self.sentinel},
             "queue_unknown": {"queue_priority": "PRIVATE_QUEUE"},
             "queue_nested": {"queue_priority": {"private": self.sentinel}},
             "enqueued_nested": {"enqueued_at": {"private": self.sentinel}},
             "enqueued_text": {"enqueued_at": self.sentinel},
+            "legacy_missing_tier": {"tier": None},
+            "legacy_missing_queue": {"queue_priority": None},
+            "legacy_missing_enqueued": {"enqueued_at": None},
             "missing_priority": None,
         }
         for label, change in variants.items():
@@ -123,13 +138,18 @@ class OperationProgressPriorityProjectionTests(unittest.TestCase):
                     params.pop("preparation_priority")
                 else:
                     params["preparation_priority"].update(change)
+                    if label.startswith("legacy_missing_"):
+                        params["preparation_priority"].pop(next(iter(change)))
                 with self.store.engine.begin() as connection:
                     connection.execute(update(m.operations).where(
                         m.operations.c.id == identifier,
                     ).values(params=params))
-                row = self._read(identifier, "/profiles/fixture/operations/progress")
-                self.assertNotIn("preparation_priority", row)
-                self.assertNotIn(self.sentinel, json.dumps(row, sort_keys=True))
+                for path in ("/profiles/fixture/operations/progress",
+                             f"/profiles/fixture/operations/{identifier}/progress"):
+                    row = self._read(identifier, path)
+                    self.assertNotIn("preparation_priority", row)
+                    self.assertNotIn(self.sentinel, json.dumps(row, sort_keys=True))
+                self.assertEqual(self._row(identifier)["params"], params)
         with self.subTest(variant="params_not_mapping"):
             with self.store.engine.begin() as connection:
                 connection.execute(update(m.operations).where(

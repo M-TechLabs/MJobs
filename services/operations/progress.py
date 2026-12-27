@@ -297,6 +297,9 @@ def _public_preparation_priority(value):
     cleaned = _public_mapping(value, _PUBLIC_PREPARATION_PRIORITY_KEYS)
     if cleaned is _DROP:
         return _DROP
+    tier = cleaned.get("tier")
+    if "tier" in cleaned and (type(tier) is not int or not 0 <= tier <= 5):
+        del cleaned["tier"]
     for key in ("queue_priority", "enqueued_at"):
         if key in cleaned:
             item = public_priority_scalar(key, cleaned[key])
