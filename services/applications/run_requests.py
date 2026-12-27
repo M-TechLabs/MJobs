@@ -219,9 +219,6 @@ def _legal_profile_changed(connection, application):
     current_version = connection.execute(select(m.profiles.c.version).where(
         m.profiles.c.id == profile_id,
     )).scalar_one_or_none()
-    if current_version == pinned_version:
-        return False
-
     def version_row(version):
         if not isinstance(version, str) or not version:
             return None
@@ -233,10 +230,6 @@ def _legal_profile_changed(connection, application):
     pinned = version_row(pinned_version)
     if pinned is None:
         return True
-    current = version_row(current_version)
-    if current is None:
-        return True
-
     def legal_preferences(contact):
         if not isinstance(contact, dict):
             return None
@@ -255,8 +248,15 @@ def _legal_profile_changed(connection, application):
         return values
 
     pinned_legal = legal_preferences(pinned)
+    if pinned_legal is None:
+        return True
+    if current_version == pinned_version:
+        return False
+    current = version_row(current_version)
+    if current is None:
+        return True
     current_legal = legal_preferences(current)
-    return pinned_legal is None or current_legal is None or pinned_legal != current_legal
+    return current_legal is None or pinned_legal != current_legal
 
 
 def _validate_inputs(connection, operation, application):
