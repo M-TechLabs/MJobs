@@ -6,6 +6,7 @@ cleanup. Unlabelled legacy fixtures, personal stacks and production are untouche
 import argparse
 import base64
 import enum
+from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 from collections import defaultdict
 import hashlib
@@ -882,6 +883,76 @@ class RunOutcome(enum.Enum):
     FAILED = "failed"
 
 
+class PostgresContainerStatus(enum.Enum):
+    """Bounded Docker state labels allowed in a synthetic failure receipt."""
+    CREATED = "created"
+    RUNNING = "running"
+    PAUSED = "paused"
+    RESTARTING = "restarting"
+    REMOVING = "removing"
+    EXITED = "exited"
+    DEAD = "dead"
+    UNKNOWN = "unknown"
+
+
+@dataclass(frozen=True)
+class PostgresFailureState:
+    status: PostgresContainerStatus
+    oom_killed: bool | None = None
+    exit_code: int | None = None
+    restart_count: int | None = None
+    started_at_utc: str | None = None
+    finished_at_utc: str | None = None
+
+    def receipt(self):
+        """Return only fixed-name, validated values; never raw inspect fields."""
+        result = {"status": self.status.value}
+        for key in ("oom_killed", "exit_code", "restart_count",
+                    "started_at_utc", "finished_at_utc"):
+            value = getattr(self, key)
+            if value is not None:
+                result[key] = value
+        return result
+
+
+def postgres_failure_state(row):
+    """Extract bounded State metadata from an already ownership-verified row."""
+    state = row.get("State") if isinstance(row, dict) else None
+    if not isinstance(state, dict):
+        state = {}
+    status_value = state.get("Status")
+    try:
+        status = PostgresContainerStatus(status_value)
+    except (TypeError, ValueError):
+        status = PostgresContainerStatus.UNKNOWN
+
+    def bounded_integer(value, maximum):
+        return value if type(value) is int and 0 <= value <= maximum else None
+
+    def utc_timestamp(value):
+        try:
+            epoch = docker_timestamp_epoch(value)
+        except (OverflowError, OSError, ValueError, TypeError):
+            return None
+        if epoch is None or epoch <= 0:
+            return None
+        try:
+            moment = datetime.fromtimestamp(epoch, timezone.utc)
+        except (OverflowError, OSError, ValueError):
+            return None
+        return moment.isoformat(timespec="microseconds").replace("+00:00", "Z")
+
+    oom_killed = state.get("OOMKilled")
+    return PostgresFailureState(
+        status=status,
+        oom_killed=oom_killed if type(oom_killed) is bool else None,
+        exit_code=bounded_integer(state.get("ExitCode"), 255),
+        restart_count=bounded_integer(state.get("RestartCount"), 2**31 - 1),
+        started_at_utc=utc_timestamp(state.get("StartedAt")),
+        finished_at_utc=utc_timestamp(state.get("FinishedAt")),
+    )
+
+
 def postgres_target_variable(name):
     """Every inherited variable that could select a database or its endpoint."""
     upper = name.upper()
@@ -979,7 +1050,8 @@ def postgres_owned_rows(project, token, *, container_id=None, expected_expiry=No
     return matched
 
 
-def cleanup_postgres(project, token, *, container_id=None, expected_expiry=None, env=None):
+def cleanup_postgres(project, token, *, container_id=None, expected_expiry=None, env=None,
+                     failure_state: list[PostgresFailureState] | None = None):
     """Remove only the verified container (bound to container_id when known)."""
     rows = postgres_owned_rows(project, token, container_id=container_id,
                                expected_expiry=expected_expiry, env=env)
@@ -987,6 +1059,10 @@ def cleanup_postgres(project, token, *, container_id=None, expected_expiry=None,
         return
     if container_id is None and len(rows) != 1:
         raise RuntimeError("Refusing cleanup: ambiguous PostgreSQL fixture containers for token")
+    if failure_state is not None:
+        # The existing inventory row has passed project, token, lease, image, and ID
+        # checks above. Capture only typed State fields before removing that exact ID.
+        failure_state.append(postgres_failure_state(rows[0]))
     volume_names = sorted({mount["Name"] for row in rows for mount in row.get("Mounts") or []
                            if mount.get("Type") == "volume" and mount.get("Name")})
     docker("rm", "--force", "--volumes", *[row["Id"] for row in rows], env=env, timeout=120)
@@ -1100,6 +1176,7 @@ def run_postgres(args, command):
     code = None
     outcome = RunOutcome.COMPLETED
     failure = ""
+    failure_state: list[PostgresFailureState] | None = None
     try:
         container_id = docker(*postgres_create_arguments(project, token, expiry, image_id),
                               env=docker_env, timeout=120).strip()
@@ -1127,13 +1204,24 @@ def run_postgres(args, command):
     except BaseException as exc:
         outcome, failure = RunOutcome.FAILED, exc.__class__.__name__
     finally:
+        if outcome is not RunOutcome.COMPLETED or code not in (None, 0):
+            failure_state = []
         try:
             cleanup_postgres(project, token, container_id=container_id,
-                             expected_expiry=expiry, env=docker_env)
+                             expected_expiry=expiry, env=docker_env,
+                             failure_state=failure_state)
             cleaned = True
             print(f"Disposed PostgreSQL fixture {project}", flush=True)
         except (RuntimeError, ValueError, OSError) as exc:
             cleanup_reason = str(exc)
+        if failure_state:
+            try:
+                print("PostgreSQL fixture failure state " +
+                      json.dumps(failure_state[0].receipt(), sort_keys=True,
+                                 separators=(",", ":")), flush=True)
+            except (OSError, ValueError):
+                # A bounded diagnostic must not replace the child or cleanup result.
+                pass
         if cleaned and watchdog is not None and watchdog.poll() is None:
             watchdog.terminate()
     if not cleaned:

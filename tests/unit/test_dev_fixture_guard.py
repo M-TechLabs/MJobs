@@ -1063,3 +1063,122 @@ class FailedStartCleanupTests(TestCase):
         with patch.object(guard.subprocess, "run", return_value=Mock(returncode=1, stderr="boom")):
             with self.assertRaisesRegex(RuntimeError, r"^Docker command failed \(1\); stderr omitted$"):
                 guard.docker("compose", "up")
+
+
+class PostgresFailureStateTests(TestCase):
+    PROJECT = "mjobs-fixture-012345abcdef"
+    TOKEN = "a" * 32
+    EXPIRY = "9999999999"
+    CONTAINER_ID = "b" * 64
+
+    def owned_row(self, **state):
+        return {
+            "Name": f"/{self.PROJECT}",
+            "Id": self.CONTAINER_ID,
+            "Image": guard.POSTGRES_IMAGE_ID,
+            "Config": {"Env": ["STATE-ENV-SECRET"], "Labels": {
+                guard.TOKEN_LABEL: self.TOKEN,
+                guard.POSTGRES_PROFILE_LABEL: guard.POSTGRES_PROFILE,
+                guard.EXPIRY_LABEL: self.EXPIRY,
+            }},
+            "State": state,
+            "Path": "STATE-PATH-SECRET",
+            "Args": ["STATE-ARG-SECRET"],
+            "Error": "STATE-ERROR-SECRET",
+            "Mounts": [],
+        }
+
+    def test_summary_is_typed_allowlisted_and_normalizes_utc(self):
+        secret = "STATE-FREE-TEXT-SECRET"
+        state = guard.postgres_failure_state(self.owned_row(
+            Status="exited", OOMKilled=True, ExitCode=137, RestartCount=2,
+            StartedAt="2026-12-20T09:41:58+02:00",
+            FinishedAt="2026-12-20T09:42:01.987654321Z", Error=secret,
+            Env=[secret], Args=[secret], Path=secret))
+        receipt = state.receipt()
+        self.assertEqual(receipt["status"], "exited")
+        self.assertIs(receipt["oom_killed"], True)
+        self.assertEqual(receipt["exit_code"], 137)
+        self.assertEqual(receipt["restart_count"], 2)
+        self.assertEqual(receipt["started_at_utc"], "2026-12-20T07:41:58.000000Z")
+        self.assertEqual(receipt["finished_at_utc"], "2026-12-20T09:42:01.987654Z")
+        serialized = json.dumps(receipt)
+        for private_value in (secret, "STATE-ENV-SECRET", "STATE-PATH-SECRET",
+                              "STATE-ARG-SECRET", "STATE-ERROR-SECRET"):
+            self.assertNotIn(private_value, serialized)
+
+    def test_malformed_state_values_are_omitted_or_fixed_unknown(self):
+        receipt = guard.postgres_failure_state(self.owned_row(
+            Status="unexpected-free-text", OOMKilled="true", ExitCode=True,
+            RestartCount=-1, StartedAt="0001-01-01T00:00:00+99:99",
+            FinishedAt="0001-01-01T00:00:00Z",
+            Error="MALFORMED-STATE-SECRET")).receipt()
+        self.assertEqual(receipt, {"status": "unknown"})
+        self.assertNotIn("MALFORMED-STATE-SECRET", json.dumps(receipt))
+
+    def test_cleanup_captures_only_after_exact_ownership_and_before_removal(self):
+        row = self.owned_row(Status="exited", OOMKilled=False, ExitCode=23,
+                             RestartCount=0, StartedAt="2026-12-20T07:41:58Z")
+        inventory = Mock(side_effect=[[row], []])
+        captured = []
+
+        def fake_docker(*args, **kwargs):
+            self.assertEqual(args[:3], ("rm", "--force", "--volumes"))
+            self.assertEqual(len(captured), 1)
+            self.assertEqual(captured[0].receipt()["exit_code"], 23)
+            return ""
+
+        with patch.object(guard, "postgres_inventory", inventory), \
+                patch.object(guard, "docker", side_effect=fake_docker) as docker:
+            guard.cleanup_postgres(self.PROJECT, self.TOKEN, container_id=self.CONTAINER_ID,
+                                   expected_expiry=self.EXPIRY, failure_state=captured)
+        self.assertEqual(inventory.call_count, 2)
+        self.assertEqual(docker.call_count, 1)
+
+    def test_ownership_mismatch_neither_captures_state_nor_removes(self):
+        row = self.owned_row(Status="exited", ExitCode=91)
+        row["Image"] = "sha256:" + "c" * 64
+        captured = []
+        with patch.object(guard, "postgres_inventory", return_value=[row]), \
+                patch.object(guard, "docker") as docker:
+            with self.assertRaisesRegex(RuntimeError, "ownership mismatch"):
+                guard.cleanup_postgres(self.PROJECT, self.TOKEN,
+                                       container_id=self.CONTAINER_ID,
+                                       expected_expiry=self.EXPIRY,
+                                       failure_state=captured)
+        self.assertEqual(captured, [])
+        docker.assert_not_called()
+
+    def test_run_preserves_child_failure_code_and_emits_bounded_state(self):
+        args = argparse.Namespace(build=False, recovery=False, exact_image=False, port=None,
+                                  ttl_minutes=10, max_fixtures=1)
+        watchdog = Mock()
+        watchdog.poll.return_value = 1
+        sample = guard.PostgresFailureState(
+            guard.PostgresContainerStatus.EXITED, oom_killed=False, exit_code=23,
+            restart_count=0)
+
+        def cleanup(*_args, failure_state=None, **_kwargs):
+            self.assertIsNotNone(failure_state)
+            failure_state.append(sample)
+
+        with patch.object(guard, "postgres_docker_environment", return_value={}), \
+                patch.object(guard, "postgres_image_id", return_value=guard.POSTGRES_IMAGE_ID), \
+                patch.object(guard, "sweep_postgres"), \
+                patch.object(guard, "global_running_fixture_count", return_value=0), \
+                patch.object(guard.secrets, "token_hex", side_effect=("012345abcdef", self.TOKEN)), \
+                patch.object(guard, "postgres_create_arguments", return_value=("create",)), \
+                patch.object(guard, "spawn_watchdog", return_value=watchdog), \
+                patch.object(guard, "docker", return_value=self.CONTAINER_ID), \
+                patch.object(guard, "wait_postgres_ready"), \
+                patch.object(guard, "postgres_host_port", return_value=43123), \
+                patch.object(guard, "postgres_child_environment", return_value={}), \
+                patch.object(guard, "cleanup_postgres", side_effect=cleanup), \
+                patch.object(guard.subprocess, "run", return_value=Mock(returncode=23)), \
+                patch.object(guard, "print", create=True) as print_mock:
+            result = guard.run_postgres(args, ["python", "-m", "synthetic-child"])
+        self.assertEqual(result, 23)
+        emitted = " ".join(str(call.args) for call in print_mock.call_args_list)
+        self.assertIn("PostgreSQL fixture failure state", emitted)
+        self.assertIn('"exit_code":23', emitted)
+        self.assertNotIn("STATE-ERROR-SECRET", emitted)
