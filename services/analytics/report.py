@@ -139,12 +139,19 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
     end = (as_of or datetime.now(timezone.utc)).astimezone(timezone.utc)
     first_day = end.date() - timedelta(days=days - 1)
     start = datetime.combine(first_day, time.min, tzinfo=timezone.utc)
+    # Persisted timestamps are ISO strings and may carry offsets. The one-day
+    # padding keeps every valid offset for an in-window instant in the SQL
+    # candidate range; _timestamp below still applies the exact UTC window.
+    query_start = (start - timedelta(days=1)).isoformat()
+    query_end = (end + timedelta(days=1)).isoformat()
     job_discoveries: dict[str, datetime] = {}
 
     with store.engine.connect() as connection:
         for row in connection.execute(select(m.audit.c.timestamp, m.audit.c.payload).where(
                 m.audit.c.entity_id == profile_id,
-                m.audit.c.action == "JOB_DISCOVERED")).mappings():
+                m.audit.c.action == "JOB_DISCOVERED",
+                m.audit.c.timestamp >= query_start,
+                m.audit.c.timestamp <= query_end)).mappings():
             occurred = _timestamp(row["timestamp"])
             payload = row["payload"]
             job_id = payload.get("job_id") if isinstance(payload, dict) else None
@@ -159,7 +166,9 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
         app_rows = [dict(row) for row in connection.execute(select(
             m.applications.c.id, m.applications.c.job_id, m.applications.c.state,
             m.applications.c.created_at, m.applications.c.target,
-        ).where(m.applications.c.profile_id == profile_id)).mappings()]
+        ).where(m.applications.c.profile_id == profile_id,
+                m.applications.c.created_at >= query_start,
+                m.applications.c.created_at <= query_end)).mappings()]
         applications = []
         application_times: list[datetime] = []
         for row in app_rows:

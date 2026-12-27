@@ -5,6 +5,7 @@ import unittest
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
+from sqlalchemy import event
 
 from packages.persistence import models as m
 from packages.persistence.store import Store
@@ -175,6 +176,54 @@ class AnalyticsReportTests(unittest.TestCase):
             "jobs_with_company_source": 3, "jobs_without_company_source": 1,
         })
         self.assertIn("not causal", report["attribution_note"].lower())
+
+    def test_report_reads_only_its_window_with_large_historical_inputs(self):
+        profile = self.store.profile("profile-a")
+        old_timestamp = (self.now - timedelta(days=3650)).isoformat()
+        with self.store.engine.begin() as connection:
+            connection.execute(m.audit.insert(), [
+                {"id": f"old-discovery-{index}", "entity_id": "profile-a",
+                 "action": "JOB_DISCOVERED", "payload": {"job_id": "job-1"},
+                 "timestamp": old_timestamp}
+                for index in range(1_000)
+            ])
+            connection.execute(m.routes.insert(), [
+                {"id": f"old-route-{index}", "job_id": "job-1",
+                 "company_id": "company-a", "provider": "greenhouse",
+                 "tenant": "example", "requisition": f"old-req-{index}",
+                 "url": "https://boards.example.test/apply"}
+                for index in range(1_000)
+            ])
+            connection.execute(m.applications.insert(), [
+                {"id": f"old-application-{index}", "job_id": "job-1",
+                 "route_id": f"old-route-{index}", "profile_id": "profile-a",
+                 "profile_version": profile["version"], "state": "REVIEW_REQUIRED",
+                 "target": "MOCK", "fact_ids": [], "trace": [],
+                 "document_version": 1, "confirmation": None,
+                 "created_at": old_timestamp, "submitted_at": None}
+                for index in range(1_000)
+            ])
+
+        statements = []
+
+        def capture_statement(_connection, _cursor, statement, parameters, _context, _many):
+            if "SELECT" in statement.upper():
+                statements.append((statement.lower(), parameters))
+
+        event.listen(self.store.engine, "before_cursor_execute", capture_statement)
+        self.addCleanup(event.remove, self.store.engine, "before_cursor_execute", capture_statement)
+        response = self.client.get("/profiles/profile-a/analytics", params={"days": 30})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()
+        self.assertEqual(report["jobs"]["total"], 4)
+        self.assertEqual(report["applications"]["total"], 3)
+        audit_sql = next(sql for sql, _ in statements if "from audit_events" in sql)
+        application_sql = next(sql for sql, _ in statements if "from applications" in sql)
+        self.assertIn("timestamp >=", audit_sql)
+        self.assertIn("timestamp <=", audit_sql)
+        self.assertIn("created_at >=", application_sql)
+        self.assertIn("created_at <=", application_sql)
 
     def test_empty_profile_reports_unknown_rates_and_never_exposes_another_profile(self):
         response = self.client.get("/profiles/profile-b/analytics", params={"days": 30})
