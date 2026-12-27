@@ -6,16 +6,18 @@ No network, browser, provider call or OCR runtime is used.
 from __future__ import annotations
 
 import json
+from contextlib import closing
 from types import SimpleNamespace
 
 import pytest
 from sqlalchemy import select
 
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity, upsert
+from services.company_discovery.domains import record_company_domain
 from services.company_discovery.flywheel import discover_company_source
-from services.company_discovery.public_client import HTTPStatusError, PublicFetchError
-from services.company_discovery.sources import list_company_job_sources
+from services.company_discovery.public_client import HTTPStatusError, PublicCompanyClient, PublicFetchError
+from services.company_discovery.sources import list_company_job_sources, upsert_company_job_source
 from tests.integration.test_spine import PROFILE
 
 
@@ -54,10 +56,10 @@ RSS_BODY = (
 )
 
 
-def _fixture_store(tmp_path, name):
+def _fixture_store(tmp_path, name, *, mode="FIXTURE"):
     store = Store(f"sqlite:///{(tmp_path / name).as_posix()}")
     store.migrate()
-    store.bind_workspace_mode("FIXTURE")
+    store.bind_workspace_mode(mode)
     store.save_profile(PROFILE)
     return store
 
@@ -93,12 +95,13 @@ class _OfflineClient:
         )
 
 
-def _pages(*, documentation_url=None, include_rss=False):
+def _pages(*, documentation_url=None, include_rss=False, include_atom=True):
     head = (
         "<html><head>"
         '<link rel="alternate" type="application/feed+json" href="/a-jobs.json">'
-        '<link rel="alternate" type="application/atom+xml" href="/jobs.atom">'
     )
+    if include_atom:
+        head += '<link rel="alternate" type="application/atom+xml" href="/jobs.atom">'
     if include_rss:
         head += '<link rel="alternate" type="application/rss+xml" href="/jobs.rss">'
     if documentation_url:
@@ -253,6 +256,93 @@ def test_verified_documented_json_feed_still_outranks_atom(tmp_path, monkeypatch
         assert len(fetched_documentation) == 1
         assert client.requests == [HOME, CAREERS, JSON_URL, ATOM_URL]
         assert client.requests.index(JSON_URL) < client.requests.index(ATOM_URL)
+    finally:
+        store.engine.dispose()
+
+
+@pytest.mark.parametrize(
+    "reviewed_json,retained_endpoint,proposed_endpoint",
+    [
+        (False, f"{ORIGIN}/old-jobs.rss", RSS_URL),
+        (False, RSS_URL, None),
+        (True, RSS_URL, JSON_URL),
+    ],
+    ids=["rss-migration-review", "unchanged-rss", "documented-json-migration-review"],
+)
+def test_retained_source_uses_final_feed_precedence(
+    tmp_path, monkeypatch, reviewed_json, retained_endpoint, proposed_endpoint,
+):
+    _forbid_browser(monkeypatch)
+    documentation_requests = []
+
+    def fetch_documentation(url, _check):
+        documentation_requests.append(url)
+        if not reviewed_json:
+            raise PublicFetchError("COMPANY_DISCOVERY_URL_BLOCKED")
+        return SimpleNamespace(url=url, text=f'<a href="{JSON_URL}">Public feed</a>')
+
+    monkeypatch.setattr(
+        "services.company_discovery.flywheel._fetch_external_feed_documentation",
+        fetch_documentation,
+    )
+    store = _fixture_store(tmp_path, "retained-source.db", mode="PERSONAL")
+    try:
+        company_name = "Example Employer"
+        company_id = identity("public-company-origin", ORIGIN)
+        with store.engine.begin() as connection:
+            upsert(connection, m.companies, dict(id=company_id, name=company_name, domain=""))
+        record_company_domain(store, company_id, "employer.example",
+                              "VERIFIED_EXISTING_DOMAIN", ["synthetic ownership evidence"])
+        source = upsert_company_job_source(
+            store, company_id=company_id, provider="rss", tenant_identifier=company_id,
+            career_url=CAREERS, feed_url=retained_endpoint, collection_strategy="RSS",
+            confidence=0.88, enabled=True,
+        )
+        offline = _OfflineClient(
+            _pages(documentation_url=DOCUMENTATION_URL, include_rss=True, include_atom=False),
+            {JSON_URL: "application/feed+json", RSS_URL: "application/rss+xml"},
+        )
+        def rediscover():
+            with closing(PublicCompanyClient(HOME)) as client:
+                monkeypatch.setattr(client, "get", offline.get)
+                return discover_company_source(
+                    store, {"company_name": company_name, "company_website": HOME}, client,
+                    profile_id=PROFILE["id"], preserve_source_id=source["id"],
+                )
+
+        if proposed_endpoint is None:
+            result = rediscover()
+            assert result["company_source_id"] == source["id"]
+            assert result["endpoint"] == RSS_URL
+            assert result["jobs_imported"] == 1
+        else:
+            with pytest.raises(PublicFetchError, match="COMPANY_SOURCE_MIGRATION_REVIEW_REQUIRED"):
+                rediscover()
+
+        with store.engine.connect() as connection:
+            audits = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == source["id"],
+                m.audit.c.action == "COMPANY_SOURCE_MIGRATION_REVIEW",
+            )).scalars().all()
+        if proposed_endpoint is None:
+            assert audits == []
+        else:
+            proposal, = audits
+            assert proposal["endpoint"] == proposed_endpoint
+            assert proposal["previous_endpoint"] == retained_endpoint
+            assert proposal["identity_authorization"] == "VERIFIED_DOMAIN_MATCH"
+            assert store.count("canonical_jobs") == 0
+        retained, = list_company_job_sources(store, company_id)
+        assert (retained["id"], retained["endpoint"], retained["enabled"]) == (
+            source["id"], retained_endpoint, True,
+        )
+        expected_fetches = [HOME, CAREERS, JSON_URL]
+        if not reviewed_json:
+            expected_fetches.append(RSS_URL)
+        assert offline.requests[:len(expected_fetches)] == expected_fetches
+        if reviewed_json:
+            assert RSS_URL not in offline.requests
+        assert documentation_requests == [DOCUMENTATION_URL]
     finally:
         store.engine.dispose()
 
