@@ -85,14 +85,20 @@ def _has_forbidden_keys(value) -> bool:
     return any(str(key).casefold() in _FORBIDDEN_KEYS for key in value)
 
 
-def _sensitivity(field_id: str, label: str, field_type: str) -> str:
+def _sensitivity(
+    field_id: str, label: str, field_type: str,
+    field_name: str | None = None,
+) -> str:
     tag = "select" if field_type == "select" else "textarea" if field_type == "textarea" else "input"
-    result = analyze_controls([{
+    control = {
         "tag": tag,
         "id": field_id,
         "label": label or "",
         "input_type": field_type,
-    }])
+    }
+    if field_name is not None:
+        control["name"] = field_name
+    result = analyze_controls([control])
     if result.get("status") != "PASS" or len(result.get("fields", [])) != 1:
         return "UNKNOWN"
     return result["fields"][0].get("sensitivity", "UNKNOWN")
@@ -188,7 +194,7 @@ def analyze_workday_form(metadata: Mapping) -> dict:
                     or not re.fullmatch(r"[0-9a-f]{64}", options_fingerprint)):
                 raise ValueError("INVALID_OPTIONS_FINGERPRINT")
 
-            sensitivity = _sensitivity(field_id, label, field_type)
+            sensitivity = _sensitivity(field_id, label, field_type, field_name)
             supported = field_type in _SUPPORTED_TYPES
             unlabeled_required = raw["required"] and label is None
             if unlabeled_required:
@@ -562,6 +568,8 @@ class _WorkdayMarkupParser(HTMLParser):
                 "repeatable": control["repeatable"],
                 "repeatable_group": control.get("repeatable_group"),
             }
+            if name is not None:
+                field["name"] = name
             if control["type"] == "select":
                 labels = [" ".join(value.split()) for value in control["option_labels"]]
                 field["options_fingerprint"] = hashlib.sha256(

@@ -697,6 +697,120 @@ class ApplicationFormReviewFlowTests(unittest.TestCase):
             self.assertNotIn(private_value, str(operation["params"]))
             self.assertNotIn(private_value, str(audit))
 
+    def test_workday_identifier_spelling_in_name_reads_back_as_field_review(self):
+        route_url = (
+            "https://fixture.wd5.myworkdayjobs.com/en-US/Careers/job/"
+            "Software_Engineer_R131"
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == self.store.application(self.application_id)["route_id"],
+            ).values(
+                provider="workday", tenant="fixture", requisition="R131", url=route_url,
+            ))
+
+        request_id = "workday-identifier-spelling"
+        html = (
+            "<form>"
+            "<label for='q1'>Question</label>"
+            "<input id='q1' name='workAuthorization' type='text' "
+            "value='PRIVATE_WORKDAY_AUTH' "
+            "data-workday-conditional='false' data-workday-repeatable='false'>"
+            "<label for='q2'>Question</label>"
+            "<input id='q2' name='passwordConfirmation' type='text' "
+            "value='PRIVATE_WORKDAY_CONFIRMATION' "
+            "data-workday-conditional='false' data-workday-repeatable='false'>"
+            "<label for='q3'>Question</label>"
+            "<input id='q3' name='homepage' type='text' "
+            "data-workday-conditional='false' data-workday-repeatable='false'>"
+            "</form>"
+        ).encode()
+        path = self._complete_review(request_id, html=html, expected_url=route_url)
+
+        exact = self.client.get(f"{path}/{request_id}")
+        latest = self.client.get(path + "/latest")
+        self.assertEqual(exact.status_code, 200, exact.text)
+        self.assertEqual(latest.status_code, 200, latest.text)
+        payload = exact.json()
+        self.assertEqual(set(payload["analysis"]),
+                         {"status", "reason", "fields", "dynamic_review"})
+        self.assertEqual(payload["state"], "COMPLETED")
+        self.assertEqual(payload["analysis"]["status"], "REVIEW_REQUIRED")
+        self.assertEqual(payload["analysis"]["reason"], "MANUAL_REVIEW_REQUIRED")
+        self.assertEqual(payload["analysis"]["fields"], [
+            {"id": "q1", "name": "workAuthorization", "type": "text",
+             "required": False, "review_reason": "SENSITIVE_FIELD"},
+            {"id": "q2", "name": "passwordConfirmation", "type": "text",
+             "required": False, "review_reason": "CREDENTIAL_FIELD"},
+            {"id": "q3", "name": "homepage", "type": "text",
+             "required": False, "review_reason": None},
+        ])
+        self.assertEqual(latest.json(), payload)
+        from services.applications.workday_dynamic_review import (
+            validate_workday_dynamic_review,
+        )
+        self.assertIsNotNone(
+            validate_workday_dynamic_review(payload["analysis"]["dynamic_review"]),
+        )
+
+        rehearsal = self.client.get(
+            f"/profiles/fixture/applications/{self.application_id}/rehearsal")
+        self.assertEqual(rehearsal.status_code, 200, rehearsal.text)
+        preview = rehearsal.json()
+        self.assertFalse(preview["ready"])
+        self.assertFalse(preview["submission_enabled"])
+        self.assertIn("MANUAL_REVIEW_REQUIRED", preview["blockers"])
+        self.assertIn("FORM_FIELD_REVIEW_REQUIRED", preview["blockers"])
+
+        dynamic = self.client.get(
+            f"/profiles/fixture/applications/{self.application_id}/dynamic-fields")
+        self.assertEqual(dynamic.status_code, 200, dynamic.text)
+        self.assertEqual(dynamic.json()["status"], "REVIEW_REQUIRED")
+        self.assertEqual([field["id"] for field in dynamic.json()["fields"]],
+                         ["q1", "q2", "q3"])
+
+        for private_value in ("PRIVATE_WORKDAY_AUTH", "PRIVATE_WORKDAY_CONFIRMATION"):
+            for response in (exact, latest, rehearsal, dynamic):
+                self.assertNotIn(private_value, response.text)
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
+    def test_greenhouse_identifier_spelling_through_worker_reads_review_flags(self):
+        request_id = "greenhouse-identifier-spelling"
+        html = (
+            "<form>"
+            "<input id='workAuthorization' name='workAuthorization' type='text' "
+            "value='PRIVATE_GREENHOUSE_AUTH'>"
+            "<input id='passwordConfirmation' name='passwordConfirmation' type='text' "
+            "value='PRIVATE_GREENHOUSE_PASSWORD'>"
+            "<input id='contact_email' name='contact_email' type='email'>"
+            "</form>"
+        ).encode()
+        path = self._complete_review(request_id, html=html)
+
+        exact = self.client.get(f"{path}/{request_id}")
+        latest = self.client.get(path + "/latest")
+        self.assertEqual(exact.status_code, 200, exact.text)
+        self.assertEqual(latest.status_code, 200, latest.text)
+        payload = exact.json()
+        self.assertEqual(payload["state"], "COMPLETED")
+        self.assertEqual(payload["analysis"], {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [
+                {"id": "workAuthorization", "name": "workAuthorization", "type": "text",
+                 "required": False, "review_reason": "SENSITIVE_FIELD"},
+                {"id": "passwordConfirmation", "name": "passwordConfirmation",
+                 "type": "text", "required": False, "review_reason": "CREDENTIAL_FIELD"},
+                {"id": "contact_email", "name": "contact_email", "type": "email",
+                 "required": False, "review_reason": None},
+            ],
+        })
+        self.assertEqual(latest.json()["analysis"], payload["analysis"])
+        for private_value in ("PRIVATE_GREENHOUSE_AUTH", "PRIVATE_GREENHOUSE_PASSWORD"):
+            self.assertNotIn(private_value, exact.text)
+            self.assertNotIn(private_value, latest.text)
+        self.assertEqual(self.store.count("application_attempts"), 0)
+
     def test_workday_unlabeled_required_field_reads_back_as_review_state(self):
         route_url = (
             "https://fixture.wd5.myworkdayjobs.com/en-US/Careers/job/"
