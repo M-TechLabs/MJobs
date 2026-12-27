@@ -635,6 +635,14 @@ class SourceHttpClient:
                                 raise cancellation_errors[0]
                             if time.monotonic() >= budget_deadline:
                                 raise self._budget_exhausted() from exc
+                        elif absolute_deadline is not None:
+                            # An explicit operation deadline remains
+                            # authoritative even when a raw provider timeout
+                            # arrives late; an early provider timeout stays a
+                            # provider failure.
+                            request_check()
+                            if cancellation_errors:
+                                raise cancellation_errors[0]
                         raise
                     request_check()
                     self._log("SOURCE_TIMEOUT", retry_seconds=120)
@@ -643,6 +651,13 @@ class SourceHttpClient:
                     if cancellation_errors:
                         raise cancellation_errors[0]
                     if policy.raw_transport_errors:
+                        # Cancellation and the local deadline still win over a
+                        # late transport error, just as for timeout exceptions.
+                        request_check()
+                        if cancellation_errors:
+                            raise cancellation_errors[0]
+                        if budget_deadline is not None and time.monotonic() >= budget_deadline:
+                            raise self._budget_exhausted() from exc
                         raise
                     request_check()
                     self._log("SOURCE_NETWORK_ERROR", retry_seconds=120)
