@@ -14,6 +14,9 @@ from services.matching.queue_priority import calculate_job_queue_priority
 
 POLICY = "fresh-preparation-v1"
 AGING_SECONDS = 3600
+_PUBLIC_QUEUE_PRIORITIES = frozenset({
+    "CRITICAL", "HIGH", "NORMAL", "DEFERRED", "STALE", "BACKGROUND",
+})
 
 
 def admission_snapshot(job, profile, timestamp, *, feedback_preferences=None):
@@ -45,6 +48,16 @@ def _instant(value):
         return None
 
 
+def _public_enqueued_at(value):
+    if type(value) is not str or not 0 < len(value) <= 64:
+        return None
+    try:
+        datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    return value
+
+
 def scheduling_key(row, timestamp):
     snapshot = (row["params"] or {}).get("preparation_priority") or {}
     valid = (snapshot.get("policy") == POLICY and type(snapshot.get("tier")) is int
@@ -65,8 +78,18 @@ def public_priority(row, timestamp):
     evidence. First-seen/creation recency is not publication age; future or
     invalid evidence remains unknown even after the supplied date has passed.
     """
-    snapshot = (row["params"] or {}).get("preparation_priority") or {}
-    if row["kind"] != "PREPARE" or snapshot.get("policy") != POLICY:
+    params = row.get("params")
+    snapshot = params.get("preparation_priority") if isinstance(params, dict) else None
+    if (row.get("kind") != "PREPARE" or not isinstance(snapshot, dict)
+            or snapshot.get("policy") != POLICY):
+        return None
+    tier = snapshot.get("tier")
+    queue_priority = snapshot.get("queue_priority")
+    enqueued_at = _public_enqueued_at(snapshot.get("enqueued_at"))
+    if (type(tier) is not int or not 0 <= tier <= 5
+            or type(queue_priority) is not str
+            or queue_priority not in _PUBLIC_QUEUE_PRIORITIES
+            or enqueued_at is None):
         return None
     source = snapshot.get("timestamp_source", "UNKNOWN")
     kind = snapshot.get("timestamp_kind", "UNKNOWN")
@@ -86,8 +109,8 @@ def public_priority(row, timestamp):
         "POSTED": "POSTING_AGE", "FIRST_SEEN": "FIRST_SEEN_RECENCY",
         "CREATED": "RECORD_CREATION_RECENCY",
     }.get(kind, "UNKNOWN_RECENCY") if state == "KNOWN" else "UNKNOWN_RECENCY"
-    return {"tier": snapshot["tier"], "effective_tier": scheduling_key(row, timestamp)[0],
-            "queue_priority": snapshot["queue_priority"], "enqueued_at": snapshot["enqueued_at"],
+    return {"tier": tier, "effective_tier": scheduling_key(row, timestamp)[0],
+            "queue_priority": queue_priority, "enqueued_at": enqueued_at,
             "aging_interval_seconds": AGING_SECONDS,
             "timestamp_source": source, "timestamp_kind": kind, "timestamp_state": state,
             "basis": f"APPROVED_SKILL_EVIDENCE_AND_{date_basis}"}
