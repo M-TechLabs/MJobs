@@ -26,9 +26,10 @@ function button(label: string) {
 function queue(requestId: string, profileId = 'profile-1') {
   return {profile_id:profileId, source_id:source.id, request_id:requestId, operation_id:'operation-1', status:'QUEUED'};
 }
-function status(requestId: string, profileId = 'profile-1', operationStatus = 'QUEUED', verificationStatus: string | null = null) {
+function status(requestId: string, profileId = 'profile-1', operationStatus = 'QUEUED',
+  verificationStatus: string | null = null, errorCategory: string | null = null) {
   return {profile_id:profileId, source_id:source.id, request_id:requestId, operation_id:'operation-1',
-    operation_status:operationStatus, verification_status:verificationStatus, error_category:null};
+    operation_status:operationStatus, verification_status:verificationStatus, error_category:errorCategory};
 }
 
 beforeEach(() => {
@@ -117,6 +118,34 @@ describe('Company source verification', () => {
     expect(container.textContent).toContain('The saved endpoint is available.');
     expect(container.textContent).not.toContain('employer identity');
     expect(container.textContent).not.toContain('source is verified');
+  });
+
+  it('accepts changed endpoints with current or legacy error categories and keeps generic copy', async () => {
+    const key = `mjobs:company-source-verify:v1:profile-1:source-1:${version}:4`;
+    const requestId = crypto.randomUUID();
+    async function load(verificationStatus: string, errorCategory: string) {
+      act(() => root.unmount());
+      root = createRoot(container);
+      apiMock.mockReset();
+      apiMock.mockImplementationOnce(async () =>
+        status(requestId, 'profile-1', 'COMPLETED', verificationStatus, errorCategory) as never);
+      localStorage.setItem(key, requestId);
+      render();
+      await act(async () => Promise.resolve());
+    }
+    for (const errorCategory of ['MONITOR_FEED_CHANGED', 'SOURCE_CHANGED']) {
+      await load('ENDPOINT_CHANGED', errorCategory);
+      expect(container.textContent).toContain(
+        'The saved endpoint has changed. Review the source before relying on it.');
+      expect(container.textContent).toContain(
+        'The result needs review before relying on this source.');
+      expect(container.textContent).not.toContain('Verification status could not be confirmed.');
+      expect(container.textContent).not.toContain(errorCategory);
+    }
+    await load('ENDPOINT_UNAVAILABLE', 'MONITOR_FEED_CHANGED');
+    expect(container.textContent).toContain('Verification status could not be confirmed.');
+    expect(container.textContent).not.toContain('The saved endpoint is currently unavailable.');
+    expect(container.textContent).not.toContain('MONITOR_FEED_CHANGED');
   });
 
   it('does not display an invalid or non-HTTPS employer origin', () => {

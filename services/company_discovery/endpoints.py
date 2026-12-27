@@ -453,6 +453,42 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
     }
 
 
+_URL_TOKEN_CHARACTERS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    "-._~:/?#[]@!$&*+,;=%"
+)
+_TRAILING_SENTENCE_PUNCTUATION = frozenset(".,;:!?)]}")
+
+
+def _exact_endpoint_reference(endpoint, value, *, prose_punctuation=False):
+    """Return whether value names endpoint as a complete URL token.
+
+    Documentation that mentions a longer URL beginning with the feed endpoint
+    is not proof of that exact endpoint. Trailing sentence punctuation is
+    ignored only for prose text, never for a link attribute identity.
+    """
+    if (not isinstance(endpoint, str) or not endpoint
+            or not isinstance(value, str)):
+        return False
+    start = 0
+    while True:
+        index = value.find(endpoint, start)
+        if index < 0:
+            return False
+        before = value[index - 1] if index else ""
+        after = value[index + len(endpoint):]
+        if not before or before not in _URL_TOKEN_CHARACTERS:
+            if not after or after[0] not in _URL_TOKEN_CHARACTERS:
+                return True
+            if prose_punctuation:
+                trimmed = after.lstrip("".join(_TRAILING_SENTENCE_PUNCTUATION))
+                if (trimmed != after
+                        and (not trimmed
+                             or trimmed[0] not in _URL_TOKEN_CHARACTERS)):
+                    return True
+        start = index + 1
+
+
 def _external_feed_documentation_matches(feed, *, body, documentation_url,
                                          redirect_chain=None):
     """Require an exact allowlisted HTTPS host to name the exact feed URL."""
@@ -481,9 +517,15 @@ def _external_feed_documentation_matches(feed, *, body, documentation_url,
     endpoint_values.extend(str(value) for value in soup.stripped_strings)
     links = [node.get("href") for node in soup.find_all("a", href=True)]
     links.extend(node.get("href") for node in soup.find_all("link", href=True))
-    candidates = [value for value in (*endpoint_values, *links)
-                  if isinstance(value, str)]
-    return any(endpoint in value for value in candidates)
+    text_candidates = [value for value in endpoint_values
+                      if isinstance(value, str)]
+    link_candidates = [value for value in links if isinstance(value, str)]
+    return (
+        any(_exact_endpoint_reference(
+            endpoint, value, prose_punctuation=True)
+            for value in text_candidates)
+        or any(value == endpoint for value in link_candidates)
+    )
 
 
 def documented_feed_admission(feed, *, body, response_media_type=None, final_url=None,

@@ -34,14 +34,18 @@ qualifying, unambiguous domain evidence. Otherwise it creates an origin-specific
 candidate with `CANDIDATE_DOMAIN_UNVERIFIED`. A claimed employer name or tenant
 must not attach an unrelated public site to a known employer.
 
-There are two additional, explicit authorization paths. A reviewed discovery
-request can carry `USER_CONFIRMED_DOMAIN`, tied to its live request, source revision
-and audit record. The narrowly supported [domain acquisition path](../services/company_discovery/domain_acquisition.py)
-can corroborate a configured Greenhouse job link against an employer page that
+There are additional, explicit authorization paths beyond public resolution. A
+reviewed discovery request can carry `USER_CONFIRMED_DOMAIN`, tied to its live
+request, source revision and audit record. The narrowly supported [domain
+acquisition path](../services/company_discovery/domain_acquisition.py) can
+corroborate a configured Greenhouse job link against an employer page that
 independently identifies the exact job and links back to its exact native posting.
-Neither a supplied URL nor JSON-LD by itself constitutes that proof. Revalidate
-these records before fetch and during enrollment/import; do not copy an old
-`verified` flag into a new source.
+A reviewed verified-route discovery intent can separately authorize one exact
+tenant as `VERIFIED_ROUTE_TENANT` after the existing origin, tenant, policy and
+authorization checks; that route-intent review path is not collection capability
+by itself. Neither a supplied URL nor JSON-LD by itself constitutes that proof.
+Revalidate these records before fetch and during enrollment/import; do not copy an
+old `verified` flag into a new source.
 
 ## Career discovery and transport
 
@@ -70,11 +74,24 @@ confidence and candidates. A weak path pattern alone is insufficient. Detection
 does not imply that enumeration, form interaction or submission is implemented.
 
 The current employer-specific collection adapters are **Greenhouse, Lever,
-Recruitee and Workable**. Extract their tenant with the structural parsers in
-`board_links.py`, then require one unambiguous tenant before enrollment. Never
-infer it from employer display name, free-form page text or an untrusted script
-string. Lever identities are region-qualified (`global:tenant` or `eu:tenant`);
-preserve that distinction.
+Recruitee, SmartRecruiters and Workable**. Extract their tenant with the
+structural parsers in `board_links.py`, then require one unambiguous tenant before
+enrollment. Never infer it from employer display name, free-form page text or an
+untrusted script string. Lever identities are region-qualified (`global:tenant`
+or `eu:tenant`); preserve that distinction.
+
+These five adapters are bounded read-only public collectors exposed by the
+immutable source adapter registry and bound to employer boards through
+`PUBLIC_ATS_PROVIDER_REGISTRY` contracts; normalized postings declare
+`submission_capability: MANUAL_ONLY` and collection does not implement real
+application submission. Collection capability is separate from route-intent
+review: eligible reviewed route saves can persist reviewable intents for the
+broader eight-provider `DISCOVERY_PROVIDERS` set, but only the five
+collector-backed `COLLECTOR_PROVIDERS` can be approved to queue bounded
+`COMPANY_DISCOVER` collection. Ashby, Jobvite and Workday remain review-only
+(`can_approve` false and `VERIFIED_ROUTE_DISCOVERY_PROVIDER_UNSUPPORTED` on
+approval), and providers outside `DISCOVERY_PROVIDERS` create no intent. No
+live-provider, employer-tenant, UI or deployment acceptance is claimed.
 
 This example performs only local parsing and no HTTP requests:
 
