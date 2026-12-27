@@ -55,13 +55,14 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
         self.database.unlink(missing_ok=True)
 
     def _document(self, kind, *, fact_ids=("python",), profile_version=None, context=None,
-                  document_id=None, version=1):
+                  document_id=None, version=1, sha256=None):
         with self.store.engine.begin() as c:
             c.execute(m.documents.insert().values(
                 id=document_id or (f"doc-{kind}" if version == 1 else f"doc-{kind}-{version}"),
                 application_id="app", kind=kind, version=version,
                 profile_version=profile_version or self.version, files={},
-                fact_ids=list(fact_ids), sha256={}, template="t",
+                fact_ids=list(fact_ids), sha256={} if sha256 is None else sha256,
+                template="t",
                 created_at="2026-12-18T00:00:00Z", generation_context=context))
 
     def _get(self, profile="fixture", application="app"):
@@ -651,6 +652,234 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
             self.client.get(COLLECTION_URL.format("other-profile", "app") + "/latest").status_code,
             404,
         )
+
+    @staticmethod
+    def _signed_manifest(manifest):
+        rehashed = json.loads(json.dumps(manifest))
+        identity = {
+            key: rehashed.get(key)
+            for key in ("schema", "profile", "job", "artifacts",
+                        "context_states", "mode")
+        }
+        digest = hashlib.sha256(json.dumps(
+            identity, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        ).encode()).hexdigest()
+        rehashed["manifest_id"] = rehashed["identity_sha256"] = digest
+        return rehashed, digest
+
+    def test_legacy_missing_and_present_digest_shapes_read_back(self):
+        fingerprint = self._get().json()["job"]["fingerprint"]
+        self._document("resume", context={"job_fingerprint": fingerprint})
+        self._answer_export(1, [
+            {"question": "Favorite language?", "answer_id": None,
+             "answer_mode": "USER_ENTERED", "source": "Entered"},
+        ], fingerprint=fingerprint)
+        manifest = self._post().json()
+        self.assertNotIn("sha256", manifest["artifacts"]["tailored_resume"])
+        self.assertEqual(manifest["artifacts"]["draft_answers"]["sha256"],
+                         {"txt": "0" * 64})
+        self.assertIs(manifest["submission_authorized"], False)
+        self.assertIs(manifest["send_authorized"], False)
+        collection = COLLECTION_URL.format("fixture", "app")
+        self.assertEqual(self.client.get(collection + "/1").json(), manifest)
+        self.assertEqual(self.client.get(collection + "/latest").json(), manifest)
+        self.assertEqual(self._post().json(), manifest)
+        self.assertEqual(len(self._kit_rows()), 1)
+        with self.store.engine.connect() as connection:
+            application = connection.execute(select(
+                m.applications.c.state, m.applications.c.submitted_at,
+                m.applications.c.confirmation,
+            ).where(m.applications.c.id == "app")).one()
+            self.assertEqual(application, ("PREPARED", None, None))
+            self.assertEqual(connection.execute(select(m.operations)).all(), [])
+            self.assertEqual(connection.execute(select(m.attempts)).all(), [])
+
+    def test_corrupt_digest_maps_are_refused_without_normalizing(self):
+        good = "a" * 64
+        fingerprint = self._get().json()["job"]["fingerprint"]
+        self._document("resume", context={"job_fingerprint": fingerprint},
+                       sha256={"txt": good})
+        manifest = self._post().json()
+        collection = COLLECTION_URL.format("fixture", "app")
+        self.assertEqual(self.client.get(collection + "/1").json(), manifest)
+        with self.store.engine.connect() as connection:
+            row = connection.execute(select(m.application_kit_manifests).where(
+                m.application_kit_manifests.c.application_id == "app",
+            )).mappings().one()
+            row_id = row["id"]
+            original_manifest = dict(row["manifest"])
+        self.assertEqual(original_manifest["artifacts"]["tailored_resume"]["sha256"],
+                         {"txt": good})
+
+        def restore():
+            with self.store.engine.begin() as connection:
+                connection.execute(m.documents.update().where(
+                    m.documents.c.id == "doc-resume").values(sha256={"txt": good}))
+                connection.execute(m.application_kit_manifests.update().where(
+                    m.application_kit_manifests.c.id == row_id,
+                ).values(
+                    manifest=original_manifest,
+                    manifest_id=original_manifest["manifest_id"],
+                ))
+
+        def assert_refused():
+            for suffix in ("/1", "/latest"):
+                response = self.client.get(collection + suffix)
+                self.assertEqual(response.status_code, 409, suffix)
+                self.assertEqual(response.json()["detail"]["code"],
+                                 "APPLICATION_KIT_MANIFEST_CHANGED")
+            self.assertEqual(self._post().status_code, 409)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.documents.update().where(
+                m.documents.c.id == "doc-resume",
+            ).values(sha256={"txt": good, "jpeg": "b" * 64}))
+        assert_refused()
+        restore()
+
+        corrupted = json.loads(json.dumps(original_manifest))
+        corrupted["artifacts"]["tailored_resume"]["sha256"] = {"txt": "not-a-digest"}
+        corrupted, digest = self._signed_manifest(corrupted)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.documents.update().where(
+                m.documents.c.id == "doc-resume",
+            ).values(sha256={"txt": "not-a-digest"}))
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row_id,
+            ).values(manifest=corrupted, manifest_id=digest))
+        assert_refused()
+        restore()
+
+        corrupted = json.loads(json.dumps(original_manifest))
+        corrupted["artifacts"]["tailored_resume"]["sha256"] = {
+            "txt": good, "jpeg": "b" * 64,
+        }
+        corrupted, digest = self._signed_manifest(corrupted)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row_id,
+            ).values(manifest=corrupted, manifest_id=digest))
+        assert_refused()
+        restore()
+
+        corrupted = json.loads(json.dumps(original_manifest))
+        corrupted["artifacts"]["tailored_resume"]["sha256"] = {"txt": None}
+        corrupted, digest = self._signed_manifest(corrupted)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row_id,
+            ).values(manifest=corrupted, manifest_id=digest))
+        assert_refused()
+        restore()
+
+        corrupted = json.loads(json.dumps(original_manifest))
+        del corrupted["artifacts"]["tailored_resume"]["sha256"]
+        corrupted, digest = self._signed_manifest(corrupted)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row_id,
+            ).values(manifest=corrupted, manifest_id=digest))
+        assert_refused()
+        restore()
+        self.assertEqual(self.client.get(collection + "/1").json(), manifest)
+
+    def test_corrupt_latest_digest_map_blocks_append_and_preserves_older_revision(self):
+        good = "a" * 64
+        fingerprint = self._get().json()["job"]["fingerprint"]
+        self._document("resume", context={"job_fingerprint": fingerprint},
+                       sha256={"txt": good})
+        first = self._post().json()
+        self.assertEqual(first["manifest_version"], 1)
+        collection = COLLECTION_URL.format("fixture", "app")
+        self.assertEqual(self.client.get(collection + "/1").json(), first)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(
+                m.jobs.c.id == "job").values(title="Senior Engineer"))
+        second = self._post().json()
+        self.assertEqual(second["manifest_version"], 2)
+        self.assertIn("stale", second["artifacts"]["tailored_resume"]["states"])
+        self.assertEqual(second["artifacts"]["tailored_resume"]["sha256"],
+                         {"txt": good})
+        self.assertEqual(self.client.get(collection + "/1").json(), first)
+        self.assertEqual(self.client.get(collection + "/2").json(), second)
+
+        with self.store.engine.connect() as connection:
+            row = connection.execute(select(m.application_kit_manifests).where(
+                m.application_kit_manifests.c.application_id == "app",
+                m.application_kit_manifests.c.manifest_version == 2,
+            )).mappings().one()
+            row_id = row["id"]
+            original_second = dict(row["manifest"])
+        corrupted = json.loads(json.dumps(original_second))
+        corrupted["artifacts"]["tailored_resume"]["sha256"] = {
+            "txt": good, "jpeg": "b" * 64,
+        }
+        corrupted, digest = self._signed_manifest(corrupted)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row_id,
+            ).values(manifest=corrupted, manifest_id=digest))
+
+        self.assertEqual(self.client.get(collection + "/1").json(), first)
+        for suffix in ("/2", "/latest"):
+            response = self.client.get(collection + suffix)
+            self.assertEqual(response.status_code, 409, suffix)
+            self.assertEqual(response.json()["detail"]["code"],
+                             "APPLICATION_KIT_MANIFEST_CHANGED")
+        self.assertEqual(self._post().status_code, 409)
+        rows = self._kit_rows()
+        self.assertEqual([row["manifest_version"] for row in rows], [1, 2])
+        self.assertEqual(rows[0]["manifest"], {
+            key: value for key, value in first.items()
+            if key not in {"application_id", "manifest_version", "created_at"}
+        })
+        self.assertEqual(rows[1]["manifest_id"], digest)
+        self.assertIs(first["submission_authorized"], False)
+        self.assertIs(first["send_authorized"], False)
+        with self.store.engine.connect() as connection:
+            application = connection.execute(select(
+                m.applications.c.state, m.applications.c.submitted_at,
+                m.applications.c.confirmation,
+            ).where(m.applications.c.id == "app")).one()
+            self.assertEqual(application, ("PREPARED", None, None))
+            self.assertEqual(connection.execute(select(m.operations)).all(), [])
+            self.assertEqual(connection.execute(select(m.attempts)).all(), [])
+
+    def test_corrupt_follow_up_digest_map_is_refused_on_read_and_download(self):
+        from services.tracking.applications import set_application_pipeline_status
+
+        set_application_pipeline_status(
+            self.store, "fixture", "app", "APPLIED", "kit-status")
+        manifest = self._post().json()
+        follow_up = manifest["artifacts"]["follow_up"]
+        self.assertEqual(set(follow_up["sha256"]), {"txt"})
+        collection = COLLECTION_URL.format("fixture", "app")
+        self.assertEqual(self.client.get(collection + "/1/follow-up").status_code, 200)
+        with self.store.engine.connect() as connection:
+            row = connection.execute(select(m.application_kit_manifests).where(
+                m.application_kit_manifests.c.application_id == "app",
+            )).mappings().one()
+            row_id = row["id"]
+            original = dict(row["manifest"])
+        corrupted = json.loads(json.dumps(original))
+        corrupted["artifacts"]["follow_up"]["sha256"] = {
+            "txt": follow_up["sha256"]["txt"], "jpeg": "b" * 64,
+        }
+        corrupted, digest = self._signed_manifest(corrupted)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row_id,
+            ).values(manifest=corrupted, manifest_id=digest))
+        for path in (collection + "/1", collection + "/latest", collection + "/1/follow-up"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 409, path)
+            self.assertEqual(response.json()["detail"]["code"],
+                             "APPLICATION_KIT_MANIFEST_CHANGED")
+        self.assertEqual(self._post().status_code, 409)
+        rows = self._kit_rows()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["manifest_id"], digest)
 
 
 if __name__ == "__main__":

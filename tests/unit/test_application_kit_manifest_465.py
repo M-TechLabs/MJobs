@@ -149,3 +149,29 @@ def test_manifest_is_preparation_only_and_never_authorizes_submission_or_send():
     assert manifest["send_authorized"] is False
     assert "submit" not in manifest
     assert "send" not in manifest
+
+
+def test_malformed_or_unsupported_digest_maps_are_not_normalized_away():
+    selected = complete_artifacts()
+    selected["tailored_resume"]["sha256"] = {
+        "txt": "not-a-digest", "jpeg": "b" * 64,
+    }
+    manifest = build(artifacts=selected)
+    resume = manifest["artifacts"]["tailored_resume"]
+    assert "unsupported" in resume["states"]
+    assert resume["state"] == "review_required"
+    assert "sha256" not in resume
+
+    selected = complete_artifacts()
+    selected["cover_letter"]["sha256"] = {"txt": "c" * 64, "pdf": "d" * 64}
+    manifest = build(artifacts=selected)
+    cover = manifest["artifacts"]["cover_letter"]
+    assert cover["state"] == "ready"
+    assert cover["sha256"] == {"txt": "c" * 64, "pdf": "d" * 64}
+
+    selected = complete_artifacts()
+    selected["draft_answers"]["sha256"] = {"txt": "e" * 64, "pdf": "f" * 64}
+    manifest = build(artifacts=selected)
+    draft = manifest["artifacts"]["draft_answers"]
+    assert "unsupported" in draft["states"]
+    assert "sha256" not in draft
