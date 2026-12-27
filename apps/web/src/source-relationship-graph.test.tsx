@@ -119,5 +119,50 @@ describe('SourceRelationshipGraphPanel', () => {
   it('discards raw node metadata before rendering', () => {
     const parsed = parseSourceRelationshipGraph(graph,'profile-a');
     expect(parsed.nodes.every(node => !('metadata' in node))).toBe(true);
+    expect(parsed.truncated).toBe(false);
+  });
+
+  it('preserves server gather-side truncated flag below row sentinels and across re-parsing', () => {
+    const gatherTruncated = parseSourceRelationshipGraph({...graph, truncated: true}, 'profile-a');
+    expect(gatherTruncated.truncated).toBe(true);
+    expect(gatherTruncated.nodes).toHaveLength(graph.nodes.length);
+    expect(gatherTruncated.edges).toHaveLength(graph.edges.length);
+    expect(parseSourceRelationshipGraph(gatherTruncated, 'profile-a').truncated).toBe(true);
+
+    const html = renderToStaticMarkup(<SourceRelationshipGraphPanel profileId="profile-a"
+      graph={gatherTruncated} loading={false} error={false} onRetry={vi.fn()} onSelect={vi.fn()} />);
+    expect(html).toContain('role="status"');
+    expect(html).toContain('This large graph is limited to the first 6 nodes and 5 relationships.');
+  });
+
+  it('preserves truncation when sentinel rows exceed cap even across panel re-parse or false server flag', () => {
+    const nodes = Array.from({length: 301}, (_, index) => ({
+      id: `company:c-${index}`,
+      type: 'company' as const,
+      label: `Company ${index}`,
+    }));
+    const firstPass = parseSourceRelationshipGraph({profile_id: 'profile-a', nodes, edges: [], truncated: false}, 'profile-a');
+    expect(firstPass.nodes).toHaveLength(300);
+    expect(firstPass.truncated).toBe(true);
+    const secondPass = parseSourceRelationshipGraph(firstPass, 'profile-a');
+    expect(secondPass.truncated).toBe(true);
+
+    const html = renderToStaticMarkup(<SourceRelationshipGraphPanel profileId="profile-a"
+      graph={firstPass} loading={false} error={false} onRetry={vi.fn()} onSelect={vi.fn()} />);
+    expect(html).toContain('This large graph is limited to the first 300 nodes and 0 relationships.');
+  });
+
+  it('shows truncated state instead of empty state when gather truncation leaves no nodes', () => {
+    const html = renderToStaticMarkup(<SourceRelationshipGraphPanel profileId="profile-a"
+      graph={{profile_id: 'profile-a', nodes: [], edges: [], truncated: true}}
+      loading={false} error={false} onRetry={vi.fn()} onSelect={vi.fn()} />);
+    expect(html).toContain('Relationship graph truncated');
+    expect(html).toContain('This large graph is limited to the first 0 nodes and 0 relationships.');
+    expect(html).not.toContain('No relationships yet');
+  });
+
+  it('rejects non-boolean truncated flags', () => {
+    expect(() => parseSourceRelationshipGraph({...graph, truncated: 'true'}, 'profile-a')).toThrow('GRAPH_RESPONSE_INVALID');
+    expect(() => parseSourceRelationshipGraph({...graph, truncated: 1}, 'profile-a')).toThrow('GRAPH_RESPONSE_INVALID');
   });
 });
