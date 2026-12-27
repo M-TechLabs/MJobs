@@ -54,7 +54,9 @@ def run(baseline_path, evidence_path, source_project, target_project, port, arch
     if source_project == target_project:
         raise ValueError("Fresh restore proof requires distinct fixture projects")
     port = recovery.validate_port(port)
-    baseline = recovery.validate_baseline(json.loads(Path(baseline_path).read_text(encoding="utf-8")))
+    baseline = recovery.validate_baseline(json.loads(
+        Path(baseline_path).read_text(encoding="utf-8"),
+        object_pairs_hook=recovery._unique_json_object))
     config_files = recovery.resolve_compose_files()
     if config_files != (recovery.COMPOSE_FILE.resolve(),):
         raise ValueError("Backup acceptance requires the canonical Compose file without overrides")

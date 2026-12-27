@@ -53,6 +53,17 @@ RECOVERY_RESTART_SERVICES = (
 )
 RECOVERY_MUTATION_SERVICES = RECOVERY_RESTART_SERVICES
 REQUEST_ID_PATTERN = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}\Z")
+
+
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("Duplicate JSON key in baseline metadata")
+        result[key] = value
+    return result
+
+
 # Version 3 binds new captures to the bounded completeness probe.
 # Legacy snapshots may be truncated even when their hashes match current data.
 JOB_INVENTORY_VERSION = 3
@@ -1145,7 +1156,9 @@ def run(baseline_path, evidence_path, project_name, port, *, operation_timeout_s
     project_name = validate_project_name(project_name)
     port = validate_port(port)
     operation_timeout_seconds = resolve_operation_timeout_seconds(operation_timeout_seconds)
-    baseline = validate_baseline(json.loads(Path(baseline_path).read_text(encoding="utf-8")))
+    baseline = validate_baseline(json.loads(
+        Path(baseline_path).read_text(encoding="utf-8"),
+        object_pairs_hook=_unique_json_object))
     config_files = resolve_compose_files()
     initial_targets = preflight_recovery_targets(project_name, port, config_files=config_files)
     api = f"http://127.0.0.1:{port}"

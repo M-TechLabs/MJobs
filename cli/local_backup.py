@@ -103,7 +103,7 @@ def _required_receipt_ids(project: str, environment: dict[str, str]) -> set[str]
                "WHERE target='MOCK' AND state='CONFIRMED'",
                environment)
     try:
-        values = json.loads(raw)
+        values = json.loads(raw, object_pairs_hook=_unique_json_object)
         if not isinstance(values, list) or any(not isinstance(value, str) for value in values):
             raise ValueError()
         return set(values)
@@ -245,8 +245,9 @@ def _read_runtime_configuration(path: Path, operation_mode: str) -> dict:
     if path.stat().st_size > MAX_RUNTIME_SNAPSHOT_BYTES:
         raise BackupError("Backup runtime configuration exceeds its size limit")
     try:
-        snapshot = json.loads(path.read_text(encoding="utf-8"))
-    except (UnicodeError, json.JSONDecodeError):
+        snapshot = json.loads(path.read_text(encoding="utf-8"),
+                              object_pairs_hook=_unique_json_object)
+    except (UnicodeError, ValueError):
         raise BackupError("Backup runtime configuration is not valid JSON") from None
     _validate_runtime_configuration(snapshot, operation_mode)
     return snapshot
@@ -1174,19 +1175,29 @@ def prepare_restored_upload_permissions(manifest: dict, root: Path) -> None:
         raise BackupError(error) from None
 
 
+def _read_manifest_from_stdin(error: str) -> dict:
+    """Parse the restore manifest without accepting ambiguous JSON metadata."""
+    try:
+        manifest = json.load(sys.stdin, object_pairs_hook=_unique_json_object)
+    except (UnicodeError, ValueError, TypeError):
+        raise BackupError(error) from None
+    if (not isinstance(manifest, dict) or not isinstance(manifest.get("files"), dict)
+            or any(not isinstance(name, str) or not isinstance(value, str)
+                   for name, value in manifest["files"].items())):
+        raise BackupError(error) from None
+    return manifest
+
+
 def prepare_upload_permissions_from_stdin() -> None:
     """Explicit mutating step in the fresh application volume, as its API UID."""
-    try:
-        manifest = json.load(sys.stdin)
-    except (ValueError, TypeError):
-        raise BackupError("Restored upload permissions could not be prepared") from None
+    manifest = _read_manifest_from_stdin("Restored upload permissions could not be prepared")
     prepare_restored_upload_permissions(manifest, Path("/data"))
     print("Restored upload permissions prepared")
 
 
 def verify_documents_from_stdin() -> None:
     """Run in the application image against its mounted document volume."""
-    manifest = json.load(sys.stdin)
+    manifest = _read_manifest_from_stdin("Restored documents could not be verified")
     verify_document_tree(manifest, Path("/data"))
     print("Restored documents verified")
 
