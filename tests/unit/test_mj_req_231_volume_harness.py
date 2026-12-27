@@ -119,6 +119,72 @@ class MjReq231VolumeHarnessTests(unittest.TestCase):
         self.assertTrue(ready["allowed"])
         self.assertFalse(ready["slot_present"])
 
+    def test_preflight_reports_database_and_rejects_invalid_postgres_url(self):
+        memory = 8 * 1024 * 1024 * 1024
+        sqlite = harness.evaluate_preflight(
+            "smoke",
+            {harness.OPT_IN_ENV: "1"},
+            free_memory_bytes=memory,
+            web_dist_present=True,
+            phase="api",
+        )
+        self.assertEqual(sqlite["database"], "sqlite")
+
+        postgres = harness.evaluate_preflight(
+            "smoke",
+            {
+                harness.OPT_IN_ENV: "1",
+                harness.POSTGRES_URL_ENV: "postgresql://mjobs_test_user:pw@127.0.0.1:5432/mjobs_test",
+            },
+            free_memory_bytes=memory,
+            web_dist_present=True,
+            phase="api",
+        )
+        self.assertTrue(postgres["allowed"])
+        self.assertEqual(postgres["database"], "postgresql")
+        self.assertNotIn("pw", json.dumps(postgres))
+
+        for invalid in (
+            "postgresql://remote.example/mjobs_test",
+            "postgresql://localhost/production",
+            "postgresql://localhost/mjobs_test?host=remote.example",
+            "sqlite:///local.db",
+        ):
+            with self.subTest(invalid=invalid):
+                refused = harness.evaluate_preflight(
+                    "smoke",
+                    {
+                        harness.OPT_IN_ENV: "1",
+                        harness.POSTGRES_URL_ENV: invalid,
+                    },
+                    free_memory_bytes=memory,
+                    web_dist_present=True,
+                    phase="api",
+                )
+                self.assertFalse(refused["allowed"])
+                self.assertTrue(any("loopback" in reason for reason in refused["reasons"]))
+
+    def test_disposable_postgres_url_accepts_only_loopback_test_databases(self):
+        for value in (
+            "postgresql://mjobs_test_user:pw@localhost/mjobs_test",
+            "postgresql+psycopg://user:pw@127.0.0.1:5433/mjobs_test_volume",
+            "postgresql://localhost/mjobs_test",
+        ):
+            with self.subTest(value=value):
+                self.assertTrue(harness.disposable_postgres_url(value).database.startswith("mjobs_test"))
+        for value in (
+            "",
+            "sqlite:///local.db",
+            "postgresql://localhost/mjobs",
+            "postgresql://remote.example/mjobs_test",
+            "postgresql://localhost/mjobs_test?service=production",
+            "not a url",
+        ):
+            with self.subTest(value=value), self.assertRaisesRegex(
+                ValueError, "loopback disposable mjobs_test"
+            ):
+                harness.disposable_postgres_url(value)
+
     def test_heap_spread_assertion_rejects_growth_and_matches_forced_control(self):
         self.assertEqual(harness.retained_heap_spread([100, 104, 102]), 4)
         self.assertEqual(
@@ -268,6 +334,22 @@ class MjReq231VolumeHarnessTests(unittest.TestCase):
             harness.classify_sqlite_plan_lines(["SCAN audit_events", "USE TEMP B-TREE"]),
             {"scans_audit_events": True, "uses_audit_index": False},
         )
+
+    def test_postgres_plan_classification_detects_seq_scan_and_index(self):
+        seq_scan = harness.classify_postgres_plan_lines([
+            "Seq Scan on audit_events  (cost=0.00..12.00 rows=1 width=32)",
+        ])
+        self.assertEqual(seq_scan, {"scans_audit_events": True, "uses_audit_index": False})
+        parallel_scan = harness.classify_postgres_plan_lines([
+            "Parallel Seq Scan on audit_events  (cost=0.00..12.00 rows=1 width=32)",
+        ])
+        self.assertTrue(parallel_scan["scans_audit_events"])
+        indexed = harness.classify_postgres_plan_lines([
+            "Limit  (cost=0.00..12.00 rows=40 width=32)",
+            "  ->  Bitmap Heap Scan on audit_events  (cost=4.00..12.00 rows=40 width=32)",
+            "        ->  Bitmap Index Scan on ix_audit_events_action_entity_timestamp  (cost=0.00..4.00 rows=40 width=0)",
+        ])
+        self.assertEqual(indexed, {"scans_audit_events": False, "uses_audit_index": True})
 
     def test_sqlite_audit_query_plans_capture_scan_and_index_observations(self):
         from sqlalchemy import create_engine

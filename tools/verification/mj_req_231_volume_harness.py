@@ -32,8 +32,12 @@ Safety guards are intentionally fail-closed:
     heavy seeding; it also requires the opt-in variable.
   * Browser checks require ``apps/web/dist/index.html`` to exist.
 
-The harness uses only a temporary SQLite file and a loopback-bound local API.
-It makes no external requests, submissions, pushes, or Docker/WSL calls.
+The harness uses a temporary SQLite file by default and a loopback-bound local API.
+When ``MJOBS_TEST_POSTGRES_URL`` points at a disposable loopback PostgreSQL
+database (for example the environment exported by ``dev_fixture_guard``), the
+same checks use an owned temporary schema in that database and drop only that
+schema afterwards. The harness makes no external requests, submissions, pushes,
+or Docker/WSL calls itself.
 """
 from __future__ import annotations
 
@@ -55,6 +59,7 @@ RESULT_PREFIX = "MJREQ231_VOLUME_HARNESS_RESULT "
 OPT_IN_ENV = "MJOBS_RUN_MJREQ231_HIGHER_VOLUME"
 PROFILE_ENV = "MJOBS_MJREQ231_VOLUME_PROFILE"
 SLOT_ENV = "MJOBS_MJREQ231_VOLUME_SLOT"
+POSTGRES_URL_ENV = "MJOBS_TEST_POSTGRES_URL"
 
 PAGE_SIZE = 40
 JOBS_UI_PAGE_SIZE = 200
@@ -68,8 +73,9 @@ FORCED_CONTROL_ENTRIES = 8_000_000
 MIN_FREE_MEMORY_BYTES = 4 * 1024 * 1024 * 1024
 SMOKE_MIN_FREE_MEMORY_BYTES = 512 * 1024 * 1024
 SEED_CHUNK_SIZE = 2_000
-HISTORY_SEEDED_SOURCES = 125
+POSTGRES_SEED_COMMIT_BATCHES = 10
 HISTORY_EVENTS_PER_SOURCE = 25
+PROFILE_ENROLLMENTS_PER_COMPANY = 8
 
 PROFILES: dict[str, dict[str, int]] = {
     "smoke": {
@@ -184,6 +190,12 @@ def evaluate_preflight(
         reasons.append(f"Unknown volume profile: {profile_name!r}")
     if phase not in {"api", "browser", "both"}:
         reasons.append(f"Unknown phase: {phase!r}")
+    postgres_url = (env.get(POSTGRES_URL_ENV) or "").strip()
+    if postgres_url:
+        try:
+            disposable_postgres_url(postgres_url)
+        except ValueError as error:
+            reasons.append(str(error))
     if env.get(OPT_IN_ENV) != "1":
         reasons.append(f"Set {OPT_IN_ENV}=1 for an explicit harness run")
     slot_present = False
@@ -214,6 +226,7 @@ def evaluate_preflight(
         "status": "READY" if not reasons else "NOT_RUN",
         "profile": profile_name,
         "phase": phase,
+        "database": "postgresql" if postgres_url else "sqlite",
         "reasons": reasons,
         "slot_present": slot_present,
         "required_free_memory_bytes": required_memory,
@@ -316,19 +329,54 @@ def classify_sqlite_plan_lines(plan_lines: Sequence[str]) -> dict[str, bool]:
     }
 
 
-def sqlite_audit_query_plans(
+def classify_postgres_plan_lines(plan_lines: Sequence[str]) -> dict[str, bool]:
+    lines = [str(line) for line in plan_lines]
+    return {
+        "scans_audit_events": any(
+            "seq scan on audit_events" in line.casefold() for line in lines
+        ),
+        "uses_audit_index": any(AUDIT_INDEX_NAME in line for line in lines),
+    }
+
+
+def disposable_postgres_url(value: str):
+    """Validate the explicit loopback disposable database URL without echoing it."""
+    from sqlalchemy.engine import make_url
+
+    if not isinstance(value, str) or not value.strip():
+        raise ValueError("An explicit loopback disposable mjobs_test database URL is required")
+    try:
+        url = make_url(value)
+    except Exception as error:
+        raise ValueError(
+            "An explicit loopback disposable mjobs_test database URL is required"
+        ) from error
+    if (
+        url.get_backend_name() != "postgresql"
+        or url.host not in {"localhost", "127.0.0.1", "::1"}
+        or not url.database
+        or not (url.database == "mjobs_test" or url.database.startswith("mjobs_test_"))
+        or url.query
+    ):
+        # Query parameters can override libpq host/database/service selection.
+        raise ValueError("An explicit loopback disposable mjobs_test database URL is required")
+    return url
+
+
+def audit_query_plans(
     store,
     measured: Sequence[tuple[str, Any, int]],
     *,
     table: str = "audit_events",
 ) -> list[dict[str, Any]]:
-    """Capture deterministic SQLite EXPLAIN QUERY PLAN details for audit reads.
+    """Capture deterministic EXPLAIN details for audit reads on supported dialects.
 
     The plans are recorded as observations, not timing thresholds. The harness
-    asserts only that the expected audit query shapes are present when SQLite is
-    the active dialect.
+    asserts only that the expected audit query shapes are present on SQLite and
+    PostgreSQL.
     """
-    if store.engine.dialect.name != "sqlite":
+    dialect = store.engine.dialect.name
+    if dialect not in {"sqlite", "postgresql"}:
         return []
     plans: list[dict[str, Any]] = []
     with store.engine.connect() as connection:
@@ -336,10 +384,16 @@ def sqlite_audit_query_plans(
             lower = statement.lower()
             if table not in lower:
                 continue
-            raw = connection.exec_driver_sql(
-                "EXPLAIN QUERY PLAN " + statement, params
-            ).fetchall()
-            lines = [str(row[-1]) for row in raw]
+            if dialect == "sqlite":
+                raw = connection.exec_driver_sql(
+                    "EXPLAIN QUERY PLAN " + statement, params
+                ).fetchall()
+                lines = [str(row[-1]) for row in raw]
+                flags = classify_sqlite_plan_lines(lines)
+            else:
+                raw = connection.exec_driver_sql("EXPLAIN " + statement, params).fetchall()
+                lines = [str(row[0]) for row in raw]
+                flags = classify_postgres_plan_lines(lines)
             if _is_history_query(statement):
                 kind = "company_source_history"
             elif "distinct" in lower:
@@ -350,9 +404,20 @@ def sqlite_audit_query_plans(
                 "kind": kind,
                 "returned_rows": returned_rows,
                 "plan": lines,
-                **classify_sqlite_plan_lines(lines),
+                **flags,
             })
     return sorted(plans, key=lambda item: item["kind"])
+
+
+def sqlite_audit_query_plans(
+    store,
+    measured: Sequence[tuple[str, Any, int]],
+    *,
+    table: str = "audit_events",
+) -> list[dict[str, Any]]:
+    if store.engine.dialect.name != "sqlite":
+        return []
+    return audit_query_plans(store, measured, table=table)
 
 
 def assert_audit_query_plans(plans: Sequence[Mapping[str, Any]]) -> None:
@@ -564,10 +629,8 @@ def seed_synthetic_volume(store, profile_name: str) -> dict[str, Any]:
                 "created_at": created_at,
             }
 
-    seeded_history_sources = min(profile.sources, HISTORY_SEEDED_SOURCES)
-
     def audit_events() -> Iterator[dict[str, Any]]:
-        for source_index in range(seeded_history_sources):
+        for source_index in range(profile.sources):
             source_id = source_ids[source_index]
             company_id = company_ids[source_index // sources_per_company]
             for event_index in range(HISTORY_EVENTS_PER_SOURCE):
@@ -578,9 +641,18 @@ def seed_synthetic_volume(store, profile_name: str) -> dict[str, Any]:
                     "timestamp": (base_audit + timedelta(minutes=event_index)).isoformat(),
                     "payload": {"company_source_id": source_id},
                 }
+        for company_index, company_id in enumerate(company_ids):
+            for event_index in range(PROFILE_ENROLLMENTS_PER_COMPANY):
+                yield {
+                    "id": f"scale-enroll-{company_index:06d}-{event_index:02d}",
+                    "entity_id": "fixture",
+                    "action": "COMPANY_DISCOVERED",
+                    "timestamp": (base_audit + timedelta(minutes=event_index)).isoformat(),
+                    "payload": {"company_id": company_id},
+                }
 
     def observations() -> Iterator[dict[str, Any]]:
-        for source_index in range(seeded_history_sources):
+        for source_index in range(profile.sources):
             yield {
                 "id": f"scale-observation-{source_index:05d}",
                 "company_source_id": source_ids[source_index],
@@ -590,34 +662,53 @@ def seed_synthetic_volume(store, profile_name: str) -> dict[str, Any]:
                 "available": True,
             }
 
-    with store.engine.begin() as connection:
-        for batch in _batches(companies()):
-            connection.execute(m.companies.insert(), batch)
-        for batch in _batches(company_sources()):
-            connection.execute(m.company_sources.insert(), batch)
-        for batch in _batches(jobs()):
-            connection.execute(m.jobs.insert(), batch)
-        for batch in _batches(routes()):
-            connection.execute(m.routes.insert(), batch)
-        for batch in _batches(postings()):
-            connection.execute(m.postings.insert(), batch)
-        for batch in _batches(applications()):
-            connection.execute(m.applications.insert(), batch)
-        for batch in _batches(audit_events()):
-            connection.execute(m.audit.insert(), batch)
-        for batch in _batches(observations()):
-            connection.execute(m.source_quality_observations.insert(), batch)
-        for table in (
-            m.companies,
-            m.company_sources,
-            m.jobs,
-            m.routes,
-            m.postings,
-            m.applications,
-            m.audit,
-            m.source_quality_observations,
-        ):
-            connection.exec_driver_sql("ANALYZE " + table.name)
+    table_rows = (
+        (m.companies, companies()),
+        (m.company_sources, company_sources()),
+        (m.jobs, jobs()),
+        (m.routes, routes()),
+        (m.postings, postings()),
+        (m.applications, applications()),
+        (m.audit, audit_events()),
+        (m.source_quality_observations, observations()),
+    )
+    tables = (
+        m.companies,
+        m.company_sources,
+        m.jobs,
+        m.routes,
+        m.postings,
+        m.applications,
+        m.audit,
+        m.source_quality_observations,
+    )
+    if store.engine.dialect.name == "postgresql":
+        # The disposable fixture guard gives PostgreSQL 512 MiB of memory and a
+        # 512 MiB tmpfs data directory. Commit and checkpoint bounded batches
+        # so WAL and table files stay inside those unchanged fixture limits.
+        for table, rows in table_rows:
+            for batch_index, batch in enumerate(_batches(rows), start=1):
+                with store.engine.begin() as connection:
+                    connection.execute(table.insert(), batch)
+                if batch_index % POSTGRES_SEED_COMMIT_BATCHES == 0:
+                    with store.engine.connect() as connection:
+                        connection = connection.execution_options(
+                            isolation_level="AUTOCOMMIT"
+                        )
+                        connection.exec_driver_sql("CHECKPOINT")
+            with store.engine.connect() as connection:
+                connection = connection.execution_options(isolation_level="AUTOCOMMIT")
+                connection.exec_driver_sql("CHECKPOINT")
+        with store.engine.begin() as connection:
+            for table in tables:
+                connection.exec_driver_sql("ANALYZE " + table.name)
+    else:
+        with store.engine.begin() as connection:
+            for table, rows in table_rows:
+                for batch in _batches(rows):
+                    connection.execute(table.insert(), batch)
+            for table in tables:
+                connection.exec_driver_sql("ANALYZE " + table.name)
     return {
         "counts": {
             "companies": profile.companies,
@@ -625,21 +716,90 @@ def seed_synthetic_volume(store, profile_name: str) -> dict[str, Any]:
             "jobs": profile.jobs,
             "postings": profile.postings,
             "applications": profile.applications,
-            "audit_events": seeded_history_sources * HISTORY_EVENTS_PER_SOURCE,
-            "availability_observations": seeded_history_sources,
+            "audit_events": (
+                profile.sources * HISTORY_EVENTS_PER_SOURCE
+                + profile.companies * PROFILE_ENROLLMENTS_PER_COMPANY
+            ),
+            "availability_observations": profile.sources,
         },
         "seed_s": round(time.perf_counter() - started, 4),
     }
 
 
 @contextlib.contextmanager
-def prepared_volume_store(profile_name: str):
-    """Create, migrate, seed, and dispose one temporary synthetic SQLite store."""
+def prepared_volume_store(profile_name: str, *, postgres_url: str | None = None):
+    """Create, migrate, seed, and dispose one isolated synthetic store.
+
+    Without ``postgres_url`` this is a temporary SQLite file. With it, the
+    validated URL must target a disposable loopback ``mjobs_test*`` database;
+    the harness creates an owned random schema, migrates it, seeds it, and
+    drops only that schema afterwards.
+    """
     from packages.persistence.store import Store
     from tests.integration.test_spine import PROFILE
     import copy
 
     profile = validate_profile(profile_name)
+    if postgres_url is not None:
+        from alembic import command
+        from alembic.config import Config
+        from sqlalchemy import create_engine, text
+        from uuid import uuid4
+
+        url = disposable_postgres_url(postgres_url)
+        schema = "mjobs_vol231_" + uuid4().hex
+        admin = create_engine(url)
+        store = None
+        schema_created = False
+        with tempfile.TemporaryDirectory(prefix=f"mjobs-231-{profile.name}-") as directory:
+            root = Path(directory)
+            primary_error = None
+            try:
+                with admin.begin() as connection:
+                    connection.execute(text('CREATE SCHEMA "' + schema + '"'))
+                    schema_created = True
+                scoped = url.update_query_dict({
+                    "options": (
+                        "-csearch_path=" + schema + " -cstatement_timeout=300000"
+                    ),
+                })
+                database_url = scoped.render_as_string(hide_password=False)
+                config = Config(str(ROOT / "alembic.ini"))
+                config.set_main_option("script_location", str(ROOT / "migrations"))
+                config.set_main_option("sqlalchemy.url", database_url.replace("%", "%%"))
+                previous_database_url = os.environ.get("MJOBS_DATABASE_URL")
+                os.environ["MJOBS_DATABASE_URL"] = database_url
+                try:
+                    command.upgrade(config, "head")
+                finally:
+                    if previous_database_url is None:
+                        os.environ.pop("MJOBS_DATABASE_URL", None)
+                    else:
+                        os.environ["MJOBS_DATABASE_URL"] = previous_database_url
+                store = Store(database_url)
+                store.bind_workspace_mode("PERSONAL")
+                store.save_profile(copy.deepcopy(PROFILE))
+                seed_observation = seed_synthetic_volume(store, profile.name)
+                yield store, root, seed_observation
+            except BaseException as error:
+                primary_error = error
+                raise
+            finally:
+                try:
+                    if store is not None:
+                        store.engine.dispose()
+                    if schema_created:
+                        try:
+                            with admin.begin() as connection:
+                                connection.execute(
+                                    text('DROP SCHEMA IF EXISTS "' + schema + '" CASCADE')
+                                )
+                        except Exception:
+                            if primary_error is None:
+                                raise
+                finally:
+                    admin.dispose()
+        return
     with tempfile.TemporaryDirectory(prefix=f"mjobs-231-{profile.name}-") as directory:
         root = Path(directory)
         store = Store(f"sqlite:///{(root / 'volume.db').as_posix()}")
@@ -867,8 +1027,13 @@ def run_api_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
         expect_history_rows=PAGE_SIZE * HISTORY_CAP,
         expect_availability_rows=PAGE_SIZE,
     )
-    audit_plans = sqlite_audit_query_plans(store, measured)
-    if store.engine.dialect.name == "sqlite":
+    audit_plans = audit_query_plans(store, measured)
+    # SQLite's plan shape is stable at both volumes. PostgreSQL can correctly
+    # choose a sequential scan on the tiny smoke table, so index-plan
+    # enforcement applies to the higher-volume profile only; both are recorded.
+    if store.engine.dialect.name == "sqlite" or (
+        store.engine.dialect.name == "postgresql" and profile.name == "higher"
+    ):
         assert_audit_query_plans(audit_plans)
     source_cursor = source_body.get("next_cursor")
     response2, measured2, _elapsed2 = _measure_request(
@@ -938,6 +1103,36 @@ def run_api_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
         "legacy_rows": len(legacy_source_rows),
         "page1_s": round(elapsed, 4),
     }
+    from services.operations.source_relationship_graph import (
+        MAX_GRAPH_EDGES,
+        MAX_GRAPH_NODES,
+    )
+    graph_response, graph_elapsed = _timed_request(
+        lambda: client.get("/profiles/fixture/source-relationship-graph")
+    )
+    if graph_response.status_code != 200:
+        raise AssertionError(
+            f"/profiles/fixture/source-relationship-graph failed: "
+            f"{graph_response.status_code} {graph_response.text[:200]}"
+        )
+    graph_body = graph_response.json()
+    graph_nodes = graph_body.get("nodes")
+    graph_edges = graph_body.get("edges")
+    if not isinstance(graph_nodes, list) or not isinstance(graph_edges, list):
+        raise AssertionError("source relationship graph response is missing nodes/edges lists")
+    if len(graph_nodes) > MAX_GRAPH_NODES + 1 or len(graph_edges) > MAX_GRAPH_EDGES + 1:
+        raise AssertionError(
+            "source relationship graph response exceeded bounded node/edge sentinels"
+        )
+    graph_truncated = graph_body.get("truncated") is True
+    if profile.name == "higher" and not graph_truncated:
+        raise AssertionError("higher-profile source relationship graph was not marked truncated")
+    observations["source_relationship_graph"] = {
+        "nodes": len(graph_nodes),
+        "edges": len(graph_edges),
+        "truncated": graph_truncated,
+        "page_s": round(graph_elapsed, 4),
+    }
     observations["status"] = "PASS"
     return observations
 
@@ -950,6 +1145,10 @@ def run_browser_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
 
     from apps.api.main import create_app
     from fixtures.browser_ports import bound_browser_socket
+    from services.operations.source_relationship_graph import (
+        MAX_GRAPH_EDGES,
+        MAX_GRAPH_NODES,
+    )
 
     profile = validate_profile(profile_name)
     expected_jobs_page1 = min(JOBS_UI_PAGE_SIZE, profile.jobs)
@@ -976,6 +1175,8 @@ def run_browser_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
     api_jobs: list[dict[str, Any]] = []
     api_history: list[dict[str, Any]] = []
     api_sources: list[dict[str, Any]] = []
+    api_graph: list[dict[str, Any]] = []
+    api_failures: list[dict[str, Any]] = []
     legacy_application_pages: list[int] = []
     external_requests: list[str] = []
     page_errors: list[str] = []
@@ -1009,6 +1210,26 @@ def run_browser_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
                 if response.request.method != "GET":
                     return
                 parsed = urlsplit(response.url)
+                if response.status >= 400 and parsed.path not in {"/readiness", "/health", "/healthz"}:
+                    api_failures.append({"path": parsed.path, "status": response.status})
+                if parsed.path.endswith("/source-relationship-graph"):
+                    try:
+                        payload = response.json()
+                    except Exception:
+                        payload = {}
+                    nodes = payload.get("nodes") if isinstance(payload, dict) else None
+                    edges = payload.get("edges") if isinstance(payload, dict) else None
+                    api_graph.append({
+                        "path": parsed.path,
+                        "status": response.status,
+                        "nodes": len(nodes) if isinstance(nodes, list) else -1,
+                        "edges": len(edges) if isinstance(edges, list) else -1,
+                        "truncated": (
+                            payload.get("truncated") is True
+                            if isinstance(payload, dict) else False
+                        ),
+                    })
+                    return
                 if parsed.path not in {"/jobs", "/applications", "/company-sources/view"}:
                     return
                 query = dict(parse_qsl(parsed.query))
@@ -1259,6 +1480,27 @@ def run_browser_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
                     raise AssertionError(
                         f"legacy /applications response exceeded {LEGACY_APPLICATION_LIMIT} rows"
                     )
+                if api_failures:
+                    raise AssertionError(f"Mounted UI API requests failed: {api_failures}")
+                if not api_graph:
+                    raise AssertionError("Mounted Sources UI made no relationship graph request")
+                for item in api_graph:
+                    if item["status"] != 200:
+                        raise AssertionError(
+                            f"Source relationship graph returned {item['status']}"
+                        )
+                    if (item["nodes"] < 0 or item["nodes"] > MAX_GRAPH_NODES + 1
+                            or item["edges"] < 0 or item["edges"] > MAX_GRAPH_EDGES + 1):
+                        raise AssertionError(
+                            "Mounted Source relationship graph exceeded bounded sentinels: "
+                            f"{item}"
+                        )
+                if profile.name == "higher" and not any(
+                    item["truncated"] for item in api_graph
+                ):
+                    raise AssertionError(
+                        "Higher-profile mounted source relationship graph was not marked truncated"
+                    )
                 expected_workspace_samples = 1 + profile.browser_cycles
                 workspace_spreads: dict[str, int] = {}
                 for workspace, samples in workspace_heap_samples.items():
@@ -1330,6 +1572,8 @@ def run_browser_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
                         "company_sources": sources_observation,
                         "legacy_application_page_rows": legacy_application_pages,
                     },
+                    "source_relationship_graph": api_graph[-1],
+                    "api_failures": api_failures,
                     "heap": {
                         "before_bytes": heap_before,
                         "workspace_samples_bytes": workspace_heap_samples,
@@ -1358,6 +1602,7 @@ def run_browser_checks(store, root: Path, profile_name: str) -> dict[str, Any]:
 
 def run_harness(profile_name: str, phase: str) -> dict[str, Any]:
     web_dist_present = (ROOT / "apps/web/dist/index.html").is_file()
+    postgres_url = (os.environ.get(POSTGRES_URL_ENV) or "").strip() or None
     preflight = evaluate_preflight(
         profile_name,
         os.environ,
@@ -1378,10 +1623,14 @@ def run_harness(profile_name: str, phase: str) -> dict[str, Any]:
         "issue": 232,
         "profile": profile_name,
         "phase": phase,
+        "database": preflight.get("database"),
         "preflight": preflight,
     }
-    with prepared_volume_store(profile_name) as (store, root, seed_observation):
+    with prepared_volume_store(
+        profile_name, postgres_url=postgres_url
+    ) as (store, root, seed_observation):
         observations["seed"] = seed_observation
+        observations["sql_dialect"] = store.engine.dialect.name
         if phase in {"api", "both"}:
             observations["api"] = run_api_checks(store, root, profile_name)
         if phase in {"browser", "both"}:
