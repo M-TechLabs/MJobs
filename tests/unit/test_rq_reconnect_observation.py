@@ -13,6 +13,7 @@ from tests.integration import test_rq_ack_redis_reconnect_sustain_009 as reconne
 from tests.integration.test_rq_ack_redis_reconnect_sustain_009 import (
     _RedisDisconnectProxy,
     _admitted_target,
+    _await_worker_ready,
     _expiry_observation,
     _natural_expiry_ready,
     _reclaim_diagnosis,
@@ -391,3 +392,75 @@ class SkipGuardTests(unittest.TestCase):
         ])
         case.doCleanups()
         self.assertTrue(fake.closed)
+
+
+class WorkerStartupAdmissionTests(unittest.TestCase):
+    def fake_worker(self, states):
+        class Registered:
+            def __init__(self, state):
+                self.state = state
+
+            def get_state(self):
+                return self.state
+
+        queue = iter([None if state is None else Registered(state) for state in states])
+
+        class FakeWorker:
+            def __init__(self):
+                self.calls = 0
+
+            def registered(self):
+                self.calls += 1
+                return next(queue)
+
+        return FakeWorker()
+
+    def test_waits_for_registration_then_startup_maintenance_idle(self):
+        worker = self.fake_worker([None, "started", "idle"])
+        now, sleeps = [0.0], []
+
+        def sleep(seconds):
+            sleeps.append(seconds)
+            now[0] += seconds
+
+        result = _await_worker_ready(worker, seconds=5, clock=lambda: now[0], sleep=sleep)
+        self.assertEqual(result.get_state(), "idle")
+        self.assertEqual(worker.calls, 3)
+        self.assertEqual(sleeps, [0.05, 0.05])
+
+    def test_startup_maintenance_delay_has_its_own_named_timeout(self):
+        worker = self.fake_worker(["started"] * 100)
+        now = [0.0]
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        with self.assertRaisesRegex(
+                AssertionError,
+                "production RQ worker did not finish startup maintenance within 1s"):
+            _await_worker_ready(worker, seconds=1, clock=lambda: now[0], sleep=sleep)
+        self.assertGreaterEqual(now[0], 1)
+
+    def test_registration_delay_has_its_own_named_timeout(self):
+        worker = self.fake_worker([None] * 100)
+        now = [0.0]
+
+        def sleep(seconds):
+            now[0] += seconds
+
+        with self.assertRaisesRegex(
+                AssertionError, "production RQ worker did not register within 1s"):
+            _await_worker_ready(worker, seconds=1, clock=lambda: now[0], sleep=sleep)
+        self.assertGreaterEqual(now[0], 1)
+
+    def test_worker_exit_during_admission_is_not_delayed_until_timeout(self):
+        class ExitedWorker:
+            def registered(self):
+                raise AssertionError("Owned production worker exited during startup")
+
+        with self.assertRaisesRegex(AssertionError, "exited during startup"):
+            _await_worker_ready(
+                ExitedWorker(), seconds=90,
+                clock=lambda: 0.0,
+                sleep=lambda seconds: self.fail("exited worker must not sleep"),
+            )

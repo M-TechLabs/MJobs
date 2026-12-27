@@ -18,12 +18,15 @@ unchanged):
   maximum). Starting a replacement worker only after the raw registry/score
   clocks have expired is bounded by 150 seconds remaining TTL plus a 30 second
   margin (180 seconds).
-* Worker admission and first-attempt startup get a 90 second CI-load allowance;
-  the durable reclaim wait keeps its 90 second hard bound. The post-reclaim
+* Worker registration and startup RQ registry maintenance share a 90 second
+  CI-load allowance. The durable reclaim wait starts only after the replacement
+  worker has finished startup maintenance and keeps its 90 second hard bound;
+  first-attempt startup gets the same 90 second allowance. The post-reclaim
   stale fencing and terminal-status observations get 60 second bounds.
-* The stale attempt gate waits up to 600 seconds. The worst-case expiry (180
-  seconds) + admission (90) + reclaim (90) therefore cannot make the original
-  horse expire its own barrier before ownership is reclaimed and fenced.
+* The stale attempt gate waits up to 600 seconds. The worst-case horse capture
+  (60 seconds) + natural expiry (180) + replacement admission/maintenance (90)
+  + reclaim (90) = 420 seconds therefore cannot make the original horse expire
+  its own barrier before ownership is reclaimed and fenced.
 """
 from __future__ import annotations
 
@@ -243,6 +246,32 @@ def _wait_for_reclaim(read_operation, observe, trace, *, read_registry=None,
         raise AssertionError(
             f"{error} [reclaim={json.dumps(diagnosis, default=str, sort_keys=True)}]",
         ) from None
+
+
+def _await_worker_ready(worker, *, seconds=WORKER_ADMISSION_SECONDS,
+                        clock=time.monotonic, sleep=time.sleep):
+    """Bound registration and startup maintenance within one admission window.
+
+    RQ publishes the worker record before its first maintenance loop runs.
+    Waiting for the idle state proves that startup registry maintenance has
+    completed so its delay is not charged to the later reclaim observation.
+    """
+    started = clock()
+    deadline = started + seconds
+    registered = False
+    while True:
+        candidate = worker.registered()
+        if candidate is not None:
+            registered = True
+            if candidate.get_state() == "idle":
+                return candidate
+        now = clock()
+        if now >= deadline:
+            phase = "finish startup maintenance" if registered else "register"
+            raise AssertionError(
+                f"production RQ worker did not {phase} within {seconds}s",
+            )
+        sleep(min(.05, max(0, deadline - now)))
 
 
 def _admitted_target(url: str | None) -> tuple[str, int, int] | None:
@@ -540,8 +569,7 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         )
         worker.__enter__()
         self.workers.append(worker)
-        until(lambda: worker.registered(), "production RQ worker did not register",
-              seconds=WORKER_ADMISSION_SECONDS)
+        _await_worker_ready(worker)
         return worker
 
     def _enqueue(self, function_name: str, *args) -> Job:
@@ -801,6 +829,7 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         # natural Started registry maintenance; no scores or SQL timestamps are
         # edited by the test.
         second_worker = self._start_worker("redis-disconnect-reclaim", proxy.url)
+        trace.append({"phase": "replacement-worker-ready", "observation": observe()})
 
         # Avoid constructing a Store and loading the entire audit on every
         # 250ms poll. Release the read transaction before sleeping.
