@@ -146,9 +146,10 @@ class _BoundedCursor:
         "nextset", "scroll", "close",
     })
 
-    def __init__(self, bounds, connection, cursor):
+    def __init__(self, bounds, connection, raw, cursor):
         self._bounds = bounds
         self._connection = connection
+        self._raw = raw
         self._cursor = cursor
         self._expired = False
 
@@ -164,7 +165,7 @@ class _BoundedCursor:
                 raise DatabaseOperationTimeout("DATABASE_NETWORK_TIMEOUT")
             try:
                 result = self._bounds.network_call(
-                    self._connection, lambda: method(*args, **kwargs),
+                    self._connection, lambda: method(*args, **kwargs), raw=self._raw,
                 )
             except DatabaseOperationTimeout:
                 self._expired = True
@@ -306,12 +307,22 @@ class DatabaseBounds:
         try:
             cursor = connection.cursor()
             try:
-                # Trusted integer constants only; never caller or URL text.
-                cursor.execute(f"SET statement_timeout = {int(DATABASE_STATEMENT_TIMEOUT_MS)}")
-                cursor.execute(f"SET lock_timeout = {int(DATABASE_LOCK_TIMEOUT_MS)}")
+                # Literal defaults apply only when the session setting is disabled.
+                # Configured session or fixture bounds remain in force.
                 cursor.execute(
-                    "SET idle_in_transaction_session_timeout = "
-                    f"{int(DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS)}"
+                    "SELECT set_config('statement_timeout', CASE WHEN "
+                    "(SELECT setting::bigint FROM pg_settings WHERE name = 'statement_timeout') = 0 "
+                    "THEN '30000ms' ELSE current_setting('statement_timeout') END, false)"
+                )
+                cursor.execute(
+                    "SELECT set_config('lock_timeout', CASE WHEN "
+                    "(SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout') = 0 "
+                    "THEN '10000ms' ELSE current_setting('lock_timeout') END, false)"
+                )
+                cursor.execute(
+                    "SELECT set_config('idle_in_transaction_session_timeout', CASE WHEN "
+                    "(SELECT setting::bigint FROM pg_settings WHERE name = 'idle_in_transaction_session_timeout') = 0 "
+                    "THEN '60000ms' ELSE current_setting('idle_in_transaction_session_timeout') END, false)"
                 )
             finally:
                 cursor.close()
@@ -328,13 +339,15 @@ class DatabaseBounds:
                 if getattr(bounds._worker_state, "creating", False):
                     return create()
                 connection = self.root_connection
-                cursor = bounds.network_call(connection, create)
-                return _BoundedCursor(bounds, connection, cursor)
+                raw = connection.connection.dbapi_connection
+                cursor = bounds.network_call(connection, create, raw=raw)
+                return _BoundedCursor(bounds, connection, raw, cursor)
 
         self.dialect.execution_ctx_cls = BoundedExecutionContext
 
-    def network_call(self, connection, invoke):
-        raw = connection.connection.dbapi_connection
+    def network_call(self, connection, invoke, *, raw=None):
+        if raw is None:
+            raw = connection.connection.dbapi_connection
         return self._run_owned(
             raw, connection, invoke, DATABASE_NETWORK_TIMEOUT_SECONDS,
             "DATABASE_NETWORK_TIMEOUT",
