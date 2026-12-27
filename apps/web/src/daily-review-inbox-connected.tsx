@@ -13,6 +13,12 @@ type Request = (path: string, init?: RequestInit) => Promise<unknown>;
 type LoadedBatch = { scope: string; batch: DailyReviewBatch };
 type ViewState = { scope: string; generation: number; batch: DailyReviewBatch | null; loading: boolean; error: string | null };
 
+const EXPLICIT_ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
+
+function explicitTimestamp(value: unknown): number {
+  return typeof value === 'string' && EXPLICIT_ISO_TIMESTAMP.test(value) ? Date.parse(value) : NaN;
+}
+
 function profileSegment(profileId: string): string {
   const value = profileId.trim();
   if (!value || value !== profileId || value.length > 128 || value === '.' || value === '..' ||
@@ -47,8 +53,8 @@ export function nextLocalMidnight(now = new Date()): string {
 function validBatch(value: unknown, profileVersion?: string, profileId?: string): DailyReviewBatch {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid daily inbox response.');
   const row = value as Record<string, unknown>;
-  const cutoffStart = typeof row.cutoff_start === 'string' ? Date.parse(row.cutoff_start) : NaN;
-  const cutoffEnd = typeof row.cutoff_end === 'string' ? Date.parse(row.cutoff_end) : NaN;
+  const cutoffStart = explicitTimestamp(row.cutoff_start);
+  const cutoffEnd = explicitTimestamp(row.cutoff_end);
   if (typeof row.profile_version !== 'string' || !/^[0-9a-f]{64}$/.test(row.profile_version) ||
       (profileVersion && row.profile_version !== profileVersion) ||
       (profileId !== undefined && row.profile_id !== undefined && row.profile_id !== profileId) ||
@@ -64,7 +70,8 @@ function validBatch(value: unknown, profileVersion?: string, profileId?: string)
   for (const candidate of row.items) {
     if (!candidate || typeof candidate !== 'object' || Array.isArray(candidate)) throw new Error('Invalid daily inbox item.');
     const item = candidate as Record<string, unknown>;
-    if (typeof item.job_id !== 'string' || !item.job_id || seen.has(item.job_id) ||
+    if (typeof item.job_id !== 'string' || !item.job_id || item.job_id === '.' || item.job_id === '..' ||
+        seen.has(item.job_id) ||
         (item.kind !== 'NEW_MATCH' && item.kind !== 'MATERIAL_CHANGE' && item.kind !== 'ATTENTION') ||
         typeof item.event_at !== 'string' || !Number.isFinite(Date.parse(item.event_at)) ||
         typeof item.title !== 'string' || typeof item.company !== 'string' ||
@@ -73,6 +80,7 @@ function validBatch(value: unknown, profileVersion?: string, profileId?: string)
         !Array.isArray(item.source_evidence) || !item.source_evidence.every(source =>
           !!source && typeof source === 'object' && !Array.isArray(source) &&
           typeof (source as Record<string, unknown>).source === 'string' &&
+          ((source as Record<string, unknown>).source as string).trim().length > 0 &&
           ((source as Record<string, unknown>).url === null ||
             (source as Record<string, unknown>).url === undefined ||
             typeof (source as Record<string, unknown>).url === 'string') &&
@@ -153,7 +161,18 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     }).catch(() => {
       if (loadSequence.current === loadRequest && activeScope.current === scope &&
           !controller.signal.aborted && decisionVersion.current === observedDecisionVersion) {
-        setState({ scope, generation: requestGeneration, batch: null, loading: false, error: 'Daily matched jobs could not be loaded. Retry the request.' });
+        setState(previous => {
+          const hadBatch = previous.scope === scope && previous.batch !== null;
+          return {
+            scope,
+            generation: requestGeneration,
+            batch: hadBatch ? previous.batch : null,
+            loading: false,
+            error: hadBatch
+              ? 'Daily matched jobs could not be refreshed. Retry the request.'
+              : 'Daily matched jobs could not be loaded. Retry the request.',
+          };
+        });
       }
     });
     return () => {
@@ -261,6 +280,16 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
       </div>
     </div>}
   </section>;
-  return <DailyReviewInbox profileId={profileId} batchProfileId={profileId} batch={visible.batch}
-    snoozeUntil={nextLocalMidnight} onDecision={onDecision} onRefresh={refresh} headerAction={refreshAction} />;
+  return <>
+    <DailyReviewInbox profileId={profileId} batchProfileId={profileId} batch={visible.batch}
+      snoozeUntil={nextLocalMidnight} onDecision={onDecision} onRefresh={refresh} headerAction={refreshAction} />
+    {visible.error && <div className="daily-inbox-section">
+      <ErrorState
+        title="Daily inbox refresh failed"
+        problem={visible.error}
+        recovery="Keep reviewing the current batch and retry loading this window."
+        action={<Button type="button" variant="secondary" size="small" onClick={refresh}>Retry</Button>}
+      />
+    </div>}
+  </>;
 }
