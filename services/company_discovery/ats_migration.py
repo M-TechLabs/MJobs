@@ -384,6 +384,7 @@ def record_ats_migration_review(
         if (
             operation is None
             or operation["state"] != "RUNNING"
+            or operation["cancel_requested"]
             or operation["attempt_count"] < 1
         ):
             raise ValueError("ATS_MIGRATION_OPERATION_INVALID")

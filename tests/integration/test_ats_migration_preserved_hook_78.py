@@ -367,6 +367,33 @@ class PreservedAtsEnrollmentHook78Tests(unittest.TestCase):
         self.assertTrue(sources[approved["replacement_source_id"]]["enabled"])
         self.assertEqual(self._history_rows(self.store), history)
 
+    def test_missing_foreign_or_cancelled_operation_refuses_review_and_reopen(self):
+        history = self._history_rows(self.store)
+        with self.assertRaisesRegex(
+            ValueError, "ATS_MIGRATION_OPERATION_INVALID"
+        ):
+            self._evaluate_lever(operation_id="missing-operation")
+        self._assert_untouched(self.bound["id"], history)
+        operation_id, _attempt = self._claim_rediscovery()
+        history = self._history_rows(self.store)
+        with self.store.engine.begin() as connection:
+            connection.execute(
+                update(m.operations)
+                .where(m.operations.c.id == operation_id)
+                .values(cancel_requested=True)
+            )
+        with self.assertRaisesRegex(
+            ValueError, "ATS_MIGRATION_OPERATION_INVALID"
+        ):
+            self._evaluate_lever(operation_id=operation_id)
+        self._assert_untouched(self.bound["id"], history)
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        self.assertEqual(self._history_rows(self.store), history)
+        self.assertEqual(
+            self._pending_reviews(self.store, self.bound["id"]), []
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
