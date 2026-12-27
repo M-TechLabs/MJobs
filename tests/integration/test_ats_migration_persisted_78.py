@@ -557,10 +557,11 @@ class PersistedAtsMigration78Tests(unittest.TestCase):
             previous_source_id=self.bound["id"],
             validation=validation,
             operation_id=operation_id,
-            operation_attempt=attempt,
-            monitoring_revision=1,
         )
         self.assertEqual(recorded["payload"]["monitoring_revision"], 1)
+        self.assertEqual(
+            recorded["payload"]["monitoring_operation_attempt"], attempt
+        )
         self.store.engine.dispose()
         self.store = Store(self.store.url)
         self._block_operation(self.store, operation_id)

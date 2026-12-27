@@ -34,6 +34,10 @@ WORKDAY_CAREERS_HTML = (
     '<iframe src="https://acme.wd5.myworkdayjobs.com/en-US/careers"></iframe>'
     "</body></html>"
 )
+AMBIGUOUS_CAREERS_HTML = (
+    '<div data-ats-provider="greenhouse"></div>'
+    '<div data-ats-provider="workday"></div>'
+)
 _SOURCE_FIELDS = (
     "id",
     "company_id",
@@ -335,6 +339,109 @@ class BrokenGreenhouseSourceMigration78Tests(unittest.TestCase):
             self.assertTrue(collectors[0]["enabled"])
             self.assertEqual(collectors[0]["id"], self.collector["id"])
             self.assertEqual(len(source_count), 1)
+        finally:
+            reopened.engine.dispose()
+
+    def test_failed_greenhouse_source_ambiguous_ats_evidence_refuses_and_preserves_history_after_reopen(self):
+        bound = {
+            key: self.bound[key] for key in _SOURCE_FIELDS
+        }
+        before = self._snapshot_history(self.store)
+
+        def fetch_page(url):
+            request = httpx.Request("GET", url)
+            self.assertEqual(request.url.host, "employer.example")
+            if request.url.path == "/robots.txt":
+                return httpx.Response(
+                    200,
+                    text="User-agent: *\nAllow: /",
+                    request=request,
+                )
+            if request.url.path == "/careers":
+                return httpx.Response(
+                    200,
+                    text=AMBIGUOUS_CAREERS_HTML,
+                    request=request,
+                )
+            self.fail(f"unexpected ambiguous migration fetch: {url}")
+
+        result, operation, requests = self._run_broken_source_rediscovery(fetch_page)
+        url = self.store.url
+
+        self.assertEqual(result["status"], "BLOCKED", result)
+        self.assertEqual(
+            result["error_category"], "COMPANY_ATS_REVIEW_REQUIRED", result
+        )
+        self.assertEqual(
+            requests,
+            [
+                "https://employer.example/robots.txt",
+                "https://employer.example/careers",
+            ],
+        )
+        with self.store.engine.connect() as connection:
+            reviews = [
+                dict(row)
+                for row in connection.execute(
+                    select(m.audit).where(
+                        m.audit.c.entity_id == "canonical-employer",
+                        m.audit.c.action == "COMPANY_ATS_DETECTION_REVIEW",
+                    )
+                ).mappings()
+            ]
+        ambiguous = [
+            row
+            for row in reviews
+            if row["payload"].get("status") == "AMBIGUOUS"
+        ]
+        self.assertEqual(len(ambiguous), 1, reviews)
+        self.assertEqual(
+            {candidate["provider"] for candidate in ambiguous[0]["payload"]["candidates"]},
+            {"greenhouse", "workday"},
+        )
+        self.assertFalse(ambiguous[0]["payload"]["application_supported"])
+
+        self.store.engine.dispose()
+        reopened = Store(url)
+        self.store = reopened
+        try:
+            sources = list_company_job_sources(reopened, "canonical-employer")
+            self.assertEqual(len(sources), 1)
+            self.assertEqual(
+                {key: sources[0][key] for key in _SOURCE_FIELDS},
+                bound,
+            )
+            self.assertEqual(self._snapshot_history(reopened), before)
+            terminal = self._operation_row(operation["id"])
+            self.assertEqual(terminal["state"], "BLOCKED")
+            self.assertEqual(terminal["error"], "COMPANY_ATS_REVIEW_REQUIRED")
+            with reopened.engine.connect() as connection:
+                persisted_reviews = list(
+                    connection.execute(
+                        select(m.audit).where(
+                            m.audit.c.entity_id == "canonical-employer",
+                            m.audit.c.action == "COMPANY_ATS_DETECTION_REVIEW",
+                        )
+                    ).mappings()
+                )
+                tenants = list(
+                    connection.execute(
+                        select(m.company_ats_tenants).where(
+                            m.company_ats_tenants.c.company_id == "canonical-employer"
+                        )
+                    ).mappings()
+                )
+                collectors = list(
+                    connection.execute(select(m.job_sources)).mappings()
+                )
+            self.assertTrue(
+                any(
+                    row["payload"].get("status") == "AMBIGUOUS"
+                    for row in persisted_reviews
+                )
+            )
+            self.assertEqual([row["provider"] for row in tenants], ["greenhouse"])
+            self.assertEqual([row["provider"] for row in collectors], ["greenhouse"])
         finally:
             reopened.engine.dispose()
 
