@@ -239,4 +239,70 @@ describe('daily review inbox interaction gaps (#461)', () => {
     expect(getByText(inbox(), 'Synthetic Interactions Engineer')).toBeTruthy();
     expect(request).toHaveBeenCalledTimes(2);
   });
+
+  it('clears a stale decision error when Reload batch returns the same profile version', async () => {
+    const batch = makeBatch();
+    let getCount = 0;
+    const request = vi.fn(async (_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') {
+        throw Object.assign(new Error('synthetic timeout'), { code: 'REQUEST_TIMEOUT' });
+      }
+      getCount += 1;
+      return getCount === 1 ? batch : { ...batch, items: [] };
+    });
+
+    await render('profile-a', request);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    expect(getByRole(inbox(), 'alert').textContent).toContain(
+      'The review choice timed out before confirmation.',
+    );
+
+    await click(getByRole(inbox(), 'button', { name: 'Reload batch' }));
+    await act(async () => { await flushPromises(); });
+    expect(getCount).toBe(2);
+    expect(getByText(inbox(), 'No new matched jobs or review items in this daily window.')).toBeTruthy();
+    expect(queryByRole(inbox(), 'alert')).toBeNull();
+  });
+
+  it('keeps the retry request identity after Reload batch clears a stale decision error', async () => {
+    const batch = makeBatch();
+    let getCount = 0;
+    let putCount = 0;
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') {
+        putCount += 1;
+        if (putCount === 1) {
+          return Promise.reject(Object.assign(new Error('synthetic timeout'), { code: 'REQUEST_TIMEOUT' }));
+        }
+        return Promise.resolve({
+          status: 'REVIEWED',
+          snooze_until: null,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      getCount += 1;
+      return Promise.resolve(getCount === 3 ? { ...batch, items: [] } : { ...batch });
+    });
+
+    await render('profile-a', request);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    expect(getByRole(inbox(), 'alert').textContent).toContain(
+      'The review choice timed out before confirmation.',
+    );
+
+    await click(getByRole(inbox(), 'button', { name: 'Reload batch' }));
+    await act(async () => { await flushPromises(); });
+    expect(getCount).toBe(2);
+    expect(getByText(inbox(), 'Synthetic Interactions Engineer')).toBeTruthy();
+    expect(queryByRole(inbox(), 'alert')).toBeNull();
+
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    await act(async () => { await flushPromises(); });
+    const writes = request.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(writes).toHaveLength(2);
+    expect(JSON.parse(String(writes[0][1]?.body)).request_id).toBe(
+      JSON.parse(String(writes[1][1]?.body)).request_id,
+    );
+    expect(getByText(inbox(), 'No new matched jobs or review items in this daily window.')).toBeTruthy();
+  });
 });
