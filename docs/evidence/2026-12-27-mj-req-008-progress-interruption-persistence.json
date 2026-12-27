@@ -1,0 +1,79 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-27T20:33:00Z",
+  "requirement_id": "MJ-REQ-008",
+  "issue": 9,
+  "result": "PARTIAL",
+  "scope": "Locally provable interruption-backed progress-journal persistence case on an isolated temporary fixture path. Real processes owning isolated journal copies are abruptly terminated at canonical staging, derived staging and post-publication boundaries, then fresh processes resume the persisted checkpoint. No physical host restart, container restart, power loss, real planning-journal modification, or scheduling/Store/architecture file change was performed.",
+  "base_revision": "0f6ff39eefc065118cd7d1ee43303365951df17b",
+  "changed_paths": {
+    "tests/unit/test_progress_journal_interruption_008.py": "E2D0AB774B09921FF0D54C762D97E25942FC6C2C791DFE34FED74F22E1942196"
+  },
+  "isolation": {
+    "fixture": "tempfile.TemporaryDirectory isolated root with copied tools/verification/progress.py, synthetic docs/evidence/checkpoint.json, canonical planning/IMPLEMENTATION_STATE.json and derived outputs/job-platform-implementation-state.json",
+    "interruption": "Parent starts an exact Popen-owned Python child and kills only that retained child handle after validating an atomic ready marker with pid, owner pid, token, state path, phase and target. No name-based or process-tree termination is used.",
+    "real_planning_journals": "Not used or modified by the case.",
+    "restart": "No real host, container, browser or worker restart was performed or claimed."
+  },
+  "interruption_boundaries": [
+    {
+      "scenario": "canonical-staging",
+      "test": "tests/unit/test_progress_journal_interruption_008.py::ProgressJournalInterruption008Tests::test_kill_during_canonical_staging_preserves_prior_checkpoint_and_retries_once",
+      "observed": "The owned record child was killed after writing a non-JSON partial canonical staging file and before fsync/replace. Canonical and derived bytes stayed identical to the prior checkpoint, the partial staging file stayed uncommitted, fresh validate/resume returned the prior checkpoint with all eleven authoritative fields exact, and retrying the milestone produced exactly two milestones."
+    },
+    {
+      "scenario": "derived-staging",
+      "test": "tests/unit/test_progress_journal_interruption_008.py::ProgressJournalInterruption008Tests::test_kill_during_derived_staging_recovers_canonical_once",
+      "observed": "The owned record child was killed after the canonical replacement and while the derived staging file awaited replacement. Canonical held the new two-milestone history while derived still held the prior checkpoint; validate failed and resume refused with the sanitized stale-derived message without mutation; sync repaired derived without changing canonical bytes; fresh resume returned the new milestone with all eleven fields exact; a further record produced three milestones."
+    },
+    {
+      "scenario": "after-derived-publication",
+      "test": "tests/unit/test_progress_journal_interruption_008.py::ProgressJournalInterruption008Tests::test_kill_after_derived_publication_resumes_exactly_once",
+      "observed": "The owned record child was killed after both journal files were published and before CLI validation/exit. Fresh validate passed and resume returned the new checkpoint with all eleven fields exact; replaying the same entry was refused as a duplicate with byte-identical files; the next distinct record produced three milestones."
+    }
+  ],
+  "per_criterion": [
+    {
+      "criterion": "Maintain a machine-readable journal containing all eleven authoritative fields",
+      "status": "PASS_IN_SLICE",
+      "evidence": "Fresh resume after each interruption boundary matches all AUTHORITATIVE_FIELDS and the latest milestone exactly."
+    },
+    {
+      "criterion": "Update the journal after meaningful milestones",
+      "status": "PASS_IN_SLICE",
+      "evidence": "Retry and subsequent distinct record calls advance the canonical history once and keep the derived journal consistent."
+    },
+    {
+      "criterion": "Resumable after interruption at journal write boundaries",
+      "status": "PASS_IN_SLICE",
+      "evidence": "Abrupt termination of an owned writer process at canonical staging, derived staging and post-publication boundaries leaves a resumable durable canonical checkpoint with explicit repair/duplicate-refusal behavior."
+    },
+    {
+      "criterion": "Resumable after terminal, Codex, container, host, browser and worker interruptions",
+      "status": "PARTIAL",
+      "evidence": "Existing evidence remains the authority for other interruption surfaces; physical host restart and power-loss durability remain NOT_RUN and this slice makes no whole-requirement acceptance claim."
+    }
+  ],
+  "executed_checks": [
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_progress_journal_interruption_008.py",
+      "result": "3 passed, no skips",
+      "environment": "Windows, Python 3.12.10, pytest 9.0.3, isolated temporary fixture journals"
+    },
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_progress_journal.py tests/unit/test_progress_journal_durability.py tests/unit/test_progress_journal_concurrency.py tests/unit/test_progress_journal_readers.py tests/unit/test_progress_journal_recovery.py tests/unit/test_progress_journal_malformed_cli_008.py tests/unit/test_progress_journal_interruption_008.py",
+      "result": "51 passed, 7 skipped, 57 subtests passed",
+      "environment": "Windows, Python 3.12.10, pytest 9.0.3, isolated temporary fixture journals; 7 existing platform-specific skips (six POSIX directory-flush cases and one POSIX symlink case)"
+    },
+    {
+      "command": "git diff --check",
+      "result": "PASS"
+    }
+  ],
+  "known_gaps": [
+    "Physical host restart and power-loss durability were not run and remain NOT_RUN locally.",
+    "An abruptly killed writer leaves its inert staging .tmp file behind; readers ignore it and retry publishes with a new staging file. Orphaned staging cleanup is not part of this slice.",
+    "No real planning journal was changed, and no hosted CI, remote publication, independent review, scheduler, Store or architecture integration was performed or claimed.",
+    "Issue #9 and MJ-REQ-008 remain OPEN/PARTIAL."
+  ]
+}
