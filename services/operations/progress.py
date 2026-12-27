@@ -292,7 +292,19 @@ def _public_campaign_snapshot(value):
 
 
 def _public_preparation_priority(value):
-    return _public_mapping(value, _PUBLIC_PREPARATION_PRIORITY_KEYS)
+    from services.matching.preparation_priority import public_priority_scalar
+
+    cleaned = _public_mapping(value, _PUBLIC_PREPARATION_PRIORITY_KEYS)
+    if cleaned is _DROP:
+        return _DROP
+    for key in ("queue_priority", "enqueued_at"):
+        if key in cleaned:
+            item = public_priority_scalar(key, cleaned[key])
+            if item is None:
+                del cleaned[key]
+            else:
+                cleaned[key] = item
+    return cleaned
 
 
 def _public_collection_contract(value):

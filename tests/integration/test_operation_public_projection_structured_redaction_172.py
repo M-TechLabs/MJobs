@@ -203,6 +203,57 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
         self.assertEqual(body["current_step"], "FINALIZING")
         self.assertEqual(body["recovery_metadata"], {"action": "NONE"})
 
+    def test_priority_scalars_are_validated_on_ordinary_and_progress_readback(self):
+        identifier = "priority-scalars-172"
+        self._insert(identifier, kind="PREPARE", state="QUEUED", attempt_count=0)
+        valid = self._params("request-priority-scalars-172")["preparation_priority"]
+        # Older snapshots legitimately omit date provenance.
+        legacy = {key: value for key, value in valid.items()
+                  if key in {"policy", "tier", "queue_priority", "match_score",
+                             "freshness_band", "enqueued_at"}}
+        cases = [
+            ("legacy_utc", {}, True, True),
+            ("offset", {"enqueued_at": "2026-12-27T01:00:00+01:00"}, True, True),
+            ("bad_queue", {"queue_priority": self.sentinel}, False, True),
+            ("nested_queue", {"queue_priority": {"private": self.sentinel}}, False, True),
+            ("list_queue", {"queue_priority": ["HIGH"]}, False, True),
+            ("bad_time", {"enqueued_at": self.sentinel}, True, False),
+            ("naive_time", {"enqueued_at": "2026-12-27T00:00:00"}, True, False),
+            ("date_only", {"enqueued_at": "2026-12-27"}, True, False),
+            ("bad_offset", {"enqueued_at": "2026-12-27T00:00:00+24:00"}, True, False),
+            ("overflow", {"enqueued_at": "0001-01-01T00:00:00+01:00"}, True, False),
+            ("nested_time", {"enqueued_at": {"private": self.sentinel}}, True, False),
+        ]
+        for label, changes, queue_valid, time_valid in cases:
+            with self.subTest(case=label):
+                params = {"request_id": "request-priority-scalars-172",
+                          "preparation_priority": {**legacy, **changes}}
+                with self.store.engine.begin() as connection:
+                    connection.execute(m.operations.update().where(
+                        m.operations.c.id == identifier).values(params=params))
+                for path in (f"/operations/{identifier}",
+                             "/operations?profile_id=fixture"):
+                    response = self.client.get(path)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertNotIn(self.sentinel, response.text)
+                    body = response.json()
+                    if "operations" in body:
+                        body = next(row for row in body["operations"] if row["id"] == identifier)
+                    priority = body["params"]["preparation_priority"]
+                    self.assertEqual(body["public_params_sha256"], canonical_digest(body["params"]))
+                    self.assertEqual("queue_priority" in priority, queue_valid)
+                    self.assertEqual("enqueued_at" in priority, time_valid)
+                    self.assertEqual(priority["tier"], legacy["tier"])
+                    if queue_valid:
+                        self.assertEqual(priority["queue_priority"], params["preparation_priority"]["queue_priority"])
+                    if time_valid:
+                        self.assertEqual(priority["enqueued_at"], params["preparation_priority"]["enqueued_at"])
+                response = self.client.get(f"/profiles/fixture/operations/{identifier}/progress")
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertNotIn(self.sentinel, response.text)
+                self.assertEqual("preparation_priority" in response.json(), queue_valid and time_valid)
+                self.assertEqual(self._rows(identifier)["params"], params)
+
 
 if __name__ == "__main__":
     unittest.main()

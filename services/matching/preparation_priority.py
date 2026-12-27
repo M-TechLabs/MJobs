@@ -6,6 +6,7 @@ immutable enqueue time then puts it ahead of later arrivals. Running work is nev
 preempted. Retry delays and cancellation remain independent eligibility gates.
 """
 from datetime import datetime, timezone
+import re
 
 from services.discovery.matching import score_ordinary_match
 from services.documents.tailor import target_fingerprint
@@ -17,6 +18,10 @@ AGING_SECONDS = 3600
 _PUBLIC_QUEUE_PRIORITIES = frozenset({
     "CRITICAL", "HIGH", "NORMAL", "DEFERRED", "STALE", "BACKGROUND",
 })
+_PUBLIC_INSTANT = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}[T ][0-9]{2}:[0-9]{2}:[0-9]{2}"
+    r"(?:\.[0-9]{1,32})?(?:Z|[+-][0-9]{2}:[0-9]{2})"
+)
 
 
 def admission_snapshot(job, profile, timestamp, *, feedback_preferences=None):
@@ -44,18 +49,24 @@ def _instant(value):
     try:
         result = datetime.fromisoformat(value)
         return result.astimezone(timezone.utc) if result.tzinfo else None
-    except (TypeError, ValueError):
+    except (TypeError, ValueError, OverflowError):
         return None
 
 
 def _public_enqueued_at(value):
-    if type(value) is not str or not 0 < len(value) <= 64:
-        return None
-    try:
-        datetime.fromisoformat(value.replace("Z", "+00:00"))
-    except ValueError:
+    if (type(value) is not str or _PUBLIC_INSTANT.fullmatch(value) is None
+            or _instant(value) is None):
         return None
     return value
+
+
+def public_priority_scalar(key, value):
+    """Validate the two scheduling scalars shared by public readbacks."""
+    if key == "queue_priority":
+        return value if type(value) is str and value in _PUBLIC_QUEUE_PRIORITIES else None
+    if key == "enqueued_at":
+        return _public_enqueued_at(value)
+    raise ValueError("UNSUPPORTED_PRIORITY_SCALAR")
 
 
 def scheduling_key(row, timestamp):
@@ -84,11 +95,10 @@ def public_priority(row, timestamp):
             or snapshot.get("policy") != POLICY):
         return None
     tier = snapshot.get("tier")
-    queue_priority = snapshot.get("queue_priority")
-    enqueued_at = _public_enqueued_at(snapshot.get("enqueued_at"))
+    queue_priority = public_priority_scalar("queue_priority", snapshot.get("queue_priority"))
+    enqueued_at = public_priority_scalar("enqueued_at", snapshot.get("enqueued_at"))
     if (type(tier) is not int or not 0 <= tier <= 5
-            or type(queue_priority) is not str
-            or queue_priority not in _PUBLIC_QUEUE_PRIORITIES
+            or queue_priority is None
             or enqueued_at is None):
         return None
     source = snapshot.get("timestamp_source", "UNKNOWN")
