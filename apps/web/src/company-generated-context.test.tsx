@@ -42,6 +42,8 @@ const revisionOne = {
   approved_fact_ids: ['python'], approved_facts_sha256: '4'.repeat(64),
   review_state: 'APPROVED' as const, reviewed_at: '2026-12-16T01:00:00Z',
   created_at: '2026-12-16T00:00:00Z', profile_current: true,
+  content_integrity: 'VALID' as const, source_snapshot_integrity: 'VALID' as const,
+  source_support: 'SUPPORTED' as const, company_name_bound: true,
   user_reviewed: true, user_approved: true,
 };
 const revisionTwoPending = {
@@ -136,6 +138,33 @@ function apiError(code: string) {
 }
 
 describe('generated company context Company Sources panel', () => {
+  it.each([
+    ['missing approval', {user_approved: undefined}],
+    ['denied approval', {user_approved: false}],
+    ['stale profile', {profile_current: false}],
+    ['contradictory profile version', {profile_version: refreshedVersion}],
+    ['content mismatch', {content_integrity: 'MISMATCH'}],
+    ['snapshot mismatch', {source_snapshot_integrity: 'MISMATCH'}],
+    ['unverified identity', {identity_status: 'UNVERIFIED'}],
+    ['unsupported source', {source_support: 'UNSUPPORTED'}],
+    ['unbound company', {company_name_bound: false}],
+    ['missing integrity', {content_integrity: undefined}],
+  ])('does not claim active approval on %s readback', async (_description, change) => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `/profiles/profile-1/company-sources/source-1/generated-contexts?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, [{...revisionOne, ...change}]);
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+    const row = container.querySelector('[data-generated-revision="1"]')!;
+    expect(row.querySelector('.status-chip-degraded')?.textContent).toBe('Prior approval inactive');
+    expect(row.textContent).not.toContain('Reviewed and approved.');
+    expect(apiMock.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+  });
+
   it('loads only scoped GET readback, shows evidence, and keeps manual history and notes', async () => {
     apiMock.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === '/profiles/profile-1/companies/company-1/tracking') {

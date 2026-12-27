@@ -617,9 +617,14 @@ export function GeneratedCompanyContextPanel({
           const employerStatement = revision.source_snapshot.employer_statement;
           const companyNameUnbound = revision.company_name_bound === false;
           const approvalActive = revision.review_state === 'APPROVED'
-            && revision.source_support !== 'UNSUPPORTED'
-            && !companyNameUnbound
-            && revision.user_approved !== false;
+            && revision.user_approved === true
+            && revision.profile_current === true
+            && revision.profile_version === profileVersion
+            && revision.identity_status === 'VERIFIED'
+            && revision.content_integrity === 'VALID'
+            && revision.source_snapshot_integrity === 'VALID'
+            && revision.source_support === 'SUPPORTED'
+            && revision.company_name_bound === true;
           const pending = revision.review_state === 'PENDING';
           const label = approvalActive ? 'APPROVED' : {
             APPROVED: 'Prior approval inactive',
