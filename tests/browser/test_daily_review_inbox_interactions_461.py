@@ -93,17 +93,18 @@ class DailyReviewInboxInteractionBrowserTests(unittest.TestCase):
                         if message.type == "error" and not message.text.startswith(expected_resource_errors) else None)
 
                 page.goto(origin, wait_until="domcontentloaded")
-                page.evaluate("() => localStorage.setItem('mjobs-profile', ' fixture ')")
-                page.reload(wait_until="domcontentloaded")
-                dismiss_setup = page.get_by_role("button", name="Set up later", exact=True)
-                if dismiss_setup.is_visible():
-                    dismiss_setup.click()
-                page.get_by_role("button", name="Review Queue", exact=False).click()
                 inbox = page.get_by_role("region", name="Daily matched jobs inbox", exact=True)
-                invalid_alert = inbox.get_by_role("alert")
-                expect(invalid_alert).to_contain_text("The selected profile is not valid for the daily inbox.")
-                expect(invalid_alert).to_contain_text("Select a valid profile to load its inbox.")
-                expect(inbox.get_by_role("article")).to_have_count(0)
+                for invalid_profile in (" fixture ", ".."):
+                    page.evaluate("value => localStorage.setItem('mjobs-profile', value)", invalid_profile)
+                    page.reload(wait_until="domcontentloaded")
+                    dismiss_setup = page.get_by_role("button", name="Set up later", exact=True)
+                    if dismiss_setup.is_visible():
+                        dismiss_setup.click()
+                    page.get_by_role("button", name="Review Queue", exact=False).click()
+                    invalid_alert = inbox.get_by_role("alert")
+                    expect(invalid_alert).to_contain_text("The selected profile is not valid for the daily inbox.")
+                    expect(invalid_alert).to_contain_text("Select a valid profile to load its inbox.")
+                    expect(inbox.get_by_role("article")).to_have_count(0)
 
                 page.evaluate("() => localStorage.setItem('mjobs-profile', 'fixture')")
                 failed_once = {"used": False}

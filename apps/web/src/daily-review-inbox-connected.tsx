@@ -15,7 +15,8 @@ type ViewState = { scope: string; generation: number; batch: DailyReviewBatch | 
 
 function profileSegment(profileId: string): string {
   const value = profileId.trim();
-  if (!value || value !== profileId || value.length > 128 || /[\\/\u0000-\u001f\u007f]/.test(value)) {
+  if (!value || value !== profileId || value.length > 128 || value === '.' || value === '..' ||
+      /[\\/\u0000-\u001f\u007f]/.test(value)) {
     throw new Error('Invalid selected profile.');
   }
   return encodeURIComponent(value);
@@ -137,7 +138,13 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     const owned = controllers.current.get(scope) ?? new Set<AbortController>();
     owned.add(controller);
     controllers.current.set(scope, owned);
-    setState({ scope, generation: requestGeneration, batch: null, loading: true, error: null });
+    setState(previous => ({
+      scope,
+      generation: requestGeneration,
+      batch: previous.scope === scope ? previous.batch : null,
+      loading: true,
+      error: null,
+    }));
     void load(scope, profile, controller.signal).then(result => {
       if (!controller.signal.aborted && loadSequence.current === loadRequest &&
           activeScope.current === scope && decisionVersion.current === observedDecisionVersion) {

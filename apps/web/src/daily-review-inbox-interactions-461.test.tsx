@@ -124,6 +124,51 @@ describe('daily review inbox interaction gaps (#461)', () => {
     expect(queryByText(inbox(), 'Synthetic Interactions Engineer')).toBeNull();
   });
 
+  it('keeps a pending decision busy and its retry identity when refresh settles first and the write fails', async () => {
+    const batch = makeBatch();
+    let resolveRefresh!: (value: unknown) => void;
+    const pendingRefresh = new Promise<unknown>(resolve => { resolveRefresh = resolve; });
+    let rejectPut!: (error: unknown) => void;
+    const pendingPut = new Promise<unknown>((_resolve, reject) => { rejectPut = reject; });
+    let getCount = 0;
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') return pendingPut;
+      getCount += 1;
+      if (getCount === 1) return Promise.resolve(batch);
+      if (getCount === 2) return pendingRefresh;
+      return Promise.resolve(batch);
+    });
+
+    await render('profile-a', request);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    expect(getByRole(inbox(), 'button', { name: 'Mark reviewed' }).getAttribute('aria-busy')).toBe('true');
+
+    await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
+    expect(getCount).toBe(2);
+    await act(async () => {
+      resolveRefresh(batch);
+      await flushPromises();
+    });
+
+    expect(getByText(inbox(), 'Synthetic Interactions Engineer')).toBeTruthy();
+    expect(getByRole(inbox(), 'button', { name: 'Mark reviewed' }).getAttribute('aria-busy')).toBe('true');
+    expect(getByRole(inbox(), 'button', { name: 'Snooze' }).getAttribute('aria-disabled')).toBe('true');
+
+    await act(async () => {
+      rejectPut(new Error('temporary synthetic write failure'));
+      await flushPromises();
+    });
+    expect(getByRole(inbox(), 'alert').textContent).toContain('The review choice could not be saved. Try again.');
+    expect(getByText(inbox(), 'Synthetic Interactions Engineer')).toBeTruthy();
+
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    const writes = request.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(writes).toHaveLength(2);
+    expect(JSON.parse(String(writes[0][1]?.body)).request_id).toBe(
+      JSON.parse(String(writes[1][1]?.body)).request_id,
+    );
+  });
+
   it('fails closed on an inverted cutoff window or a has_more batch without items', async () => {
     const cases = [
       {
@@ -167,7 +212,7 @@ describe('daily review inbox interaction gaps (#461)', () => {
 
   it('fails closed for an invalid selected profile without throwing or issuing requests', async () => {
     const request = vi.fn(async (): Promise<unknown> => makeBatch());
-    for (const invalidProfile of [' profile-a ', 'bad/profile', 'bad\nprofile', 'x'.repeat(129)]) {
+    for (const invalidProfile of [' profile-a ', 'bad/profile', 'bad\nprofile', '.', '..', 'x'.repeat(129)]) {
       await render(invalidProfile, request);
       const region = inbox();
       expect(getByRole(region, 'alert').textContent, invalidProfile).toContain(
