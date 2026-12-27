@@ -274,6 +274,7 @@ function describe(artifact:KitArtifact) {
 export function ApplicationKitReviewView({
   manifest, error, loading, onPrepare, onDownload = downloadApplicationKitManifest,
   profileId = '', applicationId = '', onDownloadArtifact, downloadingKey = null, downloadError = null,
+  readbackError = false, onRetryReadback,
 }:{
   manifest:ApplicationKitManifest|null;
   error:string|null;
@@ -285,6 +286,8 @@ export function ApplicationKitReviewView({
   onDownloadArtifact?:(download:ApplicationKitArtifactDownload)=>void;
   downloadingKey?:string|null;
   downloadError?:string|null;
+  readbackError?:boolean;
+  onRetryReadback?:()=>void;
 }) {
   const downloadsByArtifact = new Map<string,ApplicationKitArtifactDownload[]>();
   for (const download of applicationKitArtifactDownloads(manifest, profileId, applicationId)) {
@@ -299,6 +302,8 @@ export function ApplicationKitReviewView({
       {loading ? 'Preparing kit…' : 'Prepare kit for review'}
     </button>
     {error ? <p role="alert">{error}</p> : null}
+    {readbackError ? <div><p role="alert">The saved application kit could not be loaded. Try again.</p>
+      <button type="button" onClick={onRetryReadback}>Retry loading saved kit</button></div> : null}
     {downloadError ? <p role="alert">{downloadError}</p> : null}
     {manifest ? <>
       {manifest.manifest_version ? <p role="status">
@@ -356,6 +361,8 @@ export function ApplicationKitReview({
   const [error, setError] = useState<string|null>(null);
   const [downloadError, setDownloadError] = useState<string|null>(null);
   const [downloadingKey, setDownloadingKey] = useState<string|null>(null);
+  const [readbackError, setReadbackError] = useState(false);
+  const [readbackAttempt, setReadbackAttempt] = useState(0);
   const requestSequence = useRef(0);
   const downloadSequence = useRef(0);
   const manifestBindingKey = manifest
@@ -376,21 +383,30 @@ export function ApplicationKitReview({
   useEffect(() => {
     const sequence = ++requestSequence.current;
     let active = true;
+    setReadbackError(false);
     api<ApplicationKitManifest>(applicationKitLatestManifestPath(profileId, applicationId))
       .then(result => {
         if (!active || requestSequence.current !== sequence) return;
         if (result.mode === 'PREPARATION_ONLY'
             && result.submission_authorized === false
             && result.send_authorized === false) setManifest(result);
+        else setReadbackError(true);
       })
-      .catch(() => { /* No persisted kit exists yet; Prepare remains available. */ });
+      .catch((failure:unknown) => {
+        if (!active || requestSequence.current !== sequence) return;
+        const missing = typeof failure === 'object' && failure !== null
+          && 'status' in failure && failure.status === 404
+          && 'code' in failure && failure.code === 'APPLICATION_KIT_MANIFEST_NOT_FOUND';
+        if (!missing) setReadbackError(true);
+      });
     return () => { active = false; };
-  }, [profileId, applicationId]);
+  }, [profileId, applicationId, readbackAttempt]);
 
   async function prepare() {
     const sequence = ++requestSequence.current;
     setLoading(true);
     setError(null);
+    setReadbackError(false);
     try {
       const result = await api<ApplicationKitManifest>(
         applicationKitManifestPath(profileId, applicationId), { method: 'POST' },
@@ -439,6 +455,7 @@ export function ApplicationKitReview({
 
   return <ApplicationKitReviewView manifest={manifest} error={error} loading={loading}
     onPrepare={prepare} profileId={profileId} applicationId={applicationId}
+    readbackError={readbackError} onRetryReadback={() => setReadbackAttempt(attempt => attempt + 1)}
     onDownloadArtifact={download => void downloadArtifact(download)}
     downloadingKey={downloadingKey} downloadError={downloadError}/>;
 }
