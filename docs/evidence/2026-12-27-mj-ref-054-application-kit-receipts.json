@@ -1,0 +1,119 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REF-054-APPLICATION-KIT-RECEIPTS-20261227",
+  "requirement_id": "MJ-REF-054",
+  "github_issue": 465,
+  "recorded_at_utc": "2026-12-27T23:07:59Z",
+  "scope": "Recovered original headless Chromium and disposable PostgreSQL 17 command/results receipts with source bindings and cleanup for tested source 05214ca1e64550f6ff93bedad568a86b017211f7 and exact head e4e444d8e848516872b62c1148205fc52251db78. Local synthetic only; no provider, external submission, scan, window/dialog, host change or deployment.",
+  "source_bindings": {
+    "protected_base_main": "a1c66ff5db7bbe88622dc9fea73140ca28c009c1",
+    "original_test_source_commit": "05214ca1e64550f6ff93bedad568a86b017211f7",
+    "original_test_source_tree": "5a006f2b22faeaaf971c08b83cb9ce28748ca795",
+    "exact_head_before_no_go_commit": "e4e444d8e848516872b62c1148205fc52251db78",
+    "exact_head_before_no_go_tree": "b913d08b7652e570fcd615a2f1d0e0f9ff5e6d53",
+    "workspace": "H:/DEV/Orca/workspaces/MJobs/sweep-1255-465",
+    "runtime_pins": {
+      "python": "3.12.10",
+      "pytest": "9.2.0",
+      "node": "v27.0.0-alpha.0.0.0",
+      "npm": "12.2.3",
+      "git": "2.56.1.windows.2",
+      "vite": "8.4.4",
+      "vitest": "5.0.3",
+      "postgres_image": "sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f",
+      "postgres_image_ref": "postgres:17"
+    }
+  },
+  "chronology_correction": {
+    "requirement_id": "MJ-REQ-137",
+    "issue": 138,
+    "issue_state": "CLOSED",
+    "issue_closed_at_utc": "2026-12-24T17:11:59Z",
+    "matrix_at_db234fbbe19f14575f0f0a992c598088c47ee01e": "PARTIAL",
+    "actual_pass_promotion_commit": "075795991cf0def5318627df92fb781b3f8aa8fd",
+    "actual_pass_promotion_parent": "db234fbbe19f14575f0f0a992c598088c47ee01e",
+    "actual_pass_promotion_tree": "17387f4f319b5f170859f4716851d39930a46408",
+    "actual_pass_promotion_subject": "docs(planning): reconcile CAPABILITY_MATRIX.json for 55 closed issues",
+    "historical_evidence_record": "docs/evidence/2026-12-24-mj-req-137-postgres-replay-browser.json",
+    "historical_evidence_note": "Its criteria_comparison records all four criteria PASS on tested revision 35c1d0645a3fe972f10a1ee4c7db1f63a7a94d43, while its top-level status remains PARTIAL and its limitation states matrices were not changed in that commit; the later promotion commit 075795991cf0def5318627df92fb781b3f8aa8fd and docs/evidence/2026-12-25-capability-matrix-reconciliation.md are the actual canonical PASS promotion."
+  },
+  "receipts": [
+    {
+      "receipt_id": "headless-original-source-05214ca1",
+      "kind": "headless_chromium",
+      "source_commit": "05214ca1e64550f6ff93bedad568a86b017211f7",
+      "source_tree": "5a006f2b22faeaaf971c08b83cb9ce28748ca795",
+      "working_directory": "H:/DEV/Orca/workspaces/MJobs/sweep-1255-465",
+      "command": "python -m pytest -q -p no:cacheprovider tests/browser/test_application_kit_manifest_465.py tests/browser/test_application_kit_downloads_465.py tests/browser/test_application_kit_download_failures_465.py tests/browser/test_application_kit_prepare_recovery_465.py tests/browser/test_application_kit_readback_recovery_465.py tests/browser/test_application_kit_durable_reopen_465.py",
+      "environment": {
+        "MJOBS_465_SCREENSHOT_DIR": null,
+        "browser": "Playwright headless Chromium, built apps/web/dist, loopback-only",
+        "web_dist_assets": {
+          "index-CQcYaQye.css": {
+            "bytes": 266940,
+            "sha256": "ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+          },
+          "index-BXqDGoo8.js": {
+            "bytes": 1836205,
+            "sha256": "b106eecfe56a769bbbb68e5da4ff2e640442e3bee13faf761ad6681f0bc67dc4"
+          }
+        }
+      },
+      "result": "6 passed in 43.08s",
+      "exit_code": 0,
+      "cleanup": "All six browser tests completed with no skips; each case uses a temporary directory SQLite/output fixture and closes its loopback uvicorn server and Chromium context in test teardown/finally. No screenshot files were written (MJOBS_465_SCREENSHOT_DIR unset) and working status remained clean."
+    },
+    {
+      "receipt_id": "headless-exact-head-e4e444d8",
+      "kind": "headless_chromium",
+      "source_commit": "e4e444d8e848516872b62c1148205fc52251db78",
+      "source_tree": "b913d08b7652e570fcd615a2f1d0e0f9ff5e6d53",
+      "working_directory": "H:/DEV/Orca/workspaces/MJobs/sweep-1255-465",
+      "command": "python -m pytest -q -p no:cacheprovider tests/browser/test_application_kit_manifest_465.py tests/browser/test_application_kit_downloads_465.py tests/browser/test_application_kit_download_failures_465.py tests/browser/test_application_kit_prepare_recovery_465.py tests/browser/test_application_kit_readback_recovery_465.py tests/browser/test_application_kit_durable_reopen_465.py",
+      "environment": {
+        "MJOBS_465_SCREENSHOT_DIR": null,
+        "browser": "Playwright headless Chromium, built apps/web/dist, loopback-only"
+      },
+      "result": "6 passed in 50.04s",
+      "exit_code": 0,
+      "cleanup": "Same temporary SQLite/output directories, loopback server shutdown, Chromium close and no-file screenshot mode; no persistent process or fixture was left running."
+    },
+    {
+      "receipt_id": "postgresql-original-source-05214ca1",
+      "kind": "disposable_postgresql_17",
+      "source_commit": "05214ca1e64550f6ff93bedad568a86b017211f7",
+      "source_tree": "5a006f2b22faeaaf971c08b83cb9ce28748ca795",
+      "working_directory": "H:/DEV/Orca/workspaces/MJobs/sweep-1255-465",
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- python -m pytest -q -p no:cacheprovider tests/integration/test_application_kit_manifest_postgres_465.py",
+      "fixture": {
+        "project": "mjobs-fixture-1a9a2de81b38",
+        "container_id": "1ddc80732f1f4122418f1092ae3022d1182d2e6cdeb70bfacacac1f9652e6f14",
+        "image": "sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f",
+        "ttl_minutes": 5,
+        "published_loopback": "127.0.0.1:30530"
+      },
+      "result": "4 passed, 6 subtests passed in 7.66s",
+      "exit_code": 0,
+      "cleanup": "Fixture guard reported 'Disposed PostgreSQL fixture mjobs-fixture-1a9a2de81b38' with guard_exit=0 and post-run 'python -m tools.dev_fixture_guard audit' printed no running fixture; each case creates a private application_kit_465_* schema and drops it with CASCADE in tearDown."
+    },
+    {
+      "receipt_id": "postgresql-exact-head-e4e444d8",
+      "kind": "disposable_postgresql_17",
+      "source_commit": "e4e444d8e848516872b62c1148205fc52251db78",
+      "source_tree": "b913d08b7652e570fcd615a2f1d0e0f9ff5e6d53",
+      "working_directory": "H:/DEV/Orca/workspaces/MJobs/sweep-1255-465",
+      "command": "python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- python -m pytest -q -p no:cacheprovider tests/integration/test_application_kit_manifest_postgres_465.py",
+      "fixture": {
+        "project": "mjobs-fixture-cba3c7737082",
+        "container_id": "808ff30d52e6e76caffe3fb93e53c64cc199ed309cb2a89a1741ce88f4d35cb1",
+        "image": "sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f",
+        "ttl_minutes": 5,
+        "published_loopback": "127.0.0.1:53912"
+      },
+      "result": "4 passed, 6 subtests passed in 17.05s",
+      "exit_code": 0,
+      "cleanup": "Fixture guard reported 'Disposed PostgreSQL fixture mjobs-fixture-cba3c7737082' with guard_exit=0 and post-run audit printed no running fixture; private application_kit_465_* schemas were dropped CASCADE in each case tearDown."
+    }
+  ],
+  "remained_after_recovery": "Exact head e4e444d8e848516872b62c1148205fc52251db78 is NO-GO; remote draft PR #2350 stays at that head with Refs #465 and no remote mutation. Fresh independent exact-head review and one-use secret-scan grant remain pending on the final local correction candidate."
+}

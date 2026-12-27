@@ -1,6 +1,7 @@
 # Acceptance evidence: #465 / MJ-REF-054 Application Kit
 
-Recorded 2026-12-27 UTC. Tested source revision
+Recorded 2026-12-27 UTC; chronology and receipt correction recorded after
+NO-GO on `e4e444d8e848516872b62c1148205fc52251db78`. Tested source revision
 `05214ca1e64550f6ff93bedad568a86b017211f7` (tree
 `5a006f2b22faeaaf971c08b83cb9ce28748ca795`) on
 `MulattoTech/sweep-1255-465`. It is based on protected main
@@ -10,6 +11,10 @@ from `09a22822a5`, `72f45b0837`, `0cbf5b5916`, `1aba252bc8` and `53b1b7ff81`.
 Only synthetic local data was used. External application submission and
 provider calls remained off; no real employer transaction, paid service,
 window/dialog, host change, deployment or destructive cleanup was performed.
+The prior exact head `e4e444d8e848516872b62c1148205fc52251db78` (tree
+`b913d08b7652e570fcd615a2f1d0e0f9ff5e6d53`) is NO-GO; draft PR #2350 remains
+at that remote head as a draft with `Refs #465` only, and this local correction
+candidate makes no remote mutation or scan.
 
 ## Criteria decision
 
@@ -25,20 +30,22 @@ All issue prerequisites are recorded `PASS` in the canonical matrices:
 `MJ-REQ-094`, `MJ-REQ-095`, `MJ-REQ-096`, `MJ-REQ-100`, `MJ-REQ-121`,
 `MJ-REQ-136`, `MJ-REQ-137`, `MJ-REQ-197` and `MJ-REF-024`.
 
-`MJ-REQ-137` is recorded `PASS` in `planning/CAPABILITY_MATRIX.json` on main
-`db234fbbe19f14575f0f0a992c598088c47ee01e`, which is an ancestor of this
-tested revision (`git merge-base --is-ancestor db234fbbe19f14575f0f0a992c598088c47ee01e HEAD`
-exited 0); issue #138 is `CLOSED` at `2026-12-24T17:11:59Z`. The historical
+`MJ-REQ-137` chronology verified from Git history: on main
+`db234fbbe19f14575f0f0a992c598088c47ee01e`, `planning/CAPABILITY_MATRIX.json`
+shows `MJ-REQ-137` as `PARTIAL` (its incomplete invalid-edge/PostgreSQL note
+was still current there). The actual canonical `PASS` promotion is commit
+`075795991cf0def5318627df92fb781b3f8aa8fd` (`docs(planning): reconcile
+CAPABILITY_MATRIX.json for 55 closed issues`), whose parent is
+`db234fbbe19f14575f0f0a992c598088c47ee01e` and which is an ancestor of this
+tested revision; it adds the PostgreSQL/replay/browser evidence links and the
+`docs/evidence/2026-12-25-capability-matrix-reconciliation.md` acceptance
+record. Issue #138 is `CLOSED` at `2026-12-24T17:11:59Z`. The historical
 record `docs/evidence/2026-12-24-mj-req-137-postgres-replay-browser.json`
 contains all four criteria as `PASS` (including guarded PostgreSQL 17
-concurrency/replay and headless Chromium confirmation consumers) but still
-carries its earlier top-level `"status": "PARTIAL"` and a limitation that the
-matrices were not changed in that commit. The later
-`docs/evidence/2026-12-25-capability-matrix-reconciliation.md` and
-`planning/REQUIREMENT_INDEX.json` record the accepted promotion of MJ-REQ-137
-to `PASS`. That chronology is preserved here; the older JSON is not relabeled
-as a PASS acceptance record. `MJ-REQ-100` / issue #101 is `CLOSED` at
-`2026-12-25T14:42:40Z`.
+concurrency/replay and headless Chromium confirmation consumers) while its
+top-level `"status": "PARTIAL"` and limitation preserve the earlier snapshot;
+the older JSON is not relabeled as a PASS acceptance record.
+`MJ-REQ-100` / issue #101 is `CLOSED` at `2026-12-25T14:42:40Z`.
 
 ## New local tests added for durable ordinary recovery
 
@@ -69,6 +76,11 @@ Vite 8.4.4 / Vitest 5.0.3 from the existing locked `apps/web` install
 (`requirements.lock` and web lockfile unchanged). No dependency install or
 lockfile change was made.
 
+Original headless Chromium and disposable PostgreSQL 17 command/results
+receipts with source bindings, runtime pins, fixture/container identities and
+cleanup proof are recovered in
+`docs/evidence/2026-12-27-mj-ref-054-application-kit-receipts.json`.
+
 | Command | Result on `05214ca1e64550f6ff93bedad568a86b017211f7` |
 | --- | --- |
 | `python -m pytest -q -p no:cacheprovider tests/unit/test_application_kit_manifest_465.py tests/unit/test_application_kit_manifest_route_465.py tests/unit/test_application_kit_binding_integrity_465.py tests/unit/test_application_kit_durable_paths_465.py tests/unit/test_application_kit_generation_465.py tests/unit/test_application_kit_generation_rejection_465.py tests/unit/test_application_kit_historical_recovery_465.py tests/integration/test_application_kit_manifest_migration_465.py` | 40 passed in 30.15s |
@@ -82,14 +94,22 @@ lockfile change was made.
 Acceptance record/planning checks were run after updating the reference-gap
 matrix and are recorded with the final docs commit in the PR body. The local
 `main` ref was not edited and no shared or malformed Orca ref was touched.
+Held #391 verification: all 16 source paths recorded in
+`docs/evidence/2026-12-24-mj-ref-021-company-workspace-acceptance.json` have
+identical Git blob hashes between protected base
+`a1c66ff5db7bbe88622dc9fea73140ca28c009c1` and this branch; the changed-path
+list contains no #391 company workspace/context path and no #2299 UI shell
+(`apps/web/src/main.tsx`, shared shells/tokens) path.
 
 ## Limits and skipped work
 
-- Hosted **CI / required**, independent exact-head review and a hosted scan
-  remain pending coordinator publication/timing and fresh budgets; no push or
-  PR mutation was made before those gates.
-- Gitleaks was NOT_RUN because no scan grant was provided in this assignment;
-  no paid service, CodeQL, Docker/WSL restart or deployment was used.
+- Exact head `e4e444d8e848516872b62c1148205fc52251db78` is NO-GO; draft PR #2350
+  remains draft and `Refs #465`. Hosted **CI / required**, independent
+  exact-head review and a one-use secret-scan grant remain pending on the final
+  local correction candidate; no remote mutation was made.
+- Gitleaks was NOT_RUN because no explicit one-use scan grant was provided in
+  this assignment; no paid service, CodeQL, Docker/WSL restart or deployment
+  was used.
 - Full `tests/unit`, full browser suite, Redis/RQ runtime and real
   ATS/provider/live-deployment checks are NOT_RUN for this slice. Real external
   application submission remains OFF.
