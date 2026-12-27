@@ -159,6 +159,16 @@ def validate_ats_migration_configuration(
         endpoint = contract.build_endpoint(tenant, DEFAULT_SOURCE_ADAPTER_REGISTRY)
     except (TypeError, ValueError):
         raise ValueError("ATS_MIGRATION_CONFIGURATION_INVALID") from None
+    from services.ats_detection.detector import detect_ats
+
+    try:
+        detection = detect_ats(normalized_career, str(html or ""))
+    except (ValueError, RecursionError):
+        raise ValueError("ATS_MIGRATION_VALIDATION_FAILED") from None
+    if detection.status == "AMBIGUOUS":
+        raise ValueError("ATS_MIGRATION_AMBIGUOUS")
+    if detection.status != "MATCH" or detection.provider != provider:
+        raise ValueError("ATS_MIGRATION_DETECTION_MISMATCH")
     if (
         previous_provider == provider
         and previous_source.get("tenant") == tenant
@@ -615,6 +625,11 @@ def evaluate_preserved_ats_enrollment(
         raise ValueError("COMPANY_SOURCE_NOT_FOUND")
     previous = dict(previous_row)
     if (
+        previous["collection_strategy"] != "API"
+        or public_ats_provider_contract(previous["provider"]) is None
+    ):
+        raise ValueError("ATS_MIGRATION_SOURCE_UNSUPPORTED")
+    if (
         previous["provider"] == provider
         and previous["tenant"] == tenant
         and previous["endpoint"] == endpoint
@@ -632,11 +647,6 @@ def evaluate_preserved_ats_enrollment(
         }
     if not isinstance(operation_id, str) or not operation_id:
         raise ValueError("ATS_MIGRATION_OPERATION_REQUIRED")
-    if (
-        previous["collection_strategy"] != "API"
-        or public_ats_provider_contract(previous["provider"]) is None
-    ):
-        raise ValueError("ATS_MIGRATION_SOURCE_UNSUPPORTED")
     validation = validate_ats_migration_configuration(
         career_url=normalized_career,
         html=html,
@@ -858,6 +868,7 @@ def approve_ats_migration(
         if (
             operation is None
             or operation["state"] != "BLOCKED"
+            or operation["cancel_requested"]
             or operation["error"] != "COMPANY_SOURCE_MIGRATION_REVIEW_REQUIRED"
             or operation["attempt_count"] != operation_attempt
         ):
@@ -1162,6 +1173,7 @@ def list_pending_ats_migration_proposals(store, limit=25):
                 continue
             if (
                 operation["state"] != "BLOCKED"
+                or operation["cancel_requested"]
                 or operation["error"]
                 != "COMPANY_SOURCE_MIGRATION_REVIEW_REQUIRED"
                 or operation["attempt_count"]

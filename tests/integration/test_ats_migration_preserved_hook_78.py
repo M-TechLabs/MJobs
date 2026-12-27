@@ -96,6 +96,16 @@ class PreservedAtsEnrollmentHook78Tests(unittest.TestCase):
                 operation_id="projected-operation",
                 html=AMBIGUOUS_LEVER_HTML,
             )
+        with self.assertRaisesRegex(
+            ValueError, "ATS_MIGRATION_AMBIGUOUS"
+        ):
+            self._evaluate_lever(
+                operation_id="projected-operation",
+                html=(
+                    '<div data-ats-provider="greenhouse"></div>'
+                    + LEVER_CAREERS_HTML
+                ),
+            )
         with patch.object(
             Lever,
             "_get",
@@ -393,6 +403,49 @@ class PreservedAtsEnrollmentHook78Tests(unittest.TestCase):
         self.assertEqual(
             self._pending_reviews(self.store, self.bound["id"]), []
         )
+
+    def test_cancelled_blocked_operation_refuses_approval_and_preserves_source_after_reopen(self):
+        operation_id, attempt = self._claim_rediscovery()
+        history = self._history_rows(self.store)
+        outcome = self._evaluate_lever(operation_id=operation_id)
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        self._block_operation(self.store, operation_id)
+        with self.store.engine.begin() as connection:
+            connection.execute(
+                update(m.operations)
+                .where(m.operations.c.id == operation_id)
+                .values(cancel_requested=True)
+            )
+        with self.assertRaisesRegex(
+            ValueError, "ATS_MIGRATION_OPERATION_STALE"
+        ):
+            approve_ats_migration(
+                self.store,
+                outcome["proposal_id"],
+                outcome["proposal_digest"],
+                expected_source_id=self.bound["id"],
+                expected_source_version=outcome["source_version"],
+                operation_id=operation_id,
+                operation_attempt=attempt,
+                approved=True,
+            )
+        self.assertEqual(
+            list_pending_ats_migration_proposals(self.store, 10), []
+        )
+        with self.store.engine.connect() as connection:
+            source = dict(
+                connection.execute(
+                    select(m.company_sources).where(
+                        m.company_sources.c.id == self.bound["id"]
+                    )
+                ).mappings().one()
+            )
+        self.assertTrue(source["enabled"])
+        self.assertEqual(self._history_rows(self.store), history)
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        self.assertEqual(self._history_rows(self.store), history)
 
 
 if __name__ == "__main__":
