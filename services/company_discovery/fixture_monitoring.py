@@ -19,6 +19,7 @@ from services.company_discovery.monitoring import (
     FIELDS, company_discovery_profile_on, source_version,
 )
 from services.discovery.pause import COMPANY_PAUSED_CODE, is_company_paused
+from services.operations.profile_scope import operation_profile_scope
 from workers.dispatch import enqueue_operation
 
 
@@ -169,6 +170,81 @@ def read_fixture_monitoring(store, origin, profile_id, source_id):
             raise ValueError('FIXTURE_MONITOR_PROFILE_SOURCE_MISMATCH')
         _validate(connection, origin, monitor)
         return _public(monitor)
+
+
+def read_fixture_monitoring_history(store, origin, profile_id, source_id):
+    """Check the same profile history as the observer without exposing row params."""
+    with store.engine.connect() as connection:
+        _authority(connection, origin, profile_id, source_id)
+        operations = m.operations
+        scope = operation_profile_scope(profile_id, dialect_name=connection.dialect.name)
+        rows = list(connection.execute(select(
+            operations.c.id, operations.c.entity_id,
+            operations.c.params['fixture_source_id'].as_string().label('fixture_source_id'),
+        ).where(scope).limit(100)))
+        if len(rows) == 100:
+            return dict(truncated=True, operation_ids=[])
+        return dict(truncated=False, operation_ids=[
+            row.id for row in rows if row.entity_id == source_id or row.fixture_source_id == source_id
+        ])
+
+
+def read_fixture_monitoring_operation(store, origin, profile_id, source_id, operation_id):
+    """Read the current reviewed fixture operation and its bounded scheduler binding."""
+    with store.engine.connect() as connection:
+        _workspace(connection)
+        monitoring, operations = m.company_source_monitoring, m.operations
+        # The receipt pointer and operation state must come from the same snapshot.
+        pair = connection.execute(select(monitoring, operations).select_from(
+            monitoring.join(operations, monitoring.c.operation_id == operations.c.id)
+        ).where(monitoring.c.id == source_id, operations.c.id == operation_id)).mappings().one_or_none()
+        if pair is None:
+            raise ValueError('FIXTURE_MONITOR_RECORD_NOT_FOUND')
+        monitor = {column.name: pair[column] for column in monitoring.c}
+        binding = monitor['source_snapshot'].get('fixture', {})
+        if binding.get('profile_id') != profile_id or monitor['authorization'] != 'USER_REVIEWED':
+            raise ValueError('FIXTURE_MONITOR_RECORD_NOT_FOUND')
+        _validate(connection, origin, monitor)
+        operation = {column.name: pair[column] for column in operations.c}
+        params = operation['params']
+        if (operation['kind'] != 'COMPANY_DISCOVER' or operation['entity_id'] != source_id
+                or not isinstance(params, dict)):
+            raise ValueError('FIXTURE_MONITOR_OPERATION_INVALID')
+
+        predecessor = params.get('predecessor_operation_id')
+        scheduled_for = params.get('scheduled_for')
+        if predecessor is not None:
+            if (not isinstance(predecessor, str) or not re.fullmatch(r'[a-f0-9]{64}', predecessor)
+                    or predecessor == operation_id):
+                raise ValueError('FIXTURE_MONITOR_OPERATION_INVALID')
+            prior = _row(connection, operations, predecessor)
+            prior_params = prior['params']
+            if (prior['kind'] != 'COMPANY_DISCOVER' or prior['entity_id'] != source_id
+                    or not isinstance(prior_params, dict) or prior_params.get('profile_id') != profile_id
+                    or prior_params.get('fixture_monitoring') != MARKER
+                    or prior_params.get('fixture_source_id') != source_id):
+                raise ValueError('FIXTURE_MONITOR_OPERATION_INVALID')
+        if (not isinstance(scheduled_for, str) or len(scheduled_for) > 40
+                or _instant(scheduled_for).isoformat() != scheduled_for):
+            raise ValueError('FIXTURE_MONITOR_OPERATION_INVALID')
+        expected = dict(fixture_monitoring=MARKER, fixture_source_id=source_id,
+            profile_id=profile_id, profile_version=binding['profile_version'],
+            fixture_origin=binding['origin'], monitoring_revision=monitor['revision'],
+            source_version=source_version(monitor['source_snapshot']), scheduled_for=scheduled_for,
+            predecessor_operation_id=predecessor, fetch_mode='FIXTURE')
+        if params != expected or type(params['monitoring_revision']) is not int:
+            raise ValueError('FIXTURE_MONITOR_OPERATION_INVALID')
+        if monitor['status'] == 'SCHEDULED' and operation['state'] != 'COMPLETED':
+            if scheduled_for != monitor['next_due']:
+                raise ValueError('FIXTURE_MONITOR_OPERATION_INVALID')
+        elif (monitor['status'] != 'HEALTHY' or monitor['completed_operation_id'] != operation_id
+                or not fixture_refresh_saved(connection, operation)):
+            raise ValueError('FIXTURE_MONITOR_OPERATION_INVALID')
+
+        fields = ('id', 'kind', 'entity_id', 'state', 'attempt_count', 'cancel_requested',
+                  'started_at', 'completed_at')
+        return {**{key: operation[key] for key in fields}, 'params': expected,
+                'error': None if operation['error'] is None else 'FIXTURE_MONITOR_OPERATION_ERROR'}
 
 
 def schedule_fixture_sources(store, origin, at=None):
