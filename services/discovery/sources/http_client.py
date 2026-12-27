@@ -412,8 +412,21 @@ class SourceHttpClient:
 
         remaining_budget = getattr(self.check, "remaining_seconds", None)
         request_timeout = float(self.request_timeout)
+        budget_deadline = None
+        budget_limited_timeout = False
         if callable(remaining_budget):
-            request_timeout = min(request_timeout, remaining_budget())
+            if policy.late_rate_admission:
+                request_timeout = min(request_timeout, remaining_budget())
+            else:
+                remaining = remaining_budget()
+                if remaining <= 0:
+                    # Preserve an authoritative local stop before reporting
+                    # the exhausted local budget; never dispatch on it.
+                    request_check()
+                    raise self._budget_exhausted()
+                budget_deadline = time.monotonic() + remaining
+                budget_limited_timeout = remaining <= request_timeout
+                request_timeout = min(request_timeout, remaining)
         if absolute_deadline is not None:
             request_timeout = min(request_timeout, max(0.001, absolute_deadline - time.monotonic()))
 
@@ -458,8 +471,6 @@ class SourceHttpClient:
             watcher = threading.Thread(target=watch_cancellation,
                                        name=self.watcher_name, daemon=True)
             watcher.start()
-            budget_deadline = None
-            budget_limited_timeout = False
             try:
                 try:
                     if policy.late_rate_admission:
@@ -484,6 +495,16 @@ class SourceHttpClient:
                                 raise self._budget_exhausted()
                             budget_limited_timeout = available <= request_timeout
                             request_timeout = min(request_timeout, available)
+                        if absolute_deadline is not None:
+                            request_timeout = min(request_timeout, max(
+                                0.001, absolute_deadline - time.monotonic()))
+                    elif budget_deadline is not None:
+                        available = budget_deadline - time.monotonic()
+                        if available <= 0:
+                            request_check()
+                            raise self._budget_exhausted()
+                        budget_limited_timeout = available <= request_timeout
+                        request_timeout = min(request_timeout, available)
                         if absolute_deadline is not None:
                             request_timeout = min(request_timeout, max(
                                 0.001, absolute_deadline - time.monotonic()))
@@ -646,22 +667,27 @@ class SourceHttpClient:
                                 raise cancellation_errors[0]
                         raise
                     request_check()
+                    if cancellation_errors:
+                        raise cancellation_errors[0]
+                    if (budget_limited_timeout and budget_deadline is not None
+                            and time.monotonic() >= budget_deadline):
+                        raise self._budget_exhausted() from exc
                     self._log("SOURCE_TIMEOUT", retry_seconds=120)
                     raise SourceError("SOURCE_TIMEOUT", retry_seconds=120) from exc
                 except httpx.HTTPError as exc:
                     if cancellation_errors:
                         raise cancellation_errors[0]
+                    budget_expired = (
+                        budget_deadline is not None
+                        and time.monotonic() >= budget_deadline
+                    )
+                    deadline_expired = (
+                        absolute_deadline is not None
+                        and time.monotonic() >= absolute_deadline
+                    )
                     if policy.raw_transport_errors:
                         # Cancellation and the local deadline still win over a
                         # late transport error, just as for timeout exceptions.
-                        budget_expired = (
-                            budget_deadline is not None
-                            and time.monotonic() >= budget_deadline
-                        )
-                        deadline_expired = (
-                            absolute_deadline is not None
-                            and time.monotonic() >= absolute_deadline
-                        )
                         if budget_expired or deadline_expired:
                             request_check()
                             if cancellation_errors:
@@ -681,6 +707,12 @@ class SourceHttpClient:
                                 raise cancellation_errors[0]
                         raise
                     request_check()
+                    if cancellation_errors:
+                        raise cancellation_errors[0]
+                    if budget_expired:
+                        raise self._budget_exhausted() from exc
+                    if deadline_expired:
+                        raise SourceError("SOURCE_TIME_LIMIT") from exc
                     self._log("SOURCE_NETWORK_ERROR", retry_seconds=120)
                     raise SourceError("SOURCE_NETWORK_ERROR", retry_seconds=120) from exc
             except BaseException:
