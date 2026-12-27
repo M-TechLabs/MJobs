@@ -116,3 +116,113 @@ def test_kit_generates_four_artifacts_and_retries_only_failed_answer_export(tmp_
         assert len(connection.execute(select(m.documents)).all()) == 3
         assert connection.execute(select(m.applications.c.state)).scalar_one() == "PREPARED"
     store.engine.dispose()
+
+
+def test_failed_edited_answer_export_never_binds_prior_export_to_new_kit(tmp_path):
+    store = Store(f"sqlite:///{(tmp_path / 'kit.db').as_posix()}")
+    store.migrate()
+    store.bind_workspace_mode("FIXTURE")
+    profile_version = store.save_profile(dict(PROFILE))
+    app_id = identity("job", "fixture")
+    with store.engine.begin() as connection:
+        upsert(connection, m.companies, {"id": "co", "name": "Synthetic Co", "domain": "example.invalid"})
+        upsert(connection, m.jobs, {
+            "id": "job", "company_id": "co", "requisition": "r", "title": "Engineer",
+            "description": "Responsibilities: Build and maintain Python services.", "skills": ["Python"], "location": "Remote", "remote_type": "REMOTE",
+        })
+        upsert(connection, m.routes, {
+            "id": "route", "job_id": "job", "company_id": "co", "provider": "mock-ats",
+            "tenant": "t", "requisition": "r", "url": "http://127.0.0.1:1/jobs/r",
+        })
+        connection.execute(m.applications.insert().values(
+            id=app_id, job_id="job", route_id="route", profile_id="fixture",
+            profile_version=profile_version, state="PREPARED", target="MOCK",
+            fact_ids=[], trace=[], created_at="2026-12-18T00:00:00Z",
+        ))
+    verify_job_company(store, {"id": "job", "company_id": "co", "company": "Synthetic Co"})
+    set_application_pipeline_status(store, "fixture", app_id, "APPLIED", "kit-status")
+    output = tmp_path / "artifacts"
+    base = f"/profiles/fixture/applications/{app_id}"
+    url = base + "/application-kit-manifest"
+    question = "Preferred working language?"
+    first_answer = "English fixture"
+    edited_answer = "English and Spanish fixture"
+    first_bytes = f"Question: {question}\nAnswer: {first_answer}\n".encode("utf-8")
+
+    def request(text):
+        return {"generate": True, "answers": [
+            {"question": question, "text": text, "reviewed": True},
+        ]}
+
+    with TestClient(create_app(store, "http://127.0.0.1:1", output,
+                              "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as client:
+        first_response = client.post(url, json=request(first_answer))
+        assert first_response.status_code == 200, first_response.text
+        first = first_response.json()
+        assert first["manifest_version"] == 1
+        first_draft = first["artifacts"]["draft_answers"]
+        first_document_id = first_draft["artifact_id"]
+        assert first_draft["sha256"]["txt"] == hashlib.sha256(first_bytes).hexdigest()
+        assert client.get(
+            f"/profiles/fixture/documents/{first_document_id}/txt"
+        ).content == first_bytes
+
+        with patch("services.documents.answers.export_answers",
+                   side_effect=OSError("private failure")):
+            failed_response = client.post(url, json=request(edited_answer))
+        assert failed_response.status_code == 200, failed_response.text
+        second = failed_response.json()
+        assert second["manifest_version"] == 2
+        assert second["manifest_id"] != first["manifest_id"]
+        assert second["mode"] == "PREPARATION_ONLY"
+        assert second["submission_authorized"] is second["send_authorized"] is False
+        assert second["review_required"] is True
+        assert "private failure" not in failed_response.text
+        for name in ("tailored_resume", "cover_letter", "follow_up"):
+            assert second["artifacts"][name] == first["artifacts"][name]
+        failed_draft = second["artifacts"]["draft_answers"]
+        assert failed_draft["state"] == "missing"
+        assert failed_draft["states"] == ["generation_failed"]
+        assert failed_draft["review_required"] is True
+        assert failed_draft["generation_error"] == "ANSWER_EXPORT_FAILED"
+        for field in ("artifact_id", "version", "sha256"):
+            assert field not in failed_draft
+
+        assert client.get(base + "/application-kit-manifests/1").json() == first
+        assert client.get(base + "/application-kit-manifests/latest").json() == second
+        prior = client.get(f"/profiles/fixture/documents/{first_document_id}/txt")
+        assert prior.status_code == 200
+        assert prior.content == first_bytes
+
+    with store.engine.connect() as connection:
+        rows = [dict(row) for row in connection.execute(
+            select(m.application_kit_manifests).where(
+                m.application_kit_manifests.c.application_id == app_id,
+            ).order_by(m.application_kit_manifests.c.manifest_version)
+        ).mappings()]
+        exports = [dict(row) for row in connection.execute(
+            select(m.documents).where(
+                m.documents.c.application_id == app_id,
+                m.documents.c.kind == "application-answer-export",
+            ).order_by(m.documents.c.version)
+        ).mappings()]
+        application = connection.execute(select(
+            m.applications.c.state, m.applications.c.submitted_at, m.applications.c.confirmation,
+        ).where(m.applications.c.id == app_id)).one()
+        assert connection.execute(select(m.operations)).all() == []
+        assert connection.execute(select(m.attempts)).all() == []
+
+    assert [row["manifest_version"] for row in rows] == [1, 2]
+    assert rows[0]["manifest"] == {
+        key: value for key, value in first.items()
+        if key not in {"application_id", "manifest_version", "created_at"}
+    }
+    assert rows[1]["manifest"] == {
+        key: value for key, value in second.items()
+        if key not in {"application_id", "manifest_version", "created_at"}
+    }
+    assert [row["id"] for row in exports] == [first_document_id]
+    assert [row["version"] for row in exports] == [1]
+    assert exports[0]["sha256"]["txt"] == first_draft["sha256"]["txt"]
+    assert application == ("PREPARED", None, None)
+    store.engine.dispose()

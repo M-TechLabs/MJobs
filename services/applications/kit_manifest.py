@@ -130,7 +130,9 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
                 for fact_id in (document["fact_ids"] or []) if isinstance(fact_id, str)
             ],
         }
-    if answer_export is not None:
+    # The latest saved TXT belongs to an earlier attempt if this export failed.
+    # Its own versioned manifest and document remain available in history.
+    if answer_export is not None and "draft_answers" not in generation_failures:
         artifacts["draft_answers"] = _draft_answers_artifact(
             answer_export, profile_id=profile_id, job_id=application["job_id"])
     follow_up = _follow_up_artifact(
