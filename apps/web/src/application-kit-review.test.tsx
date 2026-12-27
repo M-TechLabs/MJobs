@@ -257,6 +257,9 @@ describe('application kit artifact downloads', () => {
       ['stale draft fingerprint', value => {
         value.artifacts.draft_answers.job_fingerprint = 'old';
       }, without('draft_answers:txt')],
+      ['legacy failed generation with previous TXT', value => {
+        value.artifacts.draft_answers.states = ['generation_failed', 'unsupported'];
+      }, without('draft_answers:txt')],
       ['missing follow-up fingerprint', value => {
         delete value.artifacts.follow_up.job_fingerprint;
       }, without('follow_up:txt')],
@@ -424,6 +427,130 @@ describe('ApplicationKitReview connected', () => {
     expect(mockedApi).toHaveBeenCalledWith(
       '/profiles/p%201/applications/a%2F2/application-kit-manifest', { method: 'POST' });
     expect(container.textContent).toContain('Saved kit version 2');
+  });
+
+  it('prepares only explicitly reviewed answers for this application, job and profile revision', async () => {
+    const selection = { profileId: PROFILE_ID, applicationId: APPLICATION_ID, jobId: 'job', profileVersion: 'v1' };
+    const draft = { question: 'Preferred language?', text: 'English fixture', reviewed: true,
+      reviewedFor: selection, bankConsent: true, matchRequestId: 'private' };
+    mockedApi.mockResolvedValue(manifest);
+    await act(async () => {
+      root.render(<ApplicationKitReview {...selection} answerDrafts={[
+        draft, { ...draft, question: 'Working hours?', text: 'Part time', answer_id: 'approved-id' },
+        { ...draft, text: 'unreviewed', reviewed: false },
+        { ...draft, text: 'other job', reviewedFor: { ...selection, jobId: 'other' } },
+        { ...draft, text: 'other profile', reviewedFor: { ...selection, profileId: 'other' } },
+        { ...draft, text: 'other application', reviewedFor: { ...selection, applicationId: 'other' } },
+        { ...draft, text: 'old revision', reviewedFor: { ...selection, profileVersion: 'old' } },
+        { ...draft, text: '   ' },
+      ]}/>);
+    });
+    expect(container.textContent).toContain('2 reviewed answers');
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Prepare kit for review' }));
+    });
+    expect(mockedApi).toHaveBeenLastCalledWith(applicationKitManifestPath(PROFILE_ID, APPLICATION_ID), {
+      method: 'POST', body: JSON.stringify({
+        generate: true, expected_profile_version: selection.profileVersion, answers: [
+          { question: draft.question, text: draft.text, reviewed: true },
+          { question: 'Working hours?', text: 'Part time', answer_id: 'approved-id', reviewed: true },
+        ],
+      }),
+    });
+    expect(container.textContent).not.toContain(draft.text);
+    expect(container.textContent).toContain('Not prepared yet (missing)');
+  });
+
+  it('returns to a bodyless Prepare when the reviewed answer is edited', async () => {
+    const selection = { profileId: PROFILE_ID, applicationId: APPLICATION_ID, jobId: 'job', profileVersion: 'v1' };
+    const draft = { question: 'Preferred language?', text: 'English fixture', reviewed: true, reviewedFor: selection };
+    mockedApi.mockResolvedValue(manifest);
+    await act(async () => root.render(<ApplicationKitReview {...selection} answerDrafts={[draft]}/>));
+    expect(container.textContent).toContain('1 reviewed answer');
+    await act(async () => root.render(<ApplicationKitReview {...selection}
+      answerDrafts={[{ ...draft, text: 'Changed', reviewed: false }]}/>));
+    expect(container.textContent).toContain('never generates documents');
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Prepare kit for review' }));
+    });
+    expect(mockedApi).toHaveBeenLastCalledWith(applicationKitManifestPath(PROFILE_ID, APPLICATION_ID), { method: 'POST' });
+  });
+
+  it('hides the previous TXT and requests a fresh review after a stale generation conflict', async () => {
+    const selection = { profileId: PROFILE_ID, applicationId: APPLICATION_ID, jobId: JOB_ID, profileVersion: PROFILE_VERSION };
+    const draft = { question: 'Language?', text: 'Second fixture', reviewed: true, reviewedFor: selection };
+    mockedApi.mockResolvedValueOnce(completeDownloadManifest())
+      .mockRejectedValueOnce({ status: 409, code: 'APPLICATION_KIT_INPUTS_CHANGED' });
+    await act(async () => root.render(<ApplicationKitReview {...selection} answerDrafts={[draft]}/>));
+    expect(container.textContent).toContain('Download Draft answers TXT');
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Prepare kit for review' }));
+    });
+    expect(container.textContent).not.toContain('Download Draft answers TXT');
+    expect(getByRole(container, 'alert').textContent).toContain('review your answers again');
+  });
+
+  it('links kit-local reviewed answers to one-click generation for the current application revision', async () => {
+    const saved = completeDownloadManifest();
+    mockedApi.mockImplementation(async (path) => {
+      if (String(path) === `/profiles/${encodeURIComponent(PROFILE_ID)}/applications/${encodeURIComponent(APPLICATION_ID)}`) {
+        return { id: APPLICATION_ID, job_id: JOB_ID, profile_version: PROFILE_VERSION } as never;
+      }
+      if (String(path).endsWith('/application-kit-manifests/latest')) return saved as never;
+      return saved as never;
+    });
+    await act(async () => {
+      root.render(<ApplicationKitReview profileId={PROFILE_ID} applicationId={APPLICATION_ID} />);
+    });
+    const add = getByRole(container, 'button', { name: 'Add kit answer' }) as HTMLButtonElement;
+    expect(add.disabled).toBe(false);
+    await act(async () => { fireEvent.click(add); });
+    const question = getByRole(container, 'textbox', { name: 'Kit question' });
+    const text = getByRole(container, 'textbox', { name: 'Kit answer' });
+    await act(async () => {
+      fireEvent.change(question, { target: { value: 'Preferred language?' } });
+      fireEvent.change(text, { target: { value: 'English fixture' } });
+    });
+    const reviewed = getByRole(container, 'checkbox', { name: 'I reviewed this exact answer for this kit' });
+    await act(async () => { fireEvent.click(reviewed); });
+    expect(container.textContent).toContain('1 reviewed answer');
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Prepare kit for review' }));
+    });
+    expect(mockedApi).toHaveBeenLastCalledWith(applicationKitManifestPath(PROFILE_ID, APPLICATION_ID), {
+      method: 'POST', body: JSON.stringify({
+        generate: true, expected_profile_version: PROFILE_VERSION, answers: [
+          { question: 'Preferred language?', text: 'English fixture', reviewed: true },
+        ],
+      }),
+    });
+  });
+
+  it('requires a fresh kit answer review when the application profile revision changes', async () => {
+    let revision = PROFILE_VERSION;
+    mockedApi.mockImplementation(async (path) => {
+      if (String(path) === `/profiles/${encodeURIComponent(PROFILE_ID)}/applications/${encodeURIComponent(APPLICATION_ID)}`) {
+        return { id: APPLICATION_ID, job_id: JOB_ID, profile_version: revision } as never;
+      }
+      return completeDownloadManifest() as never;
+    });
+    await act(async () => {
+      root.render(<ApplicationKitReview profileId={PROFILE_ID} applicationId={APPLICATION_ID} />);
+    });
+    await act(async () => { fireEvent.click(getByRole(container, 'button', { name: 'Add kit answer' })); });
+    await act(async () => {
+      fireEvent.change(getByRole(container, 'textbox', { name: 'Kit question' }), { target: { value: 'Language?' } });
+      fireEvent.change(getByRole(container, 'textbox', { name: 'Kit answer' }), { target: { value: 'English' } });
+      fireEvent.click(getByRole(container, 'checkbox', { name: 'I reviewed this exact answer for this kit' }));
+    });
+    revision = 'e'.repeat(64);
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'button', { name: 'Prepare kit for review' }));
+    });
+    expect(getByRole(container, 'alert').textContent).toContain('review your answers again');
+    expect(mockedApi.mock.calls.some(([path, init]) => (
+      String(path).endsWith('/application-kit-manifest') && init?.method === 'POST'
+    ))).toBe(false);
   });
 
   it('downloads only an available bound artifact and never calls for missing ones', async () => {

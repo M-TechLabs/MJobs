@@ -23,6 +23,7 @@ class ApplicationAnswerItem(BaseModel):
 class ApplicationKitGenerationInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     generate: Literal[True]
+    expected_profile_version: str | None = Field(default=None, min_length=1, max_length=128)
     answers: list[ApplicationAnswerItem] = Field(default_factory=list, max_length=100)
 
 
@@ -54,6 +55,7 @@ def create_application_kit_manifest_router(store, output_dir, application_regist
             if value is not None:
                 return generate_application_kit(
                     store, profile_id, application_id, output_dir, answers=value.answers,
+                    expected_profile_version=value.expected_profile_version,
                     application_registry=application_registry)
             return prepare_application_kit_manifest_for_application(
                 store, profile_id, application_id)

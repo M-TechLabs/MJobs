@@ -130,6 +130,7 @@ export function applicationKitArtifactDownloads(
         || (artifact.state !== 'ready' && artifact.state !== 'review_required')
         || (artifact.states ?? []).some(state => (
           state === 'stale' || state === 'foreign' || state === 'unsupported_context'
+          || state === 'generation_failed'
         ))
         || !nonblank(artifact.artifact_id)
         || !validArtifactVersion(artifact.version)
@@ -249,6 +250,7 @@ export function downloadApplicationKitManifest(manifest:ApplicationKitManifest) 
 }
 
 const REVIEW_STATE_LABELS:Record<string,string> = {
+  generation_failed: 'Generation failed. Check your inputs and try again.',
   missing_source: 'Missing source fact',
   foreign_source: 'Source fact belongs to another profile',
   stale_source: 'Source fact changed',
@@ -271,14 +273,70 @@ function describe(artifact:KitArtifact) {
   return 'Needs your review';
 }
 
+export type KitAnswerBinding = {
+  profileId:string;
+  applicationId:string;
+  jobId:string;
+  profileVersion:string;
+};
+
+export type KitAnswerDraft = {
+  question:string;
+  text:string;
+  answer_id?:string;
+  reviewed:boolean;
+  reviewedFor?:KitAnswerBinding;
+};
+
+function reviewedKitAnswers(drafts:readonly KitAnswerDraft[], binding:KitAnswerBinding|null) {
+  if (!binding) return [];
+  return drafts.flatMap(({question,text,answer_id,reviewed,reviewedFor}) => {
+    if (reviewed !== true || !question.trim() || !text.trim()
+        || reviewedFor?.profileId !== binding.profileId
+        || reviewedFor.applicationId !== binding.applicationId
+        || reviewedFor.jobId !== binding.jobId
+        || reviewedFor.profileVersion !== binding.profileVersion) return [];
+    return [{question, text, ...(answer_id ? {answer_id} : {}), reviewed:true}];
+  });
+}
+
+function KitReviewedAnswerEditor({
+  drafts, binding, bindingError, disabled, onAdd, onUpdate, onRemove,
+}:{
+  drafts:readonly KitAnswerDraft[];
+  binding:KitAnswerBinding|null;
+  bindingError:string|null;
+  disabled:boolean;
+  onAdd:()=>void;
+  onUpdate:(index:number, patch:Partial<KitAnswerDraft>)=>void;
+  onRemove:(index:number)=>void;
+}) {
+  return <section className="panel" aria-label="Kit reviewed answers">
+    <h4>Reviewed answers for this kit</h4>
+    <p className="muted">Add only answers you personally confirmed for this job and profile revision. Preparing the kit saves them as reviewed draft answers and never sends or submits anything.</p>
+    {bindingError
+      ? <p className="safety">{bindingError}</p>
+      : !binding ? <p className="muted">Application revision readback is unavailable. Reload the application before reviewing kit answers.</p> : null}
+    {drafts.map((draft, index) => <div key={index} role="group" aria-label={`Kit answer ${index + 1}`}>
+      <label>Kit question<textarea aria-label="Kit question" maxLength={2000} value={draft.question} disabled={disabled || !binding} onChange={event => onUpdate(index, {question:event.target.value, reviewed:false, reviewedFor:undefined})}/></label>
+      <label>Kit answer<textarea aria-label="Kit answer" maxLength={10000} value={draft.text} disabled={disabled || !binding} onChange={event => onUpdate(index, {text:event.target.value, reviewed:false, reviewedFor:undefined})}/></label>
+      <label className="consent"><input type="checkbox" checked={draft.reviewed} disabled={disabled || !binding || !draft.question.trim() || !draft.text.trim()} onChange={event => onUpdate(index, {reviewed:event.target.checked, reviewedFor:event.target.checked ? binding ?? undefined : undefined})}/> I reviewed this exact answer for this kit</label>
+      <button type="button" disabled={disabled} onClick={() => onRemove(index)}>Remove kit answer</button>
+    </div>)}
+    <button type="button" disabled={disabled || !binding} onClick={onAdd}>Add kit answer</button>
+  </section>;
+}
+
 export function ApplicationKitReviewView({
   manifest, error, loading, onPrepare, onDownload = downloadApplicationKitManifest,
+  answerCount = 0,
   profileId = '', applicationId = '', onDownloadArtifact, downloadingKey = null, downloadError = null,
 }:{
   manifest:ApplicationKitManifest|null;
   error:string|null;
   loading:boolean;
   onPrepare:()=>void;
+  answerCount?:number;
   onDownload?:(manifest:ApplicationKitManifest)=>void;
   profileId?:string;
   applicationId?:string;
@@ -294,7 +352,9 @@ export function ApplicationKitReviewView({
   }
   return <section className="panel" aria-label="Application kit review">
     <h3>Application kit</h3>
-    <p>Preparing the kit saves a versioned review manifest for the selected artifacts. It never generates documents, sends anything or submits an application.</p>
+    {answerCount > 0
+      ? <p>Prepare will include {answerCount} reviewed {answerCount === 1 ? 'answer' : 'answers'} for this job and try to generate any missing resume or cover letter. Nothing will be sent or submitted.</p>
+      : <p>Preparing the kit saves a versioned review manifest for the selected artifacts. It never generates documents, sends anything or submits an application.</p>}
     <button type="button" onClick={onPrepare} disabled={loading || !!downloadingKey}>
       {loading ? 'Preparing kit…' : 'Prepare kit for review'}
     </button>
@@ -342,12 +402,15 @@ export function ApplicationKitReviewView({
 }
 
 export function ApplicationKitReview({
-  profileId, applicationId,
+  profileId, applicationId, jobId, profileVersion, answerDrafts,
   fetchArtifact = defaultFetchArtifact,
   saveArtifact = saveApplicationKitArtifact,
 }:{
   profileId:string;
   applicationId:string;
+  jobId?:string;
+  profileVersion?:string;
+  answerDrafts?:readonly KitAnswerDraft[];
   fetchArtifact?:(download:ApplicationKitArtifactDownload, signal?:AbortSignal|null)=>Promise<Blob>;
   saveArtifact?:(blob:Blob, filename:string)=>void;
 }) {
@@ -356,6 +419,10 @@ export function ApplicationKitReview({
   const [error, setError] = useState<string|null>(null);
   const [downloadError, setDownloadError] = useState<string|null>(null);
   const [downloadingKey, setDownloadingKey] = useState<string|null>(null);
+  const [localDrafts, setLocalDrafts] = useState<KitAnswerDraft[]>([]);
+  const [localBinding, setLocalBinding] = useState<{jobId:string;profileVersion:string}|null>(null);
+  const [bindingError, setBindingError] = useState<string|null>(null);
+  const useExternalAnswers = answerDrafts !== undefined;
   const requestSequence = useRef(0);
   const downloadSequence = useRef(0);
   const manifestBindingKey = manifest
@@ -374,6 +441,34 @@ export function ApplicationKitReview({
   }, [manifestBindingKey]);
 
   useEffect(() => {
+    setLocalDrafts([]);
+    setLocalBinding(null);
+    setBindingError(null);
+  }, [profileId, applicationId]);
+
+  useEffect(() => {
+    if (useExternalAnswers || (jobId && profileVersion)) return;
+    let active = true;
+    api<{id?:string;job_id?:string;profile_version?:string}>(
+      `/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}`,
+    ).then(result => {
+      if (!active) return;
+      if (result.id === applicationId && typeof result.job_id === 'string'
+          && typeof result.profile_version === 'string') {
+        setLocalBinding({jobId:result.job_id, profileVersion:result.profile_version});
+      } else {
+        setLocalBinding(null);
+        setBindingError('Application revision readback is unavailable. Reload the application before reviewing kit answers.');
+      }
+    }).catch(() => {
+      if (!active) return;
+      setLocalBinding(null);
+      setBindingError('Application revision readback is unavailable. Reload the application before reviewing kit answers.');
+    });
+    return () => { active = false; };
+  }, [useExternalAnswers, jobId, profileVersion, profileId, applicationId]);
+
+  useEffect(() => {
     const sequence = ++requestSequence.current;
     let active = true;
     api<ApplicationKitManifest>(applicationKitLatestManifestPath(profileId, applicationId))
@@ -387,13 +482,68 @@ export function ApplicationKitReview({
     return () => { active = false; };
   }, [profileId, applicationId]);
 
+  const binding:KitAnswerBinding|null = jobId && profileVersion
+    ? {profileId, applicationId, jobId, profileVersion}
+    : localBinding ? {profileId, applicationId, ...localBinding} : null;
+  const selectedDrafts = useExternalAnswers ? (answerDrafts ?? []) : localDrafts;
+  const answers = reviewedKitAnswers(selectedDrafts, binding);
+
   async function prepare() {
     const sequence = ++requestSequence.current;
     setLoading(true);
     setError(null);
     try {
+      let effectiveBinding = binding;
+      let effectiveAnswers = answers;
+      if (!useExternalAnswers && localDrafts.length) {
+        let fresh:{jobId:string;profileVersion:string}|null = null;
+        if (jobId && profileVersion) {
+          fresh = {jobId, profileVersion};
+        } else {
+          try {
+            const result = await api<{id?:string;job_id?:string;profile_version?:string}>(
+              `/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}`,
+            );
+            if (result.id === applicationId && typeof result.job_id === 'string'
+                && typeof result.profile_version === 'string') {
+              fresh = {jobId:result.job_id, profileVersion:result.profile_version};
+            }
+          } catch {
+            fresh = null;
+          }
+        }
+        if (!fresh) {
+          if (requestSequence.current === sequence) {
+            setBindingError('Application revision readback is unavailable. Reload the application before reviewing kit answers.');
+            setError('The application kit could not be prepared. Try again.');
+          }
+          return;
+        }
+        const freshBinding = {profileId, applicationId, ...fresh};
+        if (localBinding && (localBinding.jobId !== freshBinding.jobId
+            || localBinding.profileVersion !== freshBinding.profileVersion)) {
+          setLocalBinding(fresh);
+          setLocalDrafts(rows => rows.map(row => ({...row, reviewed:false, reviewedFor:undefined})));
+          if (requestSequence.current === sequence) {
+            setError('The application kit changed. Reload the application and review your answers again.');
+          }
+          return;
+        }
+        if (!localBinding) setLocalBinding(fresh);
+        effectiveBinding = freshBinding;
+        effectiveAnswers = reviewedKitAnswers(localDrafts, effectiveBinding);
+      }
+      if (effectiveAnswers.length) setManifest(null);
       const result = await api<ApplicationKitManifest>(
-        applicationKitManifestPath(profileId, applicationId), { method: 'POST' },
+        applicationKitManifestPath(profileId, applicationId), {
+          method: 'POST',
+          ...(effectiveAnswers.length ? { body: JSON.stringify({
+            generate: true,
+            ...(effectiveBinding?.profileVersion
+              ? { expected_profile_version: effectiveBinding.profileVersion } : {}),
+            answers: effectiveAnswers,
+          }) } : {}),
+        },
       );
       if (requestSequence.current !== sequence) return;
       if (result.mode !== 'PREPARATION_ONLY'
@@ -402,9 +552,12 @@ export function ApplicationKitReview({
         throw new Error('The prepared application kit did not preserve review-only safeguards.');
       }
       setManifest(result);
-    } catch {
+    } catch (problem) {
       if (requestSequence.current === sequence) {
-        setError('The application kit could not be prepared. Try again.');
+        setError(problem && typeof problem === 'object' && 'code' in problem
+          && problem.code === 'APPLICATION_KIT_INPUTS_CHANGED'
+          ? 'The application kit changed. Reload the application and review your answers again.'
+          : 'The application kit could not be prepared. Try again.');
       }
     } finally {
       if (requestSequence.current === sequence) setLoading(false);
@@ -437,8 +590,17 @@ export function ApplicationKitReview({
     }
   }
 
-  return <ApplicationKitReviewView manifest={manifest} error={error} loading={loading}
-    onPrepare={prepare} profileId={profileId} applicationId={applicationId}
-    onDownloadArtifact={download => void downloadArtifact(download)}
-    downloadingKey={downloadingKey} downloadError={downloadError}/>;
+  return <>
+    <ApplicationKitReviewView manifest={manifest} error={error} loading={loading}
+      onPrepare={prepare} profileId={profileId} applicationId={applicationId}
+      answerCount={answers.length}
+      onDownloadArtifact={download => void downloadArtifact(download)}
+      downloadingKey={downloadingKey} downloadError={downloadError}/>
+    {!useExternalAnswers && <KitReviewedAnswerEditor drafts={localDrafts} binding={binding}
+      bindingError={bindingError} disabled={loading || !!downloadingKey}
+      onAdd={() => setLocalDrafts(rows => [...rows, {question:'', text:'', reviewed:false}])}
+      onUpdate={(index, patch) => setLocalDrafts(rows => rows.map(
+        (row, position) => position === index ? {...row, ...patch} : row))}
+      onRemove={index => setLocalDrafts(rows => rows.filter((_, position) => position !== index))}/>}
+  </>;
 }

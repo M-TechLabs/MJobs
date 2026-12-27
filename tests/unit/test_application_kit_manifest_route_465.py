@@ -1,6 +1,7 @@
 """Mounted, read-only Application Kit manifest endpoint for MJ-REF-054 / #465."""
 from __future__ import annotations
 
+import hashlib
 import unittest
 import uuid
 import threading
@@ -261,6 +262,56 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
             self.client.get(COLLECTION_URL.format("fixture", "app") + "/2").status_code,
             404,
         )
+
+    def test_reopened_api_reads_and_replays_the_same_kit_without_submission(self):
+        from services.tracking.applications import set_application_pipeline_status
+
+        set_application_pipeline_status(
+            self.store, "fixture", "app", "APPLIED", "kit-status-request")
+        prepared = self._post()
+        self.assertEqual(prepared.status_code, 200)
+        manifest = prepared.json()
+        self.assertEqual(manifest["manifest_version"], 1)
+        self.assertEqual(manifest["mode"], "PREPARATION_ONLY")
+        self.assertIs(manifest["submission_authorized"], False)
+        self.assertIs(manifest["send_authorized"], False)
+        follow_up = manifest["artifacts"]["follow_up"]
+        self.assertIn("pending_fact", follow_up["states"])
+
+        # Reopen the persisted workspace with no in-memory state from the POST.
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(f"sqlite:///{self.database.as_posix()}")
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", Path.cwd(), "redis://127.0.0.1:1/0",
+            operation_mode="FIXTURE"))
+
+        collection = COLLECTION_URL.format("fixture", "app")
+        for response in (self.client.get(collection + "/latest"),
+                         self.client.get(collection + "/1")):
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), manifest)
+        download = self.client.get(collection + "/1/follow-up")
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(hashlib.sha256(download.content).hexdigest(), follow_up["sha256"]["txt"])
+        replay = self._post()
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.json(), manifest)
+        self.assertEqual(len(self._kit_rows()), 1)
+        with self.store.engine.connect() as connection:
+            audit_payload = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == "app",
+                m.audit.c.action == "APPLICATION_KIT_PREPARED",
+            )).scalar_one()
+            self.assertEqual(audit_payload["manifest_id"], manifest["manifest_id"])
+            self.assertEqual(audit_payload["manifest_version"], 1)
+            self.assertIs(audit_payload["submission_authorized"], False)
+            self.assertIs(audit_payload["send_authorized"], False)
+            application = connection.execute(select(
+                m.applications.c.state, m.applications.c.submitted_at, m.applications.c.confirmation,
+            ).where(m.applications.c.id == "app")).one()
+            self.assertEqual(application, ("PREPARED", None, None))
+            self.assertEqual(connection.execute(select(m.operations)).all(), [])
 
     def test_prepare_persists_review_required_missing_unsupported_and_sensitive_states(self):
         self._document("resume", context=None)
