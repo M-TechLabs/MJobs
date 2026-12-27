@@ -426,11 +426,12 @@
       "evidence": []
     },
     "MJ-REF-054": {
-      "result": "PARTIAL",
+      "result": "PASS",
       "evidence": [
-        "docs/evidence/2026-12-25-acceptance-records-123-148-135-468-460-465.md"
+        "docs/evidence/2026-12-25-acceptance-records-123-148-135-468-460-465.md",
+        "docs/evidence/2026-12-27-mj-ref-054-application-kit-acceptance.md"
       ],
-      "note": "Application-kit manifest unit tests (8 passed) and route tests (20 passed) ran on candidate 0faaba03d11dea9b09a966b896c9f9093e3169dc; the headless browser prepare/review/download check passed (1 passed) on candidate 956374983f1a18811a00a829671e1ab42b1a5be9 and passed again after the local web build (1 passed in 7.71s). MJ-REQ-100 (#101) is PASS and issue #101 is CLOSED, but MJ-REQ-137 remains PARTIAL, so the full prerequisite contract is not accepted; keep PARTIAL."
+      "note": "PASS on tested source 05214ca1e64550f6ff93bedad568a86b017211f7 (tree 5a006f2b22faeaaf971c08b83cb9ce28748ca795): all three criteria are proven by focused synthetic unit/route/migration checks (40 passed), focused Vitest (36 passed), six headless Chromium mounted browser witnesses including API/store reopen recovery (6 passed), guarded disposable PostgreSQL 17 persistence, two-client concurrency and reopened tamper/failed-bound readback refusal (4 passed, 6 subtests), and reopened historical artifact downloads after profile/job drift. All prerequisites are PASS, including MJ-REQ-137 recorded PASS on main db234fbbe19f14575f0f0a992c598088c47ee01e (issue #138 CLOSED) and MJ-REQ-100/#101 CLOSED; the historical MJ-REQ-137 evidence JSON keeps its earlier PARTIAL status and the later 2026-12-25 capability reconciliation records the matrix promotion. No real provider call, external submission or paid service ran; external submission stays OFF. Hosted CI/required, independent exact-head review, hosted scan (Gitleaks NOT_RUN without grant) and full-suite/live checks remain NOT_RUN or pending publication gates; Postgres and Chromium evidence is local disposable synthetic scope."
     },
     "MJ-REF-055": {
       "result": "PARTIAL",

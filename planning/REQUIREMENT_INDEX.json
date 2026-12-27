@@ -471,7 +471,7 @@
       "priority": "P4",
       "area": "application_automation",
       "category": "subfeature",
-      "status": "PARTIAL"
+      "status": "PASS"
     },
     {
       "id": "MJ-REF-055",
@@ -3443,9 +3443,9 @@
     }
   ],
   "summary": {
-    "PASS": 366,
+    "PASS": 367,
     "NOT_RUN": 18,
-    "PARTIAL": 41
+    "PARTIAL": 40
   },
   "note": "Acceptance statuses are evidence-based. Branches/commits are not proof of PASS."
 }
