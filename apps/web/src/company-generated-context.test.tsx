@@ -154,7 +154,8 @@ describe('generated company context Company Sources panel', () => {
     expect(container.textContent).toContain('Generated company context');
     expect(container.textContent).toContain(`Active profile version: ${mountedVersion}`);
     expect(container.textContent).toContain('Generated revision 1');
-    expect(container.textContent).toContain('APPROVED');
+    expect(container.querySelector('[data-generated-revision="1"] .status-chip-current')?.textContent)
+      .toBe('APPROVED');
     expect(container.textContent).toContain('Earlier approved generated summary.');
     expect(container.textContent).toContain('Synthetic Employer');
     expect(container.textContent).toContain('Infrastructure');
@@ -334,6 +335,7 @@ describe('generated company context Company Sources panel', () => {
       ...revisionOne,
       id: 'generated-stale',
       profile_current: false,
+      user_approved: false,
     };
     apiMock.mockImplementation(async (path: string) => {
       if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
@@ -345,6 +347,8 @@ describe('generated company context Company Sources panel', () => {
     await renderPanel();
     await flush();
     expect((button('Restore revision 1 as new proposal') as HTMLButtonElement).disabled).toBe(true);
+    expect(container.querySelector('[data-generated-revision="1"] .status-chip-degraded')?.textContent)
+      .toBe('Prior approval inactive');
 
     const tamperedOlder = {
       ...revisionOne,
@@ -362,6 +366,39 @@ describe('generated company context Company Sources panel', () => {
     await flush();
     expect((button('Restore revision 1 as new proposal') as HTMLButtonElement).disabled).toBe(true);
     expect(container.textContent).toContain('Integrity mismatch');
+  });
+
+  it('explains a restore refusal when the verified company name changes after readback', async () => {
+    const basePath = '/profiles/profile-1/company-sources/source-1/generated-contexts';
+    let revisions = [revisionTwoApproved, {...revisionOne, company_name_bound: true}];
+    apiMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `${basePath}?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, revisions);
+      }
+      if (path === `${basePath}/generated-1/restore` && init?.method === 'POST') {
+        revisions = [revisionTwoApproved, {...revisionOne, company_name_bound: false, user_approved: false}];
+        throw apiError('COMPANY_CONTEXT_SUMMARY_INVALID');
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+
+    const restoreButton = button('Restore revision 1 as new proposal') as HTMLButtonElement;
+    expect(restoreButton.disabled).toBe(false);
+    await act(async () => { fireEvent.click(restoreButton); });
+    await flush();
+    expect(getByRole(container, 'alert').textContent)
+      .toContain('The saved summary no longer matches the verified company name or a verified alias.');
+    expect(container.textContent).toContain('Earlier approved generated summary.');
+    expect(container.textContent).not.toContain('Generated revision 3');
+    expect(apiMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([path]) => path))
+      .toEqual([`${basePath}/generated-1/restore`]);
+
+    await act(async () => { fireEvent.click(button('Reload generated context')); });
+    await flush();
+    expect((button('Restore revision 1 as new proposal') as HTMLButtonElement).disabled).toBe(true);
   });
 
   it.each([
@@ -435,6 +472,9 @@ describe('generated company context Company Sources panel', () => {
     await flush();
     expect(container.textContent).toContain('Company name not current');
     expect(container.textContent).toContain('not the current verified company name or a verified alias');
+    const historicalRow = container.querySelector('[data-generated-revision="1"]')!;
+    expect(historicalRow.querySelector('.status-chip-degraded')?.textContent).toBe('Prior approval inactive');
+    expect(historicalRow.querySelector('.status-chip-current')).toBeNull();
     expect(container.textContent).not.toContain('Reviewed and approved.');
     expect((button('Restore revision 1 as new proposal') as HTMLButtonElement).disabled).toBe(true);
     await act(async () => {

@@ -317,9 +317,12 @@ const ERROR_MESSAGES: Record<string, string> = {
     'The revision review state changed. Reload before reviewing again.',
 };
 
-function errorMessage(reason: unknown): string {
+function errorMessage(reason: unknown, operation?: 'restore'): string {
   const code = isRecord(reason) && typeof reason.code === 'string'
     ? reason.code : '';
+  if (operation === 'restore' && code === 'COMPANY_CONTEXT_SUMMARY_INVALID') {
+    return 'The saved summary no longer matches the verified company name or a verified alias.';
+  }
   if (code && ERROR_MESSAGES[code]) return ERROR_MESSAGES[code];
   if (reason instanceof Error && reason.message.trim()) return reason.message;
   return 'Generated company context could not be updated.';
@@ -553,7 +556,7 @@ export function GeneratedCompanyContextPanel({
         }
       }
     } catch (reason) {
-      if (sequence.current === expected) setError(errorMessage(reason));
+      if (sequence.current === expected) setError(errorMessage(reason, 'restore'));
     } finally {
       if (sequence.current === expected) setRestoring('');
     }
@@ -609,15 +612,6 @@ export function GeneratedCompanyContextPanel({
         ? <p className="muted">No generated company context revisions for this profile and source.</p>
         : <ol className="company-generated-revisions">{revisions.map(revision => {
           const summary = summaryContent(revision.content);
-          const label = revision.review_state === 'APPROVED'
-            ? 'APPROVED' : revision.review_state === 'REJECTED'
-              ? 'REJECTED' : 'PENDING REVIEW';
-          const chipVariant = revision.review_state === 'APPROVED'
-            ? 'current' : revision.review_state === 'REJECTED'
-              ? 'degraded' : 'stale';
-          const chipIcon = revision.review_state === 'APPROVED'
-            ? 'check' : revision.review_state === 'REJECTED'
-              ? 'warning' : 'clock';
           const integrityMismatch = revision.content_integrity === 'MISMATCH'
             || revision.source_snapshot_integrity === 'MISMATCH';
           const employerStatement = revision.source_snapshot.employer_statement;
@@ -626,6 +620,14 @@ export function GeneratedCompanyContextPanel({
             && revision.source_support !== 'UNSUPPORTED'
             && !companyNameUnbound
             && revision.user_approved !== false;
+          const pending = revision.review_state === 'PENDING';
+          const label = approvalActive ? 'APPROVED' : {
+            APPROVED: 'Prior approval inactive',
+            REJECTED: 'REJECTED',
+            PENDING: 'PENDING REVIEW',
+          }[revision.review_state];
+          const chipVariant = approvalActive ? 'current' : pending ? 'stale' : 'degraded';
+          const chipIcon = approvalActive ? 'check' : pending ? 'clock' : 'warning';
           const canRestore = revision.revision < latestRevision
             && revision.profile_current !== false
             && revision.identity_status === 'VERIFIED'
