@@ -1124,6 +1124,7 @@ class PostgresFailureStateTests(TestCase):
 
         def fake_docker(*args, **kwargs):
             self.assertEqual(args[:3], ("rm", "--force", "--volumes"))
+            self.assertEqual(args[3:], (self.CONTAINER_ID,))
             self.assertEqual(len(captured), 1)
             self.assertEqual(captured[0].receipt()["exit_code"], 23)
             return ""
@@ -1149,7 +1150,7 @@ class PostgresFailureStateTests(TestCase):
         self.assertEqual(captured, [])
         docker.assert_not_called()
 
-    def test_run_preserves_child_failure_code_and_emits_bounded_state(self):
+    def run_postgres_with_child_outcome(self, *, returncode=None, exception=None):
         args = argparse.Namespace(build=False, recovery=False, exact_image=False, port=None,
                                   ttl_minutes=10, max_fixtures=1)
         watchdog = Mock()
@@ -1162,6 +1163,9 @@ class PostgresFailureStateTests(TestCase):
             self.assertIsNotNone(failure_state)
             failure_state.append(sample)
 
+        child = (patch.object(guard.subprocess, "run", side_effect=exception)
+                 if exception is not None else
+                 patch.object(guard.subprocess, "run", return_value=Mock(returncode=returncode)))
         with patch.object(guard, "postgres_docker_environment", return_value={}), \
                 patch.object(guard, "postgres_image_id", return_value=guard.POSTGRES_IMAGE_ID), \
                 patch.object(guard, "sweep_postgres"), \
@@ -1174,11 +1178,29 @@ class PostgresFailureStateTests(TestCase):
                 patch.object(guard, "postgres_host_port", return_value=43123), \
                 patch.object(guard, "postgres_child_environment", return_value={}), \
                 patch.object(guard, "cleanup_postgres", side_effect=cleanup), \
-                patch.object(guard.subprocess, "run", return_value=Mock(returncode=23)), \
+                child, \
                 patch.object(guard, "print", create=True) as print_mock:
             result = guard.run_postgres(args, ["python", "-m", "synthetic-child"])
+        return result, print_mock.call_args_list
+
+    def test_run_preserves_child_failure_code_and_emits_bounded_state(self):
+        result, calls = self.run_postgres_with_child_outcome(returncode=23)
         self.assertEqual(result, 23)
-        emitted = " ".join(str(call.args) for call in print_mock.call_args_list)
+        emitted = " ".join(str(call.args) for call in calls)
         self.assertIn("PostgreSQL fixture failure state", emitted)
         self.assertIn('"exit_code":23', emitted)
         self.assertNotIn("STATE-ERROR-SECRET", emitted)
+
+    def test_run_preserves_timeout_and_interrupt_status_codes(self):
+        outcomes = (
+            (guard.subprocess.TimeoutExpired(["python", "-m", "synthetic-child"], 600),
+             guard.POSTGRES_EXIT_TIMEOUT),
+            (KeyboardInterrupt(), guard.POSTGRES_EXIT_INTERRUPTED),
+        )
+        for exception, expected in outcomes:
+            with self.subTest(outcome=type(exception).__name__):
+                result, calls = self.run_postgres_with_child_outcome(exception=exception)
+                self.assertEqual(result, expected)
+                emitted = " ".join(str(call.args) for call in calls)
+                self.assertIn("PostgreSQL fixture failure state", emitted)
+                self.assertNotIn("STATE-ERROR-SECRET", emitted)
