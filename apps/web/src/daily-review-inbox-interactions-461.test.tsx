@@ -663,10 +663,61 @@ describe('daily review inbox interaction gaps (#461)', () => {
     await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
     await act(async () => { await flushPromises(); });
     expect(getByRole(container, 'alert').textContent).toContain('The review choice timed out before confirmation.');
-    const nextArticle = getByRole(inbox(), 'article', { name: 'New role 0 at Synthetic Interactions Co' });
-    await click(getByRole(nextArticle, 'button', { name: 'Mark reviewed' }));
+  });
+
+  it.each(['timeout', 'success'])('does not issue an alternate snooze after review timeout when it would %s', async outcome => {
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method !== 'PUT') return Promise.resolve(makeBatch());
+      const writes = request.mock.calls.filter(([, options]) => options?.method === 'PUT');
+      if (writes.length === 1 || outcome === 'timeout') {
+        return Promise.reject(Object.assign(new Error('timeout'), { code: 'REQUEST_TIMEOUT' }));
+      }
+      return Promise.resolve({ status: 'SNOOZED', snooze_until: JSON.parse(String(init.body)).snooze_until, timestamp: new Date().toISOString() });
+    });
+    await render('profile-a', request);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    await click(getByRole(inbox(), 'button', { name: 'Snooze' }));
     expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
     expect(getByText(container, 'The review choice timed out before confirmation.')).toBeTruthy();
+  });
+
+  it('allows another item to be reviewed without clearing the first timeout', async () => {
+    const second = makeItem({ job_id: 'job-independent', title: 'Independent Engineer' });
+    let gets = 0;
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') {
+        if (_path.includes('job-independent')) return Promise.resolve({ status: 'REVIEWED', snooze_until: null, timestamp: new Date().toISOString() });
+        return Promise.reject(Object.assign(new Error('timeout'), { code: 'REQUEST_TIMEOUT' }));
+      }
+      gets += 1;
+      return Promise.resolve(makeBatch({ items: gets === 1 ? [makeItem(), second] : [makeItem()] }));
+    });
+    await render('profile-a', request);
+    const first = getByRole(inbox(), 'article', { name: 'Synthetic Interactions Engineer at Synthetic Interactions Co' });
+    await click(getByRole(first, 'button', { name: 'Mark reviewed' }));
+    const other = getByRole(inbox(), 'article', { name: 'Independent Engineer at Synthetic Interactions Co' });
+    await click(getByRole(other, 'button', { name: 'Mark reviewed' }));
+    await act(async () => { await flushPromises(); });
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(2);
+    expect(queryByText(inbox(), 'Independent Engineer')).toBeNull();
+    expect(getByText(container, 'The review choice timed out before confirmation.')).toBeTruthy();
+  });
+
+  it('retains separate timeouts for independent items and blocks alternate writes for each', async () => {
+    const second = makeItem({ job_id: 'job-independent', title: 'Independent Engineer' });
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> =>
+      init?.method === 'PUT'
+        ? Promise.reject(Object.assign(new Error('timeout'), { code: 'REQUEST_TIMEOUT' }))
+        : Promise.resolve(makeBatch({ items: [makeItem(), second] })));
+    await render('profile-a', request);
+    const first = getByRole(inbox(), 'article', { name: 'Synthetic Interactions Engineer at Synthetic Interactions Co' });
+    const other = getByRole(inbox(), 'article', { name: 'Independent Engineer at Synthetic Interactions Co' });
+    await click(getByRole(first, 'button', { name: 'Mark reviewed' }));
+    await click(getByRole(other, 'button', { name: 'Mark reviewed' }));
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(2);
+    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(2);
+    await click(getByRole(other, 'button', { name: 'Snooze' }));
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(2);
   });
 
   it('retains a decision error when the candidate scan is truncated and omits the item', async () => {

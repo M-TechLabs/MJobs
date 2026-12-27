@@ -21,6 +21,7 @@ type PreservedDecisionError = {
   generation: number;
   jobId: string;
   expectedProfileVersion: string;
+  request: DailyReviewDecisionRequest;
   code: string | undefined;
   details: DecisionErrorDetails;
   /** True once a newer same-version batch ref replaced the child's internal alert. */
@@ -230,6 +231,7 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     error: null,
     decisionError: null,
   });
+  const [extraTimeouts, setExtraTimeouts] = useState<PreservedDecisionError[]>([]);
   const generation = useRef(0);
   const loadSequence = useRef(0);
   const activeScope = useRef('');
@@ -379,10 +381,16 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     if (!current || current.profile_version !== decision.expected_profile_version ||
         current.day !== decision.day || current.timezone !== decision.timezone ||
         !current.items.some(item => item.job_id === jobId)) throw new Error('Daily inbox item is no longer current.');
-    if (state.decisionError?.code === 'REQUEST_TIMEOUT' &&
-        (state.decisionError.jobId !== jobId ||
-         state.decisionError.expectedProfileVersion !== decision.expected_profile_version)) {
-      throw new Error('Resolve the earlier timed-out decision before reviewing another item.');
+    const priorTimeout = [state.decisionError, ...extraTimeouts].find(error =>
+      error?.scope === expectedScope && error.code === 'REQUEST_TIMEOUT' && error.jobId === jobId);
+    if (priorTimeout && (
+      priorTimeout.request.request_id !== decision.request_id ||
+      priorTimeout.request.status !== decision.status ||
+      priorTimeout.request.expected_profile_version !== decision.expected_profile_version ||
+      priorTimeout.request.day !== decision.day || priorTimeout.request.timezone !== decision.timezone ||
+      priorTimeout.request.snooze_until !== decision.snooze_until
+    )) {
+      throw new Error('Resolve the earlier timed-out decision before changing this item.');
     }
 
     decisionVersion.current += 1;
@@ -424,14 +432,16 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
       }
       decisionVersion.current += 1;
       deferredRefreshRef.current = false;
-      setState({
+      setState(previous => ({
         scope: expectedScope,
         generation: expectedGeneration,
         batch: latest.batch,
         loading: false,
         error: null,
-        decisionError: null,
-      });
+        decisionError: previous.decisionError?.code === 'REQUEST_TIMEOUT' && previous.decisionError.jobId !== jobId
+          ? { ...previous.decisionError, supersededByBatch: true } : null,
+      }));
+      setExtraTimeouts(previous => previous.filter(error => error.scope !== expectedScope || error.jobId !== jobId));
     } catch (error) {
       const retryDeferredRefresh = deferredRefreshRef.current;
       deferredRefreshRef.current = false;
@@ -442,21 +452,30 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
           generation: expectedGeneration,
           jobId,
           expectedProfileVersion: decision.expected_profile_version,
+          request: decision,
           code: decisionErrorCode(error),
           details: decisionErrorDetails(error),
           supersededByBatch: false,
         };
+        const trackedExtra = extraTimeouts.some(item => item.scope === expectedScope && item.jobId === jobId);
+        if (nextDecisionError.code === 'REQUEST_TIMEOUT' && (trackedExtra ||
+            (state.decisionError?.code === 'REQUEST_TIMEOUT' && state.decisionError.jobId !== jobId))) {
+          setExtraTimeouts(previous => [
+            ...previous.filter(item => item.scope !== expectedScope || item.jobId !== jobId),
+            { ...(priorTimeout ?? nextDecisionError), supersededByBatch: true },
+          ]);
+        }
         setState(previous => {
           if (previous.scope !== expectedScope || previous.generation !== expectedGeneration) return previous;
           const timeout = previous.decisionError?.code === 'REQUEST_TIMEOUT'
             ? previous.decisionError
-            : nextDecisionError.code === 'REQUEST_TIMEOUT' ? nextDecisionError : null;
+            : nextDecisionError.code === 'REQUEST_TIMEOUT' && !trackedExtra ? nextDecisionError : null;
           return {
             ...previous,
             // Replace the batch reference so the held presentation component clears
             // its generic failure alert; the connected component owns the timeout notice.
-            batch: timeout && previous.batch ? { ...previous.batch } : previous.batch,
-            decisionError: timeout ? { ...timeout, supersededByBatch: true } : nextDecisionError,
+            batch: nextDecisionError.code === 'REQUEST_TIMEOUT' && previous.batch ? { ...previous.batch } : previous.batch,
+            decisionError: timeout ? { ...timeout, supersededByBatch: true } : trackedExtra ? null : nextDecisionError,
           };
         });
         if (retryDeferredRefresh) {
@@ -471,7 +490,7 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
         if (current.size === 0) controllers.current.delete(expectedScope);
       }
     }
-  }, [load, profileId, request, scope, state]);
+  }, [extraTimeouts, load, profileId, request, scope, state]);
 
   const refresh = useCallback(() => {
     setRefreshState(value => ({ token: value.token + 1, explicitReload: false }));
@@ -535,6 +554,15 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
             : undefined}
       />
     </div>}
+    {extraTimeouts.filter(error => error.scope === scope).map(error => <div className="daily-inbox-section" key={error.jobId}>
+      <ErrorState
+        title="Decision outcome unknown"
+        problem={error.details.problem}
+        recovery={error.details.recovery}
+        action={<Button type="button" variant="quiet" size="small" onClick={() =>
+          setExtraTimeouts(previous => previous.filter(item => item !== error))}>Dismiss notice</Button>}
+      />
+    </div>)}
     {visible.error && <div className="daily-inbox-section">
       <ErrorState
         title="Daily inbox refresh failed"
