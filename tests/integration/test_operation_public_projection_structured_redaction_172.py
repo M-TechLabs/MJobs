@@ -11,6 +11,7 @@ from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.company_discovery.aggregator_bootstrap import canonical_digest
+from services.operations.progress import record_operation_progress
 
 
 class OperationPublicStructuredRedactionTests(unittest.TestCase):
@@ -203,6 +204,26 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
         self.assertEqual(body["current_step"], "FINALIZING")
         self.assertEqual(body["recovery_metadata"], {"action": "NONE"})
 
+    def test_progress_audit_does_not_copy_unvalidated_legacy_recovery_metadata(self):
+        identifier = "legacy-audit-172"
+        self._insert(identifier, state="QUEUED", attempt_count=0)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.operations.update().where(
+                m.operations.c.id == identifier).values(
+                    recovery_metadata={"action": "RETRY", "reason_code": self.sentinel}))
+        before = self._rows(identifier)
+        response = self.client.get(f"/operations/{identifier}")
+        self.assertEqual(response.status_code, 200)
+        self.assertNotIn(self.sentinel, response.text)
+        record_operation_progress(self.store, identifier, current_step="PREPARING", progress=1)
+        with self.store.engine.connect() as connection:
+            audit = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == identifier,
+                m.audit.c.action == "OPERATION_PROGRESS_UPDATED")).scalar_one()
+        self.assertNotIn(self.sentinel, json.dumps(audit))
+        self.assertEqual(audit["recovery_summary"], "")
+        self.assertEqual(self._rows(identifier)["recovery_metadata"], before["recovery_metadata"])
+
     def test_invalid_tier_is_independent_on_ordinary_and_progress_readback(self):
         identifier = "priority-tier-172"
         self._insert(identifier, kind="PREPARE", state="QUEUED", attempt_count=0)
@@ -239,6 +260,31 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
                                     if row["operation_id"] == identifier)
                     self.assertNotIn("preparation_priority", body)
                 self.assertEqual(self._rows(identifier), before)
+
+    def test_remaining_priority_fields_are_validated_on_ordinary_readback(self):
+        identifier = "priority-remaining-172"
+        self._insert(identifier, kind="PREPARE", state="QUEUED", attempt_count=0)
+        valid = self._params("request-priority-remaining-172")["preparation_priority"]
+        cases = [(field, self.sentinel) for field in (
+            "policy", "match_score", "freshness_band", "timestamp_source",
+            "timestamp_kind", "timestamp_state")]
+        cases += [("match_score", value) for value in (True, -1, 101, 10**400)]
+        for field, value in cases:
+            with self.subTest(field=field, value=value):
+                params = {"preparation_priority": {**valid, field: value}}
+                with self.store.engine.begin() as connection:
+                    connection.execute(m.operations.update().where(
+                        m.operations.c.id == identifier).values(params=params))
+                for path in (f"/operations/{identifier}", "/operations?profile_id=fixture"):
+                    response = self.client.get(path)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertNotIn(self.sentinel, response.text)
+                    body = response.json()
+                    if "operations" in body:
+                        body = next(row for row in body["operations"] if row["id"] == identifier)
+                    self.assertNotIn(field, body["params"]["preparation_priority"])
+                    self.assertEqual(body["public_params_sha256"], canonical_digest(body["params"]))
+                self.assertEqual(self._rows(identifier)["params"], params)
 
     def test_priority_scalars_are_validated_on_ordinary_and_progress_readback(self):
         identifier = "priority-scalars-172"

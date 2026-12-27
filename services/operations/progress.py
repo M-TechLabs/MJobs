@@ -17,6 +17,12 @@ _STEP_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _ERROR_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _RECOVERY_KEYS = {"action", "reason_code", "next_step", "retry_after_seconds", "retryable", "error_category"}
 _RECOVERY_ACTIONS = {"RETRY", "RESUME", "RECONCILE", "MANUAL_REVIEW", "NONE"}
+_PUBLIC_RECOVERY_REASONS = frozenset({
+    "OPERATION_TIMEOUT", "QUEUE_TIMEOUT", "NETWORK_ERROR", "HTTP_STATUS_ERROR",
+    "DNS_TIMEOUT", "DNS_BUSY", "DNS_FAILED", "FETCH_DEADLINE", "TRANSPORT_TRANSIENT",
+    "SOURCE_RATE_LIMITED", "SOURCE_TIMEOUT", "SOURCE_NETWORK_ERROR", "SOURCE_TIME_LIMIT",
+    "SOURCE_SERVER_ERROR", "AI_PROVIDER_NOT_SENT_RETRYABLE",
+})
 _PUBLIC_OPERATION_PARAM_KEYS = frozenset({
     "active_intent_key", "admission_digest", "admitted_at", "ai_evaluation_run_id",
     "aggregator_bootstrap_pending_sha256", "aggregator_bootstrap_version",
@@ -292,7 +298,7 @@ def _public_campaign_snapshot(value):
 
 
 def _public_preparation_priority(value):
-    from services.matching.preparation_priority import public_priority_scalar
+    from services.matching.preparation_priority import POLICY, public_priority_scalar
 
     cleaned = _public_mapping(value, _PUBLIC_PREPARATION_PRIORITY_KEYS)
     if cleaned is _DROP:
@@ -307,6 +313,22 @@ def _public_preparation_priority(value):
                 del cleaned[key]
             else:
                 cleaned[key] = item
+    enums = {
+        "policy": {POLICY},
+        "freshness_band": {"FRESH", "RECENT", "AGING", "STALE", "UNKNOWN"},
+        "timestamp_source": {"attributes.reported_posted_at",
+                             "attributes.reported_posted_at_raw", "job.posted_at",
+                             "attributes.first_seen_at", "job.created_at", "UNKNOWN"},
+        "timestamp_kind": {"POSTED", "FIRST_SEEN", "CREATED", "UNKNOWN"},
+        "timestamp_state": {"KNOWN", "INVALID", "FUTURE", "UNKNOWN"},
+    }
+    for key, allowed in enums.items():
+        if key in cleaned and (type(cleaned[key]) is not str or cleaned[key] not in allowed):
+            del cleaned[key]
+    if "match_score" in cleaned:
+        score = cleaned["match_score"]
+        if score is not None and (type(score) not in (int, float) or not 0 <= score <= 100):
+            del cleaned["match_score"]
     return cleaned
 
 
@@ -335,10 +357,11 @@ def _public_recovery_metadata(value):
     action = value.get("action")
     if type(action) is str and action in _RECOVERY_ACTIONS:
         cleaned["action"] = action
-    for key in ("reason_code", "next_step"):
-        item = value.get(key)
-        if type(item) is str and _ERROR_CODE.fullmatch(item):
-            cleaned[key] = item
+    reason = value.get("reason_code")
+    if type(reason) is str and (reason in _PUBLIC_RECOVERY_REASONS
+                               or reason in OPERATION_ERROR_CATEGORIES
+                               or re.fullmatch(r"SOURCE_HTTP_5[0-9]{2}", reason)):
+        cleaned["reason_code"] = reason
     category = value.get("error_category")
     if type(category) is str and category in OPERATION_ERROR_CATEGORIES:
         cleaned["error_category"] = category
@@ -525,8 +548,8 @@ def record_operation_progress(store, operation_id, *, current_step, progress, st
             "current_step": next_step,
             "progress": progress,
             "retry_count": next_retry_count,
-            "recovery_summary": _recovery_summary(clean_metadata if clean_metadata is not None
-                                                   else row["recovery_metadata"]),
+            # Older persisted metadata has not passed this update's validation.
+            "recovery_summary": _recovery_summary(_public_recovery_metadata(clean_metadata)),
         })
     return _read_model(updated)
 
