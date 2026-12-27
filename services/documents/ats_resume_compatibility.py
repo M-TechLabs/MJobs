@@ -52,7 +52,12 @@ def _digest(value: object) -> bool:
     return type(value) is str and len(value) == 64 and _SHA256.fullmatch(value) is not None
 
 
-def _profile_valid(profile: object, evidence_content: dict) -> bool:
+def _profile_valid(
+    profile: object,
+    evidence_content: dict,
+    *,
+    verify_evidence_digests: bool = True,
+) -> bool:
     if (type(profile) is not dict
             or set(profile) != {"schema_version", "provider", "version", "effective_from",
                                 "expires_on", "evidence", "rules"}
@@ -89,7 +94,11 @@ def _profile_valid(profile: object, evidence_content: dict) -> bool:
                 or not _digest(source.get("sha256"))
                 or type(evidence_content.get(source["id"])) is not bytes
                 or len(evidence_content[source["id"]]) > MAX_EVIDENCE_BYTES
-                or hashlib.sha256(evidence_content[source["id"]]).hexdigest() != source["sha256"]
+                or (
+                    verify_evidence_digests
+                    and hashlib.sha256(evidence_content[source["id"]]).hexdigest()
+                    != source["sha256"]
+                )
                 or source["id"] in refs):
             return False
         refs.add(source["id"])

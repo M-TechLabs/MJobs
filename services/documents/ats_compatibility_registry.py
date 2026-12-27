@@ -36,6 +36,10 @@ from services.documents.uploads import UploadIntegrityError, read_resume
 
 PROFILE_APPLICABILITY_GENERIC = "GENERIC_LOCAL_ONLY"
 PROFILE_APPLICABILITY_PROVIDER = "PROVIDER_SCOPED_UNVERIFIED"
+PROFILE_APPLICABILITY_INVALID = "UNVERIFIED_INVALID_PROFILE"
+PROFILE_INTEGRITY_VERIFIED = "VERIFIED"
+PROFILE_INTEGRITY_EVIDENCE_MISMATCH = "EVIDENCE_MISMATCH"
+PROFILE_INTEGRITY_INVALID = "INVALID_PROFILE"
 
 LIMITATIONS = (
     "This score measures compatibility with MJobs' own parser only and does not "
@@ -173,6 +177,58 @@ def _evidence_metadata(rows: list) -> list[dict]:
     ]
 
 
+def _materialize_profile(row, evidence_rows: list) -> tuple[dict, dict[str, bytes]]:
+    record = dict(row)
+    profile = {
+        "schema_version": 1,
+        "provider": record.get("provider"),
+        "version": record.get("version"),
+        "effective_from": record.get("effective_from"),
+        "expires_on": record.get("expires_on"),
+        "evidence": _evidence_metadata(evidence_rows),
+        "rules": deepcopy(record.get("rules")),
+    }
+    content: dict[str, bytes] = {}
+    for item in evidence_rows:
+        evidence_id = item.get("evidence_id")
+        raw_content = item.get("content")
+        if type(evidence_id) is str and type(raw_content) is bytes:
+            content[evidence_id] = raw_content
+    return profile, content
+
+
+def _readback_integrity(row, evidence_rows: list) -> str:
+    """Verify stored profile metadata and canonical evidence for readback."""
+    record = dict(row)
+    profile, content = _materialize_profile(record, evidence_rows)
+    structure_valid = (
+        _valid_text(record.get("id"), max_chars=MAX_PROFILE_ID_CHARS)
+        and len(content) <= MAX_PROFILE_EVIDENCE
+        and sum(len(value) for value in content.values())
+        <= MAX_EVIDENCE_TOTAL_BYTES
+        and _profile_valid(profile, content, verify_evidence_digests=False)
+    )
+    if structure_valid:
+        scope_key = record.get("scope_key")
+        if scope_key is not None and scope_key != _scope_key(profile):
+            structure_valid = False
+    if not structure_valid:
+        return PROFILE_INTEGRITY_INVALID
+    if not _profile_valid(profile, content, verify_evidence_digests=True):
+        return PROFILE_INTEGRITY_EVIDENCE_MISMATCH
+    return PROFILE_INTEGRITY_VERIFIED
+
+
+def _safe_date(value: object) -> str:
+    if type(value) is not str or len(value) != 10:
+        return "unknown"
+    try:
+        date.fromisoformat(value)
+    except ValueError:
+        return "unknown"
+    return value
+
+
 def _validity(row, as_of: str | None) -> str:
     if as_of is None:
         return "UNSPECIFIED"
@@ -183,7 +239,47 @@ def _validity(row, as_of: str | None) -> str:
     return "EFFECTIVE"
 
 
-def _summary(row, evidence_rows: list, *, as_of: str | None) -> dict:
+def _summary(
+    row,
+    evidence_rows: list,
+    *,
+    as_of: str | None,
+    integrity: str | None = None,
+) -> dict:
+    if integrity is None:
+        integrity = _readback_integrity(row, evidence_rows)
+    if integrity == PROFILE_INTEGRITY_INVALID:
+        record = dict(row)
+        safe_id = (
+            record.get("id")
+            if _valid_text(record.get("id"), max_chars=MAX_PROFILE_ID_CHARS)
+            else "invalid-profile"
+        )
+        provider = record.get("provider")
+        if type(provider) is not str or provider not in _PROVIDERS:
+            provider = None
+        version = (
+            record.get("version")
+            if _valid_text(record.get("version"), max_chars=64)
+            else "unknown"
+        )
+        return {
+            "ats_profile_id": safe_id,
+            "provider": provider,
+            "applicability": PROFILE_APPLICABILITY_INVALID,
+            "version": version,
+            "effective_from": _safe_date(record.get("effective_from")),
+            "expires_on": _safe_date(record.get("expires_on")),
+            "validity": "INVALID_PROFILE",
+            "rules": [],
+            "evidence": [],
+            "limitations": [
+                "Stored compatibility profile failed readback validation and is "
+                "not presented as applicable; evaluation remains UNKNOWN until "
+                "the stored metadata and canonical evidence are restored.",
+            ],
+            "integrity": PROFILE_INTEGRITY_INVALID,
+        }
     provider = row["provider"]
     rules = deepcopy(row["rules"]) if type(row["rules"]) is list else []
     limitations = [
@@ -195,6 +291,12 @@ def _summary(row, evidence_rows: list, *, as_of: str | None) -> dict:
         limitations.append(
             "Provider-scoped rules without verified evidence remain UNKNOWN and "
             "are not converted into compatibility claims."
+        )
+    if integrity == PROFILE_INTEGRITY_EVIDENCE_MISMATCH:
+        limitations.append(
+            "Stored profile evidence bytes no longer match their recorded "
+            "SHA-256; evaluation fails closed to UNKNOWN until the evidence is "
+            "restored."
         )
     return {
         "ats_profile_id": row["id"],
@@ -210,6 +312,7 @@ def _summary(row, evidence_rows: list, *, as_of: str | None) -> dict:
         "rules": rules,
         "evidence": _evidence_metadata(evidence_rows),
         "limitations": limitations,
+        "integrity": integrity,
     }
 
 
