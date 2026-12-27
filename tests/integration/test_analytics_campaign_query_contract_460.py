@@ -90,6 +90,14 @@ class CampaignAnalyticsQueryContractTests(unittest.TestCase):
             "?start_at=2026-10-08T00:00:00Z&start_at=2026-10-09T00:00:00Z",
             "?start_at=2026-10-08T00:00:00Z&start_at=2026-10-08T00:00:00Z",
             "?end_at=2026-10-08T23:59:59Z&end_at=2026-10-09T23:59:59Z",
+            "?start_at=not-a-date",
+            "?start_at=",
+            "?end_at=",
+            "?start_at=not-a-date&start_date=2026-10-08T00:00:00Z",
+            "?start_date=2026-10-08T00:00:00Z&end_at=not-a-date",
+            "?start_at=2026-10-08T00:00:00Z&start_at=not-a-date",
+            "?start_at=not-a-date&start_at=2026-10-08T00:00:00Z",
+            "?start_at=2026-10-08T00:00:00Z&end_at=bogus",
         ]
         for query in invalid_queries:
             with self.subTest(query=query):
@@ -98,6 +106,21 @@ class CampaignAnalyticsQueryContractTests(unittest.TestCase):
                 self.assertEqual(
                     response.json()["detail"],
                     {"code": "CAMPAIGN_ANALYTICS_REQUEST_INVALID"},
+                )
+                self.assertNotIn("campaigns", response.json())
+                self.assertNotIn("not-a-date", response.text)
+                self.assertNotIn("bogus", response.text)
+
+        for query in (
+            "?start_at=2026-10-08T00:00:00",
+            "?start_at=2026-10-09T00:00:00Z&end_at=2026-10-08T00:00:00Z",
+        ):
+            with self.subTest(query=query):
+                response = self.client.get(endpoint + query)
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(
+                    response.json()["detail"],
+                    {"code": "CAMPAIGN_ANALYTICS_WINDOW_INVALID"},
                 )
                 self.assertNotIn("campaigns", response.json())
 
@@ -126,6 +149,41 @@ class CampaignAnalyticsQueryContractTests(unittest.TestCase):
         self.assertEqual(
             open_ended.json()["campaigns"][0]["sample_sizes"]["search_runs"], 1,
         )
+
+    def test_window_selectors_preserve_legacy_unattributed_runs(self):
+        legacy = self._run(
+            "legacy-windowed", finished_at="2026-10-08T14:00:00Z", new_jobs=5,
+        )
+        legacy.pop("campaign_id")
+        legacy.pop("campaign_snapshot")
+        legacy["source"] = "feed-b"
+        record_search_history(self.store, legacy)
+        endpoint = "/profiles/fixture/campaign-analytics"
+
+        windowed = self.client.get(endpoint, params={
+            "start_at": "2026-10-08T00:00:00Z",
+            "end_at": "2026-10-08T23:59:59Z",
+        })
+        self.assertEqual(windowed.status_code, 200, windowed.text)
+        campaigns = {
+            (group["campaign_id"], group["source"]): group
+            for group in windowed.json()["campaigns"]
+        }
+        self.assertEqual(set(campaigns), {(None, "feed-b"), ("search-a", "feed-a")})
+        unattributed = campaigns[(None, "feed-b")]
+        self.assertIsNone(unattributed["campaign_name"])
+        self.assertEqual(unattributed["attribution_coverage"], "UNATTRIBUTED")
+        self.assertEqual(unattributed["discovered_jobs"], 5)
+        self.assertEqual(unattributed["sample_sizes"]["search_runs"], 1)
+        self.assertEqual(unattributed["configurations"], [])
+        self.assertIsNone(unattributed["qualified_matches"])
+        self.assertEqual(campaigns[("search-a", "feed-a")]["discovered_jobs"], 2)
+
+        outside = self.client.get(endpoint, params={
+            "start_at": "2026-10-11T00:00:00Z",
+        })
+        self.assertEqual(outside.status_code, 200, outside.text)
+        self.assertEqual(outside.json()["campaigns"], [])
 
 
 if __name__ == "__main__":
