@@ -178,6 +178,26 @@ def machine_readable_job_endpoints(page_url, html, *, include_provenance=False):
                 and documentation_origin != _canonical_origin(origin)):
             documentation_urls.append(documentation_url)
     documentation_urls = sorted(set(documentation_urls))
+    # An explicit JSON Feed declaration is only a documented-public-feed
+    # candidate when the page links exactly one reviewed external
+    # documentation URL that can establish that tier. Without that reviewed
+    # declaration it is admitted as PUBLIC_STRUCTURED_JSON (order 4), below
+    # RSS/Atom (order 3); do not let the media type alone outrank them.
+    documented_json_feed_declaration = (
+        len(documentation_urls) == 1
+        and _external_documentation_url_reason(documentation_urls[0]) is None
+    )
+
+    def _ordering_rank(target, candidate, media_type):
+        if media_type == "application/feed+json":
+            # An unverified explicit JSON Feed is still a stronger structured
+            # JSON declaration than generic application/json, but both stay
+            # below RSS/Atom while the documented-feed proof is absent.
+            return (0, 0) if documented_json_feed_declaration else (3, 0)
+        if media_type == "application/json":
+            return (3, 1)
+        return (candidate[1], 0)
+
     return [
         {"url": target, "strategy": candidate[0], **({"declaration": {
             "page_url": page_url, "media_type": media_type,
@@ -191,7 +211,10 @@ def machine_readable_job_endpoints(page_url, html, *, include_provenance=False):
             "endpoint_documentation_verified": False,
         }} if include_provenance else {})}
         for target, (candidate, media_type) in sorted(
-            found.items(), key=lambda item: (item[1][0][1], item[0])
+            found.items(),
+            key=lambda item: (
+                _ordering_rank(item[0], item[1][0], item[1][1]), item[0],
+            ),
         )
     ]
 

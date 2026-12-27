@@ -22,6 +22,7 @@ from services.company_discovery.domains import (
 )
 from services.company_discovery.endpoints import (
     _external_documentation_url_reason,
+    _external_feed_documentation_matches,
     documented_feed_admission, machine_readable_job_endpoints, parse_public_job_feed,
     parse_structured_html_jobs, structured_employer_observations,
 )
@@ -29,7 +30,9 @@ from services.company_discovery.fetch_policy import bounded_get
 from services.company_discovery.quality import record_known_feed_failure
 from services.company_discovery.resolution import resolve_company
 from services.company_discovery.public_resolution import resolve_public_company
-from services.company_discovery.public_client import PublicFetchError, HTTPStatusError as PublicHTTPStatusError
+from services.company_discovery.public_client import (
+    PublicCompanyClient, PublicFetchError, HTTPStatusError as PublicHTTPStatusError,
+)
 from services.company_discovery.ats_provider_contracts import public_ats_provider_contract
 from services.company_discovery.search import search_company_careers
 from services.company_discovery.sources import register_ats_tenant, upsert_company_job_source
@@ -741,13 +744,56 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             fallback = structured_html_fallback()
             if fallback is not None:
                 feeds = [fallback]
+        documentation_preflight = {}
+        for feed in feeds:
+            declaration = feed.get("declaration")
+            if not isinstance(declaration, dict):
+                continue
+            documentation_url = declaration.get("external_documentation_url")
+            if (not isinstance(documentation_url, str)
+                    or _external_documentation_url_reason(documentation_url) is not None):
+                continue
+            try:
+                response = _fetch_external_feed_documentation(documentation_url, check)
+                body = response.text
+                final_url = str(getattr(response, "url", "") or "") or None
+                redirect_chain = [
+                    str(getattr(hop, "url", "") or "")
+                    for hop in getattr(response, "history", ())
+                ]
+            except (httpx.HTTPError, ValueError, PublicFetchError):
+                body = final_url = redirect_chain = None
+            documentation_preflight[feed["url"]] = (body, final_url, redirect_chain)
+
+        def _preflight_feed_rank(feed):
+            order = {"RSS": 3, "PUBLIC_JSON": 4, "PUBLIC_HTML": 5}.get(
+                feed["strategy"], 9,
+            )
+            if not isinstance(feed.get("declaration"), dict):
+                return order
+            body, final_url, redirect_chain = documentation_preflight.get(
+                feed["url"], (None, None, None),
+            )
+            if (body is not None and final_url is not None
+                    and _external_feed_documentation_matches(
+                        feed, body=body, documentation_url=final_url,
+                        redirect_chain=redirect_chain,
+                    )):
+                return 2
+            return order
+
+        feeds = sorted(feeds, key=_preflight_feed_rank)
         first_feed_result = None
+        first_feed_rank = None
         feed_failures = []
         gone_feed_count = 0
         gone_feed_fallback_added = False
         for feed_index, feed in enumerate(feeds, start=1):
             check()
             feed_available = None
+            feed_rank = {"RSS": 3, "PUBLIC_JSON": 4, "PUBLIC_HTML": 5}.get(
+                feed["strategy"], 9,
+            )
             try:
                 if feed.get("_inline"):
                     feed_response = careers
@@ -778,21 +824,12 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                         if (isinstance(declared_documentation_url, str)
                                 and _external_documentation_url_reason(
                                     declared_documentation_url) is None):
-                            try:
-                                documentation_response = _fetch_external_feed_documentation(
-                                    declared_documentation_url, check)
-                                external_documentation_body = documentation_response.text
-                                external_documentation_url = str(
-                                    getattr(documentation_response, "url", "") or "") or None
-                                external_documentation_redirect_chain = [
-                                    str(getattr(hop, "url", "") or "")
-                                    for hop in getattr(documentation_response, "history", ())
-                                ]
-                            except (httpx.HTTPError, ValueError, PublicFetchError):
-                                # External documentation is review provenance,
-                                # not a prerequisite for safely parsing the feed.
-                                external_documentation_body = None
-                                external_documentation_url = None
+                            (external_documentation_body,
+                             external_documentation_url,
+                             external_documentation_redirect_chain
+                             ) = documentation_preflight.get(
+                                feed["url"], (None, None, None),
+                            )
                         admission = documented_feed_admission(
                             feed,
                             body=feed_response.text,
@@ -804,6 +841,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                                 external_documentation_redirect_chain),
                         )
                         feed = admission["feed"]
+                        feed_rank = admission["precedence_order"]
             except (httpx.HTTPError, ValueError, PublicFetchError) as failure:
                 if not feed.get("_inline"):
                     record_known_feed_failure(store, company_id=resolved['company_id'],
@@ -1229,8 +1267,9 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             }
             if feed_failures:
                 result["feed_errors"] = list(feed_failures)
-            if first_feed_result is None:
+            if first_feed_result is None or feed_rank < first_feed_rank:
                 first_feed_result = result
+                first_feed_rank = feed_rank
         if first_feed_result is not None:
             if feed_failures:
                 first_feed_result["feed_errors"] = list(feed_failures)
