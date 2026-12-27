@@ -7,7 +7,6 @@ import time
 import unittest
 from urllib.parse import urlsplit
 
-from fastapi.testclient import TestClient
 from playwright.sync_api import expect, sync_playwright
 from sqlalchemy import select
 import httpx
@@ -40,7 +39,6 @@ class MountedJobScopedUploadFixtureTests(unittest.TestCase):
         self.store.save_profile(dict(PROFILE))
         self.fixture = fixture_server()
         self.origin = self.fixture.__enter__()
-        self.client = None
         try:
             discover(self.store, self.origin, "fixture")
             verify_discovered_jobs(self.store)
@@ -65,8 +63,6 @@ class MountedJobScopedUploadFixtureTests(unittest.TestCase):
             self.content_b = b"Synthetic supporting document for the Data Engineer job only."
             self.label_a = "Synthetic support for the Python Developer job"
             self.label_b = "Synthetic support for the Data Engineer job"
-            self.revision_a = self._upload(self.label_a, "support-a.txt", self.content_a)
-            self.revision_b = self._upload(self.label_b, "support-b.txt", self.content_b)
         except Exception:
             self._cleanup()
             raise
@@ -75,9 +71,6 @@ class MountedJobScopedUploadFixtureTests(unittest.TestCase):
         self._cleanup()
 
     def _cleanup(self):
-        if self.client is not None:
-            self.client.close()
-            self.client = None
         if getattr(self, "fixture", None) is not None:
             self.fixture.__exit__(None, None, None)
             self.fixture = None
@@ -85,28 +78,6 @@ class MountedJobScopedUploadFixtureTests(unittest.TestCase):
             self.store.engine.dispose()
         if getattr(self, "temp", None) is not None:
             self.temp.cleanup()
-
-    def _upload(self, label, filename, content):
-        self.client = TestClient(create_app(
-            self.store, self.origin, self.root,
-            "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
-        ))
-        try:
-            uploaded = self.client.post(
-                "/profiles/fixture/document-library",
-                content=content,
-                headers={
-                    "Content-Type": "text/plain",
-                    "X-Filename": filename,
-                    "X-Document-Kind": "SUPPORTING_DOCUMENT",
-                    "X-Document-Label": label,
-                },
-            )
-            self.assertEqual(uploaded.status_code, 201, uploaded.text)
-            return uploaded.json()["revision_id"]
-        finally:
-            self.client.close()
-            self.client = None
 
     def _open_application(self, page, job):
         page.get_by_role(
@@ -170,6 +141,43 @@ class MountedJobScopedUploadFixtureTests(unittest.TestCase):
                     page.set_default_timeout(10000)
                     page.on("pageerror", lambda error: errors.append(str(error)))
                     page.goto(origin, wait_until="domcontentloaded")
+                    page.get_by_role("button", name="Documents", exact=True).click()
+                    library = page.get_by_role("region", name="Document library", exact=True)
+                    for label, filename, content in (
+                        (self.label_a, "support-a.txt", self.content_a),
+                        (self.label_b, "support-b.txt", self.content_b),
+                    ):
+                        library.get_by_label("Document type").select_option("SUPPORTING_DOCUMENT")
+                        library.get_by_label("Document label").fill(label)
+                        library.locator('input[type="file"]').set_input_files({
+                            "name": filename, "mimeType": "text/plain", "buffer": content,
+                        })
+                        with page.expect_response(lambda response: (
+                            response.request.method == "POST"
+                            and urlsplit(response.url).path == "/profiles/fixture/document-library"
+                        )) as upload_response:
+                            library.get_by_role("button", name="Store document", exact=True).click()
+                        response = upload_response.value
+                        self.assertEqual(response.status, 201)
+                        record = response.json()
+                        collection = library.get_by_role("region", name=f"{label} collection")
+                        expect(collection.get_by_text(f"Version 1 · {filename}", exact=True)).to_be_visible()
+                        link = collection.get_by_role("link", name="Download original version 1")
+                        download = context.request.get(origin + link.get_attribute("href"))
+                        self.assertEqual(download.status, 200)
+                        self.assertEqual(download.body(), content)
+                        self.assertEqual(record["sha256"], hashlib.sha256(content).hexdigest())
+                        if label == self.label_a:
+                            self.revision_a = record["revision_id"]
+                        else:
+                            self.revision_b = record["revision_id"]
+
+                    page.reload(wait_until="domcontentloaded")
+                    page.get_by_role("button", name="Documents", exact=True).click()
+                    library = page.get_by_role("region", name="Document library", exact=True)
+                    for label, filename in ((self.label_a, "support-a.txt"), (self.label_b, "support-b.txt")):
+                        collection = library.get_by_role("region", name=f"{label} collection")
+                        expect(collection.get_by_text(f"Version 1 · {filename}", exact=True)).to_be_visible()
 
                     panel = self._open_application(page, self.job_a)
                     checkbox_a = panel.get_by_role("checkbox", name=self.label_a)
