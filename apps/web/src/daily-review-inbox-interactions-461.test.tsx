@@ -609,4 +609,47 @@ describe('daily review inbox interaction gaps (#461)', () => {
     expect(getByText(inbox(), 'No new matched jobs or review items in this daily window.')).toBeTruthy();
     expect(queryByRole(container, 'alert')).toBeNull();
   });
+
+  it('clears an ordinary decision error on same-version refresh when the acted item disappears', async () => {
+    let getCount = 0;
+    const remaining = makeItem({ job_id: 'job-interaction-2', title: 'Remaining Same-Version Engineer' });
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') {
+        return Promise.reject(new Error('synthetic transient failure'));
+      }
+      getCount += 1;
+      return Promise.resolve(
+        getCount === 1
+          ? makeBatch({ items: [makeItem(), remaining] })
+          : makeBatch({ items: [remaining] }),
+      );
+    });
+
+    await render('profile-a', request);
+    const firstArticle = getByRole(inbox(), 'article', {
+      name: 'Synthetic Interactions Engineer at Synthetic Interactions Co',
+    });
+    await click(getByRole(firstArticle, 'button', { name: 'Mark reviewed' }));
+    expect(getByRole(inbox(), 'alert').textContent).toContain(
+      'The review choice could not be saved. Try again.',
+    );
+
+    await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
+    await act(async () => { await flushPromises(); });
+    expect(getCount).toBe(2);
+    expect(queryByText(inbox(), 'Synthetic Interactions Engineer')).toBeNull();
+    expect(getByText(inbox(), 'Remaining Same-Version Engineer')).toBeTruthy();
+    expect(queryByRole(container, 'alert')).toBeNull();
+  });
+
+  it('fails closed on a timezone-naive item event_at timestamp', async () => {
+    const request = vi.fn(async (): Promise<unknown> => makeBatch({
+      items: [makeItem({ event_at: '2026-12-27T10:00:00' })],
+    }));
+
+    await render('profile-a', request);
+    const region = inbox();
+    expect(getByText(region, 'Daily inbox unavailable')).toBeTruthy();
+    expect(queryByText(region, 'Synthetic Interactions Engineer')).toBeNull();
+  });
 });

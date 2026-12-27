@@ -88,9 +88,6 @@ function shouldPreserveDecisionError(
   if (nextBatch.profile_version !== decisionError.expectedProfileVersion) {
     return false;
   }
-  if (!decisionError.details.refreshable) {
-    return true;
-  }
   if (decisionError.code === 'DAILY_REVIEW_PROFILE_STALE') {
     return true;
   }
@@ -187,7 +184,7 @@ function validBatch(value: unknown, profileVersion?: string, profileId?: string)
     if (typeof item.job_id !== 'string' || !item.job_id || item.job_id === '.' || item.job_id === '..' ||
         seen.has(item.job_id) ||
         (item.kind !== 'NEW_MATCH' && item.kind !== 'MATERIAL_CHANGE' && item.kind !== 'ATTENTION') ||
-        typeof item.event_at !== 'string' || !Number.isFinite(Date.parse(item.event_at)) ||
+        !Number.isFinite(explicitTimestamp(item.event_at)) ||
         typeof item.title !== 'string' || typeof item.company !== 'string' ||
         !Array.isArray(item.match_rationale) || !item.match_rationale.every(v => typeof v === 'string') ||
         !Array.isArray(item.unknowns) || !item.unknowns.every(v => typeof v === 'string') ||
