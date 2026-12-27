@@ -1,0 +1,208 @@
+"""Synthetic private values under structured operation parameters stay redacted."""
+from pathlib import Path
+import json
+import tempfile
+import unittest
+
+from fastapi.testclient import TestClient
+from sqlalchemy import select
+
+from apps.api.main import create_app
+from packages.persistence import models as m
+from packages.persistence.store import Store
+from services.company_discovery.aggregator_bootstrap import canonical_digest
+
+
+class OperationPublicStructuredRedactionTests(unittest.TestCase):
+    def setUp(self):
+        self.temporary = tempfile.TemporaryDirectory(
+            prefix="mjobs-operation-structured-redaction-172-")
+        self.addCleanup(self.temporary.cleanup)
+        self.root = Path(self.temporary.name)
+        self.store = Store(f"sqlite:///{(self.root / 'operations.db').as_posix()}")
+        self.addCleanup(self.store.engine.dispose)
+        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
+        self.store.save_profile({
+            "id": "fixture", "name": "Synthetic Redaction Owner",
+            "email": "synthetic-redaction-172@example.test",
+            "answers": [], "facts": [],
+        })
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE",
+        ))
+        self.addCleanup(self.client.close)
+        self.sentinel = "SYNTHETIC_PRIVATE_STRUCTURED_OPERATION_172"
+
+    def _params(self, request_id):
+        sentinel = self.sentinel
+        return {
+            "request_id": request_id,
+            "source_id": "source-172",
+            "profile_version": "v1",
+            "profile_ids": ["fixture"],
+            "preparation_priority": {
+                "policy": "fresh-preparation-v1",
+                "tier": 1,
+                "queue_priority": "HIGH",
+                "match_score": 88.5,
+                "freshness_band": "FRESH",
+                "enqueued_at": "2026-12-27T00:00:00Z",
+                "timestamp_source": "attributes.reported_posted_at",
+                "timestamp_kind": "POSTED",
+                "timestamp_state": "KNOWN",
+                "profile_version": f"{sentinel}_PROFILE_VERSION",
+                "job_fingerprint": f"{sentinel}_JOB_FINGERPRINT",
+                "reported_posted_at_raw": f"{sentinel}_RAW_DATE",
+                "private_note": f"{sentinel}_PRIORITY",
+            },
+            "collection_contract": {
+                "expected_count": 2,
+                "tail_key": "id",
+                "expected_tail": "tail-2",
+                "required_item_fields": ["id", "title"],
+                "private_note": f"{sentinel}_CONTRACT",
+                "tail_key_private": {"private": f"{sentinel}_NESTED_TAIL"},
+            },
+            "browser_admission_binding": {
+                "version": 1,
+                "digest": "a" * 64,
+                "db_scope_digest": "b" * 64,
+                "private_note": f"{sentinel}_BINDING",
+            },
+            "context": {"private": f"{sentinel}_CONTEXT"},
+            "cover_letter_style": [{"private": f"{sentinel}_STYLE"}],
+            "api_token": f"{sentinel}_TOKEN",
+        }
+
+    def _expected_params(self, request_id):
+        return {
+            "request_id": request_id,
+            "source_id": "source-172",
+            "profile_version": "v1",
+            "profile_ids": ["fixture"],
+            "preparation_priority": {
+                "policy": "fresh-preparation-v1",
+                "tier": 1,
+                "queue_priority": "HIGH",
+                "match_score": 88.5,
+                "freshness_band": "FRESH",
+                "enqueued_at": "2026-12-27T00:00:00Z",
+                "timestamp_source": "attributes.reported_posted_at",
+                "timestamp_kind": "POSTED",
+                "timestamp_state": "KNOWN",
+            },
+            "collection_contract": {
+                "expected_count": 2,
+                "tail_key": "id",
+                "expected_tail": "tail-2",
+                "required_item_fields": ["id", "title"],
+            },
+            "browser_admission_binding": {
+                "version": 1,
+                "digest": "a" * 64,
+                "db_scope_digest": "b" * 64,
+            },
+            "cover_letter_style": [],
+        }
+
+    def _insert(self, identifier, *, kind="DISCOVER", state="DEAD_LETTERED", attempt_count=1):
+        sentinel = self.sentinel
+        with self.store.engine.begin() as connection:
+            connection.execute(m.operations.insert().values(
+                id=identifier, kind=kind, entity_id="fixture",
+                params=self._params(f"request-{identifier}"),
+                state=state,
+                error=f"PRIVATE OPERATION ERROR {sentinel}",
+                updated_at="2026-12-27T00:00:00Z",
+                attempt_count=attempt_count,
+                current_step=f"PRIVATE STEP {sentinel}",
+                progress=100 if state == "DEAD_LETTERED" else 0,
+                started_at="2026-12-27T00:00:00Z",
+                completed_at="2026-12-27T00:00:00Z"
+                if state == "DEAD_LETTERED" else None,
+                dead_lettered_at="2026-12-27T00:00:00Z"
+                if state == "DEAD_LETTERED" else None,
+                retry_count=0,
+                recovery_metadata={
+                    "action": "RETRY",
+                    "reason_code": "NETWORK_ERROR",
+                    "next_step": f"PRIVATE NEXT STEP {sentinel}",
+                    "retry_after_seconds": "30",
+                    "retryable": 1,
+                    "error_category": f"{sentinel}_CATEGORY",
+                    "private_note": f"{sentinel}_METADATA",
+                },
+                cancel_requested=False,
+            ))
+
+    def _rows(self, identifier):
+        with self.store.engine.connect() as connection:
+            return dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == identifier,
+            )).mappings().one())
+
+    def test_structured_params_error_and_metadata_are_redacted_on_public_readback(self):
+        identifier = "structured-operation-172"
+        request_id = f"request-{identifier}"
+        self._insert(identifier)
+        before = self._rows(identifier)
+        expected_params = self._expected_params(request_id)
+
+        responses = {
+            "detail": self.client.get(f"/operations/{identifier}"),
+            "list": self.client.get("/operations", params={"profile_id": "fixture"}),
+            "request": self.client.get(
+                "/operations", params={"profile_id": "fixture", "request_id": request_id}),
+            "dead_letter": self.client.get(
+                "/operations/dead-letter-queue", params={"profile_id": "fixture"}),
+        }
+        for label, response in responses.items():
+            with self.subTest(readback=label):
+                self.assertEqual(response.status_code, 200, response.text)
+                self.assertNotIn(self.sentinel, response.text)
+                if label == "detail":
+                    body = response.json()
+                elif label == "list":
+                    body = next(row for row in response.json()["operations"]
+                                if row["id"] == identifier)
+                elif label == "request":
+                    self.assertEqual(len(response.json()["operations"]), 1)
+                    body = response.json()["operations"][0]
+                else:
+                    body = next(row for row in response.json()["operations"]
+                                if row["id"] == identifier)
+                self.assertEqual(body["params"], expected_params)
+                self.assertEqual(body["public_params_sha256"],
+                                 canonical_digest(expected_params))
+                self.assertIsNone(body["error"])
+                self.assertIsNone(body["current_step"])
+                self.assertEqual(body["recovery_metadata"], {
+                    "action": "RETRY", "reason_code": "NETWORK_ERROR",
+                })
+                self.assertIsNone(body["error_category"])
+
+        self.assertEqual(self._rows(identifier), before)
+        self.assertIn(self.sentinel, json.dumps(before["params"], sort_keys=True))
+        self.assertIn(self.sentinel, json.dumps(before["error"]))
+        self.assertIn(self.sentinel, json.dumps(before["recovery_metadata"], sort_keys=True))
+
+    def test_cancel_readback_uses_the_same_structured_redaction(self):
+        identifier = "structured-cancel-172"
+        request_id = f"request-{identifier}"
+        self._insert(identifier, state="QUEUED", attempt_count=0)
+        response = self.client.post(f"/operations/{identifier}/cancel")
+        self.assertEqual(response.status_code, 202, response.text)
+        self.assertNotIn(self.sentinel, response.text)
+        body = response.json()
+        self.assertEqual(body["state"], "CANCELLED")
+        self.assertEqual(body["params"], self._expected_params(request_id))
+        self.assertEqual(body["public_params_sha256"],
+                         canonical_digest(self._expected_params(request_id)))
+        self.assertIsNone(body["error"])
+        self.assertEqual(body["current_step"], "FINALIZING")
+        self.assertEqual(body["recovery_metadata"], {"action": "NONE"})
+
+
+if __name__ == "__main__":
+    unittest.main()
