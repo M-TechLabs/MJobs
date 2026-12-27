@@ -1,0 +1,94 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-290-PHASE-READBACK-20261227",
+  "requirement": "MJ-REQ-290",
+  "issue": 291,
+  "recorded_at_utc": "2026-12-27T20:16:35Z",
+  "branch": "MulattoTech/recovery-1053-291-phase",
+  "base_commit": "bbb246a1eb30d74d08020f909a39486290dcca76",
+  "base_tree": "63a804031415e4c44d1a75fdca3159b1cf7a3344",
+  "environment": {
+    "checked_at_utc": "2026-12-27T20:16:35Z",
+    "os": "Microsoft Windows NT 10.0.26300.0",
+    "free_physical_gib": 21.04,
+    "committed_percent": 70.73,
+    "python": "Python 3.12.10",
+    "git_status_clean_at_baseline": true
+  },
+  "bounded_final_audit": {
+    "scan_scope": "tracked source files under apps/, services/, packages/, workers/, cli/, tools/, infra/, scripts/ with source extensions; tests, docs, planning, prompts, fixtures and *.test.* excluded",
+    "source_file_count": 1044,
+    "counts": {
+      "TODO": 0,
+      "FIXME": 0,
+      "NotImplementedError_matches": 9,
+      "NotImplementedError_files": 3,
+      "NotImplementedError_raise_sites": 5,
+      "NotImplementedError_raise_file": "tools/dev/local_ci.py",
+      "bare_pass_lines": 249,
+      "bare_pass_files": 125,
+      "placeholder_token_matches": 102,
+      "placeholder_token_files": 47,
+      "hardcoded_secret_regex_matches": 15,
+      "hardcoded_secret_regex_files": 6,
+      "debug_call_matches": 0,
+      "swallowed_exception_matches": 190,
+      "swallowed_exception_files": 95
+    },
+    "classification": {
+      "TODO": "zero matches",
+      "FIXME": "zero matches",
+      "NotImplementedError": "four catch-clause references in cli/local_backup.py and services/ai/providers/transport.py plus five raise sites in tools/dev/local_ci.py; not fixed in this readback",
+      "placeholder": "matches are predominantly input placeholder attributes in web components; manual review required; not retired",
+      "hardcoded_secret_assignment": "all 15 regex matches reviewed as UI token labels, a public OAuth token endpoint URL, an environment label, or a generated runtime env write; no credential literal found; values not reproduced",
+      "debug_calls": "zero matches for breakpoint(, pdb.set_trace, debugger, console.log(",
+      "swallowed_exceptions": "regex matches across best-effort cleanup and diagnostics paths; not rewritten; prior bounded audit recorded 26 except Exception: pass sites"
+    },
+    "bounded": true,
+    "repository_writes": false
+  },
+  "readback_artifact": "docs/evidence/2026-12-27-mj-req-290-implementation-phase-readback.md",
+  "readback_ledger": "planning/acceptance/MJ-REQ-290-phase-readback.json",
+  "readback_tool": "tools/verification/implementation_phase_readback.py",
+  "readback_validation": {
+    "status": "PASS",
+    "valid": true,
+    "complete": false,
+    "validated_base_commit": "bbb246a1eb30d74d08020f909a39486290dcca76",
+    "commands": [
+      {
+        "command": "python -m tools.verification.implementation_phase_readback --check",
+        "result": "PASS (23 phases, 144 criteria; PASS=20 PARTIAL=94 NOT_RUN=3 BLOCKED=27); --require-complete exits 2"
+      },
+      {
+        "command": "python -m unittest tests.unit.test_implementation_phase_readback -v",
+        "result": "12 tests passed; normal-caller CLI fixtures, checked-in ledger and generated document match"
+      },
+      {
+        "command": "python -m tools.verification.catalogue",
+        "result": "PASS"
+      },
+      {
+        "command": "python -m tools.verification.progress validate",
+        "result": "PASS"
+      },
+      {
+        "command": "python -m tools.verification.progress_dashboard --check",
+        "result": "CURRENT"
+      },
+      {
+        "command": "python -m tools.ci.check_repository",
+        "result": "PASS (0 errors)"
+      }
+    ],
+    "note": "Readback validation passes while complete=false: issue #291 stays open with open dependencies #172, #110, #156 and #173 and non-PASS criteria."
+  },
+  "no_real_application_submitted": true,
+  "no_external_network_or_provider_called": true,
+  "canonical_matrix_untouched": true,
+  "notes": [
+    "This evidence record and the generated readback document are read-only planning artifacts, not canonical acceptance or closure authorization.",
+    "The readback records open dependencies #172, #110, #156 and #173 from issue #291 reopen readback and leaves issue #291 open."
+  ],
+  "readback_runbook": "docs/runbooks/IMPLEMENTATION_PHASE_READBACK.md"
+}

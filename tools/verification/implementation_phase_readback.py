@@ -1,0 +1,668 @@
+"""Read-only MJ-REQ-290 implementation-phase readback; never acceptance authority.
+
+The command parses the Phase A-W checklist from the delivery-control area
+specification, validates an explicit per-criterion readback ledger, resolves
+every named evidence path inside the repository, and renders deterministic JSON
+or Markdown. It executes no product tests, changes no canonical planning record,
+and never authorizes issue closure. A PASS criterion requires a check executed
+locally on the readback source; recorded or source-only evidence can only yield
+PARTIAL, NOT_RUN or BLOCKED.
+"""
+from __future__ import annotations
+
+import argparse
+from collections import Counter
+from datetime import datetime, timezone
+import json
+import re
+import sys
+from pathlib import Path, PurePosixPath, PureWindowsPath
+from typing import Any
+
+ROOT = Path(__file__).resolve().parents[2]
+SPEC_PATH = "docs/spec/areas/delivery_control.md"
+LEDGER_PATH = "planning/acceptance/MJ-REQ-290-phase-readback.json"
+REQUIREMENT_ID = "MJ-REQ-290"
+ISSUE = 291
+CLAIM_SCOPE = "IMPLEMENTATION_PHASE_READBACK_NOT_CANONICAL_ACCEPTANCE"
+STATUSES = ("PASS", "PARTIAL", "NOT_RUN", "BLOCKED")
+VERIFICATIONS = (
+    "LOCAL_EXECUTED", "RECORDED_EVIDENCE", "SOURCE_PRESENT", "NOT_EXECUTED",
+)
+ALLOWED_VERIFICATION = {
+    "PASS": frozenset({"LOCAL_EXECUTED"}),
+    "PARTIAL": frozenset({"LOCAL_EXECUTED", "RECORDED_EVIDENCE", "SOURCE_PRESENT"}),
+    "NOT_RUN": frozenset({"NOT_EXECUTED", "RECORDED_EVIDENCE", "SOURCE_PRESENT"}),
+    "BLOCKED": frozenset({"NOT_EXECUTED", "RECORDED_EVIDENCE", "SOURCE_PRESENT"}),
+}
+TOP_KEYS = frozenset({
+    "schema_version", "requirement_id", "issue", "claim_scope",
+    "recorded_at_utc", "tested_source_commit", "tested_source_tree",
+    "specification", "environment", "open_dependencies", "executed_checks",
+    "phases",
+})
+PHASE_KEYS = frozenset({"letter", "title", "items"})
+ITEM_REQUIRED_KEYS = frozenset({"criterion", "status", "verification", "evidence"})
+ITEM_OPTIONAL_KEYS = frozenset({"gap", "blocked_by"})
+ENVIRONMENT_KEYS = frozenset({
+    "checked_at_utc", "free_physical_gib", "committed_percent", "os",
+})
+DEPENDENCY_KEYS = frozenset({"issue", "requirement", "state", "affects"})
+CHECK_KEYS = frozenset({"command", "result"})
+HEX40 = re.compile(r"^[0-9a-f]{40}$")
+REQUIREMENT_RE = re.compile(r"^MJ-REQ-[0-9]{3}$")
+PHASE_HEADING = re.compile(r"^## PHASE ([A-Z]) — (.+?)[ \t]*$", re.MULTILINE)
+SECTION_290 = re.compile(
+    r"^# 290\. IMPLEMENTATION PHASES[ \t]*$(.*?)(?=^# 291\. )",
+    re.MULTILINE | re.DOTALL,
+)
+
+
+def parse_phases(spec_text: str) -> list[dict[str, Any]]:
+    """Parse the ordered Phase A-W checklist from the delivery-control spec."""
+    normalized = spec_text.replace("\r\n", "\n")
+    section = SECTION_290.search(normalized)
+    if section is None:
+        raise ValueError("Section 290 IMPLEMENTATION PHASES is missing from the specification")
+    text = section.group(1)
+    headings = list(PHASE_HEADING.finditer(text))
+    if not headings:
+        raise ValueError("Section 290 contains no PHASE headings")
+    phases: list[dict[str, Any]] = []
+    for index, heading in enumerate(headings):
+        end = headings[index + 1].start() if index + 1 < len(headings) else len(text)
+        letter = heading.group(1)
+        expected = chr(ord("A") + index)
+        if letter != expected:
+            raise ValueError(
+                f"Specification phases must be contiguous from A; expected {expected}, found {letter}"
+            )
+        title = heading.group(2).strip()
+        if not title:
+            raise ValueError(f"Phase {letter} has no title")
+        body = text[heading.end():end]
+        items: list[str] = []
+        for block in re.findall(r"```text[ \t]*\n(.*?)```", body, re.DOTALL):
+            for line in block.splitlines():
+                criterion = line.strip()
+                if not criterion:
+                    continue
+                if criterion in items:
+                    raise ValueError(f"Phase {letter} repeats checklist item: {criterion}")
+                items.append(criterion)
+        if not items:
+            prose = [
+                line.strip() for line in body.splitlines()
+                if line.strip() and not line.strip().startswith("```")
+            ]
+            if not prose:
+                raise ValueError(f"Phase {letter} has no checklist items or prose")
+            items.append(prose[0])
+        phases.append({"letter": letter, "title": title, "items": items})
+    return phases
+
+
+def _utc_error(value: Any, label: str) -> str | None:
+    if not isinstance(value, str) or not value.strip():
+        return f"{label} must be a non-empty UTC timestamp"
+    try:
+        stamp = datetime.fromisoformat(value.replace("Z", "+00:00"))
+    except ValueError:
+        return f"{label} must be an ISO-8601 timestamp"
+    if stamp.tzinfo is None or stamp.utcoffset() != timezone.utc.utcoffset(stamp):
+        return f"{label} must be in UTC"
+    return None
+
+
+def _is_number(value: Any) -> bool:
+    return isinstance(value, (int, float)) and not isinstance(value, bool)
+
+
+def _is_positive_int(value: Any) -> bool:
+    return isinstance(value, int) and not isinstance(value, bool) and value > 0
+
+
+def _evidence_error(root: Path, entry: Any) -> str | None:
+    if not isinstance(entry, str) or not entry or entry != entry.strip():
+        return "evidence entries must be non-empty relative paths"
+    if "\\" in entry or entry.startswith("/") or PureWindowsPath(entry).drive:
+        return f"evidence path must be a relative POSIX path: {entry}"
+    pure = PurePosixPath(entry)
+    if not pure.parts or any(part in ("", ".", "..") for part in pure.parts):
+        return f"evidence path must stay inside the repository: {entry}"
+    target = root.joinpath(*pure.parts)
+    try:
+        resolved = target.resolve(strict=True)
+    except (OSError, RuntimeError):
+        return f"evidence path does not exist: {entry}"
+    root_resolved = root.resolve()
+    if resolved != root_resolved and root_resolved not in resolved.parents:
+        return f"evidence path escapes the repository: {entry}"
+    try:
+        if resolved.is_dir():
+            if not any(resolved.iterdir()):
+                return f"evidence directory is empty: {entry}"
+        elif resolved.is_file():
+            if resolved.stat().st_size == 0:
+                return f"evidence file is empty: {entry}"
+        else:
+            return f"evidence path is not a file or directory: {entry}"
+    except OSError:
+        return f"evidence path is unreadable: {entry}"
+    return None
+
+
+def _validate_string_list(
+    value: Any, label: str, *, allow_empty: bool
+) -> tuple[list[str], list[str]]:
+    errors: list[str] = []
+    if not isinstance(value, list):
+        return [], [f"{label} must be a list of strings"]
+    if not allow_empty and not value:
+        errors.append(f"{label} must not be empty")
+    if any(not isinstance(item, str) or not item.strip() for item in value):
+        errors.append(f"{label} must contain only non-empty strings")
+    elif len(value) != len(set(value)):
+        errors.append(f"{label} must not contain duplicates")
+    return [item for item in value if isinstance(item, str)], errors
+
+
+def _validate_environment(value: Any, errors: list[str]) -> dict[str, Any]:
+    if not isinstance(value, dict):
+        errors.append("environment must be an object")
+        return {}
+    if set(value) != ENVIRONMENT_KEYS:
+        errors.append("environment fields must be exactly " + ", ".join(sorted(ENVIRONMENT_KEYS)))
+    checked = _utc_error(value.get("checked_at_utc"), "environment.checked_at_utc")
+    if checked:
+        errors.append(checked)
+    free = value.get("free_physical_gib")
+    if not _is_number(free) or float(free) < 0:
+        errors.append("environment.free_physical_gib must be a non-negative number")
+    commit = value.get("committed_percent")
+    if not _is_number(commit) or not 0 <= float(commit) <= 100:
+        errors.append("environment.committed_percent must be between 0 and 100")
+    os_name = value.get("os")
+    if not isinstance(os_name, str) or not os_name.strip():
+        errors.append("environment.os must be a non-empty string")
+    return {key: value.get(key) for key in sorted(ENVIRONMENT_KEYS)}
+
+
+def _validate_dependencies(value: Any, errors: list[str]) -> list[dict[str, Any]]:
+    if not isinstance(value, list):
+        errors.append("open_dependencies must be a list")
+        return []
+    normalized: list[dict[str, Any]] = []
+    seen: set[int] = set()
+    for index, row in enumerate(value):
+        label = f"open_dependencies[{index}]"
+        if not isinstance(row, dict):
+            errors.append(f"{label} must be an object")
+            continue
+        if set(row) != DEPENDENCY_KEYS:
+            errors.append(
+                f"{label} fields must be exactly " + ", ".join(sorted(DEPENDENCY_KEYS))
+            )
+        number = row.get("issue")
+        if not _is_positive_int(number):
+            errors.append(f"{label}.issue must be a positive integer")
+        elif number in seen:
+            errors.append(f"{label}.issue duplicates #{number}")
+        else:
+            seen.add(number)
+        requirement = row.get("requirement")
+        if not isinstance(requirement, str) or not REQUIREMENT_RE.match(requirement):
+            errors.append(f"{label}.requirement must match MJ-REQ-NNN")
+        state = row.get("state")
+        if state not in ("OPEN", "CLOSED"):
+            errors.append(f"{label}.state must be OPEN or CLOSED")
+        affects, affect_errors = _validate_string_list(
+            row.get("affects"), f"{label}.affects", allow_empty=False
+        )
+        errors.extend(affect_errors)
+        normalized.append({
+            "issue": number,
+            "requirement": requirement,
+            "state": state,
+            "affects": affects,
+        })
+    return normalized
+
+
+def _validate_checks(value: Any, errors: list[str]) -> list[dict[str, str]]:
+    if not isinstance(value, list):
+        errors.append("executed_checks must be a list")
+        return []
+    if not value:
+        errors.append("executed_checks must record at least one executed check")
+    normalized: list[dict[str, str]] = []
+    for index, row in enumerate(value):
+        label = f"executed_checks[{index}]"
+        if not isinstance(row, dict) or set(row) != CHECK_KEYS:
+            errors.append(f"{label} fields must be exactly command, result")
+            continue
+        command, result = row.get("command"), row.get("result")
+        if not isinstance(command, str) or not command.strip():
+            errors.append(f"{label}.command must be non-empty text")
+        if not isinstance(result, str) or not result.strip():
+            errors.append(f"{label}.result must be non-empty text")
+        normalized.append({"command": command, "result": result})
+    return normalized
+
+
+def _validate_item(
+    root: Path,
+    raw: Any,
+    expected_criterion: str,
+    label: str,
+    open_issue_ids: set[int],
+    errors: list[str],
+) -> dict[str, Any]:
+    if not isinstance(raw, dict):
+        errors.append(f"{label} must be an object")
+        return {
+            "criterion": expected_criterion, "status": "NOT_RUN",
+            "verification": "NOT_EXECUTED", "evidence": [],
+            "gap": "invalid ledger item",
+        }
+    keys = set(raw)
+    missing = ITEM_REQUIRED_KEYS - keys
+    extra = keys - ITEM_REQUIRED_KEYS - ITEM_OPTIONAL_KEYS
+    if missing:
+        errors.append(f"{label} is missing fields: {', '.join(sorted(missing))}")
+    if extra:
+        errors.append(f"{label} has unknown fields: {', '.join(sorted(extra))}")
+    criterion = raw.get("criterion")
+    if criterion != expected_criterion:
+        errors.append(f"{label}.criterion differs from the specification")
+    status = raw.get("status")
+    if status not in STATUSES:
+        errors.append(f"{label}.status must be one of {', '.join(STATUSES)}")
+    verification = raw.get("verification")
+    if verification not in VERIFICATIONS:
+        errors.append(f"{label}.verification must be one of {', '.join(VERIFICATIONS)}")
+    evidence_raw = raw.get("evidence")
+    if not isinstance(evidence_raw, list) or any(not isinstance(e, str) for e in evidence_raw):
+        errors.append(f"{label}.evidence must be a list of repository paths")
+        evidence: list[str] = []
+    else:
+        evidence = list(evidence_raw)
+        if len(evidence) != len(set(evidence)):
+            errors.append(f"{label}.evidence must not contain duplicates")
+        for entry in evidence:
+            problem = _evidence_error(root, entry)
+            if problem:
+                errors.append(f"{label}.{problem}")
+    gap = raw.get("gap")
+    if gap is not None and (not isinstance(gap, str) or not gap.strip()):
+        errors.append(f"{label}.gap must be non-empty text when present")
+    blocked_by_raw = raw.get("blocked_by")
+    blocked_by: list[int] = []
+    if blocked_by_raw is not None:
+        if (not isinstance(blocked_by_raw, list) or not blocked_by_raw
+                or any(not _is_positive_int(n) for n in blocked_by_raw)):
+            errors.append(f"{label}.blocked_by must be a non-empty list of issue numbers")
+        elif len(blocked_by_raw) != len(set(blocked_by_raw)):
+            errors.append(f"{label}.blocked_by must not contain duplicates")
+        else:
+            blocked_by = list(blocked_by_raw)
+            for number in blocked_by:
+                if number not in open_issue_ids:
+                    errors.append(
+                        f"{label}.blocked_by references #{number}, which is not an OPEN open_dependency"
+                    )
+    if status == "PASS":
+        if gap is not None:
+            errors.append(f"{label}.gap is not allowed for PASS")
+        if blocked_by_raw is not None:
+            errors.append(f"{label}.blocked_by is not allowed for PASS")
+        if not evidence:
+            errors.append(f"{label} PASS requires existing evidence paths")
+    elif status in ("PARTIAL", "NOT_RUN", "BLOCKED"):
+        if not gap or not isinstance(gap, str):
+            errors.append(f"{label} {status} requires a non-empty gap")
+    if status in ALLOWED_VERIFICATION and verification in VERIFICATIONS:
+        if verification not in ALLOWED_VERIFICATION[status]:
+            errors.append(
+                f"{label} {status} does not allow verification {verification}"
+            )
+    if status in ("PASS", "PARTIAL") and not evidence:
+        errors.append(f"{label} {status} requires existing evidence paths")
+    if status == "BLOCKED" and not blocked_by:
+        errors.append(f"{label} BLOCKED requires blocked_by issues")
+    if status in ("PASS", "NOT_RUN") and blocked_by_raw is not None:
+        errors.append(f"{label} {status} must not include blocked_by")
+
+    result: dict[str, Any] = {
+        "criterion": expected_criterion if criterion != expected_criterion else criterion,
+        "status": status if status in STATUSES else "NOT_RUN",
+        "verification": verification if verification in VERIFICATIONS else "NOT_EXECUTED",
+        "evidence": evidence,
+    }
+    if gap is not None:
+        result["gap"] = gap
+    if blocked_by_raw is not None:
+        result["blocked_by"] = blocked_by
+    return result
+
+
+def _phase_disposition(items: list[dict[str, Any]]) -> str:
+    statuses = {item.get("status") for item in items}
+    if "BLOCKED" in statuses:
+        return "BLOCKED"
+    if "PARTIAL" in statuses:
+        return "PARTIAL"
+    if "NOT_RUN" in statuses:
+        return "NOT_RUN"
+    if statuses == {"PASS"}:
+        return "PASS"
+    return "NOT_RUN"
+
+
+def _empty_report(errors: list[str]) -> dict[str, Any]:
+    return {
+        "valid": False,
+        "complete": False,
+        "errors": errors,
+        "schema_version": 1,
+        "requirement_id": REQUIREMENT_ID,
+        "issue": ISSUE,
+        "claim_scope": CLAIM_SCOPE,
+        "summary": {
+            "phase_count": 0,
+            "criterion_count": 0,
+            "counts": {status: 0 for status in STATUSES},
+            "verification_counts": {name: 0 for name in VERIFICATIONS},
+            "phase_dispositions": {},
+        },
+        "phases": [],
+    }
+
+
+def validate_readback(
+    root: Path, spec_rel: str = SPEC_PATH, ledger_rel: str = LEDGER_PATH
+) -> dict[str, Any]:
+    """Validate the checked-in phase readback and derive its dispositions."""
+    root = Path(root).resolve()
+    errors: list[str] = []
+    spec_path = root / Path(*PurePosixPath(spec_rel).parts)
+    try:
+        spec_text = spec_path.read_text(encoding="utf-8")
+    except (OSError, UnicodeDecodeError):
+        return _empty_report([f"cannot read specification {spec_rel}"])
+    try:
+        spec_phases = parse_phases(spec_text)
+    except ValueError as exc:
+        return _empty_report([str(exc)])
+
+    ledger_path = root / Path(*PurePosixPath(ledger_rel).parts)
+    try:
+        ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
+    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        return _empty_report([f"cannot read or parse ledger {ledger_rel}"])
+    if not isinstance(ledger, dict):
+        return _empty_report(["ledger must be a JSON object"])
+
+    keys = set(ledger)
+    missing = TOP_KEYS - keys
+    extra = keys - TOP_KEYS
+    if missing:
+        errors.append("ledger is missing fields: " + ", ".join(sorted(missing)))
+    if extra:
+        errors.append("ledger has unknown fields: " + ", ".join(sorted(extra)))
+    if ledger.get("schema_version") != 1:
+        errors.append("ledger.schema_version must be 1")
+    if ledger.get("requirement_id") != REQUIREMENT_ID:
+        errors.append(f"ledger.requirement_id must be {REQUIREMENT_ID}")
+    if ledger.get("issue") != ISSUE:
+        errors.append(f"ledger.issue must be {ISSUE}")
+    if ledger.get("claim_scope") != CLAIM_SCOPE:
+        errors.append(f"ledger.claim_scope must be {CLAIM_SCOPE}")
+    recorded_error = _utc_error(ledger.get("recorded_at_utc"), "ledger.recorded_at_utc")
+    if recorded_error:
+        errors.append(recorded_error)
+    for name in ("tested_source_commit", "tested_source_tree"):
+        value = ledger.get(name)
+        if not isinstance(value, str) or not HEX40.match(value):
+            errors.append(f"ledger.{name} must be a 40-character lowercase commit/tree SHA")
+    if ledger.get("specification") != SPEC_PATH:
+        errors.append(f"ledger.specification must be {SPEC_PATH}")
+    environment = _validate_environment(ledger.get("environment"), errors)
+    dependencies = _validate_dependencies(ledger.get("open_dependencies"), errors)
+    checks = _validate_checks(ledger.get("executed_checks"), errors)
+    open_issue_ids = {
+        row["issue"] for row in dependencies
+        if _is_positive_int(row.get("issue")) and row.get("state") == "OPEN"
+    }
+
+    raw_phases = ledger.get("phases")
+    if not isinstance(raw_phases, list):
+        errors.append("ledger.phases must be a list")
+        raw_phases = []
+    if len(raw_phases) != len(spec_phases):
+        errors.append(
+            f"ledger must contain exactly {len(spec_phases)} phases; found {len(raw_phases)}"
+        )
+    derived_phases: list[dict[str, Any]] = []
+    for index, spec_phase in enumerate(spec_phases):
+        letter = spec_phase["letter"]
+        raw_phase = raw_phases[index] if index < len(raw_phases) else None
+        phase_label = f"phase {letter}"
+        if not isinstance(raw_phase, dict):
+            errors.append(f"{phase_label} is missing or not an object")
+            continue
+        if set(raw_phase) != PHASE_KEYS:
+            errors.append(
+                f"{phase_label} fields must be exactly " + ", ".join(sorted(PHASE_KEYS))
+            )
+        if raw_phase.get("letter") != letter:
+            errors.append(f"{phase_label} letter differs from the specification")
+        if raw_phase.get("title") != spec_phase["title"]:
+            errors.append(f"{phase_label} title differs from the specification")
+        raw_items = raw_phase.get("items")
+        if not isinstance(raw_items, list):
+            errors.append(f"{phase_label}.items must be a list")
+            continue
+        if len(raw_items) != len(spec_phase["items"]):
+            errors.append(
+                f"{phase_label} must contain exactly {len(spec_phase['items'])} criteria; "
+                f"found {len(raw_items)}"
+            )
+        derived_items: list[dict[str, Any]] = []
+        for item_index, expected in enumerate(spec_phase["items"]):
+            raw_item = raw_items[item_index] if item_index < len(raw_items) else None
+            item_label = f"{phase_label} item {item_index + 1} ({expected})"
+            if raw_item is None:
+                errors.append(f"{item_label} is missing")
+                continue
+            derived_items.append(_validate_item(
+                root, raw_item, expected, item_label, open_issue_ids, errors
+            ))
+        counts = Counter(item["status"] for item in derived_items)
+        derived_phases.append({
+            "letter": letter,
+            "title": spec_phase["title"],
+            "disposition": _phase_disposition(derived_items),
+            "counts": {status: counts.get(status, 0) for status in STATUSES},
+            "items": derived_items,
+        })
+
+    status_counts = Counter(
+        item["status"] for phase in derived_phases for item in phase["items"]
+    )
+    verification_counts = Counter(
+        item["verification"] for phase in derived_phases for item in phase["items"]
+    )
+    phase_counts = Counter(phase["disposition"] for phase in derived_phases)
+    total_items = sum(len(phase["items"]) for phase in derived_phases)
+    complete = bool(
+        not errors and total_items == sum(len(p["items"]) for p in spec_phases)
+        and status_counts.get("PASS", 0) == total_items
+        and all(phase["disposition"] == "PASS" for phase in derived_phases)
+    )
+    report: dict[str, Any] = {
+        "valid": not errors,
+        "complete": complete,
+        "errors": errors,
+        "schema_version": 1,
+        "requirement_id": REQUIREMENT_ID,
+        "issue": ISSUE,
+        "claim_scope": CLAIM_SCOPE,
+        "recorded_at_utc": ledger.get("recorded_at_utc"),
+        "tested_source_commit": ledger.get("tested_source_commit"),
+        "tested_source_tree": ledger.get("tested_source_tree"),
+        "specification": ledger.get("specification"),
+        "environment": environment,
+        "open_dependencies": dependencies,
+        "executed_checks": checks,
+        "summary": {
+            "phase_count": len(derived_phases),
+            "criterion_count": total_items,
+            "counts": {status: status_counts.get(status, 0) for status in STATUSES},
+            "verification_counts": {
+                name: verification_counts.get(name, 0) for name in VERIFICATIONS
+            },
+            "phase_dispositions": {
+                status: phase_counts.get(status, 0) for status in STATUSES
+            },
+        },
+        "phases": derived_phases,
+    }
+    return report
+
+
+def _cell(value: Any) -> str:
+    text = "" if value is None else str(value)
+    return text.replace("\r", " ").replace("\n", " ").replace("|", "\\|")
+
+
+def render_markdown(report: dict[str, Any]) -> str:
+    """Render a validated readback report as deterministic Markdown."""
+    summary = report["summary"]
+    counts = summary["counts"]
+    phase_counts = summary["phase_dispositions"]
+    environment = report.get("environment", {})
+    lines = [
+        "# MJ-REQ-290 (#291) implementation phase readback",
+        "",
+        f"- Claim scope: `{report['claim_scope']}`",
+        f"- Requirement / issue: `{report['requirement_id']}` / #{report['issue']} (stays open)",
+        f"- Tested source commit: `{report['tested_source_commit']}`",
+        f"- Tested source tree: `{report['tested_source_tree']}`",
+        f"- Recorded at (UTC): `{report['recorded_at_utc']}`",
+        f"- Specification: `{report['specification']}`",
+        (
+            f"- Environment: {_cell(environment.get('os'))}; free physical "
+            f"{_cell(environment.get('free_physical_gib'))} GiB; committed "
+            f"{_cell(environment.get('committed_percent'))}% at "
+            f"`{environment.get('checked_at_utc')}`"
+        ),
+        "",
+        "> Readback only: this is not canonical acceptance, independent review, "
+        "closure authorization, merge approval or publication. Canonical planning "
+        "matrices are not modified. PASS requires a locally executed check on the "
+        "readback source; recorded or source-only evidence cannot be PASS.",
+        "",
+        "## Summary",
+        "",
+        f"- Phases: {summary['phase_count']}; criteria: {summary['criterion_count']}",
+        f"- Criteria: PASS={counts['PASS']}, PARTIAL={counts['PARTIAL']}, "
+        f"NOT_RUN={counts['NOT_RUN']}, BLOCKED={counts['BLOCKED']}",
+        f"- Phase dispositions: PASS={phase_counts['PASS']}, PARTIAL={phase_counts['PARTIAL']}, "
+        f"NOT_RUN={phase_counts['NOT_RUN']}, BLOCKED={phase_counts['BLOCKED']}",
+        "",
+        "## Open dependencies",
+        "",
+    ]
+    if report["open_dependencies"]:
+        lines.extend([
+            "| Issue | Requirement | State | Affects |",
+            "| --- | --- | --- | --- |",
+        ])
+        for dependency in report["open_dependencies"]:
+            lines.append(
+                f"| #{dependency['issue']} | {_cell(dependency['requirement'])} | "
+                f"{_cell(dependency['state'])} | {_cell(', '.join(dependency['affects']))} |"
+            )
+    else:
+        lines.append("None recorded.")
+    lines.extend(["", "## Executed checks", ""])
+    if report["executed_checks"]:
+        lines.extend(["| Command | Result |", "| --- | --- |"])
+        for check in report["executed_checks"]:
+            lines.append(
+                f"| `{_cell(check['command'])}` | {_cell(check['result'])} |"
+            )
+    else:
+        lines.append("None recorded.")
+    lines.extend(["", "## Phases", ""])
+    for phase in report["phases"]:
+        lines.extend([
+            f"### Phase {phase['letter']} - {phase['title']} ({phase['disposition']})",
+            "",
+            "| Criterion | Status | Verification | Evidence | Gap / blocked by |",
+            "| --- | --- | --- | --- | --- |",
+        ])
+        for item in phase["items"]:
+            evidence = ", ".join(f"`{_cell(path)}`" for path in item["evidence"]) or "-"
+            gap_parts: list[str] = []
+            if item.get("gap"):
+                gap_parts.append(_cell(item["gap"]))
+            if item.get("blocked_by"):
+                gap_parts.append(
+                    "blocked_by: " + ", ".join(f"#{n}" for n in item["blocked_by"])
+                )
+            gap = "; ".join(gap_parts) or "-"
+            lines.append(
+                f"| {_cell(item['criterion'])} | {item['status']} | "
+                f"{item['verification']} | {evidence} | {gap} |"
+            )
+        lines.append("")
+    return "\n".join(lines).rstrip() + "\n"
+
+
+def main(argv: list[str] | None = None) -> int:
+    parser = argparse.ArgumentParser(
+        description="Validate and render the read-only MJ-REQ-290 phase readback."
+    )
+    parser.add_argument("--root", type=Path, default=ROOT,
+                        help="Repository root to read from (read-only).")
+    parser.add_argument("--format", choices=("json", "markdown"), default="json")
+    parser.add_argument("--check", action="store_true",
+                        help="Print a one-line validation result and exit nonzero on errors.")
+    parser.add_argument("--require-complete", action="store_true",
+                        help="Exit 2 while any criterion remains non-PASS.")
+    args = parser.parse_args(argv)
+    if hasattr(sys.stdout, "reconfigure"):
+        sys.stdout.reconfigure(encoding="utf-8", errors="strict", newline="\n")
+    report = validate_readback(args.root)
+    if not report["valid"]:
+        print("Phase readback validation: FAIL")
+        for error in report["errors"]:
+            print(f"- {error}")
+        return 1
+    if args.check:
+        counts = report["summary"]["counts"]
+        print(
+            "Phase readback validation: PASS "
+            f"({report['summary']['phase_count']} phases, "
+            f"{report['summary']['criterion_count']} criteria; "
+            f"PASS={counts['PASS']} PARTIAL={counts['PARTIAL']} "
+            f"NOT_RUN={counts['NOT_RUN']} BLOCKED={counts['BLOCKED']})"
+        )
+        if args.require_complete and not report["complete"]:
+            print("Phase readback incomplete: criteria remain non-PASS")
+            return 2
+        return 0
+    if args.format == "json":
+        print(json.dumps(report, indent=2, ensure_ascii=False))
+    else:
+        print(render_markdown(report), end="")
+    if args.require_complete and not report["complete"]:
+        print("Phase readback incomplete: criteria remain non-PASS", file=sys.stderr)
+        return 2
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())
