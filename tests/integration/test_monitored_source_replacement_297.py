@@ -131,7 +131,13 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
 
         def monitored_fetch(url, _deadline):
             request = httpx.Request("GET", url)
-            if request.url.path == "/robots.txt":
+            if (request.url.host == "developers.greenhouse.io"
+                    and request.url.path == "/job-board.html"):
+                text = (
+                    '<html><a href="https://monitored.example/jobs-v2.json">JSON feed</a>'
+                    '<a href="https://monitored.example/jobs.xml">RSS feed</a></html>'
+                )
+            elif request.url.path == "/robots.txt":
                 text = "User-agent: *\nAllow: /"
             elif request.url.path == "/careers":
                 text = careers_html
@@ -287,7 +293,13 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
     def _v2_rediscovery_fetch(self, careers_html):
         def rediscovery_fetch(url, _deadline):
             request = httpx.Request("GET", url)
-            if request.url.path == "/robots.txt":
+            if (request.url.host == "developers.greenhouse.io"
+                    and request.url.path == "/job-board.html"):
+                text = (
+                    '<html><a href="https://monitored.example/jobs-v2.json">JSON feed</a>'
+                    '<a href="https://monitored.example/jobs.xml">RSS feed</a></html>'
+                )
+            elif request.url.path == "/robots.txt":
                 text = "User-agent: *\nAllow: /"
             elif request.url.path == "/":
                 text = '<html><head><title>Monitored Employer</title></head><body><a href="/careers">Careers</a></body></html>'
@@ -333,6 +345,7 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         careers_html = (
             '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
             '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+            '<link rel="documentation" href="https://developers.greenhouse.io/job-board.html">'
         )
         rediscovery_id = self._break_primary_and_run_sibling(careers_html)
 
@@ -1032,6 +1045,7 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         careers_html = (
             '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
             '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+            '<link rel="documentation" href="https://developers.greenhouse.io/job-board.html">'
         )
         rediscovery_id = self._break_primary_and_run_sibling(careers_html)
 
@@ -1052,6 +1066,7 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         careers_html = (
             '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
             '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+            '<link rel="documentation" href="https://developers.greenhouse.io/job-board.html">'
         )
         rediscovery_id = self._break_primary_and_run_sibling(careers_html)
 
@@ -1119,6 +1134,7 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         careers_html = (
             '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
             '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+            '<link rel="documentation" href="https://developers.greenhouse.io/job-board.html">'
         )
         rediscovery_id = self._break_primary_and_run_sibling(careers_html)
         bumped = False
@@ -1154,6 +1170,7 @@ class MonitoredSourceReplacementTests(unittest.TestCase):
         careers_html = (
             '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
             '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+            '<link rel="documentation" href="https://developers.greenhouse.io/job-board.html">'
         )
         rediscovery_id = self._break_primary_and_run_sibling(careers_html)
         operation = self._operation(self.store, rediscovery_id)

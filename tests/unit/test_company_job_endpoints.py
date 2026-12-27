@@ -99,8 +99,8 @@ class CompanyJobEndpointTests(unittest.TestCase):
             '<link rel="alternate" type="application/json" href="https://[invalid">',
         )
         expected = [
-            {"url": "https://careers.employer.example/careers/a.json", "strategy": "PUBLIC_JSON"},
             {"url": "https://careers.employer.example/careers/z.xml", "strategy": "RSS"},
+            {"url": "https://careers.employer.example/careers/a.json", "strategy": "PUBLIC_JSON"},
         ]
 
         for html in ("\n".join(declarations), "\n".join(reversed(declarations))):
@@ -120,9 +120,23 @@ class CompanyJobEndpointTests(unittest.TestCase):
         self.assertEqual(machine_readable_job_endpoints(
             "https://careers.employer.example/careers", html
         ), [
-            {"url": "https://careers.employer.example/careers/feed.json", "strategy": "PUBLIC_JSON"},
             {"url": "https://careers.employer.example/careers/jobs.xml", "strategy": "RSS"},
+            {"url": "https://careers.employer.example/careers/feed.json", "strategy": "PUBLIC_JSON"},
             {"url": "https://careers.employer.example/careers/a.json", "strategy": "PUBLIC_JSON"},
+        ])
+
+    def test_reviewed_documentation_declaration_restores_explicit_json_precedence(self):
+        origin = "https://careers.employer.example"
+        html = (
+            '<link rel="alternate" type="application/atom+xml" href="/jobs.atom">'
+            '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+            '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+            '<link rel="documentation" href="https://developers.greenhouse.io/job-board.html">'
+        )
+        self.assertEqual(machine_readable_job_endpoints(origin + "/careers", html), [
+            {"url": origin + "/jobs.json", "strategy": "PUBLIC_JSON"},
+            {"url": origin + "/jobs.atom", "strategy": "RSS"},
+            {"url": origin + "/jobs.xml", "strategy": "RSS"},
         ])
 
     def test_generic_json_stays_below_rss_atom_and_explicit_json_feed(self):
@@ -133,9 +147,9 @@ class CompanyJobEndpointTests(unittest.TestCase):
             '<link rel="alternate" type="application/rss+xml" href="/b-rss.xml">',
         )
         expected = [
-            {"url": "https://careers.employer.example/m-feed.json", "strategy": "PUBLIC_JSON"},
             {"url": "https://careers.employer.example/b-rss.xml", "strategy": "RSS"},
             {"url": "https://careers.employer.example/z-atom.xml", "strategy": "RSS"},
+            {"url": "https://careers.employer.example/m-feed.json", "strategy": "PUBLIC_JSON"},
             {"url": "https://careers.employer.example/a-generic.json", "strategy": "PUBLIC_JSON"},
         ]
         for ordered in (declarations, tuple(reversed(declarations))):
@@ -152,9 +166,9 @@ class CompanyJobEndpointTests(unittest.TestCase):
             '<link rel="alternate" type="application/feed+json" href="/explicit.json">',
         )
         expected = [
-            {"url": "https://careers.employer.example/explicit.json", "strategy": "PUBLIC_JSON"},
             {"url": "https://careers.employer.example/jobs.atom", "strategy": "RSS"},
             {"url": "https://careers.employer.example/jobs.xml", "strategy": "RSS"},
+            {"url": "https://careers.employer.example/explicit.json", "strategy": "PUBLIC_JSON"},
             {"url": "https://careers.employer.example/jobs.json", "strategy": "PUBLIC_JSON"},
         ]
         for ordered in (declarations, tuple(reversed(declarations))):

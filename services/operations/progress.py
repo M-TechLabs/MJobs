@@ -1,4 +1,7 @@
 """Validated durable progress updates and a content-minimizing operation read model."""
+import hashlib
+import json
+import math
 import re
 
 from sqlalchemy import select, text, update
@@ -14,9 +17,69 @@ _STEP_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _ERROR_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _RECOVERY_KEYS = {"action", "reason_code", "next_step", "retry_after_seconds", "retryable", "error_category"}
 _RECOVERY_ACTIONS = {"RETRY", "RESUME", "RECONCILE", "MANUAL_REVIEW", "NONE"}
-_INTERNAL_OPERATION_PARAMS = frozenset({
-    "resume_result", "resume_collection_checkpoint", "resume_prepare_checkpoint",
+_PUBLIC_OPERATION_PARAM_KEYS = frozenset({
+    "active_intent_key", "admission_digest", "admitted_at", "ai_evaluation_run_id",
+    "aggregator_bootstrap_pending_sha256", "aggregator_bootstrap_version",
+    "application_channel_fanout", "application_channel_route_ids",
+    "application_id", "base_revision_id", "base_version",
+    "browser_admission_binding",
+    "campaign_configuration_version", "campaign_id", "campaign_snapshot",
+    "collection_contract", "context", "cover_letter_length",
+    "cover_letter_story_ids", "cover_letter_story_job_fingerprint",
+    "cover_letter_style", "comparator_version", "db_scope_digest",
+    "dispatch_priority",
+    "discovery_request_id", "discovery_request_revision",
+    "document_language", "execution_mode", "expected_job_fingerprint",
+    "expected_profile_version", "expected_role_lens_version", "extractor_version",
+    "fetch_mode", "fingerprint", "include_resume_contact", "input_fingerprint",
+    "job_id", "manual", "max_pages", "method", "monitoring_revision",
+    "monitoring_source_id", "native_posting_id", "parent_attempt_count", "parent_max_pages",
+    "parent_operation_id", "preparation_priority", "profile_id", "profile_ids",
+    "profile_version", "provider", "queued_at", "request_id", "rescore_only",
+    "resume_id", "resume_sha256", "resume_story_ids",
+    "resume_story_job_fingerprint", "retry_of", "role_lens_id", "route_id",
+    "route_mode", "run_contract_version", "scheduled_for", "scheduler",
+    "search_profile_id", "snapshot_digest", "source_id", "source_language", "submit",
+    "target_profile_version", "target_sha256", "target_version",
+    "tailor_fact_ids", "tailor_resume", "tailored_document_id", "tenant",
+    "trigger_job_id", "trigger_reason", "upload_id", "upload_sha256",
 })
+_DROP = object()
+_PUBLIC_CAMPAIGN_SNAPSHOT_KEYS = frozenset({
+    "id", "name", "criteria", "source_ids", "updated_at",
+})
+_PUBLIC_CAMPAIGN_CRITERIA_KEYS = frozenset({
+    "include_titles", "exclude_titles", "required_keywords", "optional_keywords",
+    "excluded_keywords", "exact_phrases", "technology_aliases", "required_skills",
+    "optional_skills", "excluded_skills", "company_include", "company_exclude",
+    "remote", "work_arrangements", "countries", "states", "cities", "remote_regions",
+    "remote_residence_state", "employment_types", "experience_levels", "salary_min",
+    "salary_max", "salary_period", "salary_known_only", "salary_unknown_allowed",
+    "date_window", "date_start", "date_end", "clearance_levels",
+    "exclude_clearance_required", "excluded_work_authorization_flags",
+    "excluded_conditions", "max_travel_percent", "radius_miles", "radius_latitude",
+    "radius_longitude", "job_filters", "scheduler", "campaign_configuration",
+})
+_PUBLIC_CAMPAIGN_CONFIGURATION_KEYS = frozenset({
+    "schema_version", "configuration_version", "document_policy",
+    "automation_policy", "limits",
+})
+_PUBLIC_DOCUMENT_POLICY_KEYS = frozenset({"mode", "require_user_review"})
+_PUBLIC_AUTOMATION_POLICY_KEYS = frozenset({
+    "allow_scheduled_discovery", "require_user_review", "external_submission_enabled",
+})
+_PUBLIC_CAMPAIGN_LIMIT_KEYS = frozenset({"hourly", "daily", "company"})
+_PUBLIC_SCHEDULER_KEYS = frozenset({"enabled", "interval_seconds", "window"})
+_PUBLIC_SCHEDULER_WINDOW_KEYS = frozenset({"time_zone", "start_local", "end_local"})
+_PUBLIC_JOB_FILTER_KEYS = frozenset({
+    "q", "remote_type", "provider", "sort", "title", "company", "location",
+    "salary_min", "salary_max", "salary_period", "salary_policy", "min_match_score",
+    "experience_level", "posted_within_days", "employment_type", "skill",
+    "education_requirement", "clearance_level", "ats_provider", "job_source_id",
+    "application_link_status", "application_pipeline_status", "application_capability",
+    "include_dismissed", "include_blacklisted", "arrangement_basis",
+})
+_PUBLIC_CONTAINMENT_REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
 _TERMINAL_STATES = {"COMPLETED", "FAILED", "BLOCKED", "CANCELLED", "DEAD_LETTERED", "DISCARDED"}
 _TRANSITIONS = {
     "QUEUED": {"QUEUED", "RUNNING", "CANCELLED", "BLOCKED"},
@@ -67,19 +130,183 @@ def _recovery_summary(value):
     return action or reason or ""
 
 
+def _public_scalar(value):
+    if value is None or type(value) in (str, bool, int):
+        return value
+    if type(value) is float and math.isfinite(value):
+        return value
+    return _DROP
+
+
+def _public_containment_param(key, value):
+    """Project only the safe scalar containment identities with strict types."""
+    if key == "discovery_request_id":
+        if type(value) is str and _PUBLIC_CONTAINMENT_REQUEST_ID.fullmatch(value):
+            return value
+        return _DROP
+    if key == "discovery_request_revision":
+        if type(value) is int and 1 <= value <= 1_000_000:
+            return value
+        return _DROP
+    if key == "native_posting_id":
+        if type(value) is int and 1 <= value <= (1 << 63) - 1:
+            return value
+        return _DROP
+    return value
+
+
+def _public_params_digest(value):
+    """Match the canonical digest used by internal containment bindings."""
+    try:
+        return hashlib.sha256(json.dumps(
+            value, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")).hexdigest()
+    except (TypeError, ValueError, OverflowError, RecursionError):
+        return None
+
+
+def _public_criteria_value(value):
+    if isinstance(value, list):
+        cleaned = []
+        for item in value:
+            scalar = _public_scalar(item)
+            if scalar is not _DROP:
+                cleaned.append(scalar)
+        return cleaned
+    return _public_scalar(value)
+
+
+def _public_mapping(value, keys):
+    if not isinstance(value, dict):
+        return _DROP
+    cleaned = {}
+    for key, raw in value.items():
+        if key not in keys:
+            continue
+        item = _public_criteria_value(raw)
+        if item is not _DROP:
+            cleaned[key] = item
+    return cleaned
+
+
+def _public_campaign_configuration(value):
+    if not isinstance(value, dict):
+        return _DROP
+    cleaned = {}
+    for key, raw in value.items():
+        if key not in _PUBLIC_CAMPAIGN_CONFIGURATION_KEYS:
+            continue
+        if key == "document_policy":
+            item = _public_mapping(raw, _PUBLIC_DOCUMENT_POLICY_KEYS)
+        elif key == "automation_policy":
+            item = _public_mapping(raw, _PUBLIC_AUTOMATION_POLICY_KEYS)
+        elif key == "limits":
+            item = _public_mapping(raw, _PUBLIC_CAMPAIGN_LIMIT_KEYS)
+        else:
+            item = _public_scalar(raw)
+        if item is not _DROP:
+            cleaned[key] = item
+    return cleaned
+
+
+def _public_scheduler(value):
+    if not isinstance(value, dict):
+        return _DROP
+    cleaned = {}
+    for key, raw in value.items():
+        if key not in _PUBLIC_SCHEDULER_KEYS:
+            continue
+        if key == "window":
+            item = _public_mapping(raw, _PUBLIC_SCHEDULER_WINDOW_KEYS)
+        else:
+            item = _public_scalar(raw)
+        if item is not _DROP:
+            cleaned[key] = item
+    return cleaned
+
+
+def _public_technology_aliases(value):
+    if not isinstance(value, dict):
+        return _DROP
+    cleaned = {}
+    for canonical, aliases in value.items():
+        if type(canonical) is not str or not isinstance(aliases, list):
+            continue
+        cleaned[canonical] = [
+            item for item in aliases if type(item) is str
+        ]
+    return cleaned
+
+
+def _public_campaign_criteria(value):
+    if not isinstance(value, dict):
+        return _DROP
+    cleaned = {}
+    for key, raw in value.items():
+        if key not in _PUBLIC_CAMPAIGN_CRITERIA_KEYS:
+            continue
+        if key == "campaign_configuration":
+            item = _public_campaign_configuration(raw)
+        elif key == "scheduler":
+            item = _public_scheduler(raw)
+        elif key == "job_filters":
+            item = _public_mapping(raw, _PUBLIC_JOB_FILTER_KEYS)
+        elif key == "technology_aliases":
+            item = _public_technology_aliases(raw)
+        else:
+            item = _public_criteria_value(raw)
+        if item is not _DROP:
+            cleaned[key] = item
+    return cleaned
+
+
+def _public_campaign_snapshot(value):
+    if not isinstance(value, dict):
+        return _DROP
+    cleaned = {}
+    for key, raw in value.items():
+        if key not in _PUBLIC_CAMPAIGN_SNAPSHOT_KEYS:
+            continue
+        if key == "criteria":
+            item = _public_campaign_criteria(raw)
+        elif key == "source_ids":
+            item = ([identifier for identifier in raw if type(identifier) is str]
+                    if isinstance(raw, list) else None)
+        elif type(raw) is str:
+            item = raw
+        else:
+            item = None
+        if item is not None and item is not _DROP:
+            cleaned[key] = item
+    return cleaned
+
+
 def operation_public_record(row):
-    """Preserve the legacy record shape while withholding internal owner data."""
+    """Preserve the legacy record shape using only verified safe fields."""
     result = dict(row)
     params = result.get("params")
+    public_params = {}
     if isinstance(params, dict):
-        result["params"] = {
-            key: value for key, value in params.items()
-            if key not in _INTERNAL_OPERATION_PARAMS
-        }
+        for key, value in params.items():
+            if key not in _PUBLIC_OPERATION_PARAM_KEYS:
+                continue
+            if key == "campaign_snapshot":
+                item = _public_campaign_snapshot(value)
+            else:
+                item = _public_containment_param(key, value)
+            if item is not _DROP:
+                public_params[key] = item
+    result["params"] = public_params
+    # Hash only the emitted allowlisted projection; raw parameter integrity
+    # bindings remain internal and are never exposed on ordinary readbacks.
+    result["public_params_sha256"] = (
+        _public_params_digest(public_params) if isinstance(params, dict) else None)
     metadata = result.get("recovery_metadata")
-    if isinstance(metadata, dict):
-        result["recovery_metadata"] = {
-            key: value for key, value in metadata.items() if key != "manual_auth_owner"}
+    result["recovery_metadata"] = ({
+        key: value for key, value in metadata.items()
+        if key in _RECOVERY_KEYS
+    } if isinstance(metadata, dict) else {})
     category = metadata.get("error_category") if isinstance(metadata, dict) else None
     result["error_category"] = (category if type(category) is str and category in OPERATION_ERROR_CATEGORIES
                                 else operation_error_category(result.get("error")))
