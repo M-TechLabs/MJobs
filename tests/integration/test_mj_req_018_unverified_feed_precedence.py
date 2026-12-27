@@ -14,7 +14,7 @@ from sqlalchemy import select
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.company_discovery.flywheel import discover_company_source
-from services.company_discovery.public_client import HTTPStatusError
+from services.company_discovery.public_client import HTTPStatusError, PublicFetchError
 from services.company_discovery.sources import list_company_job_sources
 from tests.integration.test_spine import PROFILE
 
@@ -137,6 +137,7 @@ def test_unverified_explicit_json_feed_does_not_outrank_atom(tmp_path, monkeypat
         )
         assert result["endpoint"] == ATOM_URL
         assert result["provider"] == "rss"
+        assert client.requests == [HOME, CAREERS, ATOM_URL, JSON_URL]
         assert client.requests.index(ATOM_URL) < client.requests.index(JSON_URL)
         assert client.requests.count(ATOM_URL) == 1
         assert client.requests.count(JSON_URL) == 1
@@ -191,11 +192,30 @@ def test_failed_documentation_fetch_keeps_explicit_json_feed_below_rss(
         assert result["endpoint"] == ATOM_URL
         assert result["provider"] == "rss"
         assert attempted and set(attempted) == {DOCUMENTATION_URL}
-        assert len(attempted) == 3
-        assert client.requests.index(ATOM_URL) < client.requests.index(JSON_URL)
+        assert len(attempted) == 1
+        assert client.requests == [
+            HOME, CAREERS, JSON_URL, ATOM_URL, RSS_URL,
+        ]
+        assert client.requests.index(JSON_URL) < client.requests.index(ATOM_URL)
         assert client.requests.count(ATOM_URL) == 1
         assert client.requests.count(RSS_URL) == 1
         assert client.requests.count(JSON_URL) == 1
+        sources = list_company_job_sources(store, result["company"]["company_id"])
+        assert {(row["endpoint"], row["collection_strategy"]) for row in sources} == {
+            (RSS_URL, "RSS"),
+            (JSON_URL, "PUBLIC_JSON"),
+        }
+        with store.engine.connect() as connection:
+            audits = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+            )).scalars().all()
+        orders = {
+            row["endpoint"]: row["feed_declaration"]["verification"]["precedence_order"]
+            for row in audits
+        }
+        assert orders[JSON_URL] == 4
+        assert orders[ATOM_URL] == 3
+        assert orders[RSS_URL] == 3
     finally:
         store.engine.dispose()
 
@@ -230,7 +250,92 @@ def test_verified_documented_json_feed_still_outranks_atom(tmp_path, monkeypatch
         )
         assert result["endpoint"] == JSON_URL
         assert result["provider"] == "json_feed"
-        assert len(fetched_documentation) == 2
+        assert len(fetched_documentation) == 1
+        assert client.requests == [HOME, CAREERS, JSON_URL, ATOM_URL]
         assert client.requests.index(JSON_URL) < client.requests.index(ATOM_URL)
+    finally:
+        store.engine.dispose()
+
+
+@pytest.mark.parametrize("failure", ["http-404", "malformed"])
+def test_failed_feed_does_not_fetch_declared_documentation(
+    tmp_path, monkeypatch, failure
+):
+    _forbid_browser(monkeypatch)
+    attempted = []
+
+    def documentation_must_not_run(url, _check):
+        attempted.append(url)
+        raise AssertionError("documentation must not be fetched for a failed feed")
+
+    monkeypatch.setattr(
+        "services.company_discovery.flywheel._fetch_external_feed_documentation",
+        documentation_must_not_run,
+    )
+    store = _fixture_store(tmp_path, f"failed-feed-docs-{failure}.db")
+    try:
+        pages = _pages(documentation_url=DOCUMENTATION_URL)
+        pages.pop(ATOM_URL)
+        pages[CAREERS] = pages[CAREERS].replace(
+            '<link rel="alternate" type="application/atom+xml" href="/jobs.atom">', "",
+        )
+        if failure == "http-404":
+            pages.pop(JSON_URL)
+        else:
+            pages[JSON_URL] = "{not-json"
+        client = _OfflineClient(
+            pages,
+            {
+                JSON_URL: "application/feed+json; charset=utf-8",
+            },
+        )
+        with pytest.raises((ValueError, PublicFetchError)):
+            discover_company_source(
+                store,
+                {"company_name": "Example Employer", "company_website": HOME},
+                client,
+                profile_id=PROFILE["id"],
+            )
+        assert attempted == []
+        assert client.requests == [HOME, CAREERS, JSON_URL]
+    finally:
+        store.engine.dispose()
+
+
+def test_all_failed_feeds_share_documentation_without_fetching_it(
+    tmp_path, monkeypatch
+):
+    _forbid_browser(monkeypatch)
+    attempted = []
+
+    def documentation_must_not_run(url, _check):
+        attempted.append(url)
+        raise AssertionError("documentation must not be fetched for failed feeds")
+
+    monkeypatch.setattr(
+        "services.company_discovery.flywheel._fetch_external_feed_documentation",
+        documentation_must_not_run,
+    )
+    store = _fixture_store(tmp_path, "all-failed-feeds-docs.db")
+    try:
+        pages = _pages(documentation_url=DOCUMENTATION_URL)
+        pages.pop(JSON_URL)
+        pages.pop(ATOM_URL)
+        client = _OfflineClient(
+            pages,
+            {
+                JSON_URL: "application/feed+json; charset=utf-8",
+                ATOM_URL: "application/atom+xml; charset=utf-8",
+            },
+        )
+        with pytest.raises((ValueError, PublicFetchError)):
+            discover_company_source(
+                store,
+                {"company_name": "Example Employer", "company_website": HOME},
+                client,
+                profile_id=PROFILE["id"],
+            )
+        assert attempted == []
+        assert client.requests == [HOME, CAREERS, JSON_URL, ATOM_URL]
     finally:
         store.engine.dispose()

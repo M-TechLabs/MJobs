@@ -22,7 +22,6 @@ from services.company_discovery.domains import (
 )
 from services.company_discovery.endpoints import (
     _external_documentation_url_reason,
-    _external_feed_documentation_matches,
     documented_feed_admission, machine_readable_job_endpoints, parse_public_job_feed,
     parse_structured_html_jobs, structured_employer_observations,
 )
@@ -48,6 +47,9 @@ _MAX_SITEMAP_FETCHES = 5
 _MAX_CHILD_SITEMAPS = 3
 _MAX_SITEMAP_CAREER_PAGES = 10
 _MAX_LINKED_CAREER_PAGES = 5
+# machine_readable_job_endpoints exposes at most one reviewed external
+# documentation URL per page; verify it at most once per discovery operation.
+_MAX_FEED_DOCUMENTATION_FETCHES = 1
 _DISCOVERY_ENDPOINT_BINDING_ACTION = "COMPANY_SOURCE_ENDPOINT_BOUND"
 _MONITORED_FEED_TYPES = {
     "RSS": {"application/rss+xml", "application/atom+xml"},
@@ -744,50 +746,13 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             fallback = structured_html_fallback()
             if fallback is not None:
                 feeds = [fallback]
-        documentation_preflight = {}
-        for feed in feeds:
-            declaration = feed.get("declaration")
-            if not isinstance(declaration, dict):
-                continue
-            documentation_url = declaration.get("external_documentation_url")
-            if (not isinstance(documentation_url, str)
-                    or _external_documentation_url_reason(documentation_url) is not None):
-                continue
-            try:
-                response = _fetch_external_feed_documentation(documentation_url, check)
-                body = response.text
-                final_url = str(getattr(response, "url", "") or "") or None
-                redirect_chain = [
-                    str(getattr(hop, "url", "") or "")
-                    for hop in getattr(response, "history", ())
-                ]
-            except (httpx.HTTPError, ValueError, PublicFetchError):
-                body = final_url = redirect_chain = None
-            documentation_preflight[feed["url"]] = (body, final_url, redirect_chain)
-
-        def _preflight_feed_rank(feed):
-            order = {"RSS": 3, "PUBLIC_JSON": 4, "PUBLIC_HTML": 5}.get(
-                feed["strategy"], 9,
-            )
-            if not isinstance(feed.get("declaration"), dict):
-                return order
-            body, final_url, redirect_chain = documentation_preflight.get(
-                feed["url"], (None, None, None),
-            )
-            if (body is not None and final_url is not None
-                    and _external_feed_documentation_matches(
-                        feed, body=body, documentation_url=final_url,
-                        redirect_chain=redirect_chain,
-                    )):
-                return 2
-            return order
-
-        feeds = sorted(feeds, key=_preflight_feed_rank)
         first_feed_result = None
         first_feed_rank = None
         feed_failures = []
         gone_feed_count = 0
         gone_feed_fallback_added = False
+        documentation_cache = {}
+        documentation_fetches = 0
         for feed_index, feed in enumerate(feeds, start=1):
             check()
             feed_available = None
@@ -824,12 +789,42 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                         if (isinstance(declared_documentation_url, str)
                                 and _external_documentation_url_reason(
                                     declared_documentation_url) is None):
+                            if declared_documentation_url not in documentation_cache:
+                                if documentation_fetches < _MAX_FEED_DOCUMENTATION_FETCHES:
+                                    documentation_fetches += 1
+                                    try:
+                                        documentation_response = (
+                                            _fetch_external_feed_documentation(
+                                                declared_documentation_url, check,
+                                            )
+                                        )
+                                        cached_body = documentation_response.text
+                                        cached_url = str(
+                                            getattr(documentation_response, "url", "") or "",
+                                        ) or None
+                                        cached_chain = [
+                                            str(getattr(hop, "url", "") or "")
+                                            for hop in getattr(
+                                                documentation_response, "history", (),
+                                            )
+                                        ]
+                                        documentation_cache[declared_documentation_url] = (
+                                            cached_body, cached_url, cached_chain,
+                                        )
+                                    except (httpx.HTTPError, ValueError, PublicFetchError):
+                                        documentation_cache[declared_documentation_url] = (
+                                            None, None, None,
+                                        )
+                                else:
+                                    documentation_cache[declared_documentation_url] = (
+                                        None, None, None,
+                                    )
                             (external_documentation_body,
                              external_documentation_url,
                              external_documentation_redirect_chain
-                             ) = documentation_preflight.get(
-                                feed["url"], (None, None, None),
-                            )
+                             ) = documentation_cache[
+                                declared_documentation_url
+                            ]
                         admission = documented_feed_admission(
                             feed,
                             body=feed_response.text,
