@@ -370,6 +370,32 @@ class AtsCompatibilityApiTests(unittest.TestCase):
     def evaluate(self, **params):
         return self.client.get(self.evaluation_url(), params=params)
 
+    def test_provider_scoped_local_checks_cannot_establish_ats_observations(self):
+        profile, content = compatibility_profile(provider="greenhouse", version="2.0.0")
+        profile["rules"] = [
+            {**rule, "scope": "PROVIDER"} for rule in profile["rules"] if rule["scope"] == "GENERIC"
+        ]
+        register_ats_compatibility_profile(
+            self.store, profile_id="greenhouse-v2", profile=profile, evidence_content=content
+        )
+        for resume in (self.txt_resume, self.empty_resume):
+            with self.subTest(resume_id=resume["id"]):
+                response = self.evaluate(
+                    resume_id=resume["id"], ats_provider="greenhouse", as_of="2026-12-18"
+                )
+                self.assertEqual(response.status_code, 200, response.text)
+                result = response.json()
+                self.assertEqual(result["ats_profile_id"], "greenhouse-v2")
+                self.assertEqual(result["status"], "UNKNOWN")
+                self.assertEqual(result["reason"], "NO_EVALUABLE_SIGNALS")
+                self.assertIsNone(result["score"])
+                self.assertEqual([signal["id"] for signal in result["signals"]], ["format", "text"])
+                for signal in result["signals"]:
+                    self.assertEqual(signal["status"], "UNKNOWN")
+                    self.assertEqual(signal["reason"], "NO_VERIFIED_PROVIDER_APPLICABILITY_OR_RULE")
+                    self.assertEqual(signal["applicability"], "UNKNOWN_PROVIDER_APPLICABILITY")
+                self.assertEqual(result["input_sha256_after"], resume["sha256"])
+
     def test_registered_profile_readback_and_versions_are_durable(self):
         v2_profile, v2_content = compatibility_profile(
             provider="ashby", version="1.1.0", effective_from="2026-06-01"
