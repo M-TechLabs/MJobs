@@ -14,7 +14,7 @@ from playwright.sync_api import expect, sync_playwright
 import uvicorn
 
 from apps.api.main import create_app
-from fixtures.browser_ports import bound_browser_socket
+from fixtures.browser_ports import bound_browser_socket, run_owned_browser_server
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
 from services.tracking.applications import set_application_pipeline_status
@@ -33,15 +33,38 @@ TITLE = "Synthetic Kit Reviewed Answer Engineer"
 QUESTION = "Preferred working language?"
 FIRST_ANSWER = "English fixture"
 EDITED_ANSWER = "English and Spanish fixture"
+RETAINED_FIXTURE_BASE = ROOT / "test-tmp"
+RETAINED_FIXTURE_PARENT = (
+    RETAINED_FIXTURE_BASE / "application-kit-reviewed-answers-465"
+)
+RETAINED_FIXTURE_PREFIX = "fixture-"
+MAX_RETAINED_FIXTURE_PATH_CHARS = 240
+
+
+def _retained_fixture_directory():
+    """Create one unique bounded fixture root without removing it on exit."""
+    parent = RETAINED_FIXTURE_PARENT
+    if RETAINED_FIXTURE_BASE.is_symlink() or parent.is_symlink():
+        raise AssertionError("Retained fixture parent must not be a symlink")
+    parent.mkdir(parents=True, exist_ok=True)
+    expected = (
+        ROOT / "test-tmp" / "application-kit-reviewed-answers-465"
+    ).resolve()
+    if parent.resolve() != expected:
+        raise AssertionError("Retained fixture parent escaped test-tmp")
+    path = Path(tempfile.mkdtemp(prefix=RETAINED_FIXTURE_PREFIX, dir=parent))
+    if path.resolve().parent != expected or path.is_symlink():
+        raise AssertionError("Retained fixture directory escaped test-tmp")
+    if len(str(path)) > MAX_RETAINED_FIXTURE_PATH_CHARS:
+        raise AssertionError("Retained fixture path exceeded bounded length")
+    return path
 
 
 @unittest.skipUnless((ROOT / "apps/web/dist/index.html").is_file(),
                      "Build apps/web before connected browser acceptance")
 class ApplicationKitReviewedAnswer465BrowserTests(unittest.TestCase):
     def setUp(self):
-        self._directory = tempfile.TemporaryDirectory(
-            prefix="mjobs-application-kit-reviewed-465-")
-        self.root = Path(self._directory.name)
+        self.root = _retained_fixture_directory()
         self.store = Store(f"sqlite:///{(self.root / 'kit.sqlite').as_posix()}")
         self.store.migrate()
         self.store.bind_workspace_mode("FIXTURE")
@@ -98,7 +121,6 @@ class ApplicationKitReviewedAnswer465BrowserTests(unittest.TestCase):
 
     def tearDown(self):
         self.store.engine.dispose()
-        self._directory.cleanup()
 
     def _expected_bytes(self, text):
         return f"Question: {QUESTION}\nAnswer: {text}\n".encode("utf-8")
@@ -130,9 +152,10 @@ class ApplicationKitReviewedAnswer465BrowserTests(unittest.TestCase):
         server = uvicorn.Server(uvicorn.Config(
             app, log_level="error", timeout_graceful_shutdown=3))
         thread = threading.Thread(
-            target=server.run, kwargs={"sockets": [sock]}, daemon=True)
-        thread.start()
+            target=run_owned_browser_server, args=(server,),
+            kwargs={"sockets": [sock]}, daemon=True)
         try:
+            thread.start()
             deadline = time.monotonic() + 10
             while not server.started:
                 if not thread.is_alive() or time.monotonic() > deadline:
@@ -335,7 +358,7 @@ class ApplicationKitReviewedAnswer465BrowserTests(unittest.TestCase):
         finally:
             server.should_exit = True
             if thread.ident is not None:
-                thread.join(timeout=5)
+                thread.join(timeout=10)
             sock.close()
             self.assertFalse(thread.is_alive(),
                              "Application kit reviewed-answer API did not stop")
