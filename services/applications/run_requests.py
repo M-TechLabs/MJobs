@@ -9,6 +9,7 @@ from __future__ import annotations
 import re
 from urllib.parse import urlsplit
 from sqlalchemy import select
+from sqlalchemy.exc import MultipleResultsFound
 from sqlalchemy.orm.exc import NoResultFound
 
 from packages.domain.operation_types import validate_operation_type
@@ -222,10 +223,14 @@ def _legal_profile_changed(connection, application):
     def version_row(version):
         if not isinstance(version, str) or not version:
             return None
-        return connection.execute(select(m.profile_versions.c.contact).where(
-            m.profile_versions.c.profile_id == profile_id,
-            m.profile_versions.c.version == version,
-        )).scalar_one_or_none()
+        try:
+            return connection.execute(select(m.profile_versions.c.contact).where(
+                m.profile_versions.c.profile_id == profile_id,
+                m.profile_versions.c.version == version,
+            )).scalar_one_or_none()
+        except MultipleResultsFound:
+            # Ambiguous persisted inputs must block, even when values agree.
+            return None
 
     pinned = version_row(pinned_version)
     if pinned is None:
