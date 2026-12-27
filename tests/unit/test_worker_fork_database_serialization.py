@@ -1,6 +1,7 @@
 """Serialize RQ work-horse forks with the worker's dispatcher DB transactions."""
 from contextlib import contextmanager
 import os
+import signal
 import subprocess
 import sys
 import textwrap
@@ -11,6 +12,12 @@ from unittest.mock import Mock, patch
 from packages.domain.sync_bounds import BoundedCallPool
 from workers import dispatch
 from workers import main as worker_main
+
+
+_POSIX_SIGNAL_MASK = all(
+    hasattr(signal, name)
+    for name in ("pthread_sigmask", "SIGALRM", "setitimer", "ITIMER_REAL")
+)
 
 
 class ForkedBoundedWorkerTests(unittest.TestCase):
@@ -40,6 +47,52 @@ class ForkedBoundedWorkerTests(unittest.TestCase):
                 os._exit(0 if pool.run(os.getpid, 2) == os.getpid() else 1)
             assert os.waitpid(pid, 0)[1] == 0
             assert pool.run(os.getpid, 2) == os.getpid()
+        """)
+        subprocess.run([sys.executable, "-c", program], check=True, timeout=15)
+
+    @unittest.skipUnless(_POSIX_SIGNAL_MASK, "Requires POSIX SIGALRM signal masks")
+    def test_forked_pool_worker_cannot_steal_main_thread_blocked_sigalrm(self):
+        program = textwrap.dedent("""
+            import os, signal, sys, threading, time
+            from packages.domain.sync_bounds import BoundedCallPool
+
+            class Fired(Exception):
+                pass
+
+            def handler(signum, frame):
+                raise Fired()
+
+            signal.signal(signal.SIGALRM, handler)
+            pool = BoundedCallPool("fork-signal-test", max_workers=1)
+            assert pool.run(lambda: "parent", 2) == "parent"
+            pid = os.fork()
+            if pid == 0:
+                try:
+                    # A forked horse starts its pool empty; its first database
+                    # call creates a persistent worker thread in the child.
+                    assert pool.run(lambda: "child", 2) == "child"
+                    assert any(t.name.startswith("fork-signal-test-")
+                               for t in threading.enumerate())
+                    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
+                    signal.setitimer(signal.ITIMER_REAL, 0.25)
+                    deadline = time.monotonic() + 0.75
+                    try:
+                        while time.monotonic() < deadline:
+                            time.sleep(0.02)
+                    except Fired:
+                        os._exit(1)
+                    finally:
+                        signal.setitimer(signal.ITIMER_REAL, 0)
+                    try:
+                        signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
+                        time.sleep(0.05)
+                    except Fired:
+                        os._exit(0)
+                    os._exit(2)
+                except BaseException:
+                    os._exit(3)
+            _, status = os.waitpid(pid, 0)
+            assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
         """)
         subprocess.run([sys.executable, "-c", program], check=True, timeout=15)
 

@@ -12,6 +12,7 @@ from __future__ import annotations
 from collections import deque
 import math
 import os
+import signal
 import threading
 from weakref import WeakSet
 
@@ -28,6 +29,32 @@ def _reset_child_pools():
 
 if hasattr(os, "register_at_fork"):
     os.register_at_fork(after_in_child=_reset_child_pools)
+
+
+def _mask_worker_signals():
+    """Keep process-directed signals on the caller's main thread.
+
+    POSIX can deliver a process-directed signal to any thread that does not
+    block it. RQ's bounded hard-timeout monitor depends on SIGALRM reaching the
+    main thread (or remaining pending there while the main thread blocks it), so
+    persistent daemon pool threads must never become an alternate target.
+    """
+    pthread_sigmask = getattr(signal, "pthread_sigmask", None)
+    valid_signals = getattr(signal, "valid_signals", None)
+    if pthread_sigmask is None or valid_signals is None:
+        return
+    # Leave unblockable and synchronous fatal signals with their default
+    # per-thread behavior; block the process-directed mask that can otherwise
+    # steal the caller's asynchronous timeout signals.
+    ignored = {
+        getattr(signal, name)
+        for name in ("SIGKILL", "SIGSTOP", "SIGSEGV", "SIGBUS", "SIGFPE",
+                     "SIGILL", "SIGTRAP", "SIGSYS", "SIGABRT")
+        if hasattr(signal, name)
+    }
+    maskable = {number for number in valid_signals() if number not in ignored}
+    if maskable:
+        pthread_sigmask(signal.SIG_BLOCK, maskable)
 
 
 class BoundedCallTimeout(TimeoutError):
@@ -97,6 +124,7 @@ class BoundedCallPool:
         return job.result
 
     def _worker_loop(self):
+        _mask_worker_signals()
         while True:
             with self._condition:
                 while not self._jobs:
