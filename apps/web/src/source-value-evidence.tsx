@@ -1,4 +1,5 @@
 import React from 'react';
+import {safeExternalHref} from './safe-external-url';
 
 export type SourceValueResolution = {
   selected_candidate_id: string | null;
@@ -36,8 +37,8 @@ export function SourceValueEvidence({resolution, onPreparePreserved}: {
   onPreparePreserved?: () => void;
 }) {
   if (!resolution) return null;
-  const selectedLink = /^https?:\/\//i.test(resolution.selected_application_url) ? resolution.selected_application_url : '';
-  const preservedLink = resolution.preserved_route_url && /^https?:\/\//i.test(resolution.preserved_route_url) ? resolution.preserved_route_url : '';
+  const selectedLink = safeExternalHref(resolution.selected_application_url) || '';
+  const preservedLink = safeExternalHref(resolution.preserved_route_url) || '';
   return <section className="panel source-value-evidence" aria-label="Source value resolution">
     <h3>Selected source evidence</h3>
     <p>We selected <strong>{authorityLabel(resolution.authority)}</strong> as the current value authority from {resolution.candidate_count} candidate{resolution.candidate_count === 1 ? '' : 's'}.</p>
