@@ -341,6 +341,54 @@ class OrdinarySupportingDocumentUploadReadbackTests(unittest.TestCase):
                     )
             self._set_payload(event["id"], original)
 
+    def test_scope_mismatch_refusal_survives_store_and_api_reopen(self):
+        uploaded = self._upload("durable-scope.txt", b"Synthetic durable evidence.")
+        revision_id = uploaded["revision_id"]
+        self._select(self.url_a, revision_id, "durable-scope")
+        event = self._event(self.app_a)
+        original = dict(event["payload"])
+        self._set_payload(event["id"], {**original, "job_id": self.job_b["id"]})
+
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root,
+            operation_mode="FIXTURE",
+        ))
+        view = self.client.get(self.url_a)
+        self.assertEqual(view.status_code, 503, view.text)
+        self.assertEqual(view.json(), {"detail": {"code": "SUPPORTING_DOCUMENTS_UNAVAILABLE"}})
+        replay = self.client.put(self.url_a, json={
+            "revision_ids": [revision_id], "request_id": "durable-scope",
+        })
+        self.assertEqual(replay.status_code, 409, replay.text)
+        with fixture_server() as origin:
+            self._set_route_origin(self.app_a, origin)
+            with self.assertRaisesRegex(ValueError, "SUPPORTING_DOCUMENT_SCOPE_MISMATCH"):
+                apply_mock(self.store, self.app_a, origin, self.root, submit=False)
+            self.assertEqual(
+                httpx.get(origin + "/_test/request-counts", trust_env=False).json(),
+                {"review": 0, "submit": 0},
+            )
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root,
+            operation_mode="FIXTURE",
+        ))
+        self.assertEqual(self.store.application(self.app_a)["state"], "REVIEW_REQUIRED")
+        self.assertEqual(self.client.get(self.url_a).status_code, 503)
+        self._set_payload(event["id"], original)
+        recovered = self.client.get(self.url_a)
+        self.assertEqual(recovered.status_code, 200, recovered.text)
+        self.assertEqual(recovered.json()["selected_revision_ids"], [revision_id])
+        self.assertEqual(
+            read_selected_files(self.store, self.root, "fixture", self.app_a)[0]["content"],
+            b"Synthetic durable evidence.",
+        )
+
     def test_ordinary_supporting_bytes_tamper_fails_before_network_and_recovers(self):
         content_a = b"Synthetic supporting bytes for job A."
         content_b = b"Synthetic supporting bytes for job B."
