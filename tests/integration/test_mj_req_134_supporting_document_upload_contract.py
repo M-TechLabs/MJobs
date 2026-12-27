@@ -1,5 +1,6 @@
 """Synthetic API acceptance for supporting-document types and exact versions."""
 import unittest
+from unittest.mock import patch
 
 from sqlalchemy import update
 
@@ -13,7 +14,16 @@ class SupportingDocumentUploadContractTests(unittest.TestCase):
     """Use the normal fixture APIs with synthetic document bytes only."""
 
     def setUp(self):
-        supporting_tests.ApplicationSupportingDocumentTests.setUp(self)
+        profile = dict(supporting_tests.PROFILE)
+        profile["answers"] = [
+            *supporting_tests.PROFILE["answers"],
+            {"id": "weekends", "question": "Can you work weekends?",
+             "text": "Yes, weekends are available.",
+             "source": "fictional-test-profile", "verified": True,
+             "user_approved": True, "confidence": 100},
+        ]
+        with patch.object(supporting_tests, "PROFILE", profile):
+            supporting_tests.ApplicationSupportingDocumentTests.setUp(self)
         route_id = self.store.application(self.application_id)["route_id"]
         with self.store.engine.begin() as connection:
             connection.execute(update(m.routes).where(
@@ -174,6 +184,95 @@ class SupportingDocumentUploadContractTests(unittest.TestCase):
         self.assertEqual(len(supporting_manifest), 1)
         self.assertEqual(supporting_manifest[0]["document_id"], first["revision_id"])
         self.assertEqual(supporting_manifest[0]["sha256"], first["sha256"])
+
+    def test_controlled_run_request_preflights_reopened_historical_bytes_without_browser(self):
+        first_bytes = b"Synthetic request-preflight supporting version one."
+        second_bytes = b"Synthetic request-preflight supporting version two."
+        route_id = self.store.application(self.application_id)["route_id"]
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == route_id,
+            ).values(
+                provider="workday",
+                url="https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/Engineer_R12345",
+            ))
+        first = self._upload(first_bytes).json()
+        second = self._upload(second_bytes, series=first["series_id"]).json()
+        selected = self.client.put(self.path() + "/supporting-documents", json={
+            "revision_ids": [first["revision_id"]],
+            "request_id": "synthetic-mj134-request-preflight-version-one",
+        })
+        self.assertEqual(selected.status_code, 200, selected.text)
+        self.assertEqual(selected.json()["selected_revision_ids"], [first["revision_id"]])
+
+        database_url = f"sqlite:///{(self.root / 'supporting-docs.db').as_posix()}"
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = supporting_tests.Store(database_url)
+        self.client = supporting_tests.TestClient(supporting_tests.create_app(
+            self.store, "http://127.0.0.1:1", self.root,
+            operation_mode="FIXTURE",
+        ))
+
+        preview_response = self.client.get(self.path())
+        self.assertEqual(preview_response.status_code, 200, preview_response.text)
+        preview = preview_response.json()
+        self.assertEqual(preview["provider"], "workday")
+        self.assertTrue(preview["ready"], preview.get("blockers"))
+        reviewed = self.client.post(self.path() + "/reviews", json={
+            "request_id": "synthetic-mj134-request-preflight-review",
+            "fingerprint": preview["fingerprint"],
+            "acknowledged": True,
+        })
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        queued = self.client.post(self.path() + "/runs", json={
+            "request_id": "synthetic-mj134-request-preflight-run",
+            "fingerprint": preview["fingerprint"],
+        })
+        self.assertEqual(queued.status_code, 202, queued.text)
+
+        captured = {}
+        real_preflight = preflight_workday_uploads
+
+        def capture_preflight(fields, snapshots):
+            selected_supporting = [item for item in snapshots
+                                   if item.kind == "supporting-document"]
+            captured["snapshots"] = selected_supporting
+            captured["manifest"] = real_preflight(fields, snapshots)
+            return captured["manifest"]
+
+        def stop_before_browser(current, prepared, supporting, *, check, capture_root=None):
+            captured["browser_boundary_reached"] = True
+            raise fixture_flow.ControlledDryRunError("SYNTHETIC_STOP_BEFORE_BROWSER")
+
+        from workers.tasks import execute_operation
+        with patch.dict("os.environ", {
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_DATABASE_URL": database_url,
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+            "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+            "MJOBS_OUTPUT_DIR": str(self.root),
+        }), patch(
+            "services.applications.adapters.workday_uploads.preflight_workday_uploads",
+            side_effect=capture_preflight,
+        ), patch(
+            "services.applications.controlled_dry_run.run_browser",
+            side_effect=stop_before_browser,
+        ):
+            result = execute_operation(queued.json()["operation_id"])
+
+        self.assertTrue(captured.get("browser_boundary_reached"))
+        self.assertEqual(len(captured["snapshots"]), 1)
+        self.assertEqual(captured["snapshots"][0].document_id, first["revision_id"])
+        self.assertEqual(captured["snapshots"][0].content, first_bytes)
+        self.assertEqual(captured["manifest"][-1], {
+            "kind": "supporting-document",
+            "document_id": first["revision_id"],
+            "size_bytes": len(first_bytes),
+            "sha256": first["sha256"],
+        })
+        self.assertNotEqual(result.get("status"), "COMPLETED")
+        self.assertNotEqual(second["revision_id"], first["revision_id"])
 
 
 if __name__ == "__main__":
