@@ -1,0 +1,138 @@
+"""Bounded daemon worker calls for synchronous operations that may block.
+
+The caller always returns within its monotonic timeout.  A worker stuck inside a
+native syscall cannot be force-killed in-process, so abandoned work is tracked
+by the caller and any late result is handed to an optional callback on the
+worker thread. Ordinary jobs that expire before starting invoke that
+callback with (None, BoundedCallTimeout). Callers must fail closed and not reuse
+state that the late operation still owns.
+"""
+from __future__ import annotations
+
+from collections import deque
+import math
+import os
+import threading
+from weakref import WeakSet
+
+
+_pools = WeakSet()
+
+
+def _reset_child_pools():
+    # RQ forks after the dispatcher has already warmed the database pool.
+    # Never take a lock that could be held by a vanished parent thread.
+    for pool in _pools:
+        pool._reset_after_fork()
+
+
+if hasattr(os, "register_at_fork"):
+    os.register_at_fork(after_in_child=_reset_child_pools)
+
+
+class BoundedCallTimeout(TimeoutError):
+    """The bounded synchronous call did not finish inside its deadline."""
+
+
+class _Job:
+    __slots__ = ("fn", "on_late", "done", "lock", "abandoned", "result", "error", "run_if_abandoned")
+
+    def __init__(self, fn, on_late, run_if_abandoned):
+        self.fn = fn
+        self.on_late = on_late
+        self.run_if_abandoned = run_if_abandoned
+        self.done = threading.Event()
+        self.lock = threading.Lock()
+        self.abandoned = False
+        self.result = None
+        self.error = None
+
+
+class BoundedCallPool:
+    """Small daemon pool with caller-side deadlines and late-result cleanup."""
+
+    def __init__(self, name, *, max_workers=32):
+        if type(max_workers) is not int or max_workers < 1:
+            raise ValueError("Bounded worker limit must be a positive integer")
+        self._name = name
+        self._max_workers = max_workers
+        self._reset_after_fork()
+        _pools.add(self)
+
+    def _reset_after_fork(self):
+        """Start empty without replaying the parent's queued operations."""
+        self._condition = threading.Condition()
+        self._jobs = deque()
+        self._idle = 0
+        self._workers = 0
+
+    def run(self, fn, timeout, *, on_late=None, run_if_abandoned=False):
+        """Use run_if_abandoned only for mandatory cleanup of owned resources."""
+        if not callable(fn):
+            raise TypeError("Bounded call target must be callable")
+        if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
+                or not math.isfinite(timeout) or timeout < 0):
+            raise ValueError("Bounded call timeout must be finite and non-negative")
+        if timeout == 0:
+            raise BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
+        job = _Job(fn, on_late, run_if_abandoned)
+        with self._condition:
+            self._jobs.append(job)
+            if len(self._jobs) > self._idle and self._workers < self._max_workers:
+                self._workers += 1
+                worker = threading.Thread(
+                    target=self._worker_loop,
+                    name=f"{self._name}-{self._workers}",
+                    daemon=True,
+                )
+                worker.start()
+            self._condition.notify()
+        if not job.done.wait(timeout):
+            with job.lock:
+                if not job.done.is_set():
+                    job.abandoned = True
+                    raise BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
+        if job.error is not None:
+            raise job.error
+        return job.result
+
+    def _worker_loop(self):
+        while True:
+            with self._condition:
+                while not self._jobs:
+                    self._idle += 1
+                    try:
+                        self._condition.wait()
+                    finally:
+                        self._idle -= 1
+                job = self._jobs.popleft()
+            self._execute(job)
+
+    @staticmethod
+    def _execute(job):
+        with job.lock:
+            skipped = job.abandoned and not job.run_if_abandoned
+        if skipped:
+            # Never start expired work (especially a commit), but release
+            # resources already owned by the caller when it queued the job.
+            result = None
+            failure = BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
+        else:
+            try:
+                result = job.fn()
+            except BaseException as error:  # propagate control signals unchanged
+                result = None
+                failure = error
+            else:
+                failure = None
+        with job.lock:
+            late = job.abandoned
+            if not late:
+                job.result = result
+                job.error = failure
+                job.done.set()
+        if late and job.on_late is not None:
+            try:
+                job.on_late(result, failure)
+            except BaseException:
+                pass

@@ -1,11 +1,47 @@
 """Serialize RQ work-horse forks with the worker's dispatcher DB transactions."""
 from contextlib import contextmanager
+import os
+import subprocess
+import sys
+import textwrap
 import threading
 import unittest
 from unittest.mock import Mock, patch
 
+from packages.domain.sync_bounds import BoundedCallPool
 from workers import dispatch
 from workers import main as worker_main
+
+
+class ForkedBoundedWorkerTests(unittest.TestCase):
+    def test_child_discards_parent_work_and_replaces_stale_synchronization(self):
+        pool = BoundedCallPool("child-reset", max_workers=1)
+        inherited = pool._condition
+        # No parent worker survives a fork, even if its counters and queue do.
+        pool._workers = pool._idle = 1
+        pool._jobs.append(object())
+        pool._reset_after_fork()
+        self.assertIsNot(pool._condition, inherited)
+        self.assertEqual((pool._workers, pool._idle, len(pool._jobs)), (0, 0, 0))
+        self.assertEqual(pool.run(lambda: "child", 2), "child")
+
+    @unittest.skipUnless(hasattr(os, "fork"), "Requires POSIX fork")
+    def test_real_fork_after_pool_warmup_services_both_processes(self):
+        # Isolate the fork from pytest's threads, plugins and database state.
+        program = textwrap.dedent("""
+            import os, signal
+            from packages.domain.sync_bounds import BoundedCallPool
+
+            pool = BoundedCallPool("fork-test", max_workers=1)
+            assert pool.run(os.getpid, 2) == os.getpid()
+            pid = os.fork()
+            if pid == 0:
+                signal.alarm(5)
+                os._exit(0 if pool.run(os.getpid, 2) == os.getpid() else 1)
+            assert os.waitpid(pid, 0)[1] == 0
+            assert pool.run(os.getpid, 2) == os.getpid()
+        """)
+        subprocess.run([sys.executable, "-c", program], check=True, timeout=15)
 
 
 class DispatcherDatabaseLockTests(unittest.TestCase):
