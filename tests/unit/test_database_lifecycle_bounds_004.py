@@ -501,6 +501,20 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         )))
         self.assertIn(str(bounds_module.DATABASE_STATEMENT_TIMEOUT_MS), statements[0])
         self.assertIn(str(bounds_module.DATABASE_LOCK_TIMEOUT_MS), statements[1])
+        expected = (
+            ("statement_timeout", bounds_module.DATABASE_STATEMENT_TIMEOUT_MS),
+            ("lock_timeout", bounds_module.DATABASE_LOCK_TIMEOUT_MS),
+            ("idle_in_transaction_session_timeout",
+             bounds_module.DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS),
+        )
+        for index, (name, limit) in enumerate(expected):
+            with self.subTest(setting=name):
+                statement = statements[index]
+                self.assertIn(f"name = '{name}'", statement)
+                self.assertIn("<= 0", statement)
+                self.assertIn(f"> {limit}", statement)
+                self.assertIn(f"'{limit}ms'", statement)
+                self.assertIn("::text || 'ms'", statement)
 
 
 if __name__ == "__main__":

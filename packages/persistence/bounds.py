@@ -307,22 +307,32 @@ class DatabaseBounds:
         try:
             cursor = connection.cursor()
             try:
-                # Literal defaults apply only when the session setting is disabled.
-                # Configured session or fixture bounds remain in force.
+                # Literal defaults cap zero/unlimited and looser session timeouts
+                # at the finite ceiling while preserving tighter or equal
+                # configured bounds. pg_settings.setting is in milliseconds.
                 cursor.execute(
                     "SELECT set_config('statement_timeout', CASE WHEN "
-                    "(SELECT setting::bigint FROM pg_settings WHERE name = 'statement_timeout') = 0 "
-                    "THEN '30000ms' ELSE current_setting('statement_timeout') END, false)"
+                    "(SELECT setting::bigint FROM pg_settings WHERE name = 'statement_timeout') <= 0 OR "
+                    "(SELECT setting::bigint FROM pg_settings WHERE name = 'statement_timeout') > 30000 "
+                    "THEN '30000ms' ELSE "
+                    "(SELECT setting::bigint::text || 'ms' FROM pg_settings WHERE name = 'statement_timeout') "
+                    "END, false)"
                 )
                 cursor.execute(
                     "SELECT set_config('lock_timeout', CASE WHEN "
-                    "(SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout') = 0 "
-                    "THEN '10000ms' ELSE current_setting('lock_timeout') END, false)"
+                    "(SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout') <= 0 OR "
+                    "(SELECT setting::bigint FROM pg_settings WHERE name = 'lock_timeout') > 10000 "
+                    "THEN '10000ms' ELSE "
+                    "(SELECT setting::bigint::text || 'ms' FROM pg_settings WHERE name = 'lock_timeout') "
+                    "END, false)"
                 )
                 cursor.execute(
                     "SELECT set_config('idle_in_transaction_session_timeout', CASE WHEN "
-                    "(SELECT setting::bigint FROM pg_settings WHERE name = 'idle_in_transaction_session_timeout') = 0 "
-                    "THEN '60000ms' ELSE current_setting('idle_in_transaction_session_timeout') END, false)"
+                    "(SELECT setting::bigint FROM pg_settings WHERE name = 'idle_in_transaction_session_timeout') <= 0 OR "
+                    "(SELECT setting::bigint FROM pg_settings WHERE name = 'idle_in_transaction_session_timeout') > 60000 "
+                    "THEN '60000ms' ELSE "
+                    "(SELECT setting::bigint::text || 'ms' FROM pg_settings WHERE name = 'idle_in_transaction_session_timeout') "
+                    "END, false)"
                 )
             finally:
                 cursor.close()

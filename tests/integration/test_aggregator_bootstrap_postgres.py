@@ -26,6 +26,11 @@ from fixtures.postgres_ci_template import (
     verify_template,
 )
 from packages.persistence import models as m
+from packages.persistence.bounds import (
+    DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS,
+    DATABASE_LOCK_TIMEOUT_MS,
+    DATABASE_STATEMENT_TIMEOUT_MS,
+)
 from packages.persistence.store import Store
 from services.discovery.sources.collect import configure_source
 from tests.integration import test_aggregator_bootstrap_collection as collection
@@ -160,3 +165,50 @@ class AggregatorBootstrapWorkerPostgresTests(worker.AggregatorBootstrapWorkerTes
         self.addCleanup(factory.stop)
         super().setUp()
         self.assertEqual(self.case.store.engine.dialect.name, 'postgresql')
+
+
+@unittest.skipUnless(os.environ.get('MJOBS_TEST_POSTGRES_URL'), 'disposable PostgreSQL not configured')
+class PostgresSessionTimeoutCapTests(unittest.TestCase):
+    """Real PostgreSQL regression for finite session timeout defaults and caps."""
+
+    SETTINGS = (
+        'statement_timeout',
+        'lock_timeout',
+        'idle_in_transaction_session_timeout',
+    )
+    DEFAULTS = (
+        DATABASE_STATEMENT_TIMEOUT_MS,
+        DATABASE_LOCK_TIMEOUT_MS,
+        DATABASE_IDLE_IN_TRANSACTION_TIMEOUT_MS,
+    )
+
+    def _read_timeouts(self, statement_ms, lock_ms, idle_ms):
+        base = disposable_url(os.environ['MJOBS_TEST_POSTGRES_URL'])
+        options = (
+            f'-cstatement_timeout={statement_ms} -clock_timeout={lock_ms} '
+            f'-cidle_in_transaction_session_timeout={idle_ms}'
+        )
+        url = base.update_query_dict({'options': options}).render_as_string(hide_password=False)
+        store = Store(url)
+        self.addCleanup(store.engine.dispose)
+        with store.engine.connect() as connection:
+            rows = connection.execute(text(
+                "SELECT name, setting::bigint, unit FROM pg_settings WHERE name IN ("
+                "'statement_timeout', 'lock_timeout', 'idle_in_transaction_session_timeout')"
+            )).mappings().all()
+        settings = {row['name']: (row['setting'], row['unit']) for row in rows}
+        for name in self.SETTINGS:
+            self.assertEqual(settings[name][1], 'ms')
+        return tuple(settings[name][0] for name in self.SETTINGS)
+
+    def test_session_timeout_caps_zero_tighter_equal_and_looser(self):
+        defaults = self.DEFAULTS
+        cases = (
+            ('zero_unlimited', (0, 0, 0), defaults),
+            ('tighter', (5000, 5000, 15000), (5000, 5000, 15000)),
+            ('equal', defaults, defaults),
+            ('looser', (120000, 20000, 300000), defaults),
+        )
+        for label, configured, expected in cases:
+            with self.subTest(case=label):
+                self.assertEqual(self._read_timeouts(*configured), expected)
