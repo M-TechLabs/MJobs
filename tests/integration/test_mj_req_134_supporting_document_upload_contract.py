@@ -126,7 +126,10 @@ class SupportingDocumentUploadContractTests(unittest.TestCase):
         second_bytes = b"Synthetic durable supporting document version two."
         first = self._upload(first_bytes).json()
         second = self._upload(second_bytes, series=first["series_id"]).json()
-        selected = self.client.put(self.path() + "/supporting-documents", json={
+        selection_url = (
+            f"/profiles/fixture/applications/{self.application_id}/supporting-documents"
+        )
+        selected = self.client.put(selection_url, json={
             "revision_ids": [first["revision_id"]],
             "request_id": "synthetic-mj134-durable-version-one",
         })
@@ -142,7 +145,6 @@ class SupportingDocumentUploadContractTests(unittest.TestCase):
             operation_mode="FIXTURE",
         ))
 
-        selection_url = self.path() + "/supporting-documents"
         reread = self.client.get(selection_url)
         self.assertEqual(reread.status_code, 200, reread.text)
         self.assertEqual(reread.json()["selected_revision_ids"], [first["revision_id"]])
@@ -154,7 +156,13 @@ class SupportingDocumentUploadContractTests(unittest.TestCase):
             self.assertEqual(response.content, expected_bytes)
 
         current = fixture_flow.preview(self.store, "fixture", self.application_id)
-        prepared, supporting = fixture_flow._snapshots(self.store, self.root, current)
+        prepared, _ = fixture_flow._snapshots(self.store, self.root, current)
+        from services.applications.supporting_documents import read_selected_files
+        from services.applications.upload_integrity import snapshot_supporting
+        selected_documents = read_selected_files(
+            self.store, self.root, "fixture", self.application_id,
+        )
+        supporting = [snapshot_supporting(document) for document in selected_documents]
         fields = [
             {"kind": "resume", "required": True, "ambiguous": False},
             {"kind": "cover-letter", "required": True, "ambiguous": False},
