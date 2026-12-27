@@ -20,7 +20,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, identity
 from services.discovery.search_history import record_search_history
 from services.discovery.search_history_events import build_search_history_record
-from services.discovery.search_profiles import save_search_profile
+from services.discovery.search_profiles import get_search_profile, save_search_profile
 from tests.integration.test_spine import PROFILE
 
 
@@ -112,6 +112,68 @@ class SearchHistoryApiTests(unittest.TestCase):
                 self.assertEqual(rejected.status_code, 200, rejected.text)
                 self.assertEqual(rejected.json()["items"], [])
         self.assertEqual(self._snapshot(), before)
+
+    def test_campaign_history_keeps_pinned_versions_after_edit_and_reopen(self):
+        from apps.api.main import create_app
+
+        search = {
+            "id": "campaign", "profile_id": "fixture", "name": "Systems roles",
+            "include_titles": ["Systems Administrator"],
+            "campaign_configuration": {"limits": {"daily": 10}},
+        }
+        save_search_profile(self.store, search)
+        saved = get_search_profile(self.store, search["id"])
+        snapshot = {
+            key: saved[key] for key in ("id", "name", "criteria", "source_ids", "updated_at")
+        }
+        campaign_version = snapshot["criteria"]["campaign_configuration"]["configuration_version"]
+        profile_version = self.store.profile("fixture")["version"]
+        campaign_run = {
+            **self.newest, "search_profile_id": search["id"],
+            "campaign_id": search["id"], "campaign_snapshot": snapshot,
+        }
+        pinned = record_search_history(self.store, {**campaign_run, "profile_version": profile_version})
+        record_search_history(self.store, {**campaign_run, "run_id": "before-profile-pinning"})
+        legacy = record_search_history(self.store, {
+            **self.older, "search_profile_id": search["id"],
+            "campaign_id": search["id"],
+            "campaign_snapshot": {
+                **snapshot, "criteria": {"include_titles": ["Systems Administrator"]},
+            },
+            "profile_version": profile_version,
+        })
+
+        save_search_profile(self.store, {**search, "include_titles": ["Network Engineer"]})
+        self.store.save_profile({**deepcopy(PROFILE), "name": "Edited Fixture"})
+        current = get_search_profile(self.store, search["id"])["criteria"]["campaign_configuration"]
+        self.assertNotEqual(current["configuration_version"], campaign_version)
+        self.assertNotEqual(self.store.profile("fixture")["version"], profile_version)
+        self.store.engine.dispose()
+
+        reopened = Store(f"sqlite:///{(self.root / 'history.db').as_posix()}")
+        self.addCleanup(reopened.engine.dispose)
+        app = create_app(reopened, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE")
+        params = {"search_profile_id": search["id"]}
+        with TestClient(app) as client:
+            response = client.get("/profiles/fixture/search-history", params=params)
+            self.assertEqual(response.status_code, 200, response.text)
+            other = client.get("/profiles/other/search-history", params=params)
+            self.assertEqual(other.status_code, 200, other.text)
+            self.assertEqual(other.json()["items"], [])
+
+        items = {item["id"]: item for item in response.json()["items"]}
+        self.assertEqual(set(items), {pinned["run_id"], "before-profile-pinning", legacy["run_id"]})
+        hidden = {"run_id", "campaign_id", "campaign_snapshot", "profile_version"}
+        expected_pinned = {key: value for key, value in pinned.items() if key not in hidden}
+        self.assertEqual(items[pinned["run_id"]], {
+            **expected_pinned, "id": pinned["run_id"],
+            "campaign_configuration_version": campaign_version, "profile_version": profile_version,
+        })
+        expected_legacy = {key: value for key, value in legacy.items() if key not in hidden}
+        self.assertEqual(items[legacy["run_id"]], {**expected_legacy, "id": legacy["run_id"]})
+        older_pinned = items["before-profile-pinning"]
+        self.assertEqual(older_pinned["campaign_configuration_version"], campaign_version)
+        self.assertNotIn("profile_version", older_pinned)
 
     def test_legacy_profile_id_with_delete_character_keeps_history_and_fresh_events(self):
         from apps.api.main import create_app
