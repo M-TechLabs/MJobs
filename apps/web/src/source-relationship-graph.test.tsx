@@ -157,7 +157,7 @@ describe('SourceRelationshipGraphPanel', () => {
       graph={{profile_id: 'profile-a', nodes: [], edges: [], truncated: true}}
       loading={false} error={false} onRetry={vi.fn()} onSelect={vi.fn()} />);
     expect(html).toContain('Relationship graph truncated');
-    expect(html).toContain('This large graph is limited to the first 0 nodes and 0 relationships.');
+    expect(html).toContain('Graph projection truncated: 0 nodes and 0 relationships displayed.');
     expect(html).not.toContain('No relationships yet');
   });
 

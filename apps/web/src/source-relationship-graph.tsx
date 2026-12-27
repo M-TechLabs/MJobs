@@ -164,7 +164,7 @@ export function SourceRelationshipGraphPanel({profileId,graph,loading,error,onRe
         ? 'This large graph was truncated before any displayable source relationships remained.'
         : 'No source relationships are available for this profile yet.'}
     />
-    {safeGraph.truncated&&<p className="muted" role="status">This large graph is limited to the first 0 nodes and 0 relationships.</p>}
+    {safeGraph.truncated&&<p className="muted" role="status">Graph projection truncated: {safeGraph.nodes.length} nodes and {safeGraph.edges.length} relationships displayed.</p>}
   </LedgerSection>;
 
   const nodesById = new Map(safeGraph.nodes.map(node=>[node.id,node]));
