@@ -111,6 +111,8 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
   const renderedScope = useRef<{ key: string | null; epoch: number }>({ key: null, epoch: 0 });
   const controllers = useRef(new Map<string, Set<AbortController>>());
   const decisionVersion = useRef(0);
+  const loadInFlightRef = useRef(0);
+  const deferredRefreshRef = useRef(false);
   const selection = profileId ? selectedProfileSegment(profileId) : { value: '', invalid: false };
   const profile = selection.value;
   const profileInvalid = selection.invalid;
@@ -120,6 +122,7 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
   if (renderedScope.current.key !== scopeKey) {
     renderedScope.current = { key: scopeKey, epoch: renderedScope.current.epoch + 1 };
     generation.current += 1;
+    deferredRefreshRef.current = false;
   }
   const scope = scopeKey ? JSON.stringify([scopeKey, renderedScope.current.epoch]) : '';
   activeScope.current = scope;
@@ -139,9 +142,11 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     const loadRequest = ++loadSequence.current;
     const observedDecisionVersion = decisionVersion.current;
     if (!profile || !scope) {
+      loadInFlightRef.current = 0;
       setState({ scope: '', generation: requestGeneration, batch: null, loading: false, error: null });
       return;
     }
+    deferredRefreshRef.current = false;
     const controller = new AbortController();
     const owned = controllers.current.get(scope) ?? new Set<AbortController>();
     owned.add(controller);
@@ -153,12 +158,15 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
       loading: true,
       error: null,
     }));
+    loadInFlightRef.current = loadRequest;
     void load(scope, profile, controller.signal).then(result => {
+      if (loadInFlightRef.current === loadRequest) loadInFlightRef.current = 0;
       if (!controller.signal.aborted && loadSequence.current === loadRequest &&
           activeScope.current === scope && decisionVersion.current === observedDecisionVersion) {
         setState({ scope, generation: requestGeneration, batch: result.batch, loading: false, error: null });
       }
     }).catch(() => {
+      if (loadInFlightRef.current === loadRequest) loadInFlightRef.current = 0;
       if (loadSequence.current === loadRequest && activeScope.current === scope &&
           !controller.signal.aborted && decisionVersion.current === observedDecisionVersion) {
         setState(previous => {
@@ -177,6 +185,7 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     });
     return () => {
       controller.abort();
+      if (loadInFlightRef.current === loadRequest) loadInFlightRef.current = 0;
       const current = controllers.current.get(scope);
       if (current) {
         current.delete(controller);
@@ -206,6 +215,7 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
         !current.items.some(item => item.job_id === jobId)) throw new Error('Daily inbox item is no longer current.');
 
     decisionVersion.current += 1;
+    deferredRefreshRef.current = loadInFlightRef.current !== 0;
     const controller = new AbortController();
     const owned = controllers.current.get(expectedScope) ?? new Set<AbortController>();
     owned.add(controller);
@@ -235,7 +245,16 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
         throw new Error('Daily inbox decision was not reflected in the current batch.');
       }
       decisionVersion.current += 1;
+      deferredRefreshRef.current = false;
       setState({ scope: expectedScope, generation: expectedGeneration, batch: latest.batch, loading: false, error: null });
+    } catch (error) {
+      const retryDeferredRefresh = deferredRefreshRef.current;
+      deferredRefreshRef.current = false;
+      if (retryDeferredRefresh && !controller.signal.aborted &&
+          generation.current === expectedGeneration && activeScope.current === expectedScope) {
+        setRefreshToken(value => value + 1);
+      }
+      throw error;
     } finally {
       const current = controllers.current.get(expectedScope);
       if (current) {

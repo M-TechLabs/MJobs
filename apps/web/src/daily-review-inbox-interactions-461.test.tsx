@@ -10,6 +10,7 @@ import {
 } from './daily-review-inbox-connected';
 
 const VERSION_A = 'a'.repeat(64);
+const VERSION_B = 'b'.repeat(64);
 
 function makeItem(overrides: Record<string, unknown> = {}) {
   return {
@@ -304,5 +305,91 @@ describe('daily review inbox interaction gaps (#461)', () => {
       JSON.parse(String(writes[1][1]?.body)).request_id,
     );
     expect(getByText(inbox(), 'No new matched jobs or review items in this daily window.')).toBeTruthy();
+  });
+
+  it('reconciles a deferred refresh after a failed decision instead of leaving the stale batch', async () => {
+    const stale = makeBatch({
+      profile_version: VERSION_A,
+      items: [makeItem({ job_id: 'job-stale-1', title: 'Stale Deferred Engineer' })],
+    });
+    const refreshed = makeBatch({
+      profile_version: VERSION_B,
+      items: [makeItem({ job_id: 'job-refreshed-1', title: 'Refreshed Deferred Engineer' })],
+    });
+    let resolveRefresh!: (value: unknown) => void;
+    const pendingRefresh = new Promise<unknown>(resolve => { resolveRefresh = resolve; });
+    let rejectPut!: (reason?: unknown) => void;
+    const pendingPut = new Promise<unknown>((_resolve, reject) => { rejectPut = reject; });
+    let getCount = 0;
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') return pendingPut;
+      getCount += 1;
+      if (getCount === 1) return Promise.resolve(stale);
+      if (getCount === 2) return pendingRefresh;
+      return Promise.resolve(refreshed);
+    });
+
+    await render('profile-a', request);
+    expect(getByText(inbox(), 'Stale Deferred Engineer')).toBeTruthy();
+    await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
+    expect(getCount).toBe(2);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+
+    await act(async () => {
+      resolveRefresh(refreshed);
+      await flushPromises();
+    });
+    expect(getByText(inbox(), 'Stale Deferred Engineer')).toBeTruthy();
+    expect(queryByText(inbox(), 'Refreshed Deferred Engineer')).toBeNull();
+
+    await act(async () => {
+      rejectPut(new Error('synthetic deferred decision failure'));
+      await flushPromises();
+    });
+    expect(getCount).toBe(3);
+    expect(getByText(inbox(), 'Refreshed Deferred Engineer')).toBeTruthy();
+    expect(queryByText(inbox(), 'Stale Deferred Engineer')).toBeNull();
+    expect(inbox().textContent).toContain(`Batch version ${VERSION_B}`);
+  });
+
+  it('surfaces the refresh failure warning when a deferred refresh and the decision both fail', async () => {
+    const batch = makeBatch();
+    let rejectRefresh!: (reason?: unknown) => void;
+    const pendingRefresh = new Promise<unknown>((_resolve, reject) => { rejectRefresh = reject; });
+    let rejectPut!: (reason?: unknown) => void;
+    const pendingPut = new Promise<unknown>((_resolve, reject) => { rejectPut = reject; });
+    let getCount = 0;
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') return pendingPut;
+      getCount += 1;
+      if (getCount === 1) return Promise.resolve(batch);
+      if (getCount === 2) return pendingRefresh;
+      return Promise.reject(new Error('synthetic retry refresh failure'));
+    });
+
+    await render('profile-a', request);
+    await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
+    expect(getCount).toBe(2);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    await act(async () => {
+      rejectRefresh(new Error('synthetic deferred refresh failure'));
+      await flushPromises();
+    });
+    expect(queryByText(container, 'Daily matched jobs could not be refreshed. Retry the request.')).toBeNull();
+
+    await act(async () => {
+      rejectPut(new Error('synthetic failed decision'));
+      await flushPromises();
+    });
+    expect(getCount).toBe(3);
+    expect(getByRole(inbox(), 'alert').textContent).toContain(
+      'The review choice could not be saved. Try again.',
+    );
+    const alertTexts = Array.from(container.querySelectorAll('[role="alert"]'))
+      .map(element => element.textContent ?? '');
+    expect(alertTexts.some(text => text.includes(
+      'Daily matched jobs could not be refreshed. Retry the request.',
+    ))).toBe(true);
+    expect(getByText(inbox(), 'Synthetic Interactions Engineer')).toBeTruthy();
   });
 });
