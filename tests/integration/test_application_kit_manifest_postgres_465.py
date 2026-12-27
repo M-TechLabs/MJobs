@@ -1,0 +1,446 @@
+"""Guarded PostgreSQL persistence, concurrency and reopened-readback checks for #465.
+
+Every case creates and drops a private schema inside the disposable loopback
+``MJOBS_TEST_POSTGRES_URL`` database. Without that fixture URL the module skips
+all database cases and the offline validator cases still pass. Only synthetic
+local records are used; no provider or external submission is exercised.
+"""
+from __future__ import annotations
+
+from copy import deepcopy
+import hashlib
+import json
+import os
+from pathlib import Path
+import tempfile
+import threading
+import time
+import unittest
+from unittest.mock import patch
+from uuid import uuid4
+
+from fastapi.testclient import TestClient
+from sqlalchemy import create_engine, select, text, update
+from sqlalchemy.pool import NullPool
+
+from apps.api.main import create_app
+from packages.persistence import models as m
+from packages.persistence.store import Store, identity, upsert
+from tests.integration.test_lever_form_review_flow import _disposable_postgres_url
+from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_job_company
+
+
+POSTGRES_URL = os.environ.get("MJOBS_TEST_POSTGRES_URL")
+PROFILE_ID = "fixture"
+QUESTION = "Do you have a disability?"
+IDENTITY_FIELDS = ("schema", "profile", "job", "artifacts", "context_states", "mode")
+
+
+def _resign_manifest(manifest):
+    canonical = json.dumps(
+        {key: manifest.get(key) for key in IDENTITY_FIELDS},
+        ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        allow_nan=False,
+    ).encode("utf-8")
+    digest = hashlib.sha256(canonical).hexdigest()
+    manifest["manifest_id"] = digest
+    manifest["identity_sha256"] = digest
+    return digest
+
+
+class ApplicationKitPostgresFixtureSafetyTests(unittest.TestCase):
+    def test_rejects_non_disposable_targets_before_connecting(self):
+        for value in (
+            "sqlite:///kit.db",
+            "mysql://localhost/mjobs_test",
+            "postgresql://localhost/mjobs",
+            "postgresql://remote.example/mjobs_test",
+            "postgresql://localhost/mjobs_test?host=remote.example",
+            "postgresql://localhost/mjobs_test?service=production",
+        ):
+            with self.subTest(value=value), self.assertRaises(ValueError):
+                _disposable_postgres_url(value)
+
+
+@unittest.skipUnless(POSTGRES_URL, "Requires isolated disposable PostgreSQL")
+class ApplicationKitManifestPostgres465Tests(unittest.TestCase):
+    def setUp(self):
+        url = _disposable_postgres_url(POSTGRES_URL)
+        self.schema = "application_kit_465_" + uuid4().hex
+        self.admin = create_engine(url, poolclass=NullPool)
+        with self.admin.begin() as connection:
+            connection.execute(text(f'CREATE SCHEMA "{self.schema}"'))
+        self.database_url = url.update_query_dict({
+            "options": "-csearch_path=" + self.schema
+            + " -clock_timeout=5000 -cstatement_timeout=30000",
+        }).render_as_string(hide_password=False)
+        self.temp = tempfile.TemporaryDirectory(
+            prefix="mjobs-application-kit-postgres-465-")
+        self.output = Path(self.temp.name) / "artifacts"
+        self.output.mkdir()
+        self.store = Store(self.database_url)
+        m.metadata.create_all(self.store.engine)
+        self.store.bind_workspace_mode("FIXTURE")
+        profile = deepcopy(PROFILE)
+        profile["id"] = PROFILE_ID
+        profile["name"] = "Synthetic Kit Applicant"
+        self.version = self.store.save_profile(profile)
+        self.application_id = identity("pg-kit-job", PROFILE_ID)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "pg-kit-company",
+                "name": "Synthetic Kit Systems",
+                "domain": "kit.example.test",
+            })
+            upsert(connection, m.jobs, {
+                "id": "pg-kit-job",
+                "company_id": "pg-kit-company",
+                "requisition": "pg-kit-465",
+                "title": "Synthetic Kit Postgres Engineer",
+                "description": "Responsibilities: Build and maintain Python services.",
+                "skills": ["Python", "SQL"],
+                "location": "Remote",
+                "remote_type": "REMOTE",
+                "attributes": {},
+            })
+            upsert(connection, m.routes, {
+                "id": "pg-kit-route",
+                "job_id": "pg-kit-job",
+                "company_id": "pg-kit-company",
+                "provider": "mock-ats",
+                "tenant": "pg-kit-465",
+                "requisition": "pg-kit-465",
+                "url": "http://127.0.0.1:1/jobs/pg-kit-465",
+            })
+            connection.execute(m.applications.insert().values(
+                id=self.application_id,
+                job_id="pg-kit-job",
+                route_id="pg-kit-route",
+                profile_id=PROFILE_ID,
+                profile_version=self.version,
+                state="PREPARED",
+                target="MOCK",
+                fact_ids=[],
+                trace=[],
+                document_version=1,
+                created_at="2026-12-27T00:00:00Z",
+            ))
+        verify_job_company(self.store, {
+            "id": "pg-kit-job",
+            "company_id": "pg-kit-company",
+            "company": "Synthetic Kit Systems",
+        })
+        self.base = f"/profiles/{PROFILE_ID}/applications/{self.application_id}"
+        self.prepare_url = self.base + "/application-kit-manifest"
+        self.versions_url = self.base + "/application-kit-manifests"
+
+    def tearDown(self):
+        self.store.engine.dispose()
+        with self.admin.begin() as connection:
+            connection.execute(text(f'DROP SCHEMA IF EXISTS "{self.schema}" CASCADE'))
+        self.admin.dispose()
+        self.temp.cleanup()
+
+    def _client(self, store=None):
+        return TestClient(create_app(
+            store or self.store, "http://127.0.0.1:1", self.output,
+            "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
+        ))
+
+    def _fingerprint(self, client):
+        response = client.get(self.prepare_url)
+        self.assertEqual(response.status_code, 200, response.text)
+        return response.json()["job"]["fingerprint"]
+
+    def _insert_documents(self, fingerprint):
+        documents = {}
+        with self.store.engine.begin() as connection:
+            for kind in ("resume", "cover-letter"):
+                document_id = f"{self.application_id}-{kind}"
+                digest = hashlib.sha256(f"synthetic {kind}".encode("utf-8")).hexdigest()
+                connection.execute(m.documents.insert().values(
+                    id=document_id,
+                    application_id=self.application_id,
+                    kind=kind,
+                    version=1,
+                    profile_version=self.version,
+                    files={},
+                    fact_ids=["python", "sql"],
+                    sha256={"txt": digest},
+                    template="fixture",
+                    created_at="2026-12-27T00:00:00Z",
+                    generation_context={"job_fingerprint": fingerprint},
+                ))
+                documents[kind] = (document_id, digest)
+            answer_id = f"{self.application_id}-answers"
+            answer_digest = hashlib.sha256(b"synthetic answers").hexdigest()
+            connection.execute(m.documents.insert().values(
+                id=answer_id,
+                application_id=self.application_id,
+                kind="application-answer-export",
+                version=1,
+                profile_version=self.version,
+                files={},
+                fact_ids=[],
+                sha256={"txt": answer_digest},
+                template="fixture",
+                created_at="2026-12-27T00:00:00Z",
+                generation_context={
+                    "job_fingerprint": fingerprint,
+                    "items": [{"question": QUESTION, "answer_id": "answer-1"}],
+                },
+            ))
+            documents["draft_answers"] = (answer_id, answer_digest)
+        return documents
+
+    def _kit_rows(self, store=None, application_id=None):
+        with (store or self.store).engine.connect() as connection:
+            return [dict(row) for row in connection.execute(
+                select(m.application_kit_manifests).where(
+                    m.application_kit_manifests.c.application_id
+                    == (application_id or self.application_id),
+                ).order_by(m.application_kit_manifests.c.manifest_version),
+            ).mappings()]
+
+    def _replace_manifest(self, store, manifest_version, manifest):
+        digest = _resign_manifest(manifest)
+        with store.engine.begin() as connection:
+            connection.execute(update(m.application_kit_manifests).where(
+                m.application_kit_manifests.c.application_id == self.application_id,
+                m.application_kit_manifests.c.manifest_version == manifest_version,
+            ).values(manifest=manifest, manifest_id=digest))
+        return digest
+
+    def test_manifest_versions_follow_up_and_reopened_exact_readback(self):
+        with self._client() as client:
+            fingerprint = self._fingerprint(client)
+            self._insert_documents(fingerprint)
+            first_response = client.post(self.prepare_url)
+            self.assertEqual(first_response.status_code, 200, first_response.text)
+            first = first_response.json()
+            self.assertEqual(first["manifest_version"], 1)
+            self.assertEqual(first["mode"], "PREPARATION_ONLY")
+            self.assertIs(first["submission_authorized"], False)
+            self.assertIs(first["send_authorized"], False)
+            self.assertEqual(first["job"]["fingerprint"], fingerprint)
+            self.assertEqual(first["artifacts"]["tailored_resume"]["state"], "ready")
+            self.assertEqual(first["artifacts"]["cover_letter"]["state"], "ready")
+            self.assertIn("sensitive_review",
+                          first["artifacts"]["draft_answers"]["states"])
+            self.assertEqual(first["artifacts"]["follow_up"]["state"], "missing")
+
+            tracked = client.put(self.base + "/tracking/status", json={
+                "status": "APPLIED", "request_id": "pg-kit-applied",
+            })
+            self.assertEqual(tracked.status_code, 200, tracked.text)
+            second_response = client.post(self.prepare_url)
+            self.assertEqual(second_response.status_code, 200, second_response.text)
+            second = second_response.json()
+            self.assertEqual(second["manifest_version"], 2)
+            self.assertNotEqual(second["manifest_id"], first["manifest_id"])
+            follow_up = second["artifacts"]["follow_up"]
+            self.assertEqual(follow_up["state"], "review_required")
+            self.assertIn("pending_fact", follow_up["states"])
+            self.assertEqual(len(follow_up["sha256"]["txt"]), 64)
+            replay = client.post(self.prepare_url)
+            self.assertEqual(replay.json(), second)
+        self.store.engine.dispose()
+
+        reopened = Store(self.database_url)
+        try:
+            with self._client(reopened) as client:
+                for suffix, expected in (
+                    ("/latest", second), ("/1", first), ("/2", second),
+                ):
+                    response = client.get(self.versions_url + suffix)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    self.assertEqual(response.json(), expected)
+                self.assertEqual(
+                    client.get(self.versions_url + "/3").status_code, 404)
+                self.assertEqual(client.post(self.prepare_url).json(), second)
+                download = client.get(self.versions_url + "/2/follow-up")
+                self.assertEqual(download.status_code, 200, download.text)
+                self.assertEqual(
+                    hashlib.sha256(download.content).hexdigest(),
+                    follow_up["sha256"]["txt"],
+                )
+                self.assertIn(
+                    b"I applied for the Synthetic Kit Postgres Engineer position",
+                    download.content,
+                )
+                self.assertEqual(
+                    client.get(
+                        self.versions_url.replace(
+                            PROFILE_ID, "other-profile", 1,
+                        ) + "/latest",
+                    ).status_code,
+                    404,
+                )
+            with reopened.engine.connect() as connection:
+                rows = connection.execute(select(
+                    m.application_kit_manifests.c.manifest_version,
+                ).where(
+                    m.application_kit_manifests.c.application_id == self.application_id,
+                ).order_by(m.application_kit_manifests.c.manifest_version)).scalars().all()
+                self.assertEqual(rows, [1, 2])
+                audits = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == self.application_id,
+                    m.audit.c.action == "APPLICATION_KIT_PREPARED",
+                )).mappings().all()
+                self.assertEqual(len(audits), 2)
+                self.assertTrue(all(
+                    row["payload"]["submission_authorized"] is False
+                    and row["payload"]["send_authorized"] is False
+                    for row in audits
+                ))
+                application = connection.execute(select(
+                    m.applications.c.state, m.applications.c.submitted_at,
+                ).where(
+                    m.applications.c.id == self.application_id,
+                )).one()
+                self.assertEqual(tuple(application), ("PREPARED", None))
+                self.assertIsNone(connection.execute(
+                    select(m.operations.c.id).where(
+                        m.operations.c.entity_id == self.application_id,
+                    )).first())
+        finally:
+            reopened.engine.dispose()
+
+    def test_concurrent_prepare_requests_serialize_to_one_version_on_postgres(self):
+        from services.applications import kit_manifest as kit_service
+        real_build = kit_service.build_application_kit_manifest
+
+        with self._client() as client:
+            self._insert_documents(self._fingerprint(client))
+
+        def slow_build(*args, **kwargs):
+            time.sleep(0.15)
+            return real_build(*args, **kwargs)
+
+        clients = [self._client() for _ in range(2)]
+        barrier = threading.Barrier(2)
+
+        def call(client):
+            barrier.wait()
+            return client.post(self.prepare_url)
+
+        try:
+            with patch.object(kit_service, "build_application_kit_manifest",
+                              side_effect=slow_build):
+                from concurrent.futures import ThreadPoolExecutor
+                with ThreadPoolExecutor(max_workers=2) as pool:
+                    responses = list(pool.map(call, clients))
+        finally:
+            for client in clients:
+                client.close()
+        self.assertEqual([response.status_code for response in responses], [200, 200])
+        bodies = [response.json() for response in responses]
+        self.assertEqual({body["manifest_version"] for body in bodies}, {1})
+        self.assertEqual({body["manifest_id"] for body in bodies},
+                         {bodies[0]["manifest_id"]})
+        self.assertEqual(len(self._kit_rows()), 1)
+        with self.store.engine.connect() as connection:
+            audits = connection.execute(select(m.audit.c.id).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == "APPLICATION_KIT_PREPARED",
+            )).all()
+            self.assertEqual(len(audits), 1)
+
+    def test_reopened_mismatched_and_failed_bound_manifests_fail_closed(self):
+        with self._client() as client:
+            fingerprint = self._fingerprint(client)
+            documents = self._insert_documents(fingerprint)
+            first_response = client.post(self.prepare_url)
+            self.assertEqual(first_response.status_code, 200, first_response.text)
+            first = first_response.json()
+            self.assertEqual(first["manifest_version"], 1)
+        self.store.engine.dispose()
+
+        reopened = Store(self.database_url)
+        try:
+            with self._client(reopened) as client:
+                self.assertEqual(client.get(self.versions_url + "/1").json(), first)
+                with reopened.engine.begin() as connection:
+                    connection.execute(update(m.application_kit_manifests).where(
+                        m.application_kit_manifests.c.application_id == self.application_id,
+                        m.application_kit_manifests.c.manifest_version == 1,
+                    ).values(manifest_id="f" * 64))
+                for response in (
+                    client.get(self.versions_url + "/latest"),
+                    client.get(self.versions_url + "/1"),
+                    client.post(self.prepare_url),
+                ):
+                    self.assertEqual(response.status_code, 409, response.text)
+                    self.assertEqual(response.json()["detail"]["code"],
+                                     "APPLICATION_KIT_MANIFEST_CHANGED")
+                with reopened.engine.begin() as connection:
+                    connection.execute(update(m.application_kit_manifests).where(
+                        m.application_kit_manifests.c.application_id == self.application_id,
+                        m.application_kit_manifests.c.manifest_version == 1,
+                    ).values(manifest_id=first["manifest_id"]))
+                self.assertEqual(client.get(self.versions_url + "/1").json(), first)
+
+                resume_id, original_digest = documents["resume"]
+                with reopened.engine.begin() as connection:
+                    connection.execute(update(m.documents).where(
+                        m.documents.c.id == resume_id,
+                    ).values(sha256={"txt": "c" * 64}))
+                for response in (
+                    client.get(self.versions_url + "/latest"),
+                    client.get(self.versions_url + "/1"),
+                    client.post(self.prepare_url),
+                ):
+                    self.assertEqual(response.status_code, 409, response.text)
+                    self.assertEqual(response.json()["detail"]["code"],
+                                     "APPLICATION_KIT_MANIFEST_CHANGED")
+                preview = client.get(self.prepare_url)
+                self.assertEqual(preview.status_code, 200, preview.text)
+                self.assertEqual(
+                    preview.json()["artifacts"]["tailored_resume"]["sha256"],
+                    {"txt": "c" * 64},
+                )
+                with reopened.engine.begin() as connection:
+                    connection.execute(update(m.documents).where(
+                        m.documents.c.id == resume_id,
+                    ).values(sha256={"txt": original_digest}))
+                self.assertEqual(client.get(self.versions_url + "/latest").json(), first)
+
+                failed_bound = deepcopy(first)
+                failed_draft = failed_bound["artifacts"]["draft_answers"]
+                failed_draft["states"] = ["generation_failed", "unsupported"]
+                failed_draft["generation_error"] = "ANSWER_EXPORT_FAILED"
+                failed_draft["review_required"] = True
+                self._replace_manifest(reopened, 1, failed_bound)
+                for response in (
+                    client.get(self.versions_url + "/latest"),
+                    client.get(self.versions_url + "/1"),
+                    client.post(self.prepare_url),
+                ):
+                    self.assertEqual(response.status_code, 409, response.text)
+                    self.assertEqual(response.json()["detail"]["code"],
+                                     "APPLICATION_KIT_MANIFEST_CHANGED")
+                self._replace_manifest(reopened, 1, deepcopy(first))
+                self.assertEqual(client.get(self.versions_url + "/latest").json(), first)
+            with reopened.engine.connect() as connection:
+                self.assertEqual(connection.execute(select(
+                    m.application_kit_manifests.c.manifest_version,
+                ).where(
+                    m.application_kit_manifests.c.application_id == self.application_id,
+                )).scalars().all(), [1])
+                application = connection.execute(select(
+                    m.applications.c.state, m.applications.c.submitted_at,
+                ).where(
+                    m.applications.c.id == self.application_id,
+                )).one()
+                self.assertEqual(tuple(application), ("PREPARED", None))
+                self.assertIsNone(connection.execute(
+                    select(m.operations.c.id).where(
+                        m.operations.c.entity_id == self.application_id,
+                    )).first())
+        finally:
+            reopened.engine.dispose()
+
+
+if __name__ == "__main__":
+    unittest.main()
