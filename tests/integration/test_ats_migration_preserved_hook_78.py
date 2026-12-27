@@ -1,0 +1,272 @@
+"""Issue #78 / MJ-REQ-077: preserved-source enrollment hook negative controls."""
+import unittest
+from unittest.mock import patch
+
+from sqlalchemy import select
+
+from packages.persistence import models as m
+from packages.persistence.store import Store
+from services.company_discovery.ats_migration import (
+    approve_ats_migration,
+    evaluate_preserved_ats_enrollment,
+)
+from services.discovery.sources.lever import Lever
+import tests.integration.test_ats_migration_persisted_78 as persisted
+
+
+LEVER_JOBS = persisted.LEVER_JOBS
+LEVER_CAREERS_HTML = persisted.LEVER_CAREERS_HTML
+AMBIGUOUS_LEVER_HTML = persisted.AMBIGUOUS_LEVER_HTML
+WORKDAY_CAREERS_HTML = persisted.WORKDAY_CAREERS_HTML
+
+
+class PreservedAtsEnrollmentHook78Tests(unittest.TestCase):
+    _BASE = persisted.PersistedAtsMigration78Tests
+    setUp = _BASE.setUp
+    tearDown = _BASE.tearDown
+    _enroll_bound_source = _BASE._enroll_bound_source
+    _page = _BASE._page
+    _board = _BASE._board
+    _fail = _BASE._fail
+    _operations = _BASE._operations
+    _operation_row = _BASE._operation_row
+    _claim_rediscovery = _BASE._claim_rediscovery
+    _history_rows = staticmethod(_BASE._history_rows)
+    _pending_reviews = _BASE._pending_reviews
+    _block_operation = staticmethod(_BASE._block_operation)
+
+    def _assert_untouched(self, source_id, history):
+        with self.store.engine.connect() as connection:
+            sources = list(
+                connection.execute(select(m.company_sources)).mappings()
+            )
+        self.assertEqual(len(sources), 1)
+        self.assertEqual(sources[0]["id"], source_id)
+        self.assertTrue(sources[0]["enabled"])
+        self.assertEqual(self._history_rows(self.store), history)
+        self.assertEqual(self._pending_reviews(self.store, source_id), [])
+
+    def _evaluate_lever(self, *, operation_id, html=LEVER_CAREERS_HTML,
+                        tenant="global:example",
+                        endpoint="https://api.lever.co/v0/postings/example",
+                        jobs=None):
+        with patch.object(
+            Lever,
+            "_get",
+            lambda adapter, suffix, params=None: list(
+                LEVER_JOBS if jobs is None else jobs
+            ),
+        ):
+            return evaluate_preserved_ats_enrollment(
+                self.store,
+                previous_source_id=self.bound["id"],
+                provider="lever",
+                tenant=tenant,
+                endpoint=endpoint,
+                career_url=self.bound["career_url"],
+                html=html,
+                operation_id=operation_id,
+                detected_evidence=["ATS_PAGE_EVIDENCE"],
+            )
+
+    def test_changed_identity_with_missing_operation_identity_refuses_without_mutation(self):
+        history = self._history_rows(self.store)
+        with patch(
+            "services.company_discovery.ats_migration.source_adapter",
+            side_effect=AssertionError("refused hook must not read a provider"),
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "ATS_MIGRATION_OPERATION_REQUIRED"
+            ):
+                self._evaluate_lever(operation_id=None)
+        self._assert_untouched(self.bound["id"], history)
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        self.assertEqual(self._history_rows(self.store), history)
+
+    def test_changed_identity_validation_refusal_blocks_enrollment_without_mutation(self):
+        history = self._history_rows(self.store)
+        with self.assertRaisesRegex(
+            ValueError, "ATS_MIGRATION_TENANT_AMBIGUOUS"
+        ):
+            self._evaluate_lever(
+                operation_id="projected-operation",
+                html=AMBIGUOUS_LEVER_HTML,
+            )
+        with patch.object(
+            Lever,
+            "_get",
+            lambda adapter, suffix, params=None: [{"invalid": "payload"}],
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "ATS_MIGRATION_VALIDATION_FAILED"
+            ):
+                evaluate_preserved_ats_enrollment(
+                    self.store,
+                    previous_source_id=self.bound["id"],
+                    provider="lever",
+                    tenant="global:example",
+                    endpoint="https://api.lever.co/v0/postings/example",
+                    career_url=self.bound["career_url"],
+                    html=LEVER_CAREERS_HTML,
+                    operation_id="projected-operation",
+                )
+        with patch(
+            "services.company_discovery.ats_migration.source_adapter",
+            side_effect=AssertionError("unsupported provider must not read"),
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "ATS_MIGRATION_PROVIDER_UNSUPPORTED"
+            ):
+                evaluate_preserved_ats_enrollment(
+                    self.store,
+                    previous_source_id=self.bound["id"],
+                    provider="workday",
+                    tenant="acme",
+                    endpoint="https://acme.wd5.myworkdayjobs.com/en-US/careers",
+                    career_url=self.bound["career_url"],
+                    html=WORKDAY_CAREERS_HTML,
+                    operation_id="projected-operation",
+                )
+        with self.assertRaisesRegex(
+            ValueError, "ATS_MIGRATION_CONFIGURATION_INVALID"
+        ):
+            self._evaluate_lever(
+                operation_id="projected-operation",
+                endpoint="https://api.lever.co/v0/postings/other",
+            )
+        self._assert_untouched(self.bound["id"], history)
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        self.assertEqual(self._history_rows(self.store), history)
+
+    def test_duplicate_replayed_changed_identity_reuses_review_and_conflict_refuses(self):
+        operation_id, _attempt = self._claim_rediscovery()
+        history = self._history_rows(self.store)
+        first = self._evaluate_lever(operation_id=operation_id)
+        self.assertEqual(first["outcome"], "REVIEW_REQUIRED")
+        self.assertFalse(first["replay"])
+        proposal_id = first["proposal_id"]
+        self.assertEqual(
+            len(self._pending_reviews(self.store, self.bound["id"])), 1
+        )
+        replay = self._evaluate_lever(operation_id=operation_id)
+        self.assertEqual(replay["outcome"], "REVIEW_REQUIRED")
+        self.assertTrue(replay["replay"])
+        self.assertEqual(replay["proposal_id"], proposal_id)
+        self.assertEqual(
+            len(self._pending_reviews(self.store, self.bound["id"])), 1
+        )
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        replay_after_reopen = self._evaluate_lever(operation_id=operation_id)
+        self.assertEqual(replay_after_reopen["proposal_id"], proposal_id)
+        self.assertTrue(replay_after_reopen["replay"])
+        other_jobs = [
+            {
+                **LEVER_JOBS[0],
+                "hostedUrl": "https://jobs.lever.co/other/00000000-0000-0000-0000-000000000201",
+                "applyUrl": "https://jobs.lever.co/other/00000000-0000-0000-0000-000000000201/apply",
+            }
+        ]
+        with self.assertRaisesRegex(
+            ValueError, "ATS_MIGRATION_REVIEW_CONFLICT"
+        ):
+            self._evaluate_lever(
+                operation_id=operation_id,
+                html='<a href="https://jobs.lever.co/other">Other</a>',
+                tenant="global:other",
+                endpoint="https://api.lever.co/v0/postings/other",
+                jobs=other_jobs,
+            )
+        with self.store.engine.connect() as connection:
+            self.assertEqual(
+                len(
+                    list(
+                        connection.execute(select(m.company_sources)).mappings()
+                    )
+                ),
+                1,
+            )
+            source = dict(
+                connection.execute(
+                    select(m.company_sources).where(
+                        m.company_sources.c.id == self.bound["id"]
+                    )
+                ).mappings().one()
+            )
+        self.assertTrue(source["enabled"])
+        self.assertEqual(self._history_rows(self.store), history)
+        self.assertEqual(
+            len(self._pending_reviews(self.store, self.bound["id"])), 1
+        )
+
+    def test_normal_same_target_enrollment_returns_same_target_without_validation_or_mutation(self):
+        history = self._history_rows(self.store)
+        with patch(
+            "services.company_discovery.ats_migration.source_adapter",
+            side_effect=AssertionError("same-target path must not validate"),
+        ) as adapter:
+            outcome = evaluate_preserved_ats_enrollment(
+                self.store,
+                previous_source_id=self.bound["id"],
+                provider=self.bound["provider"],
+                tenant=self.bound["tenant"],
+                endpoint=self.bound["endpoint"],
+                career_url=self.bound["career_url"],
+                html="<html>unchanged</html>",
+                operation_id=None,
+            )
+        self.assertEqual(outcome["outcome"], "SAME_TARGET")
+        self.assertIsNone(outcome["proposal_id"])
+        adapter.assert_not_called()
+        self._assert_untouched(self.bound["id"], history)
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        self.assertEqual(self._history_rows(self.store), history)
+
+    def test_hook_review_keeps_old_source_until_explicit_approval_after_reopen(self):
+        operation_id, attempt = self._claim_rediscovery()
+        history = self._history_rows(self.store)
+        outcome = self._evaluate_lever(operation_id=operation_id)
+        self.assertEqual(outcome["outcome"], "REVIEW_REQUIRED")
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        with self.store.engine.connect() as connection:
+            sources = list(
+                connection.execute(select(m.company_sources)).mappings()
+            )
+        self.assertEqual(len(sources), 1)
+        self.assertTrue(sources[0]["enabled"])
+        self.assertEqual(self._history_rows(self.store), history)
+        pending = self._pending_reviews(self.store, self.bound["id"])
+        self.assertEqual(len(pending), 1)
+        payload = pending[0]["payload"]
+        self._block_operation(self.store, operation_id)
+        approved = approve_ats_migration(
+            self.store,
+            outcome["proposal_id"],
+            outcome["proposal_digest"],
+            expected_source_id=self.bound["id"],
+            expected_source_version=payload["source_version"],
+            operation_id=operation_id,
+            operation_attempt=attempt,
+            approved=True,
+        )
+        self.assertTrue(approved["approved"])
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        with self.store.engine.connect() as connection:
+            sources = {
+                row["id"]: dict(row)
+                for row in connection.execute(
+                    select(m.company_sources)
+                ).mappings()
+            }
+        self.assertFalse(sources[self.bound["id"]]["enabled"])
+        self.assertTrue(sources[approved["replacement_source_id"]]["enabled"])
+        self.assertEqual(self._history_rows(self.store), history)
+
+
+if __name__ == "__main__":
+    unittest.main()

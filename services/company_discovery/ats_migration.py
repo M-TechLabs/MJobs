@@ -546,6 +546,104 @@ def record_ats_migration_review(
         }
 
 
+def evaluate_preserved_ats_enrollment(
+    store,
+    *,
+    previous_source_id,
+    provider,
+    tenant,
+    endpoint,
+    career_url,
+    html,
+    operation_id=None,
+    check=None,
+    detected_evidence=(),
+):
+    """Decide the projected preserved-source enrollment hook outcome.
+
+    ``SAME_TARGET`` is the only outcome that permits ordinary enrollment to
+    continue, and only when provider, tenant, endpoint and career URL exactly
+    match the existing source. A changed identity requires an operation
+    identity and successful bounded validation; either refusal raises before
+    any ordinary enrollment mutation, while success records one durable
+    pending review and returns ``REVIEW_REQUIRED`` so the caller cannot treat
+    it as ordinary enrollment.
+    """
+    if not isinstance(store, Store):
+        raise ValueError("ATS_MIGRATION_STORE_REQUIRED")
+    if not isinstance(previous_source_id, str) or not previous_source_id:
+        raise ValueError("ATS_MIGRATION_SOURCE_INVALID")
+    if not all(
+        isinstance(value, str) and value
+        for value in (provider, tenant, endpoint, career_url)
+    ):
+        raise ValueError("ATS_MIGRATION_TARGET_INVALID")
+    try:
+        normalized_career = _url(career_url, "CAREER_URL")
+    except (TypeError, ValueError):
+        raise ValueError("ATS_MIGRATION_CAREER_URL_INVALID") from None
+    with store.engine.connect() as connection:
+        previous_row = connection.execute(
+            select(m.company_sources).where(
+                m.company_sources.c.id == previous_source_id
+            )
+        ).mappings().one_or_none()
+    if previous_row is None:
+        raise ValueError("COMPANY_SOURCE_NOT_FOUND")
+    previous = dict(previous_row)
+    if (
+        previous["provider"] == provider
+        and previous["tenant"] == tenant
+        and previous["endpoint"] == endpoint
+        and previous["career_url"] == normalized_career
+        and previous["collection_strategy"] == "API"
+    ):
+        return {
+            "outcome": "SAME_TARGET",
+            "previous_source_id": previous["id"],
+            "provider": provider,
+            "tenant": tenant,
+            "endpoint": endpoint,
+            "career_url": normalized_career,
+            "proposal_id": None,
+        }
+    if not isinstance(operation_id, str) or not operation_id:
+        raise ValueError("ATS_MIGRATION_OPERATION_REQUIRED")
+    if (
+        previous["collection_strategy"] != "API"
+        or public_ats_provider_contract(previous["provider"]) is None
+    ):
+        raise ValueError("ATS_MIGRATION_SOURCE_UNSUPPORTED")
+    validation = validate_ats_migration_configuration(
+        career_url=normalized_career,
+        html=html,
+        provider=provider,
+        previous_source=previous,
+        check=check,
+    )
+    if validation["tenant"] != tenant or validation["endpoint"] != endpoint:
+        raise ValueError("ATS_MIGRATION_CONFIGURATION_INVALID")
+    recorded = record_ats_migration_review(
+        store,
+        previous_source_id=previous["id"],
+        validation=validation,
+        operation_id=operation_id,
+        detected_evidence=detected_evidence,
+    )
+    return {
+        "outcome": "REVIEW_REQUIRED",
+        "previous_source_id": previous["id"],
+        "proposal_id": recorded["proposal_id"],
+        "proposal_digest": recorded["proposal_digest"],
+        "replay": recorded["replay"],
+        "provider": validation["provider"],
+        "tenant": validation["tenant"],
+        "endpoint": validation["endpoint"],
+        "career_url": validation["careers_url"],
+        "validation": validation,
+    }
+
+
 def approve_ats_migration(
     store,
     proposal_id,
