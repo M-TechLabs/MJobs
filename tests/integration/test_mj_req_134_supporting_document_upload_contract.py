@@ -121,6 +121,52 @@ class SupportingDocumentUploadContractTests(unittest.TestCase):
             "SUPPORTING_DOCUMENT_UNAVAILABLE",
         )
 
+    def test_selected_historical_version_survives_store_reopen_and_preflight(self):
+        first_bytes = b"Synthetic durable supporting document version one."
+        second_bytes = b"Synthetic durable supporting document version two."
+        first = self._upload(first_bytes).json()
+        second = self._upload(second_bytes, series=first["series_id"]).json()
+        selected = self.client.put(self.path() + "/supporting-documents", json={
+            "revision_ids": [first["revision_id"]],
+            "request_id": "synthetic-mj134-durable-version-one",
+        })
+        self.assertEqual(selected.status_code, 200, selected.text)
+        self.assertEqual(selected.json()["selected_revision_ids"], [first["revision_id"]])
+
+        database_url = f"sqlite:///{(self.root / 'supporting-docs.db').as_posix()}"
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = supporting_tests.Store(database_url)
+        self.client = supporting_tests.TestClient(supporting_tests.create_app(
+            self.store, "http://127.0.0.1:1", self.root,
+            operation_mode="FIXTURE",
+        ))
+
+        selection_url = self.path() + "/supporting-documents"
+        reread = self.client.get(selection_url)
+        self.assertEqual(reread.status_code, 200, reread.text)
+        self.assertEqual(reread.json()["selected_revision_ids"], [first["revision_id"]])
+        for revision, expected_bytes in ((first, first_bytes), (second, second_bytes)):
+            response = self.client.get(
+                f"/profiles/fixture/document-library/{revision['revision_id']}"
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.content, expected_bytes)
+
+        current = fixture_flow.preview(self.store, "fixture", self.application_id)
+        prepared, supporting = fixture_flow._snapshots(self.store, self.root, current)
+        fields = [
+            {"kind": "resume", "required": True, "ambiguous": False},
+            {"kind": "cover-letter", "required": True, "ambiguous": False},
+            {"kind": "supporting-document", "required": True, "ambiguous": False},
+        ]
+        manifest = preflight_workday_uploads(fields, [*prepared, *supporting])
+        supporting_manifest = [item for item in manifest
+                               if item["kind"] == "supporting-document"]
+        self.assertEqual(len(supporting_manifest), 1)
+        self.assertEqual(supporting_manifest[0]["document_id"], first["revision_id"])
+        self.assertEqual(supporting_manifest[0]["sha256"], first["sha256"])
+
 
 if __name__ == "__main__":
     unittest.main()
