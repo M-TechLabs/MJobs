@@ -584,10 +584,12 @@ describe('daily review inbox interaction gaps (#461)', () => {
     await act(async () => { await flushPromises(); });
     expect(timeoutGetCount).toBe(3);
     expect(getByText(inbox(), 'No new matched jobs or review items in this daily window.')).toBeTruthy();
+    expect(getByRole(container, 'alert').textContent).toContain('The review choice timed out before confirmation.');
+    await click(getByRole(container, 'button', { name: 'Dismiss notice' }));
     expect(queryByRole(container, 'alert')).toBeNull();
   });
 
-  it('clears timeout guidance on same-version refresh when the acted item is no longer present', async () => {
+  it('retains timeout guidance when refresh and reload omit the acted item until dismissal', async () => {
     let getCount = 0;
     const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
       if (init?.method === 'PUT') {
@@ -607,6 +609,11 @@ describe('daily review inbox interaction gaps (#461)', () => {
     await act(async () => { await flushPromises(); });
     expect(getCount).toBe(2);
     expect(getByText(inbox(), 'No new matched jobs or review items in this daily window.')).toBeTruthy();
+    expect(getByRole(container, 'alert').textContent).toContain('The review choice timed out before confirmation.');
+    await click(getByRole(container, 'button', { name: 'Reload batch' }));
+    await act(async () => { await flushPromises(); });
+    expect(getByRole(container, 'alert').textContent).toContain('The review choice timed out before confirmation.');
+    await click(getByRole(container, 'button', { name: 'Dismiss notice' }));
     expect(queryByRole(container, 'alert')).toBeNull();
   });
 
@@ -640,6 +647,54 @@ describe('daily review inbox interaction gaps (#461)', () => {
     expect(queryByText(inbox(), 'Synthetic Interactions Engineer')).toBeNull();
     expect(getByText(inbox(), 'Remaining Same-Version Engineer')).toBeTruthy();
     expect(queryByRole(container, 'alert')).toBeNull();
+  });
+
+  it('retains timeout uncertainty when a bounded refresh omits the acted item', async () => {
+    let getCount = 0;
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') return Promise.reject(Object.assign(new Error('timeout'), { code: 'REQUEST_TIMEOUT' }));
+      getCount += 1;
+      const items = Array.from({ length: 25 }, (_, i) => makeItem({ job_id: `new-${i}`, title: `New role ${i}` }));
+      return Promise.resolve(getCount === 1 ? makeBatch() : makeBatch({ items, has_more: true }));
+    });
+    await render('profile-a', request);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    expect(getByRole(inbox(), 'alert').textContent).toContain('The review choice timed out before confirmation.');
+    await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
+    await act(async () => { await flushPromises(); });
+    expect(getByRole(container, 'alert').textContent).toContain('The review choice timed out before confirmation.');
+    const nextArticle = getByRole(inbox(), 'article', { name: 'New role 0 at Synthetic Interactions Co' });
+    await click(getByRole(nextArticle, 'button', { name: 'Mark reviewed' }));
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+    expect(getByText(container, 'The review choice timed out before confirmation.')).toBeTruthy();
+  });
+
+  it('retains a decision error when the candidate scan is truncated and omits the item', async () => {
+    let getCount = 0;
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') return Promise.reject(new Error('synthetic failure'));
+      getCount += 1;
+      return Promise.resolve(getCount === 1 ? makeBatch() : makeBatch({ items: [], candidate_scan_truncated: true }));
+    });
+    await render('profile-a', request);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
+    await act(async () => { await flushPromises(); });
+    expect(getByRole(container, 'alert').textContent).toContain('The review choice could not be saved. Try again.');
+  });
+
+  it('retains timeout uncertainty when a refresh changes the profile version', async () => {
+    let getCount = 0;
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') return Promise.reject(Object.assign(new Error('timeout'), { code: 'REQUEST_TIMEOUT' }));
+      getCount += 1;
+      return Promise.resolve(getCount === 1 ? makeBatch() : makeBatch({ items: [], profile_version: VERSION_B }));
+    });
+    await render('profile-a', request);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
+    await act(async () => { await flushPromises(); });
+    expect(getByRole(container, 'alert').textContent).toContain('The review choice timed out before confirmation.');
   });
 
   it('fails closed on a timezone-naive item event_at timestamp', async () => {

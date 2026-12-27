@@ -70,7 +70,7 @@ function decisionErrorDetails(error: unknown): DecisionErrorDetails {
   if (code === 'REQUEST_TIMEOUT') {
     return {
       problem: 'The review choice timed out before confirmation.',
-      recovery: 'Retry the action or reload the batch to confirm whether it was saved.',
+      recovery: 'Retry the same action to confirm its outcome, or dismiss this notice if you accept that the outcome is unknown.',
       refreshable: true,
     };
   }
@@ -85,13 +85,19 @@ function shouldPreserveDecisionError(
   decisionError: PreservedDecisionError,
   nextBatch: DailyReviewBatch,
 ): boolean {
+  // A batch omitting an item is not a decision receipt, even if it is not
+  // marked as truncated or the profile version has since changed.
+  if (decisionError.code === 'REQUEST_TIMEOUT') {
+    return true;
+  }
   if (nextBatch.profile_version !== decisionError.expectedProfileVersion) {
     return false;
   }
   if (decisionError.code === 'DAILY_REVIEW_PROFILE_STALE') {
     return true;
   }
-  return nextBatch.items.some(item => item.job_id === decisionError.jobId);
+  return nextBatch.has_more || nextBatch.candidate_scan_truncated === true ||
+    nextBatch.items.some(item => item.job_id === decisionError.jobId);
 }
 
 function sameBatchContent(a: DailyReviewBatch, b: DailyReviewBatch): boolean {
@@ -298,9 +304,9 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
             ? previous.decisionError
             : null;
           const keepError = activeError !== null &&
-            !explicitReload &&
+            (!explicitReload || activeError.code === 'REQUEST_TIMEOUT') &&
             shouldPreserveDecisionError(activeError, result.batch);
-          if (keepError && prevBatch !== null && sameBatchContent(prevBatch, result.batch)) {
+          if (keepError && !explicitReload && prevBatch !== null && sameBatchContent(prevBatch, result.batch)) {
             return {
               scope,
               generation: requestGeneration,
@@ -373,13 +379,18 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     if (!current || current.profile_version !== decision.expected_profile_version ||
         current.day !== decision.day || current.timezone !== decision.timezone ||
         !current.items.some(item => item.job_id === jobId)) throw new Error('Daily inbox item is no longer current.');
+    if (state.decisionError?.code === 'REQUEST_TIMEOUT' && state.decisionError.jobId !== jobId) {
+      throw new Error('Resolve the earlier timed-out decision before reviewing another item.');
+    }
 
     decisionVersion.current += 1;
     deferredRefreshRef.current = loadInFlightRef.current !== 0;
     setState(previous => previous.scope === expectedScope &&
       previous.generation === expectedGeneration &&
       previous.decisionError !== null
-      ? { ...previous, decisionError: null }
+      ? { ...previous, decisionError: previous.decisionError.code === 'REQUEST_TIMEOUT'
+        ? { ...previous.decisionError, supersededByBatch: true }
+        : null }
       : previous);
     const controller = new AbortController();
     const owned = controllers.current.get(expectedScope) ?? new Set<AbortController>();
@@ -434,7 +445,9 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
           supersededByBatch: false,
         };
         setState(previous => previous.scope === expectedScope && previous.generation === expectedGeneration
-          ? { ...previous, decisionError: nextDecisionError }
+          ? { ...previous, decisionError: previous.decisionError?.code === 'REQUEST_TIMEOUT'
+            ? { ...previous.decisionError, supersededByBatch: true }
+            : nextDecisionError }
           : previous);
         if (retryDeferredRefresh) {
           setRefreshState(value => ({ token: value.token + 1, explicitReload: false }));
@@ -455,6 +468,9 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
   }, []);
   const reloadBatch = useCallback(() => {
     setRefreshState(value => ({ token: value.token + 1, explicitReload: true }));
+  }, []);
+  const dismissDecisionError = useCallback(() => {
+    setState(previous => ({ ...previous, decisionError: null }));
   }, []);
   const refreshAction = <Button
     type="button"
@@ -496,12 +512,17 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
       snoozeUntil={nextLocalMidnight} onDecision={onDecision} onRefresh={reloadBatch} headerAction={refreshAction} />
     {showPreservedDecisionError && visible.decisionError && <div className="daily-inbox-section">
       <ErrorState
-        title="Decision not saved"
+        title={visible.decisionError.code === 'REQUEST_TIMEOUT' ? 'Decision outcome unknown' : 'Decision not saved'}
         problem={visible.decisionError.details.problem}
         recovery={visible.decisionError.details.recovery}
-        action={visible.decisionError.details.refreshable
-          ? <Button type="button" variant="secondary" size="small" onClick={reloadBatch}>Reload batch</Button>
-          : undefined}
+        action={visible.decisionError.code === 'REQUEST_TIMEOUT'
+          ? <>
+            <Button type="button" variant="secondary" size="small" onClick={reloadBatch}>Reload batch</Button>
+            <Button type="button" variant="quiet" size="small" onClick={dismissDecisionError}>Dismiss notice</Button>
+          </>
+          : visible.decisionError.details.refreshable
+            ? <Button type="button" variant="secondary" size="small" onClick={reloadBatch}>Reload batch</Button>
+            : undefined}
       />
     </div>}
     {visible.error && <div className="daily-inbox-section">
