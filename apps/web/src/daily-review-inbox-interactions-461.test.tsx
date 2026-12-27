@@ -392,4 +392,221 @@ describe('daily review inbox interaction gaps (#461)', () => {
     ))).toBe(true);
     expect(getByText(inbox(), 'Synthetic Interactions Engineer')).toBeTruthy();
   });
+
+  it('preserves an ordinary decision error when a deferred same-version refresh returns identical items', async () => {
+    const batch = makeBatch();
+    let resolveRefresh!: (value: unknown) => void;
+    const pendingRefresh = new Promise<unknown>(resolve => { resolveRefresh = resolve; });
+    let rejectPut!: (reason?: unknown) => void;
+    const pendingPut = new Promise<unknown>((_resolve, reject) => { rejectPut = reject; });
+    let getCount = 0;
+    let putCount = 0;
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') {
+        putCount += 1;
+        if (putCount === 1) return pendingPut;
+        return Promise.resolve({
+          status: 'REVIEWED',
+          snooze_until: null,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      getCount += 1;
+      if (getCount === 1) return Promise.resolve(batch);
+      if (getCount === 2) return pendingRefresh;
+      if (getCount === 3) return Promise.resolve(makeBatch());
+      return Promise.resolve(makeBatch({ items: [] }));
+    });
+
+    await render('profile-a', request);
+    await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
+    expect(getCount).toBe(2);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+
+    await act(async () => {
+      resolveRefresh(makeBatch());
+      await flushPromises();
+    });
+    await act(async () => {
+      rejectPut(new Error('synthetic ordinary failure'));
+      await flushPromises();
+    });
+
+    expect(getCount).toBe(3);
+    expect(getByRole(inbox(), 'alert').textContent).toContain(
+      'The review choice could not be saved. Try again.',
+    );
+    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(getByText(inbox(), 'Synthetic Interactions Engineer')).toBeTruthy();
+
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    await act(async () => { await flushPromises(); });
+    const writes = request.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(writes).toHaveLength(2);
+    expect(JSON.parse(String(writes[0][1]?.body)).request_id).toBe(
+      JSON.parse(String(writes[1][1]?.body)).request_id,
+    );
+    expect(getByText(inbox(), 'No new matched jobs or review items in this daily window.')).toBeTruthy();
+    expect(queryByRole(container, 'alert')).toBeNull();
+  });
+
+  it('preserves ordinary decision error and reconciles items across a changed same-version refresh', async () => {
+    const initial = makeBatch();
+    const updated = makeBatch({
+      items: [
+        makeItem(),
+        makeItem({ job_id: 'job-interaction-2', title: 'Newly Matched Same-Version Engineer' }),
+      ],
+    });
+    let resolveRefresh!: (value: unknown) => void;
+    const pendingRefresh = new Promise<unknown>(resolve => { resolveRefresh = resolve; });
+    let rejectPut!: (reason?: unknown) => void;
+    const pendingPut = new Promise<unknown>((_resolve, reject) => { rejectPut = reject; });
+    let getCount = 0;
+    let putCount = 0;
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') {
+        putCount += 1;
+        if (putCount === 1) return pendingPut;
+        return Promise.resolve({
+          status: 'REVIEWED',
+          snooze_until: null,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      getCount += 1;
+      if (getCount === 1) return Promise.resolve(initial);
+      if (getCount === 2) return pendingRefresh;
+      if (getCount === 3) return Promise.resolve(updated);
+      return Promise.resolve(makeBatch({ items: [updated.items[1]] }));
+    });
+
+    await render('profile-a', request);
+    await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    await act(async () => {
+      resolveRefresh(updated);
+      await flushPromises();
+    });
+    await act(async () => {
+      rejectPut(new Error('synthetic ordinary failure'));
+      await flushPromises();
+    });
+
+    expect(getCount).toBe(3);
+    expect(getByText(inbox(), 'Synthetic Interactions Engineer')).toBeTruthy();
+    expect(getByText(inbox(), 'Newly Matched Same-Version Engineer')).toBeTruthy();
+    const alerts = container.querySelectorAll('[role="alert"]');
+    expect(alerts).toHaveLength(1);
+    expect(alerts[0].textContent).toContain('The review choice could not be saved. Try again.');
+
+    const firstArticle = getByRole(inbox(), 'article', {
+      name: 'Synthetic Interactions Engineer at Synthetic Interactions Co',
+    });
+    await click(getByRole(firstArticle, 'button', { name: 'Mark reviewed' }));
+    await act(async () => { await flushPromises(); });
+    const writes = request.mock.calls.filter(([, init]) => init?.method === 'PUT');
+    expect(writes).toHaveLength(2);
+    expect(JSON.parse(String(writes[0][1]?.body)).request_id).toBe(
+      JSON.parse(String(writes[1][1]?.body)).request_id,
+    );
+    expect(queryByText(inbox(), 'Synthetic Interactions Engineer')).toBeNull();
+    expect(getByText(inbox(), 'Newly Matched Same-Version Engineer')).toBeTruthy();
+    expect(queryByRole(container, 'alert')).toBeNull();
+  });
+
+  it('preserves stale-profile and timeout guidance across same-version refresh until resolved or reloaded', async () => {
+    const staleBatch = makeBatch();
+    let getCount = 0;
+    const staleRequest = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') {
+        return Promise.reject(Object.assign(new Error('stale'), { code: 'DAILY_REVIEW_PROFILE_STALE' }));
+      }
+      getCount += 1;
+      if (getCount === 1) return Promise.resolve(staleBatch);
+      if (getCount === 2) return Promise.resolve(makeBatch());
+      return Promise.resolve(makeBatch({ profile_version: VERSION_B, items: [] }));
+    });
+
+    await render('profile-a', staleRequest);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    expect(getByRole(inbox(), 'alert').textContent).toContain(
+      'The active profile changed after this batch loaded, so the review choice was not saved.',
+    );
+
+    await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
+    await act(async () => { await flushPromises(); });
+    expect(getCount).toBe(2);
+    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    expect(getByRole(inbox(), 'alert').textContent).toContain(
+      'The active profile changed after this batch loaded, so the review choice was not saved.',
+    );
+
+    await click(getByRole(inbox(), 'button', { name: 'Reload batch' }));
+    await act(async () => { await flushPromises(); });
+    expect(getCount).toBe(3);
+    expect(queryByRole(container, 'alert')).toBeNull();
+    expect(inbox().textContent).toContain(`Batch version ${VERSION_B}`);
+
+    await render('', staleRequest);
+
+    let timeoutGetCount = 0;
+    const updatedWithSameItem = makeBatch({
+      items: [makeItem({ title: 'Updated Timeout Engineer' })],
+    });
+    const timeoutRequest = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') {
+        return Promise.reject(Object.assign(new Error('timeout'), { code: 'REQUEST_TIMEOUT' }));
+      }
+      timeoutGetCount += 1;
+      if (timeoutGetCount === 1) return Promise.resolve(makeBatch());
+      if (timeoutGetCount === 2) return Promise.resolve(updatedWithSameItem);
+      return Promise.resolve(makeBatch({ items: [] }));
+    });
+
+    await render('profile-a', timeoutRequest);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    expect(getByRole(inbox(), 'alert').textContent).toContain(
+      'The review choice timed out before confirmation.',
+    );
+
+    await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
+    await act(async () => { await flushPromises(); });
+    expect(timeoutGetCount).toBe(2);
+    expect(getByText(inbox(), 'Updated Timeout Engineer')).toBeTruthy();
+    const timeoutAlerts = container.querySelectorAll('[role="alert"]');
+    expect(timeoutAlerts).toHaveLength(1);
+    expect(timeoutAlerts[0].textContent).toContain(
+      'The review choice timed out before confirmation.',
+    );
+
+    await click(getByRole(container, 'button', { name: 'Reload batch' }));
+    await act(async () => { await flushPromises(); });
+    expect(timeoutGetCount).toBe(3);
+    expect(getByText(inbox(), 'No new matched jobs or review items in this daily window.')).toBeTruthy();
+    expect(queryByRole(container, 'alert')).toBeNull();
+  });
+
+  it('clears timeout guidance on same-version refresh when the acted item is no longer present', async () => {
+    let getCount = 0;
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') {
+        return Promise.reject(Object.assign(new Error('timeout'), { code: 'REQUEST_TIMEOUT' }));
+      }
+      getCount += 1;
+      return Promise.resolve(getCount === 1 ? makeBatch() : makeBatch({ items: [] }));
+    });
+
+    await render('profile-a', request);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    expect(getByRole(inbox(), 'alert').textContent).toContain(
+      'The review choice timed out before confirmation.',
+    );
+
+    await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
+    await act(async () => { await flushPromises(); });
+    expect(getCount).toBe(2);
+    expect(getByText(inbox(), 'No new matched jobs or review items in this daily window.')).toBeTruthy();
+    expect(queryByRole(container, 'alert')).toBeNull();
+  });
 });

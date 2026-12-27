@@ -10,8 +10,122 @@ import './review-queue.css';
 
 type Request = (path: string, init?: RequestInit) => Promise<unknown>;
 
+type DecisionErrorDetails = {
+  problem: string;
+  recovery: string;
+  refreshable: boolean;
+};
+
+type PreservedDecisionError = {
+  scope: string;
+  generation: number;
+  jobId: string;
+  expectedProfileVersion: string;
+  code: string | undefined;
+  details: DecisionErrorDetails;
+  /** True once a newer same-version batch ref replaced the child's internal alert. */
+  supersededByBatch: boolean;
+};
+
 type LoadedBatch = { scope: string; batch: DailyReviewBatch };
-type ViewState = { scope: string; generation: number; batch: DailyReviewBatch | null; loading: boolean; error: string | null };
+type ViewState = {
+  scope: string;
+  generation: number;
+  batch: DailyReviewBatch | null;
+  loading: boolean;
+  error: string | null;
+  decisionError: PreservedDecisionError | null;
+};
+
+function decisionErrorCode(error: unknown): string | undefined {
+  return error && typeof error === 'object' && 'code' in error && typeof error.code === 'string'
+    ? error.code
+    : undefined;
+}
+
+/** Mirrors DailyReviewInbox recovery copy so errors survive same-version refreshes without touching held UI. */
+function decisionErrorDetails(error: unknown): DecisionErrorDetails {
+  const code = decisionErrorCode(error);
+  if (code === 'DAILY_REVIEW_PROFILE_STALE') {
+    return {
+      problem: 'The active profile changed after this batch loaded, so the review choice was not saved.',
+      recovery: 'Reload the batch to review items for the current profile version.',
+      refreshable: true,
+    };
+  }
+  if (code === 'DAILY_REVIEW_JOB_NOT_SELECTED' || code === 'DAILY_REVIEW_JOB_NOT_ELIGIBLE') {
+    return {
+      problem: 'This item is no longer in the current daily batch, so the review choice was not saved.',
+      recovery: 'Reload the batch to view current items.',
+      refreshable: true,
+    };
+  }
+  if (code === 'DAILY_REVIEW_REQUEST_CONFLICT') {
+    return {
+      problem: 'This decision request conflicted with a previously saved choice.',
+      recovery: 'Reload the batch to verify the saved status.',
+      refreshable: true,
+    };
+  }
+  if (code === 'REQUEST_TIMEOUT') {
+    return {
+      problem: 'The review choice timed out before confirmation.',
+      recovery: 'Retry the action or reload the batch to confirm whether it was saved.',
+      refreshable: true,
+    };
+  }
+  return {
+    problem: 'The review choice could not be saved. Try again.',
+    recovery: 'Check local API connectivity and retry the action.',
+    refreshable: false,
+  };
+}
+
+function shouldPreserveDecisionError(
+  decisionError: PreservedDecisionError,
+  nextBatch: DailyReviewBatch,
+): boolean {
+  if (nextBatch.profile_version !== decisionError.expectedProfileVersion) {
+    return false;
+  }
+  if (!decisionError.details.refreshable) {
+    return true;
+  }
+  if (decisionError.code === 'DAILY_REVIEW_PROFILE_STALE') {
+    return true;
+  }
+  return nextBatch.items.some(item => item.job_id === decisionError.jobId);
+}
+
+function sameBatchContent(a: DailyReviewBatch, b: DailyReviewBatch): boolean {
+  return a.profile_version === b.profile_version &&
+    a.day === b.day &&
+    a.timezone === b.timezone &&
+    a.cutoff_start === b.cutoff_start &&
+    a.cutoff_end === b.cutoff_end &&
+    a.has_more === b.has_more &&
+    (a.candidate_scan_truncated === true) === (b.candidate_scan_truncated === true) &&
+    a.items.length === b.items.length &&
+    a.items.every((item, index) => {
+      const other = b.items[index];
+      return item.job_id === other.job_id &&
+        item.kind === other.kind &&
+        item.event_at === other.event_at &&
+        item.title === other.title &&
+        item.company === other.company &&
+        item.match_rationale.length === other.match_rationale.length &&
+        item.match_rationale.every((value, i) => value === other.match_rationale[i]) &&
+        item.unknowns.length === other.unknowns.length &&
+        item.unknowns.every((value, i) => value === other.unknowns[i]) &&
+        item.source_evidence.length === other.source_evidence.length &&
+        item.source_evidence.every((source, i) => {
+          const otherSource = other.source_evidence[i];
+          return source.source === otherSource.source &&
+            (source.url ?? null) === (otherSource.url ?? null) &&
+            (source.posted_at ?? null) === (otherSource.posted_at ?? null);
+        });
+    });
+}
 
 const EXPLICIT_ISO_TIMESTAMP = /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{1,9})?(?:Z|[+-]\d{2}:\d{2})$/;
 
@@ -103,8 +217,16 @@ export type DailyReviewInboxConnectedProps = {
 
 /** Fetches the selected profile's local-day inbox and confirms decisions by durable readback. */
 export function DailyReviewInboxConnected({ profileId, request = api }: DailyReviewInboxConnectedProps) {
-  const [refreshToken, setRefreshToken] = useState(0);
-  const [state, setState] = useState<ViewState>({ scope: '', generation: 0, batch: null, loading: false, error: null });
+  const [refreshState, setRefreshState] = useState({ token: 0, explicitReload: false });
+  const { token: refreshToken, explicitReload } = refreshState;
+  const [state, setState] = useState<ViewState>({
+    scope: '',
+    generation: 0,
+    batch: null,
+    loading: false,
+    error: null,
+    decisionError: null,
+  });
   const generation = useRef(0);
   const loadSequence = useRef(0);
   const activeScope = useRef('');
@@ -143,7 +265,14 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     const observedDecisionVersion = decisionVersion.current;
     if (!profile || !scope) {
       loadInFlightRef.current = 0;
-      setState({ scope: '', generation: requestGeneration, batch: null, loading: false, error: null });
+      setState({
+        scope: '',
+        generation: requestGeneration,
+        batch: null,
+        loading: false,
+        error: null,
+        decisionError: null,
+      });
       return;
     }
     deferredRefreshRef.current = false;
@@ -157,13 +286,44 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
       batch: previous.scope === scope ? previous.batch : null,
       loading: true,
       error: null,
+      decisionError: previous.scope === scope && previous.generation === requestGeneration
+        ? previous.decisionError
+        : null,
     }));
     loadInFlightRef.current = loadRequest;
     void load(scope, profile, controller.signal).then(result => {
       if (loadInFlightRef.current === loadRequest) loadInFlightRef.current = 0;
       if (!controller.signal.aborted && loadSequence.current === loadRequest &&
           activeScope.current === scope && decisionVersion.current === observedDecisionVersion) {
-        setState({ scope, generation: requestGeneration, batch: result.batch, loading: false, error: null });
+        setState(previous => {
+          const prevBatch = previous.scope === scope ? previous.batch : null;
+          const activeError = previous.scope === scope && previous.generation === requestGeneration
+            ? previous.decisionError
+            : null;
+          const keepError = activeError !== null &&
+            !explicitReload &&
+            shouldPreserveDecisionError(activeError, result.batch);
+          if (keepError && prevBatch !== null && sameBatchContent(prevBatch, result.batch)) {
+            return {
+              scope,
+              generation: requestGeneration,
+              batch: prevBatch,
+              loading: false,
+              error: null,
+              decisionError: activeError,
+            };
+          }
+          return {
+            scope,
+            generation: requestGeneration,
+            batch: result.batch,
+            loading: false,
+            error: null,
+            decisionError: keepError && activeError
+              ? { ...activeError, supersededByBatch: true }
+              : null,
+          };
+        });
       }
     }).catch(() => {
       if (loadInFlightRef.current === loadRequest) loadInFlightRef.current = 0;
@@ -179,6 +339,9 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
             error: hadBatch
               ? 'Daily matched jobs could not be refreshed. Retry the request.'
               : 'Daily matched jobs could not be loaded. Retry the request.',
+            decisionError: previous.scope === scope && previous.generation === requestGeneration
+              ? previous.decisionError
+              : null,
           };
         });
       }
@@ -192,7 +355,7 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
         if (current.size === 0) controllers.current.delete(scope);
       }
     };
-  }, [load, profile, refreshToken, scope]);
+  }, [explicitReload, load, profile, refreshToken, scope]);
 
   useEffect(() => {
     if (!scope) return;
@@ -216,6 +379,11 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
 
     decisionVersion.current += 1;
     deferredRefreshRef.current = loadInFlightRef.current !== 0;
+    setState(previous => previous.scope === expectedScope &&
+      previous.generation === expectedGeneration &&
+      previous.decisionError !== null
+      ? { ...previous, decisionError: null }
+      : previous);
     const controller = new AbortController();
     const owned = controllers.current.get(expectedScope) ?? new Set<AbortController>();
     owned.add(controller);
@@ -246,13 +414,34 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
       }
       decisionVersion.current += 1;
       deferredRefreshRef.current = false;
-      setState({ scope: expectedScope, generation: expectedGeneration, batch: latest.batch, loading: false, error: null });
+      setState({
+        scope: expectedScope,
+        generation: expectedGeneration,
+        batch: latest.batch,
+        loading: false,
+        error: null,
+        decisionError: null,
+      });
     } catch (error) {
       const retryDeferredRefresh = deferredRefreshRef.current;
       deferredRefreshRef.current = false;
-      if (retryDeferredRefresh && !controller.signal.aborted &&
+      if (!controller.signal.aborted &&
           generation.current === expectedGeneration && activeScope.current === expectedScope) {
-        setRefreshToken(value => value + 1);
+        const nextDecisionError: PreservedDecisionError = {
+          scope: expectedScope,
+          generation: expectedGeneration,
+          jobId,
+          expectedProfileVersion: decision.expected_profile_version,
+          code: decisionErrorCode(error),
+          details: decisionErrorDetails(error),
+          supersededByBatch: false,
+        };
+        setState(previous => previous.scope === expectedScope && previous.generation === expectedGeneration
+          ? { ...previous, decisionError: nextDecisionError }
+          : previous);
+        if (retryDeferredRefresh) {
+          setRefreshState(value => ({ token: value.token + 1, explicitReload: false }));
+        }
       }
       throw error;
     } finally {
@@ -264,7 +453,12 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     }
   }, [load, profileId, request, scope, state]);
 
-  const refresh = useCallback(() => setRefreshToken(value => value + 1), []);
+  const refresh = useCallback(() => {
+    setRefreshState(value => ({ token: value.token + 1, explicitReload: false }));
+  }, []);
+  const reloadBatch = useCallback(() => {
+    setRefreshState(value => ({ token: value.token + 1, explicitReload: true }));
+  }, []);
   const refreshAction = <Button
     type="button"
     variant="quiet"
@@ -299,9 +493,20 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
       </div>
     </div>}
   </section>;
+  const showPreservedDecisionError = visible.decisionError?.supersededByBatch === true;
   return <>
     <DailyReviewInbox profileId={profileId} batchProfileId={profileId} batch={visible.batch}
-      snoozeUntil={nextLocalMidnight} onDecision={onDecision} onRefresh={refresh} headerAction={refreshAction} />
+      snoozeUntil={nextLocalMidnight} onDecision={onDecision} onRefresh={reloadBatch} headerAction={refreshAction} />
+    {showPreservedDecisionError && visible.decisionError && <div className="daily-inbox-section">
+      <ErrorState
+        title="Decision not saved"
+        problem={visible.decisionError.details.problem}
+        recovery={visible.decisionError.details.recovery}
+        action={visible.decisionError.details.refreshable
+          ? <Button type="button" variant="secondary" size="small" onClick={reloadBatch}>Reload batch</Button>
+          : undefined}
+      />
+    </div>}
     {visible.error && <div className="daily-inbox-section">
       <ErrorState
         title="Daily inbox refresh failed"
