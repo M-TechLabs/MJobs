@@ -900,6 +900,10 @@ def restore_generated_company_context(store, revision_id, *, profile_id,
                 or [fact["fact_id"] for fact in facts]
                 != list(target["approved_fact_ids"])):
             raise ValueError("COMPANY_CONTEXT_PROFILE_STALE")
+        if not _stored_summary_has_source_support(target):
+            raise ValueError("COMPANY_CONTEXT_SUMMARY_UNSUPPORTED")
+        if not _company_name_bound(connection, target):
+            raise ValueError("COMPANY_CONTEXT_SUMMARY_INVALID")
         latest = _latest_revision(connection, profile_id, source_id)
         revision = latest + 1
         restored_id = identity(

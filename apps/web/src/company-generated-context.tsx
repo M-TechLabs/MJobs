@@ -54,6 +54,8 @@ export type GeneratedCompanyContextRevision = {
   created_at: string;
   profile_current?: boolean;
   source_support?: 'SUPPORTED' | 'UNSUPPORTED';
+  company_name_bound?: boolean;
+  user_approved?: boolean;
   replayed?: boolean;
 };
 
@@ -213,6 +215,10 @@ function parseRevision(
       ? {profile_current: value.profile_current} : {}),
     ...(value.source_support === 'SUPPORTED' || value.source_support === 'UNSUPPORTED'
       ? {source_support: value.source_support} : {}),
+    ...(typeof value.company_name_bound === 'boolean'
+      ? {company_name_bound: value.company_name_bound} : {}),
+    ...(typeof value.user_approved === 'boolean'
+      ? {user_approved: value.user_approved} : {}),
     ...(typeof value.replayed === 'boolean'
       ? {replayed: value.replayed} : {}),
   };
@@ -615,10 +621,17 @@ export function GeneratedCompanyContextPanel({
           const integrityMismatch = revision.content_integrity === 'MISMATCH'
             || revision.source_snapshot_integrity === 'MISMATCH';
           const employerStatement = revision.source_snapshot.employer_statement;
+          const companyNameUnbound = revision.company_name_bound === false;
+          const approvalActive = revision.review_state === 'APPROVED'
+            && revision.source_support !== 'UNSUPPORTED'
+            && !companyNameUnbound
+            && revision.user_approved !== false;
           const canRestore = revision.revision < latestRevision
             && revision.profile_current !== false
             && revision.identity_status === 'VERIFIED'
-            && !integrityMismatch;
+            && !integrityMismatch
+            && revision.source_support !== 'UNSUPPORTED'
+            && !companyNameUnbound;
           return <li key={revision.id} data-generated-revision={revision.revision} className="company-generated-revision">
             <div className="company-generated-revision-head">
               <strong>Generated revision {revision.revision}</strong>
@@ -632,6 +645,9 @@ export function GeneratedCompanyContextPanel({
                 )}
                 {integrityMismatch && (
                   <StatusChip variant="degraded" icon="warning">Integrity mismatch</StatusChip>
+                )}
+                {companyNameUnbound && (
+                  <StatusChip variant="degraded" icon="warning">Company name not current</StatusChip>
                 )}
                 {revision.replayed && (
                   <StatusChip variant="attribute">Replayed</StatusChip>
@@ -705,8 +721,12 @@ export function GeneratedCompanyContextPanel({
               This summary did not pass the source check, so it cannot be approved and is
               left out of cover letters. Refresh generated context to create a new proposal.
             </p>}
-            {revision.review_state === 'APPROVED'
-              && revision.source_support !== 'UNSUPPORTED' && <p role="status">
+            {companyNameUnbound && <p role="status">
+              This generated summary names an employer identity that is not the current verified
+              company name or a verified alias, so it cannot be approved and is left out of cover
+              letters. Refresh generated context to create a new proposal.
+            </p>}
+            {approvalActive && <p role="status">
               Reviewed and approved. {revision.reviewed_at
                 ? `Reviewed ${formatTimestamp(revision.reviewed_at)}.` : ''}
               Approval is recorded for this generated revision only and does not change the
@@ -739,7 +759,7 @@ export function GeneratedCompanyContextPanel({
                 <Button type="button" variant="secondary" size="small"
                   disabled={busy || reviewing !== '' || restoring !== '' || !acknowledged[revision.id]
                     || revision.identity_status !== 'VERIFIED' || integrityMismatch
-                    || revision.source_support === 'UNSUPPORTED'}
+                    || revision.source_support === 'UNSUPPORTED' || companyNameUnbound}
                   onClick={() => void reviewRevision(revision, true)}>
                   Approve generated context
                 </Button>

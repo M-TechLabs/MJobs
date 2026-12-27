@@ -1430,6 +1430,77 @@ class CompanyContextRefreshTests(unittest.TestCase):
             )
         self.assertEqual(self._revision_rows(), baseline)
 
+    def test_restore_refuses_renamed_company_or_unsupported_source_summary(self):
+        revision = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="restore-binding-one",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(), client=self._client(),
+        )
+        approved = refresh.review_generated_company_context(
+            self.store, revision["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
+            content_sha256=revision["content_sha256"],
+        )
+        self.assertTrue(approved["user_approved"])
+        self.assertTrue(approved["company_name_bound"])
+        original_ids = [row["id"] for row in self._revision_rows()]
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == "acme",
+            ).values(name="Globex Holdings"))
+        history = refresh.list_generated_company_contexts(
+            self.store, self.source["id"], profile_id="fixture",
+        )
+        self.assertEqual(len(history), 1)
+        self.assertFalse(history[0]["company_name_bound"])
+        self.assertFalse(history[0]["user_approved"])
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            refresh.restore_generated_company_context(
+                self.store, revision["id"], profile_id="fixture",
+                company_source_id=self.source["id"],
+                expected_profile_version=self.profile_version,
+                request_id="restore-renamed-target",
+            )
+        self.assertEqual([row["id"] for row in self._revision_rows()], original_ids)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == "acme",
+            ).values(name="Acme"))
+        unsupported_content = json.dumps({
+            "company_name": "Acme",
+            "industry": "Regional infra",
+            "summary": "Acme builds regional infrastructure.",
+            "key_signals": ["Regional infrastructure"],
+        }, sort_keys=True, separators=(",", ":"))
+        unsupported_digest = hashlib.sha256(
+            unsupported_content.encode("utf-8")).hexdigest()
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_intelligence_revisions).where(
+                m.company_intelligence_revisions.c.id == revision["id"],
+            ).values(
+                content=unsupported_content,
+                content_sha256=unsupported_digest,
+            ))
+        history = refresh.list_generated_company_contexts(
+            self.store, self.source["id"], profile_id="fixture",
+        )
+        self.assertEqual(history[0]["source_support"], "UNSUPPORTED")
+        self.assertFalse(history[0]["user_approved"])
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_UNSUPPORTED"):
+            refresh.restore_generated_company_context(
+                self.store, revision["id"], profile_id="fixture",
+                company_source_id=self.source["id"],
+                expected_profile_version=self.profile_version,
+                request_id="restore-unsupported-target",
+            )
+        self.assertEqual([row["id"] for row in self._revision_rows()], original_ids)
+
 
 class CompanyContextRefreshMigrationTests(unittest.TestCase):
     def _config(self, url):

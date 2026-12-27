@@ -419,6 +419,33 @@ describe('generated company context Company Sources panel', () => {
     expect((button('Reject proposal') as HTMLButtonElement).disabled).toBe(false);
   });
 
+  it('blocks approval and restore claims when the company name is no longer bound', async () => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `/profiles/profile-1/company-sources/source-1/generated-contexts?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, [
+          {...revisionOne, company_name_bound: false, user_approved: false},
+          {...revisionTwoPending, profile_version: mountedVersion,
+            company_name_bound: false, user_approved: false},
+        ]);
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+    expect(container.textContent).toContain('Company name not current');
+    expect(container.textContent).toContain('not the current verified company name or a verified alias');
+    expect(container.textContent).not.toContain('Reviewed and approved.');
+    expect((button('Restore revision 1 as new proposal') as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => {
+      fireEvent.click(getByRole(container, 'checkbox', {
+        name: 'I reviewed this GENERATED context and its source evidence.',
+      }));
+    });
+    expect((button('Approve generated context') as HTMLButtonElement).disabled).toBe(true);
+    expect((button('Reject proposal') as HTMLButtonElement).disabled).toBe(false);
+  });
+
   it('displays attributed employer_statement provenance clearly without treating it as verified', async () => {
     const withStatement = {
       ...revisionTwoPending,
