@@ -130,6 +130,7 @@ export function applicationKitArtifactDownloads(
         || (artifact.state !== 'ready' && artifact.state !== 'review_required')
         || (artifact.states ?? []).some(state => (
           state === 'stale' || state === 'foreign' || state === 'unsupported_context'
+          || state === 'generation_failed'
         ))
         || !nonblank(artifact.artifact_id)
         || !validArtifactVersion(artifact.version)
@@ -249,6 +250,7 @@ export function downloadApplicationKitManifest(manifest:ApplicationKitManifest) 
 }
 
 const REVIEW_STATE_LABELS:Record<string,string> = {
+  generation_failed: 'Generation failed. Check your inputs and try again.',
   missing_source: 'Missing source fact',
   foreign_source: 'Source fact belongs to another profile',
   stale_source: 'Source fact changed',

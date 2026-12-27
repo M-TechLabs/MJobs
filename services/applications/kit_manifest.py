@@ -27,6 +27,128 @@ class ApplicationKitManifestNotFound(LookupError):
     pass
 
 
+class ApplicationKitManifestMismatch(LookupError):
+    pass
+
+
+_IDENTITY_FIELDS = ("schema", "profile", "job", "artifacts", "context_states", "mode")
+_DOCUMENT_SHA_FORMATS = frozenset(("docx", "pdf", "txt"))
+_ANSWER_SHA_FORMATS = frozenset(("txt",))
+_SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+
+
+def _digest_map(value, allowed_formats):
+    """Validate a raw digest map without dropping malformed or unsupported entries."""
+    if not isinstance(value, dict):
+        return None
+    for fmt, digest in value.items():
+        if (not isinstance(fmt, str) or fmt not in allowed_formats
+                or not isinstance(digest, str)
+                or not _SHA256_HEX.fullmatch(digest)):
+            return None
+    return dict(value)
+
+
+def _validate_persisted_manifest(connection, row) -> None:
+    """Verify the persisted identity and its document-backed artifact versions."""
+    manifest = row["manifest"]
+    if not isinstance(manifest, dict):
+        raise ApplicationKitManifestMismatch(row["application_id"])
+    try:
+        canonical = json.dumps(
+            {key: manifest.get(key) for key in _IDENTITY_FIELDS},
+            ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+            allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError):
+        raise ApplicationKitManifestMismatch(row["application_id"]) from None
+    digest = hashlib.sha256(canonical).hexdigest()
+    profile = manifest.get("profile") if isinstance(manifest.get("profile"), dict) else {}
+    job = manifest.get("job") if isinstance(manifest.get("job"), dict) else {}
+    artifacts = manifest.get("artifacts")
+    if (manifest.get("manifest_id") != digest
+            or manifest.get("identity_sha256") != digest
+            or row["manifest_id"] != digest
+            or manifest.get("mode") != "PREPARATION_ONLY"
+            or manifest.get("submission_authorized") is not False
+            or manifest.get("send_authorized") is not False
+            or profile.get("id") != row["profile_id"]
+            or profile.get("version") != row["profile_version"]
+            or job.get("id") != row["job_id"]
+            or job.get("fingerprint") != row["job_fingerprint"]
+            or not isinstance(artifacts, dict)
+            or any(name not in artifacts for name in (
+                "tailored_resume", "cover_letter", "draft_answers", "follow_up"))):
+        raise ApplicationKitManifestMismatch(row["application_id"])
+
+    for name, kind, allowed_formats in (
+        ("tailored_resume", "resume", _DOCUMENT_SHA_FORMATS),
+        ("cover_letter", "cover-letter", _DOCUMENT_SHA_FORMATS),
+        ("draft_answers", _ANSWER_EXPORT_KIND, _ANSWER_SHA_FORMATS),
+    ):
+        artifact = artifacts.get(name)
+        if not isinstance(artifact, dict):
+            raise ApplicationKitManifestMismatch(row["application_id"])
+        artifact_id = artifact.get("artifact_id")
+        if artifact.get("state") == "missing":
+            if any(key in artifact for key in ("artifact_id", "version", "sha256")):
+                raise ApplicationKitManifestMismatch(row["application_id"])
+            continue
+        if not isinstance(artifact_id, str) or not artifact_id:
+            raise ApplicationKitManifestMismatch(row["application_id"])
+        document = connection.execute(select(m.documents).where(
+            m.documents.c.id == artifact_id)).mappings().one_or_none()
+        if (document is None
+                or document["application_id"] != row["application_id"]
+                or document["kind"] != kind):
+            raise ApplicationKitManifestMismatch(row["application_id"])
+        context = document["generation_context"]
+        recorded = context.get("job_fingerprint") if isinstance(context, dict) else None
+        document_sha = _digest_map(document["sha256"], allowed_formats)
+        if document_sha is None:
+            raise ApplicationKitManifestMismatch(row["application_id"])
+        if kind == _ANSWER_EXPORT_KIND and set(document_sha) != {"txt"}:
+            raise ApplicationKitManifestMismatch(row["application_id"])
+        artifact_has_sha = "sha256" in artifact
+        artifact_sha = _digest_map(artifact.get("sha256"), allowed_formats)
+        if artifact_has_sha:
+            if (artifact_sha is None or artifact_sha != document_sha
+                    or not document_sha):
+                raise ApplicationKitManifestMismatch(row["application_id"])
+        elif document_sha != {}:
+            raise ApplicationKitManifestMismatch(row["application_id"])
+        recorded_fingerprint = recorded if isinstance(recorded, str) else ""
+        artifact_fingerprint = artifact.get("job_fingerprint")
+        fingerprint_matches = (
+            artifact_fingerprint == recorded_fingerprint
+            or (artifact_fingerprint is None and recorded_fingerprint == "")
+        )
+        if (document["version"] != artifact.get("version")
+                or document["profile_version"] != artifact.get("profile_version")
+                or artifact.get("profile_id") != row["profile_id"]
+                or artifact.get("job_id") != row["job_id"]
+                or not fingerprint_matches):
+            raise ApplicationKitManifestMismatch(row["application_id"])
+
+    follow_up = artifacts.get("follow_up")
+    if not isinstance(follow_up, dict):
+        raise ApplicationKitManifestMismatch(row["application_id"])
+    if follow_up.get("state") == "missing":
+        if any(key in follow_up for key in ("artifact_id", "version", "sha256")):
+            raise ApplicationKitManifestMismatch(row["application_id"])
+    else:
+        follow_sha = _digest_map(follow_up.get("sha256"), _ANSWER_SHA_FORMATS)
+        if (isinstance(follow_up.get("version"), bool)
+                or not isinstance(follow_up.get("version"), int)
+                or follow_up["version"] < 1
+                or follow_up.get("profile_id") != row["profile_id"]
+                or follow_up.get("profile_version") != row["profile_version"]
+                or follow_up.get("job_id") != row["job_id"]
+                or follow_up.get("job_fingerprint") != row["job_fingerprint"]
+                or follow_sha is None or set(follow_sha) != {"txt"}):
+            raise ApplicationKitManifestMismatch(row["application_id"])
+
+
 def _fact_fingerprint(row: dict) -> str:
     payload = json.dumps(
         [row.get("kind"), row.get("text"), row.get("source"),
@@ -113,6 +235,8 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
     document_catalogs = {profile["version"]: catalog}
     generation_failures = dict(generation_failures or {})
     for document in documents:
+        if _digest_map(document["sha256"], _DOCUMENT_SHA_FORMATS) is None:
+            raise ApplicationKitManifestMismatch(application_id)
         context = document["generation_context"]
         recorded = context.get("job_fingerprint") if isinstance(context, dict) else None
         name = _DOCUMENT_KINDS[document["kind"]]
@@ -144,7 +268,13 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
                 for fact_id in (document["fact_ids"] or []) if isinstance(fact_id, str)
             ],
         }
-    if answer_export is not None:
+    # The latest saved TXT belongs to an earlier attempt if this attempt's
+    # answer export failed. Its own persisted manifest and document remain
+    # available in history without being bound into the new manifest.
+    if answer_export is not None and "draft_answers" not in generation_failures:
+        export_sha = _digest_map(answer_export["sha256"], _ANSWER_SHA_FORMATS)
+        if export_sha is None or set(export_sha) != {"txt"}:
+            raise ApplicationKitManifestMismatch(application_id)
         artifacts["draft_answers"] = _draft_answers_artifact(
             answer_export, profile_id=profile_id, job_id=application["job_id"])
     follow_up = _follow_up_artifact(
@@ -211,6 +341,8 @@ def prepare_application_kit_manifest_for_application(store, profile_id: str, app
             m.application_kit_manifests.c.application_id == application_id,
             m.application_kit_manifests.c.profile_id == profile_id,
         ).order_by(m.application_kit_manifests.c.manifest_version.desc()).limit(1)).mappings().one_or_none()
+        if latest is not None:
+            _validate_persisted_manifest(connection, latest)
         if (latest is not None
                 and latest["manifest_id"] == manifest["manifest_id"]
                 and latest["manifest"] == manifest):
@@ -230,6 +362,7 @@ def prepare_application_kit_manifest_for_application(store, profile_id: str, app
             "created_at": created_at,
         }
         connection.execute(m.application_kit_manifests.insert().values(**row))
+        _validate_persisted_manifest(connection, row)
         store._audit(connection, application_id, "APPLICATION_KIT_PREPARED", {
             "manifest_id": manifest["manifest_id"],
             "manifest_version": manifest_version,
@@ -261,6 +394,7 @@ def _persisted_row(connection, profile_id: str, application_id: str,
     row = connection.execute(query).mappings().one_or_none()
     if row is None:
         raise ApplicationKitManifestNotFound(application_id)
+    _validate_persisted_manifest(connection, row)
     return row
 
 
@@ -378,7 +512,8 @@ def read_kit_follow_up(store, profile_id, application_id, manifest_version):
         application = _load_application(connection, profile_id, application_id)
         job = _load_job(connection, application_id, application["job_id"])
         draft = _follow_up_draft(store, profile_id, application, job)
-        if (draft is None or draft[2] != artifact["artifact_id"]
+        if (draft is None or draft[1] != artifact.get("version")
+                or draft[2] != artifact["artifact_id"]
                 or _job_fingerprint(store, connection, job, profile_id) != artifact["job_fingerprint"]):
             raise ValueError("APPLICATION_KIT_FOLLOW_UP_CHANGED")
         content = _follow_up_bytes(draft[0])
