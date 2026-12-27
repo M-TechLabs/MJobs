@@ -167,6 +167,21 @@ def _trusted_header(value, code):
     return value
 
 
+def _remaining_budget(check):
+    """Resolve an optional worker-budget callback without changing check identity."""
+    remaining = getattr(check, "remaining_seconds", None)
+    if callable(remaining):
+        return remaining
+    owner = getattr(check, "__self__", None)
+    if owner is None:
+        return None
+    try:
+        remaining = vars(owner).get("remaining_seconds")
+    except TypeError:
+        return None
+    return remaining if callable(remaining) else None
+
+
 class SourceHttpClient:
     """Bounded, cancellable source requests with no source-input logging."""
 
@@ -410,7 +425,7 @@ class SourceHttpClient:
 
         request_check()
 
-        remaining_budget = getattr(self.check, "remaining_seconds", None)
+        remaining_budget = _remaining_budget(self.check)
         request_timeout = float(self.request_timeout)
         budget_deadline = None
         budget_limited_timeout = False
