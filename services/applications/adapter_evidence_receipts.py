@@ -791,6 +791,18 @@ def record_adapter_evidence(store, *, application, route, profile, documents,
                     scope["worker_started_at_utc"], scope["started_at_utc"],
                     observed_at_utc, appended_for_attempt[0]["timestamp"])):
             raise ValueError("ADAPTER_EVIDENCE_ATTEMPT_UNAVAILABLE")
+        from services.applications.form_match_provenance_receipt import (
+            record_selection_provenance,
+        )
+        record_selection_provenance(
+            store, connection,
+            application_id=application["id"], attempt_id=attempt_id,
+            provider=provider, analysis=analysis,
+            control_required=control_required,
+            observation_sha256=payload["observation_sha256"],
+            analysis_sha256=payload["analysis_sha256"],
+            template_sha256=payload["template_sha256"],
+        )
     return payload
 
 
