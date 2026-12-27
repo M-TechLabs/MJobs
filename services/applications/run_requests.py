@@ -12,8 +12,10 @@ from sqlalchemy import select
 from sqlalchemy.orm.exc import NoResultFound
 
 from packages.domain.operation_types import validate_operation_type
+from packages.domain.profile import JobPreferences
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
+from services.answers.legal_question_patterns import LEGAL_QUESTION_CLASSES
 from services.applications.automation_mode_gate import automation_mode_blocker
 from services.applications.attempt_history import (
     AttemptConflict, attempt_id_for_request, input_snapshot, input_fingerprint,
@@ -23,6 +25,10 @@ _REQUEST = re.compile(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}")
 _ASHBY_NATIVE_PATH = re.compile(r"/ats/native/ashby/(?:A|B)\Z")
 _EDITABLE = frozenset({"PREPARED", "DRY_RUN_COMPLETE", "REVIEW_REQUIRED", "AUTH_REQUIRED",
                        "USER_INTERVENTION_REQUIRED"})
+_LEGAL_PREFERENCE_FIELDS = tuple(
+    path.split(".", 1)[1] for path in sorted(LEGAL_QUESTION_CLASSES)
+)
+_LEGAL_PREFERENCE_DEFAULTS = JobPreferences().model_dump()
 
 
 def _identifier(profile_id, application_id, request_id):
@@ -206,12 +212,61 @@ def read_mock_run(store, profile_id, application_id, request_id):
         return _view(row, replayed=True)
 
 
+def _legal_profile_changed(connection, application):
+    """Fail closed when a queued operation pins withdrawn legal input."""
+    profile_id = application["profile_id"]
+    pinned_version = application["profile_version"]
+    current_version = connection.execute(select(m.profiles.c.version).where(
+        m.profiles.c.id == profile_id,
+    )).scalar_one_or_none()
+    if current_version == pinned_version:
+        return False
+
+    def version_row(version):
+        if not isinstance(version, str) or not version:
+            return None
+        return connection.execute(select(m.profile_versions.c.contact).where(
+            m.profile_versions.c.profile_id == profile_id,
+            m.profile_versions.c.version == version,
+        )).scalar_one_or_none()
+
+    pinned = version_row(pinned_version)
+    if pinned is None:
+        return True
+    current = version_row(current_version)
+    if current is None:
+        return True
+
+    def legal_preferences(contact):
+        if not isinstance(contact, dict):
+            return None
+        preferences = contact.get("preferences", _LEGAL_PREFERENCE_DEFAULTS)
+        if not isinstance(preferences, dict):
+            return None
+        values = tuple(
+            preferences.get(field, _LEGAL_PREFERENCE_DEFAULTS[field])
+            for field in _LEGAL_PREFERENCE_FIELDS
+        )
+        if any(not isinstance(value, str) for value in values):
+            return None
+        sponsorship = preferences.get("sponsorship_needs", _LEGAL_PREFERENCE_DEFAULTS["sponsorship_needs"])
+        if sponsorship not in {"NOT_SPECIFIED", "REQUIRED", "NOT_REQUIRED"}:
+            return None
+        return values
+
+    pinned_legal = legal_preferences(pinned)
+    current_legal = legal_preferences(current)
+    return pinned_legal is None or current_legal is None or pinned_legal != current_legal
+
+
 def _validate_inputs(connection, operation, application):
     params = operation["params"]
     blocker = intervention_run_blocker(application, params) or automation_mode_blocker(
         connection, application["id"], submit=params.get("submit", False))
     if blocker:
         raise AttemptConflict(blocker)
+    if _legal_profile_changed(connection, application):
+        raise AttemptConflict("APPLICATION_RUN_INPUT_CHANGED")
     route = connection.execute(select(m.routes).where(
         m.routes.c.id == application["route_id"])).mappings().one()
     _reject_ashby_submit(route, params.get("submit", False))
