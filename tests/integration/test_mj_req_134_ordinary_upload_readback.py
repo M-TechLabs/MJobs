@@ -18,6 +18,7 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications.mock_adapter import apply_mock
+from services.applications.attempt_history import read_attempt_history
 from services.applications.supporting_documents import (
     SupportingDocumentError, read_selected_files,
 )
@@ -25,6 +26,7 @@ from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
+from tests.answer_review_fixtures import record_mock_slot_reviews
 
 
 _ACTION = "APPLICATION_SUPPORTING_DOCUMENTS_SELECTED"
@@ -387,6 +389,74 @@ class OrdinarySupportingDocumentUploadReadbackTests(unittest.TestCase):
         self.assertEqual(
             read_selected_files(self.store, self.root, "fixture", self.app_a)[0]["content"],
             b"Synthetic durable evidence.",
+        )
+
+    def test_archived_selection_refuses_after_reopen_then_restored_bytes_upload(self):
+        content = b"Synthetic restored supporting evidence."
+        uploaded = self._upload("restored-support.txt", content)
+        revision_id = uploaded["revision_id"]
+        self._select(self.url_a, revision_id, "restore-selection")
+        archive_url = f"/profiles/fixture/document-library/{revision_id}"
+        archived = self.client.post(
+            archive_url + "/archive", headers={"Idempotency-Key": "restore-test-archive"},
+        )
+        self.assertEqual(archived.status_code, 200, archived.text)
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE",
+        ))
+        view = self.client.get(self.url_a)
+        self.assertEqual(view.status_code, 200, view.text)
+        self.assertEqual(view.json()["selected_revision_ids"], [revision_id])
+        self.assertEqual(view.json()["unavailable_revision_ids"], [revision_id])
+
+        with fixture_server() as origin:
+            self._set_route_origin(self.app_a, origin)
+            with self.assertRaisesRegex(ValueError, "SUPPORTING_DOCUMENT_UNAVAILABLE"):
+                apply_mock(self.store, self.app_a, origin, self.root, submit=False)
+            self.assertEqual(
+                httpx.get(origin + "/_test/request-counts", trust_env=False).json(),
+                {"review": 0, "submit": 0},
+            )
+            self.assertEqual(self.store.application(self.app_a)["state"], "REVIEW_REQUIRED")
+            restored = self.client.post(
+                archive_url + "/restore", headers={"Idempotency-Key": "restore-test-restore"},
+            )
+            self.assertEqual(restored.status_code, 200, restored.text)
+            view = self.client.get(self.url_a)
+            self.assertEqual(view.json()["selected_revision_ids"], [revision_id])
+            self.assertEqual(view.json()["unavailable_revision_ids"], [])
+            record_mock_slot_reviews(self.store, self.app_a, origin)
+            result = apply_mock(
+                self.store, self.app_a, origin, self.root, submit=False,
+                request_id="restored-support-upload",
+            )
+            self.assertEqual(result["state"], "DRY_RUN_COMPLETE")
+            self.assertEqual(
+                httpx.get(origin + "/_test/request-counts", trust_env=False).json(),
+                {"review": 1, "submit": 0},
+            )
+            self.assertEqual(
+                httpx.get(origin + "/_test/supporting-uploads", trust_env=False).json(),
+                {"uploads": [{"filename": "restored-support.txt", "size_bytes": len(content),
+                               "sha256": uploaded["sha256"]}]},
+            )
+
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE",
+        ))
+        self.assertEqual(self.client.get(self.url_a).json()["selected_revision_ids"], [revision_id])
+        self.assertEqual(read_selected_files(self.store, self.root, "fixture", self.app_a)[0]["content"], content)
+        manifest = read_attempt_history(self.store, "fixture", self.app_a)["attempts"][0]["verified_uploads"]
+        self.assertEqual(
+            [item for item in manifest if item["kind"] == "supporting-document"],
+            [{"kind": "supporting-document", "document_id": revision_id,
+              "size_bytes": len(content), "sha256": uploaded["sha256"]}],
         )
 
     def test_ordinary_supporting_bytes_tamper_fails_before_network_and_recovers(self):
