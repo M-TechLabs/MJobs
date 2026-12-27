@@ -32,6 +32,8 @@ valid but `--require-complete` still sees any non-PASS criterion. The
 - Generated readback: `docs/evidence/2026-12-27-mj-req-290-implementation-phase-readback.md`
 - Supporting read-only baseline and bounded-audit record:
   `docs/evidence/2026-12-27-mj-req-290-phase-readback-evidence.json`
+- Reconciled protected merge-group receipt from #2304 (exact bytes preserved):
+  `docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json`
 - Tests: `tests/unit/test_implementation_phase_readback.py`
 
 The ledger names the tested source commit/tree, host resource reading, open
@@ -54,11 +56,17 @@ reordered or invented criteria fail closed.
   must resolve to an existing non-empty file or non-empty directory. Traversal,
   absolute paths, backslashes, symlink escapes, empty files and empty
   directories are rejected.
+- Optional `protected_receipts` entries bind a receipt by exact SHA-256,
+  evidence ID and path; the validator also requires the receipt JSON to declare
+  docs-only scope, no canonical acceptance change, issue #291 staying OPEN and
+  read-only/no-publication safety, and requires every receipt to be cited by a
+  readback criterion. Missing, mismatched, duplicated or unreferenced receipts
+  fail closed.
 - A phase disposition is `BLOCKED` if any criterion is blocked, else `PARTIAL` if
   any criterion is partial, else `NOT_RUN` if any criterion was not run, else
   `PASS`.
 
-## Current readback (2026-12-27, source `bbb246a1eb30d74d08020f909a39486290dcca76`)
+## Current readback (2026-12-27, source `7574da4cc7b6a0133ac1696bd80f8c1907b8cef3`)
 
 The ledger records 23 phases and 144 criteria: 20 PASS (baseline inspection,
 architecture documentation and bounded audit items executed in the readback),
@@ -67,9 +75,19 @@ architecture documentation and bounded audit items executed in the readback),
 Named open dependencies are #172 (persistent browser profiles), #110 (AI and
 document/answer consumer wiring and inference), #156 (continuous pipeline and
 mock end-to-end flow) and #173 (remote authentication/authorization, edge TLS
-and session-cookie evidence). Phase V heavy deployment gates and the Phase W
-manual mock-data/dead-code reviews are NOT_RUN/PARTIAL in this slice; historical
-passes remain attributed to their recorded revisions, not this readback source.
+and session-cookie evidence). The readback source merges protected main
+`8a1abcbd7c0914d3c549312a1f6c89209b14e648` into the prior local branch
+`6051b476b1866f5ce6cb3728e59358c7d6dfe7d3`. Phase T and V criteria now cite
+and byte-bind the #2304 protected merge-group receipt for exact run
+51942623519/job 160596524556 on `03f41d965`/tree `4ecdc90d`; Phase T remains
+BLOCKED by #156 and Phase V remains PARTIAL because local exact-readback-source
+deployment gates and installed/production/live observations are still unproven.
+A focused local fixture slice (`tests/integration/test_e2e_acceptance_workflow_slice.py`,
+4 passed) exercised discovery, company/ATS discovery, enumeration, dedupe,
+scoring and document preparation on this source; it does not complete Phase T or
+replace the Compose/production gates. The Phase W manual mock-data/dead-code
+reviews remain NOT_RUN and historical passes stay attributed to their recorded
+revisions, not this readback source.
 
 Issue #291 stays open. Do not promote canonical matrix result, close the issue or
 claim `Closes #291` from this readback. Update the ledger and regenerate the

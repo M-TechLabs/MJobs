@@ -3,21 +3,21 @@
   "evidence_id": "MJ-REQ-290-PHASE-READBACK-20261227",
   "requirement": "MJ-REQ-290",
   "issue": 291,
-  "recorded_at_utc": "2026-12-27T20:16:35Z",
+  "recorded_at_utc": "2026-12-27T23:21:34Z",
   "branch": "MulattoTech/recovery-1053-291-phase",
-  "base_commit": "bbb246a1eb30d74d08020f909a39486290dcca76",
-  "base_tree": "63a804031415e4c44d1a75fdca3159b1cf7a3344",
+  "base_commit": "7574da4cc7b6a0133ac1696bd80f8c1907b8cef3",
+  "base_tree": "55ea7d8c90f6ded9072de7bec92813b5e2ba8b43",
   "environment": {
-    "checked_at_utc": "2026-12-27T20:16:35Z",
+    "checked_at_utc": "2026-12-27T23:21:34Z",
     "os": "Microsoft Windows NT 10.0.26300.0",
-    "free_physical_gib": 21.04,
-    "committed_percent": 70.73,
+    "free_physical_gib": 14.32,
+    "committed_percent": 66.46,
     "python": "Python 3.12.10",
     "git_status_clean_at_baseline": true
   },
   "bounded_final_audit": {
     "scan_scope": "tracked source files under apps/, services/, packages/, workers/, cli/, tools/, infra/, scripts/ with source extensions; tests, docs, planning, prompts, fixtures and *.test.* excluded",
-    "source_file_count": 1044,
+    "source_file_count": 1045,
     "counts": {
       "TODO": 0,
       "FIXME": 0,
@@ -54,15 +54,24 @@
     "status": "PASS",
     "valid": true,
     "complete": false,
-    "validated_base_commit": "bbb246a1eb30d74d08020f909a39486290dcca76",
+    "validated_base_commit": "7574da4cc7b6a0133ac1696bd80f8c1907b8cef3",
+    "receipt_binding": {
+      "path": "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
+      "sha256": "e97c60e10171101780cfc44db39318cea5038ac9a6874eb7c5c5029070f1402f",
+      "evidence_id": "MJ-REQ-290-PROTECTED-MERGE-GROUP-RECEIPT-20261226"
+    },
     "commands": [
       {
         "command": "python -m tools.verification.implementation_phase_readback --check",
-        "result": "PASS (23 phases, 144 criteria; PASS=20 PARTIAL=94 NOT_RUN=3 BLOCKED=27); --require-complete exits 2"
+        "result": "PASS (23 phases, 144 criteria; PASS=20 PARTIAL=94 NOT_RUN=3 BLOCKED=27); protected receipt byte-bound; --require-complete exits 2"
       },
       {
-        "command": "python -m unittest tests.unit.test_implementation_phase_readback -v",
-        "result": "12 tests passed; normal-caller CLI fixtures, checked-in ledger and generated document match"
+        "command": "python -m unittest tests.unit.test_implementation_phase_readback",
+        "result": "13 tests passed; normal-caller CLI fixtures, protected receipt binding and checked-in ledger/document match"
+      },
+      {
+        "command": "python -m pytest -q tests/integration/test_e2e_acceptance_workflow_slice.py",
+        "result": "4 passed"
       },
       {
         "command": "python -m tools.verification.catalogue",
@@ -90,5 +99,17 @@
     "This evidence record and the generated readback document are read-only planning artifacts, not canonical acceptance or closure authorization.",
     "The readback records open dependencies #172, #110, #156 and #173 from issue #291 reopen readback and leaves issue #291 open."
   ],
-  "readback_runbook": "docs/runbooks/IMPLEMENTATION_PHASE_READBACK.md"
+  "readback_runbook": "docs/runbooks/IMPLEMENTATION_PHASE_READBACK.md",
+  "protected_receipt_reconciliation": {
+    "source_pr": 2304,
+    "source_pr_head": "37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e",
+    "source_pr_main_base": "76769c0e76d40dcd741c494ef354a644b4cb6055",
+    "protected_main_merged": "8a1abcbd7c0914d3c549312a1f6c89209b14e648",
+    "prior_local_commit": "6051b476b1866f5ce6cb3728e59358c7d6dfe7d3",
+    "receipt_path": "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
+    "receipt_sha256": "e97c60e10171101780cfc44db39318cea5038ac9a6874eb7c5c5029070f1402f",
+    "receipt_blob_sha1": "6da0e348bc1cebb0bf2749a46c8e5d087f11bbf0",
+    "receipt_bytes": 19410,
+    "note": "Exact #2304 receipt bytes reconciled onto the prior local readback branch without editing the receipt, canonical matrices or other workers' planning entries; readback ledger now byte-binds the receipt and corrects Phase T/V evidence gaps."
+  }
 }

@@ -13,6 +13,7 @@ from __future__ import annotations
 import argparse
 from collections import Counter
 from datetime import datetime, timezone
+import hashlib
 import json
 import re
 import sys
@@ -41,6 +42,7 @@ TOP_KEYS = frozenset({
     "specification", "environment", "open_dependencies", "executed_checks",
     "phases",
 })
+OPTIONAL_TOP_KEYS = frozenset({"protected_receipts"})
 PHASE_KEYS = frozenset({"letter", "title", "items"})
 ITEM_REQUIRED_KEYS = frozenset({"criterion", "status", "verification", "evidence"})
 ITEM_OPTIONAL_KEYS = frozenset({"gap", "blocked_by"})
@@ -49,6 +51,7 @@ ENVIRONMENT_KEYS = frozenset({
 })
 DEPENDENCY_KEYS = frozenset({"issue", "requirement", "state", "affects"})
 CHECK_KEYS = frozenset({"command", "result"})
+RECEIPT_KEYS = frozenset({"path", "sha256", "evidence_id"})
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 REQUIREMENT_RE = re.compile(r"^MJ-REQ-[0-9]{3}$")
 PHASE_HEADING = re.compile(r"^## PHASE ([A-Z]) — (.+?)[ \t]*$", re.MULTILINE)
@@ -250,6 +253,98 @@ def _validate_checks(value: Any, errors: list[str]) -> list[dict[str, str]]:
     return normalized
 
 
+def _validate_protected_receipts(
+    root: Path, value: Any, errors: list[str]
+) -> tuple[list[dict[str, str]], set[str]]:
+    """Bind optional docs-only protected receipts by exact bytes and safeguards."""
+    if value is None:
+        return [], set()
+    if not isinstance(value, list):
+        errors.append("ledger.protected_receipts must be a list")
+        return [], set()
+    normalized: list[dict[str, str]] = []
+    seen_paths: set[str] = set()
+    seen_ids: set[str] = set()
+    for index, row in enumerate(value):
+        label = f"protected_receipts[{index}]"
+        if not isinstance(row, dict) or set(row) != RECEIPT_KEYS:
+            errors.append(f"{label} fields must be exactly path, sha256, evidence_id")
+            continue
+        path, digest, evidence_id = row.get("path"), row.get("sha256"), row.get("evidence_id")
+        path_ok = isinstance(path, str) and path not in seen_paths
+        if isinstance(path, str):
+            if path in seen_paths:
+                errors.append(f"{label}.path duplicates {path}")
+            seen_paths.add(path)
+        problem = _evidence_error(root, path)
+        if problem:
+            errors.append(f"{label}.{problem}")
+            path_ok = False
+        digest_ok = isinstance(digest, str) and bool(re.fullmatch(r"[0-9a-f]{64}", digest))
+        if not digest_ok:
+            errors.append(f"{label}.sha256 must be a 64-character lowercase SHA-256")
+        id_ok = isinstance(evidence_id, str) and bool(evidence_id.strip())
+        if not id_ok:
+            errors.append(f"{label}.evidence_id must be non-empty text")
+        else:
+            if evidence_id in seen_ids:
+                errors.append(f"{label}.evidence_id duplicates {evidence_id}")
+                id_ok = False
+            seen_ids.add(evidence_id)
+        if not (path_ok and digest_ok and id_ok):
+            continue
+        target = root.joinpath(*PurePosixPath(path).parts)
+        if not target.is_file():
+            errors.append(f"{label}.path must name a receipt file: {path}")
+            continue
+        try:
+            raw = target.read_bytes()
+        except OSError:
+            errors.append(f"{label} receipt is unreadable: {path}")
+            continue
+        actual = hashlib.sha256(raw).hexdigest()
+        if actual != digest:
+            errors.append(f"{label}.sha256 does not match receipt bytes: {path}")
+            continue
+        try:
+            receipt = json.loads(raw.decode("utf-8"))
+        except (UnicodeDecodeError, json.JSONDecodeError):
+            errors.append(f"{label} receipt is not valid JSON: {path}")
+            continue
+        if not isinstance(receipt, dict):
+            errors.append(f"{label} receipt must be a JSON object: {path}")
+            continue
+        checks = (
+            (receipt.get("schema_version") == 1, f"{label} receipt schema_version must be 1"),
+            (receipt.get("issue") == ISSUE, f"{label} receipt issue must be {ISSUE}"),
+            (receipt.get("requirement") == REQUIREMENT_ID,
+             f"{label} receipt requirement must be {REQUIREMENT_ID}"),
+            (receipt.get("evidence_id") == evidence_id,
+             f"{label} receipt evidence_id does not match the receipt bytes"),
+            (receipt.get("local_docs_only") is True,
+             f"{label} receipt must declare local_docs_only true"),
+            (receipt.get("canonical_acceptance_changed") is False,
+             f"{label} receipt must not change canonical acceptance"),
+            (isinstance(receipt.get("issue_291_disposition"), str)
+             and receipt["issue_291_disposition"].startswith("OPEN"),
+             f"{label} receipt must keep issue #291 OPEN"),
+        )
+        for ok, message in checks:
+            if not ok:
+                errors.append(message)
+        safety = receipt.get("safety")
+        if (not isinstance(safety, dict)
+                or safety.get("read_only_verification") is not True
+                or safety.get("canonical_files_changed") is not False
+                or safety.get("publication") is not False):
+            errors.append(
+                f"{label} receipt safety must declare read-only verification, "
+                "no canonical file change and no publication"
+            )
+        normalized.append({"path": path, "sha256": digest, "evidence_id": evidence_id})
+    return normalized, seen_paths
+
+
 def _validate_item(
     root: Path,
     raw: Any,
@@ -375,6 +470,7 @@ def _empty_report(errors: list[str]) -> dict[str, Any]:
             "verification_counts": {name: 0 for name in VERIFICATIONS},
             "phase_dispositions": {},
         },
+        "protected_receipts": [],
         "phases": [],
     }
 
@@ -405,7 +501,7 @@ def validate_readback(
 
     keys = set(ledger)
     missing = TOP_KEYS - keys
-    extra = keys - TOP_KEYS
+    extra = keys - TOP_KEYS - OPTIONAL_TOP_KEYS
     if missing:
         errors.append("ledger is missing fields: " + ", ".join(sorted(missing)))
     if extra:
@@ -430,6 +526,9 @@ def validate_readback(
     environment = _validate_environment(ledger.get("environment"), errors)
     dependencies = _validate_dependencies(ledger.get("open_dependencies"), errors)
     checks = _validate_checks(ledger.get("executed_checks"), errors)
+    protected_receipts, receipt_paths = _validate_protected_receipts(
+        root, ledger.get("protected_receipts"), errors
+    )
     open_issue_ids = {
         row["issue"] for row in dependencies
         if _is_positive_int(row.get("issue")) and row.get("state") == "OPEN"
@@ -487,6 +586,15 @@ def validate_readback(
             "items": derived_items,
         })
 
+    cited_evidence = {
+        path
+        for phase in derived_phases
+        for item in phase["items"]
+        for path in item["evidence"]
+    }
+    for path in sorted(receipt_paths):
+        if path not in cited_evidence:
+            errors.append(f"protected receipt is not cited by any readback item: {path}")
     status_counts = Counter(
         item["status"] for phase in derived_phases for item in phase["items"]
     )
@@ -515,6 +623,7 @@ def validate_readback(
         "environment": environment,
         "open_dependencies": dependencies,
         "executed_checks": checks,
+        "protected_receipts": protected_receipts,
         "summary": {
             "phase_count": len(derived_phases),
             "criterion_count": total_items,
@@ -583,6 +692,19 @@ def render_markdown(report: dict[str, Any]) -> str:
             lines.append(
                 f"| #{dependency['issue']} | {_cell(dependency['requirement'])} | "
                 f"{_cell(dependency['state'])} | {_cell(', '.join(dependency['affects']))} |"
+            )
+    else:
+        lines.append("None recorded.")
+    lines.extend(["", "## Protected receipts", ""])
+    if report.get("protected_receipts"):
+        lines.extend([
+            "| Evidence ID | Path | SHA-256 |",
+            "| --- | --- | --- |",
+        ])
+        for receipt in report["protected_receipts"]:
+            lines.append(
+                f"| {_cell(receipt['evidence_id'])} | `{_cell(receipt['path'])}` | "
+                f"`{_cell(receipt['sha256'])}` |"
             )
     else:
         lines.append("None recorded.")

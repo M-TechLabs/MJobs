@@ -125,6 +125,28 @@ class PhaseReadbackCliTests(unittest.TestCase):
         else:
             path.write_text(json.dumps(ledger, indent=2), encoding="utf-8")
 
+    def write_fixture_receipt(self, **changes: object) -> tuple[str, str]:
+        receipt = {
+            "schema_version": 1,
+            "evidence_id": "MJ-REQ-290-FIXTURE-RECEIPT",
+            "issue": 291,
+            "requirement": "MJ-REQ-290",
+            "local_docs_only": True,
+            "canonical_acceptance_changed": False,
+            "issue_291_disposition": "OPEN_PARTIAL_UNCHANGED",
+            "safety": {
+                "read_only_verification": True,
+                "canonical_files_changed": False,
+                "publication": False,
+            },
+        }
+        receipt.update(changes)
+        relative = "docs/evidence/fixture-receipt.json"
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_text(json.dumps(receipt), encoding="utf-8")
+        return relative, hashlib.sha256(path.read_bytes()).hexdigest()
+
     def run_cli(self, *args: str, root: Path | None = None):
         command = [sys.executable, "-m", "tools.verification.implementation_phase_readback"]
         if root is not None:
@@ -516,8 +538,113 @@ class PhaseReadbackCliTests(unittest.TestCase):
             for item in phase["items"]:
                 if item["status"] == "PASS":
                     self.assertEqual(item["verification"], "LOCAL_EXECUTED")
+        self.assertEqual(report["protected_receipts"], [{
+            "path": "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
+            "sha256": "e97c60e10171101780cfc44db39318cea5038ac9a6874eb7c5c5029070f1402f",
+            "evidence_id": "MJ-REQ-290-PROTECTED-MERGE-GROUP-RECEIPT-20261226",
+        }])
+        for phase in report["phases"]:
+            if phase["letter"] in ("T", "V"):
+                for item in phase["items"]:
+                    self.assertIn(
+                        "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
+                        item["evidence"],
+                    )
+                    self.assertIn("03f41d965", item["gap"])
         incomplete = self.run_cli("--check", "--require-complete")
         self.assertEqual(incomplete.returncode, 2, incomplete.stdout + incomplete.stderr)
+
+    def test_protected_receipts_are_byte_bound_and_document_only(self) -> None:
+        def prepare(
+            receipt_changes: dict | None = None,
+            entry_changes: dict | None = None,
+            *,
+            cite: bool = True,
+            raw: str | None = None,
+            ledger_mutate=None,
+            duplicate: bool = False,
+        ) -> dict:
+            relative, digest = self.write_fixture_receipt(**(receipt_changes or {}))
+            if raw is not None:
+                (self.root / relative).write_text(raw, encoding="utf-8")
+                digest = hashlib.sha256((self.root / relative).read_bytes()).hexdigest()
+            ledger = base_ledger()
+            entry = {
+                "path": relative,
+                "sha256": digest,
+                "evidence_id": "MJ-REQ-290-FIXTURE-RECEIPT",
+            }
+            entry.update(entry_changes or {})
+            ledger["protected_receipts"] = [entry, deepcopy(entry)] if duplicate else [entry]
+            if cite:
+                ledger["phases"][0]["items"][0]["evidence"].append(relative)
+            if ledger_mutate is not None:
+                ledger_mutate(ledger)
+            self.write_ledger(ledger)
+            return ledger
+
+        prepare()
+        valid = self.run_cli("--check", root=self.root)
+        self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
+        report = json.loads(self.run_cli("--format", "json", root=self.root).stdout)
+        self.assertEqual(report["protected_receipts"][0]["evidence_id"],
+                         "MJ-REQ-290-FIXTURE-RECEIPT")
+        rendered = self.run_cli("--format", "markdown", root=self.root).stdout
+        self.assertIn("## Protected receipts", rendered)
+        self.assertIn("docs/evidence/fixture-receipt.json", rendered)
+        self.assertIn(report["protected_receipts"][0]["sha256"], rendered)
+
+        cases = [
+            ("not a list", None, None,
+             lambda d: d.update(protected_receipts="receipt"),
+             {}, "protected_receipts must be a list"),
+            ("missing entry field", None, None,
+             lambda d: d["protected_receipts"][0].pop("evidence_id"),
+             {}, "fields must be exactly path, sha256, evidence_id"),
+            ("extra entry field", None, None,
+             lambda d: d["protected_receipts"][0].update(extra=1),
+             {}, "fields must be exactly path, sha256, evidence_id"),
+            ("bad hash format", None, {"sha256": "xyz"}, None, {}, "64-character lowercase SHA-256"),
+            ("hash mismatch", None, {"sha256": "0" * 64}, None, {}, "sha256 does not match receipt bytes"),
+            ("missing file", None, {"path": "docs/evidence/missing.json"}, None, {},
+             "evidence path does not exist: docs/evidence/missing.json"),
+            ("directory path", None, {"path": "docs/evidence"}, None, {}, "must name a receipt file"),
+            ("traversal", None, {"path": "../fixture.json"}, None, {},
+             "must stay inside the repository"),
+            ("evidence id mismatch", None, {"evidence_id": "OTHER"}, None, {},
+             "receipt evidence_id does not match"),
+            ("not cited", None, None, None, {"cite": False}, "not cited by any readback item"),
+            ("duplicate entry", None, None, None, {"duplicate": True}, "duplicates docs/evidence/fixture-receipt.json"),
+            ("malformed json", None, None, None, {"raw": "{not json"}, "not valid JSON"),
+            ("receipt not object", None, None, None, {"raw": "[]"}, "must be a JSON object"),
+            ("wrong issue", {"issue": 292}, None, None, {}, "receipt issue must be 291"),
+            ("wrong requirement", {"requirement": "MJ-REQ-291"}, None, None, {},
+             "receipt requirement must be MJ-REQ-290"),
+            ("receipt evidence id mismatch", {"evidence_id": "OTHER"}, None, None, {},
+             "receipt evidence_id does not match"),
+            ("canonical docs claim", {"local_docs_only": False}, None, None, {},
+             "must declare local_docs_only true"),
+            ("canonical acceptance change", {"canonical_acceptance_changed": True}, None, None, {},
+             "must not change canonical acceptance"),
+            ("closed issue claim", {"issue_291_disposition": "CLOSED"}, None, None, {},
+             "must keep issue #291 OPEN"),
+            ("safety canonical change", {"safety": {
+                "read_only_verification": True, "canonical_files_changed": True, "publication": False,
+            }}, None, None, {}, "safety must declare"),
+            ("safety publication", {"safety": {
+                "read_only_verification": True, "canonical_files_changed": False, "publication": True,
+            }}, None, None, {}, "safety must declare"),
+            ("safety not read-only", {"safety": {
+                "read_only_verification": False, "canonical_files_changed": False, "publication": False,
+            }}, None, None, {}, "safety must declare"),
+        ]
+        for name, receipt_changes, entry_changes, ledger_mutate, options, expected in cases:
+            with self.subTest(name):
+                prepare(receipt_changes, entry_changes, ledger_mutate=ledger_mutate, **options)
+                result = self.run_cli("--check", root=self.root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("Phase readback validation: FAIL", result.stdout)
+                self.assertIn(expected, result.stdout)
 
     def test_checked_in_markdown_document_matches_normal_caller_output(self) -> None:
         rendered = self.run_cli("--format", "markdown")

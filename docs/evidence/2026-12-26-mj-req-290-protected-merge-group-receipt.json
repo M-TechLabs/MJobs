@@ -1,0 +1,358 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-290-PROTECTED-MERGE-GROUP-RECEIPT-20261226",
+  "issue": 291,
+  "requirement": "MJ-REQ-290",
+  "recorded_at_utc": "2026-12-26T15:02:26Z",
+  "local_docs_only": true,
+  "canonical_acceptance_changed": false,
+  "issue_291_disposition": "OPEN_PARTIAL_UNCHANGED",
+  "prior_protected_grade_unchanged": "planning/CAPABILITY_MATRIX.json MJ-REQ-290 remains PASS with its prior two evidence links; this receipt corrects only the local phase T/V evidence map and makes no canonical, issue, PR, publication, or grade change.",
+  "scope": "Read-only verification of protected exact-commit merge-group run 51942623519 and job 160596524556, including downloaded artifact contents and hashes, with a dated local docs-only receipt. No CI rerun, Docker run, canonical edit, issue/PR/review mutation, provider call, or publication was performed.",
+  "verified_run": {
+    "repository": "M-TechLabs/MJobs",
+    "workflow_name": "CI - fast",
+    "workflow_path": ".github/workflows/ci.yml",
+    "run_id": 51942623519,
+    "run_url": "https://github.com/M-TechLabs/MJobs/actions/runs/51942623519",
+    "event": "merge_group",
+    "head_branch": "gh-readonly-queue/main/pr-2297-65bfc9c23da0b01493f626bbbf0acc207d07ecfa",
+    "head_sha": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "run_attempt": 1,
+    "status": "completed",
+    "conclusion": "success",
+    "created_at": "2026-12-26T11:41:39Z",
+    "updated_at": "2026-12-26T11:57:25Z",
+    "referenced_workflows_at_same_sha": [
+      ".github/workflows/dependency-review.yml",
+      ".github/workflows/secret-scan.yml",
+      ".github/workflows/connected-acceptance.yml",
+      ".github/workflows/integration.yml"
+    ],
+    "job": {
+      "id": 160596524556,
+      "name": "Connected acceptance worker / Disposable Compose / mock end-to-end (run)",
+      "url": "https://github.com/M-TechLabs/MJobs/actions/runs/51942623519/job/160596524556",
+      "status": "completed",
+      "conclusion": "success",
+      "started_at": "2026-12-26T11:42:04Z",
+      "completed_at": "2026-12-26T11:50:56Z",
+      "runner": "GitHub Actions hosted ubuntu-24.04, runner 2.338.2, Python 3.12.16",
+      "required_aggregate_job": {
+        "id": 160599525067,
+        "name": "Connected acceptance worker / Disposable Compose / mock end-to-end",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      "ci_required_job": {
+        "id": 160601618821,
+        "name": "CI / required",
+        "status": "completed",
+        "conclusion": "success"
+      },
+      "environment": {
+        "MJOBS_OPERATION_MODE": "FIXTURE",
+        "MJOBS_COMPOSE_MOCK": "1",
+        "COMPOSE_PROFILES": "fixture",
+        "MJOBS_PORT": "18700",
+        "COMPOSE_PROJECT_NAME": "mjobs-fixture-98f8c4831cdc",
+        "BACKUP_TARGET_PROJECT": "mjobs-fixture-ed061d64b4f6"
+      },
+      "successful_steps": [
+        "Build and start disposable fixture stack through the Linux launcher",
+        "Controlled mock source + ATS end-to-end",
+        "Browser-integrated UI acceptance",
+        "Same-profile onboarding and saved-search UI acceptance",
+        "Verify the full application journey, settings and recovery in Chromium",
+        "Restart and persistence recovery",
+        "Fresh-project backup restore and independent receipt replay",
+        "Upload bounded fictional result summaries",
+        "Upload settings browser acceptance",
+        "Remove disposable GitHub-runner containers"
+      ]
+    }
+  },
+  "tree_equality_and_source_provenance": {
+    "protected_main_branch_sha_at_verification": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "local_worktree_head": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "local_head_tree": "4ecdc90dc2207e917545f974d44a29144fb5cd5f",
+    "run_head_commit_tree": "4ecdc90dc2207e917545f974d44a29144fb5cd5f",
+    "artifact_declared_source_commit": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "artifact_declared_source_tree": "4ecdc90dc2207e917545f974d44a29144fb5cd5f",
+    "artifact_declared_working_tree_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "artifact_declared_working_tree_status_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+    "job_checkout_fetched_sha": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+    "merge_commit_parents": [
+      "65bfc9c23da0b01493f626bbbf0acc207d07ecfa",
+      "e4cbaba269ddad6ddbbe54a29d7a0a7d845ce35f"
+    ],
+    "result": "EXACT_TREE_EQUALITY_TO_PROTECTED_MAIN_VERIFIED"
+  },
+  "downloaded_artifacts": [
+    {
+      "name": "synthetic-acceptance-json",
+      "id": 17910088962,
+      "api_digest": "sha256:d9357edfd6eed44619ac61fc73998505987bf03674a908975c96407c0ec64614",
+      "size_in_bytes": 12884,
+      "created_at": "2026-12-26T11:50:51Z",
+      "files_sha256": {
+        "ci-backup-recovery.json": "32634ef14135bc53342c50990b8ade71b321021d31e0bbe4c5160d15fa682556",
+        "ci-backup.json": "7471827e784bf8b5bd0f87258e7fa475fb8644deecb36a5aa11231f6a835f1c2",
+        "ci-mock-e2e.json": "9b243e4c95abaa75f8ae0ebb13bc48f4e8c42f542b4245513525e2eb881a59f6",
+        "ci-recovery.json": "7cf907e086916033be71fa934e4ddffdbc61ffc232682a6ad9973224a5e8ede8",
+        "ci-ui-onboarding.json": "10854ac1020c78b4965e5e0b4eab9027aa28657547b31a88a8bdc87d88bbdf0a",
+        "ci-ui.json": "dcd1993cfbf123c53b23e6e71a3924f9eb9f948088c299f1479d03d52fb0d0d6"
+      }
+    },
+    {
+      "name": "settings-browser-results",
+      "id": 17909539697,
+      "api_digest": "sha256:c3d3c1a99d09a27eaced19355c08c110117495bd00330c9059b058c0c2510bdf",
+      "size_in_bytes": 1060,
+      "created_at": "2026-12-26T11:50:51Z",
+      "files_sha256": {
+        "ci-settings-browser.xml": "93e24e844bf385820ccc697d170e0043d624c33e66a52eed303c69d2ba407458"
+      }
+    }
+  ],
+  "actual_artifact_evidence": {
+    "ci_mock_e2e": {
+      "result": "PASS",
+      "target": "PostgreSQL/Redis/RQ controlled mock application spine",
+      "command": "python -m cli.mock_e2e --api http://127.0.0.1:18700",
+      "timestamp": "2026-12-26T11:44:58.415086+00:00",
+      "profile_id": "e2e-fictional-0ea306a687fe",
+      "application_id": "5098d26e1fb38c7d1977fccb8a8b936579fb47e7597134014bd1d9ed236754f0",
+      "operation_id": "c506240e44a1d047792885b7e4cb22009dae2db4833c35be57b1f50920662c2d",
+      "canonical_jobs": 2,
+      "preparation_operation": {
+        "kind": "PREPARE",
+        "state": "COMPLETED",
+        "attempt_count": 1
+      },
+      "documents": "one cover-letter and one resume, each DOCX/PDF/TXT downloaded and manifest SHA-256/page-parse verified",
+      "trace": [
+        "GENERATE_DOCUMENTS",
+        "PREPARE_APPLICATION",
+        "QUESTION_PREFLIGHT_UNKNOWN",
+        "NAVIGATE",
+        "DETECT_FORM",
+        "UPLOAD_RESUME",
+        "FILL_CONTACT",
+        "VALIDATE",
+        "SUBMIT",
+        "VERIFY_CONFIRMATION"
+      ],
+      "confirmation": {
+        "receipt": "MOCK-5098d26e1fb38c7d",
+        "reference_number": "MOCK-5098d26e1fb38c7d",
+        "confirmation_url": "http://mock:8090/ats/submit/B",
+        "submission_count": 1
+      },
+      "external_submission_enabled": false
+    },
+    "ci_ui": {
+      "result": "PASS",
+      "overall_state": "PASS",
+      "mode": "FICTIONAL_DEMO",
+      "command": "python -m cli.ui_e2e --base-url http://127.0.0.1:18700",
+      "check_count": 14,
+      "checks_passed": 14,
+      "source": {
+        "commit": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+        "tree": "4ecdc90dc2207e917545f974d44a29144fb5cd5f",
+        "working_tree_diff_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855",
+        "working_tree_status_sha256": "e3b0c44298fc1c149afbf4c8996fb92427ae41e4649b934ca495991b7852b855"
+      },
+      "target": "Connected React UI / PostgreSQL / three RQ queues / actual Chromium",
+      "confirmation": {
+        "receipt": "MOCK-38f7a57bd6c25b7a",
+        "submission_count": 1
+      },
+      "local_persistence_domains_present": [
+        "postgresql",
+        "uploaded_resumes",
+        "generated_resumes",
+        "cover_letters",
+        "application_history",
+        "company_source_catalog",
+        "configuration"
+      ],
+      "external_submission_enabled": false,
+      "limitations": []
+    },
+    "ci_ui_onboarding_saved_search": {
+      "result": "PARTIAL",
+      "overall_state": "PARTIAL",
+      "mode": "ONBOARDING_FIXTURE",
+      "command": "python -m cli.ui_e2e --base-url http://127.0.0.1:18700 --onboarding",
+      "check_count": 22,
+      "checks_passed": 22,
+      "source": {
+        "commit": "03f41d96576e4fa8f7f601cbc9fbfbcb0a40f842",
+        "tree": "4ecdc90dc2207e917545f974d44a29144fb5cd5f"
+      },
+      "discovery_search_proofs": "two saved-search fixture discovery operations completed through the Compose source worker and matched same-profile filtered readback",
+      "job_inventory": {
+        "scope": "ALL_PERSISTED_JOBS",
+        "job_count": 2,
+        "source_copy_count": 4,
+        "sha256": "ca5c76a8c572d39a82ca6f735386d472705396688bf6d29663b55bdf0071fb78"
+      },
+      "limitations": [
+        "This onboarding journey uses synthetic fixture jobs and does not prove real-provider browser discovery (criterion 11).",
+        "Source identity/deduplication and live public-source proof are outside this local fixture run."
+      ],
+      "employer_discovery_lineage": null,
+      "observed_job_ids": [],
+      "external_submission_enabled": false
+    },
+    "ci_recovery": {
+      "result": "PASS",
+      "target": "Project-only PostgreSQL/Redis/RQ/mock persistence and outage recovery",
+      "all_actions": [
+        "Redis disconnected; discovery persisted",
+        "Worker supervision and durable outbox recovered after Redis returned",
+        "Complete ALL_PERSISTED_JOBS catalogue, routes and every source copy matched baseline and post-restart snapshot",
+        "All services restarted; original application, operation and independent receipt survived without another submission"
+      ],
+      "job_count": 2,
+      "source_copy_count": 4,
+      "public_inventory_sha256": "ca5c76a8c572d39a82ca6f735386d472705396688bf6d29663b55bdf0071fb78",
+      "container_health_before_and_after_counts_healthy": 10,
+      "redis_outage_observed_api_unhealthy": true,
+      "external_submission_enabled": false,
+      "local_persistence_scope": "Synthetic FIXTURE inventory only; PERSONAL runtime and complete startup command acceptance NOT_RUN"
+    },
+    "ci_backup_and_restore": {
+      "backup_result": "PASS",
+      "recovery_result": "PASS",
+      "source_project": "mjobs-fixture-98f8c4831cdc",
+      "target_project": "mjobs-fixture-ed061d64b4f6",
+      "archive_schema": 3,
+      "receipt_sha256": "78d7fd9dfc4a879f4004c93d68ee037715b770c0208b9209f02a9c30a5318506",
+      "fresh_restore_behavior": "Fresh database/documents/provider volumes restored; original confirmed application and request replay retained; independent receipt submission_count remains one",
+      "negative_controls": {
+        "running_writers": "PASS",
+        "corrupt_archive": "PASS",
+        "occupied_target": "PASS"
+      },
+      "public_cli_backup_verify_restore": "PASS",
+      "public_job_inventory_recovery": "NOT_RUN because ci-ui.json baseline has no canonical public job/source-copy inventory",
+      "configuration_restore": "Operator-managed configuration retained; archive settings not applied",
+      "local_persistence_scope": "Synthetic FIXTURE inventory only; PERSONAL runtime and complete startup command acceptance NOT_RUN"
+    },
+    "settings_browser_xml": {
+      "tests": 15,
+      "errors": 0,
+      "failures": 0,
+      "skipped": 0,
+      "required_three_cases_present_once_and_passed": true,
+      "includes_full_application_e2e_213_and_onboarding_controls": true
+    },
+    "compose_and_migration_log": {
+      "docker_build": "mjobs-local:spine image built for api, mock, worker, scheduler, source-worker, migrate, document-worker, company-discovery-worker and ai-worker",
+      "compose_start": "fixture stack created/started; migrate container ran and exited during successful Linux launcher step",
+      "healthy_services": [
+        "postgres",
+        "redis",
+        "mock",
+        "api",
+        "scheduler",
+        "worker",
+        "source-worker",
+        "company-discovery-worker",
+        "document-worker",
+        "ai-worker"
+      ],
+      "cleanup": "Both fixture projects stopped and removed via docker compose down --remove-orphans"
+    }
+  },
+  "phase_coverage": {
+    "T": {
+      "literal_items": [
+        "mock aggregator",
+        "company discovery",
+        "ATS discovery",
+        "employer enumeration",
+        "dedupe",
+        "scoring",
+        "document generation",
+        "application",
+        "confirmation",
+        "fix failures"
+      ],
+      "exact_head_fixture_coverage": [
+        "mock aggregator discovery produced 2 canonical jobs and the controlled mock application spine",
+        "preparation worker generated document PDF/DOCX/TXT artifacts verified by manifest hashes and parsing",
+        "application review preflight blocked unreviewed saved answers; explicit answer review, form detection, resume upload, contact fill, validation, dry-run stop, explicit mock submit and verified confirmation",
+        "idempotent retry retained one mock submission (submission_count 1); external_submission_enabled false",
+        "connected UI and onboarding flow ran against PostgreSQL/Redis/Compose with 14/14 demo checks and 22/22 onboarding checks PASS; saved-search fixture discovery readback and 2 canonical jobs / 4 source copies persisted",
+        "deterministic matching score/explanation UI assertions ran in fixture UI flow",
+        "seven-domain demo fixture inventory survived Redis outage, service restart, fresh-project backup/restore and independent receipt replay (seven-domain demo restore only); the onboarding restart preserved the two canonical jobs and four source copies, but public inventory restore was NOT_RUN for the demo baseline"
+      ],
+      "not_proven_by_this_run": [
+        "The onboarding artifact is PARTIAL and explicitly excludes real-provider browser discovery (criterion 11), source identity/deduplication and live public-source proof; acceptance_run_id was null so employer journey steps 23-31 / employer_discovery_lineage were not recorded",
+        "Company discovery, ATS discovery and employer enumeration are not asserted as completed acceptance steps by this run; mock ATS form DETECT_FORM is application form detection, not employer career-site/ATS discovery",
+        "The literal T checklist is not a full standalone proof of every item; component rows/tests remain the authority for company/ATS discovery, employer enumeration and broader dedupe acceptance",
+        "Only fixture/synthetic data and loopback mock ATS were used; no real ATS, live provider or external submission"
+      ],
+      "upgrade": "Fixture/mock phase T coverage on exact protected HEAD is upgraded from no exact-HEAD receipt to verified exact-tree guarded Compose evidence; phase T as a whole is not marked complete and prior protected grade is unchanged."
+    },
+    "U": {
+      "literal_items": [
+        "test several real public sources read-only",
+        "do not submit real applications merely as tests"
+      ],
+      "status_on_this_run": "NOT_RUN",
+      "delta": "None from this run; it is FIXTURE-mode local/loopback mock only and explicitly excludes live public-source proof.",
+      "remaining": "Controlled live read-only source sweep and live-provider credentials/permission gates remain external coordinator-owned checks. Submission stayed OFF."
+    },
+    "V": {
+      "literal_items": [
+        "Docker build",
+        "Docker Compose",
+        "migrations",
+        "health checks",
+        "worker checks",
+        "frontend build"
+      ],
+      "exact_head_receipt": [
+        "GitHub-hosted Ubuntu 24.04 job 160596524556 succeeded on exact protected commit/tree 03f41d965 / 4ecdc90d",
+        "docker image mjobs-local:spine built including frontend npm test and production Vite build",
+        "fixture Compose stack started with postgres, redis, mock, api, scheduler, worker, source-worker, company-discovery-worker, document-worker, ai-worker; migrate container ran and exited; all 10 long-running services healthy",
+        "worker/document/application/confirmation paths executed through real Redis/RQ/PostgreSQL fixture; recovery and backup negative controls passed",
+        "frontend npm run build --prefix apps/web and 15/15 settings browser XML tests passed, including three required AI settings cases"
+      ],
+      "not_proven": [
+        "Not installed/production deployment, not continuous-operation observation, not PERSONAL runtime or complete startup command acceptance",
+        "No official-domain, HAR, authenticated Cloudflare Access, live provider credential, paid AI or real external submission proof",
+        "Migration log shows migrate container exited during successful launcher; no independent migration-count/exit-code artifact beyond successful startup/recovery",
+        "Backup restore covers FIXTURE archive schema 3; operator configuration retained and archive settings not applied; public inventory recovery was NOT_RUN for the demo baseline (onboarding recovery PASS covered its v4 inventory)"
+      ],
+      "upgrade": "Phase V exact protected merge-group fixture deployment validation now exists; deployment/production/live/continuous limits remain open."
+    }
+  },
+  "corrections_to_prior_local_map": [
+    "The prior audit statement that no exact-HEAD phase T/V receipt exists is corrected: run 51942623519 job 160596524556 on 03f41d965 with tree 4ecdc90d has complete successful artifacts for the exact protected merge-group tree.",
+    "Phase T discovery scheduling/continuous fixture pipeline is supported only for the mock E2E/UI/onboarding saved-search paths where observed onboarding discovery ran via explicit Collect only, not natural scheduling; complete phase T discovery/dedupe, phase U live sources, PERSONAL runtime and production deployment remain unproven by this run.",
+    "Phase V is upgraded for Linux GitHub-hosted disposable Compose fixture deployment validation only; Windows local/PERSONAL/production/live/continuous limits remain."
+  ],
+  "limits_remaining": [
+    "Canonical MJ-REQ-290 grade and #291 open/reopened disposition remain untouched; #291 stays open/partial pending owner/coordinator action.",
+    "Phase U controlled live public discovery remains NOT_RUN.",
+    "Full literal phase T company discovery/ATS discovery/employer enumeration/complete dedupe remain component-row scope; onboarding artifact is PARTIAL because acceptance_run_id null and real-provider/live proof absent.",
+    "Continuous 24/7 operation, natural schedule firing, installed production deployment, Cloudflare Access/HAR, live providers/paid AI and real external submissions remain external permission/live gates.",
+    "PERSONAL runtime/complete startup command acceptance, operator configuration restore from archive, and hosted run on other OS/runner variants are NOT_RUN."
+  ],
+  "safety": {
+    "read_only_verification": true,
+    "ci_rerun": false,
+    "docker_used_locally": false,
+    "canonical_files_changed": false,
+    "issue_or_pr_changed": false,
+    "external_submission_enabled": false,
+    "live_provider_called": false,
+    "publication": false
+  }
+}
