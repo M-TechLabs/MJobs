@@ -12,6 +12,7 @@ from __future__ import annotations
 
 import hashlib
 import re
+from copy import deepcopy
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -20,6 +21,44 @@ from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, upsert
 from tests.integration.test_spine import PROFILE
+from services.applications.kit_manifest import _fact_fingerprint
+
+
+def test_historical_document_facts_survive_profile_changes_and_reopen(tmp_path):
+    database, artifacts = _create_workspace(tmp_path, "app-alpha", "Engineer", "synthetic-alpha")
+    store = Store(f"sqlite:///{database.as_posix()}")
+    base = "/profiles/fixture/applications/app-alpha"
+    original = store.profile("fixture")
+    fact = next(row for row in original["facts"] if row["fact_id"] == "python")
+    expected = _fact_fingerprint(fact)
+    with _client(store, artifacts) as client:
+        fingerprint = client.get(base + "/application-kit-manifest").json()["job"]["fingerprint"]
+        with store.engine.begin() as connection:
+            connection.execute(m.documents.insert().values(
+                id="synthetic-resume", application_id="app-alpha", kind="resume", version=1,
+                profile_version=original["version"], files={}, fact_ids=["python"], sha256={},
+                template="fixture", created_at="2026-12-27T00:00:00Z",
+                generation_context={"job_fingerprint": fingerprint}))
+        before = client.post(base + "/application-kit-manifest").json()
+        changed = deepcopy(PROFILE)
+        changed["facts"][0]["text"] += " changed"
+        store.save_profile(changed)
+        after = client.post(base + "/application-kit-manifest").json()
+        binding = after["artifacts"]["tailored_resume"]
+        assert binding["source_facts"] == [{"fact_id": "python", "fingerprint": expected}]
+        assert "stale" in binding["states"]
+        assert "stale_source" in binding["states"]
+        assert after["manifest_version"] == 2
+        assert before["artifacts"]["tailored_resume"]["source_facts"] == binding["source_facts"]
+    store.engine.dispose()
+    reopened = Store(f"sqlite:///{database.as_posix()}")
+    try:
+        with _client(reopened, artifacts) as client:
+            assert client.get(base + "/application-kit-manifests/1").json() == before
+            assert client.get(base + "/application-kit-manifests/latest").json() == after
+            assert client.post(base + "/application-kit-manifest").json() == after
+    finally:
+        reopened.engine.dispose()
 
 WORKSPACES = (
     ("app-alpha", "Synthetic Kit Alpha Engineer", "synthetic-alpha"),

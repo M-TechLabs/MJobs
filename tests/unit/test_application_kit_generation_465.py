@@ -116,3 +116,19 @@ def test_kit_generates_four_artifacts_and_retries_only_failed_answer_export(tmp_
         assert len(connection.execute(select(m.documents)).all()) == 3
         assert connection.execute(select(m.applications.c.state)).scalar_one() == "PREPARED"
     store.engine.dispose()
+    reopened = Store(f"sqlite:///{(tmp_path / 'kit.db').as_posix()}")
+    try:
+        with TestClient(create_app(reopened, "http://127.0.0.1:1", output,
+                                   "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as client:
+            assert client.get(base + "/application-kit-manifests/1").json() == partial
+            assert client.get(base + "/application-kit-manifests/2").json() == complete
+            for name in ("tailored_resume", "cover_letter", "draft_answers"):
+                artifact = complete["artifacts"][name]
+                for fmt, digest in artifact["sha256"].items():
+                    downloaded = client.get(f"/profiles/fixture/documents/{artifact['artifact_id']}/{fmt}")
+                    assert downloaded.status_code == 200
+                    assert hashlib.sha256(downloaded.content).hexdigest() == digest
+            # A changed job blocks regenerated follow-up bytes for the old kit.
+            assert client.get(base + "/application-kit-manifests/2/follow-up").status_code == 409
+    finally:
+        reopened.engine.dispose()

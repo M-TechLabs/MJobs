@@ -27,3 +27,23 @@ it('reports a saved-kit readback failure and lets the user retry without exposin
     expect(getByRole(container, 'button', { name: 'Prepare kit for review' })).toBeTruthy();
   } finally { await act(async () => root.unmount()); container.remove(); }
 });
+
+it('clears a pending prepare when the selected application changes', async () => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let finishPrepare!: (value: unknown) => void;
+  const pending = new Promise(resolve => { finishPrepare = resolve; });
+  const missing = Object.assign(new Error('missing'), { status: 404, code: 'APPLICATION_KIT_MANIFEST_NOT_FOUND' });
+  mockedApi.mockImplementation((_path, init) => init?.method === 'POST' ? pending as never : Promise.reject(missing));
+  const container = document.createElement('div');
+  document.body.append(container);
+  const root = createRoot(container);
+  try {
+    await act(async () => { root.render(<ApplicationKitReview profileId="fixture" applicationId="first" />); });
+    await act(async () => { fireEvent.click(getByRole(container, 'button', { name: 'Prepare kit for review' })); });
+    expect((getByRole(container, 'button', { name: 'Preparing kit…' }) as HTMLButtonElement).disabled).toBe(true);
+    await act(async () => { root.render(<ApplicationKitReview profileId="fixture" applicationId="second" />); });
+    expect((getByRole(container, 'button', { name: 'Prepare kit for review' }) as HTMLButtonElement).disabled).toBe(false);
+    await act(async () => { finishPrepare({ mode: 'PREPARATION_ONLY', submission_authorized: false, send_authorized: false }); });
+    expect(queryByRole(container, 'status')).toBeNull();
+  } finally { await act(async () => root.unmount()); container.remove(); }
+});

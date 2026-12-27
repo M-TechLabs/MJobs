@@ -303,7 +303,7 @@ export function ApplicationKitReviewView({
     </button>
     {error ? <p role="alert">{error}</p> : null}
     {readbackError ? <div><p role="alert">The saved application kit could not be loaded. Try again.</p>
-      <button type="button" onClick={onRetryReadback}>Retry loading saved kit</button></div> : null}
+      <button type="button" disabled={loading} onClick={onRetryReadback}>Retry loading saved kit</button></div> : null}
     {downloadError ? <p role="alert">{downloadError}</p> : null}
     {manifest ? <>
       {manifest.manifest_version ? <p role="status">
@@ -372,6 +372,11 @@ export function ApplicationKitReview({
   currentManifestBinding.current = manifestBindingKey;
 
   useEffect(() => {
+    setManifest(null);
+    setError(null);
+  }, [profileId, applicationId]);
+
+  useEffect(() => {
     return () => { downloadSequence.current += 1; };
   }, [manifestBindingKey]);
 
@@ -383,6 +388,7 @@ export function ApplicationKitReview({
   useEffect(() => {
     const sequence = ++requestSequence.current;
     let active = true;
+    setLoading(false);
     setReadbackError(false);
     api<ApplicationKitManifest>(applicationKitLatestManifestPath(profileId, applicationId))
       .then(result => {

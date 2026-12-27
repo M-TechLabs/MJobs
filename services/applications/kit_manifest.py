@@ -108,11 +108,24 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
     job_fingerprint = _job_fingerprint(store, connection, dict(job), profile_id)
 
     artifacts = {}
+    # Documents bind facts from their own immutable profile snapshot, not the
+    # current profile. Missing historical snapshots must fail closed.
+    document_catalogs = {profile["version"]: catalog}
     generation_failures = dict(generation_failures or {})
     for document in documents:
         context = document["generation_context"]
         recorded = context.get("job_fingerprint") if isinstance(context, dict) else None
         name = _DOCUMENT_KINDS[document["kind"]]
+        version = document["profile_version"]
+        if version not in document_catalogs:
+            snapshot_exists = connection.execute(select(m.profile_versions.c.id).where(
+                m.profile_versions.c.profile_id == profile_id,
+                m.profile_versions.c.version == version,
+            )).scalar_one_or_none()
+            document_catalogs[version] = _source_catalog(
+                store.profile(profile_id, version=version, connection=connection)
+            ) if snapshot_exists else {}
+        source_catalog = document_catalogs[version]
         # Another request may have completed a missing document while this
         # request's preparation was rejected as stale.
         generation_failures.pop(name, None)
@@ -126,7 +139,8 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
             "sha256": document["sha256"],
             "source_facts": [
                 {"fact_id": fact_id,
-                 "fingerprint": catalog.get(fact_id, {}).get("fingerprint", "absent")}
+                 "fingerprint": source_catalog.get(fact_id, {}).get(
+                     "fingerprint", "" if fact_id in catalog else "absent")}
                 for fact_id in (document["fact_ids"] or []) if isinstance(fact_id, str)
             ],
         }
