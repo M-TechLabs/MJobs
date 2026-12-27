@@ -20,6 +20,8 @@ type PreservedDecisionError = {
   scope: string;
   generation: number;
   jobId: string;
+  itemTitle: string;
+  itemCompany: string;
   expectedProfileVersion: string;
   request: DailyReviewDecisionRequest;
   code: string | undefined;
@@ -27,6 +29,11 @@ type PreservedDecisionError = {
   /** True once a newer same-version batch ref replaced the child's internal alert. */
   supersededByBatch: boolean;
 };
+
+function timeoutContext(error: PreservedDecisionError): string {
+  const action = error.request.status === 'REVIEWED' ? 'Mark reviewed' : 'Snooze';
+  return `${action}: ${error.itemTitle} at ${error.itemCompany} (${error.jobId})`;
+}
 
 type LoadedBatch = { scope: string; batch: DailyReviewBatch };
 type ViewState = {
@@ -451,6 +458,8 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
           scope: expectedScope,
           generation: expectedGeneration,
           jobId,
+          itemTitle: current.items.find(item => item.job_id === jobId)?.title ?? '',
+          itemCompany: current.items.find(item => item.job_id === jobId)?.company ?? '',
           expectedProfileVersion: decision.expected_profile_version,
           request: decision,
           code: decisionErrorCode(error),
@@ -541,13 +550,16 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
       snoozeUntil={nextLocalMidnight} onDecision={onDecision} onRefresh={reloadBatch} headerAction={refreshAction} />
     {showPreservedDecisionError && visible.decisionError && <div className="daily-inbox-section">
       <ErrorState
-        title={visible.decisionError.code === 'REQUEST_TIMEOUT' ? 'Decision outcome unknown' : 'Decision not saved'}
+        title={visible.decisionError.code === 'REQUEST_TIMEOUT'
+          ? `Decision outcome unknown — ${timeoutContext(visible.decisionError)}` : 'Decision not saved'}
         problem={visible.decisionError.details.problem}
         recovery={visible.decisionError.details.recovery}
         action={visible.decisionError.code === 'REQUEST_TIMEOUT'
           ? <>
             <Button type="button" variant="secondary" size="small" onClick={reloadBatch}>Reload batch</Button>
-            <Button type="button" variant="quiet" size="small" onClick={dismissDecisionError}>Dismiss notice</Button>
+            <Button type="button" variant="quiet" size="small" onClick={dismissDecisionError}>
+              {`Dismiss notice — ${timeoutContext(visible.decisionError)}`}
+            </Button>
           </>
           : visible.decisionError.details.refreshable
             ? <Button type="button" variant="secondary" size="small" onClick={reloadBatch}>Reload batch</Button>
@@ -556,11 +568,11 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     </div>}
     {extraTimeouts.filter(error => error.scope === scope).map(error => <div className="daily-inbox-section" key={error.jobId}>
       <ErrorState
-        title="Decision outcome unknown"
+        title={`Decision outcome unknown — ${timeoutContext(error)}`}
         problem={error.details.problem}
         recovery={error.details.recovery}
         action={<Button type="button" variant="quiet" size="small" onClick={() =>
-          setExtraTimeouts(previous => previous.filter(item => item !== error))}>Dismiss notice</Button>}
+          setExtraTimeouts(previous => previous.filter(item => item !== error))}>{`Dismiss notice — ${timeoutContext(error)}`}</Button>}
       />
     </div>)}
     {visible.error && <div className="daily-inbox-section">

@@ -585,7 +585,7 @@ describe('daily review inbox interaction gaps (#461)', () => {
     expect(timeoutGetCount).toBe(3);
     expect(getByText(inbox(), 'No new matched jobs or review items in this daily window.')).toBeTruthy();
     expect(getByRole(container, 'alert').textContent).toContain('The review choice timed out before confirmation.');
-    await click(getByRole(container, 'button', { name: 'Dismiss notice' }));
+    await click(getByRole(container, 'button', { name: /^Dismiss notice —/ }));
     expect(queryByRole(container, 'alert')).toBeNull();
   });
 
@@ -613,7 +613,7 @@ describe('daily review inbox interaction gaps (#461)', () => {
     await click(getByRole(container, 'button', { name: 'Reload batch' }));
     await act(async () => { await flushPromises(); });
     expect(getByRole(container, 'alert').textContent).toContain('The review choice timed out before confirmation.');
-    await click(getByRole(container, 'button', { name: 'Dismiss notice' }));
+    await click(getByRole(container, 'button', { name: /^Dismiss notice —/ }));
     expect(queryByRole(container, 'alert')).toBeNull();
   });
 
@@ -717,6 +717,28 @@ describe('daily review inbox interaction gaps (#461)', () => {
     expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(2);
     expect(container.querySelectorAll('[role="alert"]')).toHaveLength(2);
     await click(getByRole(other, 'button', { name: 'Snooze' }));
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(2);
+  });
+
+  it('identifies each timed-out item and action and dismisses only the selected notice', async () => {
+    const second = makeItem({ job_id: 'job-independent', title: 'Independent Engineer' });
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> =>
+      init?.method === 'PUT'
+        ? Promise.reject(Object.assign(new Error('timeout'), { code: 'REQUEST_TIMEOUT' }))
+        : Promise.resolve(makeBatch({ items: [makeItem(), second] })));
+    await render('profile-a', request);
+    const first = getByRole(inbox(), 'article', { name: 'Synthetic Interactions Engineer at Synthetic Interactions Co' });
+    const other = getByRole(inbox(), 'article', { name: 'Independent Engineer at Synthetic Interactions Co' });
+    await click(getByRole(first, 'button', { name: 'Mark reviewed' }));
+    await click(getByRole(other, 'button', { name: 'Snooze' }));
+    const firstContext = 'Mark reviewed: Synthetic Interactions Engineer at Synthetic Interactions Co (job-interaction-1)';
+    const secondContext = 'Snooze: Independent Engineer at Synthetic Interactions Co (job-independent)';
+    expect(getByRole(container, 'heading', { name: `Decision outcome unknown — ${firstContext}` })).toBeTruthy();
+    expect(getByRole(container, 'heading', { name: `Decision outcome unknown — ${secondContext}` })).toBeTruthy();
+    await click(getByRole(container, 'button', { name: `Dismiss notice — ${secondContext}` }));
+    expect(queryByRole(container, 'heading', { name: `Decision outcome unknown — ${secondContext}` })).toBeNull();
+    expect(getByRole(container, 'heading', { name: `Decision outcome unknown — ${firstContext}` })).toBeTruthy();
+    await click(getByRole(first, 'button', { name: 'Snooze' }));
     expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(2);
   });
 
