@@ -8,12 +8,16 @@ from types import SimpleNamespace
 import unittest
 from unittest.mock import patch
 
+from redis.exceptions import ConnectionError as RedisConnectionError
+from tests.integration import test_rq_ack_redis_reconnect_sustain_009 as reconnect_tests
 from tests.integration.test_rq_ack_redis_reconnect_sustain_009 import (
     _RedisDisconnectProxy,
+    _admitted_target,
     _expiry_observation,
     _natural_expiry_ready,
     _reclaim_diagnosis,
     _reclaim_stage,
+    _skip_reason,
     _wait_for_path,
     _wait_for_reclaim,
     _wait_observed,
@@ -316,3 +320,74 @@ class DisconnectProxyTests(unittest.TestCase):
         self.proxy.reconnect()
         reconnected = self._connect()
         self.assertEqual(self._round_trip(reconnected, b"after-reconnect"), b"after-reconnect")
+
+
+class SkipGuardTests(unittest.TestCase):
+    def test_admission_accepts_dynamic_loopback_ports_and_returns_exact_target(self):
+        cases = (
+            ("redis://127.0.0.1:6379/1", ("127.0.0.1", 6379, 1)),
+            ("redis://127.0.0.1:56379/14", ("127.0.0.1", 56379, 14)),
+            ("redis://localhost:56379/2", ("localhost", 56379, 2)),
+            ("redis://127.0.0.1/8", ("127.0.0.1", 6379, 8)),
+            ("redis://[::1]:56380/9", ("::1", 56380, 9)),
+        )
+        for url, expected in cases:
+            with self.subTest(url=url):
+                self.assertEqual(_admitted_target(url), expected)
+
+    def test_admission_rejects_non_loopback_zero_db_credentials_and_invalid_ports(self):
+        for unsafe in (
+                None, "", "redis://example.com:6379/1", "redis://192.0.2.8:6379/1",
+                "redis://127.0.0.1:6379/0", "redis://127.0.0.1:6379/",
+                "redis://127.0.0.1:6379/abc", "http://127.0.0.1:6379/1",
+                "rediss://127.0.0.1:6379/1", "redis://user@127.0.0.1:6379/1",
+                "redis://:secret@127.0.0.1:6379/1", "redis://127.0.0.1:6379/1?ssl=true",
+                "redis://127.0.0.1:6379/1#fragment", "redis://127.0.0.1:bad/1",
+                "redis://127.0.0.1:/1", "redis://127.0.0.1:0/1",
+                "redis://127.0.0.1:65536/1", "redis://127.0.0.1:6379/1/extra"):
+            with self.subTest(url=unsafe):
+                self.assertIsNone(_admitted_target(unsafe))
+
+    def test_platform_and_opt_in_skip_reasons_are_exact(self):
+        self.assertEqual(
+            _skip_reason("redis://127.0.0.1:56379/14", platform="win32"),
+            "Requires Linux process identity and pidfd support",
+        )
+        self.assertEqual(
+            _skip_reason("redis://127.0.0.1:56379/0", platform="linux"),
+            "Set MJOBS_T11_REDIS_URL to disposable loopback Redis DB 1+",
+        )
+        self.assertIsNone(_skip_reason("redis://127.0.0.1:56379/14", platform="linux"))
+        self.assertIsNone(_skip_reason("redis://127.0.0.1:6379/1", platform="linux"))
+
+    def test_admitted_unreachable_redis_fails_setup_instead_of_skipping(self):
+        class FakeRedis:
+            def __init__(self):
+                self.closed = False
+
+            def ping(self):
+                raise RedisConnectionError("synthetic unavailable fixture")
+
+            def close(self):
+                self.closed = True
+
+        fake = FakeRedis()
+        calls = []
+
+        def from_url(*args, **kwargs):
+            calls.append((args, kwargs))
+            return fake
+
+        case = reconnect_tests.RqAckRedisReconnectRecoveryTests(
+            "test_terminal_commit_before_rq_ack_is_idempotent_after_natural_retry",
+        )
+        with patch.object(reconnect_tests, "REDIS_URL", "redis://127.0.0.1:56379/14"), \
+                patch.object(reconnect_tests, "Redis", SimpleNamespace(from_url=from_url)):
+            with self.assertRaises(RedisConnectionError):
+                case.setUp()
+        self.assertEqual(calls, [
+            (("redis://127.0.0.1:56379/14",),
+             {"socket_connect_timeout": 2, "socket_timeout": 2}),
+        ])
+        case.doCleanups()
+        self.assertTrue(fake.closed)

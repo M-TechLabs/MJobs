@@ -245,7 +245,7 @@ def _wait_for_reclaim(read_operation, observe, trace, *, read_registry=None,
         ) from None
 
 
-def _admitted_target(url: str | None) -> tuple[str, int] | None:
+def _admitted_target(url: str | None) -> tuple[str, int, int] | None:
     """Accept only explicit loopback Redis with a nonzero numeric DB."""
     if not isinstance(url, str) or not url:
         return None
@@ -256,13 +256,25 @@ def _admitted_target(url: str | None) -> tuple[str, int] | None:
         if (parsed.scheme != "redis" or not host or not database.isdigit()
                 or int(database) < 1 or parsed.username is not None
                 or parsed.password is not None or parsed.query or parsed.fragment
-                or parsed.port != 6379 or parsed.netloc.rsplit("@", 1)[-1].endswith(":")):
+                or parsed.netloc.rsplit("@", 1)[-1].endswith(":")):
+            return None
+        port = 6379 if parsed.port is None else parsed.port
+        if not 1 <= port <= 65535:
             return None
         if host.casefold() != "localhost" and not ipaddress.ip_address(host).is_loopback:
             return None
-        return host, int(database)
+        return host, int(port), int(database)
     except (TypeError, ValueError):
         return None
+
+
+def _skip_reason(url: str | None, *, platform: str = sys.platform) -> str | None:
+    """Keep platform and opt-in skips deterministic and independently verifiable."""
+    if platform != "linux":
+        return "Requires Linux process identity and pidfd support"
+    if _admitted_target(url) is None:
+        return "Set MJOBS_T11_REDIS_URL to disposable loopback Redis DB 1+"
+    return None
 
 
 def _write_marker(path: str, value: str = "ready") -> None:
@@ -473,20 +485,20 @@ def _assert_registry_state(test: unittest.TestCase, redis, queue: Queue, operati
     test.assertIn(operation_id, FinishedJobRegistry(queue=queue).get_job_ids(cleanup=False))
 
 
-@unittest.skipUnless(sys.platform == "linux", "Requires Linux process identity and pidfd support")
-@unittest.skipUnless(_admitted_target(REDIS_URL), "Set MJOBS_T11_REDIS_URL to disposable loopback Redis DB 1+")
+_SKIP_REASON = _skip_reason(REDIS_URL)
+
+
+@unittest.skipIf(_SKIP_REASON is not None, _SKIP_REASON or "")
 class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
     def setUp(self):
         admitted = _admitted_target(REDIS_URL)
         if admitted is None:
             self.skipTest("MJOBS_T11_REDIS_URL is not an admitted disposable loopback DB")
         self.redis = Redis.from_url(REDIS_URL, socket_connect_timeout=2, socket_timeout=2)
-        try:
-            self.redis.ping()
-        except RedisError as error:
-            self.redis.close()
-            self.skipTest(f"isolated Redis prerequisite is unreachable: {type(error).__name__}")
         self.addCleanup(self.redis.close)
+        # An explicitly admitted target is an opt-in, not a best-effort probe:
+        # an unreachable fixture must fail rather than turn into a silent skip.
+        self.redis.ping()
         self.queue = Queue(QUEUES["DISCOVER"], connection=self.redis)
         registries = (
             StartedJobRegistry(queue=self.queue), FailedJobRegistry(queue=self.queue),
@@ -647,8 +659,8 @@ class RqAckRedisReconnectRecoveryTests(unittest.TestCase):
         before = _effect_snapshot(self.database_url, self.profile_id)
         marker_prefix = str(self.root / "reconnect")
         release_first = str(self.root / "release-stale-attempt")
-        _backend_host, database = _admitted_target(REDIS_URL)
-        proxy = _RedisDisconnectProxy("127.0.0.1", 6379, database)
+        backend_host, backend_port, database = _admitted_target(REDIS_URL)
+        proxy = _RedisDisconnectProxy(backend_host, backend_port, database)
         self.addCleanup(proxy.close)
         job = self._enqueue(f"{TASK_MODULE}.rq_reconnect_attempt", marker_prefix, release_first)
         # The production loop may naturally exit on Redis loss. Retain its
