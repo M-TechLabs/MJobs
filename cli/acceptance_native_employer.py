@@ -167,7 +167,9 @@ def child_binding(store, profile_id, profile_version, run_id):
         _active_are_owned(connection, {parent['id'], child['id']} if child else {parent['id']})
         if child is None:
             return {'state': 'ABSENT'}
-        return {'state': 'BOUND', 'operation_id': child['id'], 'params_sha256': canonical_digest(child['params'])}
+        from services.operations.progress import operation_public_record
+        public_params = operation_public_record(dict(child))['params']
+        return {'state': 'BOUND', 'operation_id': child['id'], 'public_params': public_params}
 
 
 def _read_proof(connection, parent, request, child):
