@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from datetime import datetime
+import re
 
 from fastapi import APIRouter, Depends, HTTPException, Query, Request
 from pydantic import TypeAdapter, ValidationError
@@ -9,6 +10,12 @@ from sqlalchemy.exc import NoResultFound
 
 
 _SELECTORS = frozenset({"start_at", "end_at"})
+_ISO_WINDOW_VALUE = re.compile(
+    r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
+    r"(?:[Tt ][0-9]{2}:[0-9]{2}"
+    r"(?::[0-9]{2}(?:[.,][0-9]+)?)?"
+    r"(?:[Zz]|[+-][0-9]{2}:?[0-9]{2})?)?"
+)
 _DATETIME_QUERY_ADAPTER = TypeAdapter(datetime)
 
 
@@ -26,6 +33,8 @@ def _validate_campaign_analytics_query(request: Request) -> None:
     ):
         raise _invalid_query()
     for _, value in items:
+        if _ISO_WINDOW_VALUE.fullmatch(value) is None:
+            raise _invalid_query()
         try:
             _DATETIME_QUERY_ADAPTER.validate_python(value)
         except ValidationError:

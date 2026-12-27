@@ -98,6 +98,14 @@ class CampaignAnalyticsQueryContractTests(unittest.TestCase):
             "?start_at=2026-10-08T00:00:00Z&start_at=not-a-date",
             "?start_at=not-a-date&start_at=2026-10-08T00:00:00Z",
             "?start_at=2026-10-08T00:00:00Z&end_at=bogus",
+            "?start_at=7",
+            "?start_at=0",
+            "?end_at=-1",
+            "?start_at=1760000000",
+            "?start_at=1760000000.5",
+            "?start_at=%2B1760000000",
+            "?start_at=20261008",
+            "?start_at=7&end_at=2026-10-08T23:59:59Z",
         ]
         for query in invalid_queries:
             with self.subTest(query=query):
@@ -110,9 +118,12 @@ class CampaignAnalyticsQueryContractTests(unittest.TestCase):
                 self.assertNotIn("campaigns", response.json())
                 self.assertNotIn("not-a-date", response.text)
                 self.assertNotIn("bogus", response.text)
+                self.assertNotIn("1760000000", response.text)
+                self.assertNotIn("1970-01-01", response.text)
 
         for query in (
             "?start_at=2026-10-08T00:00:00",
+            "?start_at=2026-10-08",
             "?start_at=2026-10-09T00:00:00Z&end_at=2026-10-08T00:00:00Z",
         ):
             with self.subTest(query=query):
@@ -184,6 +195,45 @@ class CampaignAnalyticsQueryContractTests(unittest.TestCase):
         })
         self.assertEqual(outside.status_code, 200, outside.text)
         self.assertEqual(outside.json()["campaigns"], [])
+
+    def test_valid_window_compatibility_preserves_iso_bounds_and_offsets(self):
+        endpoint = "/profiles/fixture/campaign-analytics"
+        inclusive = self.client.get(endpoint, params={
+            "start_at": "2026-10-08T17:30:00+05:30",
+            "end_at": "2026-10-08T07:00:00-05:00",
+        })
+        self.assertEqual(inclusive.status_code, 200, inclusive.text)
+        self.assertEqual(inclusive.json()["window"], {
+            "start_at": "2026-10-08T12:00:00.000000+00:00",
+            "end_at": "2026-10-08T12:00:00.000000+00:00",
+        })
+        campaign, = inclusive.json()["campaigns"]
+        self.assertEqual(campaign["discovered_jobs"], 2)
+        self.assertEqual(campaign["sample_sizes"]["search_runs"], 1)
+
+        fractional = self.client.get(endpoint, params={
+            "start_at": "2026-10-08t00:00:00.123456z",
+            "end_at": "2026-10-08 23:59:59,654321Z",
+        })
+        self.assertEqual(fractional.status_code, 200, fractional.text)
+        self.assertEqual(fractional.json()["window"], {
+            "start_at": "2026-10-08T00:00:00.123456+00:00",
+            "end_at": "2026-10-08T23:59:59.654321+00:00",
+        })
+        campaign, = fractional.json()["campaigns"]
+        self.assertEqual(campaign["discovered_jobs"], 2)
+        self.assertEqual(campaign["sample_sizes"]["search_runs"], 1)
+
+        reversed_offsets = self.client.get(endpoint, params={
+            "start_at": "2026-10-08T17:30:01+05:30",
+            "end_at": "2026-10-08T06:59:59-05:00",
+        })
+        self.assertEqual(reversed_offsets.status_code, 422,
+                         reversed_offsets.text)
+        self.assertEqual(
+            reversed_offsets.json()["detail"],
+            {"code": "CAMPAIGN_ANALYTICS_WINDOW_INVALID"},
+        )
 
 
 if __name__ == "__main__":
