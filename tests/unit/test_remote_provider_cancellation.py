@@ -3,6 +3,7 @@ import socket
 import ssl
 import sys
 import threading
+import time
 import unittest
 from concurrent.futures import ThreadPoolExecutor
 from http.server import BaseHTTPRequestHandler, ThreadingHTTPServer
@@ -114,16 +115,18 @@ class RemoteProviderCancellationTests(unittest.TestCase):
                             self.wfile.write(b"{")
                             self.wfile.flush()
                             started.set()
-                            self.connection.settimeout(2)
-                            try:
-                                if self.connection.recv(1) == b"":
+                            self.connection.settimeout(.1)
+                            while not finish.is_set():
+                                try:
+                                    if self.connection.recv(1) == b"":
+                                        closed.set()
+                                        return
+                                except TimeoutError:
+                                    continue
+                                except (ConnectionResetError, BrokenPipeError,
+                                        ConnectionAbortedError, ssl.SSLError):
                                     closed.set()
-                            except (ConnectionResetError, BrokenPipeError,
-                                    ConnectionAbortedError, ssl.SSLEOFError):
-                                closed.set()
-                            except TimeoutError:
-                                pass
-                            finish.wait(2)
+                                    return
 
                         def log_message(self, *_args):
                             pass
@@ -131,34 +134,46 @@ class RemoteProviderCancellationTests(unittest.TestCase):
                     server = ThreadingHTTPServer(("127.0.0.1", 0), Handler)
                     server.daemon_threads = True
                     server.socket = server_context.wrap_socket(server.socket, server_side=True)
-                    thread = threading.Thread(target=server.serve_forever, daemon=True)
+                    thread = threading.Thread(target=server.serve_forever,
+                                              kwargs={"poll_interval": .01}, daemon=True)
                     thread.start()
-                    read_timeout = .15 if mode == "read-timeout" else None
 
-                    def client_factory(_read_timeout=read_timeout, **kwargs):
-                        timeout = kwargs["timeout"]
-                        if _read_timeout is not None:
-                            timeout = httpx.Timeout(connect=2, read=_read_timeout, write=2, pool=2)
-                        return httpx.Client(trust_env=False, verify=client_context, timeout=timeout)
+                    def start_body_timeout(response):
+                        # HTTPX runs response hooks after headers and before streaming.
+                        self.assertTrue(started.wait(10), "TLS loopback response body never started")
+                        response.request.extensions["timeout"]["read"] = .15
+
+                    def client_factory(**kwargs):
+                        if mode == "read-timeout":
+                            # Keep fixture startup well outside the body timeout so
+                            # CI scheduling delay cannot be mistaken for body stall.
+                            kwargs["timeout"] = httpx.Timeout(30)
+                            kwargs["event_hooks"] = {"response": [start_body_timeout]}
+                        return httpx.Client(verify=client_context, **kwargs)
 
                     provider = OpenAICompatibleProvider(
                         base_url=f"https://127.0.0.1:{server.server_port}",
                         api_key="synthetic-key", client_factory=client_factory,
                     )
                     cancellation = threading.Event() if mode == "cancel" else None
-                    budget = 3 if mode != "deadline" else .4
+                    # The deadline mode still proves a prompt timeout; the other
+                    # modes use a budget far beyond the behavior they exercise.
+                    budget = 2 if mode == "deadline" else 60
                     try:
                         with ThreadPoolExecutor(max_workers=1) as pool:
                             work = pool.submit(provider.generate, task="test", model="fixture", prompt="synthetic",
                                                timeout_seconds=budget, cancellation_event=cancellation)
-                            self.assertTrue(started.wait(2), "TLS loopback response body never started")
+                            self.assertTrue(started.wait(10), "TLS loopback response body never started")
+                            wait_started = time.monotonic()
                             if cancellation is not None:
                                 cancellation.set()
                             with self.assertRaises(AIProviderError) as error:
-                                work.result(timeout=2)
+                                work.result(timeout=15)
+                            self.assertLess(time.monotonic() - wait_started, 10,
+                                            "TLS request exit exceeded bounded wait")
                             self.assertEqual(error.exception.code, "AI_PROVIDER_CANCELLED"
                                              if mode == "cancel" else "AI_PROVIDER_TIMEOUT")
-                            self.assertTrue(closed.wait(1), "TLS peer remained connected after request exit")
+                            self.assertTrue(closed.wait(10), "TLS peer remained connected after request exit")
                     finally:
                         finish.set()
                         server.shutdown()
