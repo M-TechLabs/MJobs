@@ -21,6 +21,14 @@ function profileSegment(profileId: string): string {
   return encodeURIComponent(value);
 }
 
+function selectedProfileSegment(profileId: string): { value: string; invalid: boolean } {
+  try {
+    return { value: profileSegment(profileId), invalid: false };
+  } catch {
+    return { value: '', invalid: true };
+  }
+}
+
 export function localReviewDay(now = new Date()): string {
   const part = (value: number) => String(value).padStart(2, '0');
   return `${now.getFullYear()}-${part(now.getMonth() + 1)}-${part(now.getDate())}`;
@@ -35,17 +43,20 @@ export function nextLocalMidnight(now = new Date()): string {
   return new Date(now.getFullYear(), now.getMonth(), now.getDate() + 1, 0, 0, 0, 0).toISOString();
 }
 
-function validBatch(value: unknown, profileVersion?: string): DailyReviewBatch {
+function validBatch(value: unknown, profileVersion?: string, profileId?: string): DailyReviewBatch {
   if (!value || typeof value !== 'object' || Array.isArray(value)) throw new Error('Invalid daily inbox response.');
   const row = value as Record<string, unknown>;
+  const cutoffStart = typeof row.cutoff_start === 'string' ? Date.parse(row.cutoff_start) : NaN;
+  const cutoffEnd = typeof row.cutoff_end === 'string' ? Date.parse(row.cutoff_end) : NaN;
   if (typeof row.profile_version !== 'string' || !/^[0-9a-f]{64}$/.test(row.profile_version) ||
       (profileVersion && row.profile_version !== profileVersion) ||
+      (profileId !== undefined && row.profile_id !== undefined && row.profile_id !== profileId) ||
       typeof row.day !== 'string' || !/^\d{4}-\d{2}-\d{2}$/.test(row.day) ||
       typeof row.timezone !== 'string' || !row.timezone || row.timezone.length > 128 ||
       (row.candidate_scan_truncated !== undefined && typeof row.candidate_scan_truncated !== 'boolean') ||
-      typeof row.cutoff_start !== 'string' || !Number.isFinite(Date.parse(row.cutoff_start)) ||
-      typeof row.cutoff_end !== 'string' || !Number.isFinite(Date.parse(row.cutoff_end)) ||
-      typeof row.has_more !== 'boolean' || !Array.isArray(row.items) || row.items.length > 100) {
+      !Number.isFinite(cutoffStart) || !Number.isFinite(cutoffEnd) || cutoffEnd < cutoffStart ||
+      typeof row.has_more !== 'boolean' || !Array.isArray(row.items) || row.items.length > 100 ||
+      (row.has_more === true && row.items.length === 0)) {
     throw new Error('Invalid daily inbox response.');
   }
   const seen = new Set<string>();
@@ -86,10 +97,14 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
   const [refreshToken, setRefreshToken] = useState(0);
   const [state, setState] = useState<ViewState>({ scope: '', generation: 0, batch: null, loading: false, error: null });
   const generation = useRef(0);
+  const loadSequence = useRef(0);
   const activeScope = useRef('');
   const renderedScope = useRef<{ key: string | null; epoch: number }>({ key: null, epoch: 0 });
   const controllers = useRef(new Map<string, Set<AbortController>>());
-  const profile = profileId ? profileSegment(profileId) : '';
+  const decisionVersion = useRef(0);
+  const selection = profileId ? selectedProfileSegment(profileId) : { value: '', invalid: false };
+  const profile = selection.value;
+  const profileInvalid = selection.invalid;
   const day = localReviewDay();
   const timezone = localReviewTimezone();
   const scopeKey = profile ? JSON.stringify([profileId, day, timezone]) : '';
@@ -101,15 +116,19 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
   activeScope.current = scope;
 
   const load = useCallback(async (wantedScope: string, profileValue: string, signal: AbortSignal) => {
+    if (signal.aborted) throw new DOMException('Daily inbox scope changed.', 'AbortError');
     const params = new URLSearchParams({ day, timezone, limit: '25' });
     const value = await request(`/profiles/${profileValue}/daily-review-inbox?${params}`, { signal });
-    const batch = validBatch(value);
+    if (signal.aborted) throw new DOMException('Daily inbox scope changed.', 'AbortError');
+    const batch = validBatch(value, undefined, decodeURIComponent(profileValue));
     if (batch.day !== day || batch.timezone !== timezone) throw new Error('Daily inbox scope did not match the request.');
     return { scope: wantedScope, batch } satisfies LoadedBatch;
   }, [day, request, timezone]);
 
   useEffect(() => {
-    const requestGeneration = ++generation.current;
+    const requestGeneration = generation.current;
+    const loadRequest = ++loadSequence.current;
+    const observedDecisionVersion = decisionVersion.current;
     if (!profile || !scope) {
       setState({ scope: '', generation: requestGeneration, batch: null, loading: false, error: null });
       return;
@@ -120,19 +139,33 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     controllers.current.set(scope, owned);
     setState({ scope, generation: requestGeneration, batch: null, loading: true, error: null });
     void load(scope, profile, controller.signal).then(result => {
-      if (!controller.signal.aborted && generation.current === requestGeneration && activeScope.current === scope) {
+      if (!controller.signal.aborted && loadSequence.current === loadRequest &&
+          activeScope.current === scope && decisionVersion.current === observedDecisionVersion) {
         setState({ scope, generation: requestGeneration, batch: result.batch, loading: false, error: null });
       }
     }).catch(() => {
-      if (generation.current === requestGeneration && activeScope.current === scope && !controller.signal.aborted) {
+      if (loadSequence.current === loadRequest && activeScope.current === scope &&
+          !controller.signal.aborted && decisionVersion.current === observedDecisionVersion) {
         setState({ scope, generation: requestGeneration, batch: null, loading: false, error: 'Daily matched jobs could not be loaded. Retry the request.' });
       }
     });
     return () => {
+      controller.abort();
+      const current = controllers.current.get(scope);
+      if (current) {
+        current.delete(controller);
+        if (current.size === 0) controllers.current.delete(scope);
+      }
+    };
+  }, [load, profile, refreshToken, scope]);
+
+  useEffect(() => {
+    if (!scope) return;
+    return () => {
       for (const requestController of controllers.current.get(scope) ?? []) requestController.abort();
       controllers.current.delete(scope);
     };
-  }, [load, profile, refreshToken, scope]);
+  }, [scope]);
 
   const onDecision = useCallback(async (selectedProfile: string, jobId: string,
     decision: DailyReviewDecisionRequest): Promise<void> => {
@@ -146,34 +179,44 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
         current.day !== decision.day || current.timezone !== decision.timezone ||
         !current.items.some(item => item.job_id === jobId)) throw new Error('Daily inbox item is no longer current.');
 
+    decisionVersion.current += 1;
     const controller = new AbortController();
     const owned = controllers.current.get(expectedScope) ?? new Set<AbortController>();
     owned.add(controller);
     controllers.current.set(expectedScope, owned);
-    const receipt = await request(
-      `/profiles/${profileSegment(selectedProfile)}/daily-review-inbox/${encodeURIComponent(jobId)}/decision`,
-      { method: 'PUT', signal: controller.signal, body: JSON.stringify(decision) },
-    ) as {status: string; snooze_until: string | null; timestamp: string};
-    if (controller.signal.aborted || generation.current !== expectedGeneration || activeScope.current !== expectedScope) {
-      throw new DOMException('Daily inbox scope changed.', 'AbortError');
-    }
-    const snoozeMatches = decision.status === 'REVIEWED'
-      ? receipt.snooze_until === null
-      : typeof receipt.snooze_until === 'string' && typeof decision.snooze_until === 'string' &&
-        Date.parse(receipt.snooze_until) === Date.parse(decision.snooze_until);
-    if (receipt.status !== decision.status || !snoozeMatches || !Number.isFinite(Date.parse(receipt.timestamp))) {
-      throw new Error('Daily inbox decision readback did not match.');
-    }
+    try {
+      const receipt = await request(
+        `/profiles/${profileSegment(selectedProfile)}/daily-review-inbox/${encodeURIComponent(jobId)}/decision`,
+        { method: 'PUT', signal: controller.signal, body: JSON.stringify(decision) },
+      ) as {status: string; snooze_until: string | null; timestamp: string};
+      if (controller.signal.aborted || generation.current !== expectedGeneration || activeScope.current !== expectedScope) {
+        throw new DOMException('Daily inbox scope changed.', 'AbortError');
+      }
+      const snoozeMatches = decision.status === 'REVIEWED'
+        ? receipt.snooze_until === null
+        : typeof receipt.snooze_until === 'string' && typeof decision.snooze_until === 'string' &&
+          Date.parse(receipt.snooze_until) === Date.parse(decision.snooze_until);
+      if (receipt.status !== decision.status || !snoozeMatches || !Number.isFinite(Date.parse(receipt.timestamp))) {
+        throw new Error('Daily inbox decision readback did not match.');
+      }
 
-    const latest = await load(expectedScope, profileSegment(selectedProfile), controller.signal);
-    if (controller.signal.aborted || generation.current !== expectedGeneration || activeScope.current !== expectedScope) {
-      throw new DOMException('Daily inbox scope changed.', 'AbortError');
+      const latest = await load(expectedScope, profileSegment(selectedProfile), controller.signal);
+      if (controller.signal.aborted || generation.current !== expectedGeneration || activeScope.current !== expectedScope) {
+        throw new DOMException('Daily inbox scope changed.', 'AbortError');
+      }
+      if (latest.batch.profile_version !== decision.expected_profile_version ||
+          latest.batch.items.some(item => item.job_id === jobId)) {
+        throw new Error('Daily inbox decision was not reflected in the current batch.');
+      }
+      decisionVersion.current += 1;
+      setState({ scope: expectedScope, generation: expectedGeneration, batch: latest.batch, loading: false, error: null });
+    } finally {
+      const current = controllers.current.get(expectedScope);
+      if (current) {
+        current.delete(controller);
+        if (current.size === 0) controllers.current.delete(expectedScope);
+      }
     }
-    if (latest.batch.profile_version !== decision.expected_profile_version ||
-        latest.batch.items.some(item => item.job_id === jobId)) {
-      throw new Error('Daily inbox decision was not reflected in the current batch.');
-    }
-    setState({ scope: expectedScope, generation: expectedGeneration, batch: latest.batch, loading: false, error: null });
   }, [load, profileId, request, scope, state]);
 
   const refresh = useCallback(() => setRefreshToken(value => value + 1), []);
@@ -184,6 +227,14 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     onClick={refresh}
   >Refresh daily inbox</Button>;
 
+  if (profileInvalid) return <section className="daily-inbox-section" aria-label="Daily matched jobs inbox">
+    <div className="ledger-section-heading"><div><h2>Daily matched jobs</h2></div></div>
+    <ErrorState
+      title="Daily inbox unavailable"
+      problem="The selected profile is not valid for the daily inbox."
+      recovery="Select a valid profile to load its inbox."
+    />
+  </section>;
   if (!profile) return <section className="daily-inbox-section" aria-label="Daily matched jobs inbox">
     <div className="ledger-section-heading"><div><h2>Daily matched jobs</h2></div></div>
     <EmptyState title="No profile selected" reason="Select a profile to load its inbox." />

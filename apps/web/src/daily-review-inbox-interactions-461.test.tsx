@@ -1,0 +1,197 @@
+// @vitest-environment jsdom
+import React, { act } from 'react';
+import { createRoot, type Root } from 'react-dom/client';
+import { fireEvent, getByRole, getByText, queryByRole, queryByText } from '@testing-library/dom';
+import { afterEach, beforeEach, describe, expect, it, vi } from 'vitest';
+import {
+  DailyReviewInboxConnected,
+  localReviewDay,
+  localReviewTimezone,
+} from './daily-review-inbox-connected';
+
+const VERSION_A = 'a'.repeat(64);
+
+function makeItem(overrides: Record<string, unknown> = {}) {
+  return {
+    job_id: 'job-interaction-1',
+    kind: 'NEW_MATCH',
+    event_at: '2026-12-27T10:00:00+00:00',
+    title: 'Synthetic Interactions Engineer',
+    company: 'Synthetic Interactions Co',
+    match_rationale: ['Python matches approved evidence'],
+    source_evidence: [
+      { source: 'Synthetic board', url: 'https://jobs.example.invalid/interaction-1', posted_at: '2026-12-27' },
+    ],
+    unknowns: ['Compensation band not provided'],
+    ...overrides,
+  };
+}
+
+function makeBatch(overrides: Record<string, unknown> = {}) {
+  return {
+    profile_version: VERSION_A,
+    day: localReviewDay(),
+    timezone: localReviewTimezone(),
+    cutoff_start: '2026-12-27T00:00:00+00:00',
+    cutoff_end: '2026-12-27T23:59:59+00:00',
+    has_more: false,
+    items: [makeItem()],
+    ...overrides,
+  };
+}
+
+let container: HTMLDivElement;
+let root: Root | null;
+
+beforeEach(() => {
+  vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
+  let seq = 0;
+  vi.stubGlobal('crypto', { randomUUID: () => `interaction-req-${++seq}` });
+  container = document.createElement('div');
+  document.body.append(container);
+  root = createRoot(container);
+});
+
+afterEach(async () => {
+  if (root) await act(async () => root!.unmount());
+  root = null;
+  container.remove();
+  vi.unstubAllGlobals();
+  vi.restoreAllMocks();
+});
+
+async function render(profileId: string, request: (path: string, init?: RequestInit) => Promise<unknown>) {
+  await act(async () => {
+    root!.render(<DailyReviewInboxConnected profileId={profileId} request={request} />);
+  });
+}
+
+async function click(element: HTMLElement) {
+  await act(async () => {
+    fireEvent.click(element);
+  });
+}
+
+function inbox() {
+  return getByRole(container, 'region', { name: 'Daily matched jobs inbox' });
+}
+
+async function flushPromises(turns = 6) {
+  for (let index = 0; index < turns; index += 1) await Promise.resolve();
+}
+
+describe('daily review inbox interaction gaps (#461)', () => {
+  it('keeps a pending decision owned across refresh and ignores a late stale refresh batch', async () => {
+    const batch = makeBatch();
+    let resolvePut!: (value: unknown) => void;
+    const pendingPut = new Promise<unknown>(resolve => { resolvePut = resolve; });
+    let writeSignal: AbortSignal | undefined;
+    let resolveRefresh!: (value: unknown) => void;
+    const pendingRefresh = new Promise<unknown>(resolve => { resolveRefresh = resolve; });
+    let getCount = 0;
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') {
+        writeSignal = init.signal ?? undefined;
+        return pendingPut;
+      }
+      getCount += 1;
+      if (getCount === 1) return Promise.resolve(batch);
+      if (getCount === 2) return pendingRefresh;
+      return Promise.resolve({ ...batch, items: [] });
+    });
+
+    await render('profile-a', request);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    expect(writeSignal?.aborted).toBe(false);
+
+    await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
+    expect(getCount).toBe(2);
+    expect(writeSignal?.aborted).toBe(false);
+
+    await act(async () => {
+      resolvePut({ status: 'REVIEWED', snooze_until: null, timestamp: new Date().toISOString() });
+      await flushPromises();
+    });
+    expect(getCount).toBe(3);
+    expect(getByText(inbox(), 'No new matched jobs or review items in this daily window.')).toBeTruthy();
+    expect(queryByRole(inbox(), 'alert')).toBeNull();
+
+    await act(async () => {
+      resolveRefresh(batch);
+      await flushPromises();
+    });
+    expect(getByText(inbox(), 'No new matched jobs or review items in this daily window.')).toBeTruthy();
+    expect(queryByText(inbox(), 'Synthetic Interactions Engineer')).toBeNull();
+  });
+
+  it('fails closed on an inverted cutoff window or a has_more batch without items', async () => {
+    const cases = [
+      {
+        label: 'inverted cutoff',
+        value: makeBatch({
+          cutoff_start: '2026-12-27T23:59:59+00:00',
+          cutoff_end: '2026-12-27T00:00:00+00:00',
+        }),
+      },
+      {
+        label: 'has_more without items',
+        value: makeBatch({ has_more: true, items: [] }),
+      },
+    ];
+    for (const testCase of cases) {
+      const request = vi.fn(async (): Promise<unknown> => testCase.value);
+      await render('profile-a', request);
+      const region = inbox();
+      expect(getByText(region, 'Daily inbox unavailable'), testCase.label).toBeTruthy();
+      expect(getByRole(region, 'alert').textContent, testCase.label).toContain(
+        'Daily matched jobs could not be loaded. Retry the request.',
+      );
+      expect(queryByText(region, 'Synthetic Interactions Engineer'), testCase.label).toBeNull();
+      await render('', request);
+    }
+  });
+
+  it('rejects a batch that explicitly carries a different profile_id but accepts the matching one', async () => {
+    const foreign = makeBatch({ profile_id: 'other-profile' });
+    const foreignRequest = vi.fn(async (): Promise<unknown> => foreign);
+    await render('profile-a', foreignRequest);
+    const foreignRegion = inbox();
+    expect(getByText(foreignRegion, 'Daily inbox unavailable')).toBeTruthy();
+    expect(queryByText(foreignRegion, 'Synthetic Interactions Engineer')).toBeNull();
+
+    const selected = makeBatch({ profile_id: 'profile-a' });
+    const selectedRequest = vi.fn(async (): Promise<unknown> => selected);
+    await render('profile-a', selectedRequest);
+    expect(getByText(inbox(), 'Synthetic Interactions Engineer')).toBeTruthy();
+  });
+
+  it('fails closed for an invalid selected profile without throwing or issuing requests', async () => {
+    const request = vi.fn(async (): Promise<unknown> => makeBatch());
+    for (const invalidProfile of [' profile-a ', 'bad/profile', 'bad\nprofile', 'x'.repeat(129)]) {
+      await render(invalidProfile, request);
+      const region = inbox();
+      expect(getByRole(region, 'alert').textContent, invalidProfile).toContain(
+        'The selected profile is not valid for the daily inbox.',
+      );
+      expect(queryByText(region, 'Synthetic Interactions Engineer'), invalidProfile).toBeNull();
+      await render('', request);
+    }
+    expect(request).not.toHaveBeenCalled();
+  });
+
+  it('recovers from an initial load failure when Retry is clicked', async () => {
+    let failing = true;
+    const batch = makeBatch();
+    const request = vi.fn(async (): Promise<unknown> => {
+      if (failing) throw new Error('temporary synthetic failure');
+      return batch;
+    });
+    await render('profile-a', request);
+    const region = inbox();
+    expect(getByText(region, 'Daily inbox unavailable')).toBeTruthy();
+    failing = false;
+    await click(getByRole(region, 'button', { name: 'Retry' }));
+    expect(getByText(inbox(), 'Synthetic Interactions Engineer')).toBeTruthy();
+    expect(request).toHaveBeenCalledTimes(2);
+  });
+});
