@@ -1,0 +1,132 @@
+"""Fail-closed campaign analytics query selector contract."""
+from copy import deepcopy
+from pathlib import Path
+import tempfile
+import unittest
+
+from fastapi.testclient import TestClient
+
+from apps.api.main import create_app
+from packages.persistence.store import Store
+from services.discovery.search_history import record_search_history
+from tests.integration.test_spine import PROFILE
+
+
+class CampaignAnalyticsQueryContractTests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(
+            prefix="mjobs-campaign-query-460-",
+        )
+        self.addCleanup(self.temp.cleanup)
+        self.root = Path(self.temp.name)
+        self.store = Store(
+            f"sqlite:///{(self.root / 'campaign-query.db').as_posix()}",
+        )
+        self.addCleanup(self.store.engine.dispose)
+        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
+        self.store.save_profile(deepcopy(PROFILE))
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root,
+            operation_mode="FIXTURE",
+        ))
+        self.addCleanup(self.client.close)
+        record_search_history(self.store, self._run(
+            "in-window", finished_at="2026-10-08T12:00:00Z", new_jobs=2,
+        ))
+        record_search_history(self.store, self._run(
+            "after-window", finished_at="2026-10-10T12:00:00Z", new_jobs=9,
+        ))
+
+    def _run(self, run_id, *, finished_at, new_jobs):
+        return {
+            "run_id": run_id,
+            "profile_id": "fixture",
+            "source": "feed-a",
+            "query": "systems administrator",
+            "filters": {"remote": "REQUIRED"},
+            "started_at": finished_at[:10] + "T11:55:00Z",
+            "finished_at": finished_at,
+            "status": "COMPLETED",
+            "results": 3,
+            "new_jobs": new_jobs,
+            "duplicates": 1,
+            "errors": [],
+            "campaign_id": "search-a",
+            "campaign_snapshot": {
+                "id": "search-a",
+                "name": "Systems roles",
+                "criteria": {"include_titles": ["Systems Administrator"]},
+                "source_ids": ["feed-a"],
+                "updated_at": "2026-10-07T09:00:00Z",
+            },
+        }
+
+    def test_rejects_unknown_and_duplicate_window_selectors_fail_closed(self):
+        endpoint = "/profiles/fixture/campaign-analytics"
+        valid = self.client.get(endpoint, params={
+            "start_at": "2026-10-08T00:00:00Z",
+            "end_at": "2026-10-08T23:59:59Z",
+        })
+        self.assertEqual(valid.status_code, 200, valid.text)
+        report = valid.json()
+        self.assertEqual(report["window"], {
+            "start_at": "2026-10-08T00:00:00.000000+00:00",
+            "end_at": "2026-10-08T23:59:59.000000+00:00",
+        })
+        self.assertEqual(len(report["campaigns"]), 1)
+        self.assertEqual(report["campaigns"][0]["discovered_jobs"], 2)
+        self.assertEqual(
+            report["campaigns"][0]["sample_sizes"]["search_runs"], 1,
+        )
+
+        invalid_queries = [
+            "?start_date=2026-10-08T00:00:00Z",
+            "?start_at=2026-10-08T00:00:00Z&start_date=2026-10-08T00:00:00Z",
+            "?startAt=2026-10-08T00:00:00Z",
+            "?profile_id=other",
+            "?days=7",
+            "?start_at=2026-10-08T00:00:00Z&profile_id=other",
+            "?start_at=2026-10-08T00:00:00Z&start_at=2026-10-09T00:00:00Z",
+            "?start_at=2026-10-08T00:00:00Z&start_at=2026-10-08T00:00:00Z",
+            "?end_at=2026-10-08T23:59:59Z&end_at=2026-10-09T23:59:59Z",
+        ]
+        for query in invalid_queries:
+            with self.subTest(query=query):
+                response = self.client.get(endpoint + query)
+                self.assertEqual(response.status_code, 422, response.text)
+                self.assertEqual(
+                    response.json()["detail"],
+                    {"code": "CAMPAIGN_ANALYTICS_REQUEST_INVALID"},
+                )
+                self.assertNotIn("campaigns", response.json())
+
+        missing_with_unknown = self.client.get(
+            "/profiles/missing/campaign-analytics?start_date=2026-10-08T00:00:00Z",
+        )
+        self.assertEqual(missing_with_unknown.status_code, 422)
+        self.assertEqual(
+            missing_with_unknown.json()["detail"],
+            {"code": "CAMPAIGN_ANALYTICS_REQUEST_INVALID"},
+        )
+        self.assertEqual(
+            self.client.get("/profiles/missing/campaign-analytics").status_code,
+            404,
+        )
+
+        open_ended = self.client.get(
+            endpoint, params={"end_at": "2026-10-08T23:59:59Z"},
+        )
+        self.assertEqual(open_ended.status_code, 200, open_ended.text)
+        self.assertEqual(open_ended.json()["window"], {
+            "start_at": None,
+            "end_at": "2026-10-08T23:59:59.000000+00:00",
+        })
+        self.assertEqual(open_ended.json()["campaigns"][0]["discovered_jobs"], 2)
+        self.assertEqual(
+            open_ended.json()["campaigns"][0]["sample_sizes"]["search_runs"], 1,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

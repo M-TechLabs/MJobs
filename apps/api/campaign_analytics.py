@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from datetime import datetime
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from sqlalchemy.exc import NoResultFound
 
 
@@ -13,11 +13,20 @@ def create_campaign_analytics_router(store) -> APIRouter:
     @router.get("/profiles/{profile_id}/campaign-analytics")
     def read_campaign_analytics(
         profile_id: str,
+        request: Request,
         start_at: datetime | None = Query(default=None),
         end_at: datetime | None = Query(default=None),
     ):
         from services.discovery.campaign_analytics import campaign_analytics
 
+        selectors = {"start_at", "end_at"}
+        query_keys = [key for key, _ in request.query_params.multi_items()]
+        if any(key not in selectors for key in query_keys) or any(
+            len(request.query_params.getlist(key)) > 1 for key in selectors
+        ):
+            raise HTTPException(
+                422, detail={"code": "CAMPAIGN_ANALYTICS_REQUEST_INVALID"},
+            )
         try:
             return campaign_analytics(
                 store, profile_id, start_at=start_at, end_at=end_at,
