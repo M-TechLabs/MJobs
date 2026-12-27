@@ -1076,12 +1076,9 @@ def execute_operation(operation_id, *, registry_module=None,
                             enrollment_guard.typed_route_intent = True
                         discovery_kwargs["enrollment_guard"] = enrollment_guard
                     if source_broken_dispatch:
-                        def enrollment_guard(connection):
-                            return authorize_source_broken_rediscovery(
-                                store, operation, connection=connection,
-                            )
-                        enrollment_guard.source_broken_collector_id = (
-                            params["source_broken_collector_id"])
+                        from services.company_discovery.source_failure import SourceBrokenEnrollmentGuard
+                        enrollment_guard = SourceBrokenEnrollmentGuard(store, operation)
+                        discovery_kwargs["preserve_source_id"] = enrollment_guard.source_id
                         discovery_kwargs["enrollment_guard"] = enrollment_guard
                     result = discover_company_source(store, params["candidate"], client, **discovery_kwargs)
                 finally:

@@ -514,6 +514,23 @@ def enroll_public_ats(store, candidate, resolved, career_url, html, *, profile_i
         tenant = tenants.pop()
     endpoint = _endpoint(tenant,provider)
     check()
+    from services.company_discovery.source_failure import SourceBrokenEnrollmentGuard
+    if isinstance(enrollment_guard, SourceBrokenEnrollmentGuard):
+        # Rediscovery can validate and collect the existing source. New board
+        # enrollment would exceed the authority granted by its failure trigger.
+        with store.engine.begin() as connection:
+            if connection.dialect.name == 'sqlite':
+                connection.exec_driver_sql('BEGIN IMMEDIATE')
+            receipt = enrollment_guard.bind_ats(
+                connection, company_id=resolved['company_id'], provider=provider,
+                tenant=tenant, career_url=career_url, endpoint=endpoint)
+        check()
+        result = collect_source(
+            store, receipt['source_broken_collector_id'], profile_id, profile_version,
+            check=check, import_guard=enrollment_guard, collection_operation=collection_operation)
+        return {'company': resolved, 'company_source_id': receipt['company_source_id'],
+                'provider': provider, 'tenant': tenant, 'careers_url': career_url, 'endpoint': endpoint,
+                'jobs_enumerated': result['jobs_seen'], 'jobs_imported': result['jobs_seen']}
     verified_domain_attempt = None
     with store.engine.begin() as connection:
         if connection.dialect.name == 'sqlite':

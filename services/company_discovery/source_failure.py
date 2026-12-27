@@ -19,7 +19,7 @@ from sqlalchemy.exc import NoResultFound
 
 from packages.domain.operation_errors import source_collection_error_category
 from packages.persistence import models as m
-from packages.persistence.store import identity
+from packages.persistence.store import identity, now
 from services.automation.global_switches import company_discovery_profile_enabled
 from services.company_discovery.public_client import PublicFetchError
 from services.company_discovery.public_resolution import resolve_public_company
@@ -57,6 +57,7 @@ _CONFLICTING_KEYS = (
 )
 _FAILURE_KINDS = frozenset({"STRUCTURAL", "RETRYABLE"})
 _QUEUED_ACTION = "COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED"
+_ENROLLED_ACTION = "COMPANY_SOURCE_DISCOVERED"
 
 
 class SourceBrokenAuthorizationError(PublicFetchError):
@@ -83,10 +84,12 @@ def _personal(connection):
         m.workspace_identity.c.id == "workspace")).scalar_one_or_none() == "PERSONAL"
 
 
+def _canonical_json(value):
+    return json.dumps(value, sort_keys=True, ensure_ascii=False, separators=(",", ":"))
+
+
 def _digest(value):
-    encoded = json.dumps(value, sort_keys=True, ensure_ascii=False,
-                         separators=(",", ":")).encode("utf-8")
-    return hashlib.sha256(encoded).hexdigest()
+    return hashlib.sha256(_canonical_json(value).encode("utf-8")).hexdigest()
 
 
 def _candidate(bound, company):
@@ -124,6 +127,24 @@ def _fingerprint(bound, collector, profile, candidate, resolution, failure_kind)
         "resolution": resolution,
         "failure_kind": failure_kind,
     })
+
+
+def _operation_params(bound, collector, profile, company, resolved, failure_kind):
+    candidate = _candidate(bound, company)
+    resolution = _resolution(resolved)
+    return {
+        "candidate": candidate,
+        "fetch_mode": "PUBLIC_HTTPS",
+        "trigger_reason": "KNOWN_SOURCE_BROKEN",
+        "profile_id": profile["id"],
+        "profile_version": profile["version"],
+        "resolution": resolution,
+        "source_broken_id": bound["id"],
+        "source_broken_collector_id": collector["id"],
+        "source_broken_failure_kind": failure_kind,
+        "source_broken_fingerprint": _fingerprint(
+            bound, collector, profile, candidate, resolution, failure_kind),
+    }
 
 
 def _verified_employer_resolution(store, connection, company, bound, *, lock):
@@ -173,28 +194,33 @@ def _stored_failure_matches(collector, failure_kind, *, allow_collecting=False):
     return code is None or (isinstance(code, str) and code in STRUCTURAL_FAILURES)
 
 
-def _running_broken_operation(connection, operation, params):
-    """Prove the claimed operation itself owns the current COLLECTING attempt."""
-    operation_id = operation.get("id")
-    attempt = operation.get("attempt_count")
-    if (not isinstance(operation_id, str) or not operation_id
-            or type(attempt) is not int or attempt < 1):
-        return False
-    current = connection.execute(select(
-        m.operations.c.kind, m.operations.c.entity_id, m.operations.c.state,
-        m.operations.c.attempt_count, m.operations.c.params,
-    ).where(m.operations.c.id == operation_id)).mappings().one_or_none()
-    if (current is None or current["kind"] != "COMPANY_DISCOVER"
-            or current["entity_id"] != operation.get("entity_id")
-            or current["state"] != "RUNNING"
-            or current["attempt_count"] != attempt):
-        return False
-    stored = current["params"] if isinstance(current["params"], dict) else {}
-    return (
-        stored.get("trigger_reason") == "KNOWN_SOURCE_BROKEN"
-        and stored.get("source_broken_id") == params["source_broken_id"]
-        and stored.get("source_broken_fingerprint") == params["source_broken_fingerprint"]
-    )
+def _authority_id(operation_id):
+    return identity("broken-source-authority", operation_id)
+
+
+def _enrollment_id(operation_id):
+    return identity("broken-source-enrollment", operation_id)
+
+
+def _task_key(source_id, profile_id, profile_version, last_success):
+    return identity("company-source-broken-v1", source_id, profile_id,
+                    profile_version, last_success or "never")
+
+
+def _queued_authority(connection, operation_id):
+    row = connection.execute(select(m.audit).where(
+        m.audit.c.id == _authority_id(operation_id),
+    )).mappings().one_or_none()
+    if row is not None:
+        return row
+    # Operations queued before the keyed receipt used a random audit ID.
+    rows = connection.execute(select(m.audit).where(
+        m.audit.c.action == _QUEUED_ACTION,
+        m.audit.c.payload["operation_id"].as_string() == operation_id,
+    ).limit(2)).mappings().all()
+    if len(rows) > 1:
+        raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
+    return rows[0] if rows else None
 
 
 def queue_broken_source_rediscovery(store, collector_id, profile_id, failure_kind):
@@ -229,6 +255,8 @@ def queue_broken_source_rediscovery(store, collector_id, profile_id, failure_kin
                 or bound["provider"] not in FIRST_PARTY_PROVIDERS
                 or bound["provider"] != collector["provider"]
                 or bound["tenant"] != collector["tenant"]
+                or bound["collection_strategy"] != "API"
+                or (bound["public_api_url"] and bound["endpoint"] != bound["public_api_url"])
                 or not isinstance(bound["career_url"], str)
                 or not bound["career_url"].startswith("https://")):
             return None
@@ -251,23 +279,7 @@ def queue_broken_source_rediscovery(store, collector_id, profile_id, failure_kin
         )
         if resolved is None:
             return None
-        candidate = _candidate(bound, company)
-        resolution = _resolution(resolved)
-        fingerprint = _fingerprint(
-            bound, collector, profile, candidate, resolution, failure_kind,
-        )
-        params = {
-            "candidate": candidate,
-            "fetch_mode": "PUBLIC_HTTPS",
-            "trigger_reason": "KNOWN_SOURCE_BROKEN",
-            "profile_id": profile_id,
-            "profile_version": profile["version"],
-            "resolution": resolution,
-            "source_broken_id": bound["id"],
-            "source_broken_collector_id": collector_id,
-            "source_broken_failure_kind": failure_kind,
-            "source_broken_fingerprint": fingerprint,
-        }
+        params = _operation_params(bound, collector, profile, company, resolved, failure_kind)
         # One active COMPANY_DISCOVER operation per company (from any trigger),
         # and one deterministic operation per (source, profile version, last
         # success) failure episode. Replays never rewrite an existing row.
@@ -278,10 +290,7 @@ def queue_broken_source_rediscovery(store, collector_id, profile_id, failure_kin
         ).limit(1)).scalar_one_or_none()
         if active is not None:
             return None
-        task_key = identity(
-            "company-source-broken-v1", bound["id"], profile_id,
-            profile["version"], bound["last_success"] or "never",
-        )
+        task_key = _task_key(bound["id"], profile_id, profile["version"], bound["last_success"])
         operation_id = identity("operation-task", "COMPANY_DISCOVER", task_key)
         if connection.execute(select(m.operations.c.id).where(
                 m.operations.c.id == operation_id)).first() is not None:
@@ -290,7 +299,7 @@ def queue_broken_source_rediscovery(store, collector_id, profile_id, failure_kin
             store, "COMPANY_DISCOVER", bound["company_id"], params,
             connection=connection, task_key=task_key,
         )
-        store._audit(connection, bound["id"], _QUEUED_ACTION, {
+        payload = {
             "company_source_id": bound["id"],
             "company_id": bound["company_id"],
             "collector_source_id": collector_id,
@@ -302,11 +311,15 @@ def queue_broken_source_rediscovery(store, collector_id, profile_id, failure_kin
             "error_code": collector["last_error"],
             "consecutive_failures": int(collector["consecutive_failures"] or 0),
             "last_success": bound["last_success"],
-        })
+            "binding_fingerprint": params["source_broken_fingerprint"],
+        }
+        connection.execute(m.audit.insert().values(
+            id=_authority_id(operation_id), entity_id=bound["id"], action=_QUEUED_ACTION,
+            payload=payload, timestamp=now()))
         return operation_id
 
 
-def _validate_authorization(connection, store, operation):
+def _validate_authorization(connection, store, operation, *, lock=False):
     if not isinstance(operation, dict) or operation.get("kind") != "COMPANY_DISCOVER":
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
     params = operation.get("params")
@@ -325,6 +338,38 @@ def _validate_authorization(connection, store, operation):
     if params.get("fetch_mode") != "PUBLIC_HTTPS":
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
     if not _personal(connection):
+        raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
+    operation_id = operation.get("id")
+    current_query = select(m.operations).where(m.operations.c.id == operation_id)
+    current = connection.execute(
+        current_query.with_for_update() if lock else current_query).mappings().one_or_none()
+    if (current is None or current["kind"] != "COMPANY_DISCOVER"
+            or current["entity_id"] != operation.get("entity_id")
+            or current["state"] not in {"QUEUED", "RUNNING"}
+            or current["state"] != operation.get("state")
+            or current["attempt_count"] != operation.get("attempt_count")
+            or current["cancel_requested"]
+            or _canonical_json(current["params"]) != _canonical_json(params)):
+        raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
+    queued = _queued_authority(connection, operation_id)
+    if (queued is None or queued["action"] != _QUEUED_ACTION
+            or queued["entity_id"] != params["source_broken_id"]
+            or not isinstance(queued["payload"], dict)):
+        raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
+    payload = queued["payload"]
+    if (payload.get("operation_id") != operation_id
+            or payload.get("company_source_id") != params["source_broken_id"]
+            or payload.get("company_id") != current["entity_id"]
+            or payload.get("collector_source_id") != params["source_broken_collector_id"]
+            or payload.get("profile_id") != params.get("profile_id")
+            or payload.get("profile_version") != params.get("profile_version")
+            or payload.get("failure_kind") != failure_kind
+            or (queued["id"] == _authority_id(operation_id)
+                and payload.get("binding_fingerprint") != params["source_broken_fingerprint"])
+            or "last_success" not in payload
+            or operation_id != identity("operation-task", "COMPANY_DISCOVER", _task_key(
+                params["source_broken_id"], params.get("profile_id"),
+                params.get("profile_version"), payload["last_success"]))):
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
     bound = connection.execute(select(m.company_sources).where(
         m.company_sources.c.id == params["source_broken_id"],
@@ -349,7 +394,10 @@ def _validate_authorization(connection, store, operation):
             or bound["collector_source_id"] != collector["id"]
             or bound["provider"] not in FIRST_PARTY_PROVIDERS
             or bound["provider"] != collector["provider"]
+            or bound["provider"] != payload.get("provider")
             or bound["tenant"] != collector["tenant"]
+            or bound["collection_strategy"] != "API"
+            or (bound["public_api_url"] and bound["endpoint"] != bound["public_api_url"])
             or not collector["enabled"]
             or collector["strategy"] != "API"
             or not isinstance(bound["career_url"], str)
@@ -359,11 +407,7 @@ def _validate_authorization(connection, store, operation):
         _url(bound["career_url"], "CAREER_URL")
     except ValueError:
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED") from None
-    running = (
-        _running_broken_operation(connection, operation, params)
-        if collector["health_status"] in {"COLLECTING", "HEALTHY", "PARTIAL"}
-        else False
-    )
+    running = current["state"] == "RUNNING" and current["attempt_count"] > 0
     allow_collecting = collector["health_status"] == "COLLECTING" and running
     recovered_for_operation = (
         running and collector["health_status"] in {"HEALTHY", "PARTIAL"}
@@ -390,16 +434,28 @@ def _validate_authorization(connection, store, operation):
     )
     if resolved is None:
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
-    candidate = _candidate(bound, company)
-    resolution = _resolution(resolved)
-    if (params.get("candidate") != candidate
-            or params.get("resolution") != resolution):
+    expected = _operation_params(bound, collector, profile, company, resolved, failure_kind)
+    if _canonical_json(params) != _canonical_json(expected):
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
-    expected = _fingerprint(
-        bound, collector, profile, candidate, resolution, failure_kind,
-    )
-    if params.get("source_broken_fingerprint") != expected:
+    receipt = {
+        "company_source_id": bound["id"], "provider": bound["provider"],
+        "tenant": bound["tenant"], "careers_url": bound["career_url"],
+        "endpoint": bound["endpoint"], "collection_strategy": bound["collection_strategy"],
+        "discovery_method": "VERIFIED_OFFICIAL_ATS_BOARD", "independent_verification": True,
+        "discovery_authorization": "KNOWN_SOURCE_BROKEN",
+        "discovery_operation_id": operation_id,
+        "source_broken_id": bound["id"], "source_broken_collector_id": collector["id"],
+    }
+    existing = connection.execute(select(m.audit).where(
+        m.audit.c.id == _enrollment_id(operation_id),
+    )).mappings().one_or_none()
+    if existing is not None and (existing["action"] != _ENROLLED_ACTION
+            or existing["entity_id"] != bound["company_id"]
+            or _canonical_json(existing["payload"]) != _canonical_json(receipt)):
+        raise ValueError("DISCOVERY_ENROLLMENT_RECEIPT_CHANGED")
+    if recovered_for_operation and existing is None and queued["id"] == _authority_id(operation_id):
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
+    return receipt, existing
 
 
 def _requires_source_broken_authority(connection, operation, params):
@@ -412,10 +468,7 @@ def _requires_source_broken_authority(connection, operation, params):
     if any(key in params for key in _MARKER_KEYS):
         return True
     operation_id = operation.get("id")
-    if connection.execute(select(m.audit.c.id).where(
-            m.audit.c.action == _QUEUED_ACTION,
-            m.audit.c.payload["operation_id"].as_string() == operation_id,
-    ).limit(1)).first() is not None:
+    if _queued_authority(connection, operation_id) is not None:
         return True
     return (params.get("trigger_reason") == "KNOWN_SOURCE_BROKEN"
             and not params.get("monitoring_source_id")
@@ -447,3 +500,45 @@ def authorize_source_broken_rediscovery(store, operation, *, connection=None):
             _validate_authorization(active, store, operation)
     except ValueError as failure:
         raise SourceBrokenAuthorizationError(str(failure)) from None
+
+
+class SourceBrokenEnrollmentGuard:
+    """Carry the claimed operation through source preservation and collection."""
+
+    def __init__(self, store, operation):
+        self.store = store
+        self.operation = operation
+        self.source_id = operation["params"]["source_broken_id"]
+        self.source_broken_collector_id = operation["params"]["source_broken_collector_id"]
+
+    def __call__(self, connection):
+        authorize_source_broken_rediscovery(self.store, self.operation, connection=connection)
+
+    def bind_ats(self, connection, *, company_id, provider, tenant, career_url, endpoint):
+        """Record one exact enrollment for the source already owned by this operation."""
+        try:
+            receipt, existing = _validate_authorization(
+                connection, self.store, self.operation, lock=True)
+            if (self.operation["state"] != "RUNNING" or self.operation["entity_id"] != company_id
+                    or (provider, tenant, _url(career_url, "CAREER_URL"), _url(endpoint, "ENDPOINT"))
+                    != (receipt["provider"], receipt["tenant"], receipt["careers_url"], receipt["endpoint"])):
+                raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
+            competing = connection.execute(select(m.operations.c.id).where(
+                m.operations.c.id != self.operation["id"],
+                m.operations.c.kind == "COMPANY_DISCOVER",
+                m.operations.c.entity_id == company_id,
+                m.operations.c.state == "RUNNING",
+                m.operations.c.params["trigger_reason"].as_string() == "KNOWN_SOURCE_BROKEN",
+                m.operations.c.params["source_broken_id"].as_string() == self.source_id,
+            ).limit(1)).first()
+            if competing is not None:
+                raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
+            if existing is None:
+                # The primary key locates this receipt even if a payload field
+                # changes. Subsequent attempts validate the original in place.
+                connection.execute(m.audit.insert().values(
+                    id=_enrollment_id(self.operation["id"]), entity_id=company_id,
+                    action=_ENROLLED_ACTION, payload=receipt, timestamp=now()))
+            return receipt
+        except ValueError as failure:
+            raise SourceBrokenAuthorizationError(str(failure)) from None

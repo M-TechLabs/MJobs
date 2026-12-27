@@ -219,6 +219,7 @@ class FirstPartySourceFailure57Tests(unittest.TestCase):
             "error_code": None,
             "consecutive_failures": 1,
             "last_success": self.bound["last_success"],
+            "binding_fingerprint": params["source_broken_fingerprint"],
         })
         # The exact queued operation passes read-only revalidation.
         authorize_source_broken_rediscovery(self.store, operation)
