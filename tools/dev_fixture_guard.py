@@ -916,7 +916,7 @@ class PostgresFailureState:
 
 
 def postgres_failure_state(row):
-    """Extract bounded State metadata from an already ownership-verified row."""
+    """Extract bounded inspect metadata from an already ownership-verified row."""
     state = row.get("State") if isinstance(row, dict) else None
     if not isinstance(state, dict):
         state = {}
@@ -943,11 +943,12 @@ def postgres_failure_state(row):
         return moment.isoformat(timespec="microseconds").replace("+00:00", "Z")
 
     oom_killed = state.get("OOMKilled")
+    restart_count = row.get("RestartCount") if isinstance(row, dict) else None
     return PostgresFailureState(
         status=status,
         oom_killed=oom_killed if type(oom_killed) is bool else None,
         exit_code=bounded_integer(state.get("ExitCode"), 255),
-        restart_count=bounded_integer(state.get("RestartCount"), 2**31 - 1),
+        restart_count=bounded_integer(restart_count, 2**31 - 1),
         started_at_utc=utc_timestamp(state.get("StartedAt")),
         finished_at_utc=utc_timestamp(state.get("FinishedAt")),
     )
