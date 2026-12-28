@@ -31,6 +31,7 @@ export type SourceRelationshipGraphResponse = {
   profile_id: string;
   nodes: Array<{id:string; type:SourceRelationshipNodeType; label:string; metadata?:Record<string,unknown>}>;
   edges: Array<{id:string; source:string; target:string; type:SourceRelationshipEdgeType}>;
+  truncated?: boolean;
 };
 type SafeNode = {id:string; type:SourceRelationshipNodeType; label:string};
 type SafeEdge = {id:string; source:string; target:string; type:SourceRelationshipEdgeType};
@@ -75,7 +76,15 @@ export function parseSourceRelationshipGraph(value: unknown, profileId: string):
       edges.push({id:row.id, source:row.source, target:row.target, type:row.type as SourceRelationshipEdgeType});
     }
   }
-  return {profile_id:profileId, nodes, edges, truncated:nodeRows.length > nodes.length || edgeRows.length > edges.length};
+  if (value.truncated !== undefined && typeof value.truncated !== 'boolean') {
+    throw new Error('GRAPH_RESPONSE_INVALID');
+  }
+  return {
+    profile_id:profileId,
+    nodes,
+    edges,
+    truncated:value.truncated === true || nodeRows.length > nodes.length || edgeRows.length > edges.length,
+  };
 }
 
 function layoutNodes(nodes: SafeNode[]) {
@@ -147,8 +156,15 @@ export function SourceRelationshipGraphPanel({profileId,graph,loading,error,onRe
       />
     </LedgerSection>;
   }
-  if (!safeGraph.nodes.length) return <LedgerSection title="Source relationship graph">
-    <EmptyState title="No relationships yet" reason="No source relationships are available for this profile yet." />
+  if (!safeGraph.nodes.length) return <LedgerSection title="Source relationship graph"
+    action={safeGraph.truncated ? <Button type="button" size="small" onClick={onRetry}>Refresh graph</Button> : undefined}>
+    <EmptyState
+      title={safeGraph.truncated ? 'Relationship graph truncated' : 'No relationships yet'}
+      reason={safeGraph.truncated
+        ? 'This large graph was truncated before any displayable source relationships remained.'
+        : 'No source relationships are available for this profile yet.'}
+    />
+    {safeGraph.truncated&&<p className="muted" role="status">Graph projection truncated: {safeGraph.nodes.length} nodes and {safeGraph.edges.length} relationships displayed.</p>}
   </LedgerSection>;
 
   const nodesById = new Map(safeGraph.nodes.map(node=>[node.id,node]));
