@@ -175,6 +175,10 @@ class AnalyticsReportTests(unittest.TestCase):
             "jobs_with_global_source": 3, "jobs_without_global_source": 1,
             "jobs_with_company_source": 3, "jobs_without_company_source": 1,
         })
+        self.assertFalse(report["source_effectiveness_truncated"])
+        self.assertEqual(report["source_effectiveness_total_count"], 1)
+        self.assertFalse(report["company_source_effectiveness_truncated"])
+        self.assertEqual(report["company_source_effectiveness_total_count"], 1)
         self.assertIn("not causal", report["attribution_note"].lower())
 
     def test_report_reads_only_its_window_with_large_historical_inputs(self):
@@ -365,10 +369,110 @@ class AnalyticsReportTests(unittest.TestCase):
         ]
         self.assertTrue(posting_sql)
         for sql in posting_sql:
-            select_clause = sql.split("\nfrom ", 1)[0]
-            self.assertIn("count(distinct", select_clause)
-            self.assertNotIn("select job_postings.id", select_clause)
-            self.assertNotIn("posting_value_candidates.posting_id", select_clause)
+            self.assertIn("count(distinct", sql)
+            self.assertNotIn("select job_postings.id", sql)
+            self.assertNotIn("select posting_value_candidates.posting_id", sql)
+
+    def test_report_bounds_source_attribution_rows_for_adversarial_source_cardinality(self):
+        timestamp = (self.now - timedelta(days=3)).isoformat()
+        extra_sources = 33_000
+        extra_company_sources = 150
+        with self.store.engine.begin() as connection:
+            for start in range(0, extra_sources, 5_000):
+                postings, snapshots, candidates = [], [], []
+                for index in range(start, min(start + 5_000, extra_sources)):
+                    posting_id = f"adv-posting-{index:05d}"
+                    snapshot_id = f"adv-snapshot-{index:05d}"
+                    postings.append({
+                        "id": posting_id, "job_id": "job-1", "source": "synthetic",
+                        "source_job_id": f"adv-native-{index:05d}",
+                        "source_url": "https://example.test/jobs",
+                        "application_url": "https://example.test/apply",
+                        "raw": {}, "fetched_at": timestamp,
+                    })
+                    snapshots.append({
+                        "id": snapshot_id, "posting_id": posting_id, "raw": {},
+                        "sha256": f"adv-{index:05d}".ljust(64, "0"),
+                        "retrieved_at": timestamp,
+                    })
+                    candidates.append({
+                        "id": f"adv-candidate-{index:05d}", "posting_id": posting_id,
+                        "posting_snapshot_id": snapshot_id,
+                        "company_source_id": "company-source-a",
+                        "quality_observation_id": "quality-a",
+                        "observed_at": timestamp,
+                        "normalized": {"attributes": {"source_id": f"adv-source-{index:05d}"}},
+                        "application_url": "https://example.test/apply",
+                    })
+                connection.execute(m.postings.insert(), postings)
+                connection.execute(m.posting_snapshots.insert(), snapshots)
+                connection.execute(m.posting_value_candidates.insert(), candidates)
+            for index in range(extra_company_sources):
+                connection.execute(m.company_sources.insert().values(
+                    id=f"adv-company-source-{index:03d}", company_id="company-a",
+                    provider="greenhouse", tenant=f"adv-tenant-{index:03d}",
+                    endpoint=f"https://adv.example.test/{index:03d}/jobs",
+                    discovered_automatically=False, collector_source_id="source-a",
+                ))
+                posting_id = f"adv-company-posting-{index:03d}"
+                snapshot_id = f"adv-company-snapshot-{index:03d}"
+                connection.execute(m.postings.insert().values(
+                    id=posting_id, job_id="job-1", source="synthetic",
+                    source_job_id=f"adv-company-native-{index:03d}",
+                    source_url="https://example.test/jobs",
+                    application_url="https://example.test/apply",
+                    raw={}, fetched_at=timestamp,
+                ))
+                connection.execute(m.posting_snapshots.insert().values(
+                    id=snapshot_id, posting_id=posting_id, raw={},
+                    sha256=f"adv-company-{index:03d}".ljust(64, "0"),
+                    retrieved_at=timestamp,
+                ))
+                connection.execute(m.posting_value_candidates.insert().values(
+                    id=f"adv-company-candidate-{index:03d}", posting_id=posting_id,
+                    posting_snapshot_id=snapshot_id,
+                    company_source_id=f"adv-company-source-{index:03d}",
+                    quality_observation_id="quality-a", observed_at=timestamp,
+                    normalized={"attributes": {"source_id": "source-a"}},
+                    application_url="https://example.test/apply",
+                ))
+
+        statements = []
+
+        def capture_statement(_connection, _cursor, statement, parameters, _context, _many):
+            if "SELECT" in statement.upper():
+                statements.append(statement)
+
+        event.listen(self.store.engine, "before_cursor_execute", capture_statement)
+        self.addCleanup(event.remove, self.store.engine, "before_cursor_execute", capture_statement)
+        response = self.client.get("/profiles/profile-a/analytics", params={"days": 30})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()
+        self.assertEqual(report["jobs"]["total"], 4)
+        self.assertEqual(report["source_attribution_coverage"], {
+            "jobs_with_global_source": 3, "jobs_without_global_source": 1,
+            "jobs_with_company_source": 3, "jobs_without_company_source": 1,
+        })
+        self.assertEqual(len(report["source_effectiveness"]), 100)
+        self.assertEqual(report["source_effectiveness_total_count"], 33_001)
+        self.assertTrue(report["source_effectiveness_truncated"])
+        self.assertEqual(report["source_effectiveness"][0]["source_id"], "source-a")
+        self.assertEqual(report["source_effectiveness"][0]["jobs"], 3)
+        self.assertEqual(len(report["company_source_effectiveness"]), 100)
+        self.assertEqual(report["company_source_effectiveness_total_count"], 151)
+        self.assertTrue(report["company_source_effectiveness_truncated"])
+        self.assertEqual(
+            report["company_source_effectiveness"][0]["source_id"], "company-source-a",
+        )
+        self.assertEqual(report["company_source_effectiveness"][0]["jobs"], 3)
+        self.assertIn("top 100 of 33,001 sources", report["attribution_note"])
+        self.assertIn("top 100 of 151 company sources", report["attribution_note"])
+        self.assertLess(max(statement.count("?") for statement in statements), 500)
+        for statement in statements:
+            lower = statement.lower()
+            if "job_postings" in lower or "posting_value_candidates" in lower:
+                self.assertIn("count(distinct", lower)
 
     def test_empty_profile_reports_unknown_rates_and_never_exposes_another_profile(self):
         response = self.client.get("/profiles/profile-b/analytics", params={"days": 30})

@@ -2,11 +2,11 @@
 from __future__ import annotations
 
 from collections import defaultdict
-from collections.abc import Iterable, Mapping
+from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta, timezone
 import math
 
-from sqlalchemy import and_, func, select
+from sqlalchemy import and_, case, func, literal, select
 
 from packages.persistence import models as m
 from services.applications.user_confirmation import active_report_ids
@@ -20,7 +20,7 @@ _OUTCOME_STATUSES = {
 }
 _SUBMISSION_OUTCOME_STATES = {"CONFIRMED", "SUBMISSION_UNCONFIRMED"}
 _MANUAL_STATES = {"AUTH_REQUIRED", "REVIEW_REQUIRED", "USER_INTERVENTION_REQUIRED"}
-_JOB_ID_BATCH_SIZE = 10_000
+_MAX_SOURCE_ROWS = 100
 
 
 def _timestamp(value: object) -> datetime | None:
@@ -112,32 +112,6 @@ def _salary_distribution(jobs: Iterable[dict]) -> list[dict]:
     ]
 
 
-def _source_metrics(source_counts: Mapping[str, Mapping[str, int]],
-                    labels: dict[str, str]) -> list[dict]:
-    rows = []
-    for source_id, counts in source_counts.items():
-        jobs = int(counts.get("jobs", 0))
-        if jobs <= 0:
-            continue
-        jobs_with_applications = int(counts.get("jobs_with_applications", 0))
-        rows.append({
-            "source_id": source_id,
-            "source": labels.get(source_id, "Unknown source"),
-            "jobs": jobs,
-            "jobs_with_applications": jobs_with_applications,
-            "application_rate": _rate(jobs_with_applications, jobs),
-        })
-    return sorted(rows, key=lambda row: (-row["jobs"], row["source"].casefold(), row["source_id"]))
-
-
-def _batched_ids(values: set[str]) -> list[list[str]]:
-    ordered = sorted(values)
-    return [
-        ordered[start:start + _JOB_ID_BATCH_SIZE]
-        for start in range(0, len(ordered), _JOB_ID_BATCH_SIZE)
-    ]
-
-
 def _global_source_expression(connection):
     """Return the string-typed global source id expression for this dialect."""
     normalized = m.posting_value_candidates.c.normalized
@@ -151,60 +125,113 @@ def _global_source_expression(connection):
     return source_text, and_(is_string, source_text.is_not(None), source_text != "")
 
 
-def _source_attribution_counts(connection, source_expression, valid_source,
-                               job_ids: set[str],
-                               application_job_ids: set[str]) -> tuple[dict[str, dict[str, int]], int]:
-    """Count distinct attributed jobs per source without loading posting rows.
+def _source_label_join(agg, source_kind: str):
+    """Return (label join, label expression) with the same display strings."""
+    label_separator = literal(" · ")
+    if source_kind == "global":
+        label = (
+            m.job_sources.c.provider.op("||")(label_separator).op("||")(m.job_sources.c.name)
+        )
+        join = agg.outerjoin(m.job_sources, m.job_sources.c.id == agg.c.source_id)
+        return join, case((m.job_sources.c.id.is_not(None), label), else_=literal("Unknown source"))
+    label = (
+        m.companies.c.name.op("||")(label_separator).op("||")(m.company_sources.c.provider)
+    )
+    join = agg.outerjoin(
+        m.company_sources, m.company_sources.c.id == agg.c.source_id,
+    ).outerjoin(
+        m.companies, m.companies.c.id == m.company_sources.c.company_id,
+    )
+    return join, case((m.companies.c.id.is_not(None), label), else_=literal("Unknown source"))
 
-    Job-id batches keep bound parameters bounded; each job appears in exactly
-    one batch, so per-source distinct counts can be summed across batches.
+
+def _bounded_source_attribution(
+    connection,
+    *,
+    source_expression,
+    valid_source,
+    source_kind: str,
+    job_ids: set[str],
+    application_job_ids: set[str],
+) -> tuple[list[dict], int, int]:
+    """Return bounded top source rows, total distinct sources and attributed jobs.
+
+    Top rows are selected in SQL rather than hydrating every distinct source
+    into Python response rows. The total source count and attributed job count
+    remain exact so truncation is explicit.
     """
-    counts: dict[str, dict[str, int]] = {}
-    attributed_jobs = 0
     if not job_ids:
-        return counts, attributed_jobs
+        return [], 0, 0
     join_source = m.posting_value_candidates.join(
         m.postings, m.postings.c.id == m.posting_value_candidates.c.posting_id,
     )
-    application_batches = _batched_ids(application_job_ids)
-    for job_batch in _batched_ids(job_ids):
+    ordered_job_ids = sorted(job_ids)
+    aggregate = (
+        select(
+            source_expression.label("source_id"),
+            func.count(func.distinct(m.postings.c.job_id)).label("jobs"),
+        )
+        .select_from(join_source)
+        .where(m.postings.c.job_id.in_(ordered_job_ids), valid_source)
+        .group_by(source_expression)
+        .subquery()
+    )
+    total_sources = int(
+        connection.execute(select(func.count()).select_from(aggregate)).scalar_one()
+    )
+    attributed_jobs = int(connection.execute(
+        select(func.count(func.distinct(m.postings.c.job_id)))
+        .select_from(join_source)
+        .where(m.postings.c.job_id.in_(ordered_job_ids), valid_source)
+    ).scalar_one() or 0)
+    label_join, label_expression = _source_label_join(aggregate, source_kind)
+    top_rows = [
+        dict(row)
+        for row in connection.execute(
+            select(
+                aggregate.c.source_id,
+                label_expression.label("source"),
+                aggregate.c.jobs,
+            )
+            .select_from(label_join)
+            .order_by(
+                aggregate.c.jobs.desc(),
+                func.lower(label_expression),
+                aggregate.c.source_id,
+            )
+            .limit(_MAX_SOURCE_ROWS)
+        ).mappings()
+    ]
+    top_source_ids = [row["source_id"] for row in top_rows]
+    overlap_job_ids = sorted(job_ids & application_job_ids)
+    jobs_with_applications: dict[str, int] = {}
+    if top_source_ids and overlap_job_ids:
         for row in connection.execute(
             select(
                 source_expression.label("source_id"),
                 func.count(func.distinct(m.postings.c.job_id)).label("job_count"),
             )
             .select_from(join_source)
-            .where(m.postings.c.job_id.in_(job_batch), valid_source)
+            .where(
+                m.postings.c.job_id.in_(overlap_job_ids),
+                source_expression.in_(top_source_ids),
+                valid_source,
+            )
             .group_by(source_expression)
         ).mappings():
-            entry = counts.setdefault(
-                row["source_id"], {"jobs": 0, "jobs_with_applications": 0},
-            )
-            entry["jobs"] += int(row["job_count"])
-        attributed_jobs += int(connection.execute(
-            select(func.count(func.distinct(m.postings.c.job_id)))
-            .select_from(join_source)
-            .where(m.postings.c.job_id.in_(job_batch), valid_source)
-        ).scalar_one() or 0)
-        for application_batch in application_batches:
-            for row in connection.execute(
-                select(
-                    source_expression.label("source_id"),
-                    func.count(func.distinct(m.postings.c.job_id)).label("job_count"),
-                )
-                .select_from(join_source)
-                .where(
-                    m.postings.c.job_id.in_(job_batch),
-                    m.postings.c.job_id.in_(application_batch),
-                    valid_source,
-                )
-                .group_by(source_expression)
-            ).mappings():
-                entry = counts.setdefault(
-                    row["source_id"], {"jobs": 0, "jobs_with_applications": 0},
-                )
-                entry["jobs_with_applications"] += int(row["job_count"])
-    return counts, attributed_jobs
+            jobs_with_applications[row["source_id"]] = int(row["job_count"])
+    rows = [
+        {
+            "source_id": row["source_id"],
+            "source": row["source"],
+            "jobs": int(row["jobs"]),
+            "jobs_with_applications": jobs_with_applications.get(row["source_id"], 0),
+            "application_rate": _rate(jobs_with_applications.get(row["source_id"], 0), int(row["jobs"])),
+        }
+        for row in top_rows
+    ]
+    rows.sort(key=lambda row: (-row["jobs"], row["source"].casefold(), row["source_id"]))
+    return rows, total_sources, attributed_jobs
 
 
 def build_analytics_report(store, profile_id: str, *, days: int = 90,
@@ -280,37 +307,27 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
                 m.matches.c.job_id.in_(job_ids))).mappings()) if job_ids else []
 
         source_expression, valid_source = _global_source_expression(connection)
-        source_counts, globally_attributed_count = _source_attribution_counts(
-            connection, source_expression, valid_source, job_ids, application_job_ids,
+        source_effectiveness, source_total, globally_attributed_count = _bounded_source_attribution(
+            connection,
+            source_expression=source_expression,
+            valid_source=valid_source,
+            source_kind="global",
+            job_ids=job_ids,
+            application_job_ids=application_job_ids,
         )
         company_source_expression = m.posting_value_candidates.c.company_source_id
-        company_source_counts, company_attributed_count = _source_attribution_counts(
-            connection, company_source_expression,
-            and_(company_source_expression.is_not(None), company_source_expression != ""),
-            job_ids, application_job_ids,
+        company_source_effectiveness, company_source_total, company_attributed_count = (
+            _bounded_source_attribution(
+                connection,
+                source_expression=company_source_expression,
+                valid_source=and_(
+                    company_source_expression.is_not(None), company_source_expression != "",
+                ),
+                source_kind="company",
+                job_ids=job_ids,
+                application_job_ids=application_job_ids,
+            )
         )
-        source_ids = set(source_counts)
-        company_source_ids = set(company_source_counts)
-
-        source_labels = {}
-        if source_ids:
-            source_labels = {
-                row["id"]: f"{row['provider']} · {row['name']}"
-                for row in connection.execute(select(
-                    m.job_sources.c.id, m.job_sources.c.provider, m.job_sources.c.name,
-                ).where(m.job_sources.c.id.in_(source_ids))).mappings()
-            }
-        company_source_labels = {}
-        if company_source_ids:
-            company_source_labels = {
-                row["id"]: f"{row['company']} · {row['provider']}"
-                for row in connection.execute(select(
-                    m.company_sources.c.id, m.company_sources.c.provider,
-                    m.companies.c.name.label("company"),
-                ).select_from(m.company_sources.join(
-                    m.companies, m.companies.c.id == m.company_sources.c.company_id,
-                )).where(m.company_sources.c.id.in_(company_source_ids))).mappings()
-            }
         attempt_application_ids = set(connection.execute(select(
             m.attempts.c.application_id,
         ).where(m.attempts.c.application_id.in_(application_ids))).scalars()) if application_ids else set()
@@ -326,6 +343,24 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
     manual_count = sum(row["id"] in attempt_application_ids and row["state"] in _MANUAL_STATES
                        for row in applications)
     score_values = _measured_match_scores(match_rows)
+    source_truncated = source_total > _MAX_SOURCE_ROWS
+    company_source_truncated = company_source_total > _MAX_SOURCE_ROWS
+    attribution_note = (
+        "A job may appear under multiple observed sources; those associations are not causal. "
+        "Interview and rejection rates use applications with a user-reported pipeline outcome. "
+        "ATS success uses applications with a confirmed or unconfirmed submission outcome. "
+        "Manual intervention reflects applications currently in a review or authentication state."
+    )
+    if source_truncated:
+        attribution_note += (
+            f" Source effectiveness is limited to the top {_MAX_SOURCE_ROWS} of "
+            f"{source_total:,} sources by jobs in this window."
+        )
+    if company_source_truncated:
+        attribution_note += (
+            f" Company-source effectiveness is limited to the top {_MAX_SOURCE_ROWS} of "
+            f"{company_source_total:,} company sources by jobs in this window."
+        )
 
     return {
         "profile_id": profile_id,
@@ -335,10 +370,12 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
         "jobs": {"total": len(job_ids), "timeline": _daily_counts(job_times, first_day, days)},
         "applications": {"total": len(applications), "timeline": _daily_counts(application_times, first_day, days)},
         "confirmations_reported_by_you": len(reported),
-        "source_effectiveness": _source_metrics(source_counts, source_labels),
-        "company_source_effectiveness": _source_metrics(
-            company_source_counts, company_source_labels,
-        ),
+        "source_effectiveness": source_effectiveness,
+        "source_effectiveness_total_count": source_total,
+        "source_effectiveness_truncated": source_truncated,
+        "company_source_effectiveness": company_source_effectiveness,
+        "company_source_effectiveness_total_count": company_source_total,
+        "company_source_effectiveness_truncated": company_source_truncated,
         "source_attribution_coverage": {
             "jobs_with_global_source": globally_attributed_count,
             "jobs_without_global_source": len(job_ids) - globally_attributed_count,
@@ -366,10 +403,5 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
             "value": _rate(manual_count, manual_denominator),
             "numerator": manual_count, "denominator": manual_denominator,
         },
-        "attribution_note": (
-            "A job may appear under multiple observed sources; those associations are not causal. "
-            "Interview and rejection rates use applications with a user-reported pipeline outcome. "
-            "ATS success uses applications with a confirmed or unconfirmed submission outcome. "
-            "Manual intervention reflects applications currently in a review or authentication state."
-        ),
+        "attribution_note": attribution_note,
     }
