@@ -1,12 +1,13 @@
 """Append-only job dispositions and private user notes in audit history."""
 
-from sqlalchemy import select
+from sqlalchemy import and_, or_, select
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
 
 DISPOSITIONS = {"ACTIVE", "SAVED", "HIDDEN", "NOT_INTERESTED"}
 ENTITY_PREFIX = "job-tracking"
+_TRACKING_ROW_BATCH = 500
 
 
 def _entity(profile_id: str, job_id: str) -> str:
@@ -24,10 +25,31 @@ def _rows(store, entities):
     if not entities:
         return {}
     with store.engine.connect() as connection:
-        rows = list(connection.execute(select(m.audit).where(
-            m.audit.c.entity_id.in_(entities),
-            m.audit.c.action.in_(("JOB_DISPOSITION", "JOB_NOTE")),
-        )).mappings())
+        rows = []
+        last_timestamp = None
+        last_id = None
+        while True:
+            statement = select(m.audit).where(
+                m.audit.c.entity_id.in_(entities),
+                m.audit.c.action.in_(("JOB_DISPOSITION", "JOB_NOTE")),
+            )
+            if last_id is not None:
+                statement = statement.where(or_(
+                    m.audit.c.timestamp > last_timestamp,
+                    and_(m.audit.c.timestamp == last_timestamp,
+                         m.audit.c.id > last_id),
+                ))
+            page = connection.execute(
+                statement.order_by(m.audit.c.timestamp, m.audit.c.id)
+                .limit(_TRACKING_ROW_BATCH)
+            ).mappings().all()
+            if not page:
+                break
+            rows.extend(page)
+            last_timestamp = page[-1]["timestamp"]
+            last_id = page[-1]["id"]
+            if len(page) < _TRACKING_ROW_BATCH:
+                break
     grouped = {entity: [] for entity in entities}
     for row in rows:
         grouped[row["entity_id"]].append(row)
