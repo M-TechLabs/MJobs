@@ -38,6 +38,7 @@ from services.discovery.sources.strategy_decision import (
     default_strategy_precedence_order,
     feed_strategy_candidate,
     reconcile_source_collection,
+    saved_decision_from_source_metadata,
 )
 from services.company_discovery.ats_provider_contracts import public_ats_provider_contract
 from services.company_discovery.search import search_company_careers
@@ -360,6 +361,67 @@ def _search_provenance(candidate, provider, selected, rejected, attempted=False)
     }
 
 
+def _recover_saved_strategy_decision(
+    store, *, previous_decision, operation_id, preserve_source_id,
+    monitored_operation,
+):
+    """Recover a prior source selection from existing persisted metadata."""
+    if previous_decision is not None:
+        return previous_decision
+    lookup_operation_id = operation_id
+    if (lookup_operation_id is None
+            and isinstance(monitored_operation, MonitoredOperationContext)):
+        lookup_operation_id = monitored_operation.operation_id
+    if (lookup_operation_id is None and preserve_source_id is None
+            and monitored_operation is None):
+        return None
+    source_id = (
+        preserve_source_id
+        if isinstance(preserve_source_id, str) and preserve_source_id else None
+    )
+    source_metadata = None
+    with store.engine.connect() as connection:
+        params = {}
+        if isinstance(lookup_operation_id, str) and lookup_operation_id:
+            params_row = connection.execute(select(m.operations.c.params).where(
+                m.operations.c.id == lookup_operation_id)).scalar_one_or_none()
+            if isinstance(params_row, dict):
+                params = params_row
+        snapshot = params.get("monitoring_snapshot")
+        if isinstance(snapshot, dict):
+            source_metadata = snapshot
+        if source_id is None:
+            for key in ("monitoring_source_id", "source_broken_id"):
+                value = params.get(key)
+                if isinstance(value, str) and value:
+                    source_id = value
+                    break
+        if source_id is None and isinstance(params.get("discovery_request_id"), str):
+            request = connection.execute(select(
+                m.company_discovery_requests.c.company_source_id,
+                m.company_discovery_requests.c.source_snapshot,
+            ).where(
+                m.company_discovery_requests.c.id == params["discovery_request_id"],
+            )).mappings().one_or_none()
+            if request is not None:
+                if isinstance(request["source_snapshot"], dict):
+                    source_metadata = request["source_snapshot"]
+                source_id = request["company_source_id"]
+        if source_id is not None and (
+                not isinstance(source_metadata, dict)
+                or not isinstance(source_metadata.get("collection_strategy"), str)):
+            source = connection.execute(select(m.company_sources.c.collection_strategy).where(
+                m.company_sources.c.id == source_id)).mappings().one_or_none()
+            if source is not None:
+                source_metadata = {
+                    **(source_metadata if isinstance(source_metadata, dict) else {}),
+                    "collection_strategy": source["collection_strategy"],
+                }
+    if source_metadata is None:
+        return None
+    return saved_decision_from_source_metadata(source_metadata)
+
+
 def discover_company_source(store, candidate, client, check=None, search_provider=None,
                             profile_id=None, profile_version=None, preserve_source_id=None, enrollment_guard=None,
                             monitored_operation: MonitoredOperationContext | None = None,
@@ -406,6 +468,11 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         profile_snapshot = store.profile(profile_id)
         observation_profile_version = profile_snapshot.get("version") if profile_snapshot else None
     fixture = bool(getattr(client, "fixture_only", False))
+    saved_previous_decision = _recover_saved_strategy_decision(
+        store, previous_decision=previous_decision, operation_id=operation_id,
+        preserve_source_id=preserve_source_id,
+        monitored_operation=monitored_operation,
+    )
     initial_authorization = check()
     acquired_page = None
     native_apply_proof = None
@@ -905,9 +972,9 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             feed_candidates = tuple(
                 feed_strategy_candidate(item[1], item[0]) for item in collected
             )
-            if previous_decision is not None:
+            if saved_previous_decision is not None:
                 reconciled = reconcile_source_collection(
-                    previous_decision, feed_candidates,
+                    saved_previous_decision, feed_candidates,
                     browser_fallback=browser_fallback,
                 )
                 selected_decision = reconciled["decision"]
@@ -1327,9 +1394,9 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                     feed_strategy_candidate(feed, rank)
                     for rank, feed, _result in successful_results
                 )
-                if previous_decision is not None:
+                if saved_previous_decision is not None:
                     reconciled = reconcile_source_collection(
-                        previous_decision, feed_candidates,
+                        saved_previous_decision, feed_candidates,
                         browser_fallback=browser_fallback,
                     )
                     decision = reconciled["decision"]
@@ -1374,9 +1441,9 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         enrollment_provider = native_provider or detected.provider
         api_decision = None
         api_reconciliation = None
-        if previous_decision is not None and supported_api:
+        if saved_previous_decision is not None and supported_api:
             reconciled = reconcile_source_collection(
-                previous_decision,
+                saved_previous_decision,
                 ({"strategy": "API", "documented": True},),
                 browser_fallback=browser_fallback,
             )

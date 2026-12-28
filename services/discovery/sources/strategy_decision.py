@@ -75,6 +75,22 @@ _FALLBACK_REASONS = frozenset({
 _CONFIG_BYTES = 8192
 _MAX_TENANTS = 20
 _TENANT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}\Z", re.ASCII)
+_SAVED_SOURCE_STRATEGIES = {
+    "API": CollectionStrategy.API.value,
+    "PUBLIC_API": CollectionStrategy.API.value,
+    "FEED": CollectionStrategy.FEED.value,
+    "RSS": CollectionStrategy.FEED.value,
+    "PUBLIC_JSON": CollectionStrategy.PUBLIC_JSON.value,
+    "STRUCTURED_JSON": CollectionStrategy.PUBLIC_JSON.value,
+    "PUBLIC_HTML": CollectionStrategy.PUBLIC_HTML.value,
+    "HTML": CollectionStrategy.PUBLIC_HTML.value,
+    "SEARCH_PAGE": CollectionStrategy.PUBLIC_HTML.value,
+    "BROWSER": CollectionStrategy.BROWSER.value,
+    "ACCESSIBILITY": CollectionStrategy.ACCESSIBILITY.value,
+}
+_NON_AUTOMATIC_SOURCE_STRATEGIES = frozenset({
+    "UNKNOWN", "FIXTURE", "MANUAL", "ASSISTED", "DISABLED",
+})
 
 
 def _unique_json_object(pairs):
@@ -562,6 +578,32 @@ def decide_source_collection(candidates: Iterable = (), *, browser_fallback=None
     return _decide_normalized(normalized, fallback, ignored_count=ignored)
 
 
+def saved_decision_from_source_metadata(source_metadata) -> dict | None:
+    """Recover a bounded version-1 decision from persisted source metadata.
+
+    Reads only the existing ``collection_strategy`` metadata used by source
+    rows and request/monitoring snapshots. Non-automatic or unset strategies
+    return ``None``; malformed metadata fails closed.
+    """
+    if not isinstance(source_metadata, Mapping):
+        raise ValueError("SOURCE_STRATEGY_SNAPSHOT_INVALID")
+    raw = source_metadata.get("collection_strategy")
+    if raw is None:
+        return None
+    if not isinstance(raw, str):
+        raise ValueError("SOURCE_STRATEGY_SNAPSHOT_INVALID")
+    token = raw.strip().upper()
+    if not token or token in _NON_AUTOMATIC_SOURCE_STRATEGIES:
+        return None
+    strategy = _SAVED_SOURCE_STRATEGIES.get(token)
+    if strategy is None:
+        raise ValueError("SOURCE_STRATEGY_SNAPSHOT_INVALID")
+    candidate = {"strategy": strategy}
+    if strategy == CollectionStrategy.API.value:
+        candidate["documented"] = True
+    return decide_source_collection([candidate])
+
+
 def reconcile_source_collection(
     previous_decision, candidates: Iterable = (), *, browser_fallback=None,
 ) -> dict:
@@ -692,6 +734,10 @@ def reconcile_source_collection(
                 "browser_fallback.eligible",
                 "browser_fallback.reason",
             ])
+    selected_superseded = bool(
+        previous_payload is not None
+        and decision["selected"] != previous_payload
+    )
     return {
         "version": 1,
         "decision": decision,
@@ -701,6 +747,10 @@ def reconcile_source_collection(
             "previous_selected_from": previous_from,
             "previous_verified": previous_verified,
             "routing_preserved": routing_preserved,
+            "previous_selection_superseded": selected_superseded,
+            "superseding_selection": (
+                decision["selected"] if selected_superseded else None
+            ),
             "malformed_candidate_indices": malformed_indices,
             "malformed_candidate_count": len(malformed_indices),
             "malformed_candidates_unselected": bool(malformed_indices),

@@ -22,7 +22,10 @@ import services.company_discovery.flywheel as flywheel_module
 from services.company_discovery.domains import record_company_domain
 from services.company_discovery.flywheel import discover_company_source
 from services.company_discovery.public_client import HTTPStatusError, PublicCompanyClient
-from services.company_discovery.sources import list_company_job_sources
+from services.company_discovery.sources import (
+    list_company_job_sources,
+    upsert_company_job_source,
+)
 from services.discovery.sources.collect import (
     SourceCollectionContractError,
     collect_source,
@@ -40,6 +43,7 @@ from tests.integration.test_spine import PROFILE
 from tests.unit.test_company_ats_provider_contracts import SYNTHETIC_ATS_CASES
 from tests.unit.test_source_adapter_contract_sustain_223 import FIXTURES
 from tests.unit.test_lever_source import posting as LEVER_RAW
+from workers.dispatch import enqueue_operation
 
 
 def _fixture_store(tmp_path, name: str, *, mode: str = "FIXTURE") -> Store:
@@ -384,6 +388,132 @@ def test_ordinary_discovery_reconciles_saved_browser_fallback_for_official_api(
         assert reconciliation["malformed_candidates_unselected"] is False
     finally:
         store.engine.dispose()
+
+
+def test_worker_reopen_recovers_prior_selection_from_operation_metadata(
+    tmp_path, monkeypatch,
+):
+    _forbid_browser(monkeypatch)
+    origin = "https://employer.example"
+    monkeypatch.setenv(
+        "MJOBS_BROWSER_COLLECTION_ORIGINS",
+        json.dumps({"employer-example": origin}),
+    )
+    store = _fixture_store(
+        tmp_path, "discover-restart-readback.db", mode="PERSONAL",
+    )
+    url = str(store.engine.url)
+    try:
+        company_id = identity("company", "employer-example")
+        with store.engine.begin() as connection:
+            connection.execute(insert(m.companies).values(
+                id=company_id,
+                name="Employer Example",
+                domain="employer.example",
+            ))
+            connection.execute(insert(m.company_domains).values(
+                id=identity("company_domain", company_id, "employer.example"),
+                company_id=company_id,
+                domain="employer.example",
+                confidence=0.99,
+                verified=True,
+                verification_method="VERIFIED_EXISTING_DOMAIN",
+                first_seen_at="2026-12-12T00:00:00Z",
+                last_verified_at="2026-12-12T00:00:00Z",
+                evidence=["synthetic:verified-domain"],
+            ))
+        prior = upsert_company_job_source(
+            store,
+            company_id=company_id,
+            provider="browser",
+            tenant_identifier="employer-example",
+            career_url=f"{origin}/careers",
+            search_url=f"{origin}/careers",
+            collection_strategy="BROWSER",
+            enabled=True,
+            discovered_automatically=True,
+            confidence=0.88,
+        )
+        snapshot = {
+            "company_id": company_id,
+            "provider": "browser",
+            "tenant": "employer-example",
+            "endpoint": prior["endpoint"],
+            "career_url": prior["career_url"],
+            "collection_strategy": "BROWSER",
+            "collector_source_id": prior["collector_source_id"],
+        }
+        operation_id = enqueue_operation(
+            store,
+            "COMPANY_DISCOVER",
+            company_id,
+            {
+                "candidate": {
+                    "company_name": "Employer Example",
+                    "company_website": f"{origin}/",
+                },
+                "fetch_mode": "PUBLIC_HTTPS",
+                "trigger_reason": "KNOWN_SOURCE_BROKEN",
+                "profile_id": PROFILE["id"],
+                "monitoring_snapshot": snapshot,
+            },
+        )
+    finally:
+        store.engine.dispose()
+    reopened = Store(url)
+    reopened.bind_workspace_mode("PERSONAL")
+    try:
+        client = _OfflinePublicClient({
+            f"{origin}/": '<a href="/careers">Careers</a>',
+            f"{origin}/careers": (
+                '<script src="https://boards.greenhouse.io/embed/job_board/js?for=employerex">'
+                "</script>"
+            ),
+        })
+        real_collect = collect_source
+
+        def _offline_collect(s, sid, pid, pv=None, *, check=None, transport=None, **kwargs):
+            return real_collect(
+                s, sid, pid, pv,
+                check=check,
+                transport=transport or _structured_transport(
+                    "greenhouse", tenant="employerex",
+                ),
+                **kwargs,
+            )
+
+        monkeypatch.setattr("services.discovery.sources.collect.collect_source", _offline_collect)
+        result = discover_company_source(
+            reopened,
+            {"company_name": "Employer Example", "company_website": f"{origin}/"},
+            client,
+            profile_id=PROFILE["id"],
+            operation_id=operation_id,
+        )
+        assert result["provider"] == "greenhouse"
+        decision = result["strategy_decision"]
+        assert decision["selected"] == {
+            "strategy": "API",
+            "precedence_tier": "DOCUMENTED_OFFICIAL_API",
+            "precedence_order": 1,
+            "documented": True,
+        }
+        reconciliation = result["strategy_reconciliation"]
+        assert reconciliation["previous_selected"]["strategy"] == "BROWSER"
+        assert reconciliation["previous_selected_from"] == "CANDIDATE"
+        assert reconciliation["previous_selection_superseded"] is True
+        assert reconciliation["superseding_selection"] == decision["selected"]
+        assert reconciliation["obsolete_fallback_metadata_cleared"] is True
+        assert reconciliation["cleanup_reason"] == "DOCUMENTED_OFFICIAL_API_SELECTED"
+        assert reconciliation["malformed_candidates_unselected"] is False
+        sources = list_company_job_sources(reopened, company_id)
+        assert any(
+            row["provider"] == "greenhouse"
+            and row["collection_strategy"] == "API"
+            for row in sources
+        )
+    finally:
+        reopened.engine.dispose()
 
 
 _ATS_ENDPOINTS = {

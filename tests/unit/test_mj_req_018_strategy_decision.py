@@ -17,6 +17,7 @@ from services.discovery.sources.strategy_decision import (
     feed_strategy_candidate,
     normalize_strategy_candidate,
     reconcile_source_collection,
+    saved_decision_from_source_metadata,
 )
 
 LOOPBACK = "http://127.0.0.1:8765"
@@ -583,6 +584,8 @@ def test_reconcile_cleans_obsolete_browser_fallback_for_documented_official_api(
     assert reconciliation["routing_preserved"] is False
     assert reconciliation["obsolete_fallback_metadata_cleared"] is True
     assert reconciliation["cleanup_reason"] == "DOCUMENTED_OFFICIAL_API_SELECTED"
+    assert reconciliation["previous_selection_superseded"] is True
+    assert reconciliation["superseding_selection"] == decision["selected"]
     assert "selected" in reconciliation["cleared_metadata_fields"]
     assert "browser_fallback.selected" in reconciliation["cleared_metadata_fields"]
     assert reconciliation["malformed_candidates_unselected"] is False
@@ -652,6 +655,8 @@ def test_reconcile_preserves_verified_route_and_unselects_malformed_alternative(
     reconciliation = result["reconciliation"]
     assert reconciliation["previous_verified"] is True
     assert reconciliation["routing_preserved"] is True
+    assert reconciliation["previous_selection_superseded"] is False
+    assert reconciliation["superseding_selection"] is None
     assert reconciliation["malformed_candidate_indices"] == [0]
     assert reconciliation["malformed_candidate_count"] == 1
     assert reconciliation["malformed_candidates_unselected"] is True
@@ -793,6 +798,113 @@ def test_reconcile_invalid_saved_decision_fails_closed():
             ValueError, match="^SOURCE_STRATEGY_DECISION_INVALID$",
         ):
             reconcile_source_collection(value, [])
+
+
+@pytest.mark.parametrize(
+    ("metadata", "expected"),
+    [
+        ({"collection_strategy": "BROWSER"}, {
+            "strategy": "BROWSER",
+            "precedence_tier": "BROWSER_RENDERING",
+            "precedence_order": 6,
+            "documented": False,
+        }),
+        ({"collection_strategy": "ACCESSIBILITY"}, {
+            "strategy": "ACCESSIBILITY",
+            "precedence_tier": "ACCESSIBILITY_DOM",
+            "precedence_order": 7,
+            "documented": False,
+        }),
+        ({"collection_strategy": "API"}, {
+            "strategy": "API",
+            "precedence_tier": "DOCUMENTED_OFFICIAL_API",
+            "precedence_order": 1,
+            "documented": True,
+        }),
+        ({"collection_strategy": "PUBLIC_API"}, {
+            "strategy": "API",
+            "precedence_tier": "DOCUMENTED_OFFICIAL_API",
+            "precedence_order": 1,
+            "documented": True,
+        }),
+        ({"collection_strategy": "RSS"}, {
+            "strategy": "FEED",
+            "precedence_tier": "RSS_ATOM",
+            "precedence_order": 3,
+            "documented": False,
+        }),
+        ({"collection_strategy": "FEED"}, {
+            "strategy": "FEED",
+            "precedence_tier": "RSS_ATOM",
+            "precedence_order": 3,
+            "documented": False,
+        }),
+        ({"collection_strategy": "PUBLIC_JSON"}, {
+            "strategy": "PUBLIC_JSON",
+            "precedence_tier": "PUBLIC_STRUCTURED_JSON",
+            "precedence_order": 4,
+            "documented": False,
+        }),
+        ({"collection_strategy": "STRUCTURED_JSON"}, {
+            "strategy": "PUBLIC_JSON",
+            "precedence_tier": "PUBLIC_STRUCTURED_JSON",
+            "precedence_order": 4,
+            "documented": False,
+        }),
+        ({"collection_strategy": "PUBLIC_HTML"}, {
+            "strategy": "PUBLIC_HTML",
+            "precedence_tier": "STRUCTURED_HTML",
+            "precedence_order": 5,
+            "documented": False,
+        }),
+        ({"collection_strategy": "HTML"}, {
+            "strategy": "PUBLIC_HTML",
+            "precedence_tier": "STRUCTURED_HTML",
+            "precedence_order": 5,
+            "documented": False,
+        }),
+        ({"collection_strategy": "SEARCH_PAGE"}, {
+            "strategy": "PUBLIC_HTML",
+            "precedence_tier": "STRUCTURED_HTML",
+            "precedence_order": 5,
+            "documented": False,
+        }),
+    ],
+)
+def test_restore_prior_source_decision_from_persisted_metadata(metadata, expected):
+    decision = saved_decision_from_source_metadata(metadata)
+    assert decision["version"] == 1
+    assert decision["selected"] == expected
+    assert decision["selected_index"] == 0
+    assert decision["selected_from"] == "CANDIDATE"
+    assert decision["candidate_count"] == 1
+
+
+@pytest.mark.parametrize("metadata", [
+    {},
+    {"collection_strategy": None},
+    {"collection_strategy": ""},
+    {"collection_strategy": "UNKNOWN"},
+    {"collection_strategy": "FIXTURE"},
+    {"collection_strategy": "MANUAL"},
+    {"collection_strategy": "ASSISTED"},
+    {"collection_strategy": "DISABLED"},
+])
+def test_restore_prior_source_decision_skips_non_automatic_metadata(metadata):
+    assert saved_decision_from_source_metadata(metadata) is None
+
+
+@pytest.mark.parametrize("metadata", [
+    None,
+    [],
+    {"collection_strategy": 4},
+    {"collection_strategy": "INVENTED"},
+])
+def test_restore_prior_source_decision_rejects_malformed_metadata(metadata):
+    with pytest.raises(
+        ValueError, match="^SOURCE_STRATEGY_SNAPSHOT_INVALID$",
+    ):
+        saved_decision_from_source_metadata(metadata)
 
 
 def test_configured_browser_fallback_matches_exact_canonical_origin_and_loopback():
