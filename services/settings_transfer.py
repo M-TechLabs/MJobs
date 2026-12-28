@@ -6,6 +6,10 @@ from sqlalchemy import delete, insert, select
 
 from packages.persistence import models as m
 from packages.persistence.store import now
+from services.discovery.campaign_configuration import (
+    build_campaign_configuration,
+    validate_campaign_configuration,
+)
 from services.discovery.search_profiles import _clean_search_scheduler, save_search_profile
 from services.discovery.sources.collect import configure_source
 
@@ -27,7 +31,20 @@ _CRITERIA_KEYS = {
     "salary_unknown_allowed", "date_window", "date_start", "date_end", "clearance_levels",
     "exclude_clearance_required", "excluded_work_authorization_flags", "excluded_conditions",
     "max_travel_percent", "radius_miles", "radius_latitude", "radius_longitude", "job_filters",
+    "campaign_configuration",
 }
+
+
+def _editable_campaign_settings(configuration):
+    return {
+        "document_policy": configuration["document_policy"],
+        "automation_policy": {
+            "allow_scheduled_discovery": configuration[
+                "automation_policy"
+            ]["allow_scheduled_discovery"],
+        },
+        "limits": configuration["limits"],
+    }
 
 
 def export_settings(store, profile_id):
@@ -51,6 +68,21 @@ def export_settings(store, profile_id):
         {key: source[key] for key in _SOURCE_POLICY_KEYS} for source in sources.values()])}
     for row in rows:
         criteria = dict(row["criteria"] or {})
+        if "campaign_configuration" in criteria:
+            effective_criteria = {
+                key: value for key, value in criteria.items()
+                if key != "campaign_configuration"
+            }
+            try:
+                validate_campaign_configuration(
+                    criteria["campaign_configuration"],
+                    criteria=effective_criteria,
+                    source_ids=list(row["source_ids"] or []),
+                )
+            except (TypeError, ValueError):
+                raise ValueError(
+                    "Stored saved search contains invalid campaign settings",
+                ) from None
         scheduler = criteria.pop("scheduler", None)
         if set(criteria) - _CRITERIA_KEYS:
             raise ValueError("Stored saved search contains unsupported settings")
@@ -227,10 +259,11 @@ def _validate_source_policies(policies):
         validator.engine.dispose()
 
 
-def _validate_searches_without_writes(store, profile_id, searches):
+def _validate_searches_without_writes(store, profile_id, searches, source_ids_by_name=None):
     """Reuse the existing saved-search validator against an isolated in-memory store."""
     from packages.persistence.store import Store
 
+    source_ids_by_name = source_ids_by_name or {}
     validator = Store("sqlite:///:memory:")
     try:
         validator.migrate()
@@ -240,13 +273,38 @@ def _validate_searches_without_writes(store, profile_id, searches):
             ))
         validated = []
         for search in searches:
+            source_ids = list(source_ids_by_name.get(search["name"].casefold(), []))
+            criteria = dict(search["criteria"])
+            campaign_configuration = criteria.get("campaign_configuration")
+            if "campaign_configuration" in criteria:
+                if not isinstance(campaign_configuration, dict):
+                    raise ValueError("Saved search criteria are invalid")
+                if ("configuration_version" in campaign_configuration
+                        or "schema_version" in campaign_configuration):
+                    effective_criteria = {
+                        key: value for key, value in criteria.items()
+                        if key != "campaign_configuration"
+                    }
+                    if "scheduler" in search:
+                        effective_criteria["scheduler"] = search["scheduler"]
+                    try:
+                        validated_configuration = validate_campaign_configuration(
+                            campaign_configuration,
+                            criteria=effective_criteria,
+                            source_ids=source_ids,
+                        )
+                    except (TypeError, ValueError):
+                        raise ValueError("Saved search criteria are invalid") from None
+                    criteria["campaign_configuration"] = _editable_campaign_settings(
+                        validated_configuration,
+                    )
             data = {
                 "id": uuid4().hex,
                 "profile_id": profile_id,
                 "name": search["name"],
                 "enabled": search["enabled"],
                 "source_ids": [],
-                **search["criteria"],
+                **criteria,
             }
             if "scheduler" in search:
                 data["scheduler"] = search["scheduler"]
@@ -260,8 +318,23 @@ def _validate_searches_without_writes(store, profile_id, searches):
             with validator.engine.connect() as connection:
                 row = connection.execute(select(m.search_profiles).where(
                     m.search_profiles.c.id == identifier)).mappings().one()
+            row_criteria = dict(row["criteria"])
+            if "campaign_configuration" in row_criteria:
+                stored_configuration = row_criteria["campaign_configuration"]
+                effective_criteria = {
+                    key: value for key, value in row_criteria.items()
+                    if key != "campaign_configuration"
+                }
+                try:
+                    row_criteria["campaign_configuration"] = build_campaign_configuration(
+                        effective_criteria,
+                        source_ids,
+                        settings=_editable_campaign_settings(stored_configuration),
+                    )
+                except (TypeError, ValueError):
+                    raise ValueError("Saved search criteria are invalid") from None
             validated.append({"id": uuid4().hex, "name": row["name"], "enabled": row["enabled"],
-                              "criteria": dict(row["criteria"]), "source_ids": []})
+                              "criteria": row_criteria, "source_ids": []})
         return validated
     finally:
         validator.engine.dispose()
@@ -270,7 +343,9 @@ def _validate_searches_without_writes(store, profile_id, searches):
 def import_settings(store, profile_id, payload):
     """Validate then atomically replace the target profile's allowlisted settings."""
     searches, source_ids_by_name, source_policies = _validate_envelope(payload)
-    clean_searches = _validate_searches_without_writes(store, profile_id, searches)
+    clean_searches = _validate_searches_without_writes(
+        store, profile_id, searches, source_ids_by_name,
+    )
     all_source_ids = {source_id for values in source_ids_by_name.values() for source_id in values}
     timestamp = now()
     for row in clean_searches:
