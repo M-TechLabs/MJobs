@@ -565,6 +565,11 @@ def _validate_authorization(connection, store, operation, *, lock=False):
             or not bound["enabled"] or not bound["discovered_automatically"]
             or not bound["career_url"]
             or bound["collector_source_id"] != collector["id"]
+            or [row for row in connection.execute(select(
+                m.company_sources.c.id,
+            ).where(
+                m.company_sources.c.collector_source_id == collector["id"],
+            ).order_by(m.company_sources.c.id).limit(2)).scalars()] != [bound["id"]]
             or bound["provider"] not in FIRST_PARTY_PROVIDERS
             or bound["provider"] != collector["provider"]
             or bound["provider"] != payload.get("provider")
