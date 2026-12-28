@@ -25,6 +25,7 @@ _SAFE_IDENTIFIER = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:\-\[\]]{0,99}\Z")
 _PHONE_LIKE = re.compile(r"\+?\d[\d .()\-]{6,}\d\Z")
 _RAW_ROUTE_IDENTITY = re.compile(r"[A-Za-z][A-Za-z0-9+.-]*://([^/?#]*)([^?#]*)")
 _RAW_TEXT_ELEMENTS = frozenset({"option", "script", "style", "textarea"})
+_IGNORED_CONTENT_TAGS = frozenset({"template", "noscript"})
 _SAFE_FIELD_TYPES = {
     "text", "email", "tel", "url", "number", "date", "datetime-local",
     "time", "month", "week", "search", "password", "checkbox", "radio",
@@ -218,6 +219,10 @@ class _GenericControlParser(HTMLParser):
         # form markup. HTML ignores an XML-style self-closing slash on these
         # non-void elements, so they stay raw until their real end tag.
         self.raw_text_tag = None
+        self.ignored_tag = None
+        self.ignored_depth = 0
+        self._table_depth = 0
+        self._fostered_form_open = False
         self._context = StaticFormContext()
 
     def _control_association(self, tag, values):
@@ -255,13 +260,29 @@ class _GenericControlParser(HTMLParser):
             # Tags inside raw text are literal data; never parse them as
             # controls, labels, or prompts.
             return
+        if self.ignored_tag is not None:
+            if tag == self.ignored_tag:
+                self.ignored_depth += 1
+            return
+        if tag in _IGNORED_CONTENT_TAGS:
+            self.ignored_tag = tag
+            self.ignored_depth = 1
+            return
         values = self._attrs(attrs)
         if values is None:
             self.malformed = True
             return
         if tag in _RAW_TEXT_ELEMENTS:
             self.raw_text_tag = tag
+        if tag == "table":
+            self._table_depth += 1
         if tag == "form":
+            if (self._table_depth > 0 and not self.form_open
+                    and self.form_count == 0):
+                self.form_count += 1
+                self._fostered_form_open = True
+                self._record_id(values, "form", in_form=False)
+                return
             self.form_count += 1
             if self.form_open or self.form_count > 1:
                 self.malformed = True
@@ -370,10 +391,22 @@ class _GenericControlParser(HTMLParser):
                 if self.form_open:
                     self._context.end_tag(tag)
             return
+        if self.ignored_tag is not None:
+            if tag == self.ignored_tag:
+                self.ignored_depth -= 1
+                if self.ignored_depth == 0:
+                    self.ignored_tag = None
+            return
+        if tag == "table" and self._table_depth > 0:
+            self._table_depth -= 1
         if tag in _RAW_TEXT_ELEMENTS:
             self.malformed = True
             return
         if tag == "form":
+            if self._fostered_form_open:
+                self._fostered_form_open = False
+                self.form_closed = True
+                return
             if not self.form_open:
                 self.malformed = True
                 return
@@ -416,6 +449,8 @@ class _GenericControlParser(HTMLParser):
     def handle_data(self, data):
         # Text is used transiently only for sensitivity classification. It is
         # never placed in the adapter response or durable review receipt.
+        if self.ignored_tag is not None:
+            return
         if self.form_open and self.raw_text_tag is None and isinstance(data, str):
             self._context.data(data)
         if (self.raw_text_tag is None and self._label_parts is not None

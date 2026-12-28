@@ -19,6 +19,7 @@ from services.applications.form_html_context import (
 
 MAX_FORM_HTML_BYTES = 2 * 1024 * 1024
 _RAW_TEXT_ELEMENTS = frozenset({"option", "script", "style", "textarea"})
+_IGNORED_CONTENT_TAGS = frozenset({"template", "noscript"})
 _CHALLENGE_MARKERS = (
     "captcha", "recaptcha", "hcaptcha", "turnstile", "challenge", "cloudflare",
     "cf-chl-", "datadome", "perimeterx", "arkose", "funcaptcha", "geetest", "bot-check",
@@ -50,6 +51,9 @@ class _FormMetadataParser(HTMLParser):
         self._option = None
         self._select = None
         self._raw_text_tag = None
+        self._ignored_tag = None
+        self._ignored_depth = 0
+        self._table_depth = 0
         self._context = StaticFormContext()
 
     def _control_association(self, tag, values):
@@ -87,6 +91,14 @@ class _FormMetadataParser(HTMLParser):
         tag = tag.casefold()
         if self._raw_text_tag is not None:
             return
+        if self._ignored_tag is not None:
+            if tag == self._ignored_tag:
+                self._ignored_depth += 1
+            return
+        if tag in _IGNORED_CONTENT_TAGS:
+            self._ignored_tag = tag
+            self._ignored_depth = 1
+            return
         values = self._attrs(attrs)
         if values is None:
             self.invalid = True
@@ -94,7 +106,14 @@ class _FormMetadataParser(HTMLParser):
         self._challenge(" ".join((*values.keys(), *values.values())))
         if tag in _RAW_TEXT_ELEMENTS:
             self._raw_text_tag = tag
+        if tag == "table":
+            self._table_depth += 1
         if tag == "form":
+            if (self._table_depth > 0 and not self._active_form
+                    and self.form_count == 0):
+                self.form_count += 1
+                self._record_id(values, "form", in_form=False)
+                return
             self.form_count += 1
             self._active_form = self.form_count == 1
             self._record_id(values, "form", in_form=self._active_form)
@@ -198,6 +217,8 @@ class _FormMetadataParser(HTMLParser):
         self.handle_starttag(tag, attrs)
 
     def handle_data(self, data):
+        if self._ignored_tag is not None:
+            return
         self._challenge(data)
         if self._raw_text_tag is not None:
             if self._raw_text_tag == "option" and self._option is not None:
@@ -228,6 +249,12 @@ class _FormMetadataParser(HTMLParser):
 
     def handle_endtag(self, tag):
         tag = tag.casefold()
+        if self._ignored_tag is not None:
+            if tag == self._ignored_tag:
+                self._ignored_depth -= 1
+                if self._ignored_depth == 0:
+                    self._ignored_tag = None
+            return
         if self._raw_text_tag is not None:
             if tag == self._raw_text_tag:
                 closing = self._raw_text_tag
@@ -237,6 +264,8 @@ class _FormMetadataParser(HTMLParser):
                 if self._active_form:
                     self._context.end_tag(tag)
             return
+        if tag == "table" and self._table_depth > 0:
+            self._table_depth -= 1
         if tag == "label" and self._labels:
             label = self._labels.pop()
             text = " ".join(" ".join(label["parts"]).split())

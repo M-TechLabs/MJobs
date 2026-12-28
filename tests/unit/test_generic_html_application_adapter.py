@@ -534,6 +534,87 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
                      "fields": []},
                 )
 
+    def test_detached_template_and_noscript_form_owners_preserve_ambiguity(self):
+        conflicting_detached = (
+            '<form id="application"><label>Group label'
+            '<input id="valid" name="valid" type="text"></label></form>'
+            '<template><form id="detached"><label>Social Security number'
+            '<input id="decoy" name="decoy" form="detached"></label></form></template>'
+            '<label for="ghost">Social Security number</label>'
+            '<input id="ghost" name="ghost" type="text" form="detached">'
+        )
+        self.assertEqual(self.adapter.analyze_form(conflicting_detached), {
+            "status": "UNKNOWN",
+            "reason": "AMBIGUOUS_CONTROL_IDENTITY",
+            "fields": [{
+                "id": "valid", "name": "valid", "type": "text",
+                "required": False, "review_reason": "AMBIGUOUS_FIELD",
+            }],
+        })
+
+        detached_only = (
+            '<template><form id="detached"></form></template>'
+            '<input id="ghost" name="ghost" type="text" form="detached">'
+        )
+        self.assertEqual(
+            self.adapter.analyze_form(detached_only),
+            {"status": "UNKNOWN", "reason": "FORM_STRUCTURE_UNSUPPORTED", "fields": []},
+        )
+
+        detached_control = (
+            '<form id="application"><input id="valid" name="valid" type="text"></form>'
+            '<template><label for="decoy">Social Security number</label>'
+            '<input id="decoy" name="decoy" type="text" form="application"></template>'
+        )
+        self.assertEqual(self.adapter.analyze_form(detached_control), {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [{
+                "id": "valid", "name": "valid", "type": "text",
+                "required": False, "review_reason": "UNKNOWN_QUESTION",
+            }],
+        })
+
+        noscript_detached = (
+            '<form id="application"><input id="valid" name="valid" type="text"></form>'
+            '<noscript><form id="detached"><input id="decoy" name="decoy"></form></noscript>'
+            '<input id="ghost" name="ghost" type="text" form="detached">'
+        )
+        self.assertEqual(self.adapter.analyze_form(noscript_detached), {
+            "status": "UNKNOWN",
+            "reason": "AMBIGUOUS_CONTROL_IDENTITY",
+            "fields": [{
+                "id": "valid", "name": "valid", "type": "text",
+                "required": False, "review_reason": "AMBIGUOUS_FIELD",
+            }],
+        })
+
+    def test_table_foster_parented_form_keeps_detached_controls_out_of_scope(self):
+        fostered = (
+            '<table><form id="application"><tr><td>'
+            '<label>Group label<input id="detached" name="detached" type="text"></label>'
+            '</td></tr></form></table>'
+        )
+        self.assertEqual(
+            self.adapter.analyze_form(fostered),
+            {"status": "UNKNOWN", "reason": "NO_FORM_CONTROLS", "fields": []},
+        )
+
+        explicit_owner = (
+            '<table><form id="application"><tr>'
+            '<td><input id="detached" name="detached" type="text"></td>'
+            '<td><input id="owned" name="owned" type="text" '
+            'form="application"></td></tr></form></table>'
+        )
+        self.assertEqual(self.adapter.analyze_form(explicit_owner), {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [{
+                "id": "owned", "name": "owned", "type": "text",
+                "required": False, "review_reason": "UNKNOWN_QUESTION",
+            }],
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

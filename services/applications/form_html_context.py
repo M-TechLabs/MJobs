@@ -40,6 +40,7 @@ def _normalize_segments(segments) -> str:
 
 
 _FORM_SCAN_RAW_TEXT_TAGS = frozenset({"option", "script", "style", "textarea"})
+_FORM_SCAN_IGNORED_TAGS = frozenset({"template", "noscript"})
 
 
 class _FormBoundaryScanner(HTMLParser):
@@ -48,11 +49,21 @@ class _FormBoundaryScanner(HTMLParser):
     def __init__(self):
         super().__init__(convert_charrefs=True)
         self.raw_text_tag = None
+        self.ignored_tag = None
+        self.ignored_depth = 0
         self.forms = []
 
     def handle_starttag(self, tag, attrs):
         tag = tag.casefold()
         if self.raw_text_tag is not None:
+            return
+        if self.ignored_tag is not None:
+            if tag == self.ignored_tag:
+                self.ignored_depth += 1
+            return
+        if tag in _FORM_SCAN_IGNORED_TAGS:
+            self.ignored_tag = tag
+            self.ignored_depth = 1
             return
         if tag in _FORM_SCAN_RAW_TEXT_TAGS:
             self.raw_text_tag = tag
@@ -69,8 +80,15 @@ class _FormBoundaryScanner(HTMLParser):
         self.handle_starttag(tag, attrs)
 
     def handle_endtag(self, tag):
-        if self.raw_text_tag is not None and tag.casefold() == self.raw_text_tag:
-            self.raw_text_tag = None
+        tag = tag.casefold()
+        if self.raw_text_tag is not None:
+            if tag == self.raw_text_tag:
+                self.raw_text_tag = None
+            return
+        if self.ignored_tag is not None and tag == self.ignored_tag:
+            self.ignored_depth -= 1
+            if self.ignored_depth == 0:
+                self.ignored_tag = None
 
 
 def discover_single_form_id(source) -> str | None:

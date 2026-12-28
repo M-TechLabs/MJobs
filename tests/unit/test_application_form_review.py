@@ -737,6 +737,102 @@ class ApplicationFormReviewTests(unittest.TestCase):
                     {"status": "REVIEW_REQUIRED", "reason": "AMBIGUOUS_FORM", "fields": []},
                 )
 
+    def test_detached_template_and_noscript_form_owners_preserve_ambiguity(self):
+        conflicting_detached = (
+            '<form id="application"><label>Group label'
+            '<input id="valid" name="valid" type="text"></label></form>'
+            '<template><form id="detached"><label>Social Security number'
+            '<input id="decoy" name="decoy" form="detached"></label></form></template>'
+            '<label for="ghost">Social Security number</label>'
+            '<input id="ghost" name="ghost" type="text" form="detached">'
+        )
+        report = analyze_form_html(
+            "greenhouse", conflicting_detached, route_url=self.route_url,
+        )
+        self.assertEqual(report, {
+            "status": "REVIEW_REQUIRED",
+            "reason": "AMBIGUOUS_CONTROL_IDENTITY",
+            "fields": [{
+                "id": "valid", "name": "valid", "type": "text",
+                "required": False, "review_reason": "AMBIGUOUS_FIELD",
+            }],
+        })
+        self.assertNotIn("Social Security number", json.dumps(report))
+
+        detached_only = (
+            '<template><form id="detached"></form></template>'
+            '<input id="ghost" name="ghost" type="text" form="detached">'
+        )
+        self.assertEqual(
+            analyze_form_html(
+                "greenhouse", detached_only, route_url=self.route_url,
+            ),
+            {"status": "REVIEW_REQUIRED", "reason": "NO_FORM", "fields": []},
+        )
+
+        detached_control = (
+            '<form id="application"><input id="valid" name="valid" type="text"></form>'
+            '<template><label for="decoy">Social Security number</label>'
+            '<input id="decoy" name="decoy" type="text" form="application"></template>'
+        )
+        self.assertEqual(
+            analyze_form_html(
+                "greenhouse", detached_control, route_url=self.route_url,
+            ),
+            {
+                "status": "ANALYZED",
+                "reason": None,
+                "fields": [{
+                    "id": "valid", "name": "valid", "type": "text",
+                    "required": False, "review_reason": None,
+                }],
+            },
+        )
+
+        noscript_detached = (
+            '<form id="application"><input id="valid" name="valid" type="text"></form>'
+            '<noscript><form id="detached"><input id="decoy" name="decoy"></form></noscript>'
+            '<input id="ghost" name="ghost" type="text" form="detached">'
+        )
+        report = analyze_form_html(
+            "greenhouse", noscript_detached, route_url=self.route_url,
+        )
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["reason"], "AMBIGUOUS_CONTROL_IDENTITY")
+        self.assertEqual(report["fields"], [{
+            "id": "valid", "name": "valid", "type": "text",
+            "required": False, "review_reason": "AMBIGUOUS_FIELD",
+        }])
+
+    def test_table_foster_parented_form_keeps_detached_controls_out_of_scope(self):
+        fostered = (
+            '<table><form id="application"><tr><td>'
+            '<label>Group label<input id="detached" name="detached" type="text"></label>'
+            '</td></tr></form></table>'
+        )
+        self.assertEqual(
+            analyze_form_html("greenhouse", fostered, route_url=self.route_url),
+            {"status": "REVIEW_REQUIRED", "reason": "NO_FORM_CONTROLS", "fields": []},
+        )
+
+        explicit_owner = (
+            '<table><form id="application"><tr>'
+            '<td><input id="detached" name="detached" type="text"></td>'
+            '<td><input id="owned" name="owned" type="text" '
+            'form="application"></td></tr></form></table>'
+        )
+        self.assertEqual(
+            analyze_form_html("greenhouse", explicit_owner, route_url=self.route_url),
+            {
+                "status": "ANALYZED",
+                "reason": None,
+                "fields": [{
+                    "id": "owned", "name": "owned", "type": "text",
+                    "required": False, "review_reason": None,
+                }],
+            },
+        )
+
     def test_nearby_text_does_not_cross_into_another_fields_wrapper(self):
         wrapped = (
             '<form>'
