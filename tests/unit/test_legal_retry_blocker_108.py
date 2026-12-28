@@ -349,6 +349,76 @@ def test_retired_alias_after_restore_pinned_legacy_allows_explicit_logical_retry
     assert blocker is None
 
 
+def test_converged_historical_roots_same_value_reapproval_allows_retry():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "converged-roots-reapproved"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="root-a", version="v1", fact_id="python"),
+            _fact_row(id="root-b", version="v1", fact_id="sql"),
+            _fact_row(
+                id="root-a-legacy", version="v2", fact_id="root-a",
+            ),
+            _fact_row(
+                id="root-b-legacy", version="v2", fact_id="root-b",
+            ),
+            _fact_row(id="sql", version="v3", fact_id="root-a"),
+        ),
+    )
+    assert blocker is None
+
+
+def test_converged_historical_roots_conflicting_value_blocks_retry():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "converged-roots-conflict"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="root-a", version="v1", fact_id="python"),
+            _fact_row(
+                id="root-b", version="v1", fact_id="sql",
+                text="SQL",
+            ),
+            _fact_row(
+                id="root-a-legacy", version="v2", fact_id="root-a",
+            ),
+            _fact_row(
+                id="root-b-legacy", version="v2", fact_id="root-b",
+                text="SQL",
+            ),
+            _fact_row(id="sql", version="v3", fact_id="root-a"),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_converged_historical_roots_withdrawn_current_alias_blocks_retry():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "converged-roots-withdrawn"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="root-a", version="v1", fact_id="python"),
+            _fact_row(id="root-b", version="v1", fact_id="sql"),
+            _fact_row(
+                id="root-a-legacy", version="v2", fact_id="root-a",
+            ),
+            _fact_row(
+                id="root-b-legacy", version="v2", fact_id="root-b",
+            ),
+            _fact_row(
+                id="sql", version="v3", fact_id="root-a",
+                user_approved=False,
+            ),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
 def test_intermediate_fork_all_approved_distinct_candidates_keeps_retryable():
     blocker = _blocker(
         pinned={"version": "v1", "contact": {}},
