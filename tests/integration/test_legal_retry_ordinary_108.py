@@ -2423,6 +2423,121 @@ class OrdinaryLegalRetryTests(unittest.TestCase):
         finally:
             reopened.engine.dispose()
 
+    def test_retired_pinned_alias_reapproved_after_historical_withdrawal_allows_retry(self):
+        directory = tempfile.TemporaryDirectory(
+            prefix="mjobs-legal-retry-retired-alias-reapproval-",
+        )
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        store, origin, application_id, operation_id = self.seed(root)
+        before_profile = store.profile(PROFILE_ID)
+        before_answers = semantic_rows(before_profile["answers"], ANSWER_KEYS)
+        pinned_row_ids = sorted(row["id"] for row in before_profile["facts"])
+        legacy = store.profile(PROFILE_ID)
+        legacy["name"] = "Synthetic legitimate restoration"
+        store.save_profile(legacy)
+        self.assertEqual(
+            sorted(row["fact_id"] for row in store.profile(PROFILE_ID)["facts"]),
+            pinned_row_ids,
+        )
+        with TestClient(create_app(
+            store, origin, root, operation_mode="FIXTURE",
+        )) as client:
+            current = client.get(f"/profiles/{PROFILE_ID}").json()
+            payload = profile_payload(current)
+            payload["name"] = "Synthetic owner withdraws restored aliases"
+            for row in payload["facts"]:
+                row["user_approved"] = False
+            put = client.put("/profiles", json=payload)
+            self.assertEqual(put.status_code, 200, put.text)
+        with TestClient(create_app(
+            store, origin, root, operation_mode="FIXTURE",
+        )) as client:
+            current = client.get(f"/profiles/{PROFILE_ID}").json()
+            payload = profile_payload(current)
+            payload["name"] = "Synthetic owner reapproves unchanged alias value"
+            for row in payload["facts"]:
+                row["user_approved"] = True
+            put = client.put("/profiles", json=payload)
+            self.assertEqual(put.status_code, 200, put.text)
+        current_profile = store.profile(PROFILE_ID)
+        self.assertEqual(
+            sorted(row["fact_id"] for row in current_profile["facts"]),
+            pinned_row_ids,
+        )
+        self.assertTrue(
+            all(row["user_approved"] for row in current_profile["facts"])
+        )
+        with store.engine.connect() as connection:
+            receipt_count = len(list(connection.execute(select(m.facts.c.id).where(
+                m.facts.c.profile_id == PROFILE_ID,
+                m.facts.c.fact_id == pinned_row_ids[0],
+            )).mappings()))
+        self.assertGreaterEqual(receipt_count, 2)
+        store_url = store.url
+        store.engine.dispose()
+        for replay in (False, True):
+            reopened = Store(store_url)
+            try:
+                with TestClient(create_app(
+                    reopened, origin, root, operation_mode="FIXTURE",
+                )) as client:
+                    with patch(
+                        "workers.tasks.apply_mock",
+                        side_effect=AssertionError("adapter must not start"),
+                    ) as adapter, patch(
+                        "services.applications.mock_adapter.sync_playwright",
+                        side_effect=AssertionError("browser must not start"),
+                    ) as browser:
+                        if not replay:
+                            item = self.dead_letter_item(client, operation_id)
+                            self.assertTrue(item["retryable"], item)
+                            self.assertNotIn("retry_blocked_reason", item)
+                            retried = client.post(
+                                f"/operations/{operation_id}/retry",
+                            )
+                            self.assertEqual(
+                                retried.status_code, 202, retried.text,
+                            )
+                            self.assertEqual(retried.json()["state"], "QUEUED")
+                        else:
+                            queued = client.get(f"/operations/{operation_id}")
+                            self.assertEqual(queued.status_code, 200, queued.text)
+                            self.assertEqual(queued.json()["state"], "QUEUED")
+                        replayed = client.post(
+                            f"/profiles/{PROFILE_ID}/applications/"
+                            f"{application_id}/mock-run",
+                            json={"submit": False, "request_id": REQUEST_ID},
+                        )
+                        adapter.assert_not_called()
+                        browser.assert_not_called()
+                    self.assertEqual(
+                        replayed.status_code, 202, replayed.text,
+                    )
+                    self.assertEqual(
+                        replayed.json()["operation_id"], operation_id,
+                    )
+                    self.assertEqual(replayed.json()["state"], "QUEUED")
+                    if replay:
+                        self.assertTrue(replayed.json()["replayed"])
+                    self.assertEqual(
+                        reopened.count("worker_operations"), 1,
+                    )
+                    profile = reopened.profile(PROFILE_ID)
+                    self.assertEqual(
+                        sorted(row["fact_id"] for row in profile["facts"]),
+                        pinned_row_ids,
+                    )
+                    self.assertEqual(
+                        semantic_rows(profile["answers"], ANSWER_KEYS),
+                        before_answers,
+                    )
+                    operation = operation_row(reopened, operation_id)
+                    self.assertEqual(operation["state"], "QUEUED")
+                    self.assertEqual(operation["retry_count"], 1)
+            finally:
+                reopened.engine.dispose()
+
 
 if __name__ == "__main__":
     unittest.main()
