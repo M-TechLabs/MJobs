@@ -126,6 +126,47 @@ def _current_match_groups(store, profile_id: str, profile_version: str,
     return groups
 
 
+def _match_group_context(group: list[dict]) -> tuple[list[str], list[str]] | None:
+    """Return deterministic rationale/unknowns for one canonical match group."""
+    if not group:
+        return None
+    rationale: list[str] = []
+    unknowns: list[str] = []
+    any_scored = False
+    any_withheld = False
+    any_missing_rationale = False
+    for match_row in group:
+        score = match_row.get("score")
+        if score is None:
+            any_withheld = True
+        else:
+            any_scored = True
+        components = match_row.get("components")
+        components = components if isinstance(components, dict) else {}
+        reasons = _trimmed_text_list(components.get("matched"))
+        if reasons:
+            for reason in reasons:
+                if reason not in rationale:
+                    rationale.append(reason)
+        else:
+            any_missing_rationale = True
+        for value in _trimmed_text_list(match_row.get("missing")):
+            if value not in unknowns:
+                unknowns.append(value)
+    if not any_scored and not rationale:
+        return None
+    if not rationale:
+        unknowns.append("Match rationale is unavailable.")
+    elif any_missing_rationale:
+        unknowns.append("Match rationale is unavailable for some match evidence.")
+    if any_withheld:
+        unknowns.append(
+            "Match score is withheld for some match evidence."
+            if any_scored else "Match score is withheld.",
+        )
+    return rationale, unknowns
+
+
 def _event_time(value) -> datetime | None:
     if not isinstance(value, str):
         return None
@@ -411,12 +452,6 @@ def _candidate_rows(store, profile_id: str, *, day: date, timezone_name: str,
     """Use a bounded current profile-scoped canonical-job scan."""
     profile = store.profile(profile_id)
     scan_rows = store.jobs(profile_id=profile_id, sort="score", limit=501)
-    # Store.jobs sorts scored rows ahead of null scores. One extra scored row
-    # proves the scan was truncated; an unscored tail does not. Never treat the
-    # probe row as a candidate or as proof that an eligible item exists.
-    candidate_scan_truncated = (
-        len(scan_rows) > 500 and scan_rows[500].get("match_score") is not None
-    )
     rows = scan_rows[:500]
     selected = []
     seen = set()
@@ -428,48 +463,35 @@ def _candidate_rows(store, profile_id: str, *, day: date, timezone_name: str,
             continue
         seen.add(job_id)
         candidate_rows.append(row)
+    probe_row = scan_rows[500] if len(scan_rows) > 500 else None
+    group_ids = [row["id"] for row in candidate_rows]
+    if probe_row is not None:
+        probe_id = probe_row.get("id")
+        if isinstance(probe_id, str) and probe_id and probe_id not in seen:
+            group_ids.append(probe_id)
     match_groups = _current_match_groups(
-        store, profile_id, profile["version"], [row["id"] for row in candidate_rows],
+        store, profile_id, profile["version"], group_ids,
     )
+    # Store.jobs sorts scored rows ahead of null scores. One extra scored row
+    # or an unscored probe row with a usable current-profile match group proves
+    # the scan was truncated; an empty unscored tail does not. Never treat the
+    # probe row as a candidate or as proof that an eligible item exists.
+    candidate_scan_truncated = False
+    if probe_row is not None:
+        probe_id = probe_row.get("id")
+        probe_group = (
+            match_groups.get(probe_id, []) if isinstance(probe_id, str) else []
+        )
+        candidate_scan_truncated = (
+            probe_row.get("match_score") is not None
+            or _match_group_context(probe_group) is not None
+        )
     for row in candidate_rows:
         job_id = row["id"]
-        group = match_groups.get(job_id, [])
-        if not group:
+        context = _match_group_context(match_groups.get(job_id, []))
+        if context is None:
             continue
-        rationale: list[str] = []
-        unknowns: list[str] = []
-        any_scored = False
-        any_withheld = False
-        any_missing_rationale = False
-        for match_row in group:
-            score = match_row.get("score")
-            if score is None:
-                any_withheld = True
-            else:
-                any_scored = True
-            components = match_row.get("components")
-            components = components if isinstance(components, dict) else {}
-            reasons = _trimmed_text_list(components.get("matched"))
-            if reasons:
-                for reason in reasons:
-                    if reason not in rationale:
-                        rationale.append(reason)
-            else:
-                any_missing_rationale = True
-            for value in _trimmed_text_list(match_row.get("missing")):
-                if value not in unknowns:
-                    unknowns.append(value)
-        if not any_scored and not rationale:
-            continue
-        if not rationale:
-            unknowns.append("Match rationale is unavailable.")
-        elif any_missing_rationale:
-            unknowns.append("Match rationale is unavailable for some match evidence.")
-        if any_withheld:
-            unknowns.append(
-                "Match score is withheld for some match evidence."
-                if any_scored else "Match score is withheld.",
-            )
+        rationale, unknowns = context
         evidence = _source_evidence(store, row, profile_id)
         if not evidence:
             unknowns.append("Source posting evidence is unavailable.")

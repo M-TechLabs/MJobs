@@ -2258,6 +2258,242 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(self._read_state(), before_read)
         self._assert_no_application_or_operation_side_effect()
 
+    def test_match_groups_isolate_current_profile_version_and_profile_only(self):
+        old_version = self.store.profile("profile-a")["version"]
+        changed = dict(self.store.profile("profile-a"))
+        changed["name"] = "Fixture A changed"
+        self.store.save_profile(changed)
+        current_version = self.store.profile("profile-a")["version"]
+        self.assertNotEqual(old_version, current_version)
+        profile_b_version = self.store.profile("profile-b")["version"]
+
+        job_id = "isolation-mixed"
+        matched_at = "2026-12-14T15:05:00+00:00"
+        self._add_match_event_job(job_id, "Isolation Mixed Role", matched_at=matched_at)
+        old_only_job = "isolation-old-only"
+        self._add_match_event_job(
+            old_only_job, "Isolation Old Only Role", matched_at="2026-12-14T15:06:00+00:00",
+        )
+        other_only_job = "isolation-other-only"
+        self._add_match_event_job(
+            other_only_job, "Isolation Other Only Role",
+            matched_at="2026-12-14T15:07:00+00:00",
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.update().where(
+                m.matches.c.job_id == job_id,
+                m.matches.c.profile_id == "profile-a",
+            ).values(
+                score=80, missing=["current missing"], components={"matched": []},
+            ))
+            connection.execute(m.matches.insert(), [
+                {
+                    "id": f"zzz-current-withheld-{job_id}", "job_id": job_id,
+                    "profile_id": "profile-a", "profile_version": current_version,
+                    "score": None, "missing": [],
+                    "components": {"matched": ["Current in-scope withheld rationale"]},
+                },
+                {
+                    "id": f"zzz-old-version-{job_id}", "job_id": job_id,
+                    "profile_id": "profile-a", "profile_version": old_version,
+                    "score": 95, "missing": [],
+                    "components": {"matched": ["Old profile version rationale"]},
+                },
+                {
+                    "id": f"zzz-other-profile-{job_id}", "job_id": job_id,
+                    "profile_id": "profile-b", "profile_version": profile_b_version,
+                    "score": 95, "missing": [],
+                    "components": {"matched": ["Other profile rationale"]},
+                },
+                {
+                    "id": f"old-only-row-{old_only_job}", "job_id": old_only_job,
+                    "profile_id": "profile-a", "profile_version": old_version,
+                    "score": 95, "missing": [],
+                    "components": {"matched": ["Old only rationale"]},
+                },
+                {
+                    "id": f"other-only-row-{other_only_job}", "job_id": other_only_job,
+                    "profile_id": "profile-b", "profile_version": profile_b_version,
+                    "score": 95, "missing": [],
+                    "components": {"matched": ["Other only rationale"]},
+                },
+            ])
+            connection.execute(m.matches.delete().where(
+                m.matches.c.job_id.in_([old_only_job, other_only_job]),
+                m.matches.c.profile_id == "profile-a",
+            ))
+            connection.execute(m.audit.insert(), [
+                {
+                    "id": identity(
+                        "profile-audit", "MATCH_SCORED", "profile-b", job_id,
+                        profile_b_version,
+                    ),
+                    "entity_id": "profile-b", "action": "MATCH_SCORED",
+                    "payload": {"job_id": job_id, "profile_version": profile_b_version},
+                    "timestamp": matched_at,
+                },
+                {
+                    "id": identity(
+                        "profile-audit", "MATCH_SCORED", "profile-b", other_only_job,
+                        profile_b_version,
+                    ),
+                    "entity_id": "profile-b", "action": "MATCH_SCORED",
+                    "payload": {
+                        "job_id": other_only_job, "profile_version": profile_b_version,
+                    },
+                    "timestamp": "2026-12-14T15:07:00+00:00",
+                },
+            ])
+
+        before_read = self._read_state()
+        profile_a_response = self._get("profile-a")
+        profile_b_response = self._get("profile-b")
+        self.assertEqual(profile_a_response.status_code, 200, profile_a_response.text)
+        self.assertEqual(profile_b_response.status_code, 200, profile_b_response.text)
+        profile_a_items = {
+            item["job_id"]: item for item in profile_a_response.json()["items"]
+        }
+        profile_b_items = {
+            item["job_id"]: item for item in profile_b_response.json()["items"]
+        }
+        self.assertEqual(set(profile_a_items), {job_id})
+        self.assertEqual(
+            set(profile_b_items), {job_id, other_only_job, "job-1"},
+        )
+        self.assertEqual(
+            profile_a_items[job_id]["match_rationale"],
+            ["Current in-scope withheld rationale"],
+        )
+        self.assertEqual(profile_a_items[job_id]["unknowns"], [
+            "current missing",
+            "Match rationale is unavailable for some match evidence.",
+            "Match score is withheld for some match evidence.",
+            "Source posting evidence is unavailable.",
+        ])
+        self.assertEqual(
+            profile_b_items[job_id]["match_rationale"],
+            ["Other profile rationale"],
+        )
+        self.assertEqual(profile_b_items[job_id]["unknowns"], [
+            "Source posting evidence is unavailable.",
+        ])
+        self.assertEqual(
+            profile_b_items[other_only_job]["match_rationale"],
+            ["Other only rationale"],
+        )
+        self.assertEqual(self._read_state(), before_read)
+        self._assert_no_application_or_operation_side_effect()
+
+        reviewed = self._decision(
+            "profile-a", status="REVIEWED", request_id="isolation-review",
+            profile_version=current_version, job_id=job_id,
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        events = self._decision_event_state()
+        self.assertEqual(len(events), 1)
+        replay = self._decision(
+            "profile-a", status="REVIEWED", request_id="isolation-review",
+            profile_version=current_version, job_id=job_id,
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), reviewed.json())
+        self.assertNotIn(
+            job_id, [item["job_id"] for item in self._get("profile-a").json()["items"]],
+        )
+        self.assertEqual(
+            {item["job_id"]: item for item in self._get("profile-b").json()["items"]}[job_id],
+            profile_b_items[job_id],
+        )
+        self.assertEqual(self._decision_event_state(), events)
+        self._assert_no_application_or_operation_side_effect()
+
+    def test_bounded_scan_marks_unscored_rationale_probe_group_truncated(self):
+        profile = self.store.profile("profile-a")
+        job_rows = []
+        route_rows = []
+        match_rows = []
+        audit_rows = []
+        for index in range(499):
+            job_id = f"bounded-{index:03d}"
+            job_rows.append({
+                "id": job_id, "company_id": "company-1", "requisition": job_id,
+                "title": f"Bounded role {index:03d}",
+                "description": "Synthetic bounded description", "skills": [],
+                "location": "Remote", "remote_type": "REMOTE", "attributes": {},
+            })
+            route_rows.append({
+                "id": f"route-{job_id}", "job_id": job_id, "company_id": "company-1",
+                "provider": "fixture", "tenant": "fixture", "requisition": job_id,
+                "url": f"https://jobs.example.invalid/{job_id}",
+            })
+            match_rows.append({
+                "id": f"match-profile-a-{job_id}", "job_id": job_id,
+                "profile_id": "profile-a", "profile_version": profile["version"],
+                "score": 50, "missing": [], "components": {"matched": ["Python"]},
+            })
+            audit_rows.append({
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                                job_id, profile["version"]),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {"job_id": job_id, "profile_version": profile["version"]},
+                "timestamp": "2026-12-13T15:00:00+00:00",
+            })
+        probe_id = "z-unscored-rationale-probe"
+        matched_at = "2026-12-14T15:30:00+00:00"
+        job_rows.append({
+            "id": probe_id, "company_id": "company-1", "requisition": probe_id,
+            "title": "Unscored rationale probe",
+            "description": "Synthetic probe description", "skills": [],
+            "location": "Remote", "remote_type": "REMOTE", "attributes": {},
+        })
+        route_rows.append({
+            "id": f"route-{probe_id}", "job_id": probe_id, "company_id": "company-1",
+            "provider": "fixture", "tenant": "fixture", "requisition": probe_id,
+            "url": f"https://jobs.example.invalid/{probe_id}",
+        })
+        match_rows.extend([
+            {
+                "id": f"match-profile-a-{probe_id}", "job_id": probe_id,
+                "profile_id": "profile-a", "profile_version": profile["version"],
+                "score": None, "missing": ["current probe missing"],
+                "components": {"matched": ["Current probe rationale"]},
+            },
+            {
+                "id": f"zzz-old-version-{probe_id}", "job_id": probe_id,
+                "profile_id": "profile-a", "profile_version": "0" * 64,
+                "score": 95, "missing": [],
+                "components": {"matched": ["Old probe rationale"]},
+            },
+            {
+                "id": f"zzz-other-profile-{probe_id}", "job_id": probe_id,
+                "profile_id": "profile-b",
+                "profile_version": self.store.profile("profile-b")["version"],
+                "score": 95, "missing": [],
+                "components": {"matched": ["Other probe rationale"]},
+            },
+        ])
+        audit_rows.append({
+            "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                            probe_id, profile["version"]),
+            "entity_id": "profile-a", "action": "MATCH_SCORED",
+            "payload": {"job_id": probe_id, "profile_version": profile["version"]},
+            "timestamp": matched_at,
+        })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), job_rows)
+            connection.execute(m.routes.insert(), route_rows)
+            connection.execute(m.matches.insert(), match_rows)
+            connection.execute(m.audit.insert(), audit_rows)
+
+        with patch("apps.api.daily_review_inbox_routes._source_evidence", return_value=[]):
+            response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertTrue(payload["candidate_scan_truncated"])
+        self.assertFalse(payload["has_more"])
+        self.assertEqual([item["job_id"] for item in payload["items"]], ["job-1"])
+        self.assertEqual(self._decision_event_state(), [])
+
 
 if __name__ == "__main__":
     unittest.main()
