@@ -21,6 +21,7 @@ _OUTCOME_STATUSES = {
 _SUBMISSION_OUTCOME_STATES = {"CONFIRMED", "SUBMISSION_UNCONFIRMED"}
 _MANUAL_STATES = {"AUTH_REQUIRED", "REVIEW_REQUIRED", "USER_INTERVENTION_REQUIRED"}
 _MAX_SOURCE_ROWS = 100
+_MAX_SALARY_ROWS = 100
 
 
 def _timestamp(value: object) -> datetime | None:
@@ -83,7 +84,7 @@ def _daily_counts(values: list[datetime], first_day: date, days: int) -> list[di
     ]
 
 
-def _salary_distribution(jobs: Iterable[dict]) -> list[dict]:
+def _salary_distribution(jobs: Iterable[dict]) -> tuple[list[dict], int]:
     grouped: dict[tuple[str, str], list[float]] = defaultdict(list)
     for row in jobs:
         attributes = row.get("attributes") or {}
@@ -99,17 +100,18 @@ def _salary_distribution(jobs: Iterable[dict]) -> list[dict]:
         currency = currency.strip().upper() if isinstance(currency, str) and currency.strip() else "UNKNOWN"
         period = period.strip().upper() if isinstance(period, str) and period.strip() else "UNKNOWN"
         grouped[(currency, period)].append(sample)
-    return [
-        {
+    rows = []
+    for currency, period in sorted(grouped)[:_MAX_SALARY_ROWS]:
+        samples = grouped[(currency, period)]
+        rows.append({
             "currency": currency,
             "period": period,
             "sample_size": len(samples),
             "minimum": min(samples),
             "median": _median(samples),
             "maximum": max(samples),
-        }
-        for (currency, period), samples in sorted(grouped.items())
-    ]
+        })
+    return rows, len(grouped)
 
 
 def _global_source_expression(connection):
@@ -291,13 +293,14 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
         application_job_ids = {row["job_id"] for row in applications}
 
         salary_distribution = []
+        salary_total = 0
         if job_ids:
             with connection.execute(
                 select(m.jobs.c.id, m.jobs.c.attributes)
                 .where(m.jobs.c.id.in_(job_ids))
                 .execution_options(yield_per=500)
             ) as result:
-                salary_distribution = _salary_distribution(
+                salary_distribution, salary_total = _salary_distribution(
                     dict(row) for row in result.mappings()
                 )
         match_rows = list(connection.execute(select(
@@ -345,6 +348,7 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
     score_values = _measured_match_scores(match_rows)
     source_truncated = source_total > _MAX_SOURCE_ROWS
     company_source_truncated = company_source_total > _MAX_SOURCE_ROWS
+    salary_truncated = salary_total > _MAX_SALARY_ROWS
     attribution_note = (
         "A job may appear under multiple observed sources; those associations are not causal. "
         "Interview and rejection rates use applications with a user-reported pipeline outcome. "
@@ -360,6 +364,11 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
         attribution_note += (
             f" Company-source effectiveness is limited to the top {_MAX_SOURCE_ROWS} of "
             f"{company_source_total:,} company sources by jobs in this window."
+        )
+    if salary_truncated:
+        attribution_note += (
+            f" Salary distribution is limited to the first {_MAX_SALARY_ROWS} of "
+            f"{salary_total:,} salary currency/period groups in sorted order."
         )
 
     return {
@@ -395,6 +404,8 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
             "numerator": rejected_count, "denominator": len(outcome_applications),
         },
         "salary_distribution": salary_distribution,
+        "salary_distribution_total_count": salary_total,
+        "salary_distribution_truncated": salary_truncated,
         "ats_success_rate": {
             "value": _rate(confirmed_count, len(submission_outcomes)),
             "numerator": confirmed_count, "denominator": len(submission_outcomes),

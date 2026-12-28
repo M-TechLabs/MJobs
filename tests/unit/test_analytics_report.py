@@ -179,6 +179,8 @@ class AnalyticsReportTests(unittest.TestCase):
         self.assertEqual(report["source_effectiveness_total_count"], 1)
         self.assertFalse(report["company_source_effectiveness_truncated"])
         self.assertEqual(report["company_source_effectiveness_total_count"], 1)
+        self.assertFalse(report["salary_distribution_truncated"])
+        self.assertEqual(report["salary_distribution_total_count"], 1)
         self.assertIn("not causal", report["attribution_note"].lower())
 
     def test_report_reads_only_its_window_with_large_historical_inputs(self):
@@ -473,6 +475,52 @@ class AnalyticsReportTests(unittest.TestCase):
             lower = statement.lower()
             if "job_postings" in lower or "posting_value_candidates" in lower:
                 self.assertIn("count(distinct", lower)
+
+    def test_report_bounds_salary_distribution_rows_for_adversarial_metadata_cardinality(self):
+        timestamp = (self.now - timedelta(days=3)).isoformat()
+        group_count = 250
+        jobs, discoveries = [], []
+        for index in range(group_count):
+            currency = (
+                chr(65 + (index // 676) % 26)
+                + chr(65 + (index // 26) % 26)
+                + chr(65 + index % 26)
+            )
+            job_id = f"salary-job-{index:04d}"
+            jobs.append({
+                "id": job_id, "company_id": "company-a",
+                "requisition": f"salary-req-{index:04d}",
+                "title": f"Salary Role {index:04d}",
+                "description": "Synthetic salary cardinality fixture",
+                "skills": [], "location": "Remote", "remote_type": "REMOTE",
+                "attributes": {
+                    "salary_min": 1000 + index, "salary_max": 2000 + index,
+                    "salary_currency": currency, "salary_period": "YEAR",
+                },
+            })
+            discoveries.append({
+                "id": f"salary-discovery-{index:04d}", "entity_id": "profile-a",
+                "action": "JOB_DISCOVERED", "payload": {"job_id": job_id},
+                "timestamp": timestamp,
+            })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), jobs)
+            connection.execute(m.audit.insert(), discoveries)
+
+        response = self.client.get("/profiles/profile-a/analytics", params={"days": 30})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()
+        salary = report["salary_distribution"]
+        self.assertEqual(len(salary), 100)
+        self.assertEqual(report["salary_distribution_total_count"], 251)
+        self.assertTrue(report["salary_distribution_truncated"])
+        self.assertEqual(salary[0]["currency"], "AAA")
+        self.assertEqual(salary[-1]["currency"], "ADV")
+        self.assertIn(
+            "first 100 of 251 salary currency/period groups",
+            report["attribution_note"],
+        )
 
     def test_empty_profile_reports_unknown_rates_and_never_exposes_another_profile(self):
         response = self.client.get("/profiles/profile-b/analytics", params={"days": 30})
