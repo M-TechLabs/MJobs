@@ -240,9 +240,12 @@ def _preflight_document_selection_valid(preflight: Mapping) -> bool:
     mappings = preflight.get("mappings")
     if not isinstance(mappings, list) or not mappings:
         return True
-    _, _, expected_requirements = _ordinary_mock_confidence_contract()
+    expected_questions, _, expected_requirements = (
+        _ordinary_mock_confidence_contract()
+    )
     document_questions = {"resume", "cover-letter"}
     seen_document_questions = set()
+    present_canonical = set()
     for row in mappings:
         if not isinstance(row, Mapping):
             return False
@@ -266,12 +269,19 @@ def _preflight_document_selection_valid(preflight: Mapping) -> bool:
         expected_kinds = expected_requirements.get(
             identifier, {},
         ).get("document_kinds", [])
+        if identifier in expected_questions:
+            present_canonical.add(identifier)
         if identifier in document_questions:
             if raw_kinds != expected_kinds:
                 return False
             seen_document_questions.add(identifier)
         elif raw_kinds:
             return False
+    if not present_canonical:
+        # Custom questionnaire contracts (for example a single legal-profile
+        # question) carry no ordinary-mock canonical rows and remain valid;
+        # their own mapping requirements are still bounded and fail closed.
+        return True
     return seen_document_questions == document_questions
 
 

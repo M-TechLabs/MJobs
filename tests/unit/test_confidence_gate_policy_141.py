@@ -1368,6 +1368,37 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                     **legacy, "mappings": rows,
                 }))
 
+    def test_custom_questionnaire_mapping_without_canonical_rows_remains_valid(self):
+        legacy = {"result": "PASS", "reason": None, "missing": []}
+        legal = {
+            "question_id": "legal-withdrawal-question",
+            "question": "Are you legally authorized to work in the United States?",
+            "fact_ids": [],
+            "answer_ids": [],
+            "profile_paths": ["preferences.work_authorization"],
+            "document_kinds": [],
+            "application_context": [],
+        }
+        self.assertTrue(preflight_questions_resolved({
+            **legacy, "mappings": [legal],
+        }))
+        self.assertTrue(preflight_questions_resolved({
+            **legacy,
+            "mappings": [{**legal, "profile_paths": []}],
+        }))
+        self.assertFalse(preflight_questions_resolved({
+            **legacy,
+            "mappings": [{**legal, "document_kinds": ["resume"]}],
+        }))
+        self.assertFalse(preflight_questions_resolved({
+            **legacy,
+            "mappings": [{
+                "question_id": "resume",
+                "question": "Resume",
+                "document_kinds": ["resume"],
+            }],
+        }))
+
     def test_preflight_dynamic_rows_bind_current_metadata_without_rejecting_extras(self):
         import hashlib
         import json as json_module
