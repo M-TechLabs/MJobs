@@ -1047,6 +1047,165 @@ class _DuplicateMergeFixture(unittest.TestCase):
             restored,
         )
 
+        # A later route retarget changes the pinned route URL. Reapplying the
+        # employer posting against that newer destination legitimately withdraws
+        # the historical review; replay must preserve that newer authority,
+        # keep both applications pinned to the same route target, and retain
+        # the single historical merge audit.
+        new_route_url = "https://careers.other.example/listing-999-v2"
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == aggregator_job,
+            ).values(url=new_route_url))
+        import_company_feed_jobs(
+            self.store, company_id="company", source_id=self.employer["id"],
+            provider="rss", tenant="employer",
+            endpoint=self.employer["endpoint"], strategy="RSS",
+            items=[{
+                "guid": "req-123",
+                "title": "Python Developer",
+                "description": "Build Python services. Salary $120,000 - $140,000 per year.",
+                "location": "Hybrid - Dallas, TX",
+                "link": new_route_url,
+                "status": "ACTIVE",
+            }],
+            profile_id="fixture", fetch_available=True,
+        )
+        retargeted = self.store.job(aggregator_job, "fixture")[
+            "attributes"
+        ]["source_resolution"]
+        self.assertFalse(retargeted["route_review_required"])
+        self.assertIsNone(retargeted["preserved_route_id"])
+        self.assertIsNone(retargeted["preserved_route_url"])
+        self.assertEqual(retargeted["selected_application_url"], new_route_url)
+        with TestClient(self._api()) as client:
+            retargeted_replay = client.put(
+                f"/duplicate-reviews/{review['id']}", json={"action": "MERGE"},
+            )
+            self.assertEqual(retargeted_replay.status_code, 200,
+                             retargeted_replay.text)
+            self.assertEqual(retargeted_replay.json(), first_replay_reply)
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+        self.assertEqual(self.store.count("applications"), 2)
+        self.assertEqual(self.store.application(confirmed_application), confirmed)
+        self.assertEqual(self.store.application(prepared_application), prepared)
+        self.assertEqual(
+            self.store.application(prepared_application)["route_id"],
+            aggregator_job,
+        )
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.routes.c.url).where(
+                m.routes.c.id == aggregator_job,
+            )).scalar_one(), new_route_url)
+            self.assertEqual([dict(row) for row in connection.execute(select(
+                m.application_route_choices,
+            ).order_by(m.application_route_choices.c.id)).mappings()], choice_rows)
+            self.assertEqual([dict(row) for row in connection.execute(select(
+                m.documents,
+            ).order_by(m.documents.c.id)).mappings()], document_rows)
+            self.assertEqual([dict(row) for row in connection.execute(
+                select(m.audit).where(
+                    m.audit.c.entity_id == review["id"],
+                    m.audit.c.action == "DUPLICATE_REVIEW_MERGED",
+                ).order_by(m.audit.c.id)
+            ).mappings()], review_audit_before)
+        self.assertEqual(
+            self.store.job(aggregator_job, "fixture")["attributes"][
+                "source_resolution"
+            ],
+            retargeted,
+        )
+
+        # A newer route review for the retargeted route is legitimate newer
+        # authority: replay must retain its preserved route URL and selected
+        # source URL instead of reviving the historical merge instruction.
+        newer_source_url = "https://employer.example/jobs/123-v4"
+        import_company_feed_jobs(
+            self.store, company_id="company", source_id=self.employer["id"],
+            provider="rss", tenant="employer",
+            endpoint=self.employer["endpoint"], strategy="RSS",
+            items=[{
+                "guid": "req-123",
+                "title": "Python Developer",
+                "description": "Build Python services. Salary $120,000 - $140,000 per year.",
+                "location": "Hybrid - Dallas, TX",
+                "link": newer_source_url,
+                "status": "ACTIVE",
+            }],
+            profile_id="fixture", fetch_available=True,
+        )
+        newer_review = self.store.job(aggregator_job, "fixture")[
+            "attributes"
+        ]["source_resolution"]
+        self.assertTrue(newer_review["route_review_required"])
+        self.assertEqual(newer_review["preserved_route_id"], aggregator_job)
+        self.assertEqual(newer_review["preserved_route_url"], new_route_url)
+        self.assertEqual(newer_review["selected_application_url"], newer_source_url)
+        with TestClient(self._api()) as client:
+            newer_replay = client.put(
+                f"/duplicate-reviews/{review['id']}", json={"action": "MERGE"},
+            )
+            self.assertEqual(newer_replay.status_code, 200, newer_replay.text)
+            self.assertEqual(newer_replay.json(), first_replay_reply)
+            refused_after_newer = client.post("/applications", json={
+                "job_id": aggregator_job,
+                "profile_id": other_profile["id"],
+                "request_id": "historical-route-after-newer-review",
+                "expected_profile_version": self.store.profile(
+                    other_profile["id"])["version"],
+            })
+            self.assertEqual(refused_after_newer.status_code, 409,
+                             refused_after_newer.text)
+            self.assertEqual(
+                refused_after_newer.json()["detail"],
+                "APPLICATION_SOURCE_ROUTE_REVIEW_REQUIRED",
+            )
+            self.assertEqual(self.store.count("worker_operations"), 0)
+        self.assertEqual(
+            self.store.job(aggregator_job, "fixture")["attributes"][
+                "source_resolution"
+            ],
+            newer_review,
+        )
+        self.assertEqual(
+            prepare(
+                self.store, aggregator_job, other_profile["id"], self.root,
+                route_mode="THIS_ROUTE", route_id=aggregator_job,
+            ),
+            prepared_application,
+        )
+        self.assertEqual(self.store.application(prepared_application), prepared)
+        self.assertEqual(
+            self.store.application(prepared_application)["route_id"],
+            aggregator_job,
+        )
+        self.assertEqual(
+            prepare(
+                self.store, aggregator_job, "fixture", self.root,
+                route_mode="THIS_ROUTE", route_id=aggregator_job,
+            ),
+            confirmed_application,
+        )
+        self.assertEqual(self.store.application(confirmed_application), confirmed)
+        self.assertEqual(self.store.count("applications"), 2)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(m.routes.c.url).where(
+                m.routes.c.id == aggregator_job,
+            )).scalar_one(), new_route_url)
+            self.assertEqual([dict(row) for row in connection.execute(select(
+                m.application_route_choices,
+            ).order_by(m.application_route_choices.c.id)).mappings()], choice_rows)
+            self.assertEqual([dict(row) for row in connection.execute(select(
+                m.documents,
+            ).order_by(m.documents.c.id)).mappings()], document_rows)
+            self.assertEqual([dict(row) for row in connection.execute(
+                select(m.audit).where(
+                    m.audit.c.entity_id == review["id"],
+                    m.audit.c.action == "DUPLICATE_REVIEW_MERGED",
+                ).order_by(m.audit.c.id)
+            ).mappings()], review_audit_before)
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+
 
 class DuplicateJobMerge299Tests(_DuplicateMergeFixture):
     def test_merge_preserves_source_priority_routes_applications_and_durable_readback(self):

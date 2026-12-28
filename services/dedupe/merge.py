@@ -399,8 +399,11 @@ def restore_merge_route_review(connection, payload):
     """Restore a preserved route-review instruction when a merge is replayed.
 
     Later source updates can withdraw or reclassify a preserved route. Replay
-    must keep the exact prior review instruction while applications pinned to
-    that route still exist; it never changes application targets or outcomes.
+    restores the exact historical review instruction only while that route is
+    still the same target and an application remains pinned to it. A route
+    that was retargeted, or a newer route-review instruction, is legitimate
+    newer authority and is left untouched. Application targets and outcomes
+    are never changed here.
     """
     merge_result = payload.get("merge") if isinstance(payload, dict) else None
     instruction = (
@@ -426,14 +429,16 @@ def restore_merge_route_review(connection, payload):
     )).mappings().one_or_none()
     if route is None:
         return False
+    preserved_url = instruction.get("preserved_route_url")
+    if not isinstance(preserved_url, str) or not preserved_url:
+        preserved_url = route.get("url")
+    if (not isinstance(preserved_url, str) or not preserved_url
+            or route.get("url") != preserved_url):
+        return False
     pinned = connection.execute(select(m.applications.c.id).where(
         m.applications.c.route_id == route_id,
         m.applications.c.job_id == kept,
     ).limit(1)).first()
-    if pinned is None:
-        pinned = connection.execute(select(m.application_route_choices.c.id).where(
-            m.application_route_choices.c.route_id == route_id,
-        ).limit(1)).first()
     if pinned is None:
         return False
     attributes = connection.execute(select(m.jobs.c.attributes).where(
@@ -443,10 +448,10 @@ def restore_merge_route_review(connection, payload):
     resolution = attributes.get("source_resolution")
     if not isinstance(resolution, dict):
         resolution = {}
-    preserved_url = instruction.get("preserved_route_url")
-    if not isinstance(preserved_url, str) or not preserved_url:
-        preserved_url = route.get("url")
-    if not isinstance(preserved_url, str) or not preserved_url:
+    if resolution.get("route_review_required") is True:
+        # Current resolution already carries a route-review instruction from
+        # later source authority. Preserve it, whether it matches the
+        # historical instruction or names a newer route review.
         return False
     desired = {
         "route_review_required": True,
