@@ -433,12 +433,14 @@ def test_integration_shard_routing(event, fork, template, local):
     assert _runner_labels(ROUTED_DOCKER_RUNS_ON, event=event, fork=fork, template=template) == {'ubuntu-24.04'}
 
 
-@pytest.mark.parametrize('shard,local', [(0, True), (1, True), (2, False), (7, False)])
-def test_merge_group_takes_the_large_pool_for_only_two_shards(shard, local):
-    labels = _runner_labels(ROUTED_DOCKER_RUNS_ON, event='merge_group', variable='mtl-local', shard=shard)
-    assert labels == ({'self-hosted', 'linux', 'x64', 'mtl-local-large'} if local else {'ubuntu-24.04'})
+@pytest.mark.parametrize('shard', range(8))
+def test_eligible_merge_group_routes_all_eight_shards_to_the_large_pool(shard):
+    local = _runner_labels(ROUTED_DOCKER_RUNS_ON, event='merge_group', variable='mtl-local', shard=shard)
+    assert local == {'self-hosted', 'linux', 'x64', 'mtl-local-large'}
     # The heartbeat or queue answer falling back keeps every merge-group shard hosted.
     assert _runner_labels(ROUTED_DOCKER_RUNS_ON, event='merge_group', shard=shard) == {'ubuntu-24.04'}
+    assert _runner_labels(ROUTED_DOCKER_RUNS_ON, event='merge_group', variable='mtl-local',
+                          until=str(NOW - 1), shard=shard) == {'ubuntu-24.04'}
 
 
 @pytest.mark.parametrize('ref,workflow_ref', [

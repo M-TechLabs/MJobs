@@ -62,10 +62,10 @@ jobs:
     needs: changes
     if: github.event_name != 'pull_request'
     # Heavy integration never runs on pull requests. Manual main runs and merge groups may use the
-    # local Docker runners; merge groups use them only when the changes job proves the group's queue
-    # is fork-free and no older live queue run routed local, and only for two shards so concurrent
-    # groups stay bounded.
-    runs-on: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == format('{0}/.github/workflows/integration.yml@refs/heads/main', github.repository) && !inputs.postgres_template || github.event_name == 'merge_group' && (matrix.shard == 0 || matrix.shard == 1)) && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}
+    # local Docker runners; a merge group routes all eight shards locally only when the changes job
+    # certifies the existing Docker heartbeat, a fork-free queue entry bound to this merge commit
+    # and no older live local wave. Any missing/failed certification keeps every shard hosted.
+    runs-on: ${{ (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main' && github.workflow_ref == format('{0}/.github/workflows/integration.yml@refs/heads/main', github.repository) && !inputs.postgres_template || github.event_name == 'merge_group') && needs.changes.outputs.local == 'true' && fromJSON('["self-hosted","linux","x64","mtl-local-large"]') || 'ubuntu-24.04' }}
     timeout-minutes: 35
     strategy:
       fail-fast: false
