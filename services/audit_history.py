@@ -41,7 +41,9 @@ def history_order_key(timestamp, event_id) -> tuple:
 
 _HISTORY_EPOCH = datetime(1970, 1, 1, tzinfo=timezone.utc)
 _HISTORY_SQL_FUNCTION = "mjobs_history_epoch_microseconds"
-_HISTORY_TZ_SUFFIX = r"(?:Z|[+-][0-9]{2}(?::[0-9]{2}){0,2})$"
+_HISTORY_TZ_SUFFIX = (
+    r"(?:Z|[+-][0-9]{2}(?::[0-9]{2}(?::[0-9]{2})?|[0-9]{2}(?:[0-9]{2})?)?)$"
+)
 
 
 def _history_epoch_microseconds(value):
