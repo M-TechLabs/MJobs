@@ -257,6 +257,8 @@ def _corroborate(report, expected):
 
 
 def exit_status(report):
+    if not isinstance(report, dict):
+        return 1
     try:
         checks = report["checks"]
         if not isinstance(checks, dict) or set(checks) != set(checks_for(report["execution_mode"])):
@@ -266,8 +268,13 @@ def exit_status(report):
         return 1
     if not statuses <= {"PASS", "FAIL", "BLOCKED", "NOT_RUN"}:
         return 1
-    if report.get("cleanup", {}).get("status") in {"FAIL", "BLOCKED"}:
-        return 1
+    if "cleanup" in report:
+        cleanup = report["cleanup"]
+        status = cleanup.get("status") if isinstance(cleanup, dict) else None
+        if not isinstance(status, str) or status not in {"PASS", "FAIL", "BLOCKED", "NOT_RUN"}:
+            return 1
+        if status in {"FAIL", "BLOCKED"}:
+            return 1
     if statuses & {"FAIL", "BLOCKED"}:
         return 1
     return 2 if "NOT_RUN" in statuses else 0
