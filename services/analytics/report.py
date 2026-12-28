@@ -6,11 +6,11 @@ from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta, timezone
 import math
 
-from sqlalchemy import DateTime, and_, case, cast, func, literal, select
+from sqlalchemy import DateTime, and_, case, cast, func, literal, or_, select
 
 from packages.persistence import models as m
+from packages.persistence.store import identity
 from services.applications.user_confirmation import active_report_ids
-from services.tracking.applications import list_application_tracking
 
 
 _INTERVIEW_STATUSES = {"INTERVIEW", "TECHNICAL_INTERVIEW", "FINAL_INTERVIEW"}
@@ -23,6 +23,8 @@ _MANUAL_STATES = {"AUTH_REQUIRED", "REVIEW_REQUIRED", "USER_INTERVENTION_REQUIRE
 _MAX_SOURCE_ROWS = 100
 _MAX_SALARY_ROWS = 100
 _MAX_APPLICATION_ROWS = 10_000
+_TRACKING_TARGETS = ("MOCK", "REAL", "EXTERNAL_REPORTED")
+_TRACKING_BATCH_ROWS = 500
 
 
 def _timestamp(value: object) -> datetime | None:
@@ -169,6 +171,107 @@ def _application_window_condition(connection, profile_id: str, start: datetime,
         utc_expression >= lower,
         utc_expression <= upper,
     )
+
+
+def _legacy_tracking_status_present(connection) -> bool:
+    """Detect pre-ownership tracking events that need the hash-join fallback."""
+    context = m.audit.c.payload["application_context"]
+    return connection.execute(
+        select(literal(1)).select_from(m.audit).where(
+            m.audit.c.action == "APPLICATION_PIPELINE_STATUS",
+            or_(
+                context["profile_id"].as_string().is_(None),
+                context["application_id"].as_string().is_(None),
+                context["target"].as_string().is_(None),
+                context["target"].as_string().notin_(_TRACKING_TARGETS),
+            ),
+        ).limit(1)
+    ).first() is not None
+
+
+def _tracking_status_counts(connection, profile_id: str, application_window) -> dict:
+    """Return latest pipeline-status counts for all applications in SQL."""
+    context = m.audit.c.payload["application_context"]
+    context_profile = context["profile_id"].as_string()
+    context_application = context["application_id"].as_string()
+    context_target = context["target"].as_string()
+    status = m.audit.c.payload["status"].as_string()
+    sequence = func.coalesce(m.audit.c.payload["sequence"].as_integer(), 0)
+    ranked = (
+        select(
+            context_application.label("application_id"),
+            status.label("status"),
+            func.row_number().over(
+                partition_by=context_application,
+                order_by=(sequence.desc(), m.audit.c.timestamp.desc(), m.audit.c.id.desc()),
+            ).label("position"),
+        )
+        .select_from(m.audit.join(
+            m.applications, m.applications.c.id == context_application,
+        ))
+        .where(
+            m.audit.c.action == "APPLICATION_PIPELINE_STATUS",
+            context_profile == profile_id,
+            context_target.in_(_TRACKING_TARGETS),
+            application_window,
+        )
+        .subquery()
+    )
+    return {
+        row["status"]: int(row["count"])
+        for row in connection.execute(
+            select(ranked.c.status.label("status"), func.count().label("count"))
+            .where(ranked.c.position == 1)
+            .group_by(ranked.c.status)
+        ).mappings()
+    }
+
+
+def _legacy_tracking_status_counts(connection, profile_id: str,
+                                   application_window) -> dict:
+    """Aggregate hash-addressed tracking events in bounded application batches."""
+    counts = defaultdict(int)
+    last_id = None
+    while True:
+        query = select(m.applications.c.id).where(application_window)
+        if last_id is not None:
+            query = query.where(m.applications.c.id > last_id)
+        application_ids = [
+            row[0] for row in connection.execute(
+                query.order_by(m.applications.c.id).limit(_TRACKING_BATCH_ROWS)
+            )
+        ]
+        if not application_ids:
+            break
+        last_id = application_ids[-1]
+        entities = [
+            identity("application-tracking", profile_id, application_id)
+            for application_id in application_ids
+        ]
+        status = m.audit.c.payload["status"].as_string()
+        sequence = func.coalesce(m.audit.c.payload["sequence"].as_integer(), 0)
+        ranked = (
+            select(
+                m.audit.c.entity_id.label("entity_id"),
+                status.label("status"),
+                func.row_number().over(
+                    partition_by=m.audit.c.entity_id,
+                    order_by=(sequence.desc(), m.audit.c.timestamp.desc(), m.audit.c.id.desc()),
+                ).label("position"),
+            )
+            .where(
+                m.audit.c.entity_id.in_(entities),
+                m.audit.c.action == "APPLICATION_PIPELINE_STATUS",
+            )
+            .subquery()
+        )
+        for row in connection.execute(
+            select(ranked.c.status.label("status"), func.count().label("count"))
+            .where(ranked.c.position == 1)
+            .group_by(ranked.c.status)
+        ).mappings():
+            counts[row["status"]] += int(row["count"])
+    return counts
 
 
 def _source_label_join(agg, source_kind: str):
@@ -372,13 +475,28 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
         ).mappings().one()
         manual_denominator = int(manual_row["denominator"] or 0)
         manual_count = int(manual_row["manual"] or 0)
+        if applications_total:
+            if _legacy_tracking_status_present(connection):
+                tracking_status_counts = _legacy_tracking_status_counts(
+                    connection, profile_id, application_window,
+                )
+            else:
+                tracking_status_counts = _tracking_status_counts(
+                    connection, profile_id, application_window,
+                )
+        else:
+            tracking_status_counts = {}
+        outcome_count = sum(
+            tracking_status_counts.get(status, 0) for status in _OUTCOME_STATUSES
+        )
+        interview_count = sum(
+            tracking_status_counts.get(status, 0) for status in _INTERVIEW_STATUSES
+        )
+        rejected_count = tracking_status_counts.get("REJECTED", 0)
         applications = [dict(row) for row in connection.execute(
             select(
                 m.applications.c.id,
                 m.applications.c.job_id,
-                m.applications.c.state,
-                m.applications.c.created_at,
-                m.applications.c.target,
             )
             .where(application_window)
             .order_by(application_utc_expression.desc(), m.applications.c.id.desc())
@@ -427,11 +545,6 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
                 application_job_ids=application_job_ids,
             )
         )
-    tracking = list_application_tracking(store, profile_id, application_ids) if application_ids else {}
-    statuses = {application_id: row.get("status") for application_id, row in tracking.items()}
-    outcome_applications = [row for row in applications if statuses.get(row["id"]) in _OUTCOME_STATUSES]
-    interview_count = sum(statuses.get(row["id"]) in _INTERVIEW_STATUSES for row in outcome_applications)
-    rejected_count = sum(statuses.get(row["id"]) == "REJECTED" for row in outcome_applications)
     score_values = _measured_match_scores(match_rows)
     source_truncated = source_total > _MAX_SOURCE_ROWS
     company_source_truncated = company_source_total > _MAX_SOURCE_ROWS
@@ -460,8 +573,8 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
         )
     if applications_truncated:
         attribution_note += (
-            f" Application total, timeline and state/attempt-based rates are exact; "
-            f"tracking-status rates, confirmation count and attribution use the newest "
+            f" Application total, timeline, state/attempt-based and tracking-status rates "
+            f"are exact; confirmation count and attribution use the newest "
             f"{len(applications):,} of {applications_total:,} applications in this window."
         )
 
@@ -492,12 +605,12 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
             "sample_size": len(score_values),
         },
         "interview_rate": {
-            "value": _rate(interview_count, len(outcome_applications)),
-            "numerator": interview_count, "denominator": len(outcome_applications),
+            "value": _rate(interview_count, outcome_count),
+            "numerator": interview_count, "denominator": outcome_count,
         },
         "rejection_rate": {
-            "value": _rate(rejected_count, len(outcome_applications)),
-            "numerator": rejected_count, "denominator": len(outcome_applications),
+            "value": _rate(rejected_count, outcome_count),
+            "numerator": rejected_count, "denominator": outcome_count,
         },
         "salary_distribution": salary_distribution,
         "salary_distribution_total_count": salary_total,
