@@ -495,11 +495,15 @@ def _dom_snapshot(page, *, deadline, checkpoint):
     """Bound all native CDP awaits, including session creation and cleanup.
 
     Sync CDP calls expose no timeout. Use Playwright's guarded sync-to-async
-    bridge with finite waits for both work and cancellation. Playwright's first
-    cancellation waits for an abort acknowledgement, so a second, delivered
-    cancellation must terminate that wait. An unexpected nonterminal task stops
-    publication. The owner still closes its browser context after failure,
-    including any session whose creation was interrupted.
+    bridge with finite waits for both work and cancellation. Each native
+    protocol phase has its own 300 ms stall budget inside the caller's shared
+    capture deadline, so host-load latency across healthy sequential roundtrips
+    is not mistaken for a frozen renderer while a stalled phase is still
+    cancelled promptly. Playwright's first cancellation waits for an abort
+    acknowledgement, so a second, delivered cancellation must terminate that
+    wait. An unexpected nonterminal task stops publication. The owner still
+    closes its browser context after failure, including any session whose
+    creation was interrupted.
     Document content is reduced inside a fresh isolated world before the CDP
     value is serialized. Only bounded fixed-enum topology crosses the driver.
     This does not impose a transport byte cap on target metadata, unsolicited
@@ -514,9 +518,16 @@ def _dom_snapshot(page, *, deadline, checkpoint):
     create_session = getattr(context, "new_cdp_session", None)
     if not callable(sync) or not callable(create_session):
         return _omitted_dom("OMITTED_UNSUPPORTED_TRANSPORT")
-    dom_deadline = min(deadline, time.monotonic() + DOM_TIMEOUT_MS / 1000)
-    # Reserve a slice for detach; both work and cleanup share the same deadline.
+    dom_deadline = deadline
+    # Reserve a slice for detach; both work and cleanup share the caller's
+    # overall capture deadline, and every phase also has its own stall bound.
     work_deadline = dom_deadline - min(.025, max(0, dom_deadline - time.monotonic()) / 10)
+
+    def phase_deadline():
+        return min(work_deadline, time.monotonic() + DOM_TIMEOUT_MS / 1000)
+
+    def detach_deadline():
+        return min(dom_deadline, time.monotonic() + DOM_TIMEOUT_MS / 1000)
 
     def check_owner():
         try:
@@ -580,8 +591,8 @@ def _dom_snapshot(page, *, deadline, checkpoint):
         session = None
         interrupted = False
         try:
-            session = await bounded_call(lambda: create_session(implementation), work_deadline)
-            target = await bounded_call(lambda: session.send("Target.getTargetInfo", {}), work_deadline)
+            session = await bounded_call(lambda: create_session(implementation), phase_deadline())
+            target = await bounded_call(lambda: session.send("Target.getTargetInfo", {}), phase_deadline())
             info = target.get("targetInfo") if isinstance(target, dict) else None
             target_id = info.get("targetId") if isinstance(info, dict) else None
             if (not isinstance(info, dict) or info.get("type") != "page"
@@ -594,10 +605,11 @@ def _dom_snapshot(page, *, deadline, checkpoint):
             world = await bounded_call(lambda: session.send("Page.createIsolatedWorld", {
                 "frameId": target_id,
                 "worldName": "mjobs-debug-dom-" + secrets.token_hex(16),
-            }), work_deadline)
+            }), phase_deadline())
             context_id = world.get("executionContextId") if isinstance(world, dict) else None
             if type(context_id) is not int or not 0 < context_id < 2**53:
                 raise ValueError("Invalid diagnostic world")
+            send_deadline = phase_deadline()
             result = await bounded_call(lambda: session.send("Runtime.evaluate", {
                 "expression": _DOM_CAPTURE_SCRIPT,
                 "contextId": context_id,
@@ -605,14 +617,15 @@ def _dom_snapshot(page, *, deadline, checkpoint):
                 "generatePreview": False,
                 "silent": True,
                 "disableBreaks": True,
-                "timeout": max(1, int((work_deadline - time.monotonic()) * 1000)),
-            }), work_deadline)
+                "timeout": max(1, min(
+                    DOM_TIMEOUT_MS, int((send_deadline - time.monotonic()) * 1000))),
+            }), send_deadline)
         except (_CaptureControlSignal, _DomCancellationFailed):
             interrupted = True
             raise
         finally:
             if session is not None and not interrupted:
-                await bounded_call(session.detach, dom_deadline)
+                await bounded_call(session.detach, detach_deadline())
         return result
 
     coroutine = capture()
