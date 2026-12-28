@@ -328,6 +328,27 @@ def test_intermediate_fork_with_withdrawn_branch_allows_explicit_logical_retry()
     assert blocker is None
 
 
+def test_retired_alias_after_restore_pinned_legacy_allows_explicit_logical_retry():
+    blocker = _blocker(
+        pinned={"version": "v2", "contact": {}},
+        current={"version": "v4", "contact": {}},
+        operation_params={"request_id": "retired-alias-logical-root"},
+        fact_ids=["row-v1-python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(
+                id="row-v2-legacy", version="v2", fact_id="row-v1-python",
+            ),
+            _fact_row(id="row-v3-logical", version="v3", fact_id="python"),
+            _fact_row(
+                id="row-v3-legacy", version="v3", fact_id="row-v2-legacy",
+            ),
+            _fact_row(id="row-v4-logical", version="v4", fact_id="python"),
+        ),
+    )
+    assert blocker is None
+
+
 def test_intermediate_fork_all_approved_distinct_candidates_keeps_retryable():
     blocker = _blocker(
         pinned={"version": "v1", "contact": {}},
