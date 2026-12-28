@@ -2,6 +2,7 @@
 from copy import deepcopy
 import hashlib
 import json
+import os
 from pathlib import Path
 import subprocess
 import sys
@@ -125,6 +126,11 @@ class PhaseReadbackCliTests(unittest.TestCase):
         (self.root / "dir" / "child.txt").write_bytes(b"child\n")
         (self.root / "empty.txt").write_bytes(b"")
         (self.root / "emptydir").mkdir()
+        (self.root / "hiddenonly").mkdir()
+        (self.root / "hiddenonly" / ".keep").write_bytes(b"")
+        (self.root / "cacheonly").mkdir()
+        (self.root / "cacheonly" / "__pycache__").mkdir()
+        (self.root / "cacheonly" / "__pycache__" / "cache.pyc").write_bytes(b"\x00")
         self.write_ledger(base_ledger())
 
     def write_ledger(self, ledger: object) -> None:
@@ -292,6 +298,105 @@ class PhaseReadbackCliTests(unittest.TestCase):
                 self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
                 self.assertIn("Phase readback validation: FAIL", result.stdout)
                 self.assertIn(expected, result.stdout)
+
+    def test_directory_evidence_requires_manifest_visible_files(self) -> None:
+        for directory in ("hiddenonly", "cacheonly"):
+            with self.subTest(directory):
+                ledger = base_ledger()
+                ledger["phases"][0]["items"][0]["evidence"] = [directory]
+                ledger["evidence_bindings"].append({
+                    "path": directory,
+                    "sha256": hashlib.sha256(b"").hexdigest(),
+                })
+                self.write_ledger(ledger)
+                result = self.run_cli("--check", root=self.root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("Phase readback validation: FAIL", result.stdout)
+                self.assertIn(f"evidence directory is empty: {directory}", result.stdout)
+
+        # A symlinked subdirectory is not silently omitted from a directory
+        # binding; it must fail closed as an unsupported evidence entry.
+        target = self.root / "dir" / "nested"
+        target.mkdir()
+        (target / "child.txt").write_bytes(b"nested\n")
+        try:
+            os.symlink(target, self.root / "dir" / "linked", target_is_directory=True)
+        except (OSError, NotImplementedError):
+            self.skipTest("symlink creation is unavailable")
+        ledger = base_ledger()
+        ledger["phases"][0]["items"][1]["evidence"] = ["dir"]
+        ledger["evidence_bindings"] = [
+            row for row in ledger["evidence_bindings"]
+            if row["path"] != "dir/child.txt"
+        ]
+        ledger["evidence_bindings"].append({
+            "path": "dir",
+            "sha256": hashlib.sha256(b"child.txt\0" + hashlib.sha256(b"child\n").hexdigest().encode() + b"\n").hexdigest(),
+        })
+        self.write_ledger(ledger)
+        result = self.run_cli("--check", root=self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Phase readback validation: FAIL", result.stdout)
+        self.assertIn("evidence directory contains an unsupported entry: dir", result.stdout)
+
+    def test_mixed_or_malformed_phase_reports_fail_closed_without_false_pass(self) -> None:
+        from tools.verification.implementation_phase_readback import validate_readback
+
+        ledger = base_ledger()
+        ledger["phases"][0]["items"].pop()
+        self.write_ledger(ledger)
+        report = validate_readback(self.root)
+        self.assertFalse(report["valid"])
+        self.assertEqual(report["summary"]["criterion_count"], 3)
+        self.assertEqual(report["phases"][0]["disposition"], "NOT_RUN")
+        self.assertEqual(report["phases"][0]["items"][1]["criterion"], "beta")
+        self.assertEqual(report["phases"][0]["items"][1]["status"], "NOT_RUN")
+
+        ledger = base_ledger()
+        ledger["phases"].pop()
+        self.write_ledger(ledger)
+        report = validate_readback(self.root)
+        self.assertFalse(report["valid"])
+        self.assertEqual(report["summary"]["phase_count"], 2)
+        self.assertEqual(report["summary"]["criterion_count"], 3)
+        self.assertEqual(report["phases"][1]["letter"], "B")
+        self.assertEqual(report["phases"][1]["disposition"], "NOT_RUN")
+        self.assertEqual(report["phases"][1]["items"][0]["criterion"], "gamma | pipe")
+        self.assertEqual(report["phases"][1]["items"][0]["status"], "NOT_RUN")
+
+        for bad_status in (["PASS"], {"PASS": True}):
+            with self.subTest(bad_status=bad_status):
+                ledger = base_ledger()
+                ledger["phases"][0]["items"][0]["status"] = bad_status
+                self.write_ledger(ledger)
+                result = self.run_cli("--check", root=self.root)
+                self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+                self.assertIn("Phase readback validation: FAIL", result.stdout)
+                self.assertIn("status must be one of", result.stdout)
+                self.assertNotIn("Traceback", result.stderr)
+
+        raw = json.dumps(base_ledger(), indent=2).replace(
+            '"free_physical_gib": 12.5', '"free_physical_gib": NaN'
+        )
+        self.write_ledger(raw)
+        result = self.run_cli("--check", root=self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("Phase readback validation: FAIL", result.stdout)
+        self.assertIn("cannot read or parse ledger", result.stdout)
+
+        ledger = base_ledger()
+        ledger["tested_source_commit"] = "b" * 40 + "\n"
+        self.write_ledger(ledger)
+        result = self.run_cli("--check", root=self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("40-character lowercase commit/tree SHA", result.stdout)
+
+        ledger = base_ledger()
+        ledger["open_dependencies"][0]["requirement"] = "MJ-REQ-171\n"
+        self.write_ledger(ledger)
+        result = self.run_cli("--check", root=self.root)
+        self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+        self.assertIn("must match MJ-REQ-NNN", result.stdout)
 
     def test_evidence_paths_fail_closed_on_traversal_absolute_and_duplicates(self) -> None:
         cases = {

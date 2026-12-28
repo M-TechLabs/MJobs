@@ -18,6 +18,7 @@ from collections import Counter
 from datetime import datetime, timezone
 import hashlib
 import json
+import math
 import os
 import re
 import sys
@@ -135,6 +136,36 @@ def _is_positive_int(value: Any) -> bool:
     return isinstance(value, int) and not isinstance(value, bool) and value > 0
 
 
+def _reject_json_constant(value: str) -> Any:
+    """Reject non-standard JSON constants such as NaN and Infinity."""
+    raise ValueError(f"non-finite JSON constant is not allowed: {value}")
+
+
+def _directory_manifest_files(
+    target: Path, entry: str
+) -> tuple[list[tuple[Path, str]], str | None]:
+    """Return included evidence files in deterministic manifest order."""
+    files: list[tuple[Path, str]] = []
+    for current, dirnames, filenames in os.walk(target, topdown=True, followlinks=False):
+        kept: list[str] = []
+        for name in sorted(dirnames):
+            if name in DIRECTORY_DIGEST_IGNORED_NAMES or name.startswith("."):
+                continue
+            directory = Path(current) / name
+            if directory.is_symlink():
+                return [], f"evidence directory contains an unsupported entry: {entry}"
+            kept.append(name)
+        dirnames[:] = kept
+        for filename in sorted(filenames):
+            if filename.startswith(".") or filename.endswith(DIRECTORY_DIGEST_IGNORED_SUFFIXES):
+                continue
+            path = Path(current) / filename
+            if path.is_symlink() or not path.is_file():
+                return [], f"evidence directory contains an unsupported entry: {entry}"
+            files.append((path, path.relative_to(target).as_posix()))
+    return files, None
+
+
 def _evidence_error(root: Path, entry: Any) -> str | None:
     if not isinstance(entry, str) or not entry or entry != entry.strip():
         return "evidence entries must be non-empty relative paths"
@@ -153,7 +184,10 @@ def _evidence_error(root: Path, entry: Any) -> str | None:
         return f"evidence path escapes the repository: {entry}"
     try:
         if resolved.is_dir():
-            if not any(resolved.iterdir()):
+            files, directory_problem = _directory_manifest_files(resolved, entry)
+            if directory_problem:
+                return directory_problem
+            if not files:
                 return f"evidence directory is empty: {entry}"
         elif resolved.is_file():
             if resolved.stat().st_size == 0:
@@ -184,25 +218,17 @@ def _evidence_digest(root: Path, entry: str) -> tuple[str | None, str | None]:
         if target.is_file():
             canonical = _canonical_evidence_bytes(target.read_bytes())
             return hashlib.sha256(canonical).hexdigest(), None
+        files, directory_problem = _directory_manifest_files(target, entry)
+        if directory_problem:
+            return None, directory_problem
         entries: list[str] = []
-        for current, dirnames, filenames in os.walk(target, topdown=True, followlinks=False):
-            dirnames[:] = sorted(
-                name for name in dirnames
-                if name not in DIRECTORY_DIGEST_IGNORED_NAMES and not name.startswith(".")
-            )
-            for filename in sorted(filenames):
-                if filename.startswith(".") or filename.endswith(DIRECTORY_DIGEST_IGNORED_SUFFIXES):
-                    continue
-                path = Path(current) / filename
-                if path.is_symlink() or not path.is_file():
-                    return None, f"evidence directory contains an unsupported entry: {entry}"
-                try:
-                    raw = path.read_bytes()
-                except OSError:
-                    return None, f"evidence directory entry is unreadable: {entry}"
-                digest = hashlib.sha256(_canonical_evidence_bytes(raw)).hexdigest()
-                relative = path.relative_to(target).as_posix()
-                entries.append(f"{relative}\0{digest}\n")
+        for path, relative in files:
+            try:
+                raw = path.read_bytes()
+            except OSError:
+                return None, f"evidence directory entry is unreadable: {entry}"
+            digest = hashlib.sha256(_canonical_evidence_bytes(raw)).hexdigest()
+            entries.append(f"{relative}\0{digest}\n")
         return hashlib.sha256("".join(entries).encode("utf-8")).hexdigest(), None
     except OSError:
         return None, f"evidence path is unreadable: {entry}"
@@ -233,10 +259,11 @@ def _validate_environment(value: Any, errors: list[str]) -> dict[str, Any]:
     if checked:
         errors.append(checked)
     free = value.get("free_physical_gib")
-    if not _is_number(free) or float(free) < 0:
+    if not _is_number(free) or not math.isfinite(float(free)) or float(free) < 0:
         errors.append("environment.free_physical_gib must be a non-negative number")
     commit = value.get("committed_percent")
-    if not _is_number(commit) or not 0 <= float(commit) <= 100:
+    if (not _is_number(commit) or not math.isfinite(float(commit))
+            or not 0 <= float(commit) <= 100):
         errors.append("environment.committed_percent must be between 0 and 100")
     os_name = value.get("os")
     if not isinstance(os_name, str) or not os_name.strip():
@@ -267,7 +294,7 @@ def _validate_dependencies(value: Any, errors: list[str]) -> list[dict[str, Any]
         else:
             seen.add(number)
         requirement = row.get("requirement")
-        if not isinstance(requirement, str) or not REQUIREMENT_RE.match(requirement):
+        if not isinstance(requirement, str) or not REQUIREMENT_RE.fullmatch(requirement):
             errors.append(f"{label}.requirement must match MJ-REQ-NNN")
         state = row.get("state")
         if state not in ("OPEN", "CLOSED"):
@@ -361,8 +388,10 @@ def _validate_protected_receipts(
             errors.append(f"{label}.sha256 does not match receipt bytes: {path}")
             continue
         try:
-            receipt = json.loads(canonical.decode("utf-8"))
-        except (UnicodeDecodeError, json.JSONDecodeError):
+            receipt = json.loads(
+                canonical.decode("utf-8"), parse_constant=_reject_json_constant
+            )
+        except (UnicodeDecodeError, ValueError):
             errors.append(f"{label} receipt is not valid JSON: {path}")
             continue
         if not isinstance(receipt, dict):
@@ -464,10 +493,12 @@ def _validate_item(
     if criterion != expected_criterion:
         errors.append(f"{label}.criterion differs from the specification")
     status = raw.get("status")
-    if status not in STATUSES:
+    status_ok = isinstance(status, str) and status in STATUSES
+    if not status_ok:
         errors.append(f"{label}.status must be one of {', '.join(STATUSES)}")
     verification = raw.get("verification")
-    if verification not in VERIFICATIONS:
+    verification_ok = isinstance(verification, str) and verification in VERIFICATIONS
+    if not verification_ok:
         errors.append(f"{label}.verification must be one of {', '.join(VERIFICATIONS)}")
     evidence_raw = raw.get("evidence")
     if not isinstance(evidence_raw, list) or any(not isinstance(e, str) for e in evidence_raw):
@@ -509,7 +540,7 @@ def _validate_item(
     elif status in ("PARTIAL", "NOT_RUN", "BLOCKED"):
         if not gap or not isinstance(gap, str):
             errors.append(f"{label} {status} requires a non-empty gap")
-    if status in ALLOWED_VERIFICATION and verification in VERIFICATIONS:
+    if status_ok and verification_ok:
         if verification not in ALLOWED_VERIFICATION[status]:
             errors.append(
                 f"{label} {status} does not allow verification {verification}"
@@ -523,8 +554,8 @@ def _validate_item(
 
     result: dict[str, Any] = {
         "criterion": expected_criterion if criterion != expected_criterion else criterion,
-        "status": status if status in STATUSES else "NOT_RUN",
-        "verification": verification if verification in VERIFICATIONS else "NOT_EXECUTED",
+        "status": status if status_ok else "NOT_RUN",
+        "verification": verification if verification_ok else "NOT_EXECUTED",
         "evidence": evidence,
     }
     if gap is not None:
@@ -532,6 +563,16 @@ def _validate_item(
     if blocked_by_raw is not None:
         result["blocked_by"] = blocked_by
     return result
+
+
+def _missing_item(expected_criterion: str) -> dict[str, Any]:
+    return {
+        "criterion": expected_criterion,
+        "status": "NOT_RUN",
+        "verification": "NOT_EXECUTED",
+        "evidence": [],
+        "gap": "readback item is missing",
+    }
 
 
 def _phase_disposition(items: list[dict[str, Any]]) -> str:
@@ -587,8 +628,11 @@ def validate_readback(
 
     ledger_path = root / Path(*PurePosixPath(ledger_rel).parts)
     try:
-        ledger = json.loads(ledger_path.read_text(encoding="utf-8"))
-    except (OSError, UnicodeDecodeError, json.JSONDecodeError):
+        ledger = json.loads(
+            ledger_path.read_text(encoding="utf-8"),
+            parse_constant=_reject_json_constant,
+        )
+    except (OSError, UnicodeDecodeError, ValueError):
         return _empty_report([f"cannot read or parse ledger {ledger_rel}"])
     if not isinstance(ledger, dict):
         return _empty_report(["ledger must be a JSON object"])
@@ -613,7 +657,7 @@ def validate_readback(
         errors.append(recorded_error)
     for name in ("tested_source_commit", "tested_source_tree"):
         value = ledger.get(name)
-        if not isinstance(value, str) or not HEX40.match(value):
+        if not isinstance(value, str) or not HEX40.fullmatch(value):
             errors.append(f"ledger.{name} must be a 40-character lowercase commit/tree SHA")
     if ledger.get("specification") != SPEC_PATH:
         errors.append(f"ledger.specification must be {SPEC_PATH}")
@@ -646,7 +690,23 @@ def validate_readback(
         phase_label = f"phase {letter}"
         if not isinstance(raw_phase, dict):
             errors.append(f"{phase_label} is missing or not an object")
+            placeholder_items = [
+                _missing_item(expected) for expected in spec_phase["items"]
+            ]
+            placeholder_counts = Counter(
+                item["status"] for item in placeholder_items
+            )
+            derived_phases.append({
+                "letter": letter,
+                "title": spec_phase["title"],
+                "disposition": "NOT_RUN",
+                "counts": {
+                    status: placeholder_counts.get(status, 0) for status in STATUSES
+                },
+                "items": placeholder_items,
+            })
             continue
+        phase_errors_start = len(errors)
         if set(raw_phase) != PHASE_KEYS:
             errors.append(
                 f"{phase_label} fields must be exactly " + ", ".join(sorted(PHASE_KEYS))
@@ -670,15 +730,19 @@ def validate_readback(
             item_label = f"{phase_label} item {item_index + 1} ({expected})"
             if raw_item is None:
                 errors.append(f"{item_label} is missing")
+                derived_items.append(_missing_item(expected))
                 continue
             derived_items.append(_validate_item(
                 root, raw_item, expected, item_label, open_issue_ids, errors
             ))
         counts = Counter(item["status"] for item in derived_items)
+        disposition = _phase_disposition(derived_items)
+        if len(errors) != phase_errors_start:
+            disposition = "NOT_RUN"
         derived_phases.append({
             "letter": letter,
             "title": spec_phase["title"],
-            "disposition": _phase_disposition(derived_items),
+            "disposition": disposition,
             "counts": {status: counts.get(status, 0) for status in STATUSES},
             "items": derived_items,
         })
