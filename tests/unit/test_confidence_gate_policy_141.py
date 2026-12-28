@@ -360,6 +360,15 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                 if mapping.get("question_id") == question_id:
                     mapping.update(copy.deepcopy(changes))
 
+        def relabel(payload, question_id, label):
+            for mapping in payload["mappings"]:
+                if mapping.get("question_id") == question_id:
+                    mapping["question"] = label
+
+        def add_metadata(payload, **values):
+            for mapping in payload["mappings"]:
+                mapping.update(copy.deepcopy(values))
+
         cases = (
             ("remove-mapping-email",
              lambda payload: remove_question(payload, "email")),
@@ -416,6 +425,53 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
              lambda payload: change_requirements(
                  payload, "optional_note", target_identity="remote",
              )),
+            ("relabel-email-old-revision",
+             lambda payload: relabel(payload, "email", "Email address")),
+            ("relabel-optional-note-old-revision",
+             lambda payload: relabel(payload, "optional_note", "Old note label")),
+            ("swap-mapping-labels",
+             lambda payload: (
+                 relabel(payload, "name", "Email"),
+                 relabel(payload, "email", "Name"),
+             )),
+            ("reverse-mapping-order",
+             lambda payload: payload.update({
+                 "mappings": list(reversed(payload["mappings"])),
+             })),
+            ("swap-two-mapping-rows",
+             lambda payload: payload.update({
+                 "mappings": [
+                     payload["mappings"][1],
+                     payload["mappings"][0],
+                     *payload["mappings"][2:],
+                 ],
+             })),
+            ("partial-metadata-revision-key",
+             lambda payload: payload["mappings"][0].update({
+                 "metadata_revision": 2,
+             })),
+            ("metadata-revision-newer",
+             lambda payload: add_metadata(
+                 payload, metadata_provider="mock-ats",
+                 metadata_tenant="example", metadata_requisition="confidence",
+                 metadata_revision=2,
+             )),
+            ("metadata-revision-older-zero",
+             lambda payload: add_metadata(
+                 payload, metadata_provider="mock-ats",
+                 metadata_tenant="example", metadata_requisition="confidence",
+                 metadata_revision=0,
+             )),
+            ("wrong-metadata-tenant",
+             lambda payload: add_metadata(
+                 payload, metadata_provider="mock-ats",
+                 metadata_tenant="other", metadata_requisition="confidence",
+                 metadata_revision=1,
+             )),
+            ("wrong-field-id",
+             lambda payload: payload["mappings"][0].update({
+                 "field_id": "other_field",
+             })),
         )
         for label, mutate in cases:
             with self.subTest(case=label):
@@ -434,6 +490,33 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                     policy=self.policy, active_attempt_id=self.attempt_id,
                 )
                 self._assert_no_submission_claim(retry)
+
+    def test_valid_mapping_revision_metadata_remains_admitted(self):
+        from services.applications.form_classification_receipts import (
+            _MOCK_STAGE_IDENTITIES,
+        )
+
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        payload = copy.deepcopy(row["payload"])
+        payload["min_field_classification_confidence"] = 95.0
+        payload["field_confidences"] = {
+            identity: 95.0 for identity in _MOCK_STAGE_IDENTITIES
+        }
+        for mapping in payload["mappings"]:
+            mapping.update({
+                "metadata_provider": "mock-ats",
+                "metadata_tenant": "example",
+                "metadata_requisition": "confidence",
+                "metadata_revision": 1,
+            })
+        self._rewrite_audit(row, payload)
+
+        decision = self._admit()
+
+        self.assertTrue(decision.allowed, decision.reasons)
+        self.assertEqual(
+            self.store.application(self.application_id)["state"], "SUBMITTING",
+        )
 
     def test_malformed_persisted_preflight_mappings_refuse_admission(self):
         row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")

@@ -38,6 +38,28 @@ _CONFIDENCE_MAPPING_KEYS = frozenset({
     "metadata_provider", "metadata_tenant", "metadata_requisition",
     "metadata_revision",
 })
+_CONFIDENCE_MAPPING_REVISION_KEYS = frozenset({
+    "metadata_provider", "metadata_tenant", "metadata_requisition",
+    "metadata_revision",
+})
+_ORDINARY_MOCK_QUESTION_ORDER = (
+    "name", "email", "resume", "cover-letter", "country", "remote",
+    "fixture_question", "application-id", "optional_note", "region",
+)
+_ORDINARY_MOCK_QUESTION_LABELS = {
+    "name": frozenset({"Name"}),
+    "email": frozenset({"Email"}),
+    "resume": frozenset({"Resume"}),
+    "cover-letter": frozenset({"Cover letter"}),
+    "country": frozenset({"Country"}),
+    "remote": frozenset({"Remote work", "Remote role"}),
+    "fixture_question": frozenset({
+        "Fictional test question", "Approved fixture answer",
+    }),
+    "application-id": frozenset({"Application ID"}),
+    "optional_note": frozenset({"Optional note"}),
+    "region": frozenset({"Region", "State or province"}),
+}
 _ANSWER_REVIEW_KEYS = frozenset({
     "question_id", "fingerprint", "reason", "review_required",
 })
@@ -226,6 +248,7 @@ def preflight_questions_resolved(preflight: object) -> bool:
             expected_requirements,
         ) = _ordinary_mock_confidence_contract()
         mapping_identities = set()
+        mapping_order = []
         for row in preflight["mappings"]:
             if not isinstance(row, Mapping):
                 return False
@@ -236,10 +259,29 @@ def preflight_questions_resolved(preflight: object) -> bool:
             )
             if not isinstance(identifier, str) or not set(row) <= _CONFIDENCE_MAPPING_KEYS:
                 return False
+            if ("field_id" in row
+                    and row.get("field_id") != row.get("question_id")):
+                return False
+            label = row.get("question") if "question" in row else row.get("label")
+            if (not isinstance(label, str)
+                    or label not in _ORDINARY_MOCK_QUESTION_LABELS.get(identifier, ())):
+                return False
+            metadata_keys = set(row) & _CONFIDENCE_MAPPING_REVISION_KEYS
+            if metadata_keys and metadata_keys != _CONFIDENCE_MAPPING_REVISION_KEYS:
+                return False
+            if metadata_keys:
+                if (row.get("metadata_provider") != preflight.get("provider")
+                        or row.get("metadata_tenant") != preflight.get("tenant")
+                        or row.get("metadata_requisition") != preflight.get("requisition")
+                        or type(row.get("metadata_revision")) is not int
+                        or row.get("metadata_revision") != 1):
+                    return False
             if {key: row.get(key, []) for key in _MAPPING_REQUIREMENT_KEYS} != expected_requirements.get(identifier):
                 return False
             mapping_identities.add(identifier)
-        if mapping_identities != expected_questions:
+            mapping_order.append(identifier)
+        if (mapping_identities != expected_questions
+                or tuple(mapping_order) != _ORDINARY_MOCK_QUESTION_ORDER):
             return False
         if "field_confidences" in preflight and not (
             field_classification_confidence_acceptable(
