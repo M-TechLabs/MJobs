@@ -1425,6 +1425,213 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
         self.assertIn(sentinel, json.dumps(before["params"], sort_keys=True))
         self.assertIn(contact, json.dumps(before["recovery_metadata"], sort_keys=True))
 
+    def test_retried_stopped_operation_keeps_safe_projection_and_progress_codes_after_restart(self):
+        sentinel = self.sentinel
+        contact = "Synthetic contact retry 172 jane.roe@example.test +1 555 0100"
+        resume_content = "Synthetic resume retry 172 twelve years of delivery"
+        employment_history = (
+            "Synthetic employment history retry 172 Example Corp Principal Engineer"
+        )
+        application_answers = "Synthetic application answer retry 172 authorization yes"
+        session_data = "Synthetic session retry 172 cookie opaque token value"
+        identifier = "retried-stopped-operation-172"
+        request_id = "request-retried-stopped-operation-172"
+        priority = {
+            "policy": "fresh-preparation-v1",
+            "tier": 2,
+            "queue_priority": "HIGH",
+            "match_score": 84.0,
+            "freshness_band": "FRESH",
+            "enqueued_at": "2026-12-27T00:00:00Z",
+            "timestamp_source": "attributes.reported_posted_at",
+            "timestamp_kind": "POSTED",
+            "timestamp_state": "KNOWN",
+        }
+        binding = {
+            "version": 1,
+            "digest": "a" * 64,
+            "db_scope_digest": "b" * 64,
+        }
+        params = {
+            "request_id": request_id,
+            "source_id": "source-172",
+            "profile_version": "v1",
+            "profile_ids": ["fixture"],
+            "scheduler": "saved-search-v1",
+            "search_profile_id": "search-retry-172",
+            "max_pages": 2,
+            "preparation_priority": {**priority, "private_note": contact},
+            "collection_contract": {
+                "expected_count": 2,
+                "tail_key": resume_content,
+                "expected_tail": employment_history,
+            },
+            "browser_admission_binding": {**binding, "private_note": session_data},
+            "campaign_snapshot": {
+                "id": "campaign-172",
+                "name": "Synthetic retry campaign",
+                "criteria": {
+                    "include_titles": ["Synthetic Engineer", resume_content],
+                    "required_keywords": ["python", employment_history],
+                    "company_include": ["Synthetic Company", contact],
+                    "technology_aliases": {
+                        "python": ["py", session_data],
+                        "private_session_key": [application_answers],
+                    },
+                    "job_filters": {
+                        "q": application_answers,
+                        "remote_type": "REMOTE",
+                        "company": contact,
+                        "sort": "newest",
+                    },
+                    "private_criteria_note": session_data,
+                },
+                "source_ids": ["source-172"],
+                "updated_at": "2026-12-27T00:00:00Z",
+                "private_snapshot_note": contact,
+            },
+            "private_contact": contact,
+            "resume_result": {"content": resume_content},
+            "api_token": session_data,
+            "private_sentinel": sentinel,
+        }
+        expected_params = {
+            "request_id": request_id,
+            "source_id": "source-172",
+            "profile_version": "v1",
+            "profile_ids": ["fixture"],
+            "scheduler": "saved-search-v1",
+            "search_profile_id": "search-retry-172",
+            "max_pages": 2,
+            "preparation_priority": priority,
+            "collection_contract": {"expected_count": 2},
+            "browser_admission_binding": binding,
+            "campaign_snapshot": {
+                "id": "campaign-172",
+                "name": "Synthetic retry campaign",
+                "criteria": {
+                    "include_titles": ["Synthetic Engineer"],
+                    "required_keywords": ["python"],
+                    "company_include": ["Synthetic Company"],
+                    "technology_aliases": {"python": ["py"]},
+                    "job_filters": {"remote_type": "REMOTE", "sort": "newest"},
+                },
+                "source_ids": ["source-172"],
+                "updated_at": "2026-12-27T00:00:00Z",
+            },
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(m.operations.insert().values(
+                id=identifier, kind="DISCOVER", entity_id="fixture",
+                params=params, state="DEAD_LETTERED", error="NETWORK_ERROR",
+                current_step="FINALIZING", progress=40,
+                updated_at="2026-12-27T00:00:00Z", attempt_count=3,
+                started_at="2026-12-27T00:00:00Z",
+                completed_at="2026-12-27T00:00:00Z",
+                dead_lettered_at="2026-12-27T00:00:00Z",
+                retry_count=2,
+                recovery_metadata={
+                    "action": "RETRY",
+                    "reason_code": "NETWORK_ERROR",
+                    "error_category": "NETWORK_ERROR",
+                    "next_step": "PREPARING",
+                    "manual_auth_owner": {"contact": contact},
+                },
+                cancel_requested=False,
+            ))
+        retried = self.client.post(f"/operations/{identifier}/retry")
+        self.assertEqual(retried.status_code, 202, retried.text)
+        self.assertEqual(retried.json(), {"operation_id": identifier, "state": "QUEUED"})
+        after_retry = self._rows(identifier)
+        self.assertEqual(after_retry["state"], "QUEUED")
+        self.assertEqual(after_retry["current_step"], "RETRYING")
+        self.assertEqual(after_retry["retry_count"], 3)
+        self.assertEqual(after_retry["recovery_metadata"], {"action": "RETRY"})
+        self.assertIsNone(after_retry["completed_at"])
+        self.assertEqual(after_retry["params"], params)
+
+        progress_fields = {
+            "operation_id", "operation_type", "entity_id", "state",
+            "current_step", "progress", "started_at", "updated_at",
+            "completed_at", "retry_count", "recovery_summary",
+            "next_attempt_at", "error_category",
+        }
+
+        def read_responses():
+            responses = {
+                "detail": self.client.get(f"/operations/{identifier}"),
+                "list": self.client.get("/operations", params={"profile_id": "fixture"}),
+                "request": self.client.get(
+                    "/operations", params={"profile_id": "fixture", "request_id": request_id}),
+                "dead_letter": self.client.get(
+                    "/operations/dead-letter-queue", params={"profile_id": "fixture"}),
+                "progress": self.client.get("/profiles/fixture/operations/progress"),
+                "progress_detail": self.client.get(
+                    f"/profiles/fixture/operations/{identifier}/progress"),
+            }
+            for label, response in responses.items():
+                with self.subTest(readback=label):
+                    self.assertEqual(response.status_code, 200, response.text)
+                    for private in (
+                        sentinel, contact, resume_content, employment_history,
+                        application_answers, session_data,
+                    ):
+                        self.assertNotIn(private, response.text)
+            detail = responses["detail"].json()
+            self.assertEqual(detail["state"], "QUEUED")
+            self.assertEqual(detail["current_step"], "RETRYING")
+            self.assertEqual(detail["progress"], 40)
+            self.assertEqual(detail["error"], "NETWORK_ERROR")
+            self.assertEqual(detail["error_category"], "NETWORK_ERROR")
+            self.assertEqual(detail["recovery_metadata"], {"action": "RETRY"})
+            self.assertEqual(detail["params"], expected_params)
+            self.assertEqual(detail["public_params_sha256"],
+                             canonical_digest(expected_params))
+            listed = next(row for row in responses["list"].json()["operations"]
+                          if row["id"] == identifier)
+            requested = responses["request"].json()["operations"][0]
+            for row in (listed, requested):
+                self.assertEqual(row["params"], expected_params)
+                self.assertEqual(row["current_step"], "RETRYING")
+                self.assertEqual(row["recovery_metadata"], {"action": "RETRY"})
+            self.assertEqual(responses["dead_letter"].json()["count"], 0)
+            self.assertNotIn(identifier, json.dumps(responses["dead_letter"].json()))
+            progress = next(row for row in responses["progress"].json()["operations"]
+                            if row["operation_id"] == identifier)
+            progress_detail = responses["progress_detail"].json()
+            for row in (progress, progress_detail):
+                self.assertEqual(set(row), progress_fields)
+                self.assertEqual(row["state"], "QUEUED")
+                self.assertEqual(row["current_step"], "RETRYING")
+                self.assertEqual(row["progress"], 40)
+                self.assertEqual(row["retry_count"], 3)
+                self.assertEqual(row["recovery_summary"], "RETRY")
+                self.assertEqual(row["error_category"], "NETWORK_ERROR")
+                self.assertNotIn("params", row)
+                self.assertNotIn("error", row)
+                self.assertNotIn("recovery_metadata", row)
+            return {label: response.json() for label, response in responses.items()}
+
+        before_restart = read_responses()
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        self.addCleanup(self.store.engine.dispose)
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE",
+        ))
+        self.addCleanup(self.client.close)
+        after_restart = read_responses()
+        repeated = read_responses()
+        self.assertEqual(after_restart, before_restart)
+        self.assertEqual(repeated, after_restart)
+        self.assertEqual(self._rows(identifier), after_retry)
+        for private in (
+            sentinel, contact, resume_content, employment_history,
+            application_answers, session_data,
+        ):
+            self.assertIn(private, json.dumps(after_retry["params"], sort_keys=True))
+
 
 if __name__ == "__main__":
     unittest.main()

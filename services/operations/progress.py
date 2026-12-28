@@ -122,6 +122,17 @@ _PUBLIC_DATE_BOUND = re.compile(
 _PUBLIC_TIME_ZONE = re.compile(r"^[A-Za-z0-9_./+-]{1,64}$")
 _PUBLIC_LOCAL_TIME = re.compile(r"^(?:[01][0-9]|2[0-3]):[0-5][0-9]$")
 _PUBLIC_DEFINITION_TOKEN = re.compile(r"^[^\x00-\x1f\x7f@:;=]+$")
+_PUBLIC_DEFINITION_PRIVATE = re.compile(
+    r"(?:https?://|www\.|\b[A-Za-z0-9._%+-]+@[A-Za-z0-9.-]+\.[A-Za-z]{2,}\b|"
+    r"\+?\d(?:[\s().-]*\d){6,}|"
+    r"api[-_ ]?key|access[-_ ]?key|private[-_ ]?key|client[-_ ]?secret|"
+    r"access[-_ ]?token|refresh[-_ ]?token|password|passcode|secret|credential|"
+    r"session|cookie|authorization|bearer|token|private|sentinel|canary|opaque|"
+    r"payload|resume|curriculum vitae|employment|work history|job history|history|"
+    r"application answer|application data|cover letter|contact|email|phone|address)",
+    re.IGNORECASE,
+)
+_PUBLIC_DEFINITION_NUMBER = re.compile(r"(?<![A-Za-z0-9])\d{2,}(?![A-Za-z0-9])")
 _PUBLIC_BOOL_PARAM_KEYS = frozenset({
     "application_channel_fanout", "include_resume_contact", "manual",
     "rescore_only", "submit", "tailor_resume",
@@ -594,6 +605,16 @@ def _public_definition_token(value, *, max_length=100):
             or value != value.strip() or not value.isprintable()
             or _PUBLIC_DEFINITION_TOKEN.fullmatch(value) is None):
         return _DROP
+    words = value.split()
+    if (not 1 <= len(words) <= 3
+            or any(len(word) > 24 for word in words)
+            or _PUBLIC_DEFINITION_PRIVATE.search(value) is not None):
+        return _DROP
+    if _PUBLIC_DEFINITION_NUMBER.search(value) is not None:
+        from services.discovery.skill_taxonomy import canonical_skill_id
+
+        if canonical_skill_id(value) is None:
+            return _DROP
     if not any(character.islower() for character in value):
         compact = "".join(character for character in value if character.isalnum())
         if len(compact) > 8:
