@@ -304,6 +304,15 @@ export const messageCatalog = {
       downloadPrefix: "Download",
       notRecorded: "Not recorded for this historical document",
     },
+    resumeWorkspace: {
+      savedVersions: "Saved versions",
+      version: "Version",
+      downloadDocx: "Download DOCX",
+      downloadPdf: "Download PDF",
+      downloadTxt: "Download TXT",
+      compareWithVersion: "Compare with version",
+      noTextChanges: "No text changes; the layout or template metadata changed.",
+    },
     dashboard: {
       title: "Dashboard overview",
       descriptionNoProfile: "Workspace counts only. Select a profile to see match scores and profile-scoped outcomes.",
@@ -685,6 +694,15 @@ export const messageCatalog = {
       checksumsHeading: "Sumas de comprobación (SHA-256)",
       downloadPrefix: "Descargar",
       notRecorded: "No registrado para este documento histórico",
+    },
+    resumeWorkspace: {
+      savedVersions: "Versiones guardadas",
+      version: "Versión",
+      downloadDocx: "Descargar DOCX",
+      downloadPdf: "Descargar PDF",
+      downloadTxt: "Descargar TXT",
+      compareWithVersion: "Comparar con la versión",
+      noTextChanges: "Sin cambios de texto; cambiaron el diseño o los metadatos de la plantilla.",
     },
     dashboard: {
       title: "Resumen del panel",

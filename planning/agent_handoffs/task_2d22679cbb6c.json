@@ -1,0 +1,66 @@
+{
+  "schema_version": 1,
+  "task_id": "task_2d22679cbb6c",
+  "objective": "Own issue #78 / MJ-REQ-077 exact disjoint ATS migration module, CLI and tests after the settled composition; reconcile live protected main, keep shared flywheel/enrollment/monitoring and Workday review-only, and advance the unproven ordinary explicit approval/refusal/recovery criterion with local commits, evidence and gated PR eligibility.",
+  "owner": "DeepSeek Harness (deepseek-account/deepseek-flash)",
+  "branch": "MulattoTech/paced-1117-78-migration",
+  "head_sha": "d05f21b6556113064aafd84830db88f6865c3b89",
+  "routing_state": "VERIFY",
+  "next_action": "Review and publish branch head only after the coordinator publication gate: push feature branch, open/update a draft PR with Refs #78 (never Closes), run approved exact-head Gitleaks/secret scan on a fresh temporary clone, satisfy CI / required and independent non-author review on the exact head; MJ-REQ-077 stays PARTIAL and publication, PR creation, hosted CI, secret scan and review are NOT_RUN.",
+  "created_at": "2026-12-28T00:54:25.951681+00:00",
+  "requirements": [
+    "MJ-REQ-077"
+  ],
+  "criterion_evidence": [
+    {
+      "criterion": "ordinary explicit approval",
+      "result": "PASS",
+      "evidence": "Detection boundary records one durable pending review; CLI typed-confirmation approval after BLOCKED operation and Store reopen enables the validated Lever replacement, disables the old Greenhouse source, and preserves prior source/job/history rows."
+    },
+    {
+      "criterion": "ordinary explicit refusal",
+      "result": "PASS",
+      "evidence": "CLI approve while the rediscovery operation is RUNNING returns ATS_MIGRATION_OPERATION_STALE with no approved audit or source mutation; after lease recovery the superseded first-attempt proposal is list-ineligible and refuses approval as stale."
+    },
+    {
+      "criterion": "ordinary recovery/reopen",
+      "result": "PASS",
+      "evidence": "Expired lease recovery creates attempt 2 and a fresh proposal while attempt 1 audit remains immutable; reopened Store keeps the pending review, then the approved replacement collects through the normal Lever collector with prior rows preserved."
+    }
+  ],
+  "tests": [
+    {
+      "command": "Pre-reconcile focused issue-78 suite (persisted, CLI, hook, broken-source, replacement-refresh, retention, redirect-detection): 29 passed",
+      "result": "PASS"
+    },
+    {
+      "command": "Merged live protected main 7a3cfb810d into branch; focused issue-78 suite including main verified migration test: 36 passed",
+      "result": "PASS"
+    },
+    {
+      "command": "Final tested source head d05f21b655 focused issue-78 suite including new ordinary detection-boundary CLI approval/refusal/recovery test, moved secondary retention test and main-owned tests: 36 passed",
+      "result": "PASS"
+    },
+    {
+      "command": "python -m tools.verification.catalogue; progress validate; progress_dashboard --check; ownership_index --check; check_repository; commit_provenance --commit d05f21b655; py_compile; git diff --check: PASS",
+      "result": "PASS"
+    },
+    {
+      "command": "Live protected main readback git ls-remote origin refs/heads/main: 7a3cfb810dfa60e2c7328bed4dca2db243757e76",
+      "result": "PASS"
+    },
+    {
+      "command": "Full unit/integration/browser suite (targeted tests only by task instruction)",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "PostgreSQL/Redis/Docker/headless browser",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "Hosted CI / required, exact-head Gitleaks/secret scan, independent non-author review, PR publication and merge",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": []
+}

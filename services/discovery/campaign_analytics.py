@@ -15,6 +15,12 @@ Campaign attribution uses only explicit, durable lineage records:
 * Responses, interviews and outcomes are explicit user-reported application
   pipeline statuses (including reviewed email-status records) or observed
   resume-outcome events on an attributed application.
+* Historical target labels are read only from the durable
+  ``application_context.target`` recorded in each audit event at write time.
+  Observed resume-outcome rows carry no event-time target, and records without
+  a valid stored target remain explicitly ``UNKNOWN`` and excluded from
+  local-only counts; the mutable application row is never used to relabel
+  history.
 
 Source lineage is resolved only when every posting-candidate observation for
 a job resolves to the same unique configured source (or, when no candidate
@@ -69,6 +75,17 @@ _OUTCOME_STAGES = {
     "REJECTED": "rejection",
     "WITHDRAWN": "withdrawal",
 }
+_UNKNOWN_TARGET = "UNKNOWN"
+_DURABLE_TARGETS = {"MOCK", "REAL", "EXTERNAL_REPORTED"}
+_TARGET_CONTEXT_ACTIONS = (
+    "APPLICATION_SUBMITTED", "APPLICATION_QUEUED", "QUEUED", "STARTED",
+    "FAILED", "CONFIRMED", "APPLICATION_PIPELINE_STATUS", "APPLICATION_NOTE",
+    "EXTERNAL_APPLICATION_REPORTED", "APPLICATION_ANSWERS_EXPORTED",
+    "APPLICATION_CONFIRMATION_CHECKED_V1",
+    "RESUME_OUTCOME_BINDING_CORRECTED", "RESUME_OUTCOME_BINDING_RETRACTED",
+    "RESUME_OUTCOME_EVENT_CORRECTED", "RESUME_OUTCOME_EVENT_RETRACTED",
+    "DOCUMENTS_PREPARED",
+)
 _LIMITATIONS = [
     "These observational summaries do not establish causal effectiveness.",
     "Qualified matches, applications, responses, interviews, and outcomes are "
@@ -78,6 +95,8 @@ _LIMITATIONS = [
     "Duplicate match captures and duplicate application events are deduplicated "
     "per campaign, job, or application; counts are observed lower bounds when "
     "outcomes are missing or run counts are absent.",
+    "Mock-target applications are local-only synthetic records included in the "
+    "totals and labelled separately; they are not real employer outcomes.",
 ]
 
 
@@ -425,6 +444,78 @@ def _application_lineage(connection, profile_id, application_ids):
     return lineage
 
 
+def _durable_target(payload, *, profile_id, application_id, entity_id):
+    """Validate one event-time target recorded by the audit snapshot writer."""
+    if not isinstance(payload, dict):
+        return None
+    context = payload.get("application_context")
+    if (not isinstance(context, dict)
+            or set(context) != {"profile_id", "application_id", "target"}
+            or any(not isinstance(value, str) or not value or len(value) > 128
+                   for value in context.values())
+            or context["profile_id"] != profile_id
+            or context["application_id"] != application_id
+            or context["target"] not in _DURABLE_TARGETS):
+        return None
+    if entity_id not in {
+            application_id,
+            identity("application-tracking", profile_id, application_id),
+    }:
+        return None
+    return context["target"]
+
+
+def _application_targets(connection, profile_id, application_ids):
+    """Resolve each application target from its newest durable event context."""
+    if not application_ids:
+        return {}
+    entities = {}
+    for application_id in application_ids:
+        entities[application_id] = application_id
+        entities[identity(
+            "application-tracking", profile_id, application_id,
+        )] = application_id
+    entity_ids = list(entities)
+    contexts = defaultdict(list)
+    for offset in range(0, len(entity_ids), _QUERY_CHUNK):
+        chunk = entity_ids[offset:offset + _QUERY_CHUNK]
+        for row in connection.execute(
+            select(
+                m.audit.c.id,
+                m.audit.c.entity_id,
+                m.audit.c.payload,
+                m.audit.c.timestamp,
+            ).where(
+                m.audit.c.entity_id.in_(chunk),
+                m.audit.c.action.in_(_TARGET_CONTEXT_ACTIONS),
+            )
+        ).mappings():
+            application_id = entities[row["entity_id"]]
+            moment = _parse_utc(row["timestamp"])
+            if moment is None:
+                continue
+            target = _durable_target(
+                row["payload"], profile_id=profile_id,
+                application_id=application_id, entity_id=row["entity_id"],
+            )
+            if target is not None:
+                contexts[application_id].append((moment, target))
+    targets = {}
+    for application_id in application_ids:
+        candidates = contexts.get(application_id)
+        if not candidates:
+            targets[application_id] = _UNKNOWN_TARGET
+            continue
+        newest = max(moment for moment, _ in candidates)
+        at_newest = {
+            target for moment, target in candidates if moment == newest
+        }
+        targets[application_id] = (
+            next(iter(at_newest)) if len(at_newest) == 1 else _UNKNOWN_TARGET
+        )
+    return targets
+
+
 def _application_events(connection, profile_id, apps_by_id, start, end):
     """Load explicit user-reported pipeline and resume-outcome stage events."""
     raw_events = []
@@ -459,14 +550,20 @@ def _application_events(connection, profile_id, apps_by_id, start, end):
             moment = _parse_utc(row["timestamp"])
             if not _in_window(moment, start, end):
                 continue
+            application_id = entities[row["entity_id"]]
+            durable_target = _durable_target(
+                payload, profile_id=profile_id,
+                application_id=application_id, entity_id=row["entity_id"],
+            )
             raw_events.append({
-                "application_id": entities[row["entity_id"]],
+                "application_id": application_id,
                 "record_kind": "PIPELINE_STATUS",
                 "kind": status,
                 "stage": stage,
                 "moment": moment,
                 "occurred_at": moment.isoformat(timespec="microseconds"),
                 "attribution": attribution,
+                "target": durable_target or _UNKNOWN_TARGET,
                 "raw_id": row["id"],
             })
     bindings = connection.execute(
@@ -478,7 +575,6 @@ def _application_events(connection, profile_id, apps_by_id, start, end):
     binding_to_application = {
         row["id"]: row["application_id"] for row in bindings
         if row["application_id"] in apps_by_id
-        and apps_by_id[row["application_id"]].get("target") == "REAL"
     }
     binding_ids = list(binding_to_application)
     for offset in range(0, len(binding_ids), _QUERY_CHUNK):
@@ -506,6 +602,9 @@ def _application_events(connection, profile_id, apps_by_id, start, end):
                 "moment": moment,
                 "occurred_at": moment.isoformat(timespec="microseconds"),
                 "attribution": "USER_REPORTED",
+                # Resume-outcome rows have no durable event-time target field;
+                # retain the observation without guessing from the current row.
+                "target": _UNKNOWN_TARGET,
                 "raw_id": row["id"],
             })
     return raw_events
@@ -519,6 +618,7 @@ def _public_event(event, configuration_version):
         "kind": event["kind"],
         "occurred_at": event["occurred_at"],
         "attribution": event["attribution"],
+        "target": event["target"],
         "campaign_configuration_version": configuration_version,
     }
 
@@ -554,7 +654,6 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
                 m.applications.c.id,
                 m.applications.c.job_id,
                 m.applications.c.state,
-                m.applications.c.target,
                 m.applications.c.created_at,
                 m.applications.c.profile_version,
                 m.applications.c.document_version,
@@ -566,6 +665,9 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
             row["created_iso"] = _canonical(row["created_at"])
         application_ids = sorted(apps_by_id)
         lineage = _application_lineage(connection, profile_id, application_ids)
+        application_targets = _application_targets(
+            connection, profile_id, application_ids,
+        )
         job_ids = {row["job_id"] for row in application_rows if _valid_id(row["job_id"])}
         match_lineage = _match_lineage(connection, profile_id, start, end)
         for campaign_results in (match_lineage["captured"], match_lineage["qualified"]):
@@ -674,7 +776,7 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
             "job_id": job_id,
             "created_at": row["created_iso"],
             "state": row["state"],
-            "target": row["target"],
+            "target": application_targets[row["id"]],
             "lineage_status": lineage[row["id"]]["status"],
             "campaign_configuration_version":
                 lineage[row["id"]]["configuration_version"],
@@ -712,7 +814,9 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
     for key, entry in buckets.items():
         for (application_id, stage), (_, event) in deduplicated.get(key, {}).items():
             version = lineage[application_id]["configuration_version"]
-            entry[stage_fields[stage]].append(_public_event(event, version))
+            entry[stage_fields[stage]].append(_public_event(
+                event, version,
+            ))
             entry["application_versions"].add(version)
 
     reports = []
@@ -791,6 +895,30 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
             if item["application_id"] not in outcome_app_ids
         ]
         outcome_unknown = len(unknown_outcomes)
+        local_only = {
+            "applications": sum(
+                1 for item in public_applications if item.get("target") == "MOCK"
+            ),
+            "responses": sum(
+                1 for item in responses if item.get("target") == "MOCK"
+            ),
+            "interviews": sum(
+                1 for item in interviews if item.get("target") == "MOCK"
+            ),
+            "outcomes": {
+                "offers": sum(1 for item in offers if item.get("target") == "MOCK"),
+                "rejections": sum(
+                    1 for item in rejections if item.get("target") == "MOCK"
+                ),
+                "withdrawals": sum(
+                    1 for item in withdrawals if item.get("target") == "MOCK"
+                ),
+                "unknown": sum(
+                    1 for item in unknown_outcomes
+                    if item.get("target") == "MOCK"
+                ),
+            },
+        }
         drilldown_runs, truncated_runs = _bounded(events)
         drilldown_matches, truncated_matches = _bounded(matches)
         drilldown_applications, truncated_apps = _bounded(public_applications)
@@ -847,6 +975,7 @@ def campaign_analytics(store, profile_id, *, start_at=None, end_at=None):
                 "withdrawals": len(withdrawals),
                 "unknown": outcome_unknown,
             },
+            "local_only": local_only,
             "configurations": sorted(
                 report_configurations.values(),
                 key=lambda item: (item.get("updated_at", ""), item.get("name", "")),
