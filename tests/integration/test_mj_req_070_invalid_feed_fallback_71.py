@@ -47,6 +47,20 @@ INVALID_JSON_BODIES = {
             "url": f"{ORIGIN}/jobs/numeric-title",
         }],
     }),
+    "overflowing-number": (
+        '{"version":"https://jsonfeed.org/version/1.1","items":['
+        '{"title":"Engineer","url":"https://employer.example/jobs/overflow",'
+        '"extra":1e999}]}'
+    ),
+    "excessive-nesting": (
+        '{"version":"https://jsonfeed.org/version/1.1","items":['
+        '{"title":"Engineer","url":"https://employer.example/jobs/deep",'
+        '"extra":' + "[" * 5000 + "]" * 5000 + '}]}'
+    ),
+    "lone-surrogate": (
+        '{"version":"https://jsonfeed.org/version/1.1","items":['
+        '{"title":"Engineer\\ud800","url":"https://employer.example/jobs/surrogate"}]}'
+    ),
 }
 VALID_JSON_BODY = json.dumps({
     "version": "https://jsonfeed.org/version/1.1",

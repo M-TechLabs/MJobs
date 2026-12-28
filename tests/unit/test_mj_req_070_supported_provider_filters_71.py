@@ -4,7 +4,7 @@ from __future__ import annotations
 import pytest
 from pydantic import ValidationError
 
-from services.discovery.jobs_query_policy import JobsMembershipQuery
+from services.discovery.jobs_query_policy import JobsMembershipQuery, resolve_jobs_membership
 from services.discovery.search_profiles import _clean_job_filters
 
 
@@ -48,3 +48,24 @@ def test_unsupported_vendor_provider_values_remain_rejected(provider):
         JobsMembershipQuery(provider=provider)
     with pytest.raises(ValidationError):
         JobsMembershipQuery(ats_provider=provider)
+
+
+def test_saved_smartrecruiters_filters_and_explicit_override_are_applied():
+    criteria = {
+        "job_filters": {
+            "q": "",
+            "remote_type": "",
+            "provider": "smartrecruiters",
+            "ats_provider": "smartrecruiters",
+            "sort": "title",
+        },
+    }
+    saved = resolve_jobs_membership(None, None, criteria, JobsMembershipQuery())
+    assert saved["provider"] == "smartrecruiters"
+    assert saved["ats_provider"] == "smartrecruiters"
+
+    overridden = resolve_jobs_membership(
+        None, None, criteria, JobsMembershipQuery(provider="greenhouse"),
+    )
+    assert overridden["provider"] == "greenhouse"
+    assert overridden["ats_provider"] == "smartrecruiters"

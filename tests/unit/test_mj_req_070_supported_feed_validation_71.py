@@ -91,6 +91,54 @@ def test_json_feed_rejects_non_finite_constants(token):
         parse_public_job_feed(body, "PUBLIC_JSON")
 
 
+@pytest.mark.parametrize(
+    "value",
+    ["1e999", "-1e999", "1e309", "[1e999]", '{"nested": -1e999}'],
+)
+def test_json_feed_rejects_overflowing_non_finite_numbers(value):
+    body = (
+        '{"version":"https://jsonfeed.org/version/1.1","items":['
+        '{"title":"Engineer","url":"https://employer.example/jobs/1",'
+        f'"extra":{value}' + "}]}"
+    )
+    with pytest.raises(ValueError, match="COMPANY_JOB_FEED_INVALID"):
+        parse_public_job_feed(body, "PUBLIC_JSON")
+
+
+@pytest.mark.parametrize(
+    "nested",
+    [
+        "[" * 5000 + "]" * 5000,
+        '{"a":' * 200 + "1" + "}" * 200,
+    ],
+    ids=["deep-array", "deep-object"],
+)
+def test_json_feed_excessive_nesting_fails_closed_as_invalid(nested):
+    body = (
+        '{"version":"https://jsonfeed.org/version/1.1","items":['
+        '{"title":"Engineer","url":"https://employer.example/jobs/1",'
+        f'"extra":{nested}' + "}]}"
+    )
+    with pytest.raises(ValueError, match="COMPANY_JOB_FEED_INVALID"):
+        parse_public_job_feed(body, "PUBLIC_JSON")
+
+
+@pytest.mark.parametrize(
+    "body",
+    [
+        '{"version":"https://jsonfeed.org/version/1.1","items":['
+        '{"title":"Engineer\\ud800","url":"https://employer.example/jobs/1"}]}',
+        '{"version":"https://jsonfeed.org/version/1.1","items":['
+        '{"title":"Engineer","url":"https://employer.example/jobs/1",'
+        '"extra":"\\udfff"}]}',
+    ],
+    ids=["surrogate-in-title", "surrogate-in-extra"],
+)
+def test_json_feed_rejects_lone_surrogate_strings(body):
+    with pytest.raises(ValueError, match="COMPANY_JOB_FEED_INVALID"):
+        parse_public_job_feed(body, "PUBLIC_JSON")
+
+
 def test_json_feed_accepts_valid_external_url_and_unchanged_items():
     item = {
         "id": "fixture-external",
@@ -138,6 +186,37 @@ def test_rss_ignores_atom_namespaced_link_instead_of_overriding_job_link():
     )
     with pytest.raises(ValueError, match="COMPANY_JOB_FEED_INVALID"):
         parse_public_job_feed(only_atom_link, "RSS")
+
+
+def test_rss_ignores_foreign_namespaced_core_extension_elements():
+    body = (
+        '<rss xmlns:foo="urn:example:foo"><channel><item>'
+        "<foo:title>Other</foo:title><title>Engineer</title>"
+        "<foo:link>https://employer.example/jobs/other</foo:link>"
+        "<link>https://employer.example/jobs/1</link>"
+        "<foo:guid>other</foo:guid><guid>fixture-1</guid>"
+        "</item></channel></rss>"
+    )
+    row = parse_public_job_feed(body, "RSS")[0]
+    assert row["title"] == "Engineer"
+    assert row["link"] == "https://employer.example/jobs/1"
+    assert row["guid"] == "fixture-1"
+
+
+def test_atom_ignores_foreign_namespaced_core_extension_elements():
+    body = (
+        '<feed xmlns="http://www.w3.org/2005/Atom" '
+        'xmlns:dc="http://purl.org/dc/elements/1.1/"><entry>'
+        "<dc:title>Other</dc:title><title>Engineer</title>"
+        '<dc:link href="https://employer.example/jobs/other"/>'
+        '<link rel="alternate" href="https://employer.example/jobs/1"/>'
+        "<dc:id>other</dc:id><id>fixture-atom</id>"
+        "</entry></feed>"
+    )
+    row = parse_public_job_feed(body, "RSS")[0]
+    assert row["title"] == "Engineer"
+    assert row["link"] == "https://employer.example/jobs/1"
+    assert row["id"] == "fixture-atom"
 
 
 def test_atom_rejects_duplicate_title_and_id():

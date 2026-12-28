@@ -44,6 +44,7 @@ _UNVERIFIED_PRECEDENCE = {
     "PUBLIC_JSON": ("PUBLIC_STRUCTURED_JSON", 4),
 }
 _MAX_FEED_BYTES = 2_000_000
+_MAX_JSON_DEPTH = 64
 _MAX_JOBS = 1000
 _MAX_STRUCTURED_HTML_JOBS = 100
 
@@ -61,6 +62,38 @@ def _has_invalid_percent_escape(value):
             continue
         index += 1
     return False
+
+
+def _feed_body_size_bytes(body):
+    """Return bounded UTF-8 length; unencodable text fails closed as invalid."""
+    if not isinstance(body, str):
+        raise ValueError("COMPANY_JOB_FEED_SIZE_INVALID")
+    try:
+        return len(body.encode("utf-8"))
+    except UnicodeEncodeError as error:
+        raise ValueError("COMPANY_JOB_FEED_INVALID") from error
+
+
+def _valid_json_feed_payload(payload):
+    """Reject non-finite numbers, unpaired surrogates, and excessive nesting."""
+    stack = [(payload, 0)]
+    while stack:
+        value, depth = stack.pop()
+        if depth > _MAX_JSON_DEPTH:
+            return False
+        if isinstance(value, str):
+            if any(0xD800 <= ord(char) <= 0xDFFF for char in value):
+                return False
+        elif isinstance(value, float):
+            if not math.isfinite(value):
+                return False
+        elif isinstance(value, list):
+            stack.extend((child, depth + 1) for child in value)
+        elif isinstance(value, dict):
+            for key, child in value.items():
+                stack.append((key, depth + 1))
+                stack.append((child, depth + 1))
+    return True
 
 
 class _JobFeedTreeBuilder(ET.TreeBuilder):
@@ -393,7 +426,7 @@ def machine_readable_job_endpoints(page_url, html, *, include_provenance=False):
 
 def _feed_xml_root(body):
     """Parse a bounded feed XML document while rejecting DTDs and entities."""
-    if not isinstance(body, str) or len(body.encode("utf-8")) > _MAX_FEED_BYTES:
+    if _feed_body_size_bytes(body) > _MAX_FEED_BYTES:
         raise ValueError("COMPANY_JOB_FEED_SIZE_INVALID")
     # DTDs and entities are unnecessary for public job feeds and can expand a
     # small response into a large document before the item limit is checked.
@@ -402,13 +435,13 @@ def _feed_xml_root(body):
     try:
         parser = ET.XMLParser(target=_JobFeedTreeBuilder())
         return ET.fromstring(body, parser=parser)
-    except (ET.ParseError, ValueError) as error:
+    except (ET.ParseError, ValueError, RecursionError, UnicodeError) as error:
         raise ValueError("COMPANY_JOB_FEED_INVALID") from error
 
 
 def parse_public_job_feed(body, strategy):
     """Validate RSS/Atom or JSON Feed and return bounded, untrusted raw items."""
-    if not isinstance(body, str) or len(body.encode("utf-8")) > _MAX_FEED_BYTES:
+    if _feed_body_size_bytes(body) > _MAX_FEED_BYTES:
         raise ValueError("COMPANY_JOB_FEED_SIZE_INVALID")
     if strategy == "PUBLIC_JSON":
         def unique_object(pairs):
@@ -422,13 +455,22 @@ def parse_public_job_feed(body, strategy):
         def reject_constant(token):
             raise ValueError("Non-finite JSON constant")
 
+        def finite_float(token):
+            value = float(token)
+            if not math.isfinite(value):
+                raise ValueError("Non-finite JSON number")
+            return value
+
         try:
             payload = json.loads(
                 body,
                 object_pairs_hook=unique_object,
                 parse_constant=reject_constant,
+                parse_float=finite_float,
             )
-        except (TypeError, ValueError) as error:
+            if not _valid_json_feed_payload(payload):
+                raise ValueError("Invalid JSON Feed payload")
+        except (TypeError, ValueError, RecursionError, OverflowError, UnicodeError) as error:
             raise ValueError("COMPANY_JOB_FEED_INVALID") from error
         version = payload.get("version") if isinstance(payload, dict) else None
         if (not isinstance(payload, dict)
@@ -465,6 +507,7 @@ def parse_public_job_feed(body, strategy):
         raise ValueError("COMPANY_JOB_FEED_JOB_LIMIT")
     normalized = []
     atom_namespace = "{http://www.w3.org/2005/Atom}"
+    core_fields = {"link", "title", "guid", "id"}
     for item in items:
         row = {}
         atom_alternates = set()
@@ -472,10 +515,11 @@ def parse_public_job_feed(body, strategy):
         for child in item:
             raw_tag = child.tag
             key = raw_tag.rsplit("}", 1)[-1].casefold()
-            if (root_name == "rss" and key == "link"
-                    and raw_tag.startswith(atom_namespace)):
-                # Atom self/metadata links nested under an RSS item are not
-                # the employer job destination.
+            if (key in core_fields and raw_tag.startswith("{")
+                    and (root_name == "rss"
+                         or not raw_tag.startswith(atom_namespace))):
+                # Foreign namespace extension elements (including Atom links
+                # nested under RSS items) are not the RSS/Atom core job fields.
                 continue
             if key == "link" and root_name == "feed":
                 # Atom entries can also advertise self/enclosure links. Their
@@ -760,8 +804,12 @@ def _external_feed_documentation_matches(feed, *, body, documentation_url,
                                          redirect_chain=None):
     """Require an exact allowlisted HTTPS host to name the exact feed URL."""
     if (not isinstance(feed, Mapping) or not isinstance(body, str)
-            or len(body.encode("utf-8")) > _MAX_FEED_BYTES
             or not isinstance(documentation_url, str)):
+        return False
+    try:
+        if _feed_body_size_bytes(body) > _MAX_FEED_BYTES:
+            return False
+    except ValueError:
         return False
     declaration = feed.get("declaration")
     page_url = declaration.get("page_url") if isinstance(declaration, Mapping) else None
