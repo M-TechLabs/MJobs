@@ -174,4 +174,60 @@ requirements, `pip check` clean).
   parked #2249 were untouched; no labels, settings, rulesets, queue, merge or
   rerun action was used.
 
+## Exact-head review repair (source `76c665f689df7910598390a824e508b6db0df5da`)
+
+Independent review comment 8163563599 returned NO-GO on
+`add3b4292ce1540cb8837fccd9b3b95bcff3d282` because the new backend form-OCR
+reason `OCR_STORAGE_TIMEOUT` was missing from the web parser allow-list and
+label map. Without it, the timeout path parsed as a generic error and dropped
+completed field metadata.
+
+- Added `OCR_STORAGE_TIMEOUT` to `OCR_FLEXIBLE_REASONS` in
+  `apps/web/src/application-form-inspection-client.ts` and the user-facing
+  label map in `apps/web/src/application-form-review.tsx` (`OCR storage timed
+  out; review the form manually`).
+- Added focused regression test
+  `apps/web/src/application-form-review-ocr-timeout.test.tsx` covering both
+  backend timeout invocation outcomes (`invoked=false` when temporary storage
+  creation/write times out before tool launch, `invoked=true` when output
+  readback times out). It asserts the parsed snapshot remains `completed` with
+  fields preserved, the rendered review shows the timeout label, and the
+  generic error state is absent. On `add3b4292` the parser returned
+  `{ status: 'error', fields: [] }`, so the test fails before this fix.
+- Re-inspected held draft PR #2019 at head
+  `8b0b21aa00017b79a66465cfc29b7d2a3b32c442`. The PR file-path intersection is
+  only `services/data_export.py`: this PR's bounded-export hunks (around lines
+  500-620) and #2019's answer-confidence/approval export hunks (around lines
+  674-760 on its older base) are separate regions. A read-only
+  `git merge-tree --write-tree --messages HEAD origin/pr-2019-head`
+  simulation auto-merged `services/data_export.py` with no conflict; other
+  reported conflicts are pre-existing drift from #2019's older base, not
+  changes in this PR. #2019 was not modified. Path-level coexistence with the
+  held draft still requires the hold owner/integration decision.
+
+Executed on exact repair source
+`76c665f689df7910598390a824e508b6db0df5da`:
+
+- `prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-2010-closure-5 -ExpectedHead 76c665f689df7910598390a824e508b6db0df5da`
+  PASS (isolated Python 3.12.10, `pip check` clean).
+- Web lockfile environment: `npm ci --no-audit --no-fund` in `apps/web`
+  (238 packages from `package-lock.json`).
+- Targeted Vitest (`npx vitest run` on the seven form-review test files,
+  including `application-form-review-ocr-timeout.test.tsx`): **7 files
+  passed, 80 tests passed**.
+- Targeted pytest (`.venv\Scripts\python.exe -m pytest -q -p no:cacheprovider
+  tests/unit/test_ocr_filesystem_bounds_004.py
+  tests/unit/test_application_form_ocr.py
+  tests/unit/test_data_export_filesystem_bounds_004.py`): **22 passed,
+  2 skipped, 64 subtests passed**.
+- Validators: `tools.verification.commit_provenance --commit HEAD` PASS (3
+  source files); `tools.ci.check_repository` PASS (0 errors);
+  `tools.verification.catalogue` PASS; `tools.verification.progress validate`
+  PASS; `tools.verification.progress_dashboard --check` CURRENT;
+  `git diff --check` PASS.
+- **NOT_RUN**: rendered browser screenshots/Chromium (label-string-only
+  change in existing provenance markup; no GUI window under task constraint),
+  full suite, PostgreSQL/Docker fixtures, live provider/ATS/network, hosted CI
+  (runs on the PR head), and external submission (OFF).
+
 Refs #5.
