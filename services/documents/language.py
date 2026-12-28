@@ -13,6 +13,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, identity
 
 _LANGUAGE_TAG = re.compile(r"^[A-Za-z]{2,3}(?:-[A-Za-z0-9]{2,8})*$")
+MAX_LANGUAGE_TAG_LENGTH = 64
 
 
 def document_language_metadata(
@@ -26,7 +27,9 @@ def document_language_metadata(
         "document_language": document_language,
     }
     for field, value in values.items():
-        if not isinstance(value, str) or not _LANGUAGE_TAG.fullmatch(value):
+        if (not isinstance(value, str)
+                or len(value) > MAX_LANGUAGE_TAG_LENGTH
+                or not _LANGUAGE_TAG.fullmatch(value)):
             raise ValueError(f"{field} must be a valid language tag")
     return {field: value.lower() for field, value in values.items()}
 

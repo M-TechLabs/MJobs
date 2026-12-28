@@ -304,6 +304,43 @@ class ResumeWorkspaceDocumentLanguageTests(ResumeWorkspaceLanguageFixture):
                 self.assertEqual(response.status_code, 422, response.text)
         self.assertEqual(self.store.count("resume_workspace_revisions"), 0)
 
+    def test_language_tags_are_bounded_to_the_readback_length_without_writing(self):
+        maximum = "en" + "-aa" * 18 + "-bbb" * 2
+        overlong = "es" + "-ab" * 21
+        self.assertEqual(len(maximum), 64)
+        self.assertEqual(len(overlong), 65)
+        accepted = self.client.post(
+            self.path + "/preview",
+            json=self.preview_body(source_language=maximum, document_language="es"),
+        )
+        self.assertEqual(accepted.status_code, 200, accepted.text)
+        self.assertEqual(accepted.json()["source_language"], maximum)
+        for field, value in (
+            ("source_language", overlong),
+            ("document_language", overlong),
+        ):
+            with self.subTest(preview_field=field):
+                response = self.client.post(
+                    self.path + "/preview",
+                    json=self.preview_body(**{field: value}),
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+        preview = self.client.post(self.path + "/preview", json=self.preview_body())
+        self.assertEqual(preview.status_code, 200, preview.text)
+        for field, value in (
+            ("source_language", overlong),
+            ("document_language", overlong),
+        ):
+            with self.subTest(save_field=field):
+                response = self.client.put(
+                    self.path,
+                    json=self.save_body(
+                        preview.json(), f"overlong-{field}", **{field: value},
+                    ),
+                )
+                self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(self.store.count("resume_workspace_revisions"), 0)
+
     def test_explicit_language_change_requires_matching_reviewed_preview(self):
         preview = self.client.post(self.path + "/preview", json=self.preview_body())
         self.assertEqual(preview.status_code, 200, preview.text)

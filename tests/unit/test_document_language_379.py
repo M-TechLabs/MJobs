@@ -24,3 +24,15 @@ class DocumentLanguageMetadataTests(unittest.TestCase):
         for value in ("", "English", "en_US", "en--US", None):
             with self.subTest(value=value), self.assertRaises(ValueError):
                 document_language_metadata(value, "es")
+
+    def test_language_tags_are_bounded_to_the_readback_length(self):
+        maximum = "en" + "-aa" * 18 + "-bbb" * 2
+        self.assertEqual(len(maximum), 64)
+        self.assertEqual(document_language_metadata(maximum, "es"), {
+            "source_language": maximum,
+            "document_language": "es",
+        })
+        for value in ("es" + "-ab" * 21, maximum + "-cc"):
+            self.assertGreater(len(value), 64)
+            with self.subTest(length=len(value)), self.assertRaises(ValueError):
+                document_language_metadata(value, "es")
