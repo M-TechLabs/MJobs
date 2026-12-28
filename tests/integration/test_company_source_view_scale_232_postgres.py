@@ -655,6 +655,44 @@ class CompanySourceViewScalePostgreSQLTests(unittest.TestCase):
             self.assertIn("count(distinct", statement.lower())
             self.assertLessEqual(returned, SCALE_SOURCES, statement)
 
+        source_started = time.perf_counter()
+        source_response = self.client.get(
+            "/analytics/source-attribution", params={"profile_id": "fixture"}
+        )
+        source_elapsed = time.perf_counter() - source_started
+        self.assertEqual(source_response.status_code, 200, source_response.text)
+        source_report = source_response.json()
+        self.assertEqual(source_report["total_jobs"], SCALE_JOBS)
+        self.assertEqual(source_report["sampled_jobs"], 5000)
+        self.assertTrue(source_report["truncated"])
+        self.assertEqual(len(source_report["jobs"]), 5000)
+        source_job_ids = [row["job_id"] for row in source_report["jobs"]]
+        self.assertEqual(source_job_ids, sorted(source_job_ids))
+        self.assertEqual(source_report["candidate_sample"], {
+            "sampled": 50_000,
+            "total_count": 50_007,
+            "truncated": True,
+        })
+        self.assertEqual(source_report["fastest_discovery"]["sources_total_count"], SCALE_SOURCES)
+        self.assertFalse(source_report["fastest_discovery"]["sources_truncated"])
+        self.assertEqual(len(source_report["fastest_discovery"]["sources"]), SCALE_SOURCES)
+        self.assertEqual(source_report["fastest_discovery"]["compared_jobs"], 0)
+        self.assertEqual(source_report["coverage"], {
+            "total_jobs": SCALE_JOBS,
+            "sampled_jobs": 5000,
+            "first_discovered": 5000,
+            "authoritative_posting": 0,
+            "application_source": 0,
+        })
+        print("MJREQ231_SOURCE_ATTRIBUTION_POSTGRES_RESULT " + repr({
+            "status": source_response.status_code,
+            "elapsed_s": round(source_elapsed, 4),
+            "jobs_shown": len(source_report["jobs"]),
+            "candidate_sample": source_report["candidate_sample"],
+            "fastest_sources": len(source_report["fastest_discovery"]["sources"]),
+            "coverage": source_report["coverage"],
+        }))
+
 
 if __name__ == "__main__":
     unittest.main()
