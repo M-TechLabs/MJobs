@@ -161,7 +161,13 @@ class MonitoredRediscoveryPostgresTests(unittest.TestCase):
 
         def monitored_fetch(url, _deadline):
             request = httpx.Request("GET", url)
-            if request.url.path == "/robots.txt":
+            if (request.url.host == "developers.greenhouse.io"
+                    and request.url.path == "/job-board.html"):
+                text_body = (
+                    '<html><a href="https://monitored.example/jobs-v2.json">JSON feed</a>'
+                    '<a href="https://monitored.example/jobs.xml">RSS feed</a></html>'
+                )
+            elif request.url.path == "/robots.txt":
                 text_body = "User-agent: *\nAllow: /"
             elif request.url.path == "/careers":
                 text_body = careers_html
@@ -192,7 +198,13 @@ class MonitoredRediscoveryPostgresTests(unittest.TestCase):
     def _v2_fetch(self, careers_html):
         def fetch(url, _deadline):
             request = httpx.Request("GET", url)
-            if request.url.path == "/robots.txt":
+            if (request.url.host == "developers.greenhouse.io"
+                    and request.url.path == "/job-board.html"):
+                text_body = (
+                    '<html><a href="https://monitored.example/jobs-v2.json">JSON feed</a>'
+                    '<a href="https://monitored.example/jobs.xml">RSS feed</a></html>'
+                )
+            elif request.url.path == "/robots.txt":
                 text_body = "User-agent: *\nAllow: /"
             elif request.url.path == "/":
                 text_body = '<html><head><title>Monitored Employer</title></head><body><a href="/careers">Careers</a></body></html>'
@@ -207,13 +219,16 @@ class MonitoredRediscoveryPostgresTests(unittest.TestCase):
                 )
             else:
                 self.fail(f"unexpected fetch during rediscovery: {url}")
-            return httpx.Response(200, text=text_body, request=request)
+            headers = ({"content-type": "application/feed+json"}
+                       if request.url.path == "/jobs-v2.json" else {})
+            return httpx.Response(200, text=text_body, headers=headers, request=request)
         return fetch
 
     def test_postgres_current_operation_records_bound_migration_review_without_rebinding(self):
         careers_html = (
             '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
             '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+            '<link rel="documentation" href="https://developers.greenhouse.io/job-board.html">'
         )
         rediscovery_id = self._break_primary_and_run_sibling(careers_html)
         result = self._run_with_fetch(rediscovery_id, self._v2_fetch(careers_html))
@@ -244,6 +259,7 @@ class MonitoredRediscoveryPostgresTests(unittest.TestCase):
         careers_html = (
             '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
             '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+            '<link rel="documentation" href="https://developers.greenhouse.io/job-board.html">'
         )
         rediscovery_id = self._break_primary_and_run_sibling(careers_html)
         bumped = False
@@ -270,6 +286,7 @@ class MonitoredRediscoveryPostgresTests(unittest.TestCase):
         careers_html = (
             '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
             '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+            '<link rel="documentation" href="https://developers.greenhouse.io/job-board.html">'
         )
         rediscovery_id = self._break_primary_and_run_sibling(careers_html)
         probed = False
@@ -313,6 +330,7 @@ class MonitoredRediscoveryPostgresTests(unittest.TestCase):
         careers_html = (
             '<link rel="alternate" type="application/feed+json" href="/jobs-v2.json">'
             '<link rel="alternate" type="application/rss+xml" href="/jobs.xml">'
+            '<link rel="documentation" href="https://developers.greenhouse.io/job-board.html">'
         )
         rediscovery_id = self._break_primary_and_run_sibling(careers_html)
         changed = False

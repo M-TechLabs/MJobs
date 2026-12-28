@@ -1,0 +1,93 @@
+{
+  "schema_version": 1,
+  "requirement": "MJ-REQ-070",
+  "requirement_title": "MACHINE-READABLE EMPLOYER JOB ENDPOINTS",
+  "issue": 71,
+  "issue_state": "OPEN",
+  "acceptance_status": "PARTIAL",
+  "branch": "MulattoTech/sweep-02e9-71-endpoints",
+  "base_main_commit": "02354ee0c7a438a42127c30d3ac776f9a3cb4ff8",
+  "preserved_previous_branch": "MulattoTech/sweep-1237-71",
+  "preserved_previous_head": "fa12ea6376699da27552c2e9a20372721046c2e5",
+  "preserved_receipt_commits": [
+    "9e21776de5bdf9d60751566b92999463c37c4cf9",
+    "2c854dddb23399ca6cd3ef1d6793a50373231973"
+  ],
+  "tested_source_commit": "d376cfc75d6733de4ac501252271960db0f952fc",
+  "review_context": "Exact fa12ea6376699da27552c2e9a20372721046c2e5 was NO-GO msg_81345fe66309; this candidate reproduces malformed percent acceptance before proof verification and makes a narrow fail-closed correction.",
+  "scope": "Disjoint endpoints.py and unique #71 tests only on a fresh local branch from verified protected main 02354ee0; excludes services/company_discovery/flywheel.py and the prior shared monitoring/fetch_policy wiring. Candidate #78 4f211730 shared flywheel wiring was not touched and remains separately coordinated.",
+  "owned_files": [
+    "services/company_discovery/endpoints.py",
+    "tests/unit/test_mj_req_070_unicode_endpoint_canonicalization_71.py",
+    "tests/integration/test_mj_req_070_unicode_endpoint_readback_71.py",
+    "docs/evidence/2026-12-28-mj-req-070-malformed-percent-endpoint-canonicalization.json",
+    "planning/agent_handoffs/task_02e9b1a0de8d.json"
+  ],
+  "reproduction_before_fix": {
+    "candidate": "fa12ea6376699da27552c2e9a20372721046c2e5",
+    "finding": "Canonicalization accepted malformed percent escapes and exact documentation proof verified them as DOCUMENTED_PUBLIC_FEED.",
+    "examples": [
+      "https://employer.example/jobs/%GG.json -> canonicalized unchanged and verified True DOCUMENTED_PUBLIC_FEED",
+      "https://employer.example/jobs/trailing% -> canonicalized unchanged and verified True DOCUMENTED_PUBLIC_FEED",
+      "https://employer.example/jobs/%G0.json -> canonicalized unchanged and verified True DOCUMENTED_PUBLIC_FEED",
+      "https://employer.example/jobs/%0.json -> canonicalized unchanged and verified True DOCUMENTED_PUBLIC_FEED"
+    ]
+  },
+  "correction": [
+    "Reject malformed percent escapes in URL path, query, fragment, host and documentation URL before proof verification: % must be followed by two hexadecimal digits.",
+    "Mark a feed declaration whose page URL cannot be canonicalized as DECLARATION_PAGE_INVALID during verification.",
+    "Preserve valid UTF-8 percent canonicalization (literal non-ASCII IRI text and uppercase/lowercase UTF-8 escapes such as %C3%BC, %c3%bc), percent escape hex uppercasing, and encoded reserved delimiter identity (%2F, %3F, %23, %25 are not decoded)."
+  ],
+  "criteria_evidence": [
+    {
+      "criterion": "Fail closed on malformed percent endpoint escapes before proof verification.",
+      "narrow_slice_result": "PASS_EVIDENCED_LOCALLY",
+      "evidence": "New unit cases reject %GG, trailing %, %G0, %0, %2 and embedded %GG in path, query, fragment, host and documentation URLs; machine_readable_job_endpoints omits malformed feed links; verify_documented_feed and documented_feed_admission refuse DOCUMENTED_PUBLIC_FEED even when documentation names the exact malformed spelling; malformed page URL marks declaration invalid.",
+      "issue_acceptance_result": "PARTIAL"
+    },
+    {
+      "criterion": "Valid UTF-8 and encoded reserved delimiter behavior is unchanged.",
+      "narrow_slice_result": "PASS_EVIDENCED_LOCALLY",
+      "evidence": "Unit cases confirm literal Unicode and UTF-8 percent escapes canonicalize to one uppercase spelling; %2F, %3F, %23 and %25 remain encoded and distinct; exact proof matches literal/encoded Unicode paths and rejects decoded reserved delimiter differences.",
+      "issue_acceptance_result": "PARTIAL"
+    },
+    {
+      "criterion": "Evidence readback remains readable for canonical Unicode path endpoint proof.",
+      "narrow_slice_result": "PASS_EVIDENCED_LOCALLY",
+      "evidence": "New ordinary-caller offline SQLite integration test discovers a Unicode path feed from a literal IRI href, verifies percent-encoded documentation proof at DOCUMENTED_PUBLIC_FEED precedence order 2, reopens the store and reads back the same feed_declaration and canonical endpoint through source view and API.",
+      "issue_acceptance_result": "PARTIAL"
+    }
+  ],
+  "executed_checks": [
+    {
+      "command": "H:\\DEV\\MJobs\\.venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_mj_req_070_unicode_endpoint_canonicalization_71.py tests/integration/test_mj_req_070_unicode_endpoint_readback_71.py tests/unit/test_company_job_endpoints.py tests/unit/test_documented_feed_admission_018.py tests/unit/test_company_feed_xml_safety.py tests/integration/test_mj_req_070_endpoint_documentation_readback.py tests/integration/test_mj_req_070_feed_provenance_lifetime_71.py tests/integration/test_mj_req_018_documented_feed_provider_strategy.py tests/integration/test_mj_req_018_strategy_precedence.py tests/integration/test_mj_req_018_unverified_feed_precedence.py",
+      "environment": "Lock-matched Python 3.12.10, pytest 9.0.3; offline synthetic SQLite fixtures; resource gate FreePhysGiB=19.79 CommitPct=71.2%",
+      "result": "176 passed, 50 subtests passed in 18.84s",
+      "status": "PASS"
+    },
+    {
+      "command": "New focused unit tests: pytest -q -p no:cacheprovider tests/unit/test_mj_req_070_unicode_endpoint_canonicalization_71.py; new focused integration test: pytest -q -p no:cacheprovider tests/integration/test_mj_req_070_unicode_endpoint_readback_71.py",
+      "environment": "Lock-matched Python 3.12.10, pytest 9.0.3",
+      "result": "41 passed in 0.84s; 1 passed in 2.66s",
+      "status": "PASS"
+    },
+    {
+      "command": "Exact tested source commit d376cfc75d6733de4ac501252271960db0f952fc: python -m tools.verification.commit_provenance --commit d376cfc75d6733de4ac501252271960db0f952fc; python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; py_compile; git diff --check",
+      "environment": "Lock-matched Python 3.12.10",
+      "result": "provenance complete for 3 source files; catalogue PASS; progress journal validation PASS; progress dashboard CURRENT; py_compile PASS; git diff --check PASS",
+      "status": "PASS"
+    }
+  ],
+  "not_run": [
+    "No scan was run; the 9e21776d conditional scan remains suspended/unused and existing receipts are retained unchanged.",
+    "New candidate publication, push, PR, hosted CI / required, independent non-author exact-head review and remote branch mutation are not run and remain separately gated.",
+    "Full Python suite, PostgreSQL/Redis fixtures, Compose stack, headless browser journeys, deployment behavior and release gates were not run locally.",
+    "Owner vendor breadth decision and real/live provider or employer endpoint evidence remain outside this slice; Ashby/SmartRecruiters refusals and Workable/Recruitee route-intent/UI partial gaps remain open.",
+    "Issue #71 remains OPEN/PARTIAL; no acceptance matrix, capability matrix, PR queue, dashboard or issue state was promoted, and Refs #71 only is used."
+  ],
+  "limitations": [
+    "Percent failure is fail-closed for malformed escapes; valid UTF-8 and encoded reserved delimiter identity are preserved. Unicode normalization of distinct code point sequences is intentionally not performed.",
+    "Shared flywheel/monitoring/fetch-policy canonicalization wiring from the preserved prior branch is excluded from this clean candidate and requires separate coordination with candidate #78 4f211730.",
+    "No claim is made for live employer endpoints, vendor breadth, credential or browser flows, or formal Closes #71 eligibility."
+  ]
+}
