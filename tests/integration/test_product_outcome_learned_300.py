@@ -739,6 +739,398 @@ class LearnedProductOutcomeReadbackTests(unittest.TestCase):
             reopened_client.close()
             reopened_store.engine.dispose()
 
+    def test_legacy_timestamp_ties_and_unknown_timestamps_stay_consistent_across_entry_points(self):
+        recalculate(self.store, "other")
+        job_id = self.job["id"]
+        with self.store.engine.begin() as connection:
+            record_job_merged(connection, "fixture", job_id, "tie-merged-posting")
+            record_job_merged(connection, "other", job_id, "tie-merged-posting")
+        tie_timestamp = "2026-12-28T12:00:00Z"
+        with patch("services.matching.user_match_feedback.now",
+                   return_value=tie_timestamp):
+            tie_feedback_a = record_feedback(
+                self.store, "fixture", job_id, "GOOD_MATCH", "tie-feedback-request-a")
+            tie_preference_a = apply_feedback_preference(
+                self.store, "fixture", tie_feedback_a["feedback"]["id"],
+                "overall", "increase", "tie-preference-request-a")
+            tie_feedback_b = record_feedback(
+                self.store, "fixture", job_id, "BAD_MATCH", "tie-feedback-request-b")
+            tie_preference_b = apply_feedback_preference(
+                self.store, "fixture", tie_feedback_b["feedback"]["id"],
+                "overall", "decrease", "tie-preference-request-b")
+            other_feedback = record_feedback(
+                self.store, "other", job_id, "BAD_SALARY", "other-feedback-request")
+            other_preference = apply_feedback_preference(
+                self.store, "other", other_feedback["feedback"]["id"],
+                "salary", "decrease", "other-preference-request")
+        with patch("services.matching.user_match_feedback.now",
+                   return_value="2026-12-28T13:00:00+00:00"):
+            unknown_feedback_a = record_feedback(
+                self.store, "fixture", job_id, "BAD_SALARY",
+                "unknown-feedback-request-a")
+            unknown_preference_a = apply_feedback_preference(
+                self.store, "fixture", unknown_feedback_a["feedback"]["id"],
+                "salary", "decrease", "unknown-preference-request-a")
+        with patch("services.matching.user_match_feedback.now",
+                   return_value="2026-12-28T14:00:00+00:00"):
+            unknown_feedback_b = record_feedback(
+                self.store, "fixture", job_id, "WRONG_LOCATION",
+                "unknown-feedback-request-b")
+            unknown_preference_b = apply_feedback_preference(
+                self.store, "fixture", unknown_feedback_b["feedback"]["id"],
+                "location", "increase", "unknown-preference-request-b")
+        unknown_feedback_by_id = {
+            unknown_feedback_a["feedback"]["id"]: (
+                unknown_feedback_a, "BAD_SALARY", "unknown-feedback-request-a"),
+            unknown_feedback_b["feedback"]["id"]: (
+                unknown_feedback_b, "WRONG_LOCATION", "unknown-feedback-request-b"),
+        }
+        unknown_preference_by_id = {
+            unknown_preference_a["preference"]["id"]: (
+                unknown_preference_a, unknown_feedback_a["feedback"]["id"],
+                "salary", "decrease", "unknown-preference-request-a"),
+            unknown_preference_b["preference"]["id"]: (
+                unknown_preference_b, unknown_feedback_b["feedback"]["id"],
+                "location", "increase", "unknown-preference-request-b"),
+        }
+        unknown_feedback_ids = sorted(unknown_feedback_by_id)
+        unknown_preference_ids = sorted(unknown_preference_by_id)
+        malformed_timestamp = "zzz-malformed-timestamp"
+        with self.store.engine.begin() as connection:
+            # Give unknown-timestamp events raw text in reverse event-ID order so
+            # only parsed-instant plus stable-ID ordering is deterministic.
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == unknown_feedback_ids[0]).values(
+                timestamp=malformed_timestamp))
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == unknown_feedback_ids[1]).values(timestamp=""))
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == unknown_preference_ids[0]).values(
+                timestamp=malformed_timestamp))
+            connection.execute(update(m.audit).where(
+                m.audit.c.id == unknown_preference_ids[1]).values(timestamp=""))
+            connection.execute(update(m.jobs).where(m.jobs.c.id == job_id).values(
+                title="Renamed After Legacy Learning"))
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == self.job["company_id"]).values(
+                name="Renamed Employer"))
+        tie_feedback_ids = sorted([
+            tie_feedback_a["feedback"]["id"], tie_feedback_b["feedback"]["id"]])
+        tie_preference_ids = sorted([
+            tie_preference_a["preference"]["id"], tie_preference_b["preference"]["id"]])
+        expected_feedback_order = unknown_feedback_ids + tie_feedback_ids
+        expected_preference_order = unknown_preference_ids + tie_preference_ids
+        expected_latest_preference = (
+            tie_preference_b
+            if tie_preference_b["preference"]["id"] == tie_preference_ids[-1]
+            else tie_preference_a)
+        valid_learning_ids = sorted(tie_feedback_ids + tie_preference_ids)
+        unknown_learning_ids = sorted(unknown_feedback_ids + unknown_preference_ids)
+        expected_activity_learning_ids = (
+            sorted(valid_learning_ids, reverse=True)
+            + sorted(unknown_learning_ids, reverse=True))
+
+        stale_client = self.client
+        self.store.engine.dispose()
+        reopened_store = Store(f"sqlite:///{self.database.as_posix()}")
+        reopened_client = TestClient(create_app(
+            reopened_store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE"))
+        try:
+            for page, client in (("stale page", stale_client),
+                                 ("reopened page", reopened_client)):
+                with self.subTest(page=page):
+                    fixture_history = client.get(
+                        f"/profiles/fixture/jobs/{job_id}/match-feedback")
+                    self.assertEqual(fixture_history.status_code, 200,
+                                     fixture_history.text)
+                    items = fixture_history.json()["items"]
+                    self.assertEqual([item["id"] for item in items],
+                                     expected_feedback_order)
+                    self.assertEqual(
+                        {item["id"]: item["created_at"] for item in items},
+                        {unknown_feedback_ids[0]: malformed_timestamp,
+                         unknown_feedback_ids[1]: "",
+                         tie_feedback_a["feedback"]["id"]: tie_timestamp,
+                         tie_feedback_b["feedback"]["id"]: tie_timestamp})
+                    self.assertEqual(
+                        fixture_history.json()["latest"]["id"], tie_feedback_ids[-1])
+                    fixture_preferences = client.get(
+                        "/profiles/fixture/match-preferences")
+                    self.assertEqual(fixture_preferences.status_code, 200,
+                                     fixture_preferences.text)
+                    preference_items = fixture_preferences.json()["items"]
+                    self.assertEqual([item["id"] for item in preference_items],
+                                     expected_preference_order)
+                    self.assertEqual(
+                        {item["id"]: item["created_at"] for item in preference_items},
+                        {unknown_preference_ids[0]: malformed_timestamp,
+                         unknown_preference_ids[1]: "",
+                         tie_preference_a["preference"]["id"]: tie_timestamp,
+                         tie_preference_b["preference"]["id"]: tie_timestamp})
+                    self.assertEqual(
+                        fixture_preferences.json()["by_dimension"]["overall"]["id"],
+                        tie_preference_ids[-1])
+                    self.assertEqual(
+                        fixture_preferences.json()["by_dimension"]["overall"]["direction"],
+                        expected_latest_preference["preference"]["direction"])
+                    other_history = client.get(
+                        f"/profiles/other/jobs/{job_id}/match-feedback")
+                    self.assertEqual(other_history.status_code, 200, other_history.text)
+                    self.assertEqual(
+                        [item["id"] for item in other_history.json()["items"]],
+                        [other_feedback["feedback"]["id"]])
+                    other_preferences = client.get("/profiles/other/match-preferences")
+                    self.assertEqual(
+                        [item["id"] for item in other_preferences.json()["items"]],
+                        [other_preference["preference"]["id"]])
+                    activity = client.get("/profiles/fixture/audit-history")
+                    self.assertEqual(activity.status_code, 200, activity.text)
+                    learned = [
+                        event for event in activity.json()["events"]
+                        if event["type"] in {
+                            "MATCH_FEEDBACK", "MATCH_PREFERENCE_APPLIED"}]
+                    self.assertEqual([event["id"] for event in learned],
+                                     expected_activity_learning_ids)
+                    self.assertEqual(
+                        {(event["subject"], event["company"]) for event in learned},
+                        {("Backend Engineer", "Example One")})
+                    self.assertEqual(
+                        {event["id"]: event["timestamp"] for event in learned if
+                         event["id"] in {unknown_feedback_ids[0],
+                                         unknown_feedback_ids[1],
+                                         unknown_preference_ids[0],
+                                         unknown_preference_ids[1]}},
+                        {unknown_feedback_ids[0]: malformed_timestamp,
+                         unknown_feedback_ids[1]: "",
+                         unknown_preference_ids[0]: malformed_timestamp,
+                         unknown_preference_ids[1]: ""})
+                    other_activity = client.get("/profiles/other/audit-history")
+                    other_learned = [
+                        event for event in other_activity.json()["events"]
+                        if event["type"] in {
+                            "MATCH_FEEDBACK", "MATCH_PREFERENCE_APPLIED"}]
+                    self.assertEqual(
+                        [event["id"] for event in other_learned],
+                        sorted([other_feedback["feedback"]["id"],
+                                other_preference["preference"]["id"]], reverse=True))
+
+            direct_feedback = list_feedback(reopened_store, "fixture", job_id)
+            self.assertEqual([item["id"] for item in direct_feedback["items"]],
+                             expected_feedback_order)
+            self.assertEqual(direct_feedback["latest"]["id"], tie_feedback_ids[-1])
+            direct_preferences = list_feedback_preferences(reopened_store, "fixture")
+            self.assertEqual([item["id"] for item in direct_preferences["items"]],
+                             expected_preference_order)
+            self.assertEqual(
+                direct_preferences["by_dimension"]["overall"]["id"],
+                tie_preference_ids[-1])
+
+            audit_before = self._audit_rows()
+            unknown_timestamps = {
+                unknown_feedback_ids[0]: malformed_timestamp,
+                unknown_feedback_ids[1]: "",
+                unknown_preference_ids[0]: malformed_timestamp,
+                unknown_preference_ids[1]: "",
+            }
+            for feedback_id in unknown_feedback_ids:
+                _, replay_category, replay_request = unknown_feedback_by_id[
+                    feedback_id]
+                replay_feedback = reopened_client.post(
+                    f"/profiles/fixture/jobs/{job_id}/match-feedback",
+                    json={"category": replay_category, "request_id": replay_request})
+                self.assertEqual(replay_feedback.status_code, 200,
+                                 replay_feedback.text)
+                self.assertTrue(replay_feedback.json()["replayed"])
+                self.assertEqual(
+                    replay_feedback.json()["feedback"]["id"], feedback_id)
+                self.assertEqual(
+                    replay_feedback.json()["feedback"]["created_at"],
+                    unknown_timestamps[feedback_id])
+            for preference_id in unknown_preference_ids:
+                (_, replay_feedback_id, replay_dimension, replay_direction,
+                 replay_request) = unknown_preference_by_id[preference_id]
+                replay_preference = reopened_client.post(
+                    "/profiles/fixture/match-preferences", json={
+                        "feedback_id": replay_feedback_id,
+                        "dimension": replay_dimension,
+                        "direction": replay_direction,
+                        "request_id": replay_request,
+                    })
+                self.assertEqual(replay_preference.status_code, 200,
+                                 replay_preference.text)
+                self.assertTrue(replay_preference.json()["replayed"])
+                self.assertEqual(
+                    replay_preference.json()["preference"]["id"],
+                    preference_id)
+                self.assertEqual(
+                    replay_preference.json()["preference"]["created_at"],
+                    unknown_timestamps[preference_id])
+            self.assertEqual(self._audit_rows(), audit_before)
+        finally:
+            reopened_client.close()
+            reopened_store.engine.dispose()
+
+    def test_earlier_request_replay_after_canonical_merge_and_reopen_preserves_history(self):
+        recalculate(self.store, "other")
+        job_id = self.job["id"]
+        with self.store.engine.begin() as connection:
+            record_job_merged(connection, "fixture", job_id, "merged-canonical-posting")
+            record_job_merged(connection, "other", job_id, "merged-canonical-posting")
+        older_timestamp = "2026-12-28T12:00:00Z"
+        newer_timestamp = "2026-12-28T12:00:00.500000+00:00"
+        with patch("services.matching.user_match_feedback.now",
+                   return_value=older_timestamp):
+            older_feedback = record_feedback(
+                self.store, "fixture", job_id, "GOOD_MATCH",
+                "shared-history-request")
+            older_preference = apply_feedback_preference(
+                self.store, "fixture", older_feedback["feedback"]["id"],
+                "overall", "increase", "shared-history-preference")
+            other_feedback = record_feedback(
+                self.store, "other", job_id, "BAD_SALARY",
+                "shared-history-request")
+            other_preference = apply_feedback_preference(
+                self.store, "other", other_feedback["feedback"]["id"],
+                "salary", "decrease", "shared-history-preference")
+        with patch("services.matching.user_match_feedback.now",
+                   return_value=newer_timestamp):
+            newer_feedback = record_feedback(
+                self.store, "fixture", job_id, "BAD_MATCH", "newer-history-request")
+            newer_preference = apply_feedback_preference(
+                self.store, "fixture", newer_feedback["feedback"]["id"],
+                "overall", "decrease", "newer-history-preference")
+        fixture_history_before = self.client.get(
+            "/profiles/fixture/audit-history").json()
+        other_history_before = self.client.get(
+            "/profiles/other/audit-history").json()
+
+        stale_client = self.client
+        self._delete_job_rows(job_id)
+        self.store.engine.dispose()
+        reopened_store = Store(f"sqlite:///{self.database.as_posix()}")
+        reopened_client = TestClient(create_app(
+            reopened_store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE"))
+        try:
+            for page, client in (("stale page", stale_client),
+                                 ("reopened page", reopened_client)):
+                with self.subTest(page=page):
+                    fixture_history = client.get(
+                        f"/profiles/fixture/jobs/{job_id}/match-feedback")
+                    self.assertEqual(fixture_history.status_code, 200,
+                                     fixture_history.text)
+                    self.assertEqual(
+                        [item["id"] for item in fixture_history.json()["items"]],
+                        [older_feedback["feedback"]["id"],
+                         newer_feedback["feedback"]["id"]])
+                    self.assertEqual(
+                        fixture_history.json()["latest"]["id"],
+                        newer_feedback["feedback"]["id"])
+                    self.assertEqual(
+                        [item["created_at"] for item in fixture_history.json()["items"]],
+                        [older_timestamp, newer_timestamp])
+                    fixture_preferences = client.get(
+                        "/profiles/fixture/match-preferences")
+                    self.assertEqual(fixture_preferences.status_code, 200,
+                                     fixture_preferences.text)
+                    self.assertEqual(
+                        [item["id"] for item in fixture_preferences.json()["items"]],
+                        [older_preference["preference"]["id"],
+                         newer_preference["preference"]["id"]])
+                    self.assertEqual(
+                        fixture_preferences.json()["by_dimension"]["overall"]["id"],
+                        newer_preference["preference"]["id"])
+                    self.assertEqual(
+                        fixture_preferences.json()["by_dimension"]["overall"]["direction"],
+                        "DECREASE")
+                    other_history = client.get(
+                        f"/profiles/other/jobs/{job_id}/match-feedback")
+                    self.assertEqual(
+                        [item["id"] for item in other_history.json()["items"]],
+                        [other_feedback["feedback"]["id"]])
+                    other_preferences = client.get("/profiles/other/match-preferences")
+                    self.assertEqual(
+                        [item["id"] for item in other_preferences.json()["items"]],
+                        [other_preference["preference"]["id"]])
+                    activity = client.get("/profiles/fixture/audit-history").json()
+                    self.assertEqual(activity, fixture_history_before)
+                    other_activity = client.get("/profiles/other/audit-history").json()
+                    self.assertEqual(other_activity, other_history_before)
+                    learned = [
+                        event for event in activity["events"]
+                        if event["type"] in {
+                            "MATCH_FEEDBACK", "MATCH_PREFERENCE_APPLIED"}]
+                    self.assertEqual(
+                        [event["id"] for event in learned
+                         if event["type"] == "MATCH_FEEDBACK"],
+                        [newer_feedback["feedback"]["id"],
+                         older_feedback["feedback"]["id"]])
+                    self.assertEqual(
+                        [event["id"] for event in learned
+                         if event["type"] == "MATCH_PREFERENCE_APPLIED"],
+                        [newer_preference["preference"]["id"],
+                         older_preference["preference"]["id"]])
+                    self.assertEqual(
+                        {(event["subject"], event["company"]) for event in learned},
+                        {("Backend Engineer", "Example One")})
+
+            audit_before = self._audit_rows()
+            replay_feedback = reopened_client.post(
+                f"/profiles/fixture/jobs/{job_id}/match-feedback",
+                json={"category": "GOOD_MATCH",
+                      "request_id": "shared-history-request"})
+            self.assertEqual(replay_feedback.status_code, 200, replay_feedback.text)
+            self.assertTrue(replay_feedback.json()["replayed"])
+            self.assertEqual(
+                replay_feedback.json()["feedback"]["id"],
+                older_feedback["feedback"]["id"])
+            self.assertEqual(
+                replay_feedback.json()["feedback"]["created_at"], older_timestamp)
+            replay_preference = reopened_client.post(
+                "/profiles/fixture/match-preferences", json={
+                    "feedback_id": older_feedback["feedback"]["id"],
+                    "dimension": "overall", "direction": "increase",
+                    "request_id": "shared-history-preference",
+                })
+            self.assertEqual(replay_preference.status_code, 200,
+                             replay_preference.text)
+            self.assertTrue(replay_preference.json()["replayed"])
+            self.assertEqual(
+                replay_preference.json()["preference"],
+                older_preference["preference"])
+            cross_feedback = reopened_client.post(
+                f"/profiles/other/jobs/{job_id}/match-feedback",
+                json={"category": "GOOD_MATCH",
+                      "request_id": "shared-history-request"})
+            self.assertEqual(cross_feedback.status_code, 409, cross_feedback.text)
+            cross_preference = reopened_client.post(
+                "/profiles/other/match-preferences", json={
+                    "feedback_id": older_feedback["feedback"]["id"],
+                    "dimension": "overall", "direction": "increase",
+                    "request_id": "shared-history-preference",
+                })
+            self.assertEqual(cross_preference.status_code, 404, cross_preference.text)
+            self.assertEqual(self._audit_rows(), audit_before)
+            final_history = reopened_client.get(
+                f"/profiles/fixture/jobs/{job_id}/match-feedback").json()
+            self.assertEqual(
+                [item["id"] for item in final_history["items"]],
+                [older_feedback["feedback"]["id"],
+                 newer_feedback["feedback"]["id"]])
+            self.assertEqual(
+                final_history["latest"]["id"], newer_feedback["feedback"]["id"])
+            final_preferences = reopened_client.get(
+                "/profiles/fixture/match-preferences").json()
+            self.assertEqual(
+                [item["id"] for item in final_preferences["items"]],
+                [older_preference["preference"]["id"],
+                 newer_preference["preference"]["id"]])
+            self.assertEqual(
+                final_preferences["by_dimension"]["overall"]["id"],
+                newer_preference["preference"]["id"])
+        finally:
+            reopened_client.close()
+            reopened_store.engine.dispose()
+
 
 if __name__ == "__main__":
     unittest.main()

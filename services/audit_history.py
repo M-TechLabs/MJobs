@@ -1,5 +1,6 @@
 """Safe, profile-scoped summaries of append-only audit history."""
 
+from datetime import datetime, timezone
 import re
 
 from sqlalchemy import literal, or_, select
@@ -9,6 +10,34 @@ from sqlalchemy.sql import Executable
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
+
+
+def history_timestamp(value) -> datetime | None:
+    """Parse a stored ISO timestamp for truthful chronological ordering."""
+    if not isinstance(value, str) or not value:
+        return None
+    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def history_order_key(timestamp, event_id) -> tuple:
+    """Order recorded history by parsed UTC instant then stable event ID.
+
+    Undated or malformed timestamps sort before dated events in oldest-first
+    listings and after dated events in newest-first listings, with ties broken
+    by the stable event ID rather than raw timestamp text.
+    """
+    parsed = history_timestamp(timestamp)
+    if parsed is None:
+        return (0, datetime.min.replace(tzinfo=timezone.utc), event_id)
+    return (1, parsed, event_id)
+
 
 _PROFILE_EVENTS = {
     "PROFILE_SAVED": ("PROFILE_UPDATED", "Profile details updated"),
@@ -361,8 +390,7 @@ def list_audit_history(store, profile_id: str, limit: int = 100) -> dict:
         profile_rows = list(connection.execute(select(
             m.audit.c.id, m.audit.c.action, m.audit.c.timestamp, m.audit.c.payload,
         ).where(m.audit.c.entity_id == profile_id,
-               m.audit.c.action.in_([*_PROFILE_EVENTS, *_FEEDBACK_EVENTS])).order_by(
-            m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(limit)).mappings())
+               m.audit.c.action.in_([*_PROFILE_EVENTS, *_FEEDBACK_EVENTS]))).mappings())
         for row in profile_rows:
             if row["action"] in _FEEDBACK_EVENTS:
                 feedback_event = _feedback_event(row)
@@ -392,8 +420,7 @@ def list_audit_history(store, profile_id: str, limit: int = 100) -> dict:
             m.audit.c.payload,
         ).where(or_(m.audit.c.entity_id.in_([*applications, *tracking_entities]),
                     m.audit.c.payload["application_context"]["profile_id"].as_string() == profile_id),
-                m.audit.c.action.in_([*_APPLICATION_EVENTS, "DOCUMENTS_PREPARED"])).order_by(
-            m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(limit)).mappings().all()
+                m.audit.c.action.in_([*_APPLICATION_EVENTS, "DOCUMENTS_PREPARED"]))).mappings().all()
         context_ids = {row["payload"]["application_context"].get("application_id")
                        for row in application_audits if isinstance(row["payload"], dict)
                        and isinstance(row["payload"].get("application_context"), dict)
@@ -443,19 +470,21 @@ def list_audit_history(store, profile_id: str, limit: int = 100) -> dict:
                 events.append(_event(row, event_type, summary, subject, company,
                                      application_id=application_id))
 
-    events.sort(key=lambda event: (event["timestamp"], event["id"]), reverse=True)
+    events.sort(key=lambda event: history_order_key(
+        event["timestamp"], event["id"]), reverse=True)
     return {"profile_id": profile_id, "events": events[:limit]}
 
 
 def _event(row, event_type: str, summary: str, subject: str, company: str,
            event_suffix: str = "", *, application_id: str | None = None) -> dict:
+    timestamp = row["timestamp"] if isinstance(row["timestamp"], str) else ""
     event = {
         "id": f"{row['id']}:{event_suffix}" if event_suffix else row["id"],
         "type": event_type,
         "summary": summary,
         "subject": _display_label(subject, "Details withheld"),
         "company": _display_label(company, ""),
-        "timestamp": row["timestamp"],
+        "timestamp": timestamp,
     }
     if (isinstance(application_id, str)
             and re.fullmatch(r"[A-Za-z0-9][A-Za-z0-9._:-]{0,127}", application_id)

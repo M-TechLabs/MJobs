@@ -8,7 +8,6 @@ preferences, in-place match scores, eligibility, or application state.
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
@@ -16,7 +15,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
-from services.audit_history import job_subject_snapshot
+from services.audit_history import history_order_key, job_subject_snapshot
 
 
 FEEDBACK_CATEGORIES = frozenset({
@@ -100,28 +99,9 @@ def _append_once(connection, values: dict) -> None:
     return result.rowcount == 1
 
 
-def _history_timestamp(value) -> datetime | None:
-    """Parse a stored ISO timestamp for truthful chronological ordering."""
-    if not isinstance(value, str) or not value:
-        return None
-    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
-    try:
-        parsed = datetime.fromisoformat(normalized)
-    except ValueError:
-        return None
-    if parsed.tzinfo is None or parsed.utcoffset() is None:
-        return None
-    return parsed.astimezone(timezone.utc)
-
-
 def _history_order(item: Mapping) -> tuple:
     """Order by parsed instant then stable event ID, never raw timestamp text."""
-    created_at = item.get("created_at")
-    parsed = _history_timestamp(created_at)
-    timestamp = created_at if isinstance(created_at, str) else ""
-    if parsed is None:
-        return (0, datetime.min.replace(tzinfo=timezone.utc), timestamp, item["id"])
-    return (1, parsed, "", item["id"])
+    return history_order_key(item.get("created_at"), item["id"])
 
 
 def record_feedback(store, profile_id, job_id, category, request_id) -> dict:
@@ -198,7 +178,7 @@ def record_feedback(store, profile_id, job_id, category, request_id) -> dict:
         "feedback": {
             "id": stored["id"],
             "category": category,
-            "created_at": stored["timestamp"],
+            "created_at": stored["timestamp"] if isinstance(stored["timestamp"], str) else "",
         },
         "replayed": not inserted,
         "preference_proposal": dict(stored_payload["proposal"]),
@@ -211,7 +191,8 @@ def list_feedback(store, profile_id: str, job_id: str) -> dict:
     Stored learning events stay readable after the target job is disabled or
     removed, while an unknown profile/job pair still raises :class:`LookupError`.
     History is ordered by parsed instant and stable event ID so legacy timestamp
-    formats cannot reorder the recorded source history or change its latest item.
+    formats, ties and undated/malformed timestamps cannot reorder the recorded
+    source history or change its latest item.
     """
     profile_id = _required_identifier(profile_id, "profile_id")
     job_id = _required_identifier(job_id, "job_id")
@@ -236,7 +217,11 @@ def list_feedback(store, profile_id: str, job_id: str) -> dict:
         category = payload.get("category")
         if category not in FEEDBACK_CATEGORIES:
             continue
-        items.append({"id": row["id"], "category": category, "created_at": row["timestamp"]})
+        items.append({
+            "id": row["id"],
+            "category": category,
+            "created_at": row["timestamp"] if isinstance(row["timestamp"], str) else "",
+        })
     items.sort(key=_history_order)
     if not job_exists and not items:
         raise LookupError("Feedback profile or job not found")
@@ -386,7 +371,7 @@ def apply_feedback_preference(store, profile_id, feedback_id, dimension, directi
             "seniority_level": stored_seniority_level,
             "dimension": result_dimension,
             "direction": result_direction,
-            "created_at": stored["timestamp"],
+            "created_at": stored["timestamp"] if isinstance(stored["timestamp"], str) else "",
         },
     }
 
@@ -435,7 +420,7 @@ def list_feedback_preferences_on(connection, profile_id: str) -> dict:
             "seniority_level": payload.get("seniority_level"),
             "dimension": "overall" if dimension == "overall_fit" else dimension,
             "direction": direction,
-            "created_at": row["timestamp"],
+            "created_at": row["timestamp"] if isinstance(row["timestamp"], str) else "",
         })
     items.sort(key=_history_order)
     by_dimension = {}
