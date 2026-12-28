@@ -1,10 +1,11 @@
-# MJ-REQ-231 / issue #232: bounded profile analytics reads and adversarial attribution (PARTIAL)
+# MJ-REQ-231 / issue #232: bounded profile analytics reads and adversarial cardinality (PARTIAL)
 
-Refs #232. Tested executable source: `1eae00449cbc57d838de89fe697ab50ea1f2f545`
-(protected base `c12568c809948de3e22c791e58b0e5cd004dda6f`; earlier slice executable
-head `4f26f097862993fcd2f4c4b499b15e9b2abcb80d`). This record is documentation
-only; its commit does not alter executable or verification inputs. The
-requirement remains **PARTIAL** and issue #232 stays open.
+Refs #232. Tested executable source: `23a99883669bc59196391682e7a261c5b83da6bd`
+(protected base `c12568c809948de3e22c791e58b0e5cd004dda6f`; earlier executable
+heads `1eae00449cbc57d838de89fe697ab50ea1f2f545` and
+`4f26f097862993fcd2f4c4b499b15e9b2abcb80d`). This record is documentation only;
+its commit does not alter executable or verification inputs. The requirement
+remains **PARTIAL** and issue #232 stays open.
 
 ## Resumed candidate and slices
 
@@ -17,112 +18,98 @@ posting and posting-value-candidate loads in `services/analytics/report.py` by
 aggregating source and company-source attribution in SQL, using dialect-safe
 JSON string checks and streamed salary-distribution job rows.
 
-Commit `1eae00449cbc57d838de89fe697ab50ea1f2f545` advances the bounded profile
-attribution read for adversarial source cardinality:
+Commit `1eae00449cbc57d838de89fe697ab50ea1f2f545` bounded source attribution rows
+for adversarial source cardinality: top source/company-source rows are selected
+in SQL with label joins and `LIMIT 100`; exact `*_total_count` and `*_truncated`
+metadata are returned; `attribution_note` (already displayed by the Analytics
+view) discloses truncation; top-row application counts use only bounded top source
+ids and the application overlap.
 
-- Source and company-source top rows are selected in SQL with label joins and
-  `LIMIT 100`, instead of aggregating and hydrating every distinct source into
-  Python response rows and binding every source id in a separate label lookup.
-- Exact `source_effectiveness_total_count`,
-  `source_effectiveness_truncated`, `company_source_effectiveness_total_count`
-  and `company_source_effectiveness_truncated` metadata are returned.
-- When truncated, `attribution_note` (already displayed by the existing
-  Analytics view) discloses that the top 100 of N sources/company sources are
-  shown, so existing common UI routes remain unchanged while the browser
-  receives at most 100 rows per source table.
-- Top-row `jobs_with_applications` counts are computed only for the bounded top
-  source ids and jobs in the application overlap set; exact attribution
-  coverage and source labels are preserved.
+Commit `23a99883669bc59196391682e7a261c5b83da6bd` bounds the response for
+adversarial salary metadata cardinality in the same profile analytics report:
 
-## Failing regression before the fix
+- `salary_distribution` is capped to the first 100 sorted currency/period groups.
+- Exact `salary_distribution_total_count` and `salary_distribution_truncated`
+  metadata are returned.
+- When truncated, `attribution_note` (displayed by the existing Analytics view)
+  discloses that the first 100 of N salary currency/period groups are shown, so
+  no common UI route is changed.
+- Job and application daily timelines are already bounded by the validated
+  `days` parameter (7..365 entries); salary grouping was the remaining unbounded
+  response array in this profile report.
 
-New adversarial regression:
-`tests/unit/test_analytics_report.py::AnalyticsReportTests::test_report_bounds_source_attribution_rows_for_adversarial_source_cardinality`
+## Failing regressions before fixes
 
-It seeds 33,000 distinct global sources and 150 distinct company sources on
-job-1 in a fresh SQLite store, captures every executed SELECT statement, and
-asserts bounded SQL parameters (< 500 placeholders), bounded response rows
-(100 per table), exact total counts (33,001 sources; 151 company sources),
-exact coverage, and truncation disclosure in `attribution_note`.
+New salary regression:
+`tests/unit/test_analytics_report.py::AnalyticsReportTests::test_report_bounds_salary_distribution_rows_for_adversarial_metadata_cardinality`
 
-Against executable head `e63b2a27c61fdc9d4aa9876b03ac8f2733dbd794` the test
-failed with `OperationalError` while SQLite rejected the unbounded label
-lookup that bound all 33,001 source ids (SQLite variable limit 32,766). After
-the fix it passes with bounded SQL and bounded response rows. The existing
-regression `test_report_aggregates_posting_attribution_without_fetching_every_posting`
-also still fails on pre-`4f26f0978` code on the per-posting SQL row fetch.
+It seeds 250 unique salary currency/period groups on discovered jobs using the
+synthetic cardinality fixture, then expects 100 capped rows, exact total count
+251 (including the existing USD group), truncation metadata and disclosure.
+Against baseline head `ab3eb663c5e63ffc3281a153f3570a1aefa7777a` it failed with
+`AssertionError: 251 != 100` because the response hydrated all 251 groups; after
+the fix it passes.
+
+Earlier regressions also remain:
+`test_report_bounds_source_attribution_rows_for_adversarial_source_cardinality`
+(33,000 global sources plus 150 company sources; baseline `e63b2a27c` failed
+with SQLite OperationalError on binding 33,001 source ids; fixed in `1eae00449`),
+and `test_report_aggregates_posting_attribution_without_fetching_every_posting`
+(pre-`4f26f0978` per-posting SQL row fetch).
 
 ## Exact local checks
 
 Workspace interpreter was prepared with the protected
-`H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree ... -ExpectedHead e63b2a27c...`
+`H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree ... -ExpectedHead ab3eb663c...`
 (Python 3.12.10 isolated venv, `pip check` clean).
 
 - `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_analytics_report.py`
-  -> `12 passed, 4 subtests passed in 10.14s`.
+  -> `13 passed, 4 subtests passed in 12.00s`.
 - `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_analytics_report.py tests/integration/test_discovery_analytics_156.py tests/integration/test_user_confirmation_api_144.py tests/integration/test_company_source_view_scale_232.py tests/unit/test_mj_req_231_volume_harness.py`
-  -> `46 passed, 64 subtests passed in 36.95s`.
+  -> `47 passed, 64 subtests passed in 36.90s`.
 - `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_scheduled_router_pipeline_156.py tests/integration/test_scheduled_continuous_pipeline_156.py tests/integration/test_scheduled_two_run_history_pending_156.py tests/integration/test_source_attribution_analytics.py`
-  -> `5 passed in 56.64s`.
+  -> `5 passed in 42.53s`.
 - `.venv/Scripts/python.exe -m tools.verification.catalogue`, `progress validate`,
-  `progress_dashboard --check`, `commit_provenance --commit 1eae00449...`,
-  `py_compile` and `git diff --check` -> all PASS.
+  `progress_dashboard --check`, `commit_provenance --commit 23a998836...`,
+  `py_compile` and `git diff --check HEAD^ HEAD` -> all PASS.
 
 ## Guarded synthetic PostgreSQL scale witnesses
 
-Previous slice witness on exact head `4f26f097862993fcd2f4c4b499b15e9b2abcb80d`
-(named `slot-2` lease, 10-minute TTL; isolated loopback container disposed as
-`mjobs-fixture-9002e3d342e8`): the targeted stated-scale test passed in 17.98s
-over 100,000 postings, 10,000 jobs, 2,000 applications, 100 sources and 100,007
-candidates, with analytics status 200, six aggregate attribution queries returning
-at most 100 rows and 3.5818s elapsed. The resumed candidate `72bf11742` failed the
-same seeded PostgreSQL volumes with `psycopg.OperationalError: sending query and
-params failed: number of parameters must be between 0 and 65535` while binding
-100,000 posting ids. Logs: `issue232-analytics-pg-test-r1-20261228.log` SHA-256
-`e46cbb1129cc6c6d42f5a69bf969c8c3583727f025021fb28d266937601b97ba`;
-`issue232-analytics-measure-baseline-20261228.log` SHA-256
-`ba42a6588a6a02a499e318ebe5c3f697a39643980f4dd4895d129725e9d84b48`.
+Exact head `4f26f0978` passed the 100,000-posting / 10,000-job / 2,000-application
+/ 100-source / 100,007-candidate stated-scale PostgreSQL fixture in 17.98s
+(named slot-2; log SHA-256 `e46cbb11...`), while resumed candidate `72bf11742`
+failed with the 65,535-parameter limit on the same volumes. Exact head
+`1eae00449` passed the same fixture in 26.53s with eight bounded attribution
+queries returning at most 100 rows (named slot-1; log SHA-256 `343f5a94...`).
+The CI run on `ab3eb663c` passed Repository / policy and docs and CI / required.
 
-Adversarial-bound witness on exact tested head
-`1eae00449cbc57d838de89fe697ab50ea1f2f545` (named `slot-1` lease, owner
-DeepSeek Harness worker `task_d02e0019f995`, dispatch `ctx_cbcd432569cd`,
-started 2026-12-28T13:30:50Z, expires 13:45:50Z, released 13:31:21Z, admission
-CPU samples 69/50/61, free RAM 18.22 GiB, committed 71%, test exit 0): one
-guarded disposable loopback PostgreSQL container (random port and private schema,
-512 MiB, 1 CPU, 256 pids, 10-minute TTL, disposed as `mjobs-fixture-35473ad27473`)
-ran the targeted stated-scale test on the same seeded 100,000-posting / 10,000-job
-/ 2,000-application / 100-source / 100,007-candidate dataset (including seven
-malformed metadata rows and 10,000 `JOB_DISCOVERED` audit events). Result:
-`1 passed in 26.53s`; analytics status 200, elapsed 5.3047s, eight attribution
-queries returning at most 100 rows, 10,000 jobs, 2,000 applications, 100 source
-rows and 100 company-source rows with exact expected 100-job / 20-application
-(20.0%) counts. Raw log:
-`H:/DEV/MJobs-campaign/handoffs/issue232-analytics-adversarial-pg-r1-20261228.log`
-SHA-256 `343f5a9413dc5d3ff53cf3415c4e54393937914bb70063a729aff449db8a1983`.
-No Redis, full-stack Compose, browser, production data, external provider or
-submission was used.
-
-The prior CI run on `e63b2a27c` failed the `Repository / policy and docs` gate
-only because `git diff --check HEAD^ HEAD` reported a blank line at EOF in this
-evidence file; this version removes that trailing blank line. No manual CI rerun,
-audit or queue action was taken.
+The salary head `23a998836...` changes only Python response capping and note/metadata
+fields; it introduces no SQL dialect changes beyond the already-witnessed
+`1eae00449` statements. A guarded PostgreSQL witness on the final salary head
+was NOT_RUN because no fresh admissible named slot (CPU admission below 70)
+became available within the wait window. A temporary fixture extension on
+intermediate head `c052887ea` that added unique salary metadata to all 10,000
+jobs caused the 512MiB disposable container to be OOM-killed; that fixture
+extension was reverted, leaving the heavy PostgreSQL test file byte-identical to
+the `1eae00449` witness. The salary cap is verified by the focused SQLite
+adversarial regression above.
 
 ## Remaining gates and limitations
 
 - MJ-REQ-231 / issue #232 remains **PARTIAL**; this is a `Refs #232` slice and
   does not modify canonical acceptance matrices or planning records.
-- The source attribution tables are now capped at 100 rows per table with
-  explicit API metadata and `attribution_note` disclosure; salary-distribution
-  grouping, jobs timeline and application reads remain separate potential
-  adversarial-cardinality limits, and other application modes, deep pagination,
-  sustained browser/total process memory, sustained or concurrent latency and
-  other posting-consuming views are not proven here.
+- Source attribution tables and salary distribution are now capped at 100 rows
+  per response array with explicit metadata and `attribution_note` disclosure.
+  Job/application timelines are bounded by `days`; application row processing
+  remains server-side, and other application modes, deep pagination, sustained
+  browser/total process memory, sustained or concurrent latency and other
+  posting-consuming views remain unproven.
 - Timings are local disposable-container observations, not an SLA or benchmark;
   hosted CI, pinned Docker Gitleaks via PR CI, automated DeepSeek first-pass
-  review, independent non-author exact-head GO, unresolved-thread, queue/merge
-  and owner decisions remain pending.
+  review, independent non-author exact-head GO, unresolved-thread, readiness,
+  queue/merge and owner decisions remain pending.
 - Open PRs #2343 (#460) and #2369 (#300) touch separate campaign-analytics and
-  activity paths; no overlap with these profile analytics report files was found,
-  and common UI routes are preserved. The merged #2321 diagnostic guard, #5
-  persistence pool, production data, settings, secrets, external providers and
-  submissions were untouched.
+  activity paths; no path overlap. PRs #2299, #2269, #2019 and #2205 were
+  preserved untouched; common UI routes are unchanged. The merged #2321
+  diagnostic guard, #5 persistence pool, production data, settings, secrets,
+  external providers and submissions were untouched.
