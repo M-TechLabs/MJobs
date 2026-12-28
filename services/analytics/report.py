@@ -2,10 +2,11 @@
 from __future__ import annotations
 
 from collections import defaultdict
+from collections.abc import Iterable, Mapping
 from datetime import date, datetime, time, timedelta, timezone
 import math
 
-from sqlalchemy import select
+from sqlalchemy import and_, func, select
 
 from packages.persistence import models as m
 from services.applications.user_confirmation import active_report_ids
@@ -19,6 +20,7 @@ _OUTCOME_STATUSES = {
 }
 _SUBMISSION_OUTCOME_STATES = {"CONFIRMED", "SUBMISSION_UNCONFIRMED"}
 _MANUAL_STATES = {"AUTH_REQUIRED", "REVIEW_REQUIRED", "USER_INTERVENTION_REQUIRED"}
+_JOB_ID_BATCH_SIZE = 10_000
 
 
 def _timestamp(value: object) -> datetime | None:
@@ -81,7 +83,7 @@ def _daily_counts(values: list[datetime], first_day: date, days: int) -> list[di
     ]
 
 
-def _salary_distribution(jobs: list[dict]) -> list[dict]:
+def _salary_distribution(jobs: Iterable[dict]) -> list[dict]:
     grouped: dict[tuple[str, str], list[float]] = defaultdict(list)
     for row in jobs:
         attributes = row.get("attributes") or {}
@@ -110,19 +112,99 @@ def _salary_distribution(jobs: list[dict]) -> list[dict]:
     ]
 
 
-def _source_metrics(job_source_ids: dict[str, set[str]],
-                    application_job_ids: set[str], labels: dict[str, str]) -> list[dict]:
+def _source_metrics(source_counts: Mapping[str, Mapping[str, int]],
+                    labels: dict[str, str]) -> list[dict]:
     rows = []
-    for source_id, job_ids in job_source_ids.items():
-        jobs_with_applications = len(job_ids & application_job_ids)
+    for source_id, counts in source_counts.items():
+        jobs = int(counts.get("jobs", 0))
+        if jobs <= 0:
+            continue
+        jobs_with_applications = int(counts.get("jobs_with_applications", 0))
         rows.append({
             "source_id": source_id,
             "source": labels.get(source_id, "Unknown source"),
-            "jobs": len(job_ids),
+            "jobs": jobs,
             "jobs_with_applications": jobs_with_applications,
-            "application_rate": _rate(jobs_with_applications, len(job_ids)),
+            "application_rate": _rate(jobs_with_applications, jobs),
         })
     return sorted(rows, key=lambda row: (-row["jobs"], row["source"].casefold(), row["source_id"]))
+
+
+def _batched_ids(values: set[str]) -> list[list[str]]:
+    ordered = sorted(values)
+    return [
+        ordered[start:start + _JOB_ID_BATCH_SIZE]
+        for start in range(0, len(ordered), _JOB_ID_BATCH_SIZE)
+    ]
+
+
+def _global_source_expression(connection):
+    """Return the string-typed global source id expression for this dialect."""
+    normalized = m.posting_value_candidates.c.normalized
+    if connection.dialect.name == "postgresql":
+        source_json = func.json_extract_path(normalized, "attributes", "source_id")
+        source_text = func.json_extract_path_text(normalized, "attributes", "source_id")
+        is_string = func.json_typeof(source_json) == "string"
+    else:
+        source_text = func.json_extract(normalized, "$.attributes.source_id")
+        is_string = func.json_type(normalized, "$.attributes.source_id") == "text"
+    return source_text, and_(is_string, source_text.is_not(None), source_text != "")
+
+
+def _source_attribution_counts(connection, source_expression, valid_source,
+                               job_ids: set[str],
+                               application_job_ids: set[str]) -> tuple[dict[str, dict[str, int]], int]:
+    """Count distinct attributed jobs per source without loading posting rows.
+
+    Job-id batches keep bound parameters bounded; each job appears in exactly
+    one batch, so per-source distinct counts can be summed across batches.
+    """
+    counts: dict[str, dict[str, int]] = {}
+    attributed_jobs = 0
+    if not job_ids:
+        return counts, attributed_jobs
+    join_source = m.posting_value_candidates.join(
+        m.postings, m.postings.c.id == m.posting_value_candidates.c.posting_id,
+    )
+    application_batches = _batched_ids(application_job_ids)
+    for job_batch in _batched_ids(job_ids):
+        for row in connection.execute(
+            select(
+                source_expression.label("source_id"),
+                func.count(func.distinct(m.postings.c.job_id)).label("job_count"),
+            )
+            .select_from(join_source)
+            .where(m.postings.c.job_id.in_(job_batch), valid_source)
+            .group_by(source_expression)
+        ).mappings():
+            entry = counts.setdefault(
+                row["source_id"], {"jobs": 0, "jobs_with_applications": 0},
+            )
+            entry["jobs"] += int(row["job_count"])
+        attributed_jobs += int(connection.execute(
+            select(func.count(func.distinct(m.postings.c.job_id)))
+            .select_from(join_source)
+            .where(m.postings.c.job_id.in_(job_batch), valid_source)
+        ).scalar_one() or 0)
+        for application_batch in application_batches:
+            for row in connection.execute(
+                select(
+                    source_expression.label("source_id"),
+                    func.count(func.distinct(m.postings.c.job_id)).label("job_count"),
+                )
+                .select_from(join_source)
+                .where(
+                    m.postings.c.job_id.in_(job_batch),
+                    m.postings.c.job_id.in_(application_batch),
+                    valid_source,
+                )
+                .group_by(source_expression)
+            ).mappings():
+                entry = counts.setdefault(
+                    row["source_id"], {"jobs": 0, "jobs_with_applications": 0},
+                )
+                entry["jobs_with_applications"] += int(row["job_count"])
+    return counts, attributed_jobs
 
 
 def build_analytics_report(store, profile_id: str, *, days: int = 90,
@@ -181,41 +263,34 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
         reported = active_report_ids(connection, profile_id, application_ids)
         application_job_ids = {row["job_id"] for row in applications}
 
-        job_rows = [dict(row) for row in connection.execute(select(
-            m.jobs.c.id, m.jobs.c.attributes,
-        ).where(m.jobs.c.id.in_(job_ids))).mappings()] if job_ids else []
+        salary_distribution = []
+        if job_ids:
+            with connection.execute(
+                select(m.jobs.c.id, m.jobs.c.attributes)
+                .where(m.jobs.c.id.in_(job_ids))
+                .execution_options(yield_per=500)
+            ) as result:
+                salary_distribution = _salary_distribution(
+                    dict(row) for row in result.mappings()
+                )
         match_rows = list(connection.execute(select(
             m.matches.c.job_id, m.matches.c.score,
         ).where(m.matches.c.profile_id == profile_id,
                 m.matches.c.profile_version == profile["version"],
                 m.matches.c.job_id.in_(job_ids))).mappings()) if job_ids else []
-        posting_rows = list(connection.execute(select(
-            m.postings.c.id, m.postings.c.job_id,
-        ).where(m.postings.c.job_id.in_(job_ids))).mappings()) if job_ids else []
 
-        source_job_ids: dict[str, set[str]] = defaultdict(set)
-        company_source_job_ids: dict[str, set[str]] = defaultdict(set)
-        source_ids = set()
-        company_source_ids = set()
-        posting_to_job = {row["id"]: row["job_id"] for row in posting_rows}
-        if posting_to_job:
-            candidate_rows = connection.execute(select(
-                m.posting_value_candidates.c.posting_id,
-                m.posting_value_candidates.c.company_source_id,
-                m.posting_value_candidates.c.normalized,
-            ).where(m.posting_value_candidates.c.posting_id.in_(posting_to_job))).mappings()
-            for candidate in candidate_rows:
-                job_id = posting_to_job[candidate["posting_id"]]
-                normalized = candidate["normalized"] or {}
-                attributes = normalized.get("attributes") if isinstance(normalized, dict) else None
-                source_id = attributes.get("source_id") if isinstance(attributes, dict) else None
-                if isinstance(source_id, str) and source_id:
-                    source_job_ids[source_id].add(job_id)
-                    source_ids.add(source_id)
-                company_source_id = candidate["company_source_id"]
-                if isinstance(company_source_id, str) and company_source_id:
-                    company_source_job_ids[company_source_id].add(job_id)
-                    company_source_ids.add(company_source_id)
+        source_expression, valid_source = _global_source_expression(connection)
+        source_counts, globally_attributed_count = _source_attribution_counts(
+            connection, source_expression, valid_source, job_ids, application_job_ids,
+        )
+        company_source_expression = m.posting_value_candidates.c.company_source_id
+        company_source_counts, company_attributed_count = _source_attribution_counts(
+            connection, company_source_expression,
+            and_(company_source_expression.is_not(None), company_source_expression != ""),
+            job_ids, application_job_ids,
+        )
+        source_ids = set(source_counts)
+        company_source_ids = set(company_source_counts)
 
         source_labels = {}
         if source_ids:
@@ -251,10 +326,6 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
     manual_count = sum(row["id"] in attempt_application_ids and row["state"] in _MANUAL_STATES
                        for row in applications)
     score_values = _measured_match_scores(match_rows)
-    globally_attributed_jobs = set().union(*source_job_ids.values()) if source_job_ids else set()
-    company_attributed_jobs = (
-        set().union(*company_source_job_ids.values()) if company_source_job_ids else set()
-    )
 
     return {
         "profile_id": profile_id,
@@ -264,15 +335,15 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
         "jobs": {"total": len(job_ids), "timeline": _daily_counts(job_times, first_day, days)},
         "applications": {"total": len(applications), "timeline": _daily_counts(application_times, first_day, days)},
         "confirmations_reported_by_you": len(reported),
-        "source_effectiveness": _source_metrics(source_job_ids, application_job_ids, source_labels),
+        "source_effectiveness": _source_metrics(source_counts, source_labels),
         "company_source_effectiveness": _source_metrics(
-            company_source_job_ids, application_job_ids, company_source_labels,
+            company_source_counts, company_source_labels,
         ),
         "source_attribution_coverage": {
-            "jobs_with_global_source": len(globally_attributed_jobs),
-            "jobs_without_global_source": len(job_ids - globally_attributed_jobs),
-            "jobs_with_company_source": len(company_attributed_jobs),
-            "jobs_without_company_source": len(job_ids - company_attributed_jobs),
+            "jobs_with_global_source": globally_attributed_count,
+            "jobs_without_global_source": len(job_ids) - globally_attributed_count,
+            "jobs_with_company_source": company_attributed_count,
+            "jobs_without_company_source": len(job_ids) - company_attributed_count,
         },
         "average_match": {
             "value": round(sum(score_values) / len(score_values), 1) if score_values else None,
@@ -286,7 +357,7 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
             "value": _rate(rejected_count, len(outcome_applications)),
             "numerator": rejected_count, "denominator": len(outcome_applications),
         },
-        "salary_distribution": _salary_distribution(job_rows),
+        "salary_distribution": salary_distribution,
         "ats_success_rate": {
             "value": _rate(confirmed_count, len(submission_outcomes)),
             "numerator": confirmed_count, "denominator": len(submission_outcomes),

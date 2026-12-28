@@ -225,6 +225,151 @@ class AnalyticsReportTests(unittest.TestCase):
         self.assertIn("created_at >=", application_sql)
         self.assertIn("created_at <=", application_sql)
 
+    def test_report_aggregates_posting_attribution_without_fetching_every_posting(self):
+        timestamp = (self.now - timedelta(days=3)).isoformat()
+        with self.store.engine.begin() as connection:
+            connection.execute(m.job_sources.insert().values(
+                id="source-b", provider="lever", tenant="example-two",
+                name="Second Board", enabled=True, strategy="API",
+                capabilities={}, poll_interval=3600, concurrency=1,
+                request_timeout=5, rate_limit=30, jitter_seconds=0,
+                health_status="HEALTHY", jobs_seen=2,
+            ))
+            connection.execute(m.company_sources.insert().values(
+                id="company-source-b", company_id="company-a", provider="lever",
+                tenant="example-two", endpoint="https://jobs.example.test/lever",
+                discovered_automatically=False, collector_source_id="source-b",
+            ))
+            connection.execute(m.source_quality_observations.insert().values(
+                id="quality-b", configured_source_id=None,
+                company_source_id="company-source-b",
+                source_endpoint="https://jobs.example.test/lever",
+                observed_at=timestamp, succeeded=True, available=True,
+                enumerated=2, accepted=2,
+            ))
+            postings = []
+            snapshots = []
+            candidates = []
+
+            def add_candidate(prefix, job_id, index, *, company_source_id,
+                              normalized):
+                posting_id = f"{prefix}-posting-{index}"
+                snapshot_id = f"{prefix}-snapshot-{index}"
+                postings.append({
+                    "id": posting_id, "job_id": job_id, "source": "synthetic",
+                    "source_job_id": f"{prefix}-native-{index}",
+                    "source_url": "https://example.test/jobs",
+                    "application_url": "https://example.test/apply",
+                    "raw": {}, "fetched_at": timestamp,
+                })
+                snapshots.append({
+                    "id": snapshot_id, "posting_id": posting_id, "raw": {},
+                    "sha256": f"{prefix}-{index:04d}"[:64].ljust(64, "0"),
+                    "retrieved_at": timestamp,
+                })
+                candidates.append({
+                    "id": f"{prefix}-candidate-{index}",
+                    "posting_id": posting_id,
+                    "posting_snapshot_id": snapshot_id,
+                    "company_source_id": company_source_id,
+                    "quality_observation_id": "quality-a" if company_source_id == "company-source-a" else "quality-b",
+                    "observed_at": timestamp,
+                    "normalized": normalized,
+                    "application_url": "https://example.test/apply",
+                })
+
+            # Many historical posting observations for one job must not be
+            # fetched row-by-row or inflate the distinct-job attribution.
+            for index in range(60):
+                add_candidate(
+                    "bulk", "job-1", index,
+                    company_source_id="company-source-b",
+                    normalized={"attributes": {"source_id": "source-b"}},
+                )
+            # A source attached to a job with an application and to a job
+            # without one exercises both source-effectiveness denominators.
+            add_candidate(
+                "job2", "job-2", 0,
+                company_source_id="company-source-b",
+                normalized={"attributes": {"source_id": "source-b"}},
+            )
+            add_candidate(
+                "unattributed", "job-without-source", 0,
+                company_source_id="company-source-b",
+                normalized={"attributes": {"source_id": "source-b"}},
+            )
+            # Malformed source metadata must stay ignored rather than becoming
+            # a synthetic source identifier during SQL extraction.
+            malformed = [
+                {"attributes": {"source_id": 123}},
+                {"attributes": {"source_id": True}},
+                {"attributes": {"source_id": ""}},
+                {"attributes": {"source_id": ["source-b"]}},
+                {"attributes": "not-an-object"},
+                {"source_id": "source-b"},
+                {},
+            ]
+            for index, normalized in enumerate(malformed):
+                add_candidate(
+                    "malformed", "job-1", index,
+                    company_source_id="company-source-a",
+                    normalized=normalized,
+                )
+            connection.execute(m.postings.insert(), postings)
+            connection.execute(m.posting_snapshots.insert(), snapshots)
+            connection.execute(m.posting_value_candidates.insert(), candidates)
+
+        statements = []
+
+        def capture_statement(_connection, _cursor, statement, parameters, _context, _many):
+            if "SELECT" in statement.upper():
+                statements.append((statement.lower(), parameters))
+
+        event.listen(self.store.engine, "before_cursor_execute", capture_statement)
+        self.addCleanup(event.remove, self.store.engine, "before_cursor_execute", capture_statement)
+        response = self.client.get("/profiles/profile-a/analytics", params={"days": 30})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()
+        self.assertEqual(report["jobs"]["total"], 4)
+        self.assertEqual(report["source_effectiveness"], [
+            {
+                "source_id": "source-a", "source": "greenhouse · Example Board",
+                "jobs": 3, "jobs_with_applications": 3, "application_rate": 100.0,
+            },
+            {
+                "source_id": "source-b", "source": "lever · Second Board",
+                "jobs": 3, "jobs_with_applications": 2, "application_rate": 66.7,
+            },
+        ])
+        self.assertEqual(report["company_source_effectiveness"], [
+            {
+                "source_id": "company-source-a",
+                "source": "Example Employer · greenhouse",
+                "jobs": 3, "jobs_with_applications": 3, "application_rate": 100.0,
+            },
+            {
+                "source_id": "company-source-b",
+                "source": "Example Employer · lever",
+                "jobs": 3, "jobs_with_applications": 2, "application_rate": 66.7,
+            },
+        ])
+        self.assertEqual(report["source_attribution_coverage"], {
+            "jobs_with_global_source": 4, "jobs_without_global_source": 0,
+            "jobs_with_company_source": 4, "jobs_without_company_source": 0,
+        })
+
+        posting_sql = [
+            sql for sql, _ in statements
+            if "job_postings" in sql or "posting_value_candidates" in sql
+        ]
+        self.assertTrue(posting_sql)
+        for sql in posting_sql:
+            select_clause = sql.split("\nfrom ", 1)[0]
+            self.assertIn("count(distinct", select_clause)
+            self.assertNotIn("select job_postings.id", select_clause)
+            self.assertNotIn("posting_value_candidates.posting_id", select_clause)
+
     def test_empty_profile_reports_unknown_rates_and_never_exposes_another_profile(self):
         response = self.client.get("/profiles/profile-b/analytics", params={"days": 30})
 
