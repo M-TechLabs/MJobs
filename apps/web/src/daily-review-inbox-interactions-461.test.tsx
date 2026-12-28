@@ -82,6 +82,30 @@ async function flushPromises(turns = 6) {
 }
 
 describe('daily review inbox interaction gaps (#461)', () => {
+  it.each(['readback unavailable', 'item still present', 'mismatched receipt'])(
+    'does not issue an alternate decision after an unconfirmed write: %s', async failure => {
+    const request = vi.fn((_path: string, init?: RequestInit): Promise<unknown> => {
+      if (init?.method === 'PUT') {
+        return Promise.resolve({
+          status: failure === 'mismatched receipt' ? 'SNOOZED' : 'REVIEWED',
+          snooze_until: null,
+          timestamp: new Date().toISOString(),
+        });
+      }
+      const writes = request.mock.calls.filter(([, options]) => options?.method === 'PUT');
+      return writes.length && failure === 'readback unavailable'
+        ? Promise.reject(new Error('synthetic readback unavailable')) : Promise.resolve(makeBatch());
+    });
+    await render('profile-a', request);
+    await click(getByRole(inbox(), 'button', { name: 'Mark reviewed' }));
+    expect(getByText(container, 'The review choice could not be confirmed after it was sent.')).toBeTruthy();
+    expect(queryByText(container, 'The review choice could not be saved. Try again.')).toBeNull();
+    expect(container.querySelectorAll('[role="alert"]')).toHaveLength(1);
+    await click(getByRole(inbox(), 'button', { name: 'Refresh daily inbox' }));
+    await click(getByRole(inbox(), 'button', { name: 'Snooze' }));
+    expect(request.mock.calls.filter(([, init]) => init?.method === 'PUT')).toHaveLength(1);
+  });
+
   it('keeps a pending decision owned across refresh and ignores a late stale refresh batch', async () => {
     const batch = makeBatch();
     let resolvePut!: (value: unknown) => void;

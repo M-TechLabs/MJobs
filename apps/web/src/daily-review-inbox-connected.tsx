@@ -51,6 +51,10 @@ function decisionErrorCode(error: unknown): string | undefined {
     : undefined;
 }
 
+function isUncertain(code: string | undefined): boolean {
+  return code === 'REQUEST_TIMEOUT' || code === 'DAILY_REVIEW_UNCONFIRMED';
+}
+
 /** Mirrors DailyReviewInbox recovery copy so errors survive same-version refreshes without touching held UI. */
 function decisionErrorDetails(error: unknown): DecisionErrorDetails {
   const code = decisionErrorCode(error);
@@ -75,6 +79,13 @@ function decisionErrorDetails(error: unknown): DecisionErrorDetails {
       refreshable: true,
     };
   }
+  if (code === 'DAILY_REVIEW_UNCONFIRMED') {
+    return {
+      problem: 'The review choice could not be confirmed after it was sent.',
+      recovery: 'Retry the same action to confirm its outcome, or dismiss this notice if you accept that the outcome is unknown.',
+      refreshable: true,
+    };
+  }
   if (code === 'REQUEST_TIMEOUT') {
     return {
       problem: 'The review choice timed out before confirmation.',
@@ -95,7 +106,7 @@ function shouldPreserveDecisionError(
 ): boolean {
   // A batch omitting an item is not a decision receipt, even if it is not
   // marked as truncated or the profile version has since changed.
-  if (decisionError.code === 'REQUEST_TIMEOUT') {
+  if (isUncertain(decisionError.code)) {
     return true;
   }
   if (nextBatch.profile_version !== decisionError.expectedProfileVersion) {
@@ -313,7 +324,7 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
             ? previous.decisionError
             : null;
           const keepError = activeError !== null &&
-            (!explicitReload || activeError.code === 'REQUEST_TIMEOUT') &&
+            (!explicitReload || isUncertain(activeError.code)) &&
             shouldPreserveDecisionError(activeError, result.batch);
           if (keepError && !explicitReload && prevBatch !== null && sameBatchContent(prevBatch, result.batch)) {
             return {
@@ -389,7 +400,7 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
         current.day !== decision.day || current.timezone !== decision.timezone ||
         !current.items.some(item => item.job_id === jobId)) throw new Error('Daily inbox item is no longer current.');
     const priorTimeout = [state.decisionError, ...extraTimeouts].find(error =>
-      error?.scope === expectedScope && error.code === 'REQUEST_TIMEOUT' && error.jobId === jobId);
+      error?.scope === expectedScope && isUncertain(error.code) && error.jobId === jobId);
     if (priorTimeout && (
       priorTimeout.request.request_id !== decision.request_id ||
       priorTimeout.request.status !== decision.status ||
@@ -405,7 +416,7 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     setState(previous => previous.scope === expectedScope &&
       previous.generation === expectedGeneration &&
       previous.decisionError !== null
-      ? { ...previous, decisionError: previous.decisionError.code === 'REQUEST_TIMEOUT'
+      ? { ...previous, decisionError: isUncertain(previous.decisionError.code)
         ? { ...previous.decisionError, supersededByBatch: true }
         : null }
       : previous);
@@ -413,11 +424,13 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     const owned = controllers.current.get(expectedScope) ?? new Set<AbortController>();
     owned.add(controller);
     controllers.current.set(expectedScope, owned);
+    let writeReturned = false;
     try {
       const receipt = await request(
         `/profiles/${profileSegment(selectedProfile)}/daily-review-inbox/${encodeURIComponent(jobId)}/decision`,
         { method: 'PUT', signal: controller.signal, body: JSON.stringify(decision) },
       ) as {status: string; snooze_until: string | null; timestamp: string};
+      writeReturned = true;
       if (controller.signal.aborted || generation.current !== expectedGeneration || activeScope.current !== expectedScope) {
         throw new DOMException('Daily inbox scope changed.', 'AbortError');
       }
@@ -445,11 +458,14 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
         batch: latest.batch,
         loading: false,
         error: null,
-        decisionError: previous.decisionError?.code === 'REQUEST_TIMEOUT' && previous.decisionError.jobId !== jobId
+        decisionError: isUncertain(previous.decisionError?.code) && previous.decisionError && previous.decisionError.jobId !== jobId
           ? { ...previous.decisionError, supersededByBatch: true } : null,
       }));
       setExtraTimeouts(previous => previous.filter(error => error.scope !== expectedScope || error.jobId !== jobId));
     } catch (error) {
+      const reportedError = writeReturned
+        ? Object.assign(new Error('Daily inbox decision could not be confirmed.'), { code: 'DAILY_REVIEW_UNCONFIRMED' })
+        : error;
       const retryDeferredRefresh = deferredRefreshRef.current;
       deferredRefreshRef.current = false;
       if (!controller.signal.aborted &&
@@ -462,13 +478,13 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
           itemCompany: current.items.find(item => item.job_id === jobId)?.company ?? '',
           expectedProfileVersion: decision.expected_profile_version,
           request: decision,
-          code: decisionErrorCode(error),
-          details: decisionErrorDetails(error),
+          code: decisionErrorCode(reportedError),
+          details: decisionErrorDetails(reportedError),
           supersededByBatch: false,
         };
         const trackedExtra = extraTimeouts.some(item => item.scope === expectedScope && item.jobId === jobId);
-        if (nextDecisionError.code === 'REQUEST_TIMEOUT' && (trackedExtra ||
-            (state.decisionError?.code === 'REQUEST_TIMEOUT' && state.decisionError.jobId !== jobId))) {
+        if (isUncertain(nextDecisionError.code) && (trackedExtra ||
+            (isUncertain(state.decisionError?.code) && state.decisionError && state.decisionError.jobId !== jobId))) {
           setExtraTimeouts(previous => [
             ...previous.filter(item => item.scope !== expectedScope || item.jobId !== jobId),
             { ...(priorTimeout ?? nextDecisionError), supersededByBatch: true },
@@ -476,14 +492,14 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
         }
         setState(previous => {
           if (previous.scope !== expectedScope || previous.generation !== expectedGeneration) return previous;
-          const timeout = previous.decisionError?.code === 'REQUEST_TIMEOUT'
+          const timeout = isUncertain(previous.decisionError?.code)
             ? previous.decisionError
-            : nextDecisionError.code === 'REQUEST_TIMEOUT' && !trackedExtra ? nextDecisionError : null;
+            : isUncertain(nextDecisionError.code) && !trackedExtra ? nextDecisionError : null;
           return {
             ...previous,
             // Replace the batch reference so the held presentation component clears
             // its generic failure alert; the connected component owns the timeout notice.
-            batch: nextDecisionError.code === 'REQUEST_TIMEOUT' && previous.batch ? { ...previous.batch } : previous.batch,
+            batch: isUncertain(nextDecisionError.code) && previous.batch ? { ...previous.batch } : previous.batch,
             decisionError: timeout ? { ...timeout, supersededByBatch: true } : trackedExtra ? null : nextDecisionError,
           };
         });
@@ -491,7 +507,7 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
           setRefreshState(value => ({ token: value.token + 1, explicitReload: false }));
         }
       }
-      throw error;
+      throw reportedError;
     } finally {
       const current = controllers.current.get(expectedScope);
       if (current) {
@@ -545,16 +561,32 @@ export function DailyReviewInboxConnected({ profileId, request = api }: DailyRev
     </div>}
   </section>;
   const showPreservedDecisionError = visible.decisionError?.supersededByBatch === true;
+  const unconfirmed = showPreservedDecisionError && visible.decisionError?.code === 'DAILY_REVIEW_UNCONFIRMED'
+    ? visible.decisionError : null;
+  const inboxAction = <>
+    {refreshAction}
+    {unconfirmed && <ErrorState
+      title={`Decision outcome unknown — ${timeoutContext(unconfirmed)}`}
+      problem={unconfirmed.details.problem}
+      recovery={unconfirmed.details.recovery}
+      action={<>
+        <Button type="button" variant="secondary" size="small" onClick={reloadBatch}>Reload batch</Button>
+        <Button type="button" variant="quiet" size="small" onClick={dismissDecisionError}>
+          {`Dismiss notice — ${timeoutContext(unconfirmed)}`}
+        </Button>
+      </>}
+    />}
+  </>;
   return <>
     <DailyReviewInbox profileId={profileId} batchProfileId={profileId} batch={visible.batch}
-      snoozeUntil={nextLocalMidnight} onDecision={onDecision} onRefresh={reloadBatch} headerAction={refreshAction} />
-    {showPreservedDecisionError && visible.decisionError && <div className="daily-inbox-section">
+      snoozeUntil={nextLocalMidnight} onDecision={onDecision} onRefresh={reloadBatch} headerAction={inboxAction} />
+    {showPreservedDecisionError && visible.decisionError && !unconfirmed && <div className="daily-inbox-section">
       <ErrorState
-        title={visible.decisionError.code === 'REQUEST_TIMEOUT'
+        title={isUncertain(visible.decisionError.code)
           ? `Decision outcome unknown — ${timeoutContext(visible.decisionError)}` : 'Decision not saved'}
         problem={visible.decisionError.details.problem}
         recovery={visible.decisionError.details.recovery}
-        action={visible.decisionError.code === 'REQUEST_TIMEOUT'
+        action={isUncertain(visible.decisionError.code)
           ? <>
             <Button type="button" variant="secondary" size="small" onClick={reloadBatch}>Reload batch</Button>
             <Button type="button" variant="quiet" size="small" onClick={dismissDecisionError}>
