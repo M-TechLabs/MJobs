@@ -614,17 +614,19 @@ export function GeneratedCompanyContextPanel({
           const summary = summaryContent(revision.content);
           const integrityMismatch = revision.content_integrity === 'MISMATCH'
             || revision.source_snapshot_integrity === 'MISMATCH';
+          const integrityValid = revision.content_integrity === 'VALID'
+            && revision.source_snapshot_integrity === 'VALID';
           const employerStatement = revision.source_snapshot.employer_statement;
           const companyNameUnbound = revision.company_name_bound === false;
-          const approvalActive = revision.review_state === 'APPROVED'
-            && revision.user_approved === true
+          const evidenceBound = integrityValid
             && revision.profile_current === true
             && revision.profile_version === profileVersion
             && revision.identity_status === 'VERIFIED'
-            && revision.content_integrity === 'VALID'
-            && revision.source_snapshot_integrity === 'VALID'
             && revision.source_support === 'SUPPORTED'
             && revision.company_name_bound === true;
+          const approvalActive = revision.review_state === 'APPROVED'
+            && revision.user_approved === true
+            && evidenceBound;
           const pending = revision.review_state === 'PENDING';
           const label = approvalActive ? 'APPROVED' : {
             APPROVED: 'Prior approval inactive',
@@ -633,12 +635,7 @@ export function GeneratedCompanyContextPanel({
           }[revision.review_state];
           const chipVariant = approvalActive ? 'current' : pending ? 'stale' : 'degraded';
           const chipIcon = approvalActive ? 'check' : pending ? 'clock' : 'warning';
-          const canRestore = revision.revision < latestRevision
-            && revision.profile_current !== false
-            && revision.identity_status === 'VERIFIED'
-            && !integrityMismatch
-            && revision.source_support !== 'UNSUPPORTED'
-            && !companyNameUnbound;
+          const canRestore = revision.revision < latestRevision && evidenceBound;
           return <li key={revision.id} data-generated-revision={revision.revision} className="company-generated-revision">
             <div className="company-generated-revision-head">
               <strong>Generated revision {revision.revision}</strong>
@@ -756,7 +753,7 @@ export function GeneratedCompanyContextPanel({
             {revision.review_state === 'PENDING' && <div className="company-generated-review">
               <label className="company-source-checkbox-label">
                 <input type="checkbox" checked={!!acknowledged[revision.id]}
-                  disabled={busy || reviewing !== '' || restoring !== '' || integrityMismatch}
+                  disabled={busy || reviewing !== '' || restoring !== '' || !integrityValid}
                   onChange={event => setAcknowledged(current => ({
                     ...current, [revision.id]: event.target.checked,
                   }))}/>
@@ -765,8 +762,7 @@ export function GeneratedCompanyContextPanel({
               <div className="company-context-actions">
                 <Button type="button" variant="secondary" size="small"
                   disabled={busy || reviewing !== '' || restoring !== '' || !acknowledged[revision.id]
-                    || revision.identity_status !== 'VERIFIED' || integrityMismatch
-                    || revision.source_support === 'UNSUPPORTED' || companyNameUnbound}
+                    || !evidenceBound}
                   onClick={() => void reviewRevision(revision, true)}>
                   Approve generated context
                 </Button>

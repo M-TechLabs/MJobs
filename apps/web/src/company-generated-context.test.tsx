@@ -165,6 +165,66 @@ describe('generated company context Company Sources panel', () => {
     expect(apiMock.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
   });
 
+  it.each([
+    ['missing content integrity', {content_integrity: undefined}],
+    ['missing snapshot integrity', {source_snapshot_integrity: undefined}],
+    ['missing source support', {source_support: undefined}],
+    ['missing company binding', {company_name_bound: undefined}],
+    ['missing profile currency', {profile_current: undefined}],
+    ['contradictory profile version', {profile_version: refreshedVersion}],
+  ])('disables approval for a pending revision with %s readback', async (_description, change) => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `/profiles/profile-1/company-sources/source-1/generated-contexts?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, [
+          {...revisionTwoPending, profile_version: mountedVersion, ...change},
+        ]);
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+    const pendingRow = container.querySelector(
+      '[data-generated-revision="2"]') as HTMLElement;
+    const checkbox = getByRole(pendingRow, 'checkbox') as HTMLInputElement;
+    if (!checkbox.disabled) {
+      await act(async () => { fireEvent.click(checkbox); });
+    }
+    expect((getByRole(pendingRow, 'button', {
+      name: 'Approve generated context',
+    }) as HTMLButtonElement).disabled).toBe(true);
+    expect(container.textContent).not.toContain('Reviewed and approved.');
+    expect(apiMock.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+  });
+
+  it.each([
+    ['missing content integrity', {content_integrity: undefined}],
+    ['missing snapshot integrity', {source_snapshot_integrity: undefined}],
+    ['missing source support', {source_support: undefined}],
+    ['missing company binding', {company_name_bound: undefined}],
+    ['missing profile currency', {profile_current: undefined}],
+    ['contradictory profile version', {profile_version: refreshedVersion}],
+  ])('disables restore for an older revision with %s readback', async (_description, change) => {
+    apiMock.mockImplementation(async (path: string) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `/profiles/profile-1/company-sources/source-1/generated-contexts?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, [
+          {...revisionTwoApproved, profile_version: mountedVersion},
+          {...revisionOne, ...change},
+        ]);
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+    const olderRow = container.querySelector(
+      '[data-generated-revision="1"]') as HTMLElement;
+    expect((getByRole(olderRow, 'button', {
+      name: 'Restore revision 1 as new proposal',
+    }) as HTMLButtonElement).disabled).toBe(true);
+    expect(apiMock.mock.calls.every(([, init]) => init?.method !== 'POST')).toBe(true);
+  });
+
   it('loads only scoped GET readback, shows evidence, and keeps manual history and notes', async () => {
     apiMock.mockImplementation(async (path: string, init?: RequestInit) => {
       if (path === '/profiles/profile-1/companies/company-1/tracking') {
