@@ -18,6 +18,7 @@ from apps.api.application_form_review import (
     _input_fingerprint,
 )
 from packages.persistence import models as m
+from packages.persistence.store import identity
 from services.applications.preflight import (
     _APPLICATION_CONTEXT,
     _DOCUMENT_KINDS,
@@ -651,53 +652,173 @@ def _approved_records(rows) -> dict[str, dict]:
 
 
 def _current_document_records(store, application: Mapping) -> dict[str, list[dict]]:
+    """Return exactly one validated active generated target per required kind."""
     by_kind: dict[str, list[dict]] = {}
     from services.documents.archive_store import latest_archive_events
 
+    application_id = application.get("id")
+    document_version = application.get("document_version")
+    profile_version = application.get("profile_version")
+    if (not isinstance(application_id, str)
+            or type(document_version) is not int or document_version < 1
+            or not isinstance(profile_version, str)):
+        return by_kind
     with store.engine.connect() as connection:
         archive_events = latest_archive_events(
             None,
             profile_id=application.get("profile_id"),
-            application_id=application.get("id"),
+            application_id=application_id,
             connection=connection,
         )
+        latest_by_id = {
+            event["document_id"]: event for event in archive_events
+            if isinstance(event.get("document_id"), str)
+        }
         archived_ids = {
-            event["document_id"] for event in archive_events
+            document_id for document_id, event in latest_by_id.items()
             if event["action"] == "DOCUMENT_ARCHIVED"
         }
+        archived_same_version: dict[str, dict[str, Mapping]] = {}
+        for document_id, event in latest_by_id.items():
+            if event["action"] != "DOCUMENT_ARCHIVED":
+                continue
+            payload = event.get("payload")
+            if (not isinstance(payload, Mapping)
+                    or payload.get("revision_type") != "GENERATED"
+                    or payload.get("kind") not in _DOCUMENT_KINDS
+                    or payload.get("version") != document_version):
+                continue
+            archived_same_version.setdefault(
+                payload["kind"], {},
+            )[document_id] = payload
         rows = connection.execute(select(
             m.documents.c.id,
             m.documents.c.kind,
             m.documents.c.version,
             m.documents.c.profile_version,
+            m.documents.c.files,
             m.documents.c.sha256,
             m.documents.c.fact_ids,
+            m.documents.c.template,
+            m.documents.c.generation_model,
+            m.documents.c.generation_context,
         ).where(
-            m.documents.c.application_id == application.get("id"),
-            m.documents.c.version == application.get("document_version"),
+            m.documents.c.application_id == application_id,
+            m.documents.c.version == document_version,
         )).mappings()
+        active_by_kind: dict[str, list[dict]] = {}
         for row in rows:
             kind = row["kind"]
-            if not isinstance(kind, str) or row["id"] in archived_ids:
+            if (kind not in _DOCUMENT_KINDS or row["id"] in archived_ids):
                 continue
-            sha256 = row["sha256"] if isinstance(row["sha256"], Mapping) else {}
-            fact_ids = row["fact_ids"] if isinstance(row["fact_ids"], list) else []
-            by_kind.setdefault(kind, []).append({
-                "id": row["id"],
-                "kind": kind,
-                "version": row["version"],
-                "profile_version": row["profile_version"],
-                "sha256": {
-                    str(key): value for key, value in sorted(sha256.items())
-                    if isinstance(key, str) and isinstance(value, str)
-                },
-                "fact_ids": sorted(
-                    value for value in fact_ids if isinstance(value, str)
-                ),
-            })
-    for records in by_kind.values():
-        records.sort(key=lambda item: item.get("id") or "")
+            active_by_kind.setdefault(kind, []).append(dict(row))
+    for kind, active_rows in active_by_kind.items():
+        # More than one active generated document for the same kind/version is
+        # an ambiguous replacement (for example an unselected reviewed row and
+        # a regenerated row sharing one version), never one safe target.
+        if len(active_rows) != 1:
+            continue
+        row = active_rows[0]
+        document_id = row["id"]
+        if (not isinstance(document_id, str)
+                or not _FINGERPRINT.fullmatch(document_id)):
+            continue
+        expected_ids = {identity(application_id, kind, document_version)}
+        if kind == "cover-letter" and document_version > 1:
+            expected_ids.add(identity(
+                "reviewed-cover-letter", application_id,
+                document_version - 1, document_version,
+            ))
+        if document_id not in expected_ids:
+            continue
+        if (row["version"] != document_version
+                or row["profile_version"] != profile_version):
+            continue
+        archive_event = latest_by_id.get(document_id)
+        restored_exact = False
+        if archive_event is not None:
+            if archive_event["action"] != "DOCUMENT_ARCHIVE_RESTORED":
+                continue
+            archived_payload = archive_event.get("payload")
+            if (not isinstance(archived_payload, Mapping)
+                    or archived_payload.get("revision_type") != "GENERATED"
+                    or archived_payload.get("kind") != kind
+                    or archived_payload.get("version") != document_version
+                    or archived_payload.get("profile_version") != profile_version
+                    or archived_payload.get("sha256") != row["sha256"]):
+                continue
+            restored_exact = True
+        if archived_same_version.get(kind) and not restored_exact:
+            # This version's original required document was withdrawn and a
+            # different active document row took its place.  Only an exact
+            # restored document or a new document version (reviewed repair) is
+            # allowed.
+            continue
+        sha256 = row["sha256"]
+        files = row["files"]
+        fact_ids = row["fact_ids"]
+        context = row["generation_context"]
+        if (not isinstance(sha256, Mapping) or not sha256
+                or any(not isinstance(key, str)
+                       or not isinstance(value, str)
+                       or not _FINGERPRINT.fullmatch(value)
+                       for key, value in sha256.items())):
+            continue
+        if (not isinstance(files, Mapping) or set(files) != set(sha256)
+                or any(not isinstance(key, str) or not isinstance(value, str)
+                       or not value for key, value in files.items())):
+            continue
+        if (not isinstance(fact_ids, list)
+                or any(not isinstance(value, str) for value in fact_ids)):
+            continue
+        if (not isinstance(context, Mapping)
+                or not _valid_generated_claim_validation(
+                    context.get("claim_validation"))):
+            continue
+        if kind == "resume":
+            audit = context.get("jd_quality_audit")
+            if (not isinstance(audit, Mapping)
+                    or audit.get("document_id") != document_id
+                    or audit.get("application_id") != application_id
+                    or audit.get("document_version") != document_version
+                    or audit.get("profile_version") != profile_version
+                    or audit.get("artifact_sha256") != sha256):
+                continue
+        try:
+            context_digest = hashlib.sha256(json.dumps(
+                context, sort_keys=True, ensure_ascii=False,
+                separators=(",", ":"), allow_nan=False,
+            ).encode("utf-8")).hexdigest()
+        except (TypeError, ValueError, RecursionError, UnicodeError):
+            continue
+        by_kind[kind] = [{
+            "id": document_id,
+            "kind": kind,
+            "version": row["version"],
+            "profile_version": row["profile_version"],
+            "files": {str(key): files[key] for key in sorted(files)},
+            "sha256": {str(key): sha256[key] for key in sorted(sha256)},
+            "fact_ids": sorted(fact_ids),
+            "template": row["template"] if isinstance(row["template"], str) else None,
+            "generation_model": (
+                row["generation_model"]
+                if isinstance(row["generation_model"], str) else None
+            ),
+            "generation_context_sha256": context_digest,
+        }]
     return by_kind
+
+
+def _valid_generated_claim_validation(value) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    strategy = value.get("strategy")
+    claims = value.get("claims")
+    return (
+        isinstance(strategy, str) and bool(strategy.strip())
+        and isinstance(claims, list) and bool(claims)
+        and all(isinstance(row, Mapping) for row in claims)
+    )
 
 
 def _resolve_required_targets(store, targets: Mapping, profile: Mapping,

@@ -1171,6 +1171,175 @@ class DynamicFieldsSupportingSelection136Tests(unittest.TestCase):
             before["preflights"][0]["payload"],
         )
 
+    def test_archived_required_resume_replacement_fails_closed_until_exact_restore(self):
+        support = self._upload_support("replacement-resume")
+        self.assertEqual(self._select_support(
+            [support["revision_id"]], "support-replacement-resume",
+        ).status_code, 200)
+        first_preflight = self._persist_legacy_report(
+            self._legacy_document_context_report(name_target="name"),
+        )
+        first_ready = self.client.get(self.fields_url)
+        self.assertEqual(first_ready.status_code, 200, first_ready.text)
+        first_fingerprint = first_ready.json()["fingerprint"]
+        self._reopen()
+        second_preflight = self._persist_legacy_report(
+            self._legacy_document_context_report(name_target="email"),
+        )
+        self.assertNotEqual(
+            second_preflight["event_id"], first_preflight["event_id"],
+        )
+        refreshed = self.client.get(self.fields_url)
+        self.assertEqual(refreshed.status_code, 200, refreshed.text)
+        refreshed_fingerprint = refreshed.json()["fingerprint"]
+        self.assertNotEqual(refreshed_fingerprint, first_fingerprint)
+        before = self._progress()
+        documents_before = deepcopy(before["documents"])
+
+        with self.store.engine.connect() as connection:
+            original_resume = dict(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == self.application_id,
+                m.documents.c.kind == "resume",
+                m.documents.c.version == self.store.application(
+                    self.application_id)["document_version"],
+            )).mappings().one())
+        archived = self.client.post(
+            f"/profiles/fixture/document-library/{original_resume['id']}/archive",
+            headers={"Idempotency-Key": "archive-original-required-resume"},
+        )
+        self.assertEqual(archived.status_code, 200, archived.text)
+
+        replacement_id = hashlib.sha256(
+            b"synthetic-issue-136-replacement-resume",
+        ).hexdigest()
+        replacement_sha = {
+            key: hashlib.sha256(
+                f"synthetic-replacement-{key}".encode("ascii"),
+            ).hexdigest()
+            for key in original_resume["sha256"]
+        }
+        replacement_context = deepcopy(original_resume["generation_context"])
+        replacement_context["jd_quality_audit"] = {
+            **replacement_context["jd_quality_audit"],
+            "document_id": replacement_id,
+            "artifact_sha256": replacement_sha,
+        }
+        replacement = {
+            **original_resume,
+            "id": replacement_id,
+            "sha256": replacement_sha,
+            "fact_ids": list(original_resume["fact_ids"]),
+            "files": dict(original_resume["files"]),
+            "generation_context": replacement_context,
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(m.documents.insert().values(**replacement))
+
+        empty = {
+            "profile_id": "fixture",
+            "application_id": self.application_id,
+            "fingerprint": None,
+            "status": "REVIEW_REQUIRED",
+            "fields": [],
+        }
+        self._reopen()
+        for params in ({}, {"expected_fingerprint": refreshed_fingerprint},
+                       {"expected_fingerprint": first_fingerprint}):
+            with self.subTest(phase="replacement_active", params=params):
+                refused = self.client.get(self.fields_url, params=params)
+                self.assertEqual(refused.status_code, 200, refused.text)
+                self.assertEqual(refused.json(), empty)
+                self.assertNotIn("Resume", refused.text)
+
+        # Restoring the original while the replacement remains active is an
+        # ambiguous same-version selection and must stay fail closed.
+        restored = self.client.post(
+            f"/profiles/fixture/document-library/{original_resume['id']}/restore",
+            headers={"Idempotency-Key": "restore-original-with-replacement"},
+        )
+        self.assertEqual(restored.status_code, 200, restored.text)
+        ambiguous = self.client.get(self.fields_url)
+        self.assertEqual(ambiguous.status_code, 200, ambiguous.text)
+        self.assertEqual(ambiguous.json(), empty)
+
+        # Withdrawing the replacement leaves exactly the restored original, so
+        # exact repair recovers the refreshed fingerprint while the earlier
+        # fingerprint remains invalid.
+        replacement_archived = self.client.post(
+            f"/profiles/fixture/document-library/{replacement_id}/archive",
+            headers={"Idempotency-Key": "archive-replacement-resume"},
+        )
+        self.assertEqual(
+            replacement_archived.status_code, 200, replacement_archived.text,
+        )
+        self.assertEqual(
+            self.client.get(
+                self.fields_url,
+                params={"expected_fingerprint": first_fingerprint},
+            ).status_code,
+            409,
+        )
+        for params in ({}, {"expected_fingerprint": refreshed_fingerprint}):
+            with self.subTest(phase="exact_restore", params=params):
+                recovered = self.client.get(self.fields_url, params=params)
+                self.assertEqual(recovered.status_code, 200, recovered.text)
+                self.assertEqual(
+                    recovered.json()["fingerprint"],
+                    refreshed_fingerprint,
+                )
+        self._reopen()
+        self.assertEqual(
+            self.client.get(
+                self.fields_url,
+                params={"expected_fingerprint": first_fingerprint},
+            ).status_code,
+            409,
+        )
+        reopened = self.client.get(
+            self.fields_url,
+            params={"expected_fingerprint": refreshed_fingerprint},
+        )
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        self.assertEqual(
+            reopened.json()["fingerprint"], refreshed_fingerprint,
+        )
+        self.assertEqual(
+            self.client.get(self.support_url).json()["selected_revision_ids"],
+            [support["revision_id"]],
+        )
+        after = self._progress()
+        self.assertEqual(after["application"], before["application"])
+        self.assertEqual(after["attempts"], 0)
+        self.assertEqual(after["operations"], 0)
+        self.assertEqual(after["preflights"], before["preflights"])
+        self.assertEqual(after["selections"], before["selections"])
+        original_documents = [
+            row for row in after["documents"]
+            if row.get("id") != replacement_id
+        ]
+        self.assertEqual(len(original_documents), len(documents_before))
+
+        # Restoring the archived original's row content after a tampered
+        # in-place replacement is refused until its exact archived content is
+        # put back.
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.documents).where(
+                m.documents.c.id == original_resume["id"],
+            ).values(sha256=replacement_sha))
+        altered = self.client.get(self.fields_url)
+        self.assertEqual(altered.status_code, 200, altered.text)
+        self.assertEqual(altered.json(), empty)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.documents).where(
+                m.documents.c.id == original_resume["id"],
+            ).values(sha256=original_resume["sha256"]))
+        repaired = self.client.get(
+            self.fields_url,
+            params={"expected_fingerprint": refreshed_fingerprint},
+        )
+        self.assertEqual(repaired.status_code, 200, repaired.text)
+        self.assertEqual(repaired.json()["fingerprint"], refreshed_fingerprint)
+
 
 if __name__ == "__main__":
     unittest.main()
