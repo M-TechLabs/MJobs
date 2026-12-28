@@ -345,6 +345,34 @@ def test_listing_description_resolves_inherited_overflow_and_reset_styles():
         assert 'hidden inherited overflow' not in value
 
 
+def test_listing_description_omits_calculated_inherited_clipping_and_preserves_labels():
+    description = (
+        '<p>Visible <span style="width:calc(0px); overflow:hidden">'
+        'hidden calc width</span> label.</p>'
+        '<div style="height:calc(0px)"><span style="height:inherit; overflow:hidden">'
+        'hidden inherited calc height</span></div>'
+        '<pre>  Visible  <span style="width:min(0px, 10px); overflow:hidden">'
+        'hidden min width</span>  label  </pre>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible label. Visible label'
+        for sentinel in (
+            'hidden calc width',
+            'hidden inherited calc height',
+            'hidden min width',
+        ):
+            assert sentinel not in value
+
+
 def test_listing_description_skips_closed_container_cell_for_later_visible_cell():
     body = (
         '<!doctype html><html><head><title>Acme Company Jobs &amp; Careers</title></head>'

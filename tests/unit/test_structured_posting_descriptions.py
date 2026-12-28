@@ -414,6 +414,47 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         ):
             self.assertNotIn(sentinel, result)
 
+    def test_structured_text_resolves_calculated_and_percentage_zero_sizes(self):
+        result = structured_text(
+            "<p>Label <span style='width: calc(0px); overflow: hidden'>"
+            "Hidden calc width</span> "
+            "<span style='height: min(0px, 10px); overflow: hidden'>"
+            "Hidden min height</span> Tail</p>"
+            "<div style='height: calc(0px)'>"
+            "<span style='height: inherit; overflow: hidden'>"
+            "Hidden inherited calc height</span></div>"
+            "<div style='width: 0'>"
+            "<span style='width: 100%; overflow: hidden; height: 10px'>"
+            "Hidden percentage width</span></div>"
+            "<div style='width: 0; overflow: visible'>"
+            "<span style='max-width: 100%; overflow: hidden'>"
+            "Hidden max percentage width</span></div>"
+            "<div style='width: calc(0px)'>"
+            "<span style='width: inherit; overflow: hidden; height: 10px'>"
+            "Hidden inherited calc width</span></div>"
+            "<pre>  Label <span style='width: calc(0px); overflow: hidden'>"
+            "Hidden pre calc</span>  Tail  </pre>"
+            "<p>Visible <span style='width: calc(10px); overflow: hidden'>"
+            "calc width</span> label</p>"
+            "<p>Visible near label</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "Label Tail\n  Label   Tail  \nVisible calc width label\n"
+            "Visible near label",
+        )
+        for sentinel in (
+            "Hidden calc width",
+            "Hidden min height",
+            "Hidden inherited calc height",
+            "Hidden percentage width",
+            "Hidden max percentage width",
+            "Hidden inherited calc width",
+            "Hidden pre calc",
+        ):
+            self.assertNotIn(sentinel, result)
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"

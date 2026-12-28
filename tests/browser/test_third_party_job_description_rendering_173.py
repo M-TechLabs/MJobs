@@ -21,7 +21,10 @@ from tests.integration.test_spine import PROFILE
 
 
 ROOT = Path(__file__).resolve().parents[2]
-EXPECTED_PREFIX = "Role summary\nBuild reliable services.\n- Keep the fixture readable."
+EXPECTED_PREFIX = (
+    "Role summary\nBuild reliable services.\n- Keep the fixture readable.\n"
+    "Visible label tail\nAlias kept alias label tail\nCalc label"
+)
 
 
 @contextmanager
@@ -36,7 +39,16 @@ def collected_lever_job():
             source_id = configure_source(store, "global:description-fixture", provider="lever")
             description = (
                 "<h2>Role summary</h2><p>Build reliable services.</p>"
-                "<ul><li>Keep the fixture readable.</li></ul><p>"
+                "<ul><li>Keep the fixture readable.</li></ul>"
+                "<p>Visible label <span style='width:0; overflow:hidden'>"
+                "<span style='width:inherit; overflow:hidden; height:10px'>"
+                "Inherited clipped sentinel</span></span> tail</p>"
+                "<p>Alias <span style='-webkit-clip-path: inset(50%); clip-path: none'>"
+                "kept alias label</span> "
+                "<span style='clip-path: none; -webkit-clip-path: inset(50%)'>"
+                "hidden alias sentinel</span>tail</p>"
+                "<p>Calc <span style='width:calc(0px); overflow:hidden'>"
+                "hidden calc sentinel</span> label</p><p>"
                 + "Routine role note. " * 3_000
                 + "</p>"
             )
@@ -74,6 +86,12 @@ class ThirdPartyJobDescriptionRendering173Tests(unittest.TestCase):
         with collected_lever_job() as (store, root, job):
             self.assertEqual(len(job["description"]), 50_000)
             self.assertTrue(job["description"].startswith(EXPECTED_PREFIX))
+            for sentinel in (
+                "Inherited clipped sentinel",
+                "hidden alias sentinel",
+                "hidden calc sentinel",
+            ):
+                self.assertNotIn(sentinel, job["description"])
 
             sock = bound_browser_socket()
             origin = f"http://127.0.0.1:{sock.getsockname()[1]}"

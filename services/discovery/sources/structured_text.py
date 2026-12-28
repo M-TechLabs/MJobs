@@ -56,6 +56,9 @@ _CLIP_CIRCLE = re.compile(r"^circle\(\s*([^)]*?)\s*\)$", re.I | re.S)
 _CLIP_ELLIPSE = re.compile(r"^ellipse\(\s*([^)]*?)\s*\)$", re.I | re.S)
 _CSS_LENGTH = re.compile(r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+))([a-z%]*)$", re.I)
 _ZERO_LENGTH = re.compile(r"^[+-]?(?:0+(?:\.0*)?|\.0+)(?:[a-z%]+)?$", re.I)
+_CSS_NUMBER_TOKEN = re.compile(
+    r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?([a-z%]*)", re.I,
+)
 _CSS_HEX_DIGITS = "0123456789abcdefABCDEF"
 _BLOCK_TAGS = {
     "address", "article", "aside", "blockquote", "dd", "details", "div",
@@ -268,6 +271,13 @@ def _resolved_style(declared, parent_styles):
                 value = initial
             else:
                 value = raw
+            if isinstance(value, str) and value.endswith("%") and parent_styles:
+                if name in {"width", "max-width"}:
+                    containing = parent_styles.get("width")
+                else:
+                    containing = parent_styles.get("height")
+                if _is_zero_size(containing):
+                    value = "0"
         elif name in _INHERITED_STYLE_PROPERTIES:
             if raw in {"inherit", "unset", "revert", "revert-layer"} or raw is None:
                 value = parent_value
@@ -310,6 +320,178 @@ def _css_length(value):
     if match is None:
         return None
     return float(match.group(1)), match.group(2).casefold()
+
+
+def _is_zero_size(value, parent_value=None):
+    if not isinstance(value, str):
+        return False
+    value = value.strip().casefold()
+    if not value:
+        return False
+    if _ZERO_LENGTH.fullmatch(value):
+        return True
+    if value.endswith("%"):
+        return parent_value is not None and _is_zero_size(parent_value)
+    if value.startswith(("calc(", "min(", "max(", "clamp(")):
+        result = _evaluate_css_math(value)
+        return result is not None and result[0] == 0
+    return False
+
+
+def _math_add(left, right, subtract=False):
+    left_value, left_unit = left
+    right_value, right_unit = right
+    if subtract:
+        right_value = -right_value
+    if left_value == 0:
+        return right_value, right_unit
+    if right_value == 0:
+        return left_value, left_unit
+    if left_unit != right_unit:
+        return None
+    return left_value + right_value, left_unit
+
+
+def _math_multiply(left, right, divide=False):
+    left_value, left_unit = left
+    right_value, right_unit = right
+    if divide:
+        if right_value == 0 or right_unit != "":
+            return None
+        return (0.0 if left_value == 0 else left_value / right_value), left_unit
+    if left_unit != "" and right_unit != "":
+        return None
+    return left_value * right_value, left_unit or right_unit
+
+
+def _math_function(name, args):
+    if name == "calc":
+        return args[0] if len(args) == 1 else None
+    if name in {"min", "max"}:
+        if not args:
+            return None
+        units = {unit for _, unit in args}
+        if len(units) == 1:
+            numbers = [number for number, _ in args]
+            value = min(numbers) if name == "min" else max(numbers)
+            return value, args[0][1]
+        if name == "min" and any(number == 0 for number, _ in args) and all(
+            number >= 0 for number, _ in args
+        ):
+            return 0.0, next(unit for number, unit in args if number == 0)
+        if name == "max" and all(number <= 0 for number, _ in args) and any(
+            number == 0 for number, _ in args
+        ):
+            return 0.0, next(unit for number, unit in args if number == 0)
+        return None
+    if name == "clamp":
+        if len(args) != 3:
+            return None
+        units = {unit for _, unit in args}
+        if len(units) == 1 or all(number == 0 for number, _ in args):
+            minimum, middle, maximum = (number for number, _ in args)
+            return max(minimum, min(middle, maximum)), args[0][1]
+    return None
+
+
+def _evaluate_css_math(value):
+    if len(value) > 400:
+        return None
+    position = 0
+    length = len(value)
+
+    def skip_space(index):
+        while index < length and value[index].isspace():
+            index += 1
+        return index
+
+    def parse_expression(index):
+        left, index = parse_term(index)
+        if left is None:
+            return None, index
+        while True:
+            index = skip_space(index)
+            if index >= length or value[index] not in "+-":
+                return left, index
+            operator = value[index]
+            right, index = parse_term(index + 1)
+            if right is None:
+                return None, index
+            left = _math_add(left, right, subtract=operator == "-")
+            if left is None:
+                return None, index
+
+    def parse_term(index):
+        left, index = parse_factor(index)
+        if left is None:
+            return None, index
+        while True:
+            index = skip_space(index)
+            if index >= length or value[index] not in "*/":
+                return left, index
+            operator = value[index]
+            right, index = parse_factor(index + 1)
+            if right is None:
+                return None, index
+            left = _math_multiply(left, right, divide=operator == "/")
+            if left is None:
+                return None, index
+
+    def parse_factor(index):
+        index = skip_space(index)
+        if index >= length:
+            return None, index
+        character = value[index]
+        if character in "+-":
+            factor, index = parse_factor(index + 1)
+            if factor is None:
+                return None, index
+            if character == "-":
+                factor = (-factor[0], factor[1])
+            return factor, index
+        if character == "(":
+            result, index = parse_expression(index + 1)
+            if result is None:
+                return None, index
+            index = skip_space(index)
+            if index >= length or value[index] != ")":
+                return None, index
+            return result, index + 1
+        match = _CSS_NUMBER_TOKEN.match(value, index)
+        if match:
+            unit = match.group(1).casefold()
+            number = float(match.group(0)[:len(match.group(0)) - len(match.group(1))])
+            return (number, unit), match.end()
+        if character.isalpha():
+            start = index
+            while index < length and (value[index].isalpha() or value[index] == "-"):
+                index += 1
+            name = value[start:index].casefold()
+            index = skip_space(index)
+            if index >= length or value[index] != "(":
+                return None, index
+            index += 1
+            args = []
+            while True:
+                argument, index = parse_expression(index)
+                if argument is None:
+                    return None, index
+                args.append(argument)
+                index = skip_space(index)
+                if index < length and value[index] == ",":
+                    index += 1
+                    continue
+                if index < length and value[index] == ")":
+                    index += 1
+                    break
+                return None, index
+            return _math_function(name, args), index
+        return None, index
+
+    result, position = parse_expression(0)
+    if result is None or skip_space(position) != length:
+        return None
+    return result
 
 
 def _length_span_empty(start, end):
@@ -409,11 +591,11 @@ def _overflow_clip_is_hidden(declarations):
     if not hidden_x and not hidden_y:
         return False
     width_zero = any(
-        _ZERO_LENGTH.fullmatch(declarations.get(name, ""))
+        _is_zero_size(declarations.get(name, ""))
         for name in ("width", "max-width")
     )
     height_zero = any(
-        _ZERO_LENGTH.fullmatch(declarations.get(name, ""))
+        _is_zero_size(declarations.get(name, ""))
         for name in ("height", "max-height")
     )
     return (hidden_x and width_zero) or (hidden_y and height_zero)
