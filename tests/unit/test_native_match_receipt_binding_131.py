@@ -7,7 +7,8 @@ import pytest
 
 from services.applications import owned_ats_execution as execution
 from services.applications.owned_ats_fixture import OwnedATSFixtureError
-from tests.unit.test_form_match_provenance_receipt_131 import _analysis_for
+from services.applications.form_match_provenance_receipt import build_selection_provenance
+from tests.unit.test_form_match_provenance_receipt_131 import _analysis_for, _CONTROL_REQUIRED, _HASHES
 
 
 class _Locator:
@@ -55,6 +56,31 @@ def test_matching_live_decisions_are_accepted():
     assert _observation("STABLE_ADAPTER_SELECTORS")[1]["status"] == "PASS"
 
 
-def test_live_tier_disagreement_is_refused():
+def test_invalid_live_tier_is_refused():
     with pytest.raises(OwnedATSFixtureError, match="OWNED_ATS_FORM_REVIEW_REQUIRED"):
-        _observation("LABELS")
+        _observation("INVALID")
+
+
+def test_valid_live_fallback_tier_is_accepted():
+    assert _observation("LABELS")[1]["status"] == "PASS"
+
+
+def test_provenance_uses_exact_immutable_decisions_and_refuses_malformed():
+    analysis = _analysis_for("greenhouse")
+    snapshot = tuple((f["name"], "MATCHED", "LABELS", f"control-{i}", None)
+                     for i, f in enumerate(analysis["fields"]))
+    def build(decisions):
+        return build_selection_provenance(
+            provider="greenhouse", analysis=analysis, control_required=_CONTROL_REQUIRED,
+            application_id="app", attempt_id="attempt", decisions=decisions, **_HASHES)
+
+    payload = build(snapshot)
+    assert payload is not None
+    assert all(row["tier"] == "LABELS" for row in payload["fields"])
+    assert build(snapshot[:-1]) is None
+    assert build(list(snapshot)) is None
+    assert build(snapshot[:-1] + (snapshot[0],)) is None
+    wrong_control = ((snapshot[0][0], "MATCHED", "LABELS", "control-1", None),) + snapshot[1:]
+    assert build(wrong_control) is None
+    invalid_tier = ((snapshot[0][0], "MATCHED", [], "control-0", None),) + snapshot[1:]
+    assert build(invalid_tier) is None

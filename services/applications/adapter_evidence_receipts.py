@@ -703,7 +703,8 @@ def _current_worker_claim(connection, request_id, attempt_count):
 def record_adapter_evidence(store, *, application, route, profile, documents,
                             adapter, native, questionnaire, observed, template, analysis,
                             implementation_revision_before, implementation_revision_after,
-                            observed_at_utc, attempt_id, request_id, control_required=None):
+                            observed_at_utc, attempt_id, request_id, control_required=None,
+                            selection_decisions=None):
     """Append one separately versioned receipt for the already observed form."""
     if (not isinstance(attempt_id, str) or not attempt_id
             or not isinstance(request_id, str) or not request_id
@@ -802,6 +803,7 @@ def record_adapter_evidence(store, *, application, route, profile, documents,
             observation_sha256=payload["observation_sha256"],
             analysis_sha256=payload["analysis_sha256"],
             template_sha256=payload["template_sha256"],
+            decisions=selection_decisions,
         )
     return payload
 

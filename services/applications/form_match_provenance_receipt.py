@@ -137,7 +137,7 @@ def _controls_from_analysis(provider, analysis, control_required):
 
 def build_selection_provenance(
     *, provider, analysis, control_required, application_id, attempt_id,
-    observation_sha256, analysis_sha256, template_sha256,
+    observation_sha256, analysis_sha256, template_sha256, decisions=None,
 ):
     """Build one value-free, digests-bound selection receipt or fail closed."""
     if (provider not in PROVIDERS
@@ -151,20 +151,36 @@ def build_selection_provenance(
         provider, analysis, control_required)
     if specs is None:
         return None
-    from services.applications.form_matching_wiring import (
-        FormMatchEvidenceError, match_form_fields, validate_controls,
-    )
-    try:
-        validated = validate_controls(
-            controls, allowed_adapter_fields={spec["field_id"] for spec in specs},
+    if decisions is not None:
+        if (type(decisions) is not tuple or len(decisions) != len(FIELD_KEYS)
+                or any(type(row) is not tuple or len(row) != 5 for row in decisions)):
+            return None
+        rows = [dict(zip(("field_id", "status", "tier", "control_id", "reason"), row))
+                for row in decisions]
+        if any(any(type(row[key]) is not str for key in
+                   ("field_id", "status", "tier", "control_id"))
+               or row["reason"] is not None for row in rows):
+            return None
+        expected = {field["name"]: f"control-{index}"
+                    for index, field in enumerate(analysis["fields"])}
+        if any(not isinstance(row["field_id"], str)
+               or row["control_id"] != expected.get(row["field_id"]) for row in rows):
+            return None
+    else:
+        from services.applications.form_matching_wiring import (
+            FormMatchEvidenceError, match_form_fields, validate_controls,
         )
-        result = match_form_fields(specs, validated)
-    except (FormMatchEvidenceError, TypeError, ValueError):
-        return None
-    rows = result.get("fields") if isinstance(result, dict) else None
-    if (result.get("status") != "PASS" or not isinstance(rows, list)
-            or len(rows) != len(FIELD_KEYS)):
-        return None
+        try:
+            validated = validate_controls(
+                controls, allowed_adapter_fields={spec["field_id"] for spec in specs},
+            )
+            result = match_form_fields(specs, validated)
+        except (FormMatchEvidenceError, TypeError, ValueError):
+            return None
+        rows = result.get("fields") if isinstance(result, dict) else None
+        if (not isinstance(result, dict) or result.get("status") != "PASS"
+                or not isinstance(rows, list) or len(rows) != len(FIELD_KEYS)):
+            return None
     projected = []
     for row in rows:
         if (not isinstance(row, dict) or row.get("status") != "MATCHED"
@@ -203,7 +219,7 @@ def build_selection_provenance(
 
 def record_selection_provenance(
     store, connection, *, application_id, attempt_id, provider, analysis,
-    control_required, observation_sha256, analysis_sha256, template_sha256,
+    control_required, observation_sha256, analysis_sha256, template_sha256, decisions=None,
 ):
     """Append the separate selection receipt in the caller's transaction."""
     payload = build_selection_provenance(
@@ -212,6 +228,7 @@ def record_selection_provenance(
         observation_sha256=observation_sha256,
         analysis_sha256=analysis_sha256,
         template_sha256=template_sha256,
+        decisions=decisions,
     )
     if payload is None:
         return None
