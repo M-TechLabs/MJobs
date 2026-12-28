@@ -42,6 +42,30 @@ def _metadata_json(raw, error):
         raise guard.MigrationRefused(error) from None
 
 
+def _withdrawal_refusal(error, names):
+    pending=(b'receipt.pending' in names and b'receipt.ready' not in names
+             and b'receipt.consumed' not in names)
+    ready=(b'receipt.ready' in names and b'receipt.pending' not in names
+           and b'receipt.consumed' not in names)
+    if isinstance(error,guard.MigrationRefused):
+        if pending:
+            return guard.MigrationRefused(
+                f'{error}; authorization is in pending (withdrawn) state; preserve the archive and inspect the migration run')
+        if ready:
+            return guard.MigrationRefused(
+                f'{error}; authorization remains in ready (published) state; preserve the archive and inspect the migration run')
+        return guard.MigrationRefused(
+            f'{error}; authorization withdrawal could not be confirmed; preserve the archive and inspect the migration run')
+    if pending:
+        return guard.MigrationRefused(
+            'Migration authorization publication was interrupted; authorization is in pending (withdrawn) state; preserve the archive and inspect the migration run')
+    if ready:
+        return guard.MigrationRefused(
+            'Migration authorization publication was interrupted; authorization remains in ready (published) state; preserve the archive and inspect the migration run')
+    return guard.MigrationRefused(
+        'Migration authorization publication or withdrawal could not be confirmed; preserve the archive and inspect the migration run')
+
+
 def inspect_service(project, service, environment):
     identifier=backup._container(project,service,environment)
     labels=_metadata_json(backup._run(['docker','inspect','--format','{{json .Config.Labels}}',identifier],
@@ -222,12 +246,14 @@ def run(project, archive):
                     execute('mv','-T','--',destination+'/receipt.ready',destination+'/receipt.pending',
                           action='Withdraw unpublished migration authorization')
                 except (Exception,KeyboardInterrupt,SystemExit):
-                    if isinstance(error,guard.MigrationRefused):
-                        raise guard.MigrationRefused(
-                            f'{error}; authorization withdrawal could not be confirmed; preserve the archive and inspect the migration run') from None
                     if isinstance(error,Exception):
-                        raise guard.MigrationRefused(
-                            'Migration authorization publication or withdrawal could not be confirmed; preserve the archive and inspect the migration run') from None
+                        try:
+                            observed=execute('ls','-1','--',destination,
+                                             action='Inspect unpublished migration authorization')
+                            names=set(observed.split())
+                        except Exception:
+                            names=set()
+                        raise _withdrawal_refusal(error,names) from None
                     raise
             raise
     return archive
