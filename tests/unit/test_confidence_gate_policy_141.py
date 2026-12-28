@@ -603,6 +603,69 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
         self.assertIn("QUALITY_REVIEW_REQUIRED", decision.reasons)
         self.assertIn("UNVERIFIED_FACTS", decision.reasons)
 
+    def test_stale_document_metadata_and_context_refuse_admission(self):
+        document_id = "confidence-policy-document-resume"
+        with self.store.engine.connect() as connection:
+            original = dict(connection.execute(select(m.documents).where(
+                m.documents.c.id == document_id,
+            )).mappings().one())
+        mutations = (
+            ("unknown-template", {"template": "legacy-template"}),
+            ("valid-contract-template", {"template": "verified-facts-v1"}),
+            ("generation-model", {"generation_model": "old-model"}),
+            ("unsupported-kind", {"kind": "other"}),
+            ("duplicate-kind", {"kind": "cover-letter"}),
+            ("changed-files", {"files": {"txt": "other.txt"}}),
+            ("old-profile-version", {"profile_version": "old-profile-version"}),
+            (
+                "changed-generation-context",
+                {
+                    "generation_context": {
+                        "claim_validation": None,
+                        "unexpected": True,
+                    },
+                },
+            ),
+        )
+        for label, changes in mutations:
+            with self.subTest(label=label):
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.documents).where(
+                        m.documents.c.id == document_id,
+                    ).values(**changes))
+                decision = self._admit()
+                self._assert_no_submission_claim(decision)
+                self.assertIn("QUALITY_REVIEW_REQUIRED", decision.reasons)
+                self.assertIn("UNVERIFIED_FACTS", decision.reasons)
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.documents).where(
+                        m.documents.c.id == document_id,
+                    ).values(
+                        template=original["template"],
+                        generation_model=original["generation_model"],
+                        kind=original["kind"],
+                        files=original["files"],
+                        profile_version=original["profile_version"],
+                        generation_context=original["generation_context"],
+                    ))
+
+        cover_id = "confidence-policy-document-cover-letter"
+        for template in (
+            "legacy-template", "job-specific-approved-facts-v1",
+        ):
+            with self.subTest(cover_template=template):
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.documents).where(
+                        m.documents.c.id == cover_id,
+                    ).values(template=template))
+                decision = self._admit()
+                self._assert_no_submission_claim(decision)
+                self.assertIn("QUALITY_REVIEW_REQUIRED", decision.reasons)
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.documents).where(
+                        m.documents.c.id == cover_id,
+                    ).values(template="fixture"))
+
     def test_auto_submit_facts_do_not_certify_inconsistent_preflight(self):
         row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
         payload = copy.deepcopy(row["payload"])
@@ -860,6 +923,305 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                     profile_version="v1",
                     documents=bound_documents,
                 ))
+
+    def test_document_policy_binds_current_metadata_and_context_contract(self):
+        from services.ai.prompt_provenance import capture_document
+
+        document_id = "resume-document"
+        application_id = "application-a"
+        job_id = "job-a"
+        job_fingerprint = "e" * 64
+        facts = ["fact-a"]
+        sha256 = {"docx": "a" * 64, "pdf": "b" * 64}
+        claim_validation = {
+            "claims": [],
+            "strategy": "DETERMINISTIC_EXACT_FACT_PRESERVATION",
+            "keep_drop_authority": "TEMPLATE_AND_USER_SELECTION",
+        }
+        quality_audit = {
+            "schema_version": 1,
+            "application_id": application_id,
+            "document_id": document_id,
+            "document_version": 1,
+            "profile_version": "v1",
+            "artifact_sha256": sha256,
+            "job_id": job_id,
+            "job_fingerprint": job_fingerprint,
+        }
+        context = {
+            "claim_validation": claim_validation,
+            "jd_quality_audit": quality_audit,
+            "job_id": job_id,
+            "target_fingerprint": job_fingerprint,
+            "ordered_fact_ids": facts,
+            "emphasized_fact_ids": facts,
+            "selected_fact_ids": facts,
+            "source_language": "en",
+            "document_language": "en",
+            "prompt_provenance": capture_document(
+                "resume", "verified-headings-v1",
+                "deterministic-fact-copy-v2",
+            ),
+        }
+        document = {
+            "id": document_id,
+            "application_id": application_id,
+            "kind": "resume",
+            "version": 1,
+            "profile_version": "v1",
+            "files": {
+                "docx": "v1/1/resume.docx",
+                "pdf": "v1/1/resume.pdf",
+            },
+            "fact_ids": facts,
+            "sha256": sha256,
+            "template": "verified-headings-v1",
+            "generation_model": "deterministic-fact-copy-v2",
+            "generation_context": context,
+        }
+        evidence = {
+            "validator": VALIDATOR,
+            "profile_version": "v1",
+            "documents": [{
+                "id": document_id,
+                "fact_ids": facts,
+                "sha256": sha256,
+                "claim_validation": claim_validation,
+                "jd_quality_audit": quality_audit,
+            }],
+        }
+        self.assertTrue(document_validation_acceptable(
+            evidence, profile_version="v1", documents=[document],
+        ))
+
+        def changed_document(mutator, mutator_evidence=None):
+            changed = copy.deepcopy(document)
+            changed_evidence = copy.deepcopy(evidence)
+            mutator(changed)
+            if mutator_evidence is not None:
+                mutator_evidence(changed, changed_evidence)
+            return changed_evidence, [changed]
+
+        malformed_cases = (
+            changed_document(
+                lambda row: row.update(profile_version="v2"),
+            ),
+            changed_document(
+                lambda row: row.update(template="legacy-template"),
+            ),
+            changed_document(
+                lambda row: row.update(template="approved-skill-order-v1"),
+            ),
+            changed_document(
+                lambda row: row.update(
+                    template="approved-skill-order-v1",
+                    generation_model="deterministic-skill-order-v1",
+                ),
+            ),
+            changed_document(
+                lambda row: row.update(generation_model="old-model"),
+            ),
+            changed_document(
+                lambda row: row.update(kind="cover-letter"),
+            ),
+            changed_document(
+                lambda row: row.update(kind="other"),
+            ),
+            changed_document(
+                lambda row: row.update(files={
+                    "docx": "../escape.docx", "pdf": "v1/1/resume.pdf",
+                }),
+            ),
+            changed_document(
+                lambda row: row.update(files={
+                    "docx": "v1/1/other.docx",
+                    "pdf": "v1/1/resume.pdf",
+                }),
+            ),
+            changed_document(
+                lambda row: row["generation_context"].update(
+                    job_id="other-job",
+                ),
+            ),
+            changed_document(
+                lambda row: row["generation_context"].update(
+                    target_fingerprint="f" * 64,
+                ),
+            ),
+            changed_document(
+                lambda row: row["generation_context"].update(
+                    ordered_fact_ids=["fact-b"],
+                ),
+            ),
+            changed_document(
+                lambda row: row["generation_context"].update(
+                    emphasized_fact_ids=["fact-b"],
+                ),
+            ),
+            changed_document(
+                lambda row: row["generation_context"].update(
+                    selected_fact_ids=[],
+                ),
+            ),
+            changed_document(
+                lambda row: row["generation_context"].pop("claim_validation"),
+            ),
+            changed_document(
+                lambda row: row["generation_context"].pop("jd_quality_audit"),
+            ),
+            changed_document(
+                lambda row: row["generation_context"].update(
+                    jd_quality_audit={
+                        **row["generation_context"]["jd_quality_audit"],
+                        "document_id": "other-document",
+                    },
+                ),
+                lambda row, payload: payload["documents"][0].update(
+                    jd_quality_audit=row["generation_context"]["jd_quality_audit"],
+                ),
+            ),
+            changed_document(
+                lambda row: row["generation_context"].update(
+                    jd_quality_audit={
+                        **row["generation_context"]["jd_quality_audit"],
+                        "profile_version": "v2",
+                    },
+                ),
+                lambda row, payload: payload["documents"][0].update(
+                    jd_quality_audit=row["generation_context"]["jd_quality_audit"],
+                ),
+            ),
+            changed_document(
+                lambda row: row.update(fact_ids=["fact-a", "fact-a"]),
+                lambda row, payload: payload["documents"][0].update(
+                    fact_ids=row["fact_ids"],
+                ),
+            ),
+            changed_document(
+                lambda row: row.update(sha256={"pdf": "not-a-digest"}),
+                lambda row, payload: payload["documents"][0].update(
+                    sha256=row["sha256"],
+                ),
+            ),
+            changed_document(
+                lambda row: row.update(generation_context={
+                    **row["generation_context"],
+                    "jd_quality_audit": "not-an-audit",
+                }),
+                lambda row, payload: payload["documents"][0].update(
+                    jd_quality_audit=row["generation_context"]["jd_quality_audit"],
+                ),
+            ),
+            changed_document(
+                lambda row: row["generation_context"]["prompt_provenance"][
+                    "definition"].update(description="tampered"),
+            ),
+        )
+        for malformed_evidence, malformed_documents in malformed_cases:
+            with self.subTest(
+                    malformed=malformed_evidence, documents=malformed_documents):
+                self.assertFalse(document_validation_acceptable(
+                    malformed_evidence,
+                    profile_version="v1",
+                    documents=malformed_documents,
+                ))
+
+        cover_claim = copy.deepcopy(claim_validation)
+        cover_context = {
+            "mode": "JOB_SPECIFIC_APPROVED_FACTS",
+            "style": "professional",
+            "length": "normal",
+            "fact_ids": facts,
+            "job_id": job_id,
+            "skills": ["Python"],
+            "responsibilities": ["Build supported systems."],
+            "matched_terms": {"fact-a": ["Python"]},
+            "job_snapshot": {
+                "title": "Engineer", "company": "Example Systems",
+                "skills": ["Python"], "company_context": None,
+                "attributes": {},
+            },
+            "claim_validation": cover_claim,
+            "prompt_provenance": capture_document(
+                "cover_letter", "job-specific-approved-facts-v1",
+                "deterministic-job-evidence-v1",
+            ),
+        }
+        cover_document = {
+            "id": "cover-document",
+            "application_id": application_id,
+            "kind": "cover-letter",
+            "version": 1,
+            "profile_version": "v1",
+            "files": {"txt": "v1/1/cover-letter.txt"},
+            "fact_ids": facts,
+            "sha256": {"txt": "c" * 64},
+            "template": "job-specific-approved-facts-v1",
+            "generation_model": "deterministic-job-evidence-v1",
+            "generation_context": cover_context,
+        }
+        cover_evidence = {
+            "validator": VALIDATOR,
+            "profile_version": "v1",
+            "documents": [{
+                "id": "cover-document",
+                "fact_ids": facts,
+                "sha256": {"txt": "c" * 64},
+                "claim_validation": cover_claim,
+            }],
+        }
+        self.assertTrue(document_validation_acceptable(
+            cover_evidence, profile_version="v1", documents=[cover_document],
+        ))
+        cover_mutations = (
+            ("bad-style", lambda row: row["generation_context"].update(
+                style="tampered")),
+            ("bad-length", lambda row: row["generation_context"].update(
+                length="tampered")),
+            ("bad-mode", lambda row: row["generation_context"].update(
+                mode="UNREVIEWED")),
+            ("empty-title", lambda row: row["generation_context"][
+                "job_snapshot"].update(title="")),
+            ("missing-snapshot", lambda row: row["generation_context"].pop(
+                "job_snapshot")),
+            ("changed-context-facts", lambda row: row["generation_context"].update(
+                fact_ids=["fact-b"])),
+            ("missing-job-id", lambda row: row["generation_context"].update(
+                job_id="")),
+            ("wrong-template-model", lambda row: row.update(
+                template="approved-skill-order-v1")),
+            ("coherent-template-model-switch", lambda row: row.update(
+                template="verified-facts-v1",
+                generation_model="deterministic-fact-copy-v1",
+            )),
+        )
+        for label, mutator in cover_mutations:
+            with self.subTest(cover_label=label):
+                changed = copy.deepcopy(cover_document)
+                mutator(changed)
+                self.assertFalse(document_validation_acceptable(
+                    cover_evidence, profile_version="v1", documents=[changed],
+                ))
+
+        with_audit_context = {
+            **cover_context,
+            "jd_quality_audit": quality_audit,
+        }
+        with_audit_document = {
+            **cover_document, "generation_context": with_audit_context,
+        }
+        with_audit_evidence = {
+            **cover_evidence,
+            "documents": [{
+                **cover_evidence["documents"][0],
+                "jd_quality_audit": quality_audit,
+            }],
+        }
+        self.assertFalse(document_validation_acceptable(
+            with_audit_evidence,
+            profile_version="v1",
+            documents=[with_audit_document],
+        ))
 
 
 _SOURCE_POLICY_ALLOWED = {

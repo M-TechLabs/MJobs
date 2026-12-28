@@ -72,6 +72,9 @@ _DOCUMENT_EVIDENCE_REQUIRED_KEYS = frozenset({
 _DOCUMENT_EVIDENCE_ALLOWED_KEYS = _DOCUMENT_EVIDENCE_REQUIRED_KEYS | frozenset({
     "jd_quality_audit",
 })
+_DOCUMENT_KINDS = frozenset({"resume", "cover-letter"})
+_DOCUMENT_FILE_FORMATS = frozenset({"docx", "pdf", "txt"})
+_FIXTURE_DOCUMENT_TEMPLATE = "fixture"
 UNRESOLVED_QUESTION_REASONS = frozenset({
     "UNMAPPED_REQUIRED_QUESTION",
     "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION",
@@ -348,7 +351,10 @@ def document_validation_acceptable(
 
     The payload must use the recognized document validator, contain only the
     persisted contract keys, and bind every current document revision by id,
-    fact ids, content hashes and claim-validation evidence.
+    fact ids, content hashes and claim-validation evidence. When the current
+    document rows expose their persisted metadata, the template/model/files
+    contract, profile version, context consistency and any quality-audit
+    identity must also match the current revision.
     """
     if (not isinstance(payload, Mapping)
             or set(payload) != _DOCUMENT_VALIDATION_KEYS):
@@ -373,6 +379,8 @@ def document_validation_acceptable(
         if not isinstance(row_id, str) or not row_id or row_id in by_id:
             return False
         by_id[row_id] = row
+    matched_ids = set()
+    seen_kinds = set()
     for document in documents:
         if not isinstance(document, Mapping):
             return False
@@ -382,7 +390,30 @@ def document_validation_acceptable(
         elif not isinstance(context, Mapping):
             return False
         document_id = document.get("id")
-        if not isinstance(document_id, str) or document_id not in by_id:
+        if (not isinstance(document_id, str) or document_id not in by_id
+                or document_id in matched_ids):
+            return False
+        if ("profile_version" in document
+                and document.get("profile_version") != profile_version):
+            return False
+        kind = document.get("kind")
+        if "kind" in document:
+            if not isinstance(kind, str) or kind not in _DOCUMENT_KINDS:
+                return False
+            if kind in seen_kinds:
+                return False
+            seen_kinds.add(kind)
+        fact_ids = document.get("fact_ids")
+        if (not isinstance(fact_ids, list)
+                or any(not isinstance(item, str) or not item for item in fact_ids)
+                or len(set(fact_ids)) != len(fact_ids)):
+            return False
+        sha256 = document.get("sha256")
+        if not _document_sha256_valid(sha256):
+            return False
+        if not _document_metadata_acceptable(
+            document, context=context, kind=kind, profile_version=profile_version,
+        ):
             return False
         row = by_id[document_id]
         if (row.get("fact_ids") != document.get("fact_ids")
@@ -394,4 +425,258 @@ def document_validation_acceptable(
                 or row.get("jd_quality_audit")
                 != context.get("jd_quality_audit")):
             return False
+        matched_ids.add(document_id)
+    return matched_ids == set(by_id)
+
+
+def _document_sha256_valid(value: object) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    for format_name, digest in value.items():
+        if (format_name not in _DOCUMENT_FILE_FORMATS
+                or not isinstance(digest, str) or not digest
+                or not _FINGERPRINT.fullmatch(digest)):
+            return False
     return True
+
+
+def _document_string_list(value: object, *, allow_empty: bool = True) -> bool:
+    return (
+        isinstance(value, list)
+        and (allow_empty or bool(value))
+        and all(isinstance(item, str) and item for item in value)
+        and len(set(value)) == len(value)
+    )
+
+
+def _document_files_valid(files: object, kind: object) -> bool:
+    if not isinstance(files, Mapping):
+        return False
+    for format_name, relative_path in files.items():
+        if (format_name not in _DOCUMENT_FILE_FORMATS
+                or not isinstance(relative_path, str)
+                or not relative_path or len(relative_path) > 500
+                or relative_path.startswith(("/", "\\"))
+                or "\\" in relative_path
+                or ".." in relative_path.split("/")):
+            return False
+        if kind in _DOCUMENT_KINDS:
+            basename = relative_path.rsplit("/", 1)[-1]
+            if basename != f"{kind}.{format_name}":
+                return False
+    return True
+
+
+def _document_quality_audit_valid(
+        audit: object,
+        document: Mapping,
+        context: Mapping,
+        *,
+        profile_version: object) -> bool:
+    if not isinstance(audit, Mapping):
+        return False
+    if audit.get("document_id") != document.get("id"):
+        return False
+    if audit.get("profile_version") != profile_version:
+        return False
+    if "application_id" in document and audit.get("application_id") != document.get("application_id"):
+        return False
+    if "version" in document and audit.get("document_version") != document.get("version"):
+        return False
+    job_id = audit.get("job_id")
+    job_fingerprint = audit.get("job_fingerprint")
+    if (not isinstance(job_id, str) or not job_id
+            or not isinstance(job_fingerprint, str)
+            or not _FINGERPRINT.fullmatch(job_fingerprint)):
+        return False
+    for context_key in ("job_id", "story_job_id"):
+        if context_key in context and context.get(context_key) != job_id:
+            return False
+    for context_key in ("target_fingerprint", "story_job_fingerprint"):
+        if context_key in context and context.get(context_key) != job_fingerprint:
+            return False
+    return True
+
+
+def _document_prompt_provenance_valid(
+        context: Mapping,
+        *,
+        kind: str,
+        template: str,
+        model: object) -> bool:
+    if "prompt_provenance" not in context:
+        return True
+    snapshot = context.get("prompt_provenance")
+    if not isinstance(snapshot, Mapping):
+        return False
+    try:
+        from services.ai.prompt_provenance import resolve_provenance
+
+        manifest = resolve_provenance(snapshot)
+    except (TypeError, ValueError):
+        return False
+    target = "resume" if kind == "resume" else "cover_letter"
+    return (
+        manifest.get("target") == target
+        and manifest.get("template_id") == template
+        and manifest.get("model_id") == model
+    )
+
+
+def _document_resume_context_valid(
+        document: Mapping, context: Mapping, *, profile_version: object) -> bool:
+    if not isinstance(context.get("claim_validation"), Mapping):
+        return False
+    if not _document_prompt_provenance_valid(
+        context, kind="resume", template=document.get("template"),
+        model=document.get("generation_model"),
+    ):
+        return False
+    fact_ids = document.get("fact_ids")
+    if "ordered_fact_ids" in context and context.get("ordered_fact_ids") != fact_ids:
+        return False
+    if "emphasized_fact_ids" in context:
+        emphasized = context.get("emphasized_fact_ids")
+        if (not _document_string_list(emphasized)
+                or not set(emphasized) <= set(fact_ids)):
+            return False
+    if "selected_fact_ids" in context:
+        selected = context.get("selected_fact_ids")
+        if (not _document_string_list(selected)
+                or not set(fact_ids) <= set(selected)):
+            return False
+    if "jd_quality_audit" in context and not _document_quality_audit_valid(
+        context.get("jd_quality_audit"), document, context,
+        profile_version=profile_version,
+    ):
+        return False
+    for key in ("source_language", "document_language"):
+        if key in context and (
+            not isinstance(context.get(key), str) or not context.get(key)
+        ):
+            return False
+    return True
+
+
+def _document_cover_letter_context_valid(
+        document: Mapping, context: Mapping, *, template: str) -> bool:
+    from services.documents.cover_letter import (
+        COVER_LETTER_TEMPLATE, LENGTHS, STYLES,
+    )
+
+    if not isinstance(context.get("claim_validation"), Mapping):
+        return False
+    if "jd_quality_audit" in context:
+        return False
+    if not _document_prompt_provenance_valid(
+        context, kind="cover-letter", template=template,
+        model=document.get("generation_model"),
+    ):
+        return False
+    if document.get("generation_model") == "deterministic-reviewed-preview-v1":
+        if template != COVER_LETTER_TEMPLATE:
+            return False
+        if context.get("review_status") != "APPROVED":
+            return False
+        if (not isinstance(context.get("approval_request_id"), str)
+                or not context.get("approval_request_id")
+                or not isinstance(context.get("reviewed_preview_sha256"), str)
+                or not _FINGERPRINT.fullmatch(context.get("reviewed_preview_sha256"))
+                or not isinstance(context.get("profile_id"), str)
+                or not context.get("profile_id")
+                or not isinstance(context.get("job_fingerprint"), str)
+                or not _FINGERPRINT.fullmatch(context.get("job_fingerprint"))):
+            return False
+        if ("profile_version" in document
+                and context.get("profile_version") != document.get("profile_version")):
+            return False
+    elif context.get("review_status") is not None:
+        return False
+    if template != COVER_LETTER_TEMPLATE:
+        return True
+    if context.get("mode") != "JOB_SPECIFIC_APPROVED_FACTS":
+        return False
+    if context.get("style") not in STYLES or context.get("length") not in LENGTHS:
+        return False
+    snapshot = context.get("job_snapshot")
+    if not isinstance(snapshot, Mapping):
+        return False
+    if (not isinstance(snapshot.get("title"), str) or not snapshot.get("title", "").strip()
+            or not isinstance(snapshot.get("company"), str)
+            or not snapshot.get("company", "").strip()):
+        return False
+    if context.get("fact_ids") != document.get("fact_ids"):
+        return False
+    job_id = context.get("job_id")
+    if not isinstance(job_id, str) or not job_id:
+        return False
+    if "responsibilities" in context and not isinstance(context.get("responsibilities"), list):
+        return False
+    if "skills" in context and not isinstance(context.get("skills"), list):
+        return False
+    if "matched_terms" in context and not isinstance(context.get("matched_terms"), Mapping):
+        return False
+    return True
+
+
+def _document_metadata_acceptable(
+        document: Mapping,
+        *,
+        context: Mapping,
+        kind: object,
+        profile_version: object) -> bool:
+    files = document.get("files")
+    if "files" in document and not _document_files_valid(
+        files, kind,
+    ):
+        return False
+    if "template" not in document:
+        return True
+    template = document.get("template")
+    if not isinstance(template, str) or not template or len(template) > 128:
+        return False
+    model = document.get("generation_model")
+    if "generation_model" in document and (
+        model is not None and (not isinstance(model, str) or not model or len(model) > 128)
+    ):
+        return False
+    if template == _FIXTURE_DOCUMENT_TEMPLATE:
+        if model is not None:
+            return False
+        if context:
+            return False
+        if files not in (None, {}) and "files" in document:
+            return False
+        return kind in (None, *_DOCUMENT_KINDS)
+    from services.documents.cover_letter import (
+        COVER_LETTER_TEMPLATE,
+    )
+    from services.documents.templates import CONTRACTS, contract_role
+
+    if kind not in _DOCUMENT_KINDS:
+        return False
+    if template == COVER_LETTER_TEMPLATE:
+        if kind != "cover-letter":
+            return False
+        if model not in {
+            "deterministic-job-evidence-v1", "deterministic-reviewed-preview-v1",
+        }:
+            return False
+        return _document_cover_letter_context_valid(
+            document, context, template=template,
+        )
+    if kind == "cover-letter" and template == "verified-facts-v1":
+        if model != "deterministic-fact-copy-v1":
+            return False
+        return _document_cover_letter_context_valid(
+            document, context, template=template,
+        )
+    if kind != "resume" or template not in CONTRACTS:
+        return False
+    if contract_role(template, model, allow_legacy_unrecorded=True) is None:
+        return False
+    if (files is not None and not files and "files" in document):
+        return False
+    return _document_resume_context_valid(
+        document, context, profile_version=profile_version,
+    )
