@@ -34,6 +34,7 @@ operation commands, not to this probe.
 """
 from __future__ import annotations
 
+from datetime import datetime
 import json
 import re
 
@@ -541,6 +542,18 @@ _HEX_REVISION = re.compile(r"[0-9a-f]{40}")
 _HEX_DIGEST = re.compile(r"[0-9a-f]{64}")
 
 
+def _evidence_instant(value, label):
+    if not isinstance(value, str) or not value:
+        raise ValueError(f"execution report has an unstable {label}")
+    try:
+        parsed = datetime.fromisoformat(value)
+    except ValueError:
+        raise ValueError(f"execution report has an unstable {label}") from None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        raise ValueError(f"execution report has an unstable {label}")
+    return parsed
+
+
 def validate_execution_report(report):
     """Validate the stable invariants of the existing execution reports.
 
@@ -557,12 +570,20 @@ def validate_execution_report(report):
         raise ValueError("unsupported execution report version")
     if report.get("mode") == "FULL" and version == FULL_REPORT_SCHEMA_VERSION:
         for name in ("status", "exit_code", "runtime_before", "runtime_after",
-                     "functional", "revision_identity"):
+                     "functional", "revision_identity", "started_at", "finished_at"):
             if name not in report:
                 raise ValueError(f"full execution report missing {name}")
         for name in ("runtime_before", "runtime_after", "revision_identity"):
             if not isinstance(report[name], dict):
                 raise ValueError(f"full execution report has an unstable {name}")
+        started_at = _evidence_instant(report["started_at"], "started_at")
+        finished_at = _evidence_instant(report["finished_at"], "finished_at")
+        if finished_at < started_at:
+            raise ValueError("full execution report finish precedes start")
+        before_observed = _evidence_instant(
+            report["runtime_before"].get("observed_at"), "runtime_before observed_at")
+        after_observed = _evidence_instant(
+            report["runtime_after"].get("observed_at"), "runtime_after observed_at")
         if report["status"] not in {"PASS", "FAIL"}:
             raise ValueError("full execution report has an unstable status")
         if (type(report["exit_code"]) is not int
@@ -571,6 +592,13 @@ def validate_execution_report(report):
         if (report["status"] == "PASS") != (report["exit_code"] == EXIT_SUCCESS):
             raise ValueError("full execution report status and exit code disagree")
         body = _validate_execution_body(report["functional"])
+        functional_started = _evidence_instant(body.get("started_at"), "functional started_at")
+        functional_finished = _evidence_instant(body.get("finished_at"), "functional finished_at")
+        if functional_finished < functional_started:
+            raise ValueError("functional execution report finish precedes start")
+        if not (started_at <= before_observed <= functional_started
+                and functional_finished <= after_observed <= finished_at):
+            raise ValueError("full execution report evidence sequence is stale or out of order")
         if report["status"] == "PASS":
             if any(row["status"] != "PASS" for row in body["checks"].values()):
                 raise ValueError("full execution report PASS requires all functional checks PASS")

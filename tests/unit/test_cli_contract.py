@@ -249,11 +249,15 @@ def test_help_still_exits_zero(capsys):
 
 # --- execution report invariants -------------------------------------------
 
-def _completed_report(mode="CONNECTED"):
+def _completed_report(mode="CONNECTED", *, started_at=None, finished_at=None):
     report = new_report("synthetic-invocation", REVISION, DIGEST, mode=mode)
     for row in report["checks"].values():
         row.update(status="PASS", reason="synthetic")
     report["cleanup"] = {"status": "PASS", "reason": "synthetic"}
+    if started_at is not None:
+        report["started_at"] = started_at
+    if finished_at is not None:
+        report["finished_at"] = finished_at
     return report
 
 
@@ -351,10 +355,15 @@ def test_execution_report_invariants_reject_non_integer_version_encoding(mutate)
 
 
 def _full_report(**overrides):
+    functional = _completed_report(
+        started_at="2026-12-14T00:00:01+00:00",
+        finished_at="2026-12-14T00:00:02+00:00")
     report = {
         "schema_version": 1, "mode": "FULL", "started_at": "2026-12-14T00:00:00+00:00",
-        "finished_at": "2026-12-14T00:00:01+00:00", "status": "PASS", "exit_code": 0,
-        "runtime_before": {}, "runtime_after": {}, "functional": _completed_report(),
+        "finished_at": "2026-12-14T00:00:03+00:00", "status": "PASS", "exit_code": 0,
+        "runtime_before": {"observed_at": "2026-12-14T00:00:00.500000+00:00"},
+        "runtime_after": {"observed_at": "2026-12-14T00:00:02.500000+00:00"},
+        "functional": functional,
         "revision_identity": {},
     }
     report.update(overrides)
@@ -376,14 +385,31 @@ def test_full_execution_report_invariants_reject_inconsistent_encodings(change):
         contract.validate_execution_report(_full_report(**change))
 
 
+@pytest.mark.parametrize("mutate", [
+    lambda r: r.pop("finished_at"),
+    lambda r: r.update(started_at="not-a-time"),
+    lambda r: r.update(started_at="2026-12-14T00:00:00"),
+    lambda r: r.update(finished_at="2026-12-13T23:59:59+00:00"),
+    lambda r: r["runtime_before"].pop("observed_at"),
+    lambda r: r["runtime_after"].update(observed_at="not-a-time"),
+    lambda r: r["runtime_before"].update(observed_at="2026-12-13T23:59:59+00:00"),
+    lambda r: r["runtime_after"].update(observed_at="2026-12-14T00:00:01.500000+00:00"),
+    lambda r: r["functional"].update(
+        started_at="2026-12-13T23:00:00+00:00",
+        finished_at="2026-12-13T23:30:00+00:00"),
+    lambda r: r["functional"].update(finished_at="2026-12-14T00:00:04+00:00"),
+    lambda r: r["functional"].pop("finished_at"),
+])
+def test_full_execution_report_invariants_reject_stale_or_out_of_order_sequence(mutate):
+    report = _full_report()
+    mutate(report)
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
 def test_full_execution_report_invariants_accept_and_reject():
-    functional = _completed_report()
-    full = {
-        "schema_version": 1, "mode": "FULL", "started_at": "2026-12-14T00:00:00+00:00",
-        "finished_at": "2026-12-14T00:00:01+00:00", "status": "PASS", "exit_code": 0,
-        "runtime_before": {}, "runtime_after": {}, "functional": functional,
-        "revision_identity": {},
-    }
+    full = _full_report()
+    functional = full["functional"]
     assert contract.validate_execution_report(full) == full
     failed = dict(full, status="FAIL", exit_code=1,
                   functional=dict(functional, cleanup={"status": "BLOCKED", "reason": "synthetic"}))
@@ -407,7 +433,9 @@ def test_full_execution_report_invariants_accept_and_reject():
         mutated = dict(full, functional=dict(functional, **functional_change))
         with pytest.raises(ValueError):
             contract.validate_execution_report(mutated)
-    failed_check = _completed_report()
+    failed_check = _completed_report(
+        started_at="2026-12-14T00:00:01+00:00",
+        finished_at="2026-12-14T00:00:02+00:00")
     next(iter(failed_check["checks"].values()))["status"] = "FAIL"
     mutated = dict(full, functional=failed_check)
     with pytest.raises(ValueError):

@@ -1,6 +1,6 @@
 """Mode authority and combined reports must not invent current execution."""
 from copy import deepcopy
-from datetime import datetime, timezone
+from datetime import datetime, timedelta, timezone
 import json
 import socketserver
 import sys
@@ -28,6 +28,7 @@ def functional_report():
     for row in report["checks"].values():
         row.update(status="PASS", reason="synthetic unit contract")
     report["cleanup"] = {"status": "PASS", "reason": "synthetic unit contract"}
+    report["finished_at"] = datetime.now(timezone.utc).isoformat()
     return report
 
 
@@ -71,33 +72,44 @@ def test_dry_run_has_a_distinct_exact_inventory_and_cannot_be_changed_by_child()
 @pytest.mark.parametrize("failure", [None, "runtime", "missing", "cleanup", "different",
                                          "changed", "dirty", "missing_identity"])
 def test_full_report_requires_live_health_executed_checks_cleanup_and_same_source(monkeypatch, failure):
-    before, after = runtime_report(), runtime_report()
-    functional = functional_report()
-    if failure == "runtime":
-        after["ready"] = False
-        after["checks"]["Application worker"] = "FAIL"
-    if failure == "missing":
-        functional["checks"]["Browser worker healthy"]["status"] = "NOT_RUN"
-    if failure == "cleanup":
-        functional["cleanup"]["status"] = "BLOCKED"
-    if failure == "different":
-        functional["revision"] = "b" * 40
-    if failure == "changed":
-        after["deployment"]["commit"] = "b" * 40
-    if failure == "missing_identity":
-        before["deployment"] = after["deployment"] = None
-    observations = iter([before, after])
-    monkeypatch.setattr(cli, "collect_readiness", lambda *_args, **_kwargs: next(observations))
+    observations = []
+    created = []
+
+    def observe(*_args, **_kwargs):
+        index = len(observations)
+        observation = runtime_report()
+        if failure == "runtime" and index == 1:
+            observation["ready"] = False
+            observation["checks"]["Application worker"] = "FAIL"
+        if failure == "changed" and index == 1:
+            observation["deployment"]["commit"] = "b" * 40
+        if failure == "missing_identity":
+            observation["deployment"] = None
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        observations.append(observation)
+        return observation
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
     monkeypatch.setattr(cli, "working_tree_clean", lambda: failure != "dirty")
     monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
     calls = []
 
     def execute(**kwargs):
         calls.append(kwargs)
-        return functional
+        report = functional_report()
+        if failure == "missing":
+            report["checks"]["Browser worker healthy"]["status"] = "NOT_RUN"
+        if failure == "cleanup":
+            report["cleanup"]["status"] = "BLOCKED"
+        if failure == "different":
+            report["revision"] = "b" * 40
+        created.append(report)
+        return report
 
     monkeypatch.setattr("cli.verification_checks.run_connected", execute)
     result = cli.run_full("http://127.0.0.1:18801", fixture=True)
+    before, after = observations
+    functional = created[0]
     assert calls == [{"fixture": True, "timeout": 120}]
     assert result["runtime_after"] is after
     assert result["functional"] is functional
@@ -115,7 +127,7 @@ def test_full_report_requires_live_health_executed_checks_cleanup_and_same_sourc
 def test_full_rejects_source_changes_during_live_probes_even_when_final_tree_is_clean(monkeypatch, change):
     source = {"revision": REVISION, "digest": DIGEST, "clean": True}
     probes = []
-    functional = functional_report()
+    created = []
 
     def observe(*_args, **_kwargs):
         probes.append(len(probes) + 1)
@@ -128,11 +140,15 @@ def test_full_rejects_source_changes_during_live_probes_even_when_final_tree_is_
             # A clean checkout can change after the child has returned without
             # changing the live deployment or the child's reported revision.
             source.update(revision=OTHER_REVISION, digest=OTHER_DIGEST)
-        return runtime_report()
+        observation = runtime_report()
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        return observation
 
     def execute(**_kwargs):
-        functional.update(revision=source["revision"], source_sha256=source["digest"])
-        return functional
+        report = functional_report()
+        report.update(revision=source["revision"], source_sha256=source["digest"])
+        created.append(report)
+        return report
 
     monkeypatch.setattr(cli, "collect_readiness", observe)
     monkeypatch.setattr(cli, "working_tree_clean", lambda: source["clean"])
@@ -140,6 +156,7 @@ def test_full_rejects_source_changes_during_live_probes_even_when_final_tree_is_
                         lambda: (source["revision"], source["digest"]))
     monkeypatch.setattr("cli.verification_checks.run_connected", execute)
     result = cli.run_full("http://127.0.0.1:18801", fixture=True)
+    functional = created[0]
     assert probes == [1, 2]
     assert result["runtime_before"]["ready"] and result["runtime_after"]["ready"]
     assert all(row["status"] == "PASS" for row in functional["checks"].values())
@@ -151,6 +168,62 @@ def test_full_rejects_source_changes_during_live_probes_even_when_final_tree_is_
     assert result["revision_identity"]["source_after"] == {
         "revision": source["revision"], "source_sha256": source["digest"]}
     assert result["revision_identity"]["functional_inputs_match"] is False
+
+
+def test_interrupted_full_sequence_refuses_stale_functional_report_snapshot(monkeypatch, capsys):
+    def observe(*_args, **_kwargs):
+        observation = runtime_report()
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        return observation
+
+    first = []
+
+    def execute_first(**kwargs):
+        report = functional_report()
+        first.append(report)
+        return report
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
+    monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
+    monkeypatch.setattr("cli.verification_checks.run_connected", execute_first)
+    assert cli.main(["--full", "--fixture", "--json"]) == 0
+    first_report = json.loads(capsys.readouterr().out)
+    assert first_report["status"] == "PASS"
+    stale_snapshot = deepcopy(first_report["functional"])
+    time.sleep(0.02)
+    monkeypatch.setattr("cli.verification_checks.run_connected",
+                        lambda **kwargs: deepcopy(stale_snapshot))
+    status = cli.main(["--full", "--fixture", "--json"])
+    second_report = json.loads(capsys.readouterr().out)
+    assert status == 1
+    assert second_report["status"] == "FAIL"
+    assert second_report["exit_code"] == 1
+
+
+def test_interrupted_full_sequence_refuses_stale_runtime_snapshot(monkeypatch, capsys):
+    stale = runtime_report()
+    stale["observed_at"] = (datetime.now(timezone.utc) - timedelta(minutes=5)).isoformat()
+    calls = []
+
+    def observe(*_args, **_kwargs):
+        calls.append(len(calls) + 1)
+        if len(calls) == 2:
+            return stale
+        observation = runtime_report()
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        return observation
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
+    monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
+    monkeypatch.setattr("cli.verification_checks.run_connected",
+                        lambda **kwargs: functional_report())
+    status = cli.main(["--full", "--fixture", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert status == 1
+    assert report["status"] == "FAIL"
+    assert report["exit_code"] == 1
 
 
 def test_live_collection_only_retains_valid_identity_and_structural_checks(monkeypatch):

@@ -290,13 +290,27 @@ def _run_packaged_cli(monkeypatch, capsys, argv, functional):
 
     revision = "a" * 40
     digest = "b" * 64
-    runtime = {"ready": True, "checks": {}, "observed_at": "2026-12-14T00:00:00+00:00",
+    runtime = {"ready": True, "checks": {},
                "scope": "observed API runtime readiness", "api_origin": "http://127.0.0.1:18801",
                "deployment": {"commit": revision, "version": "1.0.0", "operation_mode": "PERSONAL"}}
-    monkeypatch.setattr(cli, "collect_readiness", lambda *_args, **_kwargs: dict(runtime))
+
+    def observe(*_args, **_kwargs):
+        observation = dict(runtime)
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        return observation
+
+    def execute(**kwargs):
+        if "--full" not in argv or not isinstance(functional, dict):
+            return functional
+        report = deepcopy(functional)
+        report["started_at"] = datetime.now(timezone.utc).isoformat()
+        report["finished_at"] = datetime.now(timezone.utc).isoformat()
+        return report
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
     monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
     monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (revision, digest))
-    monkeypatch.setattr("cli.verification_checks.run_connected", lambda **kwargs: functional)
+    monkeypatch.setattr("cli.verification_checks.run_connected", execute)
     try:
         code = cli.main(argv)
         error = None

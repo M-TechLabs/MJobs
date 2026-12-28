@@ -235,6 +235,11 @@ pins the invariants an agent may rely on:
   `exit_code: 0`, `schema_version`/`exit_code` are exact integers (not booleans
   or floats), and `runtime_before`/`runtime_after`/`revision_identity` are
   objects.
+* a `FULL` report binds timezone-aware ordered timestamps
+  `started_at <= runtime_before.observed_at <= functional.started_at <=
+  functional.finished_at <= runtime_after.observed_at <= finished_at`; stale or
+  reused earlier report/snapshot evidence is refused instead of claiming
+  completion from a prior unrelated run.
 * execution reports and their completion evidence are representable as strict
   JSON (no non-JSON values or `NaN`/`Infinity`); corrupt completion evidence is
   refused with exit `1` in both text and `--json` modes without an unhandled
