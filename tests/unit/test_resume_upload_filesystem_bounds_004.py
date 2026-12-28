@@ -10,6 +10,7 @@ from packages.persistence.store import Store
 from services.documents import uploads
 from services.documents.uploads import (
     UploadIntegrityError,
+    UploadStorageTimeout,
     read_resume,
     save_resume,
 )
@@ -107,6 +108,177 @@ class UploadFilesystemBoundsTests(unittest.TestCase):
             self.assertEqual(list(uploads_dir.glob(".upload-*")), [])
         finally:
             release.set()
+
+    def _blocked_first_chmod(self, release, entered, raise_on_release=False):
+        original_chmod = uploads.os.chmod
+
+        def blocked_chmod(path, mode, *args, **kwargs):
+            if not entered.is_set():
+                entered.set()
+                release.wait(5)
+                if raise_on_release:
+                    raise PermissionError("synthetic-private-chmod-path")
+            return original_chmod(path, mode, *args, **kwargs)
+
+        return blocked_chmod
+
+    def _tracked_cleanup(self, finished, calls):
+        original_cleanup = uploads._remove_uncommitted_destination
+
+        def tracked(*args, **kwargs):
+            try:
+                return original_cleanup(*args, **kwargs)
+            finally:
+                calls.append(True)
+                finished.set()
+
+        return tracked
+
+    def _save_args(self):
+        return (
+            self.output_dir, "profile-a", "resume.txt", "text/plain",
+            b"synthetic resume bytes",
+        )
+
+    def test_timed_out_chmod_late_cleanup_preserves_committed_retry(self):
+        release = threading.Event()
+        entered = threading.Event()
+        cleanup_finished = threading.Event()
+        cleanup_calls = []
+        try:
+            with patch.object(uploads, "FILESYSTEM_TIMEOUT_SECONDS", 0.15), \
+                    patch.object(uploads.os, "chmod",
+                                 self._blocked_first_chmod(release, entered)), \
+                    patch.object(uploads, "_remove_uncommitted_destination",
+                                 self._tracked_cleanup(cleanup_finished, cleanup_calls)):
+                with self.assertRaises(UploadStorageTimeout) as failure:
+                    save_resume(self.store, *self._save_args())
+                self.assertEqual(failure.exception.code, "UPLOAD_STORAGE_TIMEOUT")
+                self.assertTrue(entered.wait(2))
+                saved = save_resume(self.store, *self._save_args())
+                record, data = read_resume(
+                    self.store, self.output_dir, "profile-a", saved["id"],
+                )
+                self.assertEqual(record["id"], saved["id"])
+                self.assertEqual(data, b"synthetic resume bytes")
+                release.set()
+                self.assertTrue(cleanup_finished.wait(2))
+            self.assertEqual(cleanup_calls, [True])
+            destination = self.output_dir / "uploads" / f"{saved['id']}.txt"
+            self.assertTrue(destination.is_file())
+            record, data = read_resume(
+                self.store, self.output_dir, "profile-a", saved["id"],
+            )
+            self.assertEqual(record["id"], saved["id"])
+            self.assertEqual(data, b"synthetic resume bytes")
+        finally:
+            release.set()
+
+    def test_timed_out_link_late_cleanup_preserves_committed_retry(self):
+        release = threading.Event()
+        entered = threading.Event()
+        cleanup_finished = threading.Event()
+        cleanup_calls = []
+        original_link = uploads.os.link
+
+        def blocked_link(src, dst, *args, **kwargs):
+            if not entered.is_set():
+                result = original_link(src, dst, *args, **kwargs)
+                entered.set()
+                release.wait(5)
+                return result
+            return original_link(src, dst, *args, **kwargs)
+
+        try:
+            with patch.object(uploads, "FILESYSTEM_TIMEOUT_SECONDS", 0.15), \
+                    patch.object(uploads.os, "link", blocked_link), \
+                    patch.object(uploads, "_remove_uncommitted_destination",
+                                 self._tracked_cleanup(cleanup_finished, cleanup_calls)):
+                with self.assertRaises(UploadStorageTimeout) as failure:
+                    save_resume(self.store, *self._save_args())
+                self.assertEqual(failure.exception.code, "UPLOAD_STORAGE_TIMEOUT")
+                self.assertTrue(entered.wait(2))
+                saved = save_resume(self.store, *self._save_args())
+                release.set()
+                self.assertTrue(cleanup_finished.wait(2))
+            self.assertEqual(cleanup_calls, [True])
+            destination = self.output_dir / "uploads" / f"{saved['id']}.txt"
+            self.assertTrue(destination.is_file())
+            record, data = read_resume(
+                self.store, self.output_dir, "profile-a", saved["id"],
+            )
+            self.assertEqual(record["id"], saved["id"])
+            self.assertEqual(data, b"synthetic resume bytes")
+        finally:
+            release.set()
+
+    def test_timed_out_chmod_late_error_preserves_committed_retry(self):
+        release = threading.Event()
+        entered = threading.Event()
+        cleanup_finished = threading.Event()
+        cleanup_calls = []
+        try:
+            with patch.object(uploads, "FILESYSTEM_TIMEOUT_SECONDS", 0.15), \
+                    patch.object(uploads.os, "chmod",
+                                 self._blocked_first_chmod(
+                                     release, entered, raise_on_release=True)), \
+                    patch.object(uploads, "_remove_uncommitted_destination",
+                                 self._tracked_cleanup(cleanup_finished, cleanup_calls)):
+                with self.assertRaises(UploadStorageTimeout):
+                    save_resume(self.store, *self._save_args())
+                self.assertTrue(entered.wait(2))
+                saved = save_resume(self.store, *self._save_args())
+                release.set()
+                self.assertTrue(cleanup_finished.wait(2))
+            self.assertEqual(cleanup_calls, [True])
+            record, data = read_resume(
+                self.store, self.output_dir, "profile-a", saved["id"],
+            )
+            self.assertEqual(record["id"], saved["id"])
+            self.assertEqual(data, b"synthetic resume bytes")
+        finally:
+            release.set()
+
+    def test_timed_out_chmod_without_retry_removes_uncommitted_destination(self):
+        release = threading.Event()
+        entered = threading.Event()
+        cleanup_finished = threading.Event()
+        cleanup_calls = []
+        try:
+            with patch.object(uploads, "FILESYSTEM_TIMEOUT_SECONDS", 0.15), \
+                    patch.object(uploads.os, "chmod",
+                                 self._blocked_first_chmod(release, entered)), \
+                    patch.object(uploads, "_remove_uncommitted_destination",
+                                 self._tracked_cleanup(cleanup_finished, cleanup_calls)):
+                with self.assertRaises(UploadStorageTimeout):
+                    save_resume(self.store, *self._save_args())
+                self.assertTrue(entered.wait(2))
+                uploads_dir = self.output_dir / "uploads"
+                destinations = [path for path in uploads_dir.iterdir()
+                                if not path.name.startswith(".upload-")]
+                self.assertEqual(len(destinations), 1)
+                self.assertEqual(self.store.count("uploaded_resumes"), 0)
+                release.set()
+                self.assertTrue(cleanup_finished.wait(2))
+            self.assertEqual(cleanup_calls, [True])
+            self.assertEqual([path for path in uploads_dir.iterdir()
+                              if not path.name.startswith(".upload-")], [])
+            self.assertEqual(list(uploads_dir.glob(".upload-*")), [])
+        finally:
+            release.set()
+
+    def test_synchronous_chmod_failure_removes_uncommitted_destination(self):
+        def failing_chmod(path, mode, *args, **kwargs):
+            raise PermissionError("synthetic-private-chmod-path")
+
+        with patch.object(uploads.os, "chmod", failing_chmod):
+            with self.assertRaisesRegex(
+                    UploadIntegrityError,
+                    "^Uploaded resume storage path is unavailable or unsafe$"):
+                save_resume(self.store, *self._save_args())
+        self.assertEqual(self.store.count("uploaded_resumes"), 0)
+        uploads_dir = self.output_dir / "uploads"
+        self.assertEqual(list(uploads_dir.iterdir()), [])
 
 
 if __name__ == "__main__":

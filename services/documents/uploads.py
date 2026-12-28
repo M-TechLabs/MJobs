@@ -261,6 +261,46 @@ def list_resumes(store, profile_id: str, *, document_kind: str | None = 'BASE_RE
             m.resume_revisions.c.created_at.desc(), m.resume_revisions.c.version.desc())).mappings()]
 
 
+def _remove_uncommitted_destination(store, profile_id: str, identifier: str,
+                                    destination: Path, link_identity) -> None:
+    """Remove a late-linked destination only while no committed row owns it.
+
+    Destination creation and metadata commit are serialized by the profile row
+    lock on PostgreSQL (``FOR UPDATE``) and ``BEGIN IMMEDIATE`` on SQLite.
+    Taking the same lock here means a retry either commits first and is
+    observed, or waits until this cleanup finishes and then links its own
+    verified staged copy. If authority cannot be proven, fail closed and keep
+    the file rather than deleting a committed upload.
+    """
+    try:
+        with store.engine.begin() as connection:
+            if connection.dialect.name == 'sqlite':
+                connection.exec_driver_sql('BEGIN IMMEDIATE')
+            connection.execute(select(m.profiles.c.id).where(
+                m.profiles.c.id == profile_id).with_for_update()).one_or_none()
+            committed = connection.execute(select(m.uploaded_resumes.c.id).where(
+                m.uploaded_resumes.c.id == identifier,
+                m.uploaded_resumes.c.profile_id == profile_id,
+            ).limit(1)).first()
+            if committed is not None:
+                return
+            try:
+                current = os.lstat(destination)
+            except OSError:
+                return
+            if not stat.S_ISREG(current.st_mode):
+                return
+            if link_identity is not None and not os.path.samestat(link_identity, current):
+                return
+            try:
+                destination.unlink(missing_ok=True)
+            except OSError:
+                pass
+    except Exception:
+        # Never delete a destination when committed authority cannot be read.
+        return
+
+
 def save_resume(store, output_dir: str | Path, profile_id: str, filename: str,
                 media_type: str, data: bytes, *, series_id: str | None = None, label: str | None = None,
                 document_kind: str = 'BASE_RESUME') -> dict:
@@ -331,7 +371,7 @@ def save_resume(store, output_dir: str | Path, profile_id: str, filename: str,
             if authoritative_extension not in MEDIA_TYPES:
                 raise UploadIntegrityError("Uploaded resume format metadata is unsafe")
             destination = uploads / f"{identifier}.{authoritative_extension}"
-            late_link_created = []
+            link_identity = []
 
             def link_destination():
                 try:
@@ -339,26 +379,34 @@ def save_resume(store, output_dir: str | Path, profile_id: str, filename: str,
                 except FileExistsError:
                     return False
                 try:
-                    os.chmod(destination, 0o600)
-                except BaseException:
-                    try:
-                        destination.unlink(missing_ok=True)
-                    except OSError:
-                        pass
-                    raise
-                late_link_created.append(True)
+                    link_identity.append(os.lstat(destination))
+                except OSError:
+                    link_identity.append(None)
+                os.chmod(destination, 0o600)
                 return True
 
             def cleanup_late_link(result, failure):
-                if result is True or late_link_created:
+                if not link_identity:
+                    return
+                _remove_uncommitted_destination(
+                    store, profile_id, identifier, destination, link_identity[-1],
+                )
+
+            try:
+                created = _storage_call(
+                    link_destination, on_late=cleanup_late_link,
+                )
+            except UploadStorageTimeout:
+                raise
+            except BaseException:
+                # A synchronous failure happens while this save still holds the
+                # serializing transaction lock, so no retry can own the link.
+                if link_identity:
                     try:
                         destination.unlink(missing_ok=True)
                     except OSError:
                         pass
-
-            created = _storage_call(
-                link_destination, on_late=cleanup_late_link,
-            )
+                raise
             if not created:
                 _read_original(uploads, destination.name, len(data), digest)
             record = dict(existing) if existing else {"id": identifier, "profile_id": profile_id,
