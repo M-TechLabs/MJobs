@@ -258,10 +258,10 @@ def valid_evidence_reason(value):
 def valid_json_evidence(value):
     """Return whether one report is representable as strict JSON evidence."""
     try:
-        json.dumps(value, allow_nan=False)
+        rendered = json.dumps(value, allow_nan=False)
+        return json.loads(rendered) == value
     except (TypeError, ValueError, RecursionError):
         return False
-    return True
 
 
 def operation_document(*, profile_id, api_origin, observed_at, operation):

@@ -311,6 +311,8 @@ def print_functional(result):
 
 
 def _render_completion_json(result):
+    if not contract.valid_json_evidence(result):
+        return None
     try:
         return json.dumps(result, indent=2, allow_nan=False)
     except (TypeError, ValueError, RecursionError):

@@ -653,6 +653,66 @@ def test_standalone_partial_text_reports_precise_malformed_shape(
     assert f"[FAIL] Completion report: {expected_reason}" in output
 
 
+@pytest.mark.parametrize(("mode_args", "report_mode"), [
+    (["--connected", "--fixture"], "CONNECTED"),
+    (["--dry-run", "--fixture"], "DRY_RUN"),
+])
+@pytest.mark.parametrize("malformed", [
+    "dependency_key", "lifecycle_tuple", "lifecycle_key", "cleanup_key",
+])
+def test_standalone_partial_text_json_agree_on_non_strict_optional_observations(
+        monkeypatch, capsys, mode_args, report_mode, malformed):
+    report = new_report("invocation", REVISION, DIGEST, mode=report_mode)
+    for row in report["checks"].values():
+        row.update(status="PASS", reason="synthetic")
+    next(iter(report["checks"].values()))["status"] = "NOT_RUN"
+    report["cleanup"] = {"status": "PASS", "reason": "synthetic"}
+    report["finished_at"] = datetime.now(timezone.utc).isoformat()
+    report["runtime"] = {"pid": 123, "python": "3.12.10",
+                         "dependencies": {"pytest": "9.0.3"}}
+    report["observations"] = {
+        "dry_run_submission_count": 0, "persisted_state": "DRY_RUN_COMPLETE"}
+    monkeypatch.setattr("cli.verification_checks.run_connected",
+                        lambda **kwargs: deepcopy(report))
+    coherent = []
+    for extra in ([], ["--json"]):
+        status = cli.main([*mode_args, *extra])
+        coherent.append((status, capsys.readouterr()))
+    assert coherent[0][0] == coherent[1][0] == 2
+    assert json.loads(coherent[1][1].out) == report
+
+    damaged = deepcopy(report)
+    if malformed == "dependency_key":
+        damaged["runtime"]["dependencies"] = {1: "9.0.3"}
+    elif malformed == "lifecycle_tuple":
+        damaged["observations"]["persisted_state"] = ("DRY_RUN_COMPLETE",)
+    elif malformed == "lifecycle_key":
+        damaged["observations"][1] = "coerced"
+    else:
+        assert malformed == "cleanup_key"
+        damaged["cleanup"][1] = "coerced"
+    assert contract.valid_json_evidence(damaged) is False
+    monkeypatch.setattr("cli.verification_checks.run_connected",
+                        lambda **kwargs: deepcopy(damaged))
+    text_status = cli.main(list(mode_args))
+    text_output = capsys.readouterr()
+    json_status = cli.main([*mode_args, "--json"])
+    json_output = capsys.readouterr()
+    combined = (text_output.out + text_output.err
+                + json_output.out + json_output.err)
+    assert "Traceback" not in combined
+    assert text_status == json_status == 1
+    assert "[FAIL] Completion report:" in text_output.out
+    assert json_output.out.strip() == ""
+    assert "completion report is not valid JSON evidence" in json_output.err
+
+
+def test_render_completion_json_refuses_coerced_optional_observations():
+    report = functional_report()
+    report["observations"] = {1: "coerced"}
+    assert cli._render_completion_json(report) is None
+
+
 def test_live_collection_only_retains_valid_identity_and_structural_checks(monkeypatch):
     client = httpx.Client
     requests = []

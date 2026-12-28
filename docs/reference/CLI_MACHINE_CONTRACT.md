@@ -269,9 +269,13 @@ pins the invariants an agent may rely on:
   `database`/`execution` are non-empty strings, `dependencies` is a string map,
   and unexpected runtime fields are refused as malformed evidence.
 * execution reports and their completion evidence are representable as strict
-  JSON (no non-JSON values or `NaN`/`Infinity`); corrupt completion evidence is
-  refused with exit `1` in both text and `--json` modes without an unhandled
-  serialization error.
+  JSON without coercion: no non-JSON values, `NaN`/`Infinity`, non-string
+  object keys, or tuple/set containers that `json.dumps` would coerce into a
+  different shape. Optional dependency and lifecycle observations (for example
+  `runtime.dependencies`, `observations`, and `cleanup`) are refused with exit
+  `1` in both text and `--json` modes when they would be coerced; text reports
+  the canonical failure reason and `--json` refuses to emit a coerced document
+  with a bounded error instead of an unhandled serialization error.
 * the ordinary execution command validates its completion report against these
   invariants and refuses inconsistent or truncated encodings with exit `1`
   while preserving exit `2` for a valid partial (`NOT_RUN`) report. Missing

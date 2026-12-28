@@ -344,6 +344,35 @@ def test_execution_report_invariants_reject_non_json_evidence(extra):
         contract.validate_execution_report(report)
 
 
+@pytest.mark.parametrize("value", [
+    {1: "coerced"}, {True: "coerced"}, {None: "coerced"},
+    {"lifecycle": ("not", "a", "json", "array")},
+    {"nested": {"dependency": {2: "9.0.3"}}},
+])
+def test_strict_json_evidence_rejects_coerced_keys_and_containers(value):
+    assert contract.valid_json_evidence(value) is False
+
+
+def test_strict_json_evidence_accepts_native_json_values():
+    value = {"string": "value", "list": [1, 2.5, True, None, "ok"],
+             "nested": {"dependency": "9.0.3"}}
+    assert contract.valid_json_evidence(value) is True
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda r: r["observations"].update({1: "coerced"}),
+    lambda r: r["observations"].update(persisted_state=("DRY_RUN_COMPLETE",)),
+    lambda r: r.update(runtime={
+        "pid": 123, "python": "3.12.10", "dependencies": {1: "9.0.3"}}),
+    lambda r: r["cleanup"].update({1: "coerced"}),
+])
+def test_execution_report_rejects_coerced_optional_observations(mutate):
+    report = _completed_report()
+    mutate(report)
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
 @pytest.mark.parametrize("runtime", [
     {"pid": "bad"}, {"pid": True}, {"pid": -1}, {"pid": 0},
     {"parent_pid": "bad"}, {"python": 3}, {"platform": ""},
