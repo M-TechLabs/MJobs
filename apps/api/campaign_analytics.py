@@ -134,6 +134,23 @@ def _valid_group_application(value, campaign_id) -> bool:
     return value["lineage_status"] == "ATTRIBUTED"
 
 
+def _valid_configuration_snapshot(value, campaign_id) -> bool:
+    if not isinstance(value, Mapping):
+        return False
+    source_ids = value.get("source_ids")
+    if (
+        value.get("id") != campaign_id
+        or not _nonempty_text(value.get("name"))
+        or not isinstance(value.get("criteria"), Mapping)
+        or not isinstance(source_ids, list)
+        or any(not _nonempty_text(source_id) for source_id in source_ids)
+        or len(set(source_ids)) != len(source_ids)
+        or not _nonempty_text(value.get("updated_at"))
+    ):
+        return False
+    return True
+
+
 def _valid_event_record(value, allowed_kinds) -> bool:
     if not isinstance(value, Mapping):
         return False
@@ -328,6 +345,11 @@ def _validate_campaign_analytics_response(
                 or any(not isinstance(item, Mapping) for item in configurations)):
             raise _response_invalid()
         if campaign_id is None and configurations:
+            raise _response_invalid()
+        if any(
+            not _valid_configuration_snapshot(item, campaign_id)
+            for item in configurations
+        ):
             raise _response_invalid()
         time_series = group.get("time_series")
         if not isinstance(time_series, list):

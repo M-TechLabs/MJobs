@@ -994,6 +994,18 @@ class CampaignMountedAttribution460Tests(unittest.TestCase):
             "limitations omit non-causal disclosure",
             lambda body: body.update(limitations=["Observational summaries only."]),
         )
+        add(
+            "configuration id disagrees with campaign",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["configurations"][0].update(id="campaign-other"),
+        )
+        add(
+            "configuration lacks valid criteria",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["configurations"][0].update(criteria=[]),
+        )
 
         for label, mutated in mutations:
             with self.subTest(label=label):
