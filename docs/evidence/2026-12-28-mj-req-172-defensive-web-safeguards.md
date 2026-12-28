@@ -24,13 +24,13 @@
   overlap with any changed path on this branch. No force-push or history
   rewrite was used.
 - Candidate code head tested:
-  `d10498c74041a5e9fa14f5fda7aed6fa12f2d6fc` (tree
-  `34ae60ff713199b76ef57492362c8ad4ee969bbd`), followed only by this
+  `79739dda54881f96129d527376c8422abfc4b10a` (tree
+  `704e1dbfcb9dd91b26d1998c762e78bd5ef027b2`), followed only by this
   docs-only evidence record. Earlier candidate heads `9763a2a0f...`,
   `77614746c...`, `9aa6e5f6b...`, `135d305e7...`, `e74772dbf...`,
-  `c9618b774...`, `cc2da4895...`, `c0d08f688...`, and `e8fe6ebc9...` remain
-  preserved in history. The final published head is recorded in the PR
-  description.
+  `c9618b774...`, `cc2da4895...`, `c0d08f688...`, `e8fe6ebc9...`, and
+  `d10498c74...` remain preserved in history. The final published head is
+  recorded in the PR description.
 - Preserved prior work: the old `finishline-173-preview-followthrough`
   worktree (whose base-child commit `47fa8c361` is adopted unchanged),
   `dsh-harden-evidence-link-173`, `paced-0728-retry-173-source`,
@@ -408,6 +408,38 @@ free and 90% committed boundaries preserved).
   host admission requested), live probe, exploit, browser GUI, real data, or
   nested worker was used.
 
+## Continuation first-wins duplicate attributes and white-space shorthand (exact code head `79739dda5`)
+
+- `79739dda5` — `fix(discovery): match first-wins attributes and white-space
+  shorthand (Refs #173)`: BeautifulSoup's default duplicate-attribute
+  replacement kept the last HTML `style`/`aria-hidden` attribute, disagreeing
+  with browser first-wins parsing for `white-space`, visibility, clipping and
+  display around preformatted segments. `structured_text` and TestedRecruits
+  listing parsing now use the duplicate-attribute `ignore` (first-wins)
+  option, and inline CSS handling recognizes valid `white-space` shorthand
+  tokens (`preserve`/`preserve-breaks`/`preserve-spaces`/`break-spaces`/
+  `collapse` plus `wrap`/`nowrap`), `-webkit-clip-path`, and
+  `clip: rect(... auto ...)` zero spans. Added inert synthetic
+  structured-text and TestedRecruits regressions.
+- Three new duplicate-attribute/shorthand regressions failed before the fix
+  (last-wins duplicate attributes leaked hidden/clipped content or dropped
+  visible text; shorthand declarations and prefixed/auto clipping were not
+  recognized) and passed after it. Exact-head focused and affected group on
+  `79739dda54881f96129d527376c8422abfc4b10a`: `764 passed, 337 subtests passed
+  in 21.63s`. Lock-matched focused web Vitest with the unchanged lock
+  `9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C`:
+  `7 files passed (7)`, `79 tests passed (79)` including the mounted inert
+  posting-quote fixture. Protected `prepare-worker-python.ps1 -Worktree
+  H:/DEV/Orca/workspaces/MJobs/dsh-0505-173-finish -ExpectedHead
+  79739dda54881f96129d527376c8422abfc4b10a` exited 0 (`No broken requirements
+  found.`); `commit_provenance --commit
+  79739dda54881f96129d527376c8422abfc4b10a` PASS; policy validators `progress
+  validate` PASS and `progress_dashboard --check` CURRENT; `git diff --check`
+  clean. Free physical memory was 16.76 GiB with 70% committed; no full suite,
+  PostgreSQL/Redis/Docker/WSL, browser readback (no named isolated lease/fresh
+  host admission requested), live probe, exploit, browser GUI, real data, or
+  nested worker was used.
+
 ## Remaining blocked / owner-controlled evidence (NOT_RUN)
 
 - Deployed-host authentication and authorization: complete Cloudflare Access
@@ -422,10 +454,10 @@ free and 90% committed boundaries preserved).
   deployed-host browser confirmation.
 - Hosted `CI / required`, PR CI secret scan, and independent non-author review
   on the final published head (the docs-only commit following code head
-  `d10498c74041a5e9fa14f5fda7aed6fa12f2d6fc`) must be confirmed on that exact
+  `79739dda54881f96129d527376c8422abfc4b10a`) must be confirmed on that exact
   head; the branch is updated with an ordinary non-force push only. Hosted
   `CI / required` and all scoped fast jobs passed on the earlier head
-  `ae1545fb41896b6ef0bb03493f7ddfaf43d11974`; because code changed after that
+  `bc363801ff0290d8c388ede1eb0be7af1aae906c`; because code changed after that
   head, a separate non-author exact GO is required on the new final head. The
   headless mounted browser readback is NOT_RUN on this continuation (no named
   isolated lease/fresh host admission requested; combined with the locked web
