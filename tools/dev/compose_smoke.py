@@ -251,10 +251,16 @@ def load_mock_evidence(evidence: Path, *, previous_bytes: bytes | None = None) -
             raise SmokeFailure("Mock end-to-end step did not write fresh evidence")
         raise SmokeFailure("Mock end-to-end step did not write evidence JSON")
     try:
+        size = evidence.stat().st_size
+    except OSError:
+        raise SmokeFailure("Mock end-to-end evidence could not be read") from None
+    if size == 0 or size > MAX_EVIDENCE_BYTES:
+        raise SmokeFailure("Mock end-to-end evidence is empty or too large")
+    try:
         data = evidence.read_bytes()
     except OSError:
         raise SmokeFailure("Mock end-to-end evidence could not be read") from None
-    if not data or len(data) > MAX_EVIDENCE_BYTES:
+    if not data or len(data) > MAX_EVIDENCE_BYTES or len(data) != size:
         raise SmokeFailure("Mock end-to-end evidence is empty or too large")
     if previous_bytes is not None and data == previous_bytes:
         raise SmokeFailure("Mock end-to-end step did not write fresh evidence")

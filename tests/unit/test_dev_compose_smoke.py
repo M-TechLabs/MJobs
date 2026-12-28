@@ -673,6 +673,70 @@ class ComposeSmokeSafetyTests(unittest.TestCase):
         self.assertNotIn("Compose smoke PASS", stdout)
         self.assertTrue(watchdog.terminated)
 
+    def test_oversized_e2e_evidence_is_refused_before_reading(self):
+        evidence = smoke.ROOT / "outputs" / "test-tmp" / (
+            f"compose-smoke-oversized-{secrets.token_hex(4)}.json"
+        )
+        evidence.parent.mkdir(parents=True, exist_ok=True)
+        evidence.write_bytes(b"x" * (smoke.MAX_EVIDENCE_BYTES + 1))
+        try:
+            with patch.object(
+                    Path, "read_bytes",
+                    side_effect=AssertionError("oversized evidence must not be read")):
+                with self.assertRaises(smoke.SmokeFailure) as raised:
+                    smoke.load_mock_evidence(evidence)
+            self.assertIn("too large", str(raised.exception).lower())
+        finally:
+            evidence.unlink(missing_ok=True)
+
+    def test_directory_evidence_path_is_refused_before_docker(self):
+        directory = smoke.ROOT / "outputs" / "test-tmp" / (
+            f"compose-smoke-dir-{secrets.token_hex(4)}"
+        )
+        directory.mkdir(parents=True, exist_ok=False)
+        try:
+            fake = FakeSubprocess()
+            code, stdout, stderr, spawn, _ = self.invoke(
+                ["--yes", "--project-name", self.PROJECT,
+                 "--port", str(smoke.choose_free_port()),
+                 "--evidence", str(directory)],
+                fake, patch_watchdog=False, patch_restart=False,
+            )
+        finally:
+            directory.rmdir()
+        self.assertEqual(code, smoke.EXIT_FAILED)
+        self.assertIn("regular file", stderr.lower())
+        self.assertEqual(fake.calls, [])
+        spawn.assert_not_called()
+        self.assertNotIn("Compose smoke PASS", stdout)
+
+    def test_symlink_evidence_path_is_refused_before_docker(self):
+        temp = smoke.ROOT / "outputs" / "test-tmp"
+        temp.mkdir(parents=True, exist_ok=True)
+        target = temp / f"compose-smoke-target-{secrets.token_hex(4)}.json"
+        link = temp / f"compose-smoke-link-{secrets.token_hex(4)}.json"
+        target.write_text(json.dumps(valid_evidence()), encoding="utf-8")
+        try:
+            try:
+                os.symlink(target, link)
+            except (OSError, NotImplementedError):
+                self.skipTest("Symlink creation is unavailable in this environment")
+            fake = FakeSubprocess()
+            code, stdout, stderr, spawn, _ = self.invoke(
+                ["--yes", "--project-name", self.PROJECT,
+                 "--port", str(smoke.choose_free_port()),
+                 "--evidence", str(link)],
+                fake, patch_watchdog=False, patch_restart=False,
+            )
+        finally:
+            link.unlink(missing_ok=True)
+            target.unlink(missing_ok=True)
+        self.assertEqual(code, smoke.EXIT_FAILED)
+        self.assertIn("regular file", stderr.lower())
+        self.assertEqual(fake.calls, [])
+        spawn.assert_not_called()
+        self.assertNotIn("Compose smoke PASS", stdout)
+
     def test_successful_run_restarts_services_and_records_readback(self):
         fake = FakeSubprocess()
         watchdog = FakeWatchdog()

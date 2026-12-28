@@ -56,8 +56,9 @@ Options:
    <staging-path>` against the stack, then requires a freshly written bounded
    JSON evidence file reporting `PASS`, one matching fictional mock
    confirmation, two generated document manifests, safe identifiers, and
-   external submission disabled. Missing, stale, oversized, malformed or
-   contradictory evidence fails the smoke even when the entrypoint exited zero.
+   external submission disabled. Missing, stale, oversized (size-checked before
+   reading), malformed or contradictory evidence fails the smoke even when the
+   entrypoint exited zero.
    The pre-restart evidence is staged beside the destination and published
    atomically to the requested path only after every restart check succeeds; a
    failed or interrupted run leaves no pre-restart `PASS` evidence at the
@@ -143,10 +144,17 @@ The tests cover explicit `--yes`, live/non-allowlisted project refusal,
 reserved port refusal, Docker-unavailable refusal, existing-project refusal,
 cleanup on success and failure, ownership-mismatch fail-closed behavior,
 allowlisted project/volume scoping, secret redaction, missing/stale/invalid
-evidence refusal, the explicit restart command, restart/readback failure
+evidence refusal (including directory/symlink paths and an oversized file
+before reading), the explicit restart command, restart/readback failure
 cleanup, stale pre-restart browser-worker or mock observations and partial
 restarts failing closed, interrupted runs not publishing pre-restart evidence,
 restart readiness validation and restart readback acceptance/rejection against
-a synthetic persisted mock flow. When local Docker is unavailable, the actual
+a synthetic persisted mock flow. The local non-Docker restart proof
+(`python -m pytest -q
+tests/integration/test_mock_e2e_restart_readback_301.py`) stops the API/worker
+and mock runtime, starts a fresh mock runtime on the same loopback origin that
+can only serve the persisted receipt file, restarts a fresh API/worker stack on
+the same SQLite database, and verifies the persisted browser profile sidecar
+and public-API restart readback. When local Docker is unavailable, the actual
 containerized smoke is reported as **NOT_RUN**; only the mocked safety-rail and
 readback-contract tests pass.

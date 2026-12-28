@@ -857,10 +857,7 @@ def create_mock_app(receipt_file=None, *, scenario="baseline"):
 
 
 @contextmanager
-def fixture_server(receipt_file=None, *, scenario="baseline", close_connections=False,
-                   port=None):
-    if port is not None and (type(port) is not int or not 0 <= port <= 65535):
-        raise ValueError("Fixture server port must be an integer from 0 through 65535")
+def fixture_server(receipt_file=None, *, scenario="baseline", close_connections=False):
     sock = None
     server = None
     thread = None
@@ -922,8 +919,8 @@ def fixture_server(receipt_file=None, *, scenario="baseline", close_connections=
     try:
         app = create_mock_app(receipt_file, scenario=scenario)
         sock = socket.socket()
-        sock.bind(("127.0.0.1", 0 if port is None else port))
-        bound_port = sock.getsockname()[1]
+        sock.bind(("127.0.0.1", 0))
+        port = sock.getsockname()[1]
         headers = [("Connection", "close")] if close_connections else None
         server = uvicorn.Server(uvicorn.Config(app, log_level="error", headers=headers))
         thread = threading.Thread(target=server.run, kwargs={"sockets": [sock]}, daemon=True)
@@ -939,7 +936,7 @@ def fixture_server(receipt_file=None, *, scenario="baseline", close_connections=
         raise
 
     try:
-        yield f"http://127.0.0.1:{bound_port}"
+        yield f"http://127.0.0.1:{port}"
     except BaseException as primary:
         cleanup_after_exception(primary)
         raise
