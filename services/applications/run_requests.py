@@ -339,9 +339,11 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
     if not pinned_approved:
         return False
     for pinned_row in pinned_approved:
-        identities = {pinned_row["fact_id"], pinned_row["id"]}
-        candidates = [
-            row for row in current if row["fact_id"] in identities
+        logical = [
+            row for row in current if row["fact_id"] == pinned_row["fact_id"]
+        ]
+        candidates = logical or [
+            row for row in current if row["fact_id"] == pinned_row["id"]
         ]
         if not any(
             approved(row) == pinned_row["text"] for row in candidates
