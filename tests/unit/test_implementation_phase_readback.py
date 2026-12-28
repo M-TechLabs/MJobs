@@ -729,6 +729,54 @@ class PhaseReadbackCliTests(unittest.TestCase):
                 self.assertIn("Phase readback validation: FAIL", result.stdout)
                 self.assertIn(expected, result.stdout)
 
+    def test_protected_receipt_binding_is_checkout_eol_independent(self) -> None:
+        # Protected receipts are text evidence cited by readback criteria. Their
+        # exact SHA-256 binding must validate on a Windows CRLF checkout and a
+        # Linux LF checkout, while a changed receipt still fails closed.
+        relative = "docs/evidence/fixture-receipt.json"
+        receipt = {
+            "schema_version": 1,
+            "evidence_id": "MJ-REQ-290-FIXTURE-RECEIPT",
+            "issue": 291,
+            "requirement": "MJ-REQ-290",
+            "local_docs_only": True,
+            "canonical_acceptance_changed": False,
+            "issue_291_disposition": "OPEN_PARTIAL_UNCHANGED",
+            "safety": {
+                "read_only_verification": True,
+                "canonical_files_changed": False,
+                "publication": False,
+            },
+        }
+        lf_bytes = (json.dumps(receipt, indent=2) + "\n").encode("utf-8")
+        canonical_digest = hashlib.sha256(lf_bytes).hexdigest()
+        path = self.root / relative
+        path.parent.mkdir(parents=True, exist_ok=True)
+        path.write_bytes(lf_bytes)
+        ledger = base_ledger()
+        ledger["protected_receipts"] = [{
+            "path": relative,
+            "sha256": canonical_digest,
+            "evidence_id": "MJ-REQ-290-FIXTURE-RECEIPT",
+        }]
+        ledger["phases"][0]["items"][0]["evidence"].append(relative)
+        ledger["evidence_bindings"].append({"path": relative, "sha256": canonical_digest})
+        self.write_ledger(ledger)
+        lf_check = self.run_cli("--check", root=self.root)
+        self.assertEqual(lf_check.returncode, 0, lf_check.stdout + lf_check.stderr)
+
+        path.write_bytes(lf_bytes.replace(b"\n", b"\r\n"))
+        crlf_check = self.run_cli("--check", root=self.root)
+        self.assertEqual(crlf_check.returncode, 0, crlf_check.stdout + crlf_check.stderr)
+
+        edited = (json.dumps(receipt, indent=4) + "\n").encode("utf-8").replace(
+            b"\n", b"\r\n"
+        )
+        path.write_bytes(edited)
+        stale_check = self.run_cli("--check", root=self.root)
+        self.assertEqual(stale_check.returncode, 1, stale_check.stdout + stale_check.stderr)
+        self.assertIn("sha256 does not match receipt bytes", stale_check.stdout)
+
     def test_checked_in_markdown_document_matches_normal_caller_output(self) -> None:
         rendered = self.run_cli("--format", "markdown")
         self.assertEqual(rendered.returncode, 0, rendered.stdout + rendered.stderr)

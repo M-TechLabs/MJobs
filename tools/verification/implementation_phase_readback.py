@@ -7,9 +7,9 @@ or Markdown. It executes no product tests, changes no canonical planning record,
 and never authorizes issue closure. A PASS criterion requires a check executed
 locally on the readback source; recorded or source-only evidence can only yield
 PARTIAL, NOT_RUN or BLOCKED. The local evidence consumer also requires every
-cited evidence path to have an exact SHA-256 binding of checkout-independent
-canonical bytes and rejects stale or unbound evidence before deriving any
-criterion disposition.
+cited evidence path and linked protected receipt to have an exact SHA-256
+binding of checkout-independent canonical bytes and rejects stale or unbound
+evidence before deriving any criterion disposition.
 """
 from __future__ import annotations
 
@@ -309,7 +309,7 @@ def _validate_checks(value: Any, errors: list[str]) -> list[dict[str, str]]:
 def _validate_protected_receipts(
     root: Path, value: Any, errors: list[str]
 ) -> tuple[list[dict[str, str]], set[str]]:
-    """Bind optional docs-only protected receipts by exact bytes and safeguards."""
+    """Bind optional docs-only protected receipts by canonical bytes and safeguards."""
     if value is None:
         return [], set()
     if not isinstance(value, list):
@@ -355,12 +355,13 @@ def _validate_protected_receipts(
         except OSError:
             errors.append(f"{label} receipt is unreadable: {path}")
             continue
-        actual = hashlib.sha256(raw).hexdigest()
+        canonical = _canonical_evidence_bytes(raw)
+        actual = hashlib.sha256(canonical).hexdigest()
         if actual != digest:
             errors.append(f"{label}.sha256 does not match receipt bytes: {path}")
             continue
         try:
-            receipt = json.loads(raw.decode("utf-8"))
+            receipt = json.loads(canonical.decode("utf-8"))
         except (UnicodeDecodeError, json.JSONDecodeError):
             errors.append(f"{label} receipt is not valid JSON: {path}")
             continue
