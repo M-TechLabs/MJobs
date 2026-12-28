@@ -57,6 +57,14 @@ class ManualAuthRouterMountTests(unittest.TestCase):
         self.store.engine.dispose()
         self.directory.cleanup()
 
+    def bound_manual_auth_body(self):
+        """Bind the opener to the exact stopped attempt shown to the user."""
+        with self.store.engine.connect() as connection:
+            attempt = connection.execute(select(m.attempts).where(
+                m.attempts.c.application_id == self.application_id
+            ).order_by(m.attempts.c.started_at.desc(), m.attempts.c.id.desc())).mappings().one()
+        return {"expected_attempt_id": attempt["id"]}
+
     def test_mounted_mock_auth_route_opens_same_attempt_without_retry_or_submission(self):
         before = self.store.application(self.application_id)
         attempts_before = self.store.count("application_attempts")
@@ -68,7 +76,7 @@ class ManualAuthRouterMountTests(unittest.TestCase):
 
         with patch("apps.api.manual_auth.open_mock_authentication",
                    return_value="MANUAL_AUTH_WINDOW_CLOSED") as open_window:
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
 
         self.assertEqual(response.status_code, 200, response.text)
         self.assertEqual(response.json(), {
@@ -95,11 +103,12 @@ class ManualAuthRouterMountTests(unittest.TestCase):
     def test_manual_auth_rejects_other_profile_and_non_mock_application(self):
         with patch("apps.api.manual_auth.open_mock_authentication") as open_window:
             wrong_profile = self.client.post(
-                f"/profiles/other/applications/{self.application_id}/manual-auth")
+                f"/profiles/other/applications/{self.application_id}/manual-auth",
+                json=self.bound_manual_auth_body())
             with self.store.engine.begin() as connection:
                 connection.execute(update(m.applications).where(
                     m.applications.c.id == self.application_id).values(target="EXTERNAL"))
-            non_mock = self.client.post(self.url)
+            non_mock = self.client.post(self.url, json=self.bound_manual_auth_body())
 
         self.assertEqual(wrong_profile.status_code, 404, wrong_profile.text)
         self.assertEqual(non_mock.status_code, 409, non_mock.text)
@@ -113,7 +122,7 @@ class ManualAuthRouterMountTests(unittest.TestCase):
             connection.execute(update(m.attempts).where(
                 m.attempts.c.application_id == self.application_id).values(state="COMPLETED"))
         with patch("apps.api.manual_auth.open_mock_authentication") as open_window:
-            stale = self.client.post(self.url)
+            stale = self.client.post(self.url, json=self.bound_manual_auth_body())
 
         personal_store = Store(f"sqlite:///{(self.root / 'personal.db').as_posix()}")
         personal_store.migrate()
@@ -121,7 +130,7 @@ class ManualAuthRouterMountTests(unittest.TestCase):
         personal = TestClient(create_app(
             personal_store, self.origin, self.root, operation_mode="PERSONAL"))
         try:
-            non_fixture = personal.post(self.url)
+            non_fixture = personal.post(self.url, json=self.bound_manual_auth_body())
         finally:
             personal.close()
             personal_store.engine.dispose()
@@ -139,7 +148,7 @@ class ManualAuthRouterMountTests(unittest.TestCase):
             connection.execute(update(m.applications).where(
                 m.applications.c.id == self.application_id).values(state="PREPARED"))
         with patch("apps.api.manual_auth.open_mock_authentication") as open_window:
-            response = self.client.post(self.url)
+            response = self.client.post(self.url, json=self.bound_manual_auth_body())
 
         self.assertEqual(response.status_code, 409, response.text)
         open_window.assert_not_called()

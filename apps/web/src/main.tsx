@@ -1873,12 +1873,12 @@ function App() {
       const selected=selectedAppRef.current?.id===applicationId?selectedAppRef.current:null;
       const intervention=selected?.state==='USER_INTERVENTION_REQUIRED';
       const latestAttempt=selected?.attempts?.at(-1);
-      if(intervention&&!latestAttempt?.id)throw new Error('The stopped attempt is unavailable. Reload the application before opening the challenge.');
+      if(!latestAttempt?.id)throw new Error(intervention?'The stopped attempt is unavailable. Reload the application before opening the challenge.':'The stopped attempt is unavailable. Reload the application before opening MOCK sign-in.');
       const result=await api<{status:'MANUAL_AUTH_WINDOW_CLOSED'|'MANUAL_INTERVENTION_WINDOW_CLOSED';application_id:string;attempt_id:string}>(
         `/profiles/${encodeURIComponent(selectedProfile)}/applications/${encodeURIComponent(applicationId)}/manual-auth`,
-        intervention?{method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected_attempt_id:latestAttempt!.id})}:{method:'POST'});
+        {method:'POST',headers:{'Content-Type':'application/json'},body:JSON.stringify({expected_attempt_id:latestAttempt.id})});
       const expectedStatus=intervention?'MANUAL_INTERVENTION_WINDOW_CLOSED':'MANUAL_AUTH_WINDOW_CLOSED';
-      if(result.application_id!==applicationId||result.status!==expectedStatus||(intervention&&result.attempt_id!==latestAttempt!.id))throw new Error('The saved application changed before the manual window completed.');
+      if(result.application_id!==applicationId||result.status!==expectedStatus||result.attempt_id!==latestAttempt.id)throw new Error('The saved application changed before the manual window completed.');
       if(profileRef.current===selectedProfile&&sequence===appSequence.current) {
         await showApp(applicationId);
         setNotice(intervention?'The challenge window closed. The original stopped attempt remains in history. Choose the separate fresh dry run to check whether the fixture challenge has cleared.':'The MOCK sign-in window closed. The application remains AUTH_REQUIRED; rerun it separately after signing in.');

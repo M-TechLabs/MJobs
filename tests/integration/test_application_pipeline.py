@@ -452,7 +452,8 @@ class ApplicationPipelineTests(unittest.TestCase):
                 self.store, self.application_id, "0" * 64, self.root,
                 challenge_intervention=True))
             foreign = self.client.post(
-                f"/profiles/other/applications/{self.application_id}/manual-auth")
+                f"/profiles/other/applications/{self.application_id}/manual-auth",
+                json={"expected_attempt_id": first_attempt["id"]})
             self.assertEqual(foreign.status_code, 404)
 
             from apps.api import manual_auth as manual_auth_api

@@ -103,6 +103,7 @@ def controlled_manual_window(events, *, sign_in=False, profiles=None):
 class ManualAuthCloseLifecycleTests(unittest.TestCase):
     setUp = sessions.ManualAuthSessionApiTests.setUp
     tearDown = sessions.ManualAuthSessionApiTests.tearDown
+    bound_manual_auth_body = sessions.ManualAuthSessionApiTests.bound_manual_auth_body
 
     def test_user_close_during_wait_releases_only_owned_capacity_before_driver_exit(self):
         events = []
@@ -110,7 +111,7 @@ class ManualAuthCloseLifecycleTests(unittest.TestCase):
         attempts = self.store.count("application_attempts")
         with controlled_manual_window(events):
             for _ in range(2):  # Second launch is an explicit retry with the same saved profile.
-                response = self.client.post(self.url)
+                response = self.client.post(self.url, json=self.bound_manual_auth_body())
                 self.assertEqual(response.status_code, 200, response.text)
                 self.assertEqual(response.json()["status"], "MANUAL_AUTH_WINDOW_CLOSED")
         self.assertEqual(events, ["user_closed_page", "context_cleanup_complete", "driver_exit"] * 2)
@@ -169,7 +170,7 @@ def test_real_manual_sign_in_preserves_profile_metadata_and_requires_explicit_re
         events, profiles = [], []
         with patch.dict(os.environ, {"MJOBS_BROWSER_PROFILE": "different"}), \
                 controlled_manual_window(events, sign_in=True, profiles=profiles):
-            response = fixture.client.post(fixture.url)
+            response = fixture.client.post(fixture.url, json=fixture.bound_manual_auth_body())
         assert response.status_code == 200, response.text
         assert response.json()["status"] == "MANUAL_AUTH_WINDOW_CLOSED"
         assert profiles == [expected.resolve()]
