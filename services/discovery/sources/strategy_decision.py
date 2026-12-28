@@ -48,6 +48,9 @@ _ALLOWED_TIERS = {
     CollectionStrategy.BROWSER: ("BROWSER_RENDERING",),
     CollectionStrategy.ACCESSIBILITY: ("ACCESSIBILITY_DOM",),
 }
+_DOCUMENTED_TIERS = frozenset({
+    "DOCUMENTED_OFFICIAL_API", "DOCUMENTED_PUBLIC_FEED",
+})
 _DEFAULT_TIER = {
     CollectionStrategy.API: "DOCUMENTED_OFFICIAL_API",
     CollectionStrategy.FEED: "RSS_ATOM",
@@ -139,7 +142,7 @@ def normalize_strategy_candidate(candidate) -> dict | None:
             raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
     if tier == "DOCUMENTED_PUBLIC_FEED" and documented is not True:
         raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
-    if documented and tier != "DOCUMENTED_PUBLIC_FEED":
+    if documented and tier not in _DOCUMENTED_TIERS:
         raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
     expected_order = collection_precedence_order(tier)
     if (expected_order is None

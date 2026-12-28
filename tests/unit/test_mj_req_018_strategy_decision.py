@@ -480,6 +480,75 @@ def test_malformed_feed_declaration_or_verification_fails_closed(
         feed_strategy_candidate(feed, fallback_order)
 
 
+@pytest.mark.parametrize(
+    "official",
+    [
+        {
+            "strategy": "API",
+            "documented": True,
+        },
+        {
+            "strategy": "API",
+            "precedence_tier": "DOCUMENTED_OFFICIAL_API",
+            "precedence_order": 1,
+            "documented": True,
+        },
+    ],
+    ids=["implicit-official-tier", "explicit-official-tier"],
+)
+def test_credential_free_documented_official_api_outranks_stale_fallbacks(
+    official,
+):
+    stale_fallbacks = [
+        feed_strategy_candidate({
+            "strategy": "FEED",
+            "declaration": {
+                "endpoint_documentation_verified": True,
+                "verification": {
+                    "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
+                    "precedence_order": 2,
+                },
+            },
+        }, 2),
+        feed_strategy_candidate({
+            "strategy": "PUBLIC_JSON",
+            "declaration": {
+                "endpoint_documentation_verified": False,
+                "verification": {
+                    "precedence_tier": "PUBLIC_STRUCTURED_JSON",
+                    "precedence_order": 4,
+                },
+            },
+        }, 4),
+        normalize_strategy_candidate({"strategy": "PUBLIC_HTML"}),
+        normalize_strategy_candidate({"strategy": "BROWSER"}),
+        normalize_strategy_candidate({"strategy": "ACCESSIBILITY"}),
+    ]
+    decision = decide_source_collection(
+        [*stale_fallbacks, official],
+        browser_fallback=available_fallback(),
+    )
+    assert decision["selected"] == {
+        "strategy": "API",
+        "precedence_tier": "DOCUMENTED_OFFICIAL_API",
+        "precedence_order": 1,
+        "documented": True,
+    }
+    assert decision["selected_index"] == len(stale_fallbacks)
+    assert decision["selected_from"] == "CANDIDATE"
+    assert decision["strategy"] == "API"
+    assert decision["precedence_tier"] == "DOCUMENTED_OFFICIAL_API"
+    assert decision["precedence_order"] == 1
+    assert decision["documented"] is True
+    assert decision["structured_endpoint_present"] is True
+    assert decision["browser_fallback"] == {
+        "configured": True,
+        "eligible": False,
+        "selected": False,
+        "reason": "STRUCTURED_ENDPOINT_PRESENT",
+    }
+
+
 def test_configured_browser_fallback_matches_exact_canonical_origin_and_loopback():
     configured = json.dumps({"loopback-employer": LOOPBACK})
     result = configured_browser_fallback(
