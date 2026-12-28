@@ -160,6 +160,111 @@ finally:
 """
 
 
+_BROKEN_SOURCE_RESUME_CHILD = r"""
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from sqlalchemy import select
+
+from packages.persistence import models as m
+from packages.persistence.store import Store
+from services.company_discovery.public_client import PublicCompanyClient
+from services.discovery.sources.greenhouse import Greenhouse
+from workers.tasks import execute_operation
+
+database_url, operation_id, observation_path = sys.argv[1:4]
+markup = (
+    '<script src="https://boards.greenhouse.io/embed/job_board/js?for=example">'
+    '</script>'
+)
+jobs = [{
+    "id": 101,
+    "title": "Python Engineer",
+    "content": "<p>Python remote role</p>",
+    "location": {"name": "Remote"},
+    "absolute_url": "https://job-boards.greenhouse.io/example/jobs/101",
+}]
+pages = {
+    "/robots.txt": "User-agent: *\nAllow: /",
+    "/": '<a rel="careers" href="/careers">Careers</a>',
+    "/careers": markup,
+}
+requests = []
+
+def response(_client, url, _deadline):
+    requests.append(str(url))
+    request = httpx.Request("GET", url)
+    payload = pages.get(request.url.path)
+    if payload is None:
+        return httpx.Response(404, request=request)
+    return httpx.Response(200, text=payload, request=request)
+
+def board(_adapter, suffix, params=None):
+    return {"name": "Provider display name"} if not suffix else {"jobs": jobs}
+
+def forbid(*_args, **_kwargs):
+    raise AssertionError("completed broken-source replay attempted egress")
+
+def trap(*_args, **_kwargs):
+    raise AssertionError("unexpected network access in broken-source resume process")
+
+def observe(payload):
+    with Path(observation_path).open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(payload, sort_keys=True) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+store = Store(database_url)
+try:
+    with store.engine.connect() as connection:
+        before = dict(connection.execute(select(m.operations).where(
+            m.operations.c.id == operation_id,
+        )).mappings().one())
+        source_before = dict(connection.execute(select(m.company_sources)).mappings().one())
+    with patch.object(socket, "create_connection", side_effect=trap), \
+            patch.object(socket, "getaddrinfo", side_effect=trap), \
+            patch.object(PublicCompanyClient, "_request_once", response), \
+            patch.object(Greenhouse, "_get", board):
+        first = execute_operation(operation_id)
+    requests_after_first = len(requests)
+    with patch.object(socket, "create_connection", side_effect=trap), \
+            patch.object(socket, "getaddrinfo", side_effect=trap), \
+            patch.object(PublicCompanyClient, "_request_once", forbid), \
+            patch.object(Greenhouse, "_get", forbid):
+        replay = execute_operation(operation_id)
+    with store.engine.connect() as connection:
+        source_after = dict(connection.execute(select(m.company_sources)).mappings().one())
+        collector_after = dict(connection.execute(select(m.job_sources)).mappings().one())
+    observe({
+        "stage": "broken_source_resume",
+        "pid": os.getpid(),
+        "seen_before": {
+            "state": before["state"],
+            "attempt_count": before["attempt_count"],
+            "retry_count": before["retry_count"],
+            "error": before["error"],
+            "lease_expires_at": before["lease_expires_at"],
+            "params": before["params"],
+        },
+        "first": first,
+        "replay": replay,
+        "requests": requests,
+        "requests_after_first": requests_after_first,
+        "requests_after_replay": len(requests),
+        "source_before": source_before,
+        "source_after": source_after,
+        "collector_after": collector_after,
+    })
+finally:
+    store.engine.dispose()
+"""
+
+
 class CompanyDiscoveryOrdinaryRecovery57Tests(unittest.TestCase):
     def setUp(self):
         self.case = fixture.CompanyRedirectDiscovery57Tests(methodName="runTest")
@@ -600,6 +705,281 @@ class CompanyDiscoveryOrdinaryRecovery57Tests(unittest.TestCase):
         self.assertEqual(completed_body["recovery_summary"], "NONE")
         self.assertIsNotNone(completed_body["completed_at"])
         self.assertIsNone(completed_body["error_category"])
+
+
+class KnownSourceBrokenRecovery57Tests(unittest.TestCase):
+    """KNOWN_SOURCE_BROKEN workflow replay and profile separation (#57)."""
+
+    def setUp(self):
+        from tests.integration import test_first_party_source_failure_57 as source_fixture
+        self.case = source_fixture.FirstPartySourceFailure57Tests(methodName="runTest")
+        self.case.setUp()
+        self.addCleanup(self.case.doCleanups)
+        self.observation_path = self.case.root / "broken-source-recovery-observations.jsonl"
+
+    def _environment(self):
+        python_path = str(ROOT)
+        if os.environ.get("PYTHONPATH"):
+            python_path += os.pathsep + os.environ["PYTHONPATH"]
+        inherited = {
+            key: os.environ[key] for key in (
+                "PATH", "SYSTEMROOT", "SystemDrive", "WINDIR", "TEMP",
+                "TMP", "LOCALAPPDATA", "APPDATA",
+            ) if key in os.environ
+        }
+        return {
+            **inherited,
+            **self.case.env,
+            "PYTHONPATH": python_path,
+            "PYTHONUTF8": "1",
+        }
+
+    def _run_child(self, script, *arguments):
+        return subprocess.run(
+            [sys.executable, "-c", script, self.case.store.url, *arguments],
+            cwd=ROOT,
+            env=self._environment(),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def _observation(self, stage):
+        rows = [
+            json.loads(line)
+            for line in self.observation_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        matched = [row for row in rows if row.get("stage") == stage]
+        self.assertEqual(len(matched), 1, rows)
+        return matched[0]
+
+    def _operation(self, operation_id):
+        with self.case.store.engine.connect() as connection:
+            return dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+
+    def _read_progress(self, operation_id, profile_id="fixture"):
+        reopened = Store(self.case.store.url)
+        try:
+            app = create_app(
+                reopened, "http://127.0.0.1:1", self.case.root / "outputs",
+                redis_url="redis://127.0.0.1:1/0", operation_mode="PERSONAL",
+            )
+            client = TestClient(app)
+            try:
+                return client.get(
+                    f"/profiles/{profile_id}/operations/{operation_id}/progress",
+                )
+            finally:
+                client.close()
+        finally:
+            reopened.engine.dispose()
+
+    def _read_public(self, path, **params):
+        reopened = Store(self.case.store.url)
+        try:
+            app = create_app(
+                reopened, "http://127.0.0.1:1", self.case.root / "outputs",
+                redis_url="redis://127.0.0.1:1/0", operation_mode="PERSONAL",
+            )
+            client = TestClient(app)
+            try:
+                return client.get(path, params=params or None)
+            finally:
+                client.close()
+        finally:
+            reopened.engine.dispose()
+
+    def _save_foreign_profile(self):
+        foreign = self.case.store.profile("fixture")
+        foreign["id"] = "foreign-profile-57"
+        self.case.store.save_profile(foreign)
+        return self.case.store.profile("foreign-profile-57")
+
+    def _trigger_known_source_broken(self):
+        self.case._fail("SOURCE_HTTP_404")
+        operations = self.case._operations()
+        self.assertEqual(len(operations), 1, operations)
+        operation = operations[0]
+        self.assertEqual(operation["state"], "QUEUED")
+        self.assertEqual(operation["params"]["trigger_reason"], "KNOWN_SOURCE_BROKEN")
+        self.assertEqual(operation["params"]["profile_id"], "fixture")
+        self.assertEqual(
+            operation["params"]["profile_version"],
+            self.case.store.profile("fixture")["version"],
+        )
+        return operation
+
+    def test_known_source_broken_recovers_expired_lease_and_replays_inert(self):
+        operation = self._trigger_known_source_broken()
+        operation_id = operation["id"]
+        self._save_foreign_profile()
+
+        crashed = self._run_child(
+            _CLAIM_THEN_EXIT_CHILD, operation_id, str(self.observation_path),
+        )
+        self.assertEqual(crashed.returncode, 73, crashed.stderr)
+        claimed = self._observation("ordinary_claimed_then_abrupt_exit")
+        self.assertEqual(claimed["state"], "RUNNING")
+        self.assertEqual(claimed["attempt_count"], 1)
+
+        with self.case.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == operation_id,
+                m.operations.c.state == "RUNNING",
+            ).values(lease_expires_at=(
+                datetime.now(timezone.utc) - timedelta(seconds=1)
+            ).isoformat()))
+        self.assertEqual(recover_expired(self.case.store), 1)
+        self.assertEqual(recover_expired(self.case.store), 0)
+        recovered = self._operation(operation_id)
+        self.assertEqual(recovered["state"], "QUEUED")
+        self.assertEqual(recovered["error"], "LEASE_EXPIRED")
+        self.assertEqual(recovered["attempt_count"], 1)
+        self.assertEqual(recovered["retry_count"], 1)
+        self.assertIsNone(recovered["lease_expires_at"])
+
+        owned_progress = self._read_progress(operation_id, "fixture")
+        self.assertEqual(owned_progress.status_code, 200, owned_progress.text)
+        progress = owned_progress.json()
+        self.assertEqual(progress["operation_id"], operation_id)
+        self.assertEqual(progress["operation_type"], "COMPANY_DISCOVER")
+        self.assertEqual(progress["state"], "QUEUED")
+        self.assertEqual(progress["recovery_summary"], "RESUME")
+        self.assertEqual(progress["retry_count"], 1)
+        for private_field in ("params", "error", "recovery_metadata"):
+            self.assertNotIn(private_field, progress)
+        foreign_progress = self._read_progress(operation_id, "foreign-profile-57")
+        self.assertEqual(foreign_progress.status_code, 404, foreign_progress.text)
+        self.assertEqual(
+            foreign_progress.json(), {"detail": {"code": "OPERATION_NOT_FOUND"}},
+        )
+        owned_operations = self._read_public("/operations", profile_id="fixture")
+        self.assertEqual(owned_operations.status_code, 200, owned_operations.text)
+        listed = [
+            row for row in owned_operations.json()["operations"]
+            if row["id"] == operation_id
+        ]
+        self.assertEqual(len(listed), 1, owned_operations.json())
+        self.assertEqual(listed[0]["params"]["trigger_reason"], "KNOWN_SOURCE_BROKEN")
+        self.assertEqual(listed[0]["params"]["profile_id"], "fixture")
+        foreign_operations = self._read_public(
+            "/operations", profile_id="foreign-profile-57",
+        )
+        self.assertEqual(foreign_operations.status_code, 200, foreign_operations.text)
+        self.assertEqual(foreign_operations.json()["operations"], [])
+        self.assertEqual(
+            foreign_operations.json()["queue_depth"],
+            {"queued": 0, "running": 0, "total": 0},
+        )
+        from services.company_discovery.public_client import PublicFetchError
+        from services.company_discovery.source_failure import (
+            authorize_source_broken_rediscovery,
+        )
+        authorize_source_broken_rediscovery(self.case.store, recovered)
+        tampered = {
+            **recovered,
+            "params": {**recovered["params"],
+                       "profile_id": "foreign-profile-57"},
+        }
+        with self.assertRaisesRegex(
+                PublicFetchError, "DISCOVERY_AUTHORIZATION_CHANGED"):
+            authorize_source_broken_rediscovery(self.case.store, tampered)
+
+        resumed = self._run_child(
+            _BROKEN_SOURCE_RESUME_CHILD, operation_id, str(self.observation_path),
+        )
+        self.assertEqual(
+            resumed.returncode, 0,
+            f"broken-source resume child failed: {resumed.stdout}\n{resumed.stderr}",
+        )
+        observation = self._observation("broken_source_resume")
+        self.assertNotEqual(observation["pid"], claimed["pid"])
+        self.assertEqual(observation["seen_before"]["state"], "QUEUED")
+        self.assertEqual(observation["seen_before"]["attempt_count"], 1)
+        self.assertEqual(observation["seen_before"]["retry_count"], 1)
+        self.assertEqual(observation["seen_before"]["error"], "LEASE_EXPIRED")
+        self.assertEqual(observation["seen_before"]["params"], operation["params"])
+        self.assertEqual(observation["first"]["status"], "COMPLETED")
+        self.assertEqual(observation["replay"]["status"], "ALREADY_CLAIMED_OR_CAPACITY")
+        self.assertTrue(observation["requests"])
+        self.assertEqual(
+            observation["requests_after_replay"],
+            observation["requests_after_first"],
+        )
+        for field in (
+            "id", "company_id", "provider", "tenant", "endpoint", "career_url",
+            "collector_source_id", "enabled", "discovered_automatically",
+        ):
+            self.assertEqual(
+                observation["source_after"][field],
+                observation["source_before"][field],
+                field,
+            )
+        self.assertEqual(observation["collector_after"]["health_status"], "HEALTHY")
+        self.assertEqual(observation["collector_after"]["consecutive_failures"], 0)
+        self.assertIsNone(observation["collector_after"]["last_error"])
+        self.assertIsNone(observation["collector_after"]["last_failure_kind"])
+
+        completed = self._operation(operation_id)
+        self.assertEqual(completed["state"], "COMPLETED")
+        self.assertEqual(completed["attempt_count"], 2)
+        self.assertEqual(completed["retry_count"], 1)
+        self.assertIsNone(completed["error"])
+        self.assertEqual(len(self.case._operations()), 1)
+        self.assertEqual(
+            len(self.case._audits("COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED")), 1,
+        )
+        self.assertEqual(len(self.case._audits("LEASE_RECOVERY")), 1)
+        self.assertEqual(
+            len([
+                audit for audit in self.case._audits("COMPANY_SOURCE_DISCOVERED")
+                if audit["payload"].get("discovery_operation_id") == operation_id
+            ]), 1,
+        )
+        completed_progress = self._read_progress(operation_id, "fixture")
+        self.assertEqual(completed_progress.status_code, 200, completed_progress.text)
+        completed_body = completed_progress.json()
+        self.assertEqual(completed_body["state"], "COMPLETED")
+        self.assertEqual(completed_body["progress"], 100)
+        self.assertEqual(completed_body["recovery_summary"], "NONE")
+        self.assertIsNone(completed_body["error_category"])
+        foreign_after = self._read_progress(operation_id, "foreign-profile-57")
+        self.assertEqual(foreign_after.status_code, 404, foreign_after.text)
+
+    def test_known_source_broken_recovery_refuses_foreign_profile_authority(self):
+        from services.company_discovery.public_client import PublicFetchError
+        from services.company_discovery.source_failure import (
+            authorize_source_broken_rediscovery,
+            validate_source_broken_dispatch,
+        )
+
+        operation = self._trigger_known_source_broken()
+        self._save_foreign_profile()
+        authorize_source_broken_rediscovery(self.case.store, operation)
+        original = operation["params"]
+        for field, value in (
+            ("profile_id", "foreign-profile-57"),
+            ("profile_version", "foreign-version-57"),
+        ):
+            with self.subTest(field=field):
+                tampered = {**operation, "params": {**original, field: value}}
+                with self.assertRaisesRegex(
+                        PublicFetchError, "DISCOVERY_AUTHORIZATION_CHANGED"):
+                    authorize_source_broken_rediscovery(self.case.store, tampered)
+                with self.assertRaisesRegex(
+                        ValueError, "DISCOVERY_AUTHORIZATION_CHANGED"):
+                    with self.case.store.engine.connect() as connection:
+                        validate_source_broken_dispatch(
+                            connection, self.case.store, tampered,
+                        )
+        with self.case.store.engine.connect() as connection:
+            self.assertTrue(validate_source_broken_dispatch(
+                connection, self.case.store, self._operation(operation["id"]),
+            ))
 
 
 if __name__ == "__main__":
