@@ -13,6 +13,7 @@ _HIDDEN_STYLE = re.compile(
     re.I,
 )
 _CSS_IMPORTANT = re.compile(r"!\s*important\s*$", re.I)
+_SOURCE_WHITESPACE = re.compile(r"\s+")
 _BLOCK_TAGS = {
     "address", "article", "aside", "blockquote", "dd", "details", "div",
     "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form",
@@ -148,17 +149,24 @@ def structured_text(value):
     def prune_hidden_visibility(element, inherited_visible):
         visible = visibility_overrides.get(id(element), inherited_visible)
         has_visible_child = False
+        hidden_whitespace = []
         for child in list(element.children):
             if isinstance(child, Comment):
                 child.extract()
             elif isinstance(child, NavigableString):
                 if not visible:
-                    child.extract()
+                    if child.strip():
+                        child.extract()
+                    else:
+                        hidden_whitespace.append(child)
             elif isinstance(child, Tag):
                 if prune_hidden_visibility(child, visible):
                     has_visible_child = True
                 else:
                     child.decompose()
+        if not visible and not has_visible_child:
+            for child in hidden_whitespace:
+                child.extract()
         return visible or has_visible_child
 
     for child in list(parsed.children):
@@ -166,6 +174,23 @@ def structured_text(value):
             child.extract()
         elif isinstance(child, Tag) and not prune_hidden_visibility(child, True):
             child.decompose()
+
+    def collapse_source_whitespace(element, preserve=False):
+        for child in list(element.children):
+            if isinstance(child, Comment):
+                continue
+            if isinstance(child, NavigableString):
+                if not preserve:
+                    text = str(child)
+                    collapsed = _SOURCE_WHITESPACE.sub(" ", text)
+                    if collapsed != text:
+                        child.replace_with(NavigableString(collapsed))
+            elif isinstance(child, Tag):
+                collapse_source_whitespace(
+                    child, preserve or child.name in {"pre", "textarea"},
+                )
+
+    collapse_source_whitespace(parsed)
 
     for element in list(parsed.find_all("br")):
         element.replace_with(NavigableString("\n"))

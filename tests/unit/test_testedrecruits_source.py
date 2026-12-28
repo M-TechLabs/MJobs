@@ -235,6 +235,29 @@ def test_listing_description_preserves_visible_content_under_hidden_ancestor():
             assert sentinel not in value
 
 
+def test_listing_description_preserves_visible_sibling_spacing_under_hidden_ancestor():
+    description = (
+        '<div style="visibility:hidden">\n'
+        '  <span style="visibility:visible"><strong>Visible</strong></span>\n'
+        '  <span>hidden sibling sentinel</span>\n'
+        '  <span style="visibility:visible"><em>sibling duty.</em></span>\n'
+        '</div>\n'
+        '<p>Visible tail duty.</p>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible sibling duty. Visible tail duty.'
+        assert 'hidden sibling sentinel' not in value
+
+
 def test_listing_description_skips_closed_container_cell_for_later_visible_cell():
     body = (
         '<!doctype html><html><head><title>Acme Company Jobs &amp; Careers</title></head>'

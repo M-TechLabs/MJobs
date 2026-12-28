@@ -160,6 +160,46 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         )
         self.assertNotIn("Quoted comment hidden sentinel", result)
 
+    def test_structured_text_collapses_source_whitespace_around_inline_formatting(self):
+        result = structured_text(
+            "<p>\n"
+            "  Build\n"
+            "  <strong>reliable\n"
+            "    <em>nested</em></strong>\n"
+            "  services for teams.\n"
+            "</p>"
+        )
+
+        self.assertEqual(result, "Build reliable nested services for teams.")
+
+    def test_structured_text_preserves_spacing_between_visible_siblings_in_hidden_ancestor(self):
+        result = structured_text(
+            "<p>Alpha "
+            "<span style='visibility:hidden'>"
+            "<span style='visibility:visible'><strong>Beta</strong></span>\n"
+            "<span>hidden sibling sentinel</span>\n"
+            "<span style='visibility:visible'><em>Delta</em></span>"
+            "</span> Epsilon</p>"
+        )
+
+        self.assertEqual(result, "Alpha Beta Delta Epsilon")
+        self.assertNotIn("hidden sibling sentinel", result)
+
+    def test_structured_text_preserves_inline_formatting_and_hidden_sibling_in_nested_list(self):
+        result = structured_text(
+            "<ul>\n"
+            "  <li>\n"
+            "    <strong>Build</strong> <span hidden>secret sentinel</span>\n"
+            "    <em>reliable</em> systems.\n"
+            "  </li>\n"
+            "  <li>Mentor <span style='visibility:hidden'><span>hidden</span> "
+            "<span style='visibility:visible'>teams</span></span>.</li>\n"
+            "</ul>"
+        )
+
+        self.assertEqual(result, "- Build reliable systems.\n- Mentor teams.")
+        self.assertNotIn("secret sentinel", result)
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"
