@@ -32,6 +32,12 @@ from services.company_discovery.public_resolution import resolve_public_company
 from services.company_discovery.public_client import (
     PublicCompanyClient, PublicFetchError, HTTPStatusError as PublicHTTPStatusError,
 )
+from services.discovery.sources.strategy_decision import (
+    configured_browser_fallback,
+    decide_source_collection,
+    default_strategy_precedence_order,
+    feed_strategy_candidate,
+)
 from services.company_discovery.ats_provider_contracts import public_ats_provider_contract
 from services.company_discovery.search import search_company_careers
 from services.company_discovery.sources import register_ats_tenant, upsert_company_job_source
@@ -758,9 +764,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             feed_succeeded = False
             for feed_index, feed in enumerate(feeds, start=1):
                 check()
-                feed_rank = {"RSS": 3, "PUBLIC_JSON": 4, "PUBLIC_HTML": 5}.get(
-                    feed["strategy"], 9,
-                )
+                feed_rank = default_strategy_precedence_order(feed["strategy"])
                 try:
                     if feed.get("_inline"):
                         feed_response = careers
@@ -836,7 +840,9 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                                     external_documentation_redirect_chain),
                             )
                             feed = admission["feed"]
-                            feed_rank = admission["precedence_order"]
+                            feed_rank = feed_strategy_candidate(
+                                feed, admission["precedence_order"],
+                            )["precedence_order"]
                 except (httpx.HTTPError, ValueError, PublicFetchError) as failure:
                     if not feed.get("_inline"):
                         record_known_feed_failure(store, company_id=resolved['company_id'],
@@ -883,12 +889,25 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                     return
 
         candidates = admitted_feeds()
+        browser_fallback = configured_browser_fallback(_origin(str(careers.url)))
+        selected_decision = None
         if preserve_source_id:
             # Resolve documented precedence before comparing against the retained
             # source. Only the winning candidate can propose a migration.
-            best_feed = min(candidates, key=lambda item: item[0], default=None)
-            candidates = () if best_feed is None else (best_feed,)
+            collected = list(candidates)
+            if collected:
+                selected_decision = decide_source_collection(
+                    (feed_strategy_candidate(item[1], item[0]) for item in collected),
+                    browser_fallback=browser_fallback,
+                )
+                candidates = (collected[selected_decision["selected_index"]],)
+            else:
+                selected_decision = decide_source_collection(
+                    (), browser_fallback=browser_fallback,
+                )
+                candidates = ()
 
+        successful_results = []
         for feed_rank, feed, feed_response, feed_jobs in candidates:
             company_domain = normalize_domain(str(homepage.url)) or ""
             source_provider = ("rss" if feed["strategy"] == "RSS" else
@@ -1282,10 +1301,24 @@ def discover_company_source(store, candidate, client, check=None, search_provide
             if first_feed_result is None or feed_rank < first_feed_rank:
                 first_feed_result = result
                 first_feed_rank = feed_rank
+            successful_results.append((feed_rank, feed, result))
         if first_feed_result is not None:
+            if preserve_source_id and selected_decision is not None:
+                decision = selected_decision
+                winner = first_feed_result
+            else:
+                decision = decide_source_collection(
+                    (feed_strategy_candidate(feed, rank)
+                     for rank, feed, _result in successful_results),
+                    browser_fallback=browser_fallback,
+                )
+                selected_index = decision["selected_index"]
+                winner = (successful_results[selected_index][2]
+                          if selected_index is not None else first_feed_result)
+            winner["strategy_decision"] = decision
             if feed_failures:
-                first_feed_result["feed_errors"] = list(feed_failures)
-            return first_feed_result
+                winner["feed_errors"] = list(feed_failures)
+            return winner
         native_provider = None
         if native_apply_proof:
             from services.ats_detection.board_links import greenhouse_board_tenants, lever_board_tenants
@@ -1301,6 +1334,12 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 raise PublicFetchError("COMPANY_ATS_TENANT_REVIEW_REQUIRED")
             native_provider = "greenhouse"
         if (detected.status != "MATCH" or not detected.provider) and not native_provider:
+            fallback_decision = decide_source_collection(
+                (), browser_fallback=browser_fallback,
+            )
+            if fallback_decision["browser_fallback"]["selected"]:
+                raise (ValueError if fixture else PublicFetchError)(
+                    "COMPANY_BROWSER_FALLBACK_REQUIRED")
             raise (ValueError if fixture else PublicFetchError)("COMPANY_ATS_REVIEW_REQUIRED")
         enrollment_provider = native_provider or detected.provider
         if not fixture and public_ats_provider_contract(enrollment_provider) is not None:

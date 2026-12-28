@@ -1,0 +1,390 @@
+"""MJ-REQ-018: pure source precedence and browser fallback decision tests.
+
+All origins and candidates are synthetic. No network, database, browser or OCR
+runtime is constructed or invoked.
+"""
+from __future__ import annotations
+
+import json
+
+import pytest
+
+from services.discovery.sources.strategy_decision import (
+    browser_fallback_decision,
+    configured_browser_fallback,
+    decide_source_collection,
+    default_strategy_precedence_order,
+    feed_strategy_candidate,
+    normalize_strategy_candidate,
+)
+
+LOOPBACK = "http://127.0.0.1:8765"
+EMPLOYER = "https://employer.example"
+
+
+def available_fallback():
+    return {
+        "available": True,
+        "tenant": "loopback-employer",
+        "origin": LOOPBACK,
+        "reason": "BROWSER_ORIGIN_CONFIGURED",
+    }
+
+
+@pytest.mark.parametrize(
+    ("strategy", "tier", "order"),
+    [
+        ("API", "DOCUMENTED_OFFICIAL_API", 1),
+        ("FEED", "RSS_ATOM", 3),
+        ("RSS", "RSS_ATOM", 3),
+        ("PUBLIC_JSON", "PUBLIC_STRUCTURED_JSON", 4),
+        ("PUBLIC_HTML", "STRUCTURED_HTML", 5),
+        ("BROWSER", "BROWSER_RENDERING", 6),
+        ("ACCESSIBILITY", "ACCESSIBILITY_DOM", 7),
+    ],
+)
+def test_automatic_strategy_ladder_orders_and_rss_alias(strategy, tier, order):
+    candidate = normalize_strategy_candidate({"strategy": strategy})
+    assert candidate == {
+        "strategy": ("FEED" if strategy == "RSS" else strategy),
+        "precedence_tier": tier,
+        "precedence_order": order,
+        "documented": False,
+    }
+    assert default_strategy_precedence_order(strategy) == order
+
+
+@pytest.mark.parametrize("strategy", ["FEED", "PUBLIC_JSON"])
+def test_documented_public_feed_tier_requires_explicit_documented_flag(strategy):
+    candidate = normalize_strategy_candidate({
+        "strategy": strategy,
+        "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
+        "precedence_order": 2,
+        "documented": True,
+    })
+    assert candidate == {
+        "strategy": strategy,
+        "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
+        "precedence_order": 2,
+        "documented": True,
+    }
+    with pytest.raises(ValueError, match="^SOURCE_STRATEGY_CANDIDATE_INVALID$"):
+        normalize_strategy_candidate({
+            "strategy": strategy,
+            "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
+            "precedence_order": 2,
+        })
+
+
+@pytest.mark.parametrize(
+    "candidate",
+    [
+        None,
+        [],
+        "PUBLIC_JSON",
+        {"strategy": "PUBLIC_JSON", "endpoint": EMPLOYER + "/jobs.json"},
+        {"strategy": "INVENTED"},
+        {"strategy": "PUBLIC_JSON", "documented": "true"},
+        {"strategy": "API", "precedence_tier": "RSS_ATOM"},
+        {"strategy": "PUBLIC_JSON", "precedence_order": 3},
+        {"strategy": "PUBLIC_JSON", "precedence_order": True},
+        {"strategy": "PUBLIC_HTML", "documented": True},
+    ],
+)
+def test_malformed_or_misordered_candidates_fail_closed(candidate):
+    with pytest.raises(ValueError, match="^SOURCE_STRATEGY_CANDIDATE_INVALID$"):
+        normalize_strategy_candidate(candidate)
+
+
+def test_non_automatic_strategies_are_ignored_not_selected():
+    decision = decide_source_collection([
+        {"strategy": "MANUAL"},
+        {"strategy": "ASSISTED"},
+        {"strategy": "DISABLED"},
+    ])
+    assert decision["selected"] is None
+    assert decision["strategy"] is None
+    assert decision["candidate_count"] == 0
+    assert decision["ignored_candidate_count"] == 3
+    assert decision["browser_fallback"]["selected"] is False
+    assert decision["browser_fallback"]["reason"] == "BROWSER_ORIGIN_UNCONFIGURED"
+    fallback = decide_source_collection([
+        {"strategy": "MANUAL"},
+        {"strategy": "ASSISTED"},
+        {"strategy": "DISABLED"},
+    ], browser_fallback=available_fallback())
+    assert fallback["strategy"] == "BROWSER"
+    assert fallback["browser_fallback"]["reason"] == "BROWSER_FALLBACK_SELECTED"
+
+
+@pytest.mark.parametrize(
+    ("structured", "expected_strategy", "expected_tier", "expected_order"),
+    [
+        ({"strategy": "API"}, "API", "DOCUMENTED_OFFICIAL_API", 1),
+        ({
+            "strategy": "FEED",
+            "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
+            "precedence_order": 2,
+            "documented": True,
+        }, "FEED", "DOCUMENTED_PUBLIC_FEED", 2),
+        ({"strategy": "RSS"}, "FEED", "RSS_ATOM", 3),
+        ({"strategy": "PUBLIC_JSON"}, "PUBLIC_JSON", "PUBLIC_STRUCTURED_JSON", 4),
+        ({"strategy": "PUBLIC_HTML"}, "PUBLIC_HTML", "STRUCTURED_HTML", 5),
+    ],
+)
+def test_clean_structured_endpoint_always_bypasses_browser_fallback(
+    structured, expected_strategy, expected_tier, expected_order,
+):
+    decision = decide_source_collection([
+        {"strategy": "BROWSER"},
+        structured,
+        {"strategy": "ACCESSIBILITY"},
+    ], browser_fallback=available_fallback())
+    assert decision["selected"] == {
+        "strategy": expected_strategy,
+        "precedence_tier": expected_tier,
+        "precedence_order": expected_order,
+        "documented": expected_tier == "DOCUMENTED_PUBLIC_FEED",
+    }
+    assert decision["selected_index"] == 1
+    assert decision["selected_from"] == "CANDIDATE"
+    assert decision["strategy"] == expected_strategy
+    assert decision["precedence_order"] == expected_order
+    assert decision["structured_endpoint_present"] is True
+    assert decision["browser_fallback"] == {
+        "configured": True,
+        "eligible": False,
+        "selected": False,
+        "reason": "STRUCTURED_ENDPOINT_PRESENT",
+    }
+
+
+def test_precedence_ranks_before_input_order_not_browser_convenience():
+    decision = decide_source_collection([
+        {"strategy": "BROWSER"},
+        {"strategy": "PUBLIC_HTML"},
+        {"strategy": "PUBLIC_JSON"},
+        {"strategy": "RSS"},
+        {"strategy": "API"},
+    ], browser_fallback=available_fallback())
+    assert decision["strategy"] == "API"
+    assert decision["selected_index"] == 4
+    assert decision["browser_fallback"]["selected"] is False
+
+
+def test_unverified_json_feed_stays_below_rss_and_above_browser():
+    decision = decide_source_collection([
+        {"strategy": "BROWSER"},
+        {"strategy": "PUBLIC_JSON"},
+        {"strategy": "RSS"},
+    ], browser_fallback=available_fallback())
+    assert decision["strategy"] == "FEED"
+    assert decision["precedence_order"] == 3
+    without_rss = decide_source_collection([
+        {"strategy": "BROWSER"},
+        {"strategy": "PUBLIC_JSON"},
+    ], browser_fallback=available_fallback())
+    assert without_rss["strategy"] == "PUBLIC_JSON"
+    assert without_rss["precedence_order"] == 4
+    assert without_rss["browser_fallback"]["reason"] == "STRUCTURED_ENDPOINT_PRESENT"
+
+
+def test_equal_rank_ties_keep_the_first_candidate():
+    first = decide_source_collection([
+        {"strategy": "PUBLIC_JSON"},
+        {"strategy": "PUBLIC_JSON"},
+    ])
+    assert first["selected_index"] == 0
+    reverse = decide_source_collection([
+        {"strategy": "API"},
+        {"strategy": "API"},
+    ])
+    assert reverse["selected_index"] == 0
+
+
+def test_configured_browser_fallback_is_selected_only_when_structured_is_absent():
+    decision = decide_source_collection([], browser_fallback=available_fallback())
+    assert decision["selected"] == {
+        "strategy": "BROWSER",
+        "precedence_tier": "BROWSER_RENDERING",
+        "precedence_order": 6,
+        "documented": False,
+    }
+    assert decision["selected_index"] is None
+    assert decision["selected_from"] == "BROWSER_FALLBACK"
+    assert decision["structured_endpoint_present"] is False
+    assert decision["browser_fallback"] == {
+        "configured": True,
+        "eligible": True,
+        "selected": True,
+        "reason": "BROWSER_FALLBACK_SELECTED",
+    }
+
+
+def test_missing_or_malformed_browser_fallback_fails_closed():
+    for fallback, reason in [
+        (None, "BROWSER_ORIGIN_UNCONFIGURED"),
+        ({}, "BROWSER_FALLBACK_UNAVAILABLE"),
+        ({"available": "yes"}, "BROWSER_FALLBACK_UNAVAILABLE"),
+        ({"available": False, "reason": "private raw value"},
+         "BROWSER_FALLBACK_UNAVAILABLE"),
+        ({"available": True, "tenant": "Bad Tenant"},
+         "BROWSER_FALLBACK_UNAVAILABLE"),
+        ({"available": True, "tenant": "Fixture", "origin": LOOPBACK},
+         "BROWSER_FALLBACK_UNAVAILABLE"),
+        ({"available": True, "tenant": "fixture", "origin": "http://example.invalid"},
+         "BROWSER_FALLBACK_UNAVAILABLE"),
+    ]:
+        decision = decide_source_collection([], browser_fallback=fallback)
+        assert decision["selected"] is None
+        assert decision["strategy"] is None
+        assert decision["browser_fallback"]["configured"] is False
+        assert decision["browser_fallback"]["eligible"] is False
+        assert decision["browser_fallback"]["selected"] is False
+        assert decision["browser_fallback"]["reason"] == reason
+
+
+def test_explicit_browser_and_accessibility_candidates_follow_ladder_without_structured():
+    browser = decide_source_collection([
+        {"strategy": "ACCESSIBILITY"},
+        {"strategy": "BROWSER"},
+    ])
+    assert browser["strategy"] == "BROWSER"
+    assert browser["precedence_order"] == 6
+    assert browser["browser_fallback"]["reason"] == "EXPLICIT_BROWSER_CANDIDATE"
+    assert browser["browser_fallback"]["selected"] is True
+    accessibility = decide_source_collection([{"strategy": "ACCESSIBILITY"}])
+    assert accessibility["strategy"] == "ACCESSIBILITY"
+    assert accessibility["precedence_order"] == 7
+    assert accessibility["browser_fallback"]["reason"] == "EXPLICIT_LOWER_TIER_CANDIDATE"
+    assert accessibility["browser_fallback"]["selected"] is False
+
+
+def test_feed_candidate_requires_truthful_documented_provenance():
+    unverified = feed_strategy_candidate({
+        "strategy": "PUBLIC_JSON",
+        "declaration": {
+            "endpoint_documentation_verified": False,
+            "verification": {
+                "precedence_tier": "PUBLIC_STRUCTURED_JSON",
+                "precedence_order": 4,
+            },
+        },
+    }, 4)
+    assert unverified["precedence_order"] == 4
+    assert unverified["documented"] is False
+    verified = feed_strategy_candidate({
+        "strategy": "PUBLIC_JSON",
+        "declaration": {
+            "endpoint_documentation_verified": True,
+            "verification": {
+                "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
+                "precedence_order": 2,
+            },
+        },
+    }, 4)
+    assert verified["precedence_order"] == 2
+    assert verified["documented"] is True
+    with pytest.raises(ValueError, match="^SOURCE_STRATEGY_CANDIDATE_INVALID$"):
+        feed_strategy_candidate({
+            "strategy": "PUBLIC_JSON",
+            "declaration": {
+                "endpoint_documentation_verified": False,
+                "verification": {
+                    "precedence_tier": "DOCUMENTED_PUBLIC_FEED",
+                    "precedence_order": 2,
+                },
+            },
+        }, 4)
+    with pytest.raises(ValueError, match="^SOURCE_STRATEGY_CANDIDATE_INVALID$"):
+        feed_strategy_candidate({"strategy": "PUBLIC_JSON"}, 9)
+    with pytest.raises(ValueError, match="^SOURCE_STRATEGY_CANDIDATE_INVALID$"):
+        feed_strategy_candidate(None, 4)
+
+
+def test_configured_browser_fallback_matches_exact_canonical_origin_and_loopback():
+    configured = json.dumps({"loopback-employer": LOOPBACK})
+    result = configured_browser_fallback(
+        LOOPBACK, environ={"MJOBS_BROWSER_COLLECTION_ORIGINS": configured},
+    )
+    assert result == {
+        "available": True,
+        "tenant": "loopback-employer",
+        "origin": LOOPBACK,
+        "reason": "BROWSER_ORIGIN_CONFIGURED",
+    }
+    normalized = configured_browser_fallback(
+        EMPLOYER,
+        environ={"MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({
+            "fixture": "https://EMPLOYER.example:443",
+        })},
+    )
+    assert normalized["available"] is True
+    assert normalized["tenant"] == "fixture"
+    assert normalized["origin"] == EMPLOYER
+
+
+@pytest.mark.parametrize(
+    ("configured", "reason"),
+    [
+        ("", "BROWSER_ORIGIN_UNCONFIGURED"),
+        (json.dumps({"other": "https://other.example"}), "BROWSER_ORIGIN_UNCONFIGURED"),
+        ("{malformed", "BROWSER_CONFIGURATION_INVALID"),
+        ("[]", "BROWSER_CONFIGURATION_INVALID"),
+        ("{}", "BROWSER_CONFIGURATION_INVALID"),
+        (json.dumps({"Fixture": EMPLOYER}), "BROWSER_CONFIGURATION_INVALID"),
+        (json.dumps({"fixture": "https://employer.example/careers"}),
+         "BROWSER_CONFIGURATION_INVALID"),
+        (json.dumps({"fixture": "http://employer.example"}),
+         "BROWSER_CONFIGURATION_INVALID"),
+        (json.dumps({"fixture": "https://employer.example?x=1"}),
+         "BROWSER_CONFIGURATION_INVALID"),
+        (json.dumps({"a": EMPLOYER, "b": EMPLOYER}), "BROWSER_ORIGIN_AMBIGUOUS"),
+        ("x" * 8200, "BROWSER_CONFIGURATION_INVALID"),
+        (json.dumps({f"t{i}": f"https://t{i}.example" for i in range(21)}),
+         "BROWSER_CONFIGURATION_INVALID"),
+    ],
+)
+def test_malformed_or_ambiguous_browser_configuration_fails_closed(configured, reason):
+    result = configured_browser_fallback(
+        EMPLOYER, environ={"MJOBS_BROWSER_COLLECTION_ORIGINS": configured},
+    )
+    assert result["available"] is False
+    assert result["tenant"] is None
+    assert result["reason"] == reason
+
+
+def test_invalid_requested_origin_fails_closed():
+    result = configured_browser_fallback(
+        "https://employer.example:8443/careers",
+        environ={"MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({"fixture": EMPLOYER})},
+    )
+    assert result["available"] is False
+    assert result["reason"] == "BROWSER_ORIGIN_INVALID"
+
+
+def test_loopback_fake_sources_choose_structured_over_browser_or_browser_when_absent():
+    env = {"MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({
+        "loopback-employer": LOOPBACK,
+    })}
+    structured = browser_fallback_decision([
+        {"strategy": "PUBLIC_JSON"},
+        {"strategy": "BROWSER"},
+    ], origin=LOOPBACK, environ=env)
+    assert structured["strategy"] == "PUBLIC_JSON"
+    assert structured["browser_fallback"]["configured"] is True
+    assert structured["browser_fallback"]["selected"] is False
+    fallback = browser_fallback_decision((), origin=LOOPBACK, environ=env)
+    assert fallback["strategy"] == "BROWSER"
+    assert fallback["selected_from"] == "BROWSER_FALLBACK"
+    assert fallback["browser_fallback"]["selected"] is True
+
+
+def test_decision_is_json_serializable_and_does_not_echo_raw_inputs():
+    candidate = {"strategy": "PUBLIC_JSON"}
+    decision = decide_source_collection([candidate], browser_fallback=available_fallback())
+    assert candidate == {"strategy": "PUBLIC_JSON"}
+    encoded = json.dumps(decision, sort_keys=True)
+    assert "loopback-employer" not in encoded
+    assert LOOPBACK not in encoded
+    assert decision["version"] == 1

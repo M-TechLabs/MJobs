@@ -1,0 +1,436 @@
+"""MJ-REQ-018 source collection strategy precedence and browser fallback decisions.
+
+This module is a pure, fail-closed decision boundary. It performs no network,
+database, browser, or filesystem I/O. Callers supply observed source candidates
+and, optionally, the result of the trusted browser-origin configuration check.
+
+The documented ladder is:
+
+1. documented official API
+2. documented public feed
+3. RSS / Atom
+4. public structured JSON endpoint
+5. structured HTML
+6. browser rendering
+7. accessibility / DOM interpretation
+8. OCR only if truly necessary
+
+A clean structured endpoint (rungs 1-5) always wins over a browser or
+accessibility fallback. Browser fallback is selected only when no structured
+candidate exists and a trusted same-origin browser configuration explicitly
+allows it; otherwise the decision fails closed.
+"""
+from __future__ import annotations
+
+import json
+import os
+import re
+from collections.abc import Iterable, Mapping
+
+from services.discovery.sources.contract import (
+    REQUIREMENT_COLLECTION_PRECEDENCE,
+    CollectionStrategy,
+    collection_precedence_order,
+)
+from services.discovery.sources.errors import SourceError
+
+_STRATEGY_ALIASES = {
+    "RSS": CollectionStrategy.FEED,
+    "FEED": CollectionStrategy.FEED,
+}
+_ALLOWED_TIERS = {
+    CollectionStrategy.API: ("DOCUMENTED_OFFICIAL_API",),
+    CollectionStrategy.FEED: ("RSS_ATOM", "DOCUMENTED_PUBLIC_FEED"),
+    CollectionStrategy.PUBLIC_JSON: (
+        "PUBLIC_STRUCTURED_JSON", "DOCUMENTED_PUBLIC_FEED",
+    ),
+    CollectionStrategy.PUBLIC_HTML: ("STRUCTURED_HTML",),
+    CollectionStrategy.BROWSER: ("BROWSER_RENDERING",),
+    CollectionStrategy.ACCESSIBILITY: ("ACCESSIBILITY_DOM",),
+}
+_DEFAULT_TIER = {
+    CollectionStrategy.API: "DOCUMENTED_OFFICIAL_API",
+    CollectionStrategy.FEED: "RSS_ATOM",
+    CollectionStrategy.PUBLIC_JSON: "PUBLIC_STRUCTURED_JSON",
+    CollectionStrategy.PUBLIC_HTML: "STRUCTURED_HTML",
+    CollectionStrategy.BROWSER: "BROWSER_RENDERING",
+    CollectionStrategy.ACCESSIBILITY: "ACCESSIBILITY_DOM",
+}
+_STRUCTURED_MAX_ORDER = collection_precedence_order("STRUCTURED_HTML")
+_BROWSER_ORDER = collection_precedence_order("BROWSER_RENDERING")
+_CANDIDATE_KEYS = frozenset({
+    "strategy", "precedence_tier", "precedence_order", "documented",
+})
+_FALLBACK_REASONS = frozenset({
+    "BROWSER_ORIGIN_CONFIGURED",
+    "BROWSER_ORIGIN_UNCONFIGURED",
+    "BROWSER_ORIGIN_AMBIGUOUS",
+    "BROWSER_ORIGIN_INVALID",
+    "BROWSER_CONFIGURATION_INVALID",
+    "BROWSER_FALLBACK_UNAVAILABLE",
+})
+_CONFIG_BYTES = 8192
+_MAX_TENANTS = 20
+_TENANT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}\Z", re.ASCII)
+
+
+def _invalid(candidate) -> bool:
+    return not isinstance(candidate, Mapping)
+
+
+def _normalize_strategy(value) -> CollectionStrategy | None:
+    if isinstance(value, CollectionStrategy):
+        return value if value in _ALLOWED_TIERS else None
+    if not isinstance(value, str):
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    token = value.strip().upper()
+    strategy = _STRATEGY_ALIASES.get(token)
+    if strategy is None:
+        try:
+            strategy = CollectionStrategy(token)
+        except ValueError:
+            raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID") from None
+    return strategy if strategy in _ALLOWED_TIERS else None
+
+
+def default_strategy_precedence_order(strategy) -> int:
+    """Return the base ladder order for one implemented automatic strategy."""
+    normalized = _normalize_strategy(strategy)
+    if normalized is None:
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    order = collection_precedence_order(_DEFAULT_TIER[normalized])
+    if order is None:
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    return order
+
+
+def normalize_strategy_candidate(candidate) -> dict | None:
+    """Validate one observed candidate, returning None for non-automatic strategies."""
+    if _invalid(candidate) or any(key not in _CANDIDATE_KEYS for key in candidate):
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    strategy = _normalize_strategy(candidate.get("strategy"))
+    if strategy is None:
+        return None
+    documented = candidate.get("documented", False)
+    if type(documented) is not bool:
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    tier = candidate.get("precedence_tier")
+    order = candidate.get("precedence_order")
+    if tier is None:
+        tier = _DEFAULT_TIER[strategy]
+        if order is not None:
+            expected = collection_precedence_order(tier)
+            if type(order) is not int or order != expected:
+                raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    else:
+        if not isinstance(tier, str) or tier not in _ALLOWED_TIERS[strategy]:
+            raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+        expected = collection_precedence_order(tier)
+        if order is not None and (type(order) is not int or order != expected):
+            raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    if tier == "DOCUMENTED_PUBLIC_FEED" and documented is not True:
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    if documented and tier != "DOCUMENTED_PUBLIC_FEED":
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    expected_order = collection_precedence_order(tier)
+    if (expected_order is None
+            or tier not in REQUIREMENT_COLLECTION_PRECEDENCE):
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    return {
+        "strategy": strategy.value,
+        "precedence_tier": tier,
+        "precedence_order": expected_order,
+        "documented": documented,
+    }
+
+
+def feed_strategy_candidate(feed, fallback_order=None) -> dict:
+    """Build one validated candidate from an admitted employer feed record."""
+    if not isinstance(feed, Mapping):
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    alias = feed.get("strategy")
+    declaration = feed.get("declaration")
+    documented = (
+        isinstance(declaration, Mapping)
+        and declaration.get("endpoint_documentation_verified") is True
+    )
+    candidate = {"strategy": alias, "documented": documented}
+    verification = (
+        declaration.get("verification")
+        if isinstance(declaration, Mapping) else None
+    )
+    if isinstance(verification, Mapping):
+        tier = verification.get("precedence_tier")
+        order = verification.get("precedence_order")
+        if isinstance(tier, str) and type(order) is int:
+            candidate["precedence_tier"] = tier
+            candidate["precedence_order"] = order
+    elif fallback_order is not None:
+        if type(fallback_order) is not int or not 1 <= fallback_order <= len(
+                REQUIREMENT_COLLECTION_PRECEDENCE):
+            raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+        tier = REQUIREMENT_COLLECTION_PRECEDENCE[fallback_order - 1]
+        candidate["precedence_tier"] = tier
+        candidate["precedence_order"] = fallback_order
+    normalized = normalize_strategy_candidate(candidate)
+    if normalized is None:
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    return normalized
+
+
+def _browser_origin(value):
+    """Match the browser adapter's trusted HTTP(S) origin boundary."""
+    from services.discovery.sources.browser import _origin as browser_origin
+
+    return browser_origin(value)
+
+
+def configured_browser_fallback(origin, *, environ=None) -> dict:
+    """Return the trusted browser tenant for one exact origin, or fail closed.
+
+    Mirrors ``MJOBS_BROWSER_COLLECTION_ORIGINS`` validation used by the browser
+    adapter without constructing a browser or exposing configured values on
+    malformed input. Only one exact canonical origin match is admissible.
+    """
+    requested = None
+    try:
+        requested = _browser_origin(origin)
+    except (SourceError, TypeError, ValueError):
+        return {
+            "available": False,
+            "tenant": None,
+            "origin": None,
+            "reason": "BROWSER_ORIGIN_INVALID",
+        }
+    env = os.environ if environ is None else environ
+    try:
+        raw = env.get("MJOBS_BROWSER_COLLECTION_ORIGINS", "")
+    except (AttributeError, TypeError, ValueError):
+        raw = None
+    if not isinstance(raw, str):
+        raw = None
+    if not raw:
+        return {
+            "available": False,
+            "tenant": None,
+            "origin": requested,
+            "reason": "BROWSER_ORIGIN_UNCONFIGURED",
+        }
+    if len(raw.encode("utf-8", errors="replace")) > _CONFIG_BYTES:
+        return {
+            "available": False,
+            "tenant": None,
+            "origin": requested,
+            "reason": "BROWSER_CONFIGURATION_INVALID",
+        }
+    try:
+        configured = json.loads(raw)
+    except (TypeError, ValueError):
+        configured = None
+    if (not isinstance(configured, dict) or not configured
+            or len(configured) > _MAX_TENANTS):
+        return {
+            "available": False,
+            "tenant": None,
+            "origin": requested,
+            "reason": "BROWSER_CONFIGURATION_INVALID",
+        }
+    matches = []
+    valid = True
+    for tenant, value in configured.items():
+        if (not isinstance(tenant, str) or not _TENANT.fullmatch(tenant)
+                or tenant != tenant.casefold()):
+            valid = False
+            break
+        try:
+            configured_origin = _browser_origin(value)
+        except (SourceError, TypeError, ValueError):
+            valid = False
+            break
+        if configured_origin == requested:
+            matches.append(tenant)
+    if not valid:
+        return {
+            "available": False,
+            "tenant": None,
+            "origin": requested,
+            "reason": "BROWSER_CONFIGURATION_INVALID",
+        }
+    if len(matches) > 1:
+        return {
+            "available": False,
+            "tenant": None,
+            "origin": requested,
+            "reason": "BROWSER_ORIGIN_AMBIGUOUS",
+        }
+    if not matches:
+        return {
+            "available": False,
+            "tenant": None,
+            "origin": requested,
+            "reason": "BROWSER_ORIGIN_UNCONFIGURED",
+        }
+    return {
+        "available": True,
+        "tenant": matches[0],
+        "origin": requested,
+        "reason": "BROWSER_ORIGIN_CONFIGURED",
+    }
+
+
+def _normalize_fallback(value) -> dict:
+    unavailable = {
+        "available": False,
+        "tenant": None,
+        "origin": None,
+        "reason": "BROWSER_FALLBACK_UNAVAILABLE",
+    }
+    if value is None:
+        return {**unavailable, "reason": "BROWSER_ORIGIN_UNCONFIGURED"}
+    if not isinstance(value, Mapping):
+        return {**unavailable, "reason": "BROWSER_FALLBACK_UNAVAILABLE"}
+    available = value.get("available")
+    if type(available) is not bool:
+        return {**unavailable, "reason": "BROWSER_FALLBACK_UNAVAILABLE"}
+    reason = value.get("reason")
+    if not isinstance(reason, str) or reason not in _FALLBACK_REASONS:
+        reason = ("BROWSER_ORIGIN_CONFIGURED" if available
+                  else "BROWSER_FALLBACK_UNAVAILABLE")
+    if not available:
+        return {
+            "available": False,
+            "tenant": None,
+            "origin": None,
+            "reason": reason,
+        }
+    tenant = value.get("tenant")
+    if (not isinstance(tenant, str) or not _TENANT.fullmatch(tenant)
+            or tenant != tenant.casefold()):
+        return {**unavailable, "reason": "BROWSER_FALLBACK_UNAVAILABLE"}
+    origin = value.get("origin")
+    if origin is not None:
+        try:
+            origin = _browser_origin(origin)
+        except (SourceError, TypeError, ValueError):
+            return {**unavailable, "reason": "BROWSER_FALLBACK_UNAVAILABLE"}
+    return {
+        "available": True,
+        "tenant": tenant,
+        "origin": origin,
+        "reason": "BROWSER_ORIGIN_CONFIGURED",
+    }
+
+
+def decide_source_collection(candidates: Iterable = (), *, browser_fallback=None) -> dict:
+    """Choose the preferred strategy using the MJ-REQ-018 precedence ladder.
+
+    ``candidates`` are observed endpoint candidates accepted by
+    ``normalize_strategy_candidate``. ``browser_fallback`` is the result of
+    ``configured_browser_fallback`` (or an equivalently shaped trusted value).
+    The decision never selects a browser or accessibility strategy above a
+    clean structured endpoint, and never selects any strategy when no clean
+    structured endpoint or explicitly configured fallback exists.
+    """
+    if isinstance(candidates, (str, bytes)) or candidates is None:
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    try:
+        supplied = list(candidates)
+    except TypeError:
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID") from None
+    normalized = []
+    ignored = 0
+    for index, raw in enumerate(supplied):
+        candidate = normalize_strategy_candidate(raw)
+        if candidate is None:
+            ignored += 1
+            continue
+        normalized.append({**candidate, "_index": index})
+    fallback = _normalize_fallback(browser_fallback)
+    structured = [
+        candidate for candidate in normalized
+        if candidate["precedence_order"] <= _STRUCTURED_MAX_ORDER
+    ]
+    selected = None
+    selected_from = None
+    if structured:
+        selected = min(
+            structured,
+            key=lambda candidate: (candidate["precedence_order"], candidate["_index"]),
+        )
+        selected_from = "CANDIDATE"
+        fallback_result = {
+            "configured": fallback["available"],
+            "eligible": False,
+            "selected": False,
+            "reason": "STRUCTURED_ENDPOINT_PRESENT",
+        }
+    else:
+        ordered = sorted(
+            normalized,
+            key=lambda candidate: (candidate["precedence_order"], candidate["_index"]),
+        )
+        if ordered:
+            selected = ordered[0]
+            selected_from = "CANDIDATE"
+            is_browser = selected["strategy"] == CollectionStrategy.BROWSER.value
+            fallback_result = {
+                "configured": fallback["available"],
+                "eligible": is_browser,
+                "selected": is_browser,
+                "reason": ("EXPLICIT_BROWSER_CANDIDATE" if is_browser
+                           else "EXPLICIT_LOWER_TIER_CANDIDATE"),
+            }
+        elif fallback["available"]:
+            selected = {
+                "strategy": CollectionStrategy.BROWSER.value,
+                "precedence_tier": "BROWSER_RENDERING",
+                "precedence_order": _BROWSER_ORDER,
+                "documented": False,
+                "_index": None,
+            }
+            selected_from = "BROWSER_FALLBACK"
+            fallback_result = {
+                "configured": True,
+                "eligible": True,
+                "selected": True,
+                "reason": "BROWSER_FALLBACK_SELECTED",
+            }
+        else:
+            fallback_result = {
+                "configured": False,
+                "eligible": False,
+                "selected": False,
+                "reason": fallback["reason"],
+            }
+    selected_payload = None
+    if selected is not None:
+        selected_payload = {
+            key: selected[key]
+            for key in ("strategy", "precedence_tier", "precedence_order", "documented")
+        }
+    return {
+        "version": 1,
+        "selected": selected_payload,
+        "selected_index": (selected["_index"] if selected is not None
+                           and selected_from == "CANDIDATE" else None),
+        "selected_from": selected_from,
+        "strategy": selected_payload["strategy"] if selected_payload else None,
+        "precedence_tier": (selected_payload["precedence_tier"]
+                            if selected_payload else None),
+        "precedence_order": (selected_payload["precedence_order"]
+                             if selected_payload else None),
+        "documented": bool(selected_payload and selected_payload["documented"]),
+        "structured_endpoint_present": bool(structured),
+        "browser_fallback": fallback_result,
+        "candidate_count": len(normalized),
+        "ignored_candidate_count": ignored,
+    }
+
+
+def browser_fallback_decision(candidates: Iterable = (), *, origin,
+                              environ=None) -> dict:
+    """Convenience wrapper combining trusted browser configuration and decision."""
+    return decide_source_collection(
+        candidates,
+        browser_fallback=configured_browser_fallback(origin, environ=environ),
+    )
