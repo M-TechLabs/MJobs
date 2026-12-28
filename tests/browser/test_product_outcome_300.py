@@ -2,6 +2,7 @@
 from pathlib import Path
 import tempfile
 
+import pytest
 from playwright.sync_api import expect
 
 from cli.ui_navigation import navigate_to_tab
@@ -12,6 +13,11 @@ from tests.integration.test_spine import PROFILE
 from workers.dispatch import enqueue_operation
 
 
+ROOT = Path(__file__).resolve().parents[2]
+
+
+@pytest.mark.skipif(not (ROOT / "apps/web/dist/index.html").is_file(),
+                    reason="Build apps/web before browser acceptance")
 def test_failed_category_survives_reopen():
     harness = operation_browser.OperationProgressBrowserTests()
     with tempfile.TemporaryDirectory(prefix="mjobs-300-") as directory:
