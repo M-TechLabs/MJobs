@@ -1,0 +1,250 @@
+"""#108: ordinary dead-letter retry after legal profile revision or withdrawal.
+
+Synthetic SQLite, loopback mock ATS and public HTTP only. A queued APPLY_MOCK
+operation is dead-lettered, the explicit legal declaration is revised or
+withdrawn through the public profile API, and the ordinary
+POST /operations/{id}/retry path must fail closed with
+APPLICATION_RUN_INPUT_CHANGED. The dead-letter readback must report the same
+legal refusal only after that revision, no answer is synthesized, no override
+is accepted, and no attempt or operation is created. A nonlegal profile
+revision that keeps the same legal value still allows the ordinary retry.
+"""
+from copy import deepcopy
+import json
+from pathlib import Path
+import tempfile
+import unittest
+
+from fastapi.testclient import TestClient
+from sqlalchemy import select, update
+
+from apps.api.main import create_app
+from fixtures.mock_server import fixture_server
+from packages.persistence import models as m
+from packages.persistence.store import Store
+from services.discovery.pipeline import discover
+from services.documents.generate import prepare
+from tests.integration.test_spine import PROFILE
+from tests.integration.verified_company_fixture import verify_discovered_jobs
+
+
+PROFILE_ID = "fixture"
+REQUEST_ID = "legal-retry-ordinary"
+FIELD = "criminal_history_attestation"
+EXPLICIT = "SYNTHETIC_RETRY_LEGAL_EXPLICIT_DO_NOT_ECHO"
+REPLACEMENT = "SYNTHETIC_RETRY_LEGAL_REVISED_DO_NOT_ECHO"
+ANSWER_LABELS = {
+    "country": "Country",
+    "remote": "Remote role",
+    "fixture_question": "Approved fixture answer",
+}
+FACT_KEYS = ("fact_id", "kind", "text", "source", "confidence", "verified",
+             "user_approved")
+ANSWER_KEYS = ("id", "question", "text", "source", "confidence", "verified",
+               "user_approved")
+
+
+def profile_payload(profile):
+    payload = {
+        key: profile[key]
+        for key in ("id", "name", "email", "contact", "preferences")
+    }
+    payload["facts"] = [{
+        "id": row.get("fact_id", row["id"]),
+        "kind": row["kind"],
+        "text": row["text"],
+        "source": row["source"],
+        "confidence": row["confidence"],
+        "verified": row["verified"],
+        "user_approved": row["user_approved"],
+    } for row in profile["facts"]]
+    payload["answers"] = profile["answers"]
+    payload["expected_version"] = profile["version"]
+    return payload
+
+
+def operation_row(store, operation_id):
+    with store.engine.connect() as connection:
+        return dict(connection.execute(select(m.operations).where(
+            m.operations.c.id == operation_id,
+        )).mappings().one())
+
+
+def audit_payloads(store):
+    with store.engine.connect() as connection:
+        return [row["payload"] for row in connection.execute(select(m.audit)).mappings()]
+
+
+def semantic_rows(rows, keys):
+    return [{key: row.get(key) for key in keys} for row in rows]
+
+
+class OrdinaryLegalRetryTests(unittest.TestCase):
+    def seed(self, root):
+        store = Store(f"sqlite:///{(root / 'retry.db').as_posix()}")
+        store.migrate()
+        self.addCleanup(store.engine.dispose)
+        store.bind_workspace_mode("FIXTURE")
+        profile = deepcopy(PROFILE)
+        for row in profile["answers"]:
+            row["question"] = ANSWER_LABELS[row["id"]]
+        profile["preferences"] = {
+            **profile.get("preferences", {}), FIELD: EXPLICIT,
+        }
+        store.save_profile(profile)
+        fixture_context = fixture_server(close_connections=True)
+        origin = fixture_context.__enter__()
+        self.addCleanup(lambda: fixture_context.__exit__(None, None, None))
+        discover(store, origin, PROFILE_ID)
+        verify_discovered_jobs(store)
+        job = next(row for row in store.jobs(PROFILE_ID) if row["requisition"] == "B")
+        application_id = prepare(store, job["id"], PROFILE_ID, root)
+        with TestClient(create_app(
+            store, origin, root, operation_mode="FIXTURE",
+        )) as client:
+            queued = client.post(
+                f"/profiles/{PROFILE_ID}/applications/{application_id}/mock-run",
+                json={"submit": False, "request_id": REQUEST_ID},
+            )
+            self.assertEqual(queued.status_code, 202, queued.text)
+            self.assertEqual(queued.json()["state"], "QUEUED")
+            operation_id = queued.json()["operation_id"]
+            with store.engine.begin() as connection:
+                connection.execute(update(m.operations).where(
+                    m.operations.c.id == operation_id,
+                ).values(
+                    state="DEAD_LETTERED", error="RETRY_LIMIT", attempt_count=3,
+                    last_attempt_at="2026-12-28T00:00:00Z",
+                    dead_lettered_at="2026-12-28T00:01:00Z",
+                ))
+        return store, origin, application_id, operation_id
+
+    def dead_letter_item(self, client, operation_id):
+        listed = client.get(
+            "/operations/dead-letter-queue",
+            params={"profile_id": PROFILE_ID},
+        )
+        self.assertEqual(listed.status_code, 200, listed.text)
+        self.assertNotIn(EXPLICIT, listed.text)
+        self.assertNotIn(REPLACEMENT, listed.text)
+        item = next(
+            row for row in listed.json()["operations"]
+            if row["id"] == operation_id
+        )
+        self.assertNotIn("override", json.dumps(item).lower())
+        self.assertNotIn("manager", json.dumps(item).lower())
+        return item
+
+    def revise(self, store, origin, root, operation_id, *, value, expect_retry):
+        before_profile = store.profile(PROFILE_ID)
+        before_answers = semantic_rows(before_profile["answers"], ANSWER_KEYS)
+        before_facts = semantic_rows(before_profile["facts"], FACT_KEYS)
+        before_operation = operation_row(store, operation_id)
+        before_application = store.application(before_operation["entity_id"])
+        before_operations = store.count("worker_operations")
+        before_attempts = store.count("application_attempts")
+        with TestClient(create_app(
+            store, origin, root, operation_mode="FIXTURE",
+        )) as client:
+            # Before any legal revision the dead-letter readback must match
+            # the actual ordinary retry admission.
+            self.assertTrue(self.dead_letter_item(client, operation_id)["retryable"])
+            current = client.get(f"/profiles/{PROFILE_ID}").json()
+            payload = profile_payload(current)
+            if value is None:
+                payload["name"] = "Synthetic revised name"
+            else:
+                payload["preferences"][FIELD] = value
+            put = client.put("/profiles", json=payload)
+            self.assertEqual(put.status_code, 200, put.text)
+            self.assertNotIn(EXPLICIT, put.text)
+            store_url = store.url
+        store.engine.dispose()
+        reopened = Store(store_url)
+        try:
+            with TestClient(create_app(
+                reopened, origin, root, operation_mode="FIXTURE",
+            )) as retry_client:
+                    item = self.dead_letter_item(retry_client, operation_id)
+                    retried = retry_client.post(f"/operations/{operation_id}/retry")
+                    self.assertNotIn(EXPLICIT, retried.text)
+                    self.assertNotIn(REPLACEMENT, retried.text)
+                    self.assertNotIn("override", json.dumps(retried.json()).lower())
+                    self.assertNotIn("manager", json.dumps(retried.json()).lower())
+                    if expect_retry:
+                        self.assertEqual(retried.status_code, 202, retried.text)
+                        self.assertEqual(retried.json()["state"], "QUEUED")
+                        self.assertTrue(item["retryable"], item)
+                        self.assertNotIn("retry_blocked_reason", item)
+                    else:
+                        self.assertEqual(retried.status_code, 409, retried.text)
+                        self.assertEqual(
+                            retried.json()["detail"]["code"],
+                            "APPLICATION_RUN_INPUT_CHANGED",
+                        )
+                        self.assertFalse(item["retryable"], item)
+                        self.assertEqual(
+                            item["retry_blocked_reason"],
+                            "APPLICATION_RUN_INPUT_CHANGED",
+                        )
+                    after_operation = operation_row(reopened, operation_id)
+                    after_profile = reopened.profile(PROFILE_ID)
+                    self.assertEqual(
+                        semantic_rows(after_profile["answers"], ANSWER_KEYS),
+                        before_answers,
+                    )
+                    self.assertEqual(
+                        semantic_rows(after_profile["facts"], FACT_KEYS),
+                        before_facts,
+                    )
+                    if not expect_retry:
+                        self.assertEqual(after_operation["state"], "DEAD_LETTERED")
+                        self.assertEqual(after_operation["attempt_count"], 3)
+                        self.assertEqual(after_operation["retry_count"], 0)
+                        self.assertEqual(
+                            after_operation["params"], before_operation["params"],
+                        )
+                        self.assertEqual(
+                            reopened.application(before_application["id"]),
+                            before_application,
+                        )
+                        self.assertEqual(
+                            reopened.count("worker_operations"), before_operations,
+                        )
+                        self.assertEqual(
+                            reopened.count("application_attempts"), before_attempts,
+                        )
+                        self.assertNotIn(EXPLICIT, str(audit_payloads(reopened)))
+                        self.assertNotIn(REPLACEMENT, str(audit_payloads(reopened)))
+        finally:
+            reopened.engine.dispose()
+
+    def test_ordinary_retry_blocks_after_revised_and_withdrawn_legal_value(self):
+        for case, value in (("revised", REPLACEMENT), ("withdrawn", "")):
+            with self.subTest(case=case):
+                directory = tempfile.TemporaryDirectory(
+                    prefix=f"mjobs-legal-retry-ordinary-{case}-",
+                )
+                self.addCleanup(directory.cleanup)
+                root = Path(directory.name)
+                store, origin, _application_id, operation_id = self.seed(root)
+                self.revise(
+                    store, origin, root, operation_id,
+                    value=value, expect_retry=False,
+                )
+
+    def test_ordinary_retry_allows_nonlegal_revision_with_same_legal_value(self):
+        directory = tempfile.TemporaryDirectory(
+            prefix="mjobs-legal-retry-ordinary-control-",
+        )
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        store, origin, _application_id, operation_id = self.seed(root)
+        self.revise(
+            store, origin, root, operation_id,
+            value=None, expect_retry=True,
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
