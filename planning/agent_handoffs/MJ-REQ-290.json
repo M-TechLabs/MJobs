@@ -1,0 +1,54 @@
+{
+  "schema_version": 1,
+  "task_id": "MJ-REQ-290",
+  "objective": "Advance issue #291 locally reconciled phase/runtime acceptance with a distinct ordinary-caller mock application/confirmation proof (Refs #291, stays open)",
+  "owner": "DeepSeek Harness (task_cfe33f5ec8df)",
+  "branch": "MulattoTech/recovery-1053-291-phase",
+  "head_sha": "3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
+  "base_sha": "02354ee0c7a438a42127c30d3ac776f9a3cb4ff8",
+  "head_sha_note": "head_sha is the tested code commit; this handoff and evidence are in its docs-only child. Merge 650d44ed64b2c9659655ea170ca4cf41d3a0e5cc brought in protected main 02354ee0 while preserving dd62407c809f4a5686095e4af8c1376df56a76b9.",
+  "routing_state": "PARTIALLY_BLOCKED",
+  "next_action": "Independent exact-head review of 3ca47ca0, approved fresh-clone one-use Gitleaks scan, publication gating decision and hosted CI / required; #291 stays BLOCKED by #172/#110/#156/#173 and is not closable.",
+  "created_at": "2026-12-28T00:37:56.446971+00:00",
+  "requirements": [
+    "MJ-REQ-290"
+  ],
+  "tests": [
+    {
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_mock_application_confirmation_291.py on code commit 3ca47ca0d1876f6243f9da14781a2a0ac93c83f1: 1 passed in 9.31s (headless local mock Chromium loopback fixture only)",
+      "result": "PASS"
+    },
+    {
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_public_api_readback_291.py on code commit 3ca47ca0d1876f6243f9da14781a2a0ac93c83f1: 1 passed in 5.33s",
+      "result": "PASS"
+    },
+    {
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider tests/integration/test_e2e_acceptance_workflow_slice.py on code commit 3ca47ca0d1876f6243f9da14781a2a0ac93c83f1: 4 passed in 5.40s",
+      "result": "PASS"
+    },
+    {
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m unittest tests.unit.test_implementation_phase_readback on docs/evidence tree: 13 tests OK",
+      "result": "PASS"
+    },
+    {
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m tools.verification.implementation_phase_readback --check: PASS (23 phases, 144 criteria; 20 PASS/94 PARTIAL/3 NOT_RUN/27 BLOCKED); --require-complete exit 2",
+      "result": "PASS"
+    },
+    {
+      "command": "lock-matched catalogue/progress validate/dashboard --check/check_repository/commit_provenance/git diff --check: PASS",
+      "result": "PASS"
+    },
+    {
+      "command": "Full unit/integration/browser suite, Docker/Compose deployment validation, live public-source sweep, Gitleaks scan, hosted CI / required and independent non-author review",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "Live-only Phase U/installed/production observations and real provider/credential checks",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": [
+    "Issue #291 remains OPEN/PARTIAL: 94 criteria PARTIAL, 3 NOT_RUN, 27 BLOCKED; named open dependencies #172, #110, #156, #173.",
+    "Publication separately gated: branch unpublished; requires independent exact-head non-author review GO (DeepSeek Flash High comment-only), approved fresh-clone Gitleaks scan or CI secret-scan with one-use exact-head grant, hosted CI / required and live capacity; draft #2304 kept separate unchanged."
+  ]
+}

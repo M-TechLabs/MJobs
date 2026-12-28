@@ -531,6 +531,14 @@ class PhaseReadbackCliTests(unittest.TestCase):
         self.assertEqual(report["summary"]["phase_count"], 23)
         self.assertEqual(report["summary"]["criterion_count"], 144)
         self.assertEqual(
+            report["tested_source_commit"],
+            "3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
+        )
+        self.assertEqual(
+            report["tested_source_tree"],
+            "e53f5ad38fdf8a72f0d6cb01fe5b51cd8a24441f",
+        )
+        self.assertEqual(
             sorted(dep["issue"] for dep in report["open_dependencies"]),
             [110, 156, 172, 173],
         )
@@ -551,6 +559,26 @@ class PhaseReadbackCliTests(unittest.TestCase):
                         item["evidence"],
                     )
                     self.assertIn("03f41d965", item["gap"])
+        for phase in report["phases"]:
+            if phase["letter"] == "T":
+                for item in phase["items"]:
+                    self.assertIn(
+                        "tests/integration/test_phase_t_public_api_readback_291.py",
+                        item["evidence"],
+                    )
+                    self.assertIn(
+                        "tests/integration/test_phase_t_mock_application_confirmation_291.py",
+                        item["evidence"],
+                    )
+                    self.assertIn("headless Chromium", item["gap"])
+        self.assertTrue(any(
+            row["command"] == (
+                "python -m pytest -q -p no:cacheprovider "
+                "tests/integration/test_phase_t_mock_application_confirmation_291.py"
+            )
+            and "1 passed" in row["result"]
+            for row in report["executed_checks"]
+        ))
         incomplete = self.run_cli("--check", "--require-complete")
         self.assertEqual(incomplete.returncode, 2, incomplete.stdout + incomplete.stderr)
 

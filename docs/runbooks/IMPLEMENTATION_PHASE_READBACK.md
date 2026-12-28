@@ -66,7 +66,7 @@ reordered or invented criteria fail closed.
   any criterion is partial, else `NOT_RUN` if any criterion was not run, else
   `PASS`.
 
-## Current readback (2026-12-28, source `aa2648bb0010b0bcedb47dfa2cfc3d6a60916046`)
+## Current readback (2026-12-28, source `3ca47ca0d1876f6243f9da14781a2a0ac93c83f1`)
 
 The ledger records 23 phases and 144 criteria: 20 PASS (baseline inspection,
 architecture documentation and bounded audit items executed in the readback),
@@ -76,8 +76,8 @@ Named open dependencies are #172 (persistent browser profiles), #110 (AI and
 document/answer consumer wiring and inference), #156 (continuous pipeline and
 mock end-to-end flow) and #173 (remote authentication/authorization, edge TLS
 and session-cookie evidence). The readback source merges protected main
-`71a63bdf714d489783e10effd1dcc970a80c4e6a` through merge
-`978474ac7b08018ba70c5491fd12f88c3b9290ca` onto the preserved prior local
+`02354ee0c7a438a42127c30d3ac776f9a3cb4ff8` through merge
+`650d44ed64b2c9659655ea170ca4cf41d3a0e5cc` onto the preserved prior local
 history (including exact `dd62407c809f4a5686095e4af8c1376df56a76b9`, which
 merged protected main `8a1abcbd7c0914d3c549312a1f6c89209b14e648`). Phase T and V
 criteria cite and byte-bind the #2304 protected merge-group receipt for exact run
@@ -91,9 +91,15 @@ caller (`tests/integration/test_phase_t_public_api_readback_291.py`, 1 passed)
 exercised mock discovery, company/ATS discovery and enrollment, employer
 enumeration, dedupe, scoring, document preparation and readback through public
 JSON routes plus the real worker entrypoint, with no browser, Docker, provider
-or application submission. Neither local proof completes Phase T or replaces
-the Compose/production/live gates. The Phase W manual mock-data/dead-code
-reviews remain NOT_RUN and historical passes stay attributed to their recorded
+or application submission. A second distinct mounted-API normal caller
+(`tests/integration/test_phase_t_mock_application_confirmation_291.py`, 1 passed)
+continued a prepared synthetic mock application through the per-application
+answer review gate, a non-submitting dry run, explicit mock submission,
+confirmation readback and idempotent retry against the owned loopback fixture,
+using only headless local Chromium with no Docker, external provider or real
+submission. Neither local proof completes Phase T or replaces the
+Compose/production/live gates. The Phase W manual mock-data/dead-code reviews
+remain NOT_RUN and historical passes stay attributed to their recorded
 revisions, not this readback source.
 
 Issue #291 stays open. Do not promote canonical matrix result, close the issue or
