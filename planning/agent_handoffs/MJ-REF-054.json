@@ -1,20 +1,20 @@
 {
   "schema_version": 1,
   "task_id": "MJ-REF-054",
-  "objective": "Finish #465/MJ-REF-054 through canonical PR #2350: close the reopened-versioned-manifest reviewed-answer concurrency gap with implementation, regressions and exact-head evidence; hand remaining review/CI/owner gates to Lead.",
-  "owner": "DeepSeek Flash Orca worker (dispatch ctx_97b5cb3b889b)",
+  "objective": "Finish #465/MJ-REF-054 through canonical PR #2350: advance selected-artifact readback when one artifact becomes invalid while a reopened kit has unsubmitted owner edits, with implementation, regressions and exact-head evidence; hand remaining review/CI/owner gates to Lead.",
+  "owner": "DeepSeek Flash Orca worker (dispatch ctx_fb1b80e275db)",
   "branch": "MulattoTech/sweep-1255-465",
-  "head_sha": "1ca4dfd7289ca5d9df19a746275d573195ce0107",
+  "head_sha": "7cd6be28a4a1b6d6ee1ab6f97e18b78a51e9ca15",
   "routing_state": "READY_FOR_REVIEW",
   "next_action": "Publish the tested source commit plus this kit-specific evidence/handoff commit by normal non-force fast-forward to existing PR #2350 branch MulattoTech/sweep-1255-465 under current publication capacity, and update the PR body to the exact published head with Refs #465 only. Hosted CI / PR CI secret scan and CI / required on the published head, fresh independent non-author exact GO, audit-go/queue/auto-merge and issue #465 closure remain Lead/owner gates.",
   "created_at": "2026-12-27T23:07:59Z",
-  "updated_at": "2026-12-28T13:26:13Z",
+  "updated_at": "2026-12-28T14:03:00Z",
   "requirements": [
     "MJ-REF-054"
   ],
-  "tested_source_commit": "1ca4dfd7289ca5d9df19a746275d573195ce0107",
-  "tested_source_tree": "7fcb6a336e86f0923c5d93ba84737acda540830b",
-  "prior_head": "ff399ed9810706407a3f63b923c58b65fe88a903",
+  "tested_source_commit": "7cd6be28a4a1b6d6ee1ab6f97e18b78a51e9ca15",
+  "tested_source_tree": "3635467df78b703792dc6bf86e401b7bb5e68760",
+  "prior_head": "5f2135ed85f4233552f4327f81a00f4574d43372",
   "prior_no_go_head": "e4e444d8e848516872b62c1148205fc52251db78",
   "preserved_2323": {
     "folded_in": "1f65186f97297fca77e86f11b3f07f58a12c732c",
@@ -33,22 +33,24 @@
     "number": 2350,
     "state_before_update": "OPEN",
     "is_draft_before_update": false,
-    "head_before_update": "ff399ed9810706407a3f63b923c58b65fe88a903",
+    "head_before_update": "5f2135ed85f4233552f4327f81a00f4574d43372",
     "branch": "MulattoTech/sweep-1255-465",
     "closing_line": "Refs #465",
     "closing_issues_references": [],
-    "publication_note": "Normal non-force fast-forward update from ff399ed9810706407a3f63b923c58b65fe88a903; final published head is recorded in the PR body and worker_done."
+    "publication_note": "Normal non-force fast-forward update from 5f2135ed85f4233552f4327f81a00f4574d43372; final published head is recorded in the PR body and worker_done."
   },
   "current_candidate_2026_12_28": {
-    "scope": "Kit-specific API/service/component and 465 tests only: apps/api/application_kit_manifest_routes.py, services/applications/kit_manifest.py, apps/web/src/application-kit-review.tsx, apps/web/src/application-kit-review.test.tsx, tests/unit/test_application_kit_reviewed_answer_binding_465.py, tests/browser/test_application_kit_reviewed_answers_465.py.",
+    "scope": "Kit-local service/UI/465 test files only: services/applications/kit_manifest.py, apps/web/src/application-kit-review.tsx, apps/web/src/application-kit-review.test.tsx, tests/unit/test_application_kit_binding_integrity_465.py, tests/unit/test_application_kit_manifest_route_465.py, tests/integration/test_application_kit_manifest_postgres_465.py, tests/browser/test_application_kit_reviewed_answers_465.py.",
     "changes": [
-      "Added optional strict expected_manifest_version to the kit generate request; reviewed-answer preparation checks it before missing-document generation/answer export and again inside the locked manifest-persistence transaction, refusing stale concurrent prepares with 409 APPLICATION_KIT_MANIFEST_CHANGED and appending no version.",
-      "The kit-local reviewed-answer editor sends its readback manifest version when submitting reviewed answers, treats APPLICATION_KIT_MANIFEST_CHANGED with APPLICATION_KIT_INPUTS_CHANGED as stale-input refusal, clears stale review, and retains operator question/answer text.",
-      "Added reopened-manifest regressions for stale refusal and exact retry, competing export race with retained operator export text, competing append under lock with no new version, invalid values with no writes, component refusal/retained text, and mounted browser concurrent prepare refusal on a reopened manifest."
+      "Persisted-manifest readback keeps strict identity/profile/job lineage validation while isolating artifact-level document/binding failures into a safe invalid_artifacts list; still-valid selected artifacts remain exact and readable, invalid entries are not normalized, and preview readback marks only a malformed selected digest as generation_failed.",
+      "Strict manifest writes and invalid follow-up download remain 409 refusals; a valid follow-up remains downloadable beside another invalid artifact.",
+      "Kit-local UI suppresses/labels only the invalid artifact download, keeps still-valid selected artifact downloads and signed lineage visible, restores readback after APPLICATION_KIT_MANIFEST_CHANGED refusal, clears stale review and retains unsubmitted owner question/answer text.",
+      "Advanced existing SQLite/PostgreSQL safety tests and added UI plus mounted browser regressions for reopened partial invalid artifact readback with unsubmitted owner edits."
     ],
-    "red_green": "3 new Python regressions and 1 new web regression failed before the fix and passed after it; invalid-value validation and mounted browser witness retained as additional coverage.",
+    "red_green": "New SQLite reopened partial-readback regression failed baseline (409 instead of 200) and passed after the fix; route/binding/PostgreSQL safety tests advanced to verify partial readback plus strict write/follow-up refusals; new UI and mounted browser witnesses passed.",
     "evidence": [
       "docs/evidence/2026-12-27-mj-ref-054-application-kit-acceptance.md",
+      "docs/evidence/2026-12-28-mj-ref-054-partial-readback.json",
       "docs/evidence/2026-12-28-mj-ref-054-manifest-version-conflict.json",
       "docs/evidence/2026-12-28-mj-ref-054-reviewed-answer-ownership.json",
       "docs/evidence/2026-12-27-mj-ref-054-application-kit-receipts.json"
@@ -56,37 +58,42 @@
     "tests": [
       {
         "command": "focused Application Kit pytest (11 files)",
-        "result": "61 passed in 103.96s"
+        "result": "62 passed in 61.40s"
       },
       {
         "command": "targeted web Vitest (5 kit files + application-answer-matching-root-retry.test.tsx)",
-        "result": "6 files / 65 tests passed in 37.61s"
+        "result": "6 files / 66 tests passed in 27.80s"
       },
       {
         "command": "npm --prefix apps/web run build",
-        "result": "PASS in 1.58s (typecheck + Vite; dist/assets/index-CnFFkk7O.js 1,842.16 kB)"
+        "result": "PASS in 337 ms (typecheck + Vite; dist/assets/index-D6XKLzkD.js 1,842.52 kB)"
       },
       {
-        "command": "mounted headless Chromium under named slot lease (9 tests)",
-        "result": "9 passed in 75.97s; slot-1 claimed 2026-12-28T13:22:16Z and released test_exit=0"
+        "command": "mounted headless Chromium under named slot lease (10 tests)",
+        "result": "10 passed in 84.10s; slot-1 claimed 2026-12-28T14:00:13Z and released test_exit=0"
       },
       {
         "command": "guarded disposable PostgreSQL 17 fixture (test_application_kit_manifest_postgres_465.py)",
-        "result": "4 passed, 6 subtests passed in 12.14s; fixture mjobs-fixture-ea36622a4968 disposed; guard audit exit 0 and empty"
+        "result": "4 passed, 6 subtests passed in 8.15s; fixture mjobs-fixture-985ab4db1e96 disposed; guard audit exit 0 and empty"
       },
       {
         "command": "affected state-machine/preview regression",
-        "result": "37 passed, 620 subtests passed in 14.36s"
+        "result": "37 passed, 620 subtests passed in 12.74s"
       },
       {
         "command": "catalogue/progress validate/dashboard check/diff check/commit provenance",
-        "result": "PASS / PASS / CURRENT / PASS / PASS (6 source files on 1ca4dfd7)"
+        "result": "PASS / PASS / CURRENT / PASS / PASS (7 source files on 7cd6be28a)"
       },
       {
         "command": "hosted CI / PR CI secret scan / independent exact-head review / full suites / Redis/RQ / live provider-ATS-deployment",
         "result": "NOT_RUN; remaining gates"
       }
     ]
+  },
+  "historical_candidate_2026_12_28": {
+    "source_commit": "1ca4dfd7289ca5d9df19a746275d573195ce0107",
+    "docs_commit": "5f2135ed85f4233552f4327f81a00f4574d43372",
+    "note": "Reopened-manifest reviewed-answer version fence and retained operator text; preserved intact."
   },
   "mj_req_137_chronology": {
     "db234fbbe19f14575f0f0a992c598088c47ee01e": "CAPABILITY_MATRIX shows MJ-REQ-137 PARTIAL",
@@ -98,26 +105,28 @@
   "original_receipts": {
     "path": "docs/evidence/2026-12-27-mj-ref-054-application-kit-receipts.json",
     "prior_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-reviewed-answer-ownership.json",
-    "new_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-manifest-version-conflict.json"
+    "manifest_version_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-manifest-version-conflict.json",
+    "new_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-partial-readback.json"
   },
   "held_paths_verification": {
     "slice_changed_paths": [
-      "apps/api/application_kit_manifest_routes.py",
       "apps/web/src/application-kit-review.test.tsx",
       "apps/web/src/application-kit-review.tsx",
       "services/applications/kit_manifest.py",
       "tests/browser/test_application_kit_reviewed_answers_465.py",
-      "tests/unit/test_application_kit_reviewed_answer_binding_465.py"
+      "tests/integration/test_application_kit_manifest_postgres_465.py",
+      "tests/unit/test_application_kit_binding_integrity_465.py",
+      "tests/unit/test_application_kit_manifest_route_465.py"
     ],
-    "shared_endpoint_supporting_document_source_graph_paths_changed": [],
+    "excluded_paths_touched": [],
     "apps_web_main_tsx_unchanged": true,
-    "named_holds_observed_heads": {
-      "2299": "05117977e308b805777bc0f51481da30f3c80196",
-      "2269": "a22be4973abbca424adfd6c38a4ade6c6cfe6077",
-      "2019": "8b0b21aa00017b79a66465cfc29b7d2a3b32c442",
-      "2205": "8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5"
-    },
-    "pr_2205_ordering_boundary": "Held PR #2205 and its answer-approval ordering were left untouched; the kit_manifest change adds only the optional expected manifest version fence for reviewed-answer kit preparation."
+    "named_holds_preserved": [
+      2299,
+      2269,
+      2019,
+      2205
+    ],
+    "pr_2205_ordering_boundary": "Held PR #2205 and its answer-approval ordering were left untouched; kit_manifest changed only manifest readback validation/invalid_artifacts reporting for kit artifacts."
   },
   "matrix_overlap": {
     "file": "planning/REFERENCE_GAP_MATRIX.json",

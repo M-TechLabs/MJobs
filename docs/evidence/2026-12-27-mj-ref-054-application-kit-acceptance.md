@@ -1,10 +1,72 @@
 # Acceptance evidence: #465 / MJ-REF-054 Application Kit
 
-## 2026-12-28 manifest-version concurrency continuation (current record)
+## 2026-12-28 partial selected-artifact readback continuation (current record)
 
 This section supersedes the prior candidate sections below as the current
 candidate record while preserving their tested revisions and history. Canonical
 ready PR #2350 now carries exact tested source revision
+`7cd6be28a4a1b6d6ee1ab6f97e18b78a51e9ca15` (tree
+`3635467df78b703792dc6bf86e401b7bb5e68760`) on `MulattoTech/sweep-1255-465`,
+following prior head `5f2135ed85f4233552f4327f81a00f4574d43372`.
+
+This kit-local continuation advances selected-artifact readback when one
+selected/persisted artifact becomes invalid while a reopened kit has
+unsubmitted owner edits:
+
+- Persisted-manifest readback still verifies signed manifest identity,
+  profile/job lineage and artifact key structure strictly, but no longer
+  refuses every selected artifact when one artifact fails document/binding
+  verification. It returns all recorded lineage fields and unchanged
+  still-valid selected artifacts with a top-level `invalid_artifacts` list;
+  the invalid artifact entry is never normalized or made downloadable by the
+  UI. Preview readback marks only the malformed selected document/answer
+  export digest as `generation_failed` instead of refusing all artifacts.
+- Strict write paths (manifest append/prepare) still require every artifact
+  and refuse `409 APPLICATION_KIT_MANIFEST_CHANGED` when the latest persisted
+  manifest has an invalid artifact; invalid follow-up download remains a 409
+  refusal while a still-valid follow-up remains downloadable beside another
+  invalid artifact.
+- The kit-local UI recognizes `invalid_artifacts`, suppresses downloads and
+  labels only the invalid artifact as failed integrity check, retains
+  still-valid selected artifact downloads and signed version lineage, and
+  restores that readback after an `APPLICATION_KIT_MANIFEST_CHANGED` refusal
+  while clearing stale review and retaining unsubmitted owner question/answer
+  text.
+- Baseline reproduction failed before the fix: the new SQLite reopened
+  partial-readback test returned 409 instead of 200 with still-valid
+  selected artifacts. Existing manifest route/binding/PostgreSQL safety tests
+  were advanced to verify partial readback, non-normalized invalid artifact
+  entries, retained lineage and strict write/follow-up refusals.
+
+Exact-head commands and results on
+`7cd6be28a4a1b6d6ee1ab6f97e18b78a51e9ca15`:
+
+| Command | Result |
+| --- | --- |
+| Lock-matched Python preflight (`prepare-worker-python.ps1`, exact expected head) | PASS: isolated Python 3.12.10, `pip check` clean |
+| Focused kit pytest (11 files, including advanced safety tests and new partial readback test) | 62 passed in 61.40s |
+| Targeted web Vitest (5 kit files + `application-answer-matching-root-retry.test.tsx`) | 6 files / 66 tests passed in 27.80s |
+| `npm --prefix apps/web run build` | PASS in 337 ms; typecheck + Vite; `dist/assets/index-D6XKLzkD.js` 1,842.52 kB; existing chunk advisory only |
+| Affected state-machine/preview regression | 37 passed, 620 subtests passed in 12.74s |
+| Mounted headless Chromium under named slot lease (10 tests including reopened partial invalid artifact readback with unsubmitted owner edits) | 10 passed in 84.10s; slot-1 claimed at 2026-12-28T14:00:13Z and released with exit 0; loopback-only synthetic SQLite; screenshot dir unset; no containers/Redis/live provider |
+| Guarded disposable PostgreSQL 17 (`python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_kit_manifest_postgres_465.py`) | 4 passed, 6 subtests passed in 8.15s; fixture `mjobs-fixture-985ab4db1e96`, container `65836fad73ae01ae015ea84ab441b1aadf05e5e3bef172a1c30c1422df2d2e7a`, image `sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f` on `127.0.0.1:56818`; disposed; guard audit exit 0 and empty |
+| Catalogue, progress validate, progress_dashboard check, `git diff --check`, `commit_provenance --commit 7cd6be28a` | PASS / PASS / CURRENT / PASS / PASS (7 source files) |
+
+Details and receipts: `docs/evidence/2026-12-28-mj-ref-054-partial-readback.json`.
+Owned only kit-local service/UI/465 test paths; no #148 generator, #1 readback,
+supporting-documents, shared endpoint, source-graph or unrelated inherited path
+changed. Named holds #2299, #2269, #2019 and #2205 remain untouched, and the
+PR #2205 ordering boundary was preserved. Hosted CI / PR secret scan, fresh
+independent non-author exact GO, audit-go/queue/auto-merge and issue #465
+closure remain Lead/owner gates; external submission stays OFF and
+full/Redis/RQ/live-provider checks remain NOT_RUN. Prior 2026-12-28
+manifest-version concurrency, reviewed-answer ownership and 2026-12-27
+chronology sections below remain as superseded historical candidate records.
+
+## Prior manifest-version concurrency continuation (2026-12-28, superseded as current record)
+
+This section records the prior continuation and supersedes the earlier
+candidate sections below. Canonical ready PR #2350 carried exact tested source revision
 `1ca4dfd7289ca5d9df19a746275d573195ce0107` (tree
 `7fcb6a336e86f0923c5d93ba84737acda540830b`) on `MulattoTech/sweep-1255-465`,
 following prior head `ff399ed9810706407a3f63b923c58b65fe88a903`. Live main
