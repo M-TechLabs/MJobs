@@ -404,7 +404,7 @@ def _candidate_rows(store, profile_id: str, *, day: date, timezone_name: str,
         unknowns = [value for value in missing if isinstance(value, str)] if isinstance(missing, list) else []
         if not evidence:
             unknowns.append("Source posting evidence is unavailable.")
-        elif not any(item.get("posted_at") for item in evidence):
+        elif any(not item.get("posted_at") for item in evidence):
             unknowns.append("The source-reported posted date is unknown.")
         selected.append({
             "id": job_id,

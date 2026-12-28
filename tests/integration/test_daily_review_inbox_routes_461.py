@@ -1801,6 +1801,164 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(self._read_state(), before_read)
         self._assert_no_application_or_operation_side_effect()
 
+    def test_mixed_source_date_claims_replay_with_durable_review_and_policy_change(self):
+        job_id = "mixed-claims"
+        matched_at = "2026-12-14T15:05:00+00:00"
+        self._add_match_event_job(job_id, "Mixed Claims Role", matched_at=matched_at)
+        profile_b = self.store.profile("profile-b")
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.insert(), {
+                "id": f"match-profile-b-{job_id}", "job_id": job_id,
+                "profile_id": "profile-b", "profile_version": profile_b["version"],
+                "score": 75, "missing": ["salary not provided"],
+                "components": {"matched": ["Python matches approved evidence"]},
+            })
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-b",
+                                job_id, profile_b["version"]),
+                "entity_id": "profile-b", "action": "MATCH_SCORED",
+                "payload": {"job_id": job_id, "profile_version": profile_b["version"]},
+                "timestamp": matched_at,
+            })
+            connection.execute(m.postings.insert(), [
+                {
+                    "id": "mixed-posting-a", "job_id": job_id,
+                    "source": "Mixed Board A", "source_job_id": "mixed-source-a",
+                    "source_url": "https://jobs.example.invalid/mixed-a",
+                    "application_url": "https://jobs.example.invalid/mixed-a",
+                    "raw": {"posted_at": "2026-12-14"},
+                    "fetched_at": "2026-12-14T14:00:00Z",
+                },
+                {
+                    "id": "mixed-posting-b", "job_id": job_id,
+                    "source": "Mixed Board B", "source_job_id": "mixed-source-b",
+                    "source_url": "https://jobs.example.invalid/mixed-b",
+                    "application_url": "https://jobs.example.invalid/mixed-b",
+                    "raw": {"posted_at": {"unexpected": True}},
+                    "fetched_at": "2026-12-14T14:05:00Z",
+                },
+            ])
+
+        before_read = self._read_state()
+        first = self._get("profile-a")
+        second = self._get("profile-a")
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json(), second.json())
+        first_items = first.json()["items"]
+        self.assertEqual([item["job_id"] for item in first_items].count(job_id), 1)
+        item = next(item for item in first_items if item["job_id"] == job_id)
+        self.assertEqual(item["match_rationale"], ["Mixed Claims Role"])
+        self.assertEqual({source["source"]: source for source in item["source_evidence"]}, {
+            "Mixed Board A": {
+                "source": "Mixed Board A",
+                "url": "https://jobs.example.invalid/mixed-a",
+                "posted_at": "2026-12-14",
+            },
+            "Mixed Board B": {
+                "source": "Mixed Board B",
+                "url": "https://jobs.example.invalid/mixed-b",
+                "posted_at": None,
+            },
+        })
+        self.assertEqual(item["unknowns"], [
+            "The source-reported posted date is unknown.",
+        ])
+        self.assertEqual(self._read_state(), before_read)
+        self._assert_no_application_or_operation_side_effect()
+
+        reviewed = self._decision(
+            "profile-a", status="REVIEWED", request_id="mixed-review-1",
+            job_id=job_id,
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        events = self._decision_event_state()
+        self.assertEqual(len(events), 1)
+        self.assertNotIn(
+            job_id, [item["job_id"] for item in self._get("profile-a").json()["items"]],
+        )
+        replay = self._decision(
+            "profile-a", status="REVIEWED", request_id="mixed-review-1",
+            job_id=job_id,
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), reviewed.json())
+        conflict = self._decision(
+            "profile-a", status="SNOOZED", request_id="mixed-review-1",
+            job_id=job_id, snooze_until="2026-12-15T06:00:00Z",
+        )
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+        self.assertEqual(conflict.json()["detail"]["code"], "DAILY_REVIEW_REQUEST_CONFLICT")
+        self.assertEqual(self._decision_event_state(), events)
+
+        def mixed_item_from_profile_b():
+            response = self._get("profile-b")
+            self.assertEqual(response.status_code, 200, response.text)
+            matches = [
+                item for item in response.json()["items"] if item["job_id"] == job_id
+            ]
+            self.assertEqual(len(matches), 1)
+            return matches[0]
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.postings.update().where(
+                m.postings.c.id == "mixed-posting-b",
+            ).values(raw={"posted_at": "2026-12-15", "date_posted": "2026-12-14"}))
+        changed = mixed_item_from_profile_b()
+        self.assertEqual(
+            {source["source"]: source["posted_at"] for source in changed["source_evidence"]},
+            {"Mixed Board A": "2026-12-14", "Mixed Board B": "2026-12-15"},
+        )
+        self.assertNotIn(
+            "The source-reported posted date is unknown.", changed["unknowns"],
+        )
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.postings.update().where(
+                m.postings.c.id == "mixed-posting-b",
+            ).values(raw={"posted_at": {"unexpected": True}}))
+            connection.execute(m.jobs.update().where(
+                m.jobs.c.id == job_id,
+            ).values(attributes={"reported_posted_at": "2026-12-16T09:00:00+00:00"}))
+        fallback = mixed_item_from_profile_b()
+        self.assertEqual(
+            {source["source"]: source["posted_at"] for source in fallback["source_evidence"]},
+            {
+                "Mixed Board A": "2026-12-14",
+                "Mixed Board B": "2026-12-16T09:00:00+00:00",
+            },
+        )
+        self.assertNotIn(
+            "The source-reported posted date is unknown.", fallback["unknowns"],
+        )
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.postings.update().where(
+                m.postings.c.id == "mixed-posting-b",
+            ).values(raw={"posted_at": "not-a-date"}))
+            connection.execute(m.jobs.update().where(
+                m.jobs.c.id == job_id,
+            ).values(attributes={"reported_posted_at": "not-a-date"}))
+        unusable = mixed_item_from_profile_b()
+        self.assertEqual(
+            {source["source"]: source["posted_at"] for source in unusable["source_evidence"]},
+            {"Mixed Board A": "2026-12-14", "Mixed Board B": None},
+        )
+        self.assertIn(
+            "The source-reported posted date is unknown.", unusable["unknowns"],
+        )
+
+        self.assertNotIn(
+            job_id, [item["job_id"] for item in self._get("profile-a").json()["items"]],
+        )
+        final_replay = self._decision(
+            "profile-a", status="REVIEWED", request_id="mixed-review-1",
+            job_id=job_id,
+        )
+        self.assertEqual(final_replay.status_code, 200, final_replay.text)
+        self.assertEqual(final_replay.json(), reviewed.json())
+        self.assertEqual(self._decision_event_state(), events)
+        self._assert_no_application_or_operation_side_effect()
+
 
 if __name__ == "__main__":
     unittest.main()
