@@ -13,7 +13,8 @@ from services.applications.run_requests import application_retry_blocker
 MARKER = "SYNTHETIC_RETRY_LEGAL_VALUE_DO_NOT_ECHO"
 
 
-def _legacy_operation_connection(*, pinned, current):
+def _legacy_operation_connection(*, pinned, current, operation_params=None,
+                                 insert_versions=True):
     """Return a connection with one synthetic legacy APPLY_MOCK queue row."""
     engine = create_engine("sqlite://")
     for table in (
@@ -27,12 +28,13 @@ def _legacy_operation_connection(*, pinned, current):
         id="synthetic", name="Synthetic", email="synthetic@example.invalid",
         version=current["version"],
     ))
-    rows = (pinned, current) if pinned["version"] != current["version"] else (current,)
-    for row in rows:
-        connection.execute(m.profile_versions.insert().values(
-            id=f"row-{row['version']}", profile_id="synthetic",
-            version=row["version"], contact=row["contact"], answers=[],
-        ))
+    if insert_versions:
+        rows = (pinned, current) if pinned["version"] != current["version"] else (current,)
+        for row in rows:
+            connection.execute(m.profile_versions.insert().values(
+                id=f"row-{row['version']}", profile_id="synthetic",
+                version=row["version"], contact=row["contact"], answers=[],
+            ))
     connection.execute(m.routes.insert().values(
         id="route-1", job_id="job-1", company_id="company-1",
         provider="mock-ats", tenant="example", requisition="B",
@@ -45,15 +47,17 @@ def _legacy_operation_connection(*, pinned, current):
     ))
     connection.execute(m.operations.insert().values(
         id="op-1", kind="APPLY_MOCK", entity_id="app-1",
-        params={"submit": False}, state="DEAD_LETTERED",
+        params=operation_params or {"submit": False},
+        state="DEAD_LETTERED",
         updated_at="2026-01-01T00:00:00Z",
     ))
     return engine, connection, transaction
 
 
-def _blocker(*, pinned, current):
+def _blocker(*, pinned, current, operation_params=None, insert_versions=True):
     engine, connection, transaction = _legacy_operation_connection(
-        pinned=pinned, current=current,
+        pinned=pinned, current=current, operation_params=operation_params,
+        insert_versions=insert_versions,
     )
     try:
         operation = dict(connection.execute(m.operations.select().where(
@@ -108,3 +112,26 @@ def test_nonlegal_profile_change_with_same_legal_value_allows_retry():
             "criminal_history_attestation", MARKER)},
     )
     assert blocker is None
+
+
+def test_legacy_outbox_missing_version_snapshot_remains_retryable():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v2", "contact": {}},
+        operation_params={"request_id": "legacy-outbox"},
+        insert_versions=False,
+    )
+    assert blocker is None
+
+
+def test_contracted_run_missing_version_snapshot_blocks_retry():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v2", "contact": {}},
+        operation_params={
+            "request_id": "contracted-run", "submit": False,
+            "run_contract_version": 1,
+        },
+        insert_versions=False,
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"

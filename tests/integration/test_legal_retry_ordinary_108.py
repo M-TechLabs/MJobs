@@ -11,9 +11,11 @@ revision that keeps the same legal value still allows the ordinary retry.
 """
 from copy import deepcopy
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
+from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
@@ -24,8 +26,10 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
+from workers.tasks import execute_operation
 
 
 PROFILE_ID = "fixture"
@@ -80,7 +84,7 @@ def semantic_rows(rows, keys):
 
 
 class OrdinaryLegalRetryTests(unittest.TestCase):
-    def seed(self, root):
+    def seed(self, root, *, record_reviews=False):
         store = Store(f"sqlite:///{(root / 'retry.db').as_posix()}")
         store.migrate()
         self.addCleanup(store.engine.dispose)
@@ -99,6 +103,8 @@ class OrdinaryLegalRetryTests(unittest.TestCase):
         verify_discovered_jobs(store)
         job = next(row for row in store.jobs(PROFILE_ID) if row["requisition"] == "B")
         application_id = prepare(store, job["id"], PROFILE_ID, root)
+        if record_reviews:
+            record_mock_slot_reviews(store, application_id, origin)
         with TestClient(create_app(
             store, origin, root, operation_mode="FIXTURE",
         )) as client:
@@ -244,6 +250,184 @@ class OrdinaryLegalRetryTests(unittest.TestCase):
             store, origin, root, operation_id,
             value=None, expect_retry=True,
         )
+
+    def test_retry_admission_then_revoked_approved_fact_withholds_unsafe_write(self):
+        directory = tempfile.TemporaryDirectory(
+            prefix="mjobs-legal-retry-approved-fact-",
+        )
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        store, origin, application_id, operation_id = self.seed(
+            root, record_reviews=True,
+        )
+        before_profile = store.profile(PROFILE_ID)
+        before_facts = semantic_rows(before_profile["facts"], FACT_KEYS)
+        before_answers = semantic_rows(before_profile["answers"], ANSWER_KEYS)
+        with TestClient(create_app(
+            store, origin, root, operation_mode="FIXTURE",
+        )) as client:
+            retried = client.post(f"/operations/{operation_id}/retry")
+            self.assertEqual(retried.status_code, 202, retried.text)
+            self.assertEqual(retried.json()["state"], "QUEUED")
+            current = client.get(f"/profiles/{PROFILE_ID}").json()
+            payload = profile_payload(current)
+            payload["facts"] = [
+                {**row, "user_approved": False} if row["id"] == "python" else row
+                for row in payload["facts"]
+            ]
+            put = client.put("/profiles", json=payload)
+            self.assertEqual(put.status_code, 200, put.text)
+            before_operation = operation_row(store, operation_id)
+            before_application = store.application(application_id)
+            before_operations = store.count("worker_operations")
+            before_attempts = store.count("application_attempts")
+            store_url = store.url
+        store.engine.dispose()
+        reopened = Store(store_url)
+        try:
+            with patch.dict(os.environ, {
+                "MJOBS_OPERATION_MODE": "FIXTURE",
+                "MJOBS_DATABASE_URL": reopened.url,
+                "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+                "MJOBS_MOCK_ORIGIN": origin,
+                "MJOBS_OUTPUT_DIR": str(root),
+            }), patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("adapter must not start"),
+            ) as adapter, patch(
+                "services.applications.mock_adapter.sync_playwright",
+                side_effect=AssertionError("browser must not start"),
+            ) as browser:
+                result = execute_operation(operation_id)
+            adapter.assert_not_called()
+            browser.assert_not_called()
+            self.assertEqual(result["status"], "BLOCKED", result)
+            self.assertEqual(
+                result["failure"]["code"], "APPLICATION_RUN_INPUT_CHANGED",
+            )
+            after_operation = operation_row(reopened, operation_id)
+            self.assertEqual(after_operation["state"], "BLOCKED")
+            self.assertEqual(
+                after_operation["error"], "APPLICATION_RUN_INPUT_CHANGED",
+            )
+            self.assertEqual(after_operation["params"], before_operation["params"])
+            self.assertEqual(
+                after_operation["retry_count"], before_operation["retry_count"],
+            )
+            self.assertEqual(
+                reopened.application(application_id), before_application,
+            )
+            self.assertEqual(
+                reopened.count("worker_operations"), before_operations,
+            )
+            self.assertEqual(
+                reopened.count("application_attempts"), before_attempts,
+            )
+            current_profile = reopened.profile(PROFILE_ID)
+            current_facts = {
+                row["fact_id"]: row for row in current_profile["facts"]
+            }
+            self.assertEqual(set(current_facts), {"python", "sql"})
+            self.assertIs(current_facts["python"]["user_approved"], False)
+            self.assertIs(current_facts["sql"]["user_approved"], True)
+            self.assertEqual(
+                semantic_rows(current_profile["answers"], ANSWER_KEYS),
+                before_answers,
+            )
+            pinned = reopened.profile(
+                PROFILE_ID, before_application["profile_version"],
+            )
+            self.assertEqual(
+                semantic_rows(pinned["facts"], FACT_KEYS), before_facts,
+            )
+            self.assertNotIn("override", json.dumps(result).lower())
+            self.assertNotIn("manager", json.dumps(result).lower())
+        finally:
+            reopened.engine.dispose()
+
+    def test_retry_admission_then_withdrawn_legal_value_withholds_unsafe_write(self):
+        directory = tempfile.TemporaryDirectory(
+            prefix="mjobs-legal-retry-admitted-withdrawal-",
+        )
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        store, origin, application_id, operation_id = self.seed(root)
+        before_profile = store.profile(PROFILE_ID)
+        before_facts = semantic_rows(before_profile["facts"], FACT_KEYS)
+        before_answers = semantic_rows(before_profile["answers"], ANSWER_KEYS)
+        with TestClient(create_app(
+            store, origin, root, operation_mode="FIXTURE",
+        )) as client:
+            retried = client.post(f"/operations/{operation_id}/retry")
+            self.assertEqual(retried.status_code, 202, retried.text)
+            self.assertEqual(retried.json()["state"], "QUEUED")
+            current = client.get(f"/profiles/{PROFILE_ID}").json()
+            payload = profile_payload(current)
+            payload["preferences"][FIELD] = ""
+            put = client.put("/profiles", json=payload)
+            self.assertEqual(put.status_code, 200, put.text)
+            self.assertNotIn(EXPLICIT, put.text)
+            before_operation = operation_row(store, operation_id)
+            before_application = store.application(application_id)
+            before_operations = store.count("worker_operations")
+            before_attempts = store.count("application_attempts")
+            store_url = store.url
+        store.engine.dispose()
+        reopened = Store(store_url)
+        try:
+            with patch.dict(os.environ, {
+                "MJOBS_OPERATION_MODE": "FIXTURE",
+                "MJOBS_DATABASE_URL": reopened.url,
+                "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+                "MJOBS_MOCK_ORIGIN": origin,
+                "MJOBS_OUTPUT_DIR": str(root),
+            }), patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("adapter must not start"),
+            ) as adapter, patch(
+                "services.applications.mock_adapter.sync_playwright",
+                side_effect=AssertionError("browser must not start"),
+            ) as browser:
+                result = execute_operation(operation_id)
+            adapter.assert_not_called()
+            browser.assert_not_called()
+            self.assertEqual(result["status"], "BLOCKED", result)
+            self.assertEqual(
+                result["failure"]["code"], "APPLICATION_RUN_INPUT_CHANGED",
+            )
+            after_operation = operation_row(reopened, operation_id)
+            self.assertEqual(after_operation["state"], "BLOCKED")
+            self.assertEqual(
+                after_operation["error"], "APPLICATION_RUN_INPUT_CHANGED",
+            )
+            self.assertEqual(after_operation["params"], before_operation["params"])
+            self.assertEqual(
+                after_operation["retry_count"], before_operation["retry_count"],
+            )
+            self.assertEqual(
+                reopened.application(application_id), before_application,
+            )
+            self.assertEqual(
+                reopened.count("worker_operations"), before_operations,
+            )
+            self.assertEqual(
+                reopened.count("application_attempts"), before_attempts,
+            )
+            current_profile = reopened.profile(PROFILE_ID)
+            self.assertEqual(current_profile["preferences"][FIELD], "")
+            self.assertEqual(
+                semantic_rows(current_profile["answers"], ANSWER_KEYS),
+                before_answers,
+            )
+            self.assertEqual(
+                semantic_rows(current_profile["facts"], FACT_KEYS),
+                before_facts,
+            )
+            self.assertNotIn(EXPLICIT, str(audit_payloads(reopened)))
+            self.assertNotIn("override", json.dumps(result).lower())
+            self.assertNotIn("manager", json.dumps(result).lower())
+        finally:
+            reopened.engine.dispose()
 
 
 if __name__ == "__main__":
