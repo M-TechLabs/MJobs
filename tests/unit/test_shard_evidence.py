@@ -13,7 +13,7 @@ import pytest
 import yaml
 
 from fixtures.postgres_ci_template import require_template_inputs
-from tools.ci.check_repository import HEAVY_SCOPE_JOB_CONDITION
+from tools.ci.check_repository import WORKER_JOB_CONDITION
 from tools.ci.changed_scope import heavy_job_should_run
 from tools.ci.integration_split import CLOCK_FILES, RECOVERY_FILE, SPLIT_NODES
 from tools.ci.run_shard import select_files
@@ -248,8 +248,8 @@ def test_ci_matrix_preserves_documented_cap_and_required_gate():
     assert jobs["required"]["env"]["SHARD_COUNT"] == "${{ inputs.shards || '8' }}"
     assert jobs["required"]["name"] == "Integration / PostgreSQL and Redis"
     assert jobs["required"]["needs"] == ["changes", "shard"]
-    assert jobs["shard"]["if"] == HEAVY_SCOPE_JOB_CONDITION
-    assert heavy_job_should_run("pull_request", draft=False, heavy=True, audit_go=True)
+    assert jobs["shard"]["if"] == WORKER_JOB_CONDITION
+    assert not heavy_job_should_run("pull_request", draft=False, heavy=True)
     assert not heavy_job_should_run("pull_request", draft=False, heavy=False)
     assert heavy_job_should_run("merge_group", draft=False, heavy=True)
     assert heavy_job_should_run("merge_group", draft=False, heavy=False)

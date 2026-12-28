@@ -183,6 +183,20 @@ class _ObservedContext:
                 </script>"""
                 route.fulfill(response=response, body=response.text() + script)
                 return
+            if (self._recorder.mutation == "confirmation_required_empty"
+                    and request.method == "POST" and "/ats/review/" in request.url):
+                response = route.fetch()
+                script = """<script>
+                const requiredFixtureAnswer = document.querySelector('[name="answer"]');
+                requiredFixtureAnswer.addEventListener("input", () => {
+                  const applicationId = document.querySelector('[name="application_id"]');
+                  if (applicationId) {
+                    applicationId.value = "";
+                  }
+                });
+                </script>"""
+                route.fulfill(response=response, body=response.text() + script)
+                return
             if (self._recorder.mutation == "confirmation_auth"
                     and request.method == "POST" and "/ats/review/" in request.url):
                 response = route.fetch()
@@ -696,6 +710,9 @@ class MockApplicationValidation135Tests(unittest.TestCase):
             with self.subTest(mutation=mutation):
                 tampered = self._run_flow(mutation=mutation)
                 self.assertIsInstance(tampered["error"], ApplicationValidationError)
+                self.assertEqual(
+                    str(tampered["error"]),
+                    "Mock submitted payload validation failed")
                 self.assertEqual(tampered["application"]["state"],
                                  "SUBMISSION_UNCONFIRMED")
                 self.assertEqual(tampered["request_counts"],
@@ -763,6 +780,36 @@ class MockApplicationValidation135Tests(unittest.TestCase):
                     self.assertIsInstance(run["error"], ApplicationValidationError)
                     if mutation in {"required_empty", "mandatory_error"}:
                         self.assertEqual(str(run["error"]), "Mock form validation failed")
+                    else:
+                        self.assertEqual(
+                            str(run["error"]),
+                            "Mock submitted payload validation failed")
+
+    def test_readback_identity_gate_and_confirmation_required_field_gate(self):
+        # Post-autofill identity/contact changes are rejected by the pre-click
+        # readback validator itself, before the review payload guard can run.
+        identity = self._run_flow(mutation="contact")
+        self.assertIsInstance(identity["error"], ApplicationValidationError)
+        self.assertEqual(
+            str(identity["error"]), "Mock identity or contact validation failed")
+        self.assertEqual(identity["application"]["state"], "REVIEW_REQUIRED")
+        self.assertEqual(identity["request_counts"], {"review": 0, "submit": 0})
+        self.assertEqual(identity["receipt"], {"status": "not_found"})
+        self.assertEqual(self._audits(identity, "SUBMITTING"), [])
+        self.assertEqual(self._audits(identity, "APPLICATION_SUBMITTED"), [])
+
+        # An empty required field on the review/confirmation stage is rejected
+        # by the confirmation validator before policy authorization or submit.
+        confirmation = self._run_flow(mutation="confirmation_required_empty")
+        self.assertIsInstance(confirmation["error"], ApplicationValidationError)
+        self.assertEqual(
+            str(confirmation["error"]), "Mock review validation failed")
+        self.assertEqual(confirmation["application"]["state"], "REVIEW_REQUIRED")
+        self.assertEqual(confirmation["request_counts"], {"review": 1, "submit": 0})
+        self.assertEqual(confirmation["receipt"], {"status": "not_found"})
+        self.assertEqual(confirmation["decisions"], [])
+        self.assertEqual(self._audits(confirmation, "SUBMITTING"), [])
+        self.assertEqual(self._audits(confirmation, "APPLICATION_SUBMITTED"), [])
 
     def test_mock_ats_blocks_payload_tampering_and_policy_denial(self):
         # 1/4/5/6: Click-time tampering of required answers or uploaded PDFs
