@@ -804,6 +804,69 @@ class CompanyPauseResumeTests(unittest.TestCase):
         self.assertIsNotNone(claimed)
         self.assertEqual(claimed["state"], "RUNNING")
 
+    def test_discover_rescore_is_company_gated_before_claim_and_mid_run(self):
+        import os
+        from unittest.mock import patch
+        from workers.operations import claim
+        from workers.tasks import (
+            _paused_discovery_operation, execute_operation,
+        )
+
+        profile_version = self.store.profile("profile-1")["version"]
+        params = {
+            "profile_version": profile_version, "rescore_only": True,
+            "request_id": "company-auto-rescore-154", "company_id": "co-a",
+        }
+        op_id = enqueue_operation(self.store, "DISCOVER", "profile-1", params)
+        pause_company(self.store, "co-a")
+        self.assertEqual(_paused_discovery_operation(self.store, op_id), COMPANY_PAUSED_CODE)
+        self.assertIsNone(claim(self.store, op_id))
+        with patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": self.store.url, "MJOBS_OPERATION_MODE": "PERSONAL",
+        }):
+            outcome = execute_operation(op_id)
+        self.assertEqual((outcome["status"], outcome["error"]), ("PAUSED", COMPANY_PAUSED_CODE))
+        with self.store.engine.connect() as conn:
+            row = conn.execute(select(m.operations).where(
+                m.operations.c.id == op_id,
+            )).mappings().one()
+        self.assertEqual((row["state"], row["attempt_count"]), ("QUEUED", 0))
+
+        resume_company(self.store, "co-a")
+
+        def pause_then_check(store, profile_id, *args, **kwargs):
+            pause_company(store, "co-a")
+            check = kwargs.get("check")
+            if check is not None:
+                check()
+            raise AssertionError("DISCOVER continued after a mid-run company pause")
+
+        with patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": self.store.url, "MJOBS_OPERATION_MODE": "PERSONAL",
+        }):
+            with patch("workers.tasks.recalculate", side_effect=pause_then_check):
+                paused = execute_operation(op_id)
+        self.assertEqual((paused["status"], paused["error_category"]),
+                         ("PAUSED", COMPANY_PAUSED_CODE))
+        with self.store.engine.connect() as conn:
+            row = conn.execute(select(m.operations).where(
+                m.operations.c.id == op_id,
+            )).mappings().one()
+            audits = list(conn.execute(
+                select(m.audit.c.action).where(m.audit.c.entity_id == op_id)
+            ).scalars())
+        self.assertEqual((row["state"], row["error"], row["attempt_count"]),
+                         ("QUEUED", COMPANY_PAUSED_CODE, 1))
+        self.assertIn("DISCOVER_PAUSED_AFTER_FAILURE", audits)
+
+        resume_company(self.store, "co-a")
+        with patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": self.store.url, "MJOBS_OPERATION_MODE": "PERSONAL",
+        }):
+            with patch("workers.tasks.recalculate", return_value=None):
+                completed = execute_operation(op_id)
+        self.assertEqual(completed["status"], "COMPLETED", completed)
+
 
 if __name__ == "__main__":
     unittest.main()

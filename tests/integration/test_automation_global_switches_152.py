@@ -194,6 +194,8 @@ class AutomationGlobalSwitchesApiTests(unittest.TestCase):
         self.assertEqual(saved.status_code, 200, saved.text)
         current = saved.json()["automation_policy"]["current"]
         self.assertEqual(current["discovery"], "OFF")
+        self.assertEqual(current["scoring"], "OFF")
+        self.assertEqual(current["form_preparation"], "OFF")
         self.assertEqual(current["application_preparation"], "OFF")
         self.assertEqual(current["document_generation"], "OFF")
         self.assertEqual(current["final_unattended_submission"]["effective"], "OFF")

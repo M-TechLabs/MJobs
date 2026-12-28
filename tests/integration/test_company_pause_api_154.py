@@ -10,17 +10,18 @@ from datetime import datetime, timezone
 import os
 from pathlib import Path
 import tempfile
+import time
 import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
 import httpx
-from sqlalchemy import func, select
+from sqlalchemy import event, func, select
 
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store
-from services.audit_history import record_company_discovered
+from services.audit_history import record_company_discovered, record_company_source_enrolled
 from services.discovery.pause import (
     COMPANY_AUTOMATION_PAUSE_ACTION,
     company_pause_state,
@@ -200,12 +201,16 @@ class CompanyPauseApi154Tests(unittest.TestCase):
             ("get", self._path("other", "acme"), None, "COMPANY_NOT_FOUND"),
             ("get", self._path("fixture", "missing-company"), None, "COMPANY_NOT_FOUND"),
             ("get", self._path("fixture", "outsider"), None, "COMPANY_NOT_FOUND"),
-            ("put", self._path("missing", "acme"), {"paused": True}, "PROFILE_NOT_FOUND"),
-            ("put", self._path("other", "acme"), {"paused": True, "reason": "Unauthorized"},
+            ("put", self._path("missing", "acme"),
+             {"paused": True, "expected_revision": 0}, "PROFILE_NOT_FOUND"),
+            ("put", self._path("other", "acme"),
+             {"paused": True, "reason": "Unauthorized", "expected_revision": 0},
              "COMPANY_NOT_FOUND"),
-            ("put", self._path("fixture", "missing-company"), {"paused": True},
+            ("put", self._path("fixture", "missing-company"),
+             {"paused": True, "expected_revision": 0},
              "COMPANY_NOT_FOUND"),
-            ("put", self._path("fixture", "outsider"), {"paused": True}, "COMPANY_NOT_FOUND"),
+            ("put", self._path("fixture", "outsider"),
+             {"paused": True, "expected_revision": 0}, "COMPANY_NOT_FOUND"),
         ]
         for method, path, body, code in refusals:
             with self.subTest(method=method, path=path):
@@ -286,6 +291,7 @@ class CompanyPauseApi154Tests(unittest.TestCase):
                 self.assertEqual(response.json(), {"detail": {"code": code}})
         for invalid_body in (
                 {"paused": "yes", "expected_revision": 1},
+                {"paused": True},
                 {"paused": True, "unknown": 1, "expected_revision": 1}):
             response = self.client.put(self._path(), json=invalid_body)
             self.assertEqual(response.status_code, 422, response.text)
@@ -436,6 +442,66 @@ class CompanyPauseApi154Tests(unittest.TestCase):
         rows = self._operation_rows()
         self.assertEqual(len(rows), 1)
         self.assertEqual((rows[0]["id"], rows[0]["state"]), (operation_id, "COMPLETED"))
+
+    def test_source_enrolled_ownership_and_bounded_primary_key_readback(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.companies.insert().values(
+                id="source-owned", name="Source Owned Synthetic",
+                domain="source-owned.example",
+            ))
+            connection.execute(m.company_sources.insert().values(
+                id="src-owned", company_id="source-owned", provider="json_feed",
+                tenant="source-owned", endpoint="https://source-owned.example/jobs",
+                discovered_automatically=False, origin="AUTO_DISCOVERED",
+            ))
+            record_company_source_enrolled(
+                connection, "fixture", "source-owned", "src-owned",
+            )
+            connection.execute(m.audit.insert(), [
+                {
+                    "id": f"unrelated-company-audit-{index}",
+                    "entity_id": f"other-{index % 7}",
+                    "action": "COMPANY_DISCOVERED",
+                    "payload": {"company_id": f"unrelated-company-{index}"},
+                    "timestamp": "2026-10-01T00:00:00Z",
+                }
+                for index in range(500)
+            ])
+
+        path = self._path("fixture", "source-owned")
+        self.assertEqual(self.client.get(path).status_code, 200)
+        self.assertEqual(self.client.get(self._path("other", "source-owned")).status_code, 404)
+
+        statements = []
+
+        def capture(_connection, _cursor, statement, _parameters, _context, _executemany):
+            statements.append(statement)
+
+        event.listen(self.store.engine, "before_cursor_execute", capture)
+        try:
+            started = time.monotonic()
+            revision = 0
+            for _ in range(8):
+                readback = self.client.get(path)
+                self.assertEqual(readback.status_code, 200, readback.text)
+                paused = self.client.put(path, json={
+                    "paused": True, "expected_revision": revision,
+                })
+                self.assertEqual(paused.status_code, 200, paused.text)
+                revision = paused.json()["revision"]
+                resumed = self.client.put(path, json={
+                    "paused": False, "expected_revision": revision,
+                })
+                self.assertEqual(resumed.status_code, 200, resumed.text)
+                revision = resumed.json()["revision"]
+            elapsed = time.monotonic() - started
+        finally:
+            event.remove(self.store.engine, "before_cursor_execute", capture)
+
+        rendered = "\n".join(statements).lower()
+        self.assertIn("audit_events.id", rendered)
+        self.assertNotIn("json_extract", rendered)
+        self.assertLess(elapsed, 5.0, f"company pause readback took {elapsed:.3f}s")
 
 
 if __name__ == "__main__":

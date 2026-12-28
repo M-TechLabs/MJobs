@@ -4,9 +4,9 @@ from __future__ import annotations
 from fastapi import APIRouter, HTTPException
 from pydantic import BaseModel, ConfigDict
 from sqlalchemy import select
-from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import models as m
+from packages.persistence.store import identity
 from services.discovery.pause import company_pause_state, pause_company, resume_company
 
 
@@ -15,13 +15,16 @@ class CompanyPauseUpdate(BaseModel):
 
     paused: bool
     reason: str | None = None
-    expected_revision: int | None = None
+    expected_revision: int
 
 
 # Same profile/company ownership used by company tracking notes and company
 # source association. Broader read-only workspace matches never grant a
-# company-wide control write.
-_ASSOCIATION_ACTIONS = ("COMPANY_DISCOVERED", "COMPANY_SOURCE_ENROLLED")
+# company-wide control write. The audit helper derives stable IDs from
+# (action, profile, subject), so ownership reads use primary-key lookups
+# instead of scanning JSON payloads on every route request.
+_COMPANY_DISCOVERED_ACTION = "COMPANY_DISCOVERED"
+_COMPANY_SOURCE_ENROLLED_ACTION = "COMPANY_SOURCE_ENROLLED"
 _ERROR_STATUS = {
     "COMPANY_NOT_FOUND": 404,
     "COMPANY_PAUSE_REVISION_CONFLICT": 409,
@@ -44,22 +47,37 @@ def _state_response(profile_id: str, state: dict) -> dict:
 
 
 def _require_owned_company(store, profile_id: str, company_id: str) -> None:
-    try:
-        store.profile(profile_id)
-    except NoResultFound:
-        raise HTTPException(404, {"code": "PROFILE_NOT_FOUND"}) from None
     with store.engine.connect() as connection:
+        if connection.execute(
+            select(m.profiles.c.id).where(m.profiles.c.id == profile_id),
+        ).scalar_one_or_none() is None:
+            raise HTTPException(404, {"code": "PROFILE_NOT_FOUND"})
         company = connection.execute(
             select(m.companies.c.id).where(m.companies.c.id == company_id),
         ).scalar_one_or_none()
+        if company is None:
+            raise HTTPException(404, {"code": "COMPANY_NOT_FOUND"})
+        source_ids = [
+            source_id for source_id in connection.execute(
+                select(m.company_sources.c.id).where(
+                    m.company_sources.c.company_id == company_id,
+                ),
+            ).scalars()
+            if isinstance(source_id, str) and source_id
+        ]
+        audit_ids = [
+            identity("profile-audit", _COMPANY_DISCOVERED_ACTION,
+                     profile_id, company_id),
+            *(
+                identity("profile-audit", _COMPANY_SOURCE_ENROLLED_ACTION,
+                         profile_id, source_id)
+                for source_id in source_ids
+            ),
+        ]
         association = connection.execute(
-            select(m.audit.c.id).where(
-                m.audit.c.entity_id == profile_id,
-                m.audit.c.action.in_(_ASSOCIATION_ACTIONS),
-                m.audit.c.payload["company_id"].as_string() == company_id,
-            ).limit(1),
+            select(m.audit.c.id).where(m.audit.c.id.in_(audit_ids)).limit(1),
         ).first()
-    if company is None or association is None:
+    if association is None:
         # Unknown and foreign companies fail closed with the same refusal.
         raise HTTPException(404, {"code": "COMPANY_NOT_FOUND"})
 

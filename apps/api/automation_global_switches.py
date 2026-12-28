@@ -21,7 +21,7 @@ class AutomationSwitchUpdate(BaseModel):
     @model_validator(mode="after")
     def require_all_switches(self):
         if self.switches.model_fields_set | {"paused"} != set(AutomationGlobalSwitches.model_fields):
-            raise ValueError("Provide all six automation switches")
+            raise ValueError("Provide all automation switches")
         return self
 
 

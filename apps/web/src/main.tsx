@@ -72,6 +72,7 @@ import { ApplicationJobTasks, JobTasks, type JobTaskApplicationOption } from './
 import { jobTasksClient } from './job-tasks-client';
 import { TaskReminderList } from './task-reminder-list';
 import { JobRiskSignalsPanel, type JobRiskSignalsResponse } from './job-risk-signals';
+import { startManualCaptureRescore } from './manual-capture-rescore';
 import { RecruiterClassificationCard, type RecruiterClassification } from './recruiter-classification';
 import {
   matchApplicationAnswers,
@@ -1592,17 +1593,18 @@ function App() {
       flushSync(()=>{setQ('');setRemote('');setProvider('');setSort('title');});
       setDetail(result.job);
       if(profileId){
-        if(result.automatic_rescore_enabled===true){
-          try{await queue('/matches',{...request(),automatic_after_capture:true});}
-          catch(error){
-            // A pause between capture and admission leaves the saved match available.
-            if(!(error instanceof Error&&'code' in error&&error.code==='AUTOMATION_DISCOVERY_DISABLED')){
-              setNotice('Job saved; match refresh failed. The capture remains in your Jobs list. Use Refresh matches to retry.');return;
-            }
-          }
-        }
         try{await showJob(result.job.id);}
         catch{setNotice('Job saved. Reopen it from your Jobs list to review its details.');return;}
+      }
+      let refreshFailure=false;
+      if(profileId&&result.automatic_rescore_enabled===true){
+        // A pause before or after admission must not hide the saved capture.
+        refreshFailure=await startManualCaptureRescore(
+          (path,init)=>api(path,init),request(),result.job.company_id,
+        );
+      }
+      if(refreshFailure){
+        setNotice('Job saved; match refresh failed. The capture remains in your Jobs list. Use Refresh matches to retry.');return;
       }
       setNotice(result.created?'Job captured and evaluated from approved profile facts. No job page was fetched.':'This capture was already saved and evaluated.');
     });

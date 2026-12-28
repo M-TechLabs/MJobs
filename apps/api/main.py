@@ -56,6 +56,7 @@ from services.discovery.search_profiles import (
     FixtureSearchUnavailable, get_fixture_search_profile, get_search_profile, list_search_profiles, save_search_profile,
 )
 from services.discovery.jobs_query_policy import JobsMembershipContext, JobsMembershipQuery, resolve_jobs_membership
+from services.discovery.pause import is_company_paused
 from services.discovery.skill_taxonomy import SKILL_TAXONOMY
 from services.documents.answers import (
     DEFAULT_ANSWER_CONFIDENCE_POLICY, get_answer_confidence_policy,
@@ -439,6 +440,7 @@ class DiscoveryBaseInput(BaseModel):
 
 class MatchRefreshInput(DiscoveryBaseInput):
     automatic_after_capture: bool = Field(default=False, strict=True)
+    company_id: str | None = Field(default=None, strict=True, min_length=1, max_length=128)
 
 
 class CollectionContractInput(BaseModel):
@@ -2177,6 +2179,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 require_profile_automation_switch(
                     store.profile(value.profile_id, connection=connection), "discovery_enabled",
                 )
+                if value.company_id and is_company_paused(connection, value.company_id):
+                    raise HTTPException(409, {"code": "COMPANY_PAUSED"})
             if connection.execute(select(m.operations.c.id).where(
                 m.operations.c.kind == "DISCOVER", m.operations.c.entity_id == value.profile_id,
                 m.operations.c.state.in_(["QUEUED", "RUNNING"]),
@@ -2188,9 +2192,12 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                 m.operations.c.state.in_(["QUEUED", "RUNNING"]),
             ).limit(1)).scalar_one_or_none():
                 raise HTTPException(409, {"code": "PROFILE_PREPARATION_IN_PROGRESS"})
-            return queued("DISCOVER", value.profile_id, {
+            rescore_params = {
                 "profile_version": version, "rescore_only": True, "request_id": value.request_id,
-            }, connection=connection)
+            }
+            if value.automatic_after_capture and value.company_id:
+                rescore_params["company_id"] = value.company_id
+            return queued("DISCOVER", value.profile_id, rescore_params, connection=connection)
 
     @app.post("/companies/discovery", status_code=202)
     def company_discovery(value: CompanyDiscoveryInput):

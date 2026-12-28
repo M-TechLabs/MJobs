@@ -113,6 +113,20 @@ def paused_company_ids(connection, company_ids):
     return paused
 
 
+def application_company_pause_reason(connection, application_id):
+    """Return COMPANY_PAUSED while the application's owning company is paused."""
+    if not isinstance(application_id, str) or not application_id:
+        return None
+    company_id = connection.execute(
+        select(m.jobs.c.company_id)
+        .join(m.applications, m.applications.c.job_id == m.jobs.c.id)
+        .where(m.applications.c.id == application_id)
+    ).scalar_one_or_none()
+    if isinstance(company_id, str) and company_id and is_company_paused(connection, company_id):
+        return COMPANY_PAUSED_CODE
+    return None
+
+
 def _next_monotonic_timestamp(previous_timestamp):
     stamp = now()
     if not isinstance(previous_timestamp, str) or not previous_timestamp:
@@ -252,6 +266,24 @@ def _company_discover_company_ids(connection, entity_id, params):
     return company_ids
 
 
+def discovery_switch_pause_reason(store, connection, entity_id, params):
+    """Return the profile Discovery switch code for a DISCOVER binding, or None."""
+    params = params if isinstance(params, dict) else {}
+    profile_ids = {entity_id}
+    listed = params.get("profile_ids")
+    if isinstance(listed, list):
+        profile_ids.update(pid for pid in listed if isinstance(pid, str) and pid)
+    for profile_id in sorted(pid for pid in profile_ids if isinstance(pid, str) and pid):
+        try:
+            profile = store.profile(profile_id, connection=connection)
+        except NoResultFound:
+            # Unknown profiles keep the existing worker validation outcome.
+            continue
+        if not discovery_profile_enabled(profile):
+            return "AUTOMATION_DISCOVERY_DISABLED"
+    return None
+
+
 def discovery_pause_reason(store, connection, kind, entity_id, params):
     """Return a pause code while a DISCOVER/COMPANY_DISCOVER/COMPANY_SOURCE_REFRESH operation's profile, source, company or search is paused."""
     if kind == "COMPANY_SOURCE_REFRESH":
@@ -279,18 +311,9 @@ def discovery_pause_reason(store, connection, kind, entity_id, params):
     if kind != "DISCOVER":
         return None
     params = params if isinstance(params, dict) else {}
-    profile_ids = {entity_id}
-    listed = params.get("profile_ids")
-    if isinstance(listed, list):
-        profile_ids.update(pid for pid in listed if isinstance(pid, str) and pid)
-    for profile_id in sorted(pid for pid in profile_ids if isinstance(pid, str) and pid):
-        try:
-            profile = store.profile(profile_id, connection=connection)
-        except NoResultFound:
-            # Unknown profiles keep the existing worker validation outcome.
-            continue
-        if not discovery_profile_enabled(profile):
-            return "AUTOMATION_DISCOVERY_DISABLED"
+    switch_pause = discovery_switch_pause_reason(store, connection, entity_id, params)
+    if switch_pause is not None:
+        return switch_pause
     # A disabled saved search is not a deferral: the run keeps its existing BLOCKED/FAILED contract.
     source_id = params.get("source_id")
     if isinstance(source_id, str) and source_id:

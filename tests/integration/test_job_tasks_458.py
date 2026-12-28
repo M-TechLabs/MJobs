@@ -241,6 +241,46 @@ class JobTasks458Tests(unittest.TestCase):
         finally:
             reopened.engine.dispose()
 
+    def test_company_pause_keeps_due_reminder_once_without_scheduling_automation(self):
+        from fastapi.testclient import TestClient
+        from apps.api.main import create_app
+        from services.discovery.pause import pause_company, resume_company
+
+        client = TestClient(create_app(self.store, "http://127.0.0.1:1", self.root,
+                                       "redis://127.0.0.1:1/0", operation_mode="FIXTURE"))
+        self.addCleanup(client.close)
+        now = datetime(2026, 10, 1, 17, tzinfo=timezone.utc)
+        task = create_job_task(self.store, "fixture", "task-job", "Review company deadline",
+                               "2026-10-01T16:55", "UTC", "company-pause-task")
+        version = self.store.profile("fixture")["version"]
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.insert().values(
+                id="company-pause-match", job_id="task-job", profile_id="fixture",
+                profile_version=version, score=75, missing=[], components={},
+            ))
+        pause_company(self.store, "task-company", reason="Synthetic company hold")
+
+        with (patch.object(scheduler_module, "schedule_due_sources", return_value={"scheduled": []}),
+              patch.object(scheduler_module, "publish_scheduler_heartbeat")):
+            first = scheduler_module.scheduler_tick(self.store, object(), at=now)
+            second = scheduler_module.scheduler_tick(self.store, object(), at=now)
+
+        self.assertEqual(first["scheduled"], [])
+        self.assertEqual(self.store.count(m.operations.name), 0)
+        pending = first["job_task_reminders"]["profiles"][0]["pending"]
+        self.assertEqual([r["task_id"] for r in pending], [task["id"]])
+        self.assertEqual(second["job_task_reminders"]["profiles"][0]["pending"], pending)
+        visible = client.get("/profiles/fixture/task-reminders")
+        self.assertEqual(visible.status_code, 200, visible.text)
+        self.assertEqual([r["reminder_id"] for r in visible.json()],
+                         [pending[0]["reminder_id"]])
+
+        resume_company(self.store, "task-company")
+        with (patch.object(scheduler_module, "schedule_due_sources", return_value={"scheduled": []}),
+              patch.object(scheduler_module, "publish_scheduler_heartbeat")):
+            resumed = scheduler_module.scheduler_tick(self.store, object(), at=now)
+        self.assertEqual(resumed["job_task_reminders"]["profiles"][0]["pending"], pending)
+
     def test_scheduler_reminder_scan_observes_quiet_hours_and_job_authority(self):
         now = datetime.now(timezone.utc).replace(second=0, microsecond=0)
         due_local = (now - timedelta(minutes=5)).astimezone(

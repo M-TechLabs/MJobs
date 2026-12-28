@@ -86,10 +86,12 @@ def automation_policy_for_profile(
         "first_run_defaults": first_run_default_automation_policy(),
         "current": {
             "discovery": _on_off(active and switches.discovery_enabled),
-            "scoring": "ON",
+            "scoring": _on_off(active),
             "resume_tailoring": _on_off(preparation_available),
             "cover_letter_generation": _on_off(preparation_available),
-            "form_preparation": _on_off(job_preferences.form_preparation_enabled),
+            "form_preparation": _on_off(
+                active and job_preferences.form_preparation_enabled,
+            ),
             "document_generation": _on_off(active and switches.document_generation_enabled),
             "application_preparation": _on_off(active and switches.application_prep_enabled),
             "final_unattended_submission": {

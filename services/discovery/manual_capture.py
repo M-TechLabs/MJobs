@@ -16,6 +16,7 @@ from services.audit_history import record_job_discovered, record_match_scored
 from services.automation.global_switches import discovery_profile_enabled
 from services.discovery.lifecycle import capture_revision
 from services.discovery.matching import score_ordinary_match
+from services.discovery.pause import is_company_paused
 from services.discovery.sources.collect import persist_posting
 from services.discovery.skill_taxonomy import extract_skills
 from services.discovery.requirement_parsers import parse_certifications, parse_skill_requirements
@@ -474,6 +475,7 @@ def capture_manual_job(store, submitted: dict, *, router_factory=None) -> dict:
             pass
 
     created = True
+    company_paused = False
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
@@ -489,6 +491,7 @@ def capture_manual_job(store, submitted: dict, *, router_factory=None) -> dict:
                {"id": company_id, "name": company, "domain": ""})
         connection.execute(select(m.companies.c.id).where(
             m.companies.c.id == company_id).with_for_update()).one()
+        company_paused = is_company_paused(connection, company_id)
         previous = connection.execute(select(m.postings).where(
             m.postings.c.id == posting_id).with_for_update()).mappings().one_or_none()
         if previous is not None:
@@ -597,5 +600,9 @@ def capture_manual_job(store, submitted: dict, *, router_factory=None) -> dict:
     return {
         "job": store.job(job_id, profile_id),
         "created": created,
-        "automatic_rescore_enabled": profile is not None and discovery_profile_enabled(profile),
+        "automatic_rescore_enabled": (
+            profile is not None
+            and discovery_profile_enabled(profile)
+            and not company_paused
+        ),
     }
