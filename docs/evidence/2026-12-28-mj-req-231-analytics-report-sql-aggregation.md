@@ -1,11 +1,12 @@
 # MJ-REQ-231 / issue #232: bounded profile analytics reads and adversarial cardinality (PARTIAL)
 
-Refs #232. Tested executable source: `094cb05ea0ccf8251df674b4d54477073c81d774`
+Refs #232. Tested executable source: `e7b96414f842d47eccde92f1cc6ea74d5e596379`
 (protected base `c12568c809948de3e22c791e58b0e5cd004dda6f`; earlier executable
-heads `1e2ccced5`, `82b8f82d1`, `3b7c9bf89`, `f06368877`, `66f587662`,
-`a3961be00`, `4640047c3`, `23a998836`, `1eae00449`, `4f26f0978`). This record
-is documentation only; its commit does not alter executable or verification
-inputs. The requirement remains **PARTIAL** and issue #232 stays open.
+heads `3ed38e1e1`, `094cb05ea`, `1e2ccced5`, `82b8f82d1`, `3b7c9bf89`,
+`f06368877`, `66f587662`, `a3961be00`, `4640047c3`, `23a998836`,
+`1eae00449`, `4f26f0978`). This record is documentation only; its commit does
+not alter executable or verification inputs. The requirement remains
+**PARTIAL** and issue #232 stays open.
 
 ## Resumed candidate and slices
 
@@ -138,6 +139,32 @@ reads used by the scoped jobs and application-history page continuations:
   tied-sort-key scoped continuation and the jobs score/title tied continuation
   while bounding the attribution enrichment query behind each normal page.
 
+Commit `e7b96414f842d47eccde92f1cc6ea74d5e596379` bounds the remaining profile
+analytics deep report reads:
+
+- Job-discovery audit reads use stable `(timestamp, id)` 500-row keyset batches
+  with explicit `LIMIT`; match reads use `(job_id, id)` 500-row keyset batches
+  over sorted 500-job chunks; salary job lookups use sorted 500-job chunks with
+  `LIMIT` and `yield_per=500`. All window totals, timelines, average match and
+  salary results remain exact.
+- `_salary_distribution` now retains sample lists only for the first 100 sorted
+  currency/period groups while still counting every distinct group exactly, so
+  adversarial group cardinality cannot materialize every group's sample list.
+
+## Held or overlapping path blocker
+
+The next ordinary-endpoint bounded-read gap was proven on `GET /jobs` with an
+unusual allowed `application_pipeline_status` value such as `READY`, `SAVED` or
+`NOT_TRACKED`: `packages/persistence/store.py` `Store.jobs` materializes every
+profile application row and every `APPLICATION_PIPELINE_STATUS` audit row in
+Python before filtering jobs (an inline 1,100-application / 1,100-event probe
+returned 1,100 application rows and 900 + 200 event rows for one `READY`
+request). That path was not edited because `packages/persistence/store.py`
+overlaps open PRs #2376, #2359, #2287 and named hold #2205 (all authored by
+`MulattoTech`); `services/discovery/jobs_query_policy.py` also overlaps PR
+#2370. Scope was requested from Lead in message `msg_b4232172abf4`; no tracked
+files outside the committed slice were modified for this probe.
+
 ## Failing regressions before fixes
 
 Application row-processing regression from the prior slice:
@@ -214,6 +241,15 @@ Bounded tied-continuation tracking regressions:
   order, `tracking.disposition` `SAVED`, deterministic `posting_sources`
   `["synthetic-pagination"]`, and every audit query returning at most 500 rows.
 
+Bounded profile analytics deep-read regression:
+`tests/unit/test_analytics_report.py::AnalyticsReportTests::test_report_bounds_deep_discovery_match_and_salary_queries`
+seeds 520 additional jobs, discoveries and matches (524 jobs total). Against
+baseline `3ed38e1e1` it failed on the unbounded audit_events discovery SELECT;
+after `e7b96414f` it passes with exact `jobs.total` 524, `average_match`
+`50.0` / `sample_size` 524, `salary_distribution[0].sample_size` 3, and bounded
+audit_events / job_matches / canonical_jobs selects (each with a bounded result
+or aggregate and at most 510 bind parameters).
+
 Bounded dashboard deep-read regression in
 `tests/integration/test_dashboard_metrics_api.py`:
 `test_dashboard_metrics_batch_deep_application_history_reads` seeds 600 extra
@@ -266,23 +302,22 @@ starting head `e58b8e266...`: Python 3.12.10 isolated venv, `pip check` clean.
   `commit_provenance`, `tools.ownership_index --check`,
   `tools.ci.check_repository`) -> all PASS on commits `82b8f82d1` and
   `1e2ccced5` and the final docs-only evidence commit.
-- `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_history_pagination_232.py tests/integration/test_jobs_pagination_stability.py tests/integration/test_dashboard_metrics_api.py tests/integration/test_user_confirmation_api_144.py tests/unit/test_analytics_report.py`
-  -> `45 passed, 40 subtests passed in 69.09s`.
-- `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_pipeline.py tests/integration/test_application_follow_up_drafts.py tests/integration/test_restored_tracking_evidence_150.py tests/integration/test_email_status.py`
-  -> `28 passed, 33 subtests passed in 94.07s`.
+- `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_analytics_report.py`
+  -> `19 passed, 4 subtests passed in 17.73s`.
+- `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_analytics_report.py tests/integration/test_application_history_pagination_232.py tests/integration/test_jobs_pagination_stability.py tests/integration/test_dashboard_metrics_api.py tests/integration/test_discovery_analytics_156.py tests/integration/test_user_confirmation_api_144.py tests/integration/test_company_source_view_scale_232.py tests/unit/test_mj_req_231_volume_harness.py`
+  -> `70 passed, 91 subtests passed in 66.14s`.
 - `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_scheduled_router_pipeline_156.py tests/integration/test_scheduled_continuous_pipeline_156.py tests/integration/test_scheduled_two_run_history_pending_156.py tests/integration/test_source_attribution_analytics.py tests/integration/test_mj_req_155_connected_pipeline.py tests/integration/test_pipeline_review_bridge_156.py`
-  -> `13 passed in 60.90s`.
-- `.venv/Scripts/python.exe -m py_compile services/tracking/applications.py services/tracking/jobs.py tests/integration/test_application_history_pagination_232.py tests/integration/test_jobs_pagination_stability.py`;
+  -> `13 passed in 54.25s`.
+- `.venv/Scripts/python.exe -m py_compile services/analytics/report.py tests/unit/test_analytics_report.py`;
   `git diff --check HEAD^ HEAD`; and verification validators
   (`catalogue`, `progress validate`, `progress_dashboard --check`,
   `commit_provenance`, `tools.ownership_index --check`,
-  `tools.ci.check_repository`) -> all PASS on `094cb05ea` and the final docs-only
+  `tools.ci.check_repository`) -> all PASS on `e7b96414f` and the final docs-only
   evidence commit.
 - The guarded disposable PostgreSQL stated-scale witness passed on exact
-  executable head `094cb05ea0ccf8251df674b4d54477073c81d774` (see below) and
-  previously on `3b7c9bf890f6bf64ec3623a38a01976236e2e832`; the new
-  tracking-page keyset SQL was exercised by the fixture's application-history
-  page requests at scale.
+  executable head `e7b96414f842d47eccde92f1cc6ea74d5e596379` (see below), and
+  previously on `094cb05ea0ccf8251df674b4d54477073c81d774` and
+  `3b7c9bf890f6bf64ec3623a38a01976236e2e832`.
 
 ## Guarded synthetic PostgreSQL scale witnesses
 
@@ -343,6 +378,18 @@ rows; source attribution status 200 in 1.5558s with 5,000 jobs, candidate sample
 `issue232-analytics-tracking-pg-20261228.log` SHA-256
 `fd2c0aa5c2210b7d7f4da4963ce69d2a6528c98ce2cf78b140cd6fdeb21e64a6`.
 
+On `e7b96414f842d47eccde92f1cc6ea74d5e596379` the bounded fixture passed again
+under a fresh named `slot-1` lease (owner `task_b90cb26e8b9d`, dispatch
+`ctx_08a8f891e808`, CPU samples 68/66/47, 18.95 GiB free, 66% committed, started
+2026-12-28T15:49:56Z, released 2026-12-28T15:50:22Z, test exit 0) in 21.04s:
+counts 100 companies / 10,000 jobs / 100,000 postings / 2,000 applications /
+100 sources / 100,007 candidates (seed 7.9804s); jobs page 1 0.2642s;
+application-history page 1 0.0330s; profile analytics status 200 in 4.3446s
+with 8 attribution queries and max 100 rows; source attribution status 200 in
+1.4992s with 5,000 jobs and candidate sample 50,000 of 50,007 truncated. Raw
+log: `issue232-analytics-deepread-pg-20261228.log` SHA-256
+`4d661470b80f22e7c8d4799cb15990c824bd7a60cfcabfacae74f331a1696838`.
+
 ## Remaining gates and limitations
 
 - MJ-REQ-231 / issue #232 remains **PARTIAL**; this is a `Refs #232` slice and
@@ -362,10 +409,14 @@ rows; source attribution status 200 in 1.5558s with 5,000 jobs, candidate sample
   state/tracking aggregates while keeping exact confirmation counts and the
   existing response shape. Jobs and application-history page continuations read
   tracking attribution events in deterministic `(timestamp, id)` 500-row keyset
-  batches, preserving tied sort-key continuity and exact metadata. Other
-  application modes, deep pagination beyond the exercised pages, sustained
-  browser/total process memory, sustained or concurrent latency, and other
-  posting-consuming views remain unproven.
+  batches, preserving tied sort-key continuity and exact metadata. Profile
+  analytics report discovery, match and salary job reads use 500-row keyset or
+  id batches with explicit limits and retains salary samples only for the first
+  100 sorted groups. The `/jobs` unusual `application_pipeline_status` filter
+  remains blocked on the overlapping/held `packages/persistence/store.py` path
+  described above pending Lead scope. Other application modes, deep pagination
+  beyond the exercised pages, sustained browser/total process memory, sustained
+  or concurrent latency, and other posting-consuming views remain unproven.
 - Timings are local disposable-container or SQLite observations, not an SLA or
   benchmark; hosted CI, pinned Docker Gitleaks via PR CI, automated DeepSeek
   first-pass review, independent non-author exact-head GO, unresolved-thread,
