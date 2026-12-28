@@ -122,6 +122,51 @@ class ActivityFailureReasonReadbackTests(unittest.TestCase):
         self.assertEqual(discarded["state"], "DISCARDED")
         self.assertEqual(discarded["error_category"], "DOCUMENT_ERROR")
 
+    def test_restart_requeue_keeps_saved_failure_category(self):
+        operation_id = self.enqueue("requeue-reason-300")
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == operation_id).values(
+                state="RUNNING", attempt_count=1, retry_count=0,
+                error="DOCUMENT_NO_APPROVED_FACTS",
+                recovery_metadata={"action": "RESUME", "error_category": "DOCUMENT_ERROR"},
+                current_step="RETRY_WAIT",
+                lease_expires_at="2000-01-01T00:00:00+00:00"))
+        self.assertEqual(recover_expired(self.store), 1)
+        self.reopen()
+        recovered = self.progress(operation_id)
+        self.assertEqual(recovered["state"], "QUEUED")
+        self.assertEqual(recovered["error_category"], "DOCUMENT_ERROR")
+        self.assertEqual(recovered["current_step"], "RECOVERING")
+        self.assertEqual(recovered["recovery_summary"], "RESUME")
+        with self.store.engine.connect() as connection:
+            row = connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one()
+        self.assertEqual(row["error"], "LEASE_EXPIRED")
+        self.assertEqual(row["recovery_metadata"].get("error_category"), "DOCUMENT_ERROR")
+
+    def test_invalid_saved_failure_category_is_ignored_not_echoed(self):
+        mapped = self.enqueue("invalid-mapped-300")
+        self.persist_dead_letter(
+            mapped, error="NETWORK_ERROR", category="PRIVATE_SENTINEL")
+        response = self.client.post(f"/operations/{mapped}/discard")
+        self.assertEqual(response.status_code, 200, response.text)
+        self.reopen()
+        discarded = self.progress(mapped)
+        self.assertEqual(discarded["error_category"], "NETWORK_ERROR")
+        self.assertNotIn("PRIVATE_SENTINEL", str(discarded))
+
+        unknown = self.enqueue("invalid-unknown-300")
+        self.persist_dead_letter(
+            unknown, error="DOCUMENT_NO_APPROVED_FACTS", category="PRIVATE_SENTINEL")
+        response = self.client.post(f"/operations/{unknown}/retry")
+        self.assertEqual(response.status_code, 202, response.text)
+        self.reopen()
+        retried = self.progress(unknown)
+        self.assertEqual(retried["state"], "QUEUED")
+        self.assertIsNone(retried["error_category"])
+        self.assertNotIn("PRIVATE_SENTINEL", str(retried))
+
 
 if __name__ == "__main__":
     unittest.main()
