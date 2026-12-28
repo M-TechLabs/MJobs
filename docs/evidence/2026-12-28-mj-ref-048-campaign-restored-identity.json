@@ -1,0 +1,72 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REF-048",
+  "github_issue": 459,
+  "status": "PARTIAL",
+  "scope": "Owned settings-transfer consistency when a renamed campaign is restored to its old display name after a current configuration is active: recover the target profile's previously owned saved-search identity for that exact display name from durable import and manual-run history instead of creating a new identity or borrowing another campaign's pinned runs.",
+  "base_commit": "f22b926607d2bee9d03e87694f245c4107211e7a",
+  "protected_main": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+  "reproduced_defect": "On base f22b92660, a campaign created as owned-alpha-459 with a completed manual-run history was renamed through settings import to Campaign Beta 459 under a new random identity, then restored to Campaign Alpha 459 by another settings import. Because no live search matched the restored display name, import created a third identity instead of recovering owned-alpha-459, leaving the restored active campaign with empty search-history readback while the original pinned Alpha snapshot stayed attached to the removed ID.",
+  "implemented": [
+    "When an imported name has no live owned match on the target profile, recover the exact-name owned search identity from prior SETTINGS_IMPORTED identity records, durable search-run history snapshots, and durable DISCOVER manual-run operation snapshots for the same profile, newest first.",
+    "Never reuse an identity currently owned by another profile or already assigned to another imported search in the same payload; unmatched renaming still creates a new identity.",
+    "Preserve created_at when a recovered historical identity is still the live renamed owned row on the target profile.",
+    "Record imported and displaced owned search name/id identities in the SETTINGS_IMPORTED audit payload so a later restore of an old display name survives even without a prior manual run.",
+    "Add campaign regressions for rename/restore with completed manual-run history through ordinary reopen, pinned old snapshot/version readback, no borrowing of the renamed campaign's pinned runs, a subsequent manual run on the restored identity, and a no-prior-run restore using the durable import identity.",
+    "Document restored-display-name identity behavior in docs/SETTINGS_TRANSFER.md."
+  ],
+  "files_changed": [
+    "services/settings_transfer.py",
+    "tests/integration/test_campaign_settings_transfer_459.py",
+    "docs/SETTINGS_TRANSFER.md",
+    "docs/evidence/2026-12-28-mj-ref-048-campaign-restored-identity.json"
+  ],
+  "source_sha256": {
+    "services/settings_transfer.py": "e88ac35373df04d43bbe541e9dca60655fec17d78ef5d8ad85a8fea8196fc3d8",
+    "tests/integration/test_campaign_settings_transfer_459.py": "896860ced8571a69649d10f9d0ec6425a27f8eea07fa94545b2ecaf02fd46024",
+    "docs/SETTINGS_TRANSFER.md": "defdda030a250bab3d837982b9d3e47698a8b4072b1fa0fd7fa791bf183a198c"
+  },
+  "validation": {
+    "utc": "2026-12-28T17:21:11Z",
+    "interpreter": "H:/DEV/Orca/workspaces/MJobs/sweep-1447-459-campaign/.venv/Scripts/python.exe (Python 3.12.10; lockfile installed by prepare-worker-python.ps1)",
+    "focused_failing_regression_before_fix": {
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_campaign_settings_transfer_459.py::CampaignSettingsTransferTests::test_restoring_old_campaign_name_keeps_owned_identity_and_pinned_history",
+      "result": "FAIL before fix: restored campaign received new random ID c9d973ce1d8749719a9624d6df8c89db instead of recovering owned-alpha-459."
+    },
+    "focused_after_fix": {
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_campaign_settings_transfer_459.py",
+      "result": "PASS: 10 passed, 15 subtests passed in 42.90s."
+    },
+    "affected_campaign_settings_suite": {
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_campaign_settings_transfer_459.py tests/unit/test_campaign_configuration.py tests/unit/test_campaign_policy.py tests/integration/test_campaign_configuration_snapshot.py tests/integration/test_campaign_discovery_lineage.py tests/integration/test_campaign_profile_pause_isolation_459.py tests/integration/test_campaign_resume_reopen_459.py tests/integration/test_campaign_policy_consumers.py tests/integration/test_campaign_daily_limit_scheduler.py tests/unit/test_settings_transfer.py tests/integration/test_settings_transfer_flow.py tests/integration/test_settings_transfer_portable.py tests/integration/test_search_history_api.py tests/unit/test_search_history_events.py tests/integration/test_fixture_saved_search_discovery.py tests/integration/test_prefilter_discover_worker.py tests/integration/test_first_run_search.py",
+      "result": "PASS: 152 passed, 10 skipped, 160 subtests passed in 139.56s. Skips are PostgreSQL-gated tests, not passes."
+    },
+    "affected_campaign_consumers_and_pause_suite": {
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_api_queue.py tests/integration/test_submission_route_preflight.py tests/integration/test_operation_public_projection_privacy_main_172.py tests/integration/test_configured_submission_limits.py tests/integration/test_saved_search_pause_real_source_154.py tests/integration/test_discovery_pause_race_154.py",
+      "result": "PASS: 114 passed, 63 skipped, 56 subtests passed in 133.70s. Skips are PostgreSQL-gated tests, not passes."
+    },
+    "checks": {
+      "catalogue": "PASS",
+      "progress_validate": "PASS",
+      "progress_dashboard_check": "CURRENT",
+      "py_compile_changed_files": "PASS",
+      "ruff_changed_test_file": "PASS",
+      "ruff_settings_transfer": "Same 1 pre-existing baseline I001 finding as HEAD; no new findings introduced.",
+      "git_diff_check": "PASS",
+      "commit_provenance": "PASS after local commit"
+    }
+  },
+  "not_run": [
+    "PostgreSQL-gated suites: NOT_RUN locally (MJOBS_TEST_POSTGRES_URL unset); skipped tests remain NOT_RUN.",
+    "Browser/settings-recovery and mounted campaign workflows: NOT_RUN; no heavy synthetic fixture, Docker stack or browser lease was started.",
+    "Full local suites: NOT_RUN by policy; only focused and affected suites above were executed.",
+    "PR push, PR body update, readiness/label/audit changes, CI trigger, hosted CI / required and fresh independent exact-head review: HELD by Lead item 178 WSL/Docker maintenance hold; no lease, fixture or trigger was in flight from this worker, and local commit is preserved for handoff pending explicit Lead release.",
+    "Live providers, real application submission, production, deployment, settings changes and force push: NOT_RUN; external submission remains OFF."
+  ],
+  "remaining_gaps": [
+    "Issue #459 and MJ-REF-048 remain OPEN/PARTIAL; canonical planning and runner/settings were not changed.",
+    "Prerequisite acceptance for MJ-REQ-124, MJ-REQ-149, MJ-REQ-150 and MJ-REQ-155 and the full browser campaign workflow remain open.",
+    "PR #2381 remains the single canonical PR at remote head f22b926607d2bee9d03e87694f245c4107211e7a until Lead releases item 178 and permits the non-force update; the new local commit and all evidence are preserved in the owned checkout."
+  ],
+  "publication": "Local commit only; no push, PR update, readiness/label/audit change or CI trigger was performed under the item 178 maintenance hold. Awaiting explicit Lead release for the non-force PR update."
+}

@@ -371,6 +371,8 @@ def import_settings(store, profile_id, payload):
         by_folded = {}
         for row in existing_searches:
             by_folded.setdefault(row["name"].casefold(), []).append(row)
+        assigned_ids = set()
+        unresolved = []
         for row in clean_searches:
             previous = by_name.get(row["name"])
             if previous is None:
@@ -380,6 +382,93 @@ def import_settings(store, profile_id, payload):
             if previous is not None:
                 row["id"] = previous["id"]
                 row["created_at"] = previous["created_at"]
+                assigned_ids.add(previous["id"])
+            else:
+                unresolved.append(row)
+        if unresolved:
+            # A settings import can rename a campaign and later restore its old
+            # display name. Recover only previously owned identity for that
+            # exact name from durable import/run history so restored lineage
+            # stays attached without borrowing another campaign's pinned runs.
+            requested_names = {row["name"] for row in unresolved}
+            candidates = {name: [] for name in requested_names}
+
+            def remember_identity(name, identifier):
+                if (not isinstance(name, str) or name not in requested_names
+                        or not isinstance(identifier, str)
+                        or not identifier or len(identifier) > 128
+                        or identifier in candidates[name]):
+                    return
+                candidates[name].append(identifier)
+
+            for stored_payload in connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == profile_id,
+                m.audit.c.action == "SETTINGS_IMPORTED",
+            ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(200)).scalars():
+                if not isinstance(stored_payload, dict):
+                    continue
+                identities = stored_payload.get("owned_search_identities")
+                if not isinstance(identities, list) or len(identities) > 200:
+                    continue
+                for identity in identities:
+                    if isinstance(identity, dict):
+                        remember_identity(identity.get("name"), identity.get("id"))
+            for run_payload in connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == profile_id,
+                m.audit.c.action.in_((
+                    "SEARCH_RUN_COMPLETED", "SEARCH_RUN_FAILED", "SEARCH_RUN_CANCELLED",
+                )),
+                m.audit.c.payload["campaign_snapshot"]["name"].as_string().in_(
+                    list(requested_names),
+                ),
+            ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(200)).scalars():
+                snapshot = (
+                    run_payload.get("campaign_snapshot")
+                    if isinstance(run_payload, dict) else None
+                )
+                if isinstance(snapshot, dict):
+                    remember_identity(
+                        snapshot.get("name"),
+                        snapshot.get("id") or run_payload.get("campaign_id"),
+                    )
+            for operation_params in connection.execute(select(m.operations.c.params).where(
+                m.operations.c.kind == "DISCOVER",
+                m.operations.c.entity_id == profile_id,
+                m.operations.c.params["campaign_snapshot"]["name"].as_string().in_(
+                    list(requested_names),
+                ),
+            ).order_by(
+                m.operations.c.updated_at.desc(), m.operations.c.id.desc(),
+            ).limit(200)).scalars():
+                snapshot = (
+                    operation_params.get("campaign_snapshot")
+                    if isinstance(operation_params, dict) else None
+                )
+                if isinstance(snapshot, dict):
+                    remember_identity(snapshot.get("name"), snapshot.get("id"))
+
+            candidate_ids = {
+                identifier for identifiers in candidates.values() for identifier in identifiers
+            }
+            foreign_ids = set()
+            if candidate_ids:
+                foreign_ids = {
+                    identifier for identifier, owner in connection.execute(
+                        select(m.search_profiles.c.id, m.search_profiles.c.profile_id).where(
+                            m.search_profiles.c.id.in_(candidate_ids),
+                        )
+                    ) if owner != profile_id
+                }
+            existing_by_id = {row["id"]: row for row in existing_searches}
+            for row in unresolved:
+                for identifier in candidates.get(row["name"], []):
+                    if identifier in assigned_ids or identifier in foreign_ids:
+                        continue
+                    row["id"] = identifier
+                    if identifier in existing_by_id:
+                        row["created_at"] = existing_by_id[identifier]["created_at"]
+                    assigned_ids.add(identifier)
+                    break
         for identifier, policy in sorted(source_policies.items()):
             configure_source(store, **{key: policy[key] for key in _SOURCE_POLICY_KEYS - {"id"}},
                              connection=connection, preserve_existing=True)
@@ -401,7 +490,17 @@ def import_settings(store, profile_id, payload):
                 created_at=row.get("created_at", timestamp),
                 updated_at=timestamp,
             ))
-        store._audit(connection, profile_id, "SETTINGS_IMPORTED", {"saved_search_count": len(clean_searches)})
+        identities = []
+        seen_identities = set()
+        for row in [*existing_searches, *clean_searches]:
+            key = (row["name"], row["id"])
+            if key not in seen_identities and len(identities) < 200:
+                seen_identities.add(key)
+                identities.append({"name": row["name"], "id": row["id"]})
+        store._audit(connection, profile_id, "SETTINGS_IMPORTED", {
+            "saved_search_count": len(clean_searches),
+            "owned_search_identities": identities,
+        })
     rule_count = sum("scheduler" in row["criteria"] for row in clean_searches)
     return {"imported_count": len(clean_searches), "search_profile_count": len(clean_searches),
             "automation_rule_count": rule_count, "source_configuration_count": len(clean_searches)}

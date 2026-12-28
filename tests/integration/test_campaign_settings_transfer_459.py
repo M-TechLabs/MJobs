@@ -60,6 +60,35 @@ class CampaignSettingsTransferTests(unittest.TestCase):
         self.addCleanup(client.close)
         return client
 
+    def complete_manual_run(self, store, search_profile_id, request_id):
+        response = self.client(store).post(f"/sources/{self.source_id}/collect", json={
+            "profile_id": "fixture",
+            "search_profile_id": search_profile_id,
+            "request_id": request_id,
+        })
+        self.assertEqual(response.status_code, 202, response.text)
+        operation_id = response.json()["operation_id"]
+        environment = {
+            "MJOBS_DATABASE_URL": store.url,
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_OUTPUT_DIR": str(self.root),
+            "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:8090",
+        }
+        with patch.dict(os.environ, environment), \
+                patch("workers.tasks.revalidate_browser_discovery_admission"), \
+                patch("workers.tasks.record_running_operation_progress"), \
+                patch("workers.tasks.collect_source", return_value={
+                    "jobs_seen": 0, "duplicates": 0, "posting_activity": {},
+                    "collection_result": None,
+                }), \
+                patch("workers.tasks._record_supported_collection_candidates"), \
+                patch("workers.tasks._saved_search_candidate_job_ids",
+                      side_effect=lambda *args, **kwargs: ()), \
+                patch("workers.tasks.recalculate"):
+            result = execute_operation(operation_id)
+        self.assertEqual(result["status"], "COMPLETED", result)
+        return operation_id
+
     def save_campaign(self):
         response = self.client(self.source).put("/search-profiles", json={
             "id": CAMPAIGN_ID,
@@ -685,6 +714,202 @@ class CampaignSettingsTransferTests(unittest.TestCase):
                     old_configuration["configuration_version"],
                 )
                 self.assertEqual(item["profile_version"], profile_version)
+
+    def test_restoring_old_campaign_name_keeps_owned_identity_and_pinned_history(self):
+        target_source_id = configure_source(
+            self.target, "campaign-transfer-source",
+            poll_interval=300, jitter_seconds=0,
+        )
+        self.assertEqual(target_source_id, self.source_id)
+        target_client = self.client(self.target)
+        created = target_client.put("/search-profiles", json={
+            "id": "owned-alpha-459",
+            "profile_id": "fixture",
+            "name": "Campaign Alpha 459",
+            "enabled": True,
+            "include_titles": ["Systems Engineer"],
+            "remote": "ANY",
+            "employment_types": [],
+            "source_ids": [self.source_id],
+            "scheduler": {"enabled": True, "interval_seconds": 1800},
+            "campaign_configuration": CAMPAIGN_SETTINGS,
+        })
+        self.assertEqual(created.status_code, 200, created.text)
+        alpha_configuration = get_search_profile(
+            self.target, "owned-alpha-459",
+        )["criteria"]["campaign_configuration"]
+        alpha_run = self.complete_manual_run(
+            self.target, "owned-alpha-459", "alpha-run-before-rename-459",
+        )
+
+        rename_payload = deepcopy(export_settings(self.target, "fixture"))
+        renamed_search = rename_payload["settings"]["search_profiles"][0]
+        renamed_search["name"] = "Campaign Beta 459"
+        renamed_configuration = renamed_search["criteria"]["campaign_configuration"]
+        renamed_configuration.pop("schema_version")
+        renamed_configuration.pop("configuration_version")
+        renamed_configuration["limits"] = {"hourly": 2, "daily": 3, "company": 1}
+        rename_payload["settings"]["automation_rules"][0][
+            "search_profile_name"
+        ] = "Campaign Beta 459"
+        rename_payload["settings"]["source_configuration"][0][
+            "search_profile_name"
+        ] = "Campaign Beta 459"
+        renamed = target_client.post(
+            "/profiles/fixture/settings/import", json=rename_payload,
+        )
+        self.assertEqual(renamed.status_code, 200, renamed.text)
+        beta_search, = list_search_profiles(self.target, "fixture")
+        self.assertEqual(beta_search["name"], "Campaign Beta 459")
+        beta_id = beta_search["id"]
+        beta_configuration = beta_search["criteria"]["campaign_configuration"]
+        self.assertNotEqual(beta_id, "owned-alpha-459")
+        beta_run = self.complete_manual_run(
+            self.target, beta_id, "beta-run-after-rename-459",
+        )
+
+        restore_payload = deepcopy(export_settings(self.target, "fixture"))
+        restored_search = restore_payload["settings"]["search_profiles"][0]
+        restored_search["name"] = "Campaign Alpha 459"
+        restored_configuration = restored_search["criteria"][
+            "campaign_configuration"
+        ]
+        restored_configuration.pop("schema_version")
+        restored_configuration.pop("configuration_version")
+        restored_configuration["limits"] = {"hourly": 5, "daily": 6, "company": 2}
+        restore_payload["settings"]["automation_rules"][0][
+            "search_profile_name"
+        ] = "Campaign Alpha 459"
+        restore_payload["settings"]["source_configuration"][0][
+            "search_profile_name"
+        ] = "Campaign Alpha 459"
+        restored = target_client.post(
+            "/profiles/fixture/settings/import", json=restore_payload,
+        )
+        self.assertEqual(restored.status_code, 200, restored.text)
+        restored_search, = list_search_profiles(self.target, "fixture")
+        self.assertEqual(restored_search["id"], "owned-alpha-459")
+        self.assertNotEqual(restored_search["id"], beta_id)
+        restored_configuration_version = restored_search["criteria"][
+            "campaign_configuration"
+        ]["configuration_version"]
+        self.assertNotIn(
+            restored_configuration_version,
+            {
+                alpha_configuration["configuration_version"],
+                beta_configuration["configuration_version"],
+            },
+        )
+
+        self.target.engine.dispose()
+        self.target = self.open_store("target")
+        reopened_client = self.client(self.target)
+        alpha_history = reopened_client.get(
+            "/profiles/fixture/search-history",
+            params={"search_profile_id": "owned-alpha-459"},
+        )
+        self.assertEqual(alpha_history.status_code, 200, alpha_history.text)
+        alpha_item, = alpha_history.json()["items"]
+        self.assertEqual(alpha_item["id"], f"{alpha_run}:1")
+        self.assertEqual(alpha_item["status"], "COMPLETED")
+        self.assertEqual(
+            alpha_item["campaign_configuration_version"],
+            alpha_configuration["configuration_version"],
+        )
+        beta_history = reopened_client.get(
+            "/profiles/fixture/search-history",
+            params={"search_profile_id": beta_id},
+        )
+        self.assertEqual(beta_history.status_code, 200, beta_history.text)
+        beta_item, = beta_history.json()["items"]
+        self.assertEqual(beta_item["id"], f"{beta_run}:1")
+        self.assertEqual(
+            beta_item["campaign_configuration_version"],
+            beta_configuration["configuration_version"],
+        )
+        self.assertNotEqual(
+            beta_item["campaign_configuration_version"],
+            restored_configuration_version,
+        )
+
+        after_restore_run = self.complete_manual_run(
+            self.target, "owned-alpha-459", "alpha-run-after-restore-459",
+        )
+        self.target.engine.dispose()
+        self.target = self.open_store("target")
+        final_history = self.client(self.target).get(
+            "/profiles/fixture/search-history",
+            params={"search_profile_id": "owned-alpha-459"},
+        )
+        self.assertEqual(final_history.status_code, 200, final_history.text)
+        items = {item["id"]: item for item in final_history.json()["items"]}
+        self.assertEqual(set(items), {f"{alpha_run}:1", f"{after_restore_run}:1"})
+        self.assertEqual(
+            items[f"{after_restore_run}:1"]["campaign_configuration_version"],
+            restored_configuration_version,
+        )
+        self.assertEqual(
+            items[f"{alpha_run}:1"]["campaign_configuration_version"],
+            alpha_configuration["configuration_version"],
+        )
+
+    def test_restoring_old_campaign_name_without_prior_run_uses_import_identity(self):
+        target_source_id = configure_source(
+            self.target, "campaign-transfer-source",
+            poll_interval=300, jitter_seconds=0,
+        )
+        self.assertEqual(target_source_id, self.source_id)
+        target_client = self.client(self.target)
+        created = target_client.put("/search-profiles", json={
+            "id": "owned-alpha-459",
+            "profile_id": "fixture",
+            "name": "Campaign Alpha 459",
+            "enabled": True,
+            "include_titles": ["Systems Engineer"],
+            "remote": "ANY",
+            "employment_types": [],
+            "source_ids": [self.source_id],
+            "scheduler": {"enabled": True, "interval_seconds": 1800},
+            "campaign_configuration": CAMPAIGN_SETTINGS,
+        })
+        self.assertEqual(created.status_code, 200, created.text)
+        for name, limits in (
+            ("Campaign Beta 459", {"hourly": 2, "daily": 3, "company": 1}),
+            ("Campaign Alpha 459", {"hourly": 5, "daily": 6, "company": 2}),
+        ):
+            payload = deepcopy(export_settings(self.target, "fixture"))
+            search = payload["settings"]["search_profiles"][0]
+            search["name"] = name
+            configuration = search["criteria"]["campaign_configuration"]
+            configuration.pop("schema_version")
+            configuration.pop("configuration_version")
+            configuration["limits"] = limits
+            payload["settings"]["automation_rules"][0]["search_profile_name"] = name
+            payload["settings"]["source_configuration"][0][
+                "search_profile_name"
+            ] = name
+            imported = target_client.post(
+                "/profiles/fixture/settings/import", json=payload,
+            )
+            self.assertEqual(imported.status_code, 200, imported.text)
+
+        restored, = list_search_profiles(self.target, "fixture")
+        self.assertEqual(restored["id"], "owned-alpha-459")
+        self.assertEqual(restored["name"], "Campaign Alpha 459")
+        self.assertEqual(restored["criteria"]["campaign_configuration"]["limits"], {
+            "hourly": 5, "daily": 6, "company": 2,
+        })
+        self.target.engine.dispose()
+        self.target = self.open_store("target")
+        reopened, = list_search_profiles(self.target, "fixture")
+        self.assertEqual(reopened["id"], "owned-alpha-459")
+        self.assertEqual(
+            reopened["criteria"]["campaign_configuration"],
+            restored["criteria"]["campaign_configuration"],
+        )
+        self.assertEqual(
+            list_search_history(self.target, "fixture")["runs"], [],
+        )
 
 
 if __name__ == "__main__":

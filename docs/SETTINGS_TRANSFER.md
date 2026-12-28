@@ -44,6 +44,12 @@ queued source-bound manual run, the stale run fails closed as
 FIXTURE_SEARCH_NOT_FOUND with its pinned campaign/profile snapshot history
 preserved for readback.
 
+When an import restores a campaign's old display name, the target profile's
+durable import and run-history identities for that name are reused instead of
+creating a new saved-search identity or borrowing the renamed campaign's
+pinned runs. Restored campaigns therefore keep version lineage readable after
+reopen while other profiles and previous pinned snapshots stay isolated.
+
 
 Deployment environment controls such as notification enablement and the default
 browser-profile label are outside portable search-settings transfer. They are
