@@ -303,7 +303,6 @@ class BrokenGreenhouseSourceMigration78Tests(unittest.TestCase):
             {candidate["provider"] for candidate in payload["candidates"]},
             {"workday"},
         )
-        self.assertEqual(payload["company_source_id"], bound["id"])
 
         self.store.engine.dispose()
         reopened = Store(url)

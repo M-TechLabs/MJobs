@@ -3,6 +3,7 @@ import io
 import json
 import os
 import unittest
+from datetime import datetime, timedelta, timezone
 from unittest.mock import patch
 
 from sqlalchemy import select, update
@@ -10,14 +11,18 @@ from sqlalchemy import select, update
 from cli.ats_source_migration import main as ats_migration_cli_main
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity
+from services.ats_detection.detector import detect_ats
 from services.company_discovery.ats_migration import (
+    propose_ats_migration_from_detection,
     record_ats_migration_review,
     source_version,
     validate_ats_migration_configuration,
 )
 from services.company_discovery.monitoring import configure_monitoring
+from services.discovery.sources.collect import collect_source
+from services.discovery.sources.lever import Lever
 from workers.dispatch import enqueue_operation
-from workers.operations import claim
+from workers.operations import claim, recover_expired
 import tests.integration.test_ats_migration_persisted_78 as persisted
 
 
@@ -366,6 +371,183 @@ class AtsMigrationCLI78Tests(unittest.TestCase):
         self.assertTrue(monitors[replacement_id]["enabled"])
         self.assertEqual(monitors[replacement_id]["rate_limit"], 40)
         self.assertEqual(monitors[replacement_id]["request_timeout"], 6)
+
+    def test_ordinary_detection_boundary_explicit_approval_refusal_and_recovery_after_reopen(self):
+        operation_id, first_attempt = self._claim_rediscovery()
+        db_url = self.store.url
+        with self.store.engine.connect() as connection:
+            previous = dict(
+                connection.execute(
+                    select(m.company_sources).where(
+                        m.company_sources.c.id == self.bound["id"]
+                    )
+                ).mappings().one()
+            )
+        history = self._history_rows(self.store)
+        detected = detect_ats(self.bound["career_url"], LEVER_CAREERS_HTML)
+        self.assertEqual((detected.status, detected.provider), ("MATCH", "lever"))
+        with patch.object(
+            Lever,
+            "_get",
+            lambda adapter, suffix, params=None: list(LEVER_JOBS),
+        ):
+            first = propose_ats_migration_from_detection(
+                self.store,
+                previous_source_id=previous["id"],
+                detected=detected,
+                career_url=self.bound["career_url"],
+                html=LEVER_CAREERS_HTML,
+                operation_id=operation_id,
+                detected_evidence=["ATS_PAGE_EVIDENCE"],
+            )
+        self.assertEqual(first["outcome"], "REVIEW_REQUIRED")
+        self.assertFalse(first["replay"])
+        self.assertEqual(
+            len(self._pending_reviews(self.store, previous["id"])), 1
+        )
+        self.assertEqual(self._history_rows(self.store), history)
+
+        approve_first = self._approve_args(
+            previous["id"],
+            first["source_version"],
+            first["proposal_id"],
+            first["proposal_digest"],
+            operation_id,
+            first_attempt,
+        )
+        rc, stdout, stderr = self._run_cli(
+            approve_first,
+            db_url=db_url,
+            input_fn=lambda _prompt: f'approve {first["proposal_id"]}',
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("ATS_MIGRATION_OPERATION_STALE", stderr)
+        with self.store.engine.connect() as connection:
+            self.assertTrue(
+                connection.execute(
+                    select(m.company_sources.c.enabled).where(
+                        m.company_sources.c.id == previous["id"]
+                    )
+                ).scalar_one()
+            )
+            self.assertEqual(
+                list(
+                    connection.execute(
+                        select(m.audit).where(
+                            m.audit.c.action == "COMPANY_SOURCE_MIGRATION_APPROVED"
+                        )
+                    ).mappings()
+                ),
+                [],
+            )
+        self.assertEqual(self._history_rows(self.store), history)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(
+                update(m.operations)
+                .where(m.operations.c.id == operation_id)
+                .values(
+                    lease_expires_at=(
+                        datetime.now(timezone.utc) - timedelta(seconds=1)
+                    ).isoformat()
+                )
+            )
+        self.assertEqual(recover_expired(self.store), 1)
+        reclaimed = claim(self.store, operation_id)
+        self.assertIsNotNone(reclaimed)
+        second_attempt = reclaimed["attempt_count"]
+        self.assertEqual(second_attempt, first_attempt + 1)
+        with patch.object(
+            Lever,
+            "_get",
+            lambda adapter, suffix, params=None: list(LEVER_JOBS),
+        ):
+            second = propose_ats_migration_from_detection(
+                self.store,
+                previous_source_id=previous["id"],
+                detected=detected,
+                career_url=self.bound["career_url"],
+                html=LEVER_CAREERS_HTML,
+                operation_id=operation_id,
+                detected_evidence=["ATS_PAGE_EVIDENCE"],
+            )
+        self.assertEqual(second["outcome"], "REVIEW_REQUIRED")
+        self.assertFalse(second["replay"])
+        self.assertNotEqual(second["proposal_id"], first["proposal_id"])
+        self.assertEqual(
+            len(self._pending_reviews(self.store, previous["id"])), 2
+        )
+        self.assertEqual(self._history_rows(self.store), history)
+
+        self.store.engine.dispose()
+        self.store = Store(db_url)
+        self._block_operation(self.store, operation_id)
+        rc, stdout, stderr = self._run_cli(["list"], db_url=db_url)
+        self.assertEqual(rc, 0, stderr)
+        self.assertEqual(
+            [row["proposal_id"] for row in json.loads(stdout)["proposals"]],
+            [second["proposal_id"]],
+        )
+        rc, stdout, stderr = self._run_cli(
+            approve_first,
+            db_url=db_url,
+            input_fn=lambda _prompt: f'approve {first["proposal_id"]}',
+        )
+        self.assertEqual(rc, 2)
+        self.assertIn("ATS_MIGRATION_OPERATION_STALE", stderr)
+
+        approve_second = self._approve_args(
+            previous["id"],
+            second["source_version"],
+            second["proposal_id"],
+            second["proposal_digest"],
+            operation_id,
+            second_attempt,
+        )
+        rc, stdout, stderr = self._run_cli(
+            approve_second,
+            db_url=db_url,
+            input_fn=lambda _prompt: f'approve {second["proposal_id"]}',
+        )
+        self.assertEqual(rc, 0, stderr)
+        approval = json.loads(stdout.strip().splitlines()[-1])
+        self.assertEqual(approval["result"], "APPROVED")
+        replacement_id = approval["replacement_source_id"]
+        self.assertNotEqual(replacement_id, previous["id"])
+        self.assertEqual(self._history_rows(self.store), history)
+
+        self.store.engine.dispose()
+        self.store = Store(db_url)
+        with self.store.engine.connect() as connection:
+            sources = {
+                row["id"]: dict(row)
+                for row in connection.execute(select(m.company_sources)).mappings()
+            }
+        self.assertFalse(sources[previous["id"]]["enabled"])
+        self.assertTrue(sources[replacement_id]["enabled"])
+        self.assertEqual(sources[replacement_id]["provider"], "lever")
+        self.assertEqual(sources[replacement_id]["tenant"], "global:example")
+        self.assertEqual(sources[replacement_id]["collection_strategy"], "API")
+        with patch.object(
+            Lever,
+            "_get",
+            lambda adapter, suffix, params=None: list(LEVER_JOBS),
+        ):
+            collect_source(
+                self.store,
+                sources[replacement_id]["collector_source_id"],
+                "fixture",
+            )
+        after = self._history_rows(self.store)
+        for table_name, rows in history.items():
+            for row_id, row in rows.items():
+                self.assertEqual(after[table_name].get(row_id), row)
+        self.assertTrue(
+            any(
+                row["requisition"] == "00000000-0000-0000-0000-000000000201"
+                for row in after["jobs"].values()
+            )
+        )
 
 
 if __name__ == "__main__":
