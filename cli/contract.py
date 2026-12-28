@@ -553,19 +553,25 @@ def validate_execution_report(report):
     if not valid_json_evidence(report):
         raise ValueError("execution report is not representable as strict JSON")
     version = report.get("schema_version")
+    if type(version) is not int:
+        raise ValueError("unsupported execution report version")
     if report.get("mode") == "FULL" and version == FULL_REPORT_SCHEMA_VERSION:
         for name in ("status", "exit_code", "runtime_before", "runtime_after",
                      "functional", "revision_identity"):
             if name not in report:
                 raise ValueError(f"full execution report missing {name}")
+        for name in ("runtime_before", "runtime_after", "revision_identity"):
+            if not isinstance(report[name], dict):
+                raise ValueError(f"full execution report has an unstable {name}")
         if report["status"] not in {"PASS", "FAIL"}:
             raise ValueError("full execution report has an unstable status")
-        if report["exit_code"] not in {EXIT_SUCCESS, EXIT_FAILURE, EXIT_REFUSED}:
+        if (type(report["exit_code"]) is not int
+                or report["exit_code"] not in {EXIT_SUCCESS, EXIT_FAILURE, EXIT_REFUSED}):
             raise ValueError("full execution report has an unstable exit code")
+        if (report["status"] == "PASS") != (report["exit_code"] == EXIT_SUCCESS):
+            raise ValueError("full execution report status and exit code disagree")
         body = _validate_execution_body(report["functional"])
         if report["status"] == "PASS":
-            if report["exit_code"] != EXIT_SUCCESS:
-                raise ValueError("full execution report PASS requires exit code 0")
             if any(row["status"] != "PASS" for row in body["checks"].values()):
                 raise ValueError("full execution report PASS requires all functional checks PASS")
             cleanup = body.get("cleanup")
@@ -605,7 +611,10 @@ def _validate_execution_body(report):
             raise ValueError("execution report has an unstable check status")
         if not valid_evidence_reason(row.get("reason")):
             raise ValueError("execution report has an unstable check reason")
-    if "cleanup" in report:
+    if "cleanup" not in report:
+        if any(row["status"] != "NOT_RUN" for row in checks.values()):
+            raise ValueError("execution report with executed checks requires cleanup evidence")
+    else:
         cleanup = report["cleanup"]
         if not isinstance(cleanup, dict):
             raise ValueError("execution report has an unstable cleanup shape")

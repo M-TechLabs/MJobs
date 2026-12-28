@@ -17,10 +17,14 @@ from services.ai.providers import transport
 
 
 REVISION = "a" * 40
+DIGEST = "b" * 64
+EDITED_DIGEST = "c" * 64
+OTHER_REVISION = "b" * 40
+OTHER_DIGEST = "d" * 64
 
 
 def functional_report():
-    report = new_report("current", REVISION, "inputs")
+    report = new_report("current", REVISION, DIGEST)
     for row in report["checks"].values():
         row.update(status="PASS", reason="synthetic unit contract")
     report["cleanup"] = {"status": "PASS", "reason": "synthetic unit contract"}
@@ -44,7 +48,7 @@ def json_stream(value):
 
 
 def test_dry_run_has_a_distinct_exact_inventory_and_cannot_be_changed_by_child():
-    expected = new_report("invocation", REVISION, "inputs", mode="DRY_RUN")
+    expected = new_report("invocation", REVISION, DIGEST, mode="DRY_RUN")
     assert set(expected["checks"]) == set(DRY_RUN_CHECKS)
     assert "mock confirmation" not in expected["checks"]
     assert "duplicate-submission protection" not in expected["checks"]
@@ -61,7 +65,7 @@ def test_dry_run_has_a_distinct_exact_inventory_and_cannot_be_changed_by_child()
     with pytest.raises(ValueError, match="check set"):
         validate_report(received, expected, pid=123)
     with pytest.raises(ValueError):
-        new_report("invocation", REVISION, "inputs", mode="unknown")
+        new_report("invocation", REVISION, DIGEST, mode="unknown")
 
 
 @pytest.mark.parametrize("failure", [None, "runtime", "missing", "cleanup", "different",
@@ -85,7 +89,7 @@ def test_full_report_requires_live_health_executed_checks_cleanup_and_same_sourc
     observations = iter([before, after])
     monkeypatch.setattr(cli, "collect_readiness", lambda *_args, **_kwargs: next(observations))
     monkeypatch.setattr(cli, "working_tree_clean", lambda: failure != "dirty")
-    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, "inputs"))
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
     calls = []
 
     def execute(**kwargs):
@@ -109,7 +113,7 @@ def test_full_report_requires_live_health_executed_checks_cleanup_and_same_sourc
 
 @pytest.mark.parametrize("change", ["transient_edit", "checkout_after_functional"])
 def test_full_rejects_source_changes_during_live_probes_even_when_final_tree_is_clean(monkeypatch, change):
-    source = {"revision": REVISION, "digest": "inputs", "clean": True}
+    source = {"revision": REVISION, "digest": DIGEST, "clean": True}
     probes = []
     functional = functional_report()
 
@@ -118,12 +122,12 @@ def test_full_rejects_source_changes_during_live_probes_even_when_final_tree_is_
         if change == "transient_edit":
             # The child sees one stable edited tree throughout its execution;
             # both outer cleanliness observations still see the original tree.
-            source.update(digest="edited-inputs" if len(probes) == 1 else "inputs",
+            source.update(digest=EDITED_DIGEST if len(probes) == 1 else DIGEST,
                           clean=len(probes) == 2)
         elif len(probes) == 2:
             # A clean checkout can change after the child has returned without
             # changing the live deployment or the child's reported revision.
-            source.update(revision="b" * 40, digest="other-revision-inputs")
+            source.update(revision=OTHER_REVISION, digest=OTHER_DIGEST)
         return runtime_report()
 
     def execute(**_kwargs):
@@ -143,7 +147,7 @@ def test_full_rejects_source_changes_during_live_probes_even_when_final_tree_is_
     assert result["revision_identity"]["working_tree_clean"]
     assert result["status"] == "FAIL" and result["exit_code"] == 1
     assert result["revision_identity"]["status"] == "FAIL"
-    assert result["revision_identity"]["source_before"] == {"revision": REVISION, "source_sha256": "inputs"}
+    assert result["revision_identity"]["source_before"] == {"revision": REVISION, "source_sha256": DIGEST}
     assert result["revision_identity"]["source_after"] == {
         "revision": source["revision"], "source_sha256": source["digest"]}
     assert result["revision_identity"]["functional_inputs_match"] is False
@@ -335,7 +339,7 @@ def test_invalid_mode_admission_cannot_touch_live_or_fixture_services(monkeypatc
 @pytest.mark.parametrize(("failure", "expected_status"), (("FAIL", 1), ("NOT_RUN", 2)))
 def test_main_dry_run_json_forwards_admission_and_maps_mocked_status(
         monkeypatch, capsys, failure, expected_status):
-    report = new_report("synthetic-dry-run", REVISION, "inputs", mode="DRY_RUN")
+    report = new_report("synthetic-dry-run", REVISION, DIGEST, mode="DRY_RUN")
     for row in report["checks"].values():
         row.update(status="PASS", reason="synthetic unit contract")
     report["cleanup"] = {"status": "PASS", "reason": "synthetic unit contract"}

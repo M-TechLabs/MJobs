@@ -196,6 +196,14 @@ def working_tree_clean():
         return False
 
 
+def _completion_report_valid(result):
+    try:
+        contract.validate_execution_report(result)
+    except ValueError:
+        return False
+    return True
+
+
 def run_full(base_url, *, fixture=False, timeout=5.0, connected_timeout=120):
     """Combine fresh live observations and fresh owned functional execution."""
     from cli.verification_checks import run_connected, exit_status, source_identity
@@ -250,6 +258,11 @@ def run_full(base_url, *, fixture=False, timeout=5.0, connected_timeout=120):
         report["exit_code"] = 1
         report["revision_identity"]["status"] = "FAIL"
         report["revision_identity"]["reason"] = "completion evidence is not representable as strict JSON"
+    elif not _completion_report_valid(report):
+        report["status"] = "FAIL"
+        report["exit_code"] = 1
+        report["revision_identity"]["status"] = "FAIL"
+        report["revision_identity"]["reason"] = "completion evidence does not satisfy the execution report contract"
     return report
 
 
@@ -260,6 +273,8 @@ def print_functional(result):
     print(f"Execution: {result.get('execution_mode', '')}")
     if not contract.valid_json_evidence(result):
         print("[FAIL] Completion report: malformed non-JSON completion evidence")
+    elif not _completion_report_valid(result):
+        print("[FAIL] Completion report: inconsistent or truncated execution report evidence")
     checks = result.get("checks")
     if not isinstance(checks, dict):
         print("[FAIL] Checks: malformed check evidence")
@@ -383,6 +398,12 @@ def main(argv=None):
     if args.full:
         result = run_full(args.api, fixture=True, timeout=args.timeout,
                           connected_timeout=args.connected_timeout)
+        if not _completion_report_valid(result):
+            if not isinstance(result, dict):
+                return 1
+            result = dict(result)
+            result["status"] = "FAIL"
+            result["exit_code"] = 1
         if args.json:
             rendered = _render_completion_json(result)
             if rendered is None:
@@ -407,6 +428,9 @@ def main(argv=None):
     if args.connected or args.dry_run:
         result = run_connected(fixture=True, timeout=args.connected_timeout,
                                mode="DRY_RUN" if args.dry_run else "CONNECTED")
+        status = exit_status(result)
+        if not _completion_report_valid(result):
+            status = 1
         if args.json:
             rendered = _render_completion_json(result)
             if rendered is None:
@@ -417,7 +441,7 @@ def main(argv=None):
         else:
             print("Job Platform Verification — isolated synthetic FIXTURE (not deployment readiness)")
             print_functional(result)
-        return exit_status(result)
+        return status
     return run(args.api, timeout=args.timeout, json_output=args.json)
 
 

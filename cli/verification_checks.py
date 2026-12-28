@@ -255,6 +255,14 @@ def exit_status(report):
         return 1
     if not contract.valid_json_evidence(report):
         return 1
+    if (type(report.get("schema_version")) is not int
+            or report["schema_version"] != contract.EXECUTION_REPORT_SCHEMA_VERSION
+            or report.get("external_submission_enabled") is not False
+            or not isinstance(report.get("scope"), str) or not report["scope"]
+            or not isinstance(report.get("invocation_id"), str) or not report["invocation_id"]
+            or not isinstance(report.get("revision"), str) or not report["revision"]
+            or not isinstance(report.get("source_sha256"), str) or not report["source_sha256"]):
+        return 1
     try:
         checks = report["checks"]
         if not isinstance(checks, dict) or set(checks) != set(checks_for(report["execution_mode"])):

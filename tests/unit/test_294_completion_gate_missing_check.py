@@ -243,6 +243,33 @@ def test_exit_status_refuses_non_json_corrupt_report(corrupt):
     assert exit_status(report) == 1
 
 
+@pytest.mark.parametrize("mutation", [
+    "external_submission", "wrong_schema_version", "bool_schema_version",
+    "missing_scope", "missing_invocation", "missing_revision", "empty_digest",
+])
+def test_exit_status_refuses_inconsistent_report_encoding(mutation):
+    report = new_report("fixture", "revision", "hash")
+    for row in report["checks"].values():
+        row.update(status="PASS", reason="synthetic")
+    report["cleanup"] = {"status": "PASS", "reason": "synthetic"}
+    if mutation == "external_submission":
+        report["external_submission_enabled"] = True
+    elif mutation == "wrong_schema_version":
+        report["schema_version"] = 1
+    elif mutation == "bool_schema_version":
+        report["schema_version"] = True
+    elif mutation == "missing_scope":
+        del report["scope"]
+    elif mutation == "missing_invocation":
+        del report["invocation_id"]
+    elif mutation == "missing_revision":
+        del report["revision"]
+    else:
+        assert mutation == "empty_digest"
+        report["source_sha256"] = ""
+    assert exit_status(report) == 1
+
+
 @pytest.mark.parametrize("corrupt", [
     {"extra": float("nan")},
     {"extra": float("inf")},
@@ -262,12 +289,13 @@ def _run_packaged_cli(monkeypatch, capsys, argv, functional):
     from cli import verify_readiness as cli
 
     revision = "a" * 40
+    digest = "b" * 64
     runtime = {"ready": True, "checks": {}, "observed_at": "2026-12-14T00:00:00+00:00",
                "scope": "observed API runtime readiness", "api_origin": "http://127.0.0.1:18801",
                "deployment": {"commit": revision, "version": "1.0.0", "operation_mode": "PERSONAL"}}
     monkeypatch.setattr(cli, "collect_readiness", lambda *_args, **_kwargs: dict(runtime))
     monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
-    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (revision, "inputs"))
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (revision, digest))
     monkeypatch.setattr("cli.verification_checks.run_connected", lambda **kwargs: functional)
     try:
         code = cli.main(argv)
@@ -298,7 +326,7 @@ def _run_packaged_cli(monkeypatch, capsys, argv, functional):
 ])
 def test_text_and_json_completion_exits_are_identical(
         monkeypatch, capsys, mode_args, report_mode, mutation, expected):
-    report = new_report("invocation", "a" * 40, "inputs", mode=report_mode)
+    report = new_report("invocation", "a" * 40, "b" * 64, mode=report_mode)
     for row in report["checks"].values():
         row.update(status="PASS", reason="synthetic")
     report["cleanup"] = {"status": "PASS", "reason": "synthetic"}
@@ -327,13 +355,55 @@ def test_text_and_json_completion_exits_are_identical(
     assert text[0] == json_run[0] == expected
 
 
+@pytest.mark.parametrize(("mutation", "expected"), [
+    ("valid_partial", 2),
+    ("truncated_cleanup", 1),
+    ("external_submission", 1),
+    ("wrong_schema_version", 1),
+    ("bool_schema_version", 1),
+    ("missing_scope", 1),
+    ("missing_invocation", 1),
+    ("short_revision", 1),
+    ("short_digest", 1),
+])
+def test_ordinary_completion_command_refuses_inconsistent_or_truncated_report(
+        monkeypatch, capsys, mutation, expected):
+    report = new_report("invocation", "a" * 40, "b" * 64)
+    for row in report["checks"].values():
+        row.update(status="PASS", reason="synthetic")
+    report["cleanup"] = {"status": "PASS", "reason": "synthetic"}
+    if mutation == "valid_partial":
+        next(iter(report["checks"].values()))["status"] = "NOT_RUN"
+    elif mutation == "truncated_cleanup":
+        report.pop("cleanup")
+    elif mutation == "external_submission":
+        report["external_submission_enabled"] = True
+    elif mutation == "wrong_schema_version":
+        report["schema_version"] = 1
+    elif mutation == "bool_schema_version":
+        report["schema_version"] = True
+    elif mutation == "missing_scope":
+        del report["scope"]
+    elif mutation == "missing_invocation":
+        del report["invocation_id"]
+    elif mutation == "short_revision":
+        report["revision"] = "short"
+    else:
+        assert mutation == "short_digest"
+        report["source_sha256"] = "short"
+    text = _run_packaged_cli(monkeypatch, capsys, ["--connected", "--fixture"], report)
+    json_run = _run_packaged_cli(monkeypatch, capsys, ["--connected", "--fixture", "--json"], report)
+    assert text[1] is None and json_run[1] is None, (text[1], json_run[1])
+    assert text[0] == json_run[0] == expected
+
+
 @pytest.mark.parametrize(("mutation", "corrupt_set"), [
     ("missing_check", False),
     ("corrupt_set", True),
 ])
 def test_packaged_cli_text_and_json_refuse_same_corrupt_report(
         tmp_path, mutation, corrupt_set):
-    report = new_report("invocation", "a" * 40, "inputs")
+    report = new_report("invocation", "a" * 40, "b" * 64)
     for row in report["checks"].values():
         row.update(status="PASS", reason="synthetic")
     report["cleanup"] = {"status": "PASS", "reason": "synthetic"}

@@ -330,6 +330,52 @@ def test_execution_report_invariants_reject_non_json_evidence(extra):
         contract.validate_execution_report(report)
 
 
+@pytest.mark.parametrize("mode", ["CONNECTED", "DRY_RUN"])
+def test_execution_report_invariants_reject_truncated_cleanup_artifact(mode):
+    report = _completed_report(mode=mode)
+    report.pop("cleanup")
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+    partial = new_report("synthetic-invocation", REVISION, DIGEST, mode=mode)
+    assert contract.validate_execution_report(partial) == partial
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda r: r.update(schema_version=2.0),
+])
+def test_execution_report_invariants_reject_non_integer_version_encoding(mutate):
+    report = _completed_report()
+    mutate(report)
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
+def _full_report(**overrides):
+    report = {
+        "schema_version": 1, "mode": "FULL", "started_at": "2026-12-14T00:00:00+00:00",
+        "finished_at": "2026-12-14T00:00:01+00:00", "status": "PASS", "exit_code": 0,
+        "runtime_before": {}, "runtime_after": {}, "functional": _completed_report(),
+        "revision_identity": {},
+    }
+    report.update(overrides)
+    return report
+
+
+@pytest.mark.parametrize("change", [
+    {"status": "FAIL", "exit_code": 0},
+    {"status": "FAIL", "exit_code": True},
+    {"status": "FAIL", "exit_code": 1.0},
+    {"schema_version": True},
+    {"schema_version": 1.0},
+    {"runtime_before": []},
+    {"runtime_after": "not-an-object"},
+    {"revision_identity": []},
+])
+def test_full_execution_report_invariants_reject_inconsistent_encodings(change):
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(_full_report(**change))
+
+
 def test_full_execution_report_invariants_accept_and_reject():
     functional = _completed_report()
     full = {

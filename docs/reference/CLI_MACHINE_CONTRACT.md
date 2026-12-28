@@ -228,12 +228,20 @@ pins the invariants an agent may rely on:
   non-empty, non-whitespace `reason`.
 * when present, `cleanup` is an object with a stable `status` and a non-empty,
   non-whitespace `reason`; `NOT_RUN` cleanup cannot accompany all-`PASS` checks.
+* a report with any executed check (`PASS`/`FAIL`/`BLOCKED`) includes valid
+  `cleanup` evidence; an all-`NOT_RUN` report without cleanup remains partial.
 * a `FULL` report with `status: PASS` has `exit_code: 0`, every functional check
-  `PASS`, and proven `cleanup` status `PASS`.
+  `PASS`, and proven `cleanup` status `PASS`; `status: FAIL` never has
+  `exit_code: 0`, `schema_version`/`exit_code` are exact integers (not booleans
+  or floats), and `runtime_before`/`runtime_after`/`revision_identity` are
+  objects.
 * execution reports and their completion evidence are representable as strict
   JSON (no non-JSON values or `NaN`/`Infinity`); corrupt completion evidence is
   refused with exit `1` in both text and `--json` modes without an unhandled
   serialization error.
+* the ordinary execution command validates its completion report against these
+  invariants and refuses inconsistent or truncated encodings with exit `1`
+  while preserving exit `2` for a valid partial (`NOT_RUN`) report.
 
 ## Resumption
 
