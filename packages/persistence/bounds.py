@@ -327,11 +327,23 @@ class DatabaseBounds:
                     except BaseException:
                         pass
 
+        timed_out = False
+
+        def mark_timeout():
+            nonlocal timed_out
+            timed_out = True
+            abort_scope()
+
         try:
             return self._pool_worker.run(
-                execute_scope, timeout, on_late=late_cleanup, on_timeout=abort_scope,
+                execute_scope, timeout, on_late=late_cleanup, on_timeout=mark_timeout,
             )
         except BoundedCallTimeout:
+            if not timed_out:
+                # A nested bounded call raised BoundedCallTimeout as its own
+                # error; preserve its identity instead of classifying this
+                # scope as the timed-out owner.
+                raise
             raise DatabaseOperationTimeout(
                 scope.active_code or "DATABASE_NETWORK_TIMEOUT",
             ) from None
@@ -408,10 +420,19 @@ class DatabaseBounds:
                 ) from None
             return record
         try:
+            timed_out = False
+
+            def mark_timeout():
+                nonlocal timed_out
+                timed_out = True
+
             return self._pool_worker.run(
-                create, DATABASE_CONNECT_TIMEOUT_SECONDS, on_late=discard,
+                create, DATABASE_CONNECT_TIMEOUT_SECONDS,
+                on_late=discard, on_timeout=mark_timeout,
             )
         except BoundedCallTimeout:
+            if not timed_out:
+                raise
             raise DatabaseOperationTimeout("DATABASE_CONNECT_TIMEOUT") from None
 
     def _install_creator(self):
@@ -470,13 +491,22 @@ class DatabaseBounds:
                     except BaseException:
                         pass
 
+            timed_out = False
+
+            def mark_timeout():
+                nonlocal timed_out
+                timed_out = True
+
             try:
                 return bounds._pool_worker.run(
                     connect_once,
                     DATABASE_CONNECT_TIMEOUT_SECONDS,
                     on_late=close_late_connection,
+                    on_timeout=mark_timeout,
                 )
             except BoundedCallTimeout:
+                if not timed_out:
+                    raise
                 raise DatabaseOperationTimeout("DATABASE_CONNECT_TIMEOUT") from None
 
         bounded_creator._mjobs_database_bounds = bounds
@@ -581,6 +611,11 @@ class DatabaseBounds:
             return result
 
         detached = threading.Event()
+        timed_out = False
+
+        def mark_timeout():
+            nonlocal timed_out
+            timed_out = True
 
         def late_cleanup(_result, failure):
             # The driver may return between expiry and invalidate(). Never
@@ -592,8 +627,12 @@ class DatabaseBounds:
                 self._late_close(raw)
 
         try:
-            return self._pool_worker.run(invoke, timeout, on_late=late_cleanup)
+            return self._pool_worker.run(
+                invoke, timeout, on_late=late_cleanup, on_timeout=mark_timeout,
+            )
         except BoundedCallTimeout:
+            if not timed_out:
+                raise
             try:
                 self._abandon(raw)
                 if owner is not None:
@@ -674,13 +713,22 @@ class DatabaseBounds:
             scope.active_code = "DATABASE_FINALIZE_TIMEOUT"
             self._finalize_inline(dispose)
             return None
+        timed_out = False
+
+        def mark_timeout():
+            nonlocal timed_out
+            timed_out = True
+
         try:
             self._pool_worker.run(
                 lambda: self._finalize_inline(dispose),
                 DATABASE_FINALIZE_TIMEOUT_SECONDS,
+                on_timeout=mark_timeout,
                 run_if_abandoned=True,
             )
         except BoundedCallTimeout:
+            if not timed_out:
+                raise
             # Engine.dispose replaces the pool. The old pool remains owned
             # by this job even when its deadline expired while queued.
             return None

@@ -129,10 +129,17 @@ class _SqliteResource:
     def __init__(self, path):
         self.connection = sqlite3.connect(path)
         self.cursor = self.connection.execute("select 1")
+        self.closed = False
+
+    def close(self):
+        if not self.closed:
+            self.closed = True
+            self.cursor.close()
+            self.connection.close()
 
     def __del__(self):
         try:
-            self.connection.close()
+            self.close()
         except Exception:
             pass
 
@@ -378,6 +385,146 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         finally:
             (gc.enable if enabled else gc.disable)()
             gc.collect()
+
+    def test_nested_scope_preserves_timeout_identity_and_cleans_inner_owned_connection(self):
+        self.store.migrate()
+        with self.store.engine.begin() as connection:
+            connection.exec_driver_sql("create table nested_rows (x integer)")
+            connection.exec_driver_sql("insert into nested_rows values (1), (2), (3)")
+        inner_pool = bounds_module.BoundedCallPool("test-nested-scope-inner", max_workers=1)
+        inner_path = Path(self.directory.name) / "nested-inner-scope.db"
+        inner_latch = _OwnedLatch()
+        self.addCleanup(inner_latch.release.set)
+        inner_cleaned = threading.Event()
+        inner_errors = []
+        inner_resources = []
+
+        def inner_owned():
+            resource = _SqliteResource(inner_path)
+            inner_resources.append(resource)
+            if not inner_latch.wait(5):
+                raise RuntimeError("inner latch was not released")
+            return resource
+
+        def cleanup_inner(result, _failure):
+            if result is not None:
+                result.close()
+            inner_cleaned.set()
+
+        def outer_work():
+            with self.store.engine.connect() as connection:
+                value = connection.execute(text("select sum(x) from nested_rows")).scalar_one()
+                try:
+                    inner_pool.run(inner_owned, .05, on_late=cleanup_inner)
+                except bounds_module.BoundedCallTimeout as error:
+                    inner_errors.append(error)
+                    inner_latch.release.set()
+                    self.assertTrue(inner_cleaned.wait(3), "inner owned connection was not cleaned")
+                    raise
+                return value
+
+        b_ready, b_release = threading.Event(), threading.Event()
+        self.addCleanup(b_release.set)
+        b_results = []
+
+        def b_work():
+            with self.store.engine.connect() as connection:
+                value = connection.execute(text("select sum(x) from nested_rows")).scalar_one()
+                b_ready.set()
+                if not b_release.wait(5):
+                    raise RuntimeError("peer latch was not released")
+                return value
+
+        def b_caller():
+            try:
+                b_results.append(self.store.run_bounded(b_work, timeout=3))
+            except BaseException as error:
+                b_results.append(error)
+
+        thread_b = threading.Thread(target=b_caller, name="owned-nested-peer", daemon=True)
+        self.addCleanup(lambda: thread_b.ident is not None and thread_b.join(5))
+        thread_b.start()
+        self.assertTrue(b_ready.wait(3), "peer bounded caller did not produce its result")
+        caught = []
+        try:
+            self.store.run_bounded(outer_work, timeout=3)
+        except BaseException as error:
+            caught.append(error)
+        finally:
+            b_release.set()
+            thread_b.join(5)
+        self.assertFalse(thread_b.is_alive())
+        self.assertEqual(b_results, [6], "peer bounded result was not retained")
+        self.assertEqual(len(inner_errors), 1)
+        self.assertEqual(len(caught), 1)
+        self.assertIs(
+            caught[0], inner_errors[0],
+            "nested bounded timeout identity was not preserved",
+        )
+        self.assertTrue(inner_cleaned.is_set(), "inner timed-out owned connection was not cleaned")
+        self.assertTrue(inner_resources and inner_resources[0].closed)
+
+    def test_nested_lifecycle_timeout_identity_preserves_outer_owned_connection(self):
+        self.store.migrate()
+        with self.store.engine.begin() as connection:
+            connection.exec_driver_sql("create table nested_rows (x integer)")
+            connection.exec_driver_sql("insert into nested_rows values (1), (2), (3)")
+        inner_pool = bounds_module.BoundedCallPool("test-nested-lifecycle-inner", max_workers=1)
+        inner_path = Path(self.directory.name) / "nested-inner-lifecycle.db"
+        inner_latch = _OwnedLatch()
+        self.addCleanup(inner_latch.release.set)
+        inner_cleaned = threading.Event()
+        inner_errors = []
+        inner_resources = []
+
+        def inner_owned():
+            resource = _SqliteResource(inner_path)
+            inner_resources.append(resource)
+            if not inner_latch.wait(5):
+                raise RuntimeError("inner latch was not released")
+            return resource
+
+        def cleanup_inner(result, _failure):
+            if result is not None:
+                result.close()
+            inner_cleaned.set()
+
+        with self.store.engine.connect() as outer:
+            raw = outer.connection.driver_connection
+            self.addCleanup(self.store.database_bounds._release_abandoned, raw)
+            outer_value = outer.execute(text("select sum(x) from nested_rows")).scalar_one()
+
+            def nested_timeout_commit(_connection):
+                try:
+                    inner_pool.run(inner_owned, .05, on_late=cleanup_inner)
+                except bounds_module.BoundedCallTimeout as error:
+                    inner_errors.append(error)
+                    inner_latch.release.set()
+                    self.assertTrue(inner_cleaned.wait(3), "inner owned connection was not cleaned")
+                    raise
+
+            with mock.patch.object(type(raw), "commit", new=nested_timeout_commit):
+                caught = []
+                try:
+                    self.store.engine.dialect.do_commit(raw)
+                except BaseException as error:
+                    caught.append(error)
+            self.assertEqual(len(inner_errors), 1)
+            self.assertEqual(len(caught), 1)
+            self.assertIs(
+                caught[0], inner_errors[0],
+                "nested bounded timeout identity was not preserved by the lifecycle bound",
+            )
+            self.assertFalse(
+                self.store.database_bounds._is_abandoned(raw),
+                "nested bounded timeout condemned the outer owned connection",
+            )
+            self.assertEqual(
+                outer.execute(text("select sum(x) from nested_rows")).scalar_one(),
+                outer_value,
+                "outer owned connection result was not retained",
+            )
+        self.assertTrue(inner_resources and inner_resources[0].closed)
 
     def test_scope_timeout_does_not_condemn_connection_owned_by_another_caller(self):
         self.store.migrate()
