@@ -64,10 +64,8 @@ def _application_url(item, strategy, endpoint):
     return _resolve_application_url(item, strategy, endpoint)[0]
 
 
-def _external_key(item, url, *, fallback_resolved=False):
-    """Use a stable identifier, or the destination URL when resolution fell back."""
-    if fallback_resolved:
-        return url
+def _external_key(item, url):
+    """Use a non-blank string identifier only; otherwise use the resolved URL."""
     for key in ('id', 'guid'):
         value = item.get(key)
         if isinstance(value, str) and value.strip():
@@ -87,9 +85,9 @@ def describe_feed_item(item, strategy, endpoint):
     if not isinstance(item, dict):
         return None
     title = plain_text(item.get('title'))[:500]
-    url, fallback_resolved = _resolve_application_url(item, strategy, endpoint)
+    url = _application_url(item, strategy, endpoint)
     if not title or url is None:
         return None
-    key = _external_key(item, url, fallback_resolved=fallback_resolved)
+    key = _external_key(item, url)
     raw = json.dumps(item, sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
     return FeedItem(title, url, key, hashlib.sha256(raw.encode()).hexdigest())

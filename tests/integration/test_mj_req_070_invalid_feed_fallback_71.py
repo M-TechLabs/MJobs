@@ -646,13 +646,6 @@ def test_reused_id_with_different_resolved_destinations_retains_later_pages(
         "items": [
             {
                 "id": "reused-role",
-                "title": "Alpha First Engineer",
-                "url": "http://[::1",
-                "external_url": f"{ORIGIN}/jobs/retry-1",
-                "content_text": "Build Python services.",
-            },
-            {
-                "id": "reused-role",
                 "title": "Alpha Second Engineer",
                 "url": "   ",
                 "external_url": f"{ORIGIN}/jobs/retry-3",
@@ -699,6 +692,14 @@ def test_reused_id_with_different_resolved_destinations_retains_later_pages(
         assert first["jobs_imported"] == 2
         assert store.count("canonical_jobs") == 2
         assert store.count("job_postings") == 2
+        assert store.count("posting_snapshots") == 2
+        with store.engine.connect() as connection:
+            first_job_id = connection.execute(select(m.jobs.c.id).where(
+                m.jobs.c.requisition == "reused-role",
+            )).scalar_one()
+            first_posting_id = connection.execute(select(m.postings.c.id).where(
+                m.postings.c.job_id == first_job_id,
+            )).scalar_one()
 
         app = create_app(
             store, "http://127.0.0.1:1", tmp_path, operation_mode="PERSONAL",
@@ -713,6 +714,197 @@ def test_reused_id_with_different_resolved_destinations_retains_later_pages(
                 "Alpha First Engineer",
             ]
             first_page_url = page1_body["jobs"][0]["application_url"]
+            first_page_id = page1_body["jobs"][0]["id"]
+            assert first_page_id == first_job_id
+            assert first_page_url == f"{ORIGIN}/jobs/retry-1"
+            cursor_after_first = page1_body["next_cursor"]
+
+            pages[JSON_URL] = retry_feed
+            retry = discover_company_source(
+                store,
+                {"company_name": "Employer Example", "company_website": HOMEPAGE},
+                client,
+                profile_id=PROFILE["id"],
+            )
+            assert retry["jobs_enumerated"] == 2
+            assert retry["jobs_imported"] == 2
+            assert store.count("canonical_jobs") == 2
+            assert store.count("job_postings") == 2
+            assert store.count("posting_snapshots") == 3
+            assert store.count("application_routes") == 2
+            source, = list_company_source_view(
+                store, PROFILE["id"], company_id=company_id,
+            )
+            assert source["jobs_found"] == 2
+            with store.engine.connect() as connection:
+                job_id_after = connection.execute(select(m.jobs.c.id).where(
+                    m.jobs.c.requisition == "reused-role",
+                )).scalar_one()
+                posting_id_after = connection.execute(select(m.postings.c.id).where(
+                    m.postings.c.job_id == first_job_id,
+                )).scalar_one()
+                route_url = connection.execute(select(m.routes.c.url).where(
+                    m.routes.c.job_id == first_job_id,
+                    m.routes.c.requisition == "reused-role",
+                )).scalar_one()
+                snapshot_raw = list(connection.execute(
+                    select(m.posting_snapshots.c.raw).where(
+                        m.posting_snapshots.c.posting_id == first_posting_id,
+                    ),
+                ).scalars())
+            assert job_id_after == first_job_id
+            assert posting_id_after == first_posting_id
+            assert route_url == f"{ORIGIN}/jobs/retry-3"
+            assert any(f"{ORIGIN}/jobs/retry-1" in str(raw) for raw in snapshot_raw)
+            assert any(f"{ORIGIN}/jobs/retry-3" in str(raw) for raw in snapshot_raw)
+
+            later_page = api.get("/jobs", params={
+                "profile_id": PROFILE["id"], "sort": "title", "limit": 2,
+                "cursor": cursor_after_first,
+            })
+            assert later_page.status_code == 200, later_page.text
+            later_body = later_page.json()
+            assert [row["title"] for row in later_body["jobs"]] == [
+                "Zulu Later Engineer",
+            ]
+            assert later_body["has_more"] is False
+            retried_later = api.get("/jobs", params={
+                "profile_id": PROFILE["id"], "sort": "title", "limit": 2,
+                "cursor": cursor_after_first,
+            })
+            assert retried_later.status_code == 200, retried_later.text
+            assert [
+                row["id"] for row in retried_later.json()["jobs"]
+            ] == [row["id"] for row in later_body["jobs"]]
+            first_page = api.get("/jobs", params={
+                "profile_id": PROFILE["id"], "sort": "title", "limit": 1,
+            })
+            assert first_page.status_code == 200, first_page.text
+            assert first_page.json()["jobs"][0]["id"] == first_page_id
+            assert first_page.json()["jobs"][0]["application_url"] == (
+                f"{ORIGIN}/jobs/retry-3"
+            )
+    finally:
+        store.engine.dispose()
+
+
+def test_prior_primary_id_posting_matches_later_alternate_destination(
+    tmp_path, monkeypatch,
+):
+    _forbid_browser(monkeypatch)
+    first_feed = json.dumps({
+        "version": "https://jsonfeed.org/version/1.1",
+        "items": [
+            {
+                "id": "legacy-role",
+                "title": "Alpha Legacy Engineer",
+                "url": f"{ORIGIN}/jobs/legacy-1",
+                "content_text": "Build Python services.",
+            },
+            {
+                "id": "separate-role",
+                "title": "Beta Separate Engineer",
+                "url": f"{ORIGIN}/jobs/separate-1",
+                "content_text": "Build Python services.",
+            },
+            {
+                "id": "valid-later",
+                "title": "Zulu Later Engineer",
+                "url": f"{ORIGIN}/jobs/later-1",
+                "content_text": "Build Python services.",
+            },
+        ],
+    })
+    retry_feed = json.dumps({
+        "version": "https://jsonfeed.org/version/1.1",
+        "items": [
+            {
+                "id": "legacy-role",
+                "title": "Alpha Legacy Engineer",
+                "url": "http://[::1",
+                "external_url": f"{ORIGIN}/jobs/legacy-2",
+                "content_text": "Build Python services.",
+            },
+            {
+                "id": "separate-role",
+                "title": "Beta Separate Engineer",
+                "url": f"{ORIGIN}/jobs/separate-1",
+                "content_text": "Build Python services.",
+            },
+            {
+                "id": "valid-later",
+                "title": "Zulu Later Engineer",
+                "url": f"{ORIGIN}/jobs/later-1",
+                "content_text": "Build Python services.",
+            },
+        ],
+    })
+    slug_urls = (
+        f"{ORIGIN}/jobs/legacy-1",
+        f"{ORIGIN}/jobs/legacy-2",
+        f"{ORIGIN}/jobs/separate-1",
+        f"{ORIGIN}/jobs/later-1",
+    )
+    pages = {
+        HOMEPAGE: '<a href="/careers">Careers</a>',
+        CAREERS: (
+            '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+            "<h1>Employer Example Careers</h1>"
+        ),
+        JSON_URL: first_feed,
+    }
+    for url in slug_urls:
+        pages[url] = "<h1>Synthetic role page</h1>"
+    client = _OfflinePublicClient(pages, media_types={
+        HOMEPAGE: "text/html; charset=utf-8",
+        CAREERS: "text/html; charset=utf-8",
+        JSON_URL: "application/feed+json",
+        **{url: "text/html; charset=utf-8" for url in slug_urls},
+    })
+    store, company_id = _verified_company_store(
+        tmp_path, "primary-id-alternate-destination.db",
+    )
+    try:
+        first = discover_company_source(
+            store,
+            {"company_name": "Employer Example", "company_website": HOMEPAGE},
+            client,
+            profile_id=PROFILE["id"],
+        )
+        assert first["jobs_enumerated"] == 3
+        assert first["jobs_imported"] == 3
+        assert store.count("canonical_jobs") == 3
+        assert store.count("job_postings") == 3
+        with store.engine.connect() as connection:
+            legacy_job_id = connection.execute(select(m.jobs.c.id).where(
+                m.jobs.c.requisition == "legacy-role",
+            )).scalar_one()
+            legacy_posting_id = connection.execute(select(m.postings.c.id).where(
+                m.postings.c.job_id == legacy_job_id,
+            )).scalar_one()
+            legacy_route = connection.execute(select(m.routes.c.url).where(
+                m.routes.c.job_id == legacy_job_id,
+                m.routes.c.requisition == "legacy-role",
+            )).scalar_one()
+        assert legacy_route == f"{ORIGIN}/jobs/legacy-1"
+
+        app = create_app(
+            store, "http://127.0.0.1:1", tmp_path, operation_mode="PERSONAL",
+        )
+        with TestClient(app) as api:
+            page1 = api.get("/jobs", params={
+                "profile_id": PROFILE["id"], "sort": "title", "limit": 2,
+            })
+            assert page1.status_code == 200, page1.text
+            page1_body = page1.json()
+            assert [row["title"] for row in page1_body["jobs"]] == [
+                "Alpha Legacy Engineer",
+                "Beta Separate Engineer",
+            ]
+            page1_legacy_id = page1_body["jobs"][0]["id"]
+            assert page1_legacy_id == legacy_job_id
+            cursor = page1_body["next_cursor"]
+            assert cursor
 
             pages[JSON_URL] = retry_feed
             retry = discover_company_source(
@@ -725,8 +917,33 @@ def test_reused_id_with_different_resolved_destinations_retains_later_pages(
             assert retry["jobs_imported"] == 3
             assert store.count("canonical_jobs") == 3
             assert store.count("job_postings") == 3
-            assert store.count("posting_snapshots") == 3
+            assert store.count("posting_snapshots") == 4
             assert store.count("application_routes") == 3
+            with store.engine.connect() as connection:
+                job_id_after = connection.execute(select(m.jobs.c.id).where(
+                    m.jobs.c.requisition == "legacy-role",
+                )).scalar_one()
+                posting_id_after = connection.execute(select(m.postings.c.id).where(
+                    m.postings.c.job_id == legacy_job_id,
+                )).scalar_one()
+                route_url = connection.execute(select(m.routes.c.url).where(
+                    m.routes.c.job_id == legacy_job_id,
+                    m.routes.c.requisition == "legacy-role",
+                )).scalar_one()
+                snapshot_raw = list(connection.execute(
+                    select(m.posting_snapshots.c.raw).where(
+                        m.posting_snapshots.c.posting_id == legacy_posting_id,
+                    ),
+                ).scalars())
+                requisitions = set(connection.execute(
+                    select(m.jobs.c.requisition),
+                ).scalars())
+            assert job_id_after == legacy_job_id
+            assert posting_id_after == legacy_posting_id
+            assert route_url == f"{ORIGIN}/jobs/legacy-2"
+            assert any(f"{ORIGIN}/jobs/legacy-1" in str(raw) for raw in snapshot_raw)
+            assert any(f"{ORIGIN}/jobs/legacy-2" in str(raw) for raw in snapshot_raw)
+            assert requisitions == {"legacy-role", "separate-role", "valid-later"}
             source, = list_company_source_view(
                 store, PROFILE["id"], company_id=company_id,
             )
@@ -734,18 +951,17 @@ def test_reused_id_with_different_resolved_destinations_retains_later_pages(
 
             later_page = api.get("/jobs", params={
                 "profile_id": PROFILE["id"], "sort": "title", "limit": 2,
-                "cursor": page1_body["next_cursor"],
+                "cursor": cursor,
             })
             assert later_page.status_code == 200, later_page.text
             later_body = later_page.json()
             assert [row["title"] for row in later_body["jobs"]] == [
-                "Alpha Second Engineer",
                 "Zulu Later Engineer",
             ]
             assert later_body["has_more"] is False
             retried_later = api.get("/jobs", params={
                 "profile_id": PROFILE["id"], "sort": "title", "limit": 2,
-                "cursor": page1_body["next_cursor"],
+                "cursor": cursor,
             })
             assert retried_later.status_code == 200, retried_later.text
             assert [
@@ -755,6 +971,9 @@ def test_reused_id_with_different_resolved_destinations_retains_later_pages(
                 "profile_id": PROFILE["id"], "sort": "title", "limit": 1,
             })
             assert first_page.status_code == 200, first_page.text
-            assert first_page.json()["jobs"][0]["application_url"] == first_page_url
+            assert first_page.json()["jobs"][0]["id"] == legacy_job_id
+            assert first_page.json()["jobs"][0]["application_url"] == (
+                f"{ORIGIN}/jobs/legacy-2"
+            )
     finally:
         store.engine.dispose()
