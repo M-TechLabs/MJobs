@@ -178,10 +178,16 @@ class SharedBudgetAdmissionTests(unittest.TestCase):
             return tuple(connection.execute(select(_leases.c.state, _leases.c.expires_at).where(
                 _leases.c.owner_token == token)).one())
 
+    def _assert_lease_phase(self, token, expected, phase):
+        actual = self._lease_phase(token)
+        self.assertEqual(actual, expected,
+                         f"Unexpected lease phase after {phase}: "
+                         f"owner={token} state={actual[0]} expires_at={actual[1]}")
+
     def test_expired_pre_dispatch_attempt_is_refunded_and_stale_owner_cannot_settle(self):
         with patch.object(shared_admission_store, "_database_time", return_value=100.0) as clock:
             stale = self.acquire("owner-a", budget=_budget(), lease_seconds=0.05)
-            self.assertEqual(self._lease_phase("owner-a"), ("active", 100.05))
+            self._assert_lease_phase("owner-a", ("active", 100.05), "acquire")
             # Equality is already too late, even before another owner recovers it.
             clock.return_value = 100.05
             with self.assertRaises(SharedAdmissionUnavailableError):
@@ -199,10 +205,11 @@ class SharedBudgetAdmissionTests(unittest.TestCase):
         # expiry and recovery is definitely after it, without wall-clock sleep.
         with patch.object(shared_admission_store, "_database_time", return_value=100.0) as clock:
             lease = self.acquire("owner-a", budget=_budget(), lease_seconds=0.05)
-            self.assertEqual(self._lease_phase("owner-a"), ("active", 100.05))
+            self._assert_lease_phase("owner-a", ("active", 100.05), "acquire")
             clock.return_value = 100.049
             lease.mark_dispatched()
-            self.assertEqual(self._lease_phase("owner-a"), ("dispatched", 100.05))
+            self._assert_lease_phase("owner-a", ("dispatched", 100.05),
+                                     "dispatch 1ms before expiry")
             clock.return_value = 101.0
             with self.assertRaises(SharedBudgetRejected):
                 self.acquire("owner-b", budget=_budget())
