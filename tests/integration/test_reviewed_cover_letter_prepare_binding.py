@@ -37,7 +37,10 @@ from services.company_discovery.company_context_refresh import (
 from services.company_discovery.domains import record_company_domain
 from services.company_discovery.sources import upsert_company_job_source
 from services.documents import reviewed_cover_letter
-from services.documents.cover_letter_preview import cover_letter_preview_fingerprint
+from services.documents.cover_letter_preview import (
+    approved_company_context_job,
+    cover_letter_preview_fingerprint,
+)
 from services.documents.generate import prepare
 from services.documents.reviewed_cover_letter import materialize_reviewed_preview
 from tests.integration.test_spine import PROFILE
@@ -912,6 +915,85 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
         self.assertNotIn(
             "rendered_content",
             letter["generation_context"]["company_context"],
+        )
+
+    def test_materialize_rejects_preview_company_claims_not_from_trusted_context(self):
+        self._attach_generated_reviewed_context()
+        profile = self.store.profile("fixture")
+        job_response = self.client.get(
+            f"/jobs/{self.job['id']}", params={"profile_id": "fixture"},
+        )
+        self.assertEqual(job_response.status_code, 200, job_response.text)
+        fingerprint = job_response.json()["cover_letter_preview_fingerprint"]
+        preview_response = self.client.post(
+            f"/profiles/fixture/jobs/{self.job['id']}/cover-letter-preview",
+            json={
+                "expected_profile_version": profile["version"],
+                "expected_job_fingerprint": fingerprint,
+                "style": "warm",
+                "length": "concise",
+            },
+        )
+        self.assertEqual(
+            preview_response.status_code, 200, preview_response.text,
+        )
+        preview = preview_response.json()
+        self.assertTrue(preview["company_claims"])
+        preview["company_claims"] = []
+        current_job = next(
+            row for row in self.store.jobs("fixture")
+            if row["id"] == self.job["id"]
+        )
+        hydrated_job, _context = approved_company_context_job(
+            self.store, current_job, "fixture",
+        )
+        base = self.store.application(self.application_id)
+        with self.assertRaises(
+                reviewed_cover_letter.ReviewedCoverLetterError) as raised:
+            materialize_reviewed_preview(
+                self.store,
+                self.output,
+                profile=profile,
+                job=hydrated_job,
+                application_id=self.application_id,
+                expected_base_document_version=base["document_version"],
+                preview=preview,
+                preview_sha256=hashlib.sha256(
+                    preview["preview_text"].encode("utf-8"),
+                ).hexdigest(),
+                request_id="reviewed-cover-letter-forged-company-claims",
+            )
+        self.assertEqual(
+            raised.exception.code, "COVER_LETTER_REVIEW_PREVIEW_MISMATCH",
+        )
+
+    def test_reprepare_rejects_tampered_retained_company_claims(self):
+        self._attach_generated_reviewed_context()
+        approved, base, profile = self._approve()
+        self.assertEqual(approved.status_code, 201, approved.text)
+        reviewed = approved.json()
+        with self.store.engine.connect() as connection:
+            saved = dict(connection.execute(select(m.documents).where(
+                m.documents.c.id == reviewed["document_id"],
+            )).mappings().one())
+        context = deepcopy(saved["generation_context"])
+        self.assertTrue(context["company_claims"])
+        context["company_claims"] = []
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.documents).where(
+                m.documents.c.id == saved["id"],
+            ).values(generation_context=context))
+
+        response = self._reprepare(reviewed, base, profile)
+
+        self.assertEqual(response.status_code, 422, response.text)
+        self.assertEqual(
+            response.json()["detail"]["code"],
+            "COVER_LETTER_REVIEW_SELECTION_STALE",
+        )
+        self.assertEqual(
+            self.store.application(self.application_id)["document_version"],
+            base["document_version"],
         )
 
     def test_approval_replay_is_idempotent_but_competing_request_conflicts(self):

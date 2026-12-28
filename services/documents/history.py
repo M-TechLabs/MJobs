@@ -119,7 +119,19 @@ def validated_letter_preview(store, document, output_dir):
                 "Cover-letter AI fact selection does not match its persisted revision",
             )
         preferred_fact_ids = list(selected)
-    if "source_fact_fingerprints" in context:
+    reviewed_markers = (
+        document.get("generation_model") == "deterministic-reviewed-preview-v1"
+        or context.get("user_edited") is True
+        or any(key in context for key in (
+            "review_status",
+            "approval_request_id",
+            "reviewed_preview_sha256",
+            "base_document_version",
+            "generated_preview_sha256",
+            "edited_text_sha256",
+        ))
+    )
+    if reviewed_markers or "source_fact_fingerprints" in context:
         try:
             expected_fingerprints = expected_source_fact_fingerprints(
                 profile, document.get("fact_ids"),
@@ -133,6 +145,16 @@ def validated_letter_preview(store, document, output_dir):
             raise PreparationError(
                 "DOCUMENT_CONTENT_MISMATCH",
                 "Cover-letter fact provenance differs from its profile snapshot",
+            )
+    expected_claims = None
+    if reviewed_markers or "company_claims" in context:
+        expected_claims = saved_letter_claim_sources(document)
+        if (expected_claims is None
+                or "company_claims" not in context
+                or context.get("company_claims") != expected_claims):
+            raise PreparationError(
+                "DOCUMENT_CONTENT_MISMATCH",
+                "Cover-letter company claims differ from its retained source snapshot",
             )
     story_refs = context.get("story_refs", [])
     selected_stories = []
@@ -149,13 +171,6 @@ def validated_letter_preview(store, document, output_dir):
         except StorySelectionError as error:
             raise PreparationError(error.code, str(error)) from error
     if context.get("user_edited") is True:
-        expected_claims = saved_letter_claim_sources(document)
-        if (expected_claims is None
-                or context.get("company_claims") != expected_claims):
-            raise PreparationError(
-                "DOCUMENT_CONTENT_MISMATCH",
-                "Edited cover-letter company claims differ from its retained source snapshot",
-            )
         if (not isinstance(context.get("edited_text_sha256"), str)
                 or not text.endswith("\n")
                 or hashlib.sha256(text[:-1].encode("utf-8")).hexdigest()

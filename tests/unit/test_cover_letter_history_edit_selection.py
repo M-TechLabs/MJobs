@@ -287,6 +287,39 @@ class CoverLetterHistoryEditSelectionTests(unittest.TestCase):
                 self.assertIsNone(edited["preview_text"])
                 self.assertIsNotNone(edited["preview_error"])
 
+    def test_removed_retained_fact_fingerprints_fails_history_readback(self):
+        body = self._preview_body(length="very short")
+        preview_response = self.client.post(
+            f"/profiles/fixture/jobs/{self.job['id']}/cover-letter-preview",
+            json=body,
+        )
+        self.assertEqual(
+            preview_response.status_code, 200, preview_response.text,
+        )
+        edited_text = preview_response.json()["preview_text"] + "\n\nPython"
+        approval = self._review(
+            edited_text=edited_text, body=body,
+            request_id="history-edit-removed-fingerprints",
+        )
+        self.assertEqual(approval.status_code, 201, approval.text)
+        with self.store.engine.connect() as connection:
+            saved = dict(connection.execute(select(m.documents).where(
+                m.documents.c.id == approval.json()["document_id"],
+            )).mappings().one())
+        context = deepcopy(saved["generation_context"])
+        self.assertIn("source_fact_fingerprints", context)
+        context.pop("source_fact_fingerprints")
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.documents).where(
+                m.documents.c.id == saved["id"],
+            ).values(generation_context=context))
+        documents = application_documents(
+            self.store, self.application_id, self.output,
+        )
+        edited = self._letter(documents, 2)
+        self.assertIsNone(edited["preview_text"])
+        self.assertIsNotNone(edited["preview_error"])
+
 
 if __name__ == "__main__":
     unittest.main()
