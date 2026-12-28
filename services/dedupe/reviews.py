@@ -94,21 +94,38 @@ def _merge_reply(payload):
     }
 
 
+def _merge_audit_reply(connection, review_id):
+    prior = connection.execute(select(m.audit.c.payload).where(
+        m.audit.c.entity_id == review_id,
+        m.audit.c.action == _MERGE_AUDIT,
+    ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
+    if prior is not None:
+        return _merge_reply(prior)
+    from sqlalchemy.exc import NoResultFound
+    raise NoResultFound("Duplicate review not found")
+
+
 def _merge_approved_review(store, review_id, timestamp):
     with store.engine.begin() as connection:
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
+        preview = connection.execute(select(
+            m.dedupe_reviews.c.left_job_id, m.dedupe_reviews.c.right_job_id).where(
+                m.dedupe_reviews.c.id == review_id)).mappings().one_or_none()
+        if preview is None:
+            return _merge_audit_reply(connection, review_id)
+        # Match ingestion lock order: take company advisory lock(s) before any
+        # review or job row lock so concurrent merges serialize instead of
+        # holding a review row while waiting for the company lock.
+        company_ids = sorted(set(connection.execute(select(m.jobs.c.company_id).where(
+            m.jobs.c.id.in_((preview["left_job_id"], preview["right_job_id"])),
+        )).scalars()))
+        from services.dedupe.ingestion_identity import lock_company_ingestion
+        lock_company_ingestion(connection, company_ids)
         row = connection.execute(select(m.dedupe_reviews).where(
             m.dedupe_reviews.c.id == review_id).with_for_update()).mappings().one_or_none()
         if row is None:
-            prior = connection.execute(select(m.audit.c.payload).where(
-                m.audit.c.entity_id == review_id,
-                m.audit.c.action == _MERGE_AUDIT,
-            ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
-            if prior is not None:
-                return _merge_reply(prior)
-            from sqlalchemy.exc import NoResultFound
-            raise NoResultFound("Duplicate review not found")
+            return _merge_audit_reply(connection, review_id)
         row = dict(row)
         connection.execute(update(m.dedupe_reviews).where(
             m.dedupe_reviews.c.id == review_id).values(

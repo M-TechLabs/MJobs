@@ -1,7 +1,7 @@
 """User-approved canonical-job merge preserving source and user evidence."""
 from __future__ import annotations
 
-from sqlalchemy import delete, func, insert, select, update
+from sqlalchemy import delete, func, insert, or_, select, update
 
 from packages.persistence import job_decision_briefs as _job_decision_briefs  # noqa: F401
 from packages.persistence import models as m
@@ -210,8 +210,14 @@ def _combine_review_rows(existing, incoming):
 
 def _reconcile_reviews(connection, keep, drop):
     """Remove the approved merge review and remap reviews involving the loser."""
+    # Lock only the reviews this merge can remove, update, or combine. Locking
+    # the whole review table would invert the company/job lock order against
+    # another concurrent merge and could deadlock two unrelated companies.
     rows = [dict(row) for row in connection.execute(
-        select(m.dedupe_reviews).with_for_update()).mappings()]
+        select(m.dedupe_reviews).where(or_(
+            m.dedupe_reviews.c.left_job_id.in_((keep, drop)),
+            m.dedupe_reviews.c.right_job_id.in_((keep, drop)),
+        )).order_by(m.dedupe_reviews.c.id).with_for_update()).mappings()]
     kept_pairs = {
         (row["left_job_id"], row["right_job_id"]): row
         for row in rows

@@ -1,4 +1,5 @@
 """User-approved canonical merge preserves source priority and application routes."""
+import os
 import tempfile
 import unittest
 from copy import deepcopy
@@ -24,13 +25,20 @@ from services.tracking.recently_viewed import list_recent_job_views, record_job_
 from tests.integration.test_spine import PROFILE
 
 
-class DuplicateJobMerge299Tests(unittest.TestCase):
+class _DuplicateMergeFixture(unittest.TestCase):
+    def _new_store(self):
+        self.database_url = f"sqlite:///{(self.root / 'merge.db').as_posix()}"
+        store = Store(self.database_url)
+        store.migrate()
+        return store
+
+    def _reopen_store(self):
+        return Store(self.database_url)
+
     def setUp(self):
         self.temp = tempfile.TemporaryDirectory(prefix="mjobs-duplicate-merge-")
         self.root = Path(self.temp.name)
-        self.database_url = f"sqlite:///{(self.root / 'merge.db').as_posix()}"
-        self.store = Store(self.database_url)
-        self.store.migrate()
+        self.store = self._new_store()
         self.store.bind_workspace_mode("FIXTURE")
         profile = deepcopy(PROFILE)
         profile.update({
@@ -102,7 +110,7 @@ class DuplicateJobMerge299Tests(unittest.TestCase):
 
     def _reopen(self):
         self.store.engine.dispose()
-        self.store = Store(self.database_url)
+        self.store = self._reopen_store()
         self.store.bind_workspace_mode("FIXTURE")
 
     def _api(self):
@@ -129,7 +137,7 @@ class DuplicateJobMerge299Tests(unittest.TestCase):
                 updated_at="2026-12-28T00:00:00+00:00",
             ))
 
-    def test_merge_preserves_source_priority_routes_applications_and_durable_readback(self):
+    def _merge_preservation_proof(self):
         employer_job, aggregator_job = self._collect_duplicates()
         set_job_disposition(
             self.store, "fixture", employer_job, "SAVED", "merge-disposition-1",
@@ -250,6 +258,11 @@ class DuplicateJobMerge299Tests(unittest.TestCase):
         self.assertEqual(self.store.count("canonical_jobs"), 1)
         self.assertEqual(self.store.count("job_postings"), 2)
 
+
+class DuplicateJobMerge299Tests(_DuplicateMergeFixture):
+    def test_merge_preserves_source_priority_routes_applications_and_durable_readback(self):
+        self._merge_preservation_proof()
+
     def test_merge_refuses_cross_company_and_conflicting_user_state_without_mutation(self):
         employer_job, aggregator_job = self._collect_duplicates()
         with self.store.engine.begin() as connection:
@@ -330,6 +343,140 @@ class DuplicateJobMerge299Tests(unittest.TestCase):
             list_duplicate_reviews(self.store, "DUPLICATE_REVIEW_REQUIRED")[0]["id"],
             review["id"],
         )
+
+
+@unittest.skipUnless(
+    os.environ.get("MJOBS_TEST_POSTGRES_URL"),
+    "Set MJOBS_TEST_POSTGRES_URL to an isolated disposable PostgreSQL database",
+)
+class DuplicateJobMerge299PostgresTests(_DuplicateMergeFixture):
+    """Prove merge preservation and lock serialization in one private PostgreSQL schema."""
+
+    def _new_store(self):
+        from uuid import uuid4
+
+        from sqlalchemy import create_engine
+
+        from tests.integration.test_lever_form_review_flow import (
+            _disposable_postgres_url,
+        )
+
+        url = _disposable_postgres_url(os.environ["MJOBS_TEST_POSTGRES_URL"])
+        self.schema = "duplicate_merge_" + uuid4().hex
+        self.admin = create_engine(url)
+        self.addCleanup(self._drop_schema)
+        with self.admin.begin() as connection:
+            connection.exec_driver_sql(f'CREATE SCHEMA "{self.schema}"')
+        self.database_url = url.update_query_dict({
+            "options": "-csearch_path=" + self.schema
+            + " -clock_timeout=5000 -cstatement_timeout=60000",
+        }).render_as_string(hide_password=False)
+        store = Store(self.database_url)
+        from packages.persistence import (  # noqa: F401
+            ats_compatibility,
+            job_decision_briefs,
+            profile_section_recommendations,
+            resume_impact,
+            resume_outcomes,
+            resume_workspace,
+        )
+        m.metadata.create_all(store.engine)
+        return store
+
+    def _reopen_store(self):
+        return Store(self.database_url)
+
+    def _drop_schema(self):
+        try:
+            if (not self.schema.startswith("duplicate_merge_")
+                    or len(self.schema) != 48
+                    or any(character not in "0123456789abcdef"
+                           for character in self.schema[16:])):
+                raise ValueError("Unexpected disposable schema identifier")
+            with self.admin.begin() as connection:
+                connection.exec_driver_sql(f'DROP SCHEMA "{self.schema}" CASCADE')
+        finally:
+            self.admin.dispose()
+
+    def test_postgres_merge_preserves_source_priority_routes_applications_and_durable_readback(self):
+        self._merge_preservation_proof()
+
+    def test_postgres_concurrent_merges_serialize_without_deadlock_or_duplicate_audit(self):
+        import threading
+        from concurrent.futures import ThreadPoolExecutor
+        from unittest.mock import patch
+
+        from services.dedupe import ingestion_identity
+
+        employer_job, aggregator_job = self._collect_duplicates()
+        with self.store.engine.begin() as connection:
+            for job_id, requisition in (("concurrent-c", "C"), ("concurrent-d", "D")):
+                upsert(connection, m.jobs, {
+                    "id": job_id, "company_id": "company", "requisition": requisition,
+                    "title": "Concurrent Role", "description": "Concurrent merge fixture.",
+                    "skills": [], "location": "Dallas, TX", "remote_type": "ONSITE",
+                    "attributes": {},
+                })
+        first = save_review_candidate(
+            self.store, employer_job, aggregator_job, 0.87, {"reason": "FIRST"},
+        )
+        second = save_review_candidate(
+            self.store, "concurrent-c", "concurrent-d", 0.87, {"reason": "SECOND"},
+        )
+        barrier = threading.Barrier(2)
+        state = threading.local()
+        original = ingestion_identity.lock_company_ingestion
+
+        def synchronized_lock(connection, company_ids):
+            if not getattr(state, "entered", False):
+                state.entered = True
+                barrier.wait(timeout=20)
+            return original(connection, company_ids)
+
+        with patch.object(ingestion_identity, "lock_company_ingestion",
+                          side_effect=synchronized_lock), \
+                ThreadPoolExecutor(max_workers=2) as pool:
+            futures = [
+                pool.submit(record_review_decision, self.store, review["id"], "MERGE")
+                for review in (first, second)
+            ]
+            results = [future.result(timeout=30) for future in futures]
+        self.assertEqual({row["state"] for row in results}, {"MERGE_APPROVED"})
+        self.assertEqual(self.store.count("canonical_jobs"), 2)
+        self.assertEqual(self.store.count("dedupe_reviews"), 0)
+        with self.store.engine.connect() as connection:
+            for review, result in zip((first, second), results):
+                self.assertEqual(connection.execute(select(func.count()).select_from(
+                    m.audit).where(
+                        m.audit.c.entity_id == review["id"],
+                        m.audit.c.action == "DUPLICATE_REVIEW_MERGED",
+                    )).scalar_one(), 1)
+                self.assertEqual(connection.execute(select(func.count()).select_from(
+                    m.audit).where(
+                        m.audit.c.entity_id == review["id"],
+                        m.audit.c.action == "DUPLICATE_REVIEW_DECIDED",
+                    )).scalar_one(), 1)
+                self.assertEqual(connection.execute(select(func.count()).select_from(
+                    m.audit).where(
+                        m.audit.c.entity_id == result["merged_into_job_id"],
+                        m.audit.c.action == "DUPLICATE_JOBS_MERGED",
+                    )).scalar_one(), 1)
+        replays = [
+            record_review_decision(self.store, review["id"], "MERGE")
+            for review in (first, second)
+        ]
+        self.assertEqual(
+            [row["merged_into_job_id"] for row in replays],
+            [row["merged_into_job_id"] for row in results],
+        )
+        with self.store.engine.connect() as connection:
+            for review in (first, second):
+                self.assertEqual(connection.execute(select(func.count()).select_from(
+                    m.audit).where(
+                        m.audit.c.entity_id == review["id"],
+                        m.audit.c.action == "DUPLICATE_REVIEW_MERGED",
+                    )).scalar_one(), 1)
+        self.assertEqual(self.store.count("canonical_jobs"), 2)
 
 
 if __name__ == "__main__":
