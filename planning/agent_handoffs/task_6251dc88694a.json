@@ -1,0 +1,133 @@
+{
+  "schema_version": 1,
+  "task_id": "task_6251dc88694a",
+  "dispatch_id": "ctx_cf59cf04ddea",
+  "run_id": "run_66a1ef591e1f",
+  "issue": 108,
+  "requirement_id": "MJ-REQ-107",
+  "objective": "Independently verify exact c895daf79 and all-eight ordinary caller legal refusal after reopen without touching held #2019/#2205/#2167 write/approval and projection paths",
+  "owner": "DeepSeek Flash worker (deepseek-account/deepseek-flash) via Orca",
+  "branch": "MulattoTech/sweep-1255-108",
+  "base_main_sha": "42c76c42ff0469a53e832cb8c94f4ea4f98941fd",
+  "predecessor_verified_sha": "c895daf79f761efa8b1f5498949949edab1d6338",
+  "test_commit_sha": "04fda83be86bc3a00376b6c03d39cdaaa2fc96fc",
+  "status": "PARTIAL",
+  "routing_state": "VERIFY",
+  "next_action": "Integrate the local-only test and handoff commits under the coordinator, obtain exact-head independent review, hosted CI / required and an authorized secret scan, and leave #108 / MJ-REQ-107 OPEN/PARTIAL pending held write/approval/projection paths and connected/live gates.",
+  "created_at": "2026-12-27T19:38:53Z",
+  "requirements": [
+    "MJ-REQ-107"
+  ],
+  "reconciliation": {
+    "head_before_work": "c895daf79f761efa8b1f5498949949edab1d6338",
+    "protected_main_ref": "origin/main",
+    "protected_main_sha": "42c76c42ff0469a53e832cb8c94f4ea4f98941fd",
+    "head_contains_protected_main": true,
+    "worktree_preserved": true,
+    "existing_worktree_commits": [
+      "fac69c1ed24ee7aa7c3d3d71b6aad6437cb8e07e",
+      "a3a6942c3751c9783b1660ecff2828719d2fb213",
+      "1e8d87d4a663f42788bfd47d0d8290ba1986f482",
+      "c895daf79f761efa8b1f5498949949edab1d6338"
+    ],
+    "untracked_work_before": [],
+    "broken_orca_checkpoint_ref": "refs/orca/checkpoints/7fa06f564d559472c2a0e06f/turn-b196689bce2fec165914 preserved as pre-existing malformed 41-NUL ref; Git automatic maintenance reported it during commit and it was not altered",
+    "remote_writes": false
+  },
+  "holds_excluded": {
+    "2019": "Draft PR answer confidence tiers / matching, review, export, restore, API and preflight paths; not modified.",
+    "2205": "Draft PR one-time owner approval for every application question across profile/store/preflight/API/answer/UI paths; not modified.",
+    "2167": "Open issue for remaining answer confidence tiers, thresholds, generated factual answers and review screen projection/approval paths; not modified.",
+    "primary_paths_left_untouched": [
+      "packages/domain/profile.py",
+      "packages/persistence/store.py",
+      "apps/api/main.py",
+      "services/applications/preflight.py",
+      "services/applications/answer_review_gate.py",
+      "services/applications/mock_adapter.py",
+      "services/answers/*",
+      "apps/web/src/main.tsx",
+      "services/data_export.py",
+      "services/profile_restore.py",
+      "services/documents/answers.py"
+    ]
+  },
+  "criterion_closed": {
+    "name": "All-eight ordinary caller legal refusal after Store reopen",
+    "test_file": "tests/integration/test_legal_all_eight_ordinary_refusal_108.py",
+    "description": "For each of the eight explicit legal/salary fields, the public profile and mock-run APIs queue a synthetic run, the public profile API changes or explicitly withdraws the value (empty string for text fields, NOT_SPECIFIED for sponsorship), the SQLite Store is disposed and reopened, and the worker blocks before any adapter or browser starts. The blocked receipt replays with the same operation id and APPLICATION_RUN_INPUT_CHANGED, zero application attempts are created, the application is unchanged, and synthetic declaration values are absent from operation, receipt, API and audit output.",
+    "coverage": "work_authorization, sponsorship_needs, salary_expectations, criminal_history_attestation, minimum_age_attestation, conflict_of_interest_disclosure, legal_certifications, non_compete_obligations, for both changed and withdrawn cases (2 tests, 16 subtests)."
+  },
+  "blocked_fields": [
+    {
+      "field": "work_authorization",
+      "blocker": "Absent from packages/domain/profile.py LEGAL_DECLARATION_FIELDS, so it lacks the shared whitespace/control normalization validator, omission preservation in apps/api/main.py and packages/persistence/store.py, and Store._match_input_projection exclusion used for the five declaration fields. An exploratory public PUT with a whitespace-only withdrawal stored the raw three spaces instead of withdrawing; the new refusal test therefore uses explicit empty-string withdrawal and records this gap.",
+      "dependency": "#2205 held profile/store/API write and approval path; #2019/#2167 held projection/matching path"
+    },
+    {
+      "field": "sponsorship_needs",
+      "blocker": "Absent from LEGAL_DECLARATION_FIELDS. It has a strict Literal enum (NOT_SPECIFIED/REQUIRED/NOT_REQUIRED) rather than the shared text normalization validator, and lacks omission preservation in profile save paths and Store._match_input_projection exclusion. Held owner write/projection paths own any change.",
+      "dependency": "#2205 held profile/store/API write and approval path; #2019/#2167 held projection/matching path"
+    },
+    {
+      "field": "salary_expectations",
+      "blocker": "Absent from LEGAL_DECLARATION_FIELDS, so it lacks the shared whitespace/control normalization validator, omission preservation and Store._match_input_projection exclusion. An exploratory public PUT with a whitespace-only withdrawal stored raw three spaces instead of withdrawing; the new refusal test uses explicit empty-string withdrawal and records this gap.",
+      "dependency": "#2205 held profile/store/API write and approval path; #2019/#2167 held projection/matching path"
+    }
+  ],
+  "tests": [
+    {
+      "command": "Process-local pin verification with H:/DEV/MJobs/.venv/Scripts/python.exe and extracted cached pypdf 7.2.0 wheel body (SHA256 5EDB9B033DD55CECEAD9303370E6854C1A3B979669BDE1C46024CDE0228405B1)",
+      "result": "PASS",
+      "detail": "All 48 requirements.txt pins matched, zero mismatches; pypdf imported as 7.2.0 from the temporary override directory."
+    },
+    {
+      "command": "pytest -q tests/integration/test_legal_ordinary_interface_108.py (exact c895daf79)",
+      "result": "PASS",
+      "detail": "7 passed, 63 subtests passed in 10.95s."
+    },
+    {
+      "command": "pytest -q tests/integration/test_legal_queued_refusal_reopen_108.py tests/unit/test_legal_queued_withdrawal_108.py tests/integration/test_legal_question_hold_reopen_107.py tests/integration/test_legal_declaration_profile_107.py tests/unit/test_legal_withdrawal_all_categories_107.py tests/unit/test_legal_withdrawn_answer_resume_107.py (exact c895daf79)",
+      "result": "PASS",
+      "detail": "24 passed, 101 subtests passed in 31.26s."
+    },
+    {
+      "command": "pytest -q tests/integration/test_legal_question_categories_107.py tests/integration/test_legal_question_preflight.py tests/unit/test_legal_question_shared_classifier.py (exact c895daf79)",
+      "result": "PASS",
+      "detail": "43 passed, 743 subtests passed in 9.54s."
+    },
+    {
+      "command": "pytest -q tests/integration/test_application_run_requests.py tests/integration/test_application_reprepare.py tests/integration/test_application_preflight.py (exact c895daf79)",
+      "result": "PASS",
+      "detail": "37 passed, 24 subtests passed in 45.99s."
+    },
+    {
+      "command": "pytest -q tests/integration/test_legal_ordinary_interface_108.py tests/integration/test_legal_all_eight_ordinary_refusal_108.py (exact 04fda83be)",
+      "result": "PASS",
+      "detail": "9 passed, 79 subtests passed in 86.84s."
+    },
+    {
+      "command": "py_compile tests/integration/test_legal_all_eight_ordinary_refusal_108.py; git diff --check; commit_provenance --commit 04fda83be; verification.catalogue; verification.progress validate; verification.progress_dashboard --check",
+      "result": "PASS",
+      "detail": "All exit 0; commit provenance complete for 1 source file; dashboard CURRENT."
+    },
+    {
+      "command": "Connected browser, PostgreSQL, Redis, live ATS/providers, hosted CI / required, local secret scan, full Python/web suites",
+      "result": "NOT_RUN",
+      "detail": "NO SCAN GRANT; synthetic offline SQLite/loopback fixtures only; no full suites or remote writes under task constraints."
+    }
+  ],
+  "remaining_acceptance": [
+    "#108 / MJ-REQ-107 stays OPEN/PARTIAL; no acceptance matrix row promoted.",
+    "Held #2019/#2205/#2167 write/approval/projection paths remain with their owners for work_authorization, sponsorship_needs and salary_expectations validation/preservation/projection decisions.",
+    "Connected browser save/reload/withdraw proof, PostgreSQL/Redis tests, live ATS/provider validation, hosted CI / required, authorized secret scan, independent exact-head review and remote publication/integration remain pending."
+  ],
+  "blockers": [
+    "Held #2019/#2205/#2167 write/approval and projection paths cannot be modified by this worker.",
+    "NO SCAN GRANT; remote writes/pushes/PR actions/hosted launches prohibited by task."
+  ],
+  "files_modified": [
+    "tests/integration/test_legal_all_eight_ordinary_refusal_108.py",
+    "planning/agent_handoffs/task_6251dc88694a.json"
+  ]
+}
