@@ -24,10 +24,11 @@
   overlap with any changed path on this branch. No force-push or history
   rewrite was used.
 - Candidate code head tested:
-  `9763a2a0fdfe503a281387fb20076ead95ef9d70` (tree
-  `3be59abdc2fb0f1157b090a9b2b6009d8dc61cf7`), followed only by this
-  docs-only evidence record. The final published head is recorded in the PR
-  description.
+  `9aa6e5f6b8d7668b841747624bed921187db19ca` (tree
+  `58201859361d0674c6dc79ff4b7aa363e6ba86fb`), followed only by this
+  docs-only evidence record. Earlier candidate heads `9763a2a0f...` and
+  `77614746c...` remain preserved in history. The final published head is
+  recorded in the PR description.
 - Preserved prior work: the old `finishline-173-preview-followthrough`
   worktree (whose base-child commit `47fa8c361` is adopted unchanged),
   `dsh-harden-evidence-link-173`, `paced-0728-retry-173-source`,
@@ -154,6 +155,33 @@ free and 90% committed boundaries preserved).
   `python -m tools.verification.commit_provenance --commit <sha>` PASS on all
   seven code/test commits.
 
+## Continuation posting-sanitization hardening (exact code head `9aa6e5f6b`)
+
+- `9aa6e5f6b` — `fix(discovery): close hidden-content sanitizer gaps in
+  posting text`: `structured_text` now strips CSS comments before matching
+  hidden style declarations and treats `visibility:collapse` as hidden, so
+  commented or collapsed third-party posting content cannot enter extracted
+  text or evidence. `TestedRecruits` now chooses the first description cell
+  with non-empty sanitized text instead of selecting by unsanitized
+  `get_text`, so hidden or active-only content in an earlier cell cannot blank
+  out a later visible description.
+- New synthetic regressions failed before the fix: the commented/collapsed
+  style fixture returned all three hidden sentinels, and the TestedRecruits
+  hidden/iframe first-cell fixture returned an empty raw and normalized
+  description. After the fix the two new regressions pass, the focused
+  TestedRecruits and #173 description group passed `87 passed, 9 subtests
+  passed`, and the affected discovery group passed `439 passed, 101 subtests
+  passed`. Lock-matched web focused Vitest passed `7 files, 79 tests`,
+  including the mounted inert posting-quote fixture.
+- Protected setup `prepare-worker-python.ps1 -Worktree
+  H:/DEV/Orca/workspaces/MJobs/dsh-0505-173-finish -ExpectedHead
+  9aa6e5f6b8d7668b841747624bed921187db19ca` exited 0 (`No broken requirements
+  found.`); `commit_provenance --commit 9aa6e5f6b8d7668b841747624bed921187db19ca`
+  PASS; `git diff --check` clean. Free physical memory was 20.07 GiB and
+  committed memory 77.6% before runs. No full suite, Docker/WSL, live probe,
+  browser GUI, real data, or nested worker was used. Changed paths have no
+  overlap with open PRs.
+
 ## Remaining blocked / owner-controlled evidence (NOT_RUN)
 
 - Deployed-host authentication and authorization: complete Cloudflare Access
@@ -168,8 +196,11 @@ free and 90% committed boundaries preserved).
   deployed-host browser confirmation.
 - Hosted `CI / required`, PR CI secret scan, and independent non-author review
   on the final published head remain pending and must be confirmed on that
-  exact head; the branch was updated with an ordinary non-force push only.
-  Full suites, PostgreSQL/Redis/Docker/Compose fixtures, and any separately
+  exact head; the branch is updated with an ordinary non-force push only.
+  Hosted `CI / required` and the scoped fast jobs passed on the prior head
+  `9503fe7377b0d86650bd745d7958d65ff89a4080`; because code changed after that
+  head, a separate non-author exact GO is required on the new head. Full
+  suites, PostgreSQL/Redis/Docker/Compose fixtures, and any separately
   requested pinned-Docker gitleaks diagnostic scan are NOT_RUN.
 - Canonical `CAPABILITY_MATRIX.json`, index/dashboard, issue #173 state,
   Project status, ready/queue/merge actions, and external submission remain
