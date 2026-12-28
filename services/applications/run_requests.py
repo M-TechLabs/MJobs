@@ -438,7 +438,17 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
             return True
         if approved(candidates[0]) != pinned_row["text"]:
             return True
-        if any(approved(row) != pinned_row["text"] for row in linked):
+        if any(
+            approved(row) is not None
+            and approved(row) != pinned_row["text"]
+            for row in linked
+        ):
+            return True
+        if any(
+            row["version"] == pinned_row["version"]
+            and approved(row) != pinned_row["text"]
+            for row in linked
+        ):
             return True
     return False
 
