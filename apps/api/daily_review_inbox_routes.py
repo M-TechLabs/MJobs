@@ -111,7 +111,7 @@ def _current_match_times(store, profile_id: str, profile_version: str,
 
 def _material_change_times(store, job_ids: list[str], *, start: datetime,
                            end: datetime, matched_at: dict[str, datetime]) -> dict[str, datetime]:
-    """Read latest in-window durable revisions and verify their exact predecessor."""
+    """Read latest valid in-window durable revisions and verify their exact predecessor."""
     if not job_ids or not matched_at or end <= start:
         return {}
     revisions = m.job_description_revisions
@@ -127,7 +127,7 @@ def _material_change_times(store, job_ids: list[str], *, start: datetime,
     padded_end = ("9999-12-32" if end.date() == date.max
                   else (end + timedelta(days=1)).isoformat())
     page_size = 500
-    latest_by_job: dict[str, tuple[tuple[datetime, int], dict]] = {}
+    candidates_by_job: dict[str, list[tuple[datetime, int, dict]]] = {}
     last_job_id: str | None = None
     last_sequence: int | None = None
     with store.engine.connect() as connection:
@@ -157,47 +157,48 @@ def _material_change_times(store, job_ids: list[str], *, start: datetime,
                 job_id, sequence = row["job_id"], row["sequence"]
                 if type(sequence) is not int or sequence < 2 or job_id not in matched_at:
                     continue
+                if row["id"] != identity("job-description", job_id, sequence):
+                    continue
+                if not _is_sha256(row["material_hash"]):
+                    continue
                 occurred = _event_time(row["recorded_at"])
                 if occurred is None or not (start <= occurred < end):
                     continue
-                key = (occurred, sequence)
-                existing = latest_by_job.get(job_id)
-                if existing is None or key > existing[0]:
-                    latest_by_job[job_id] = (key, row)
+                candidates_by_job.setdefault(job_id, []).append((occurred, sequence, row))
             if len(page) < page_size:
                 break
             last_row = page[-1]
             last_job_id = last_row["job_id"]
             last_sequence = last_row["sequence"]
-        current_rows = [entry[1] for entry in latest_by_job.values()]
-        expected_previous_ids = [
-            identity("job-description", row["job_id"], row["sequence"] - 1)
-            for row in current_rows
-        ]
-        previous_rows = connection.execute(select(
-            revisions.c.id, revisions.c.job_id, revisions.c.sequence,
-            revisions.c.material_hash, revisions.c.recorded_at,
-        ).where(revisions.c.id.in_(expected_previous_ids)).limit(len(expected_previous_ids))).mappings().all() if expected_previous_ids else []
-    previous_by_id = {row["id"]: row for row in previous_rows}
+        predecessor_ids = sorted({
+            identity("job-description", row["job_id"], sequence - 1)
+            for entries in candidates_by_job.values()
+            for _, sequence, row in entries
+        })
+        previous_by_id: dict[str, dict] = {}
+        for offset in range(0, len(predecessor_ids), 400):
+            for row in connection.execute(select(
+                revisions.c.id, revisions.c.job_id, revisions.c.sequence,
+                revisions.c.material_hash, revisions.c.recorded_at,
+            ).where(revisions.c.id.in_(predecessor_ids[offset:offset + 400]))).mappings().all():
+                previous_by_id[row["id"]] = row
     result = {}
-    for row in current_rows:
-        job_id, sequence = row["job_id"], row["sequence"]
-        if row["id"] != identity("job-description", job_id, sequence):
-            continue
-        previous_id = identity("job-description", job_id, sequence - 1)
-        previous = previous_by_id.get(previous_id)
-        if (previous is None or previous["job_id"] != job_id
-                or type(previous["sequence"]) is not int
-                or previous["sequence"] != sequence - 1
-                or not _is_sha256(row["material_hash"])
-                or not _is_sha256(previous["material_hash"])
-                or row["material_hash"] == previous["material_hash"]):
-            continue
-        occurred = _event_time(row["recorded_at"])
-        previous_at = _event_time(previous["recorded_at"])
-        if (occurred is not None and previous_at is not None and occurred > previous_at
-                and occurred > matched_at[job_id] and start <= occurred < end):
-            result[job_id] = occurred
+    for job_id, entries in candidates_by_job.items():
+        for occurred, sequence, row in sorted(
+                entries, key=lambda entry: (entry[0], entry[1]), reverse=True):
+            previous = previous_by_id.get(
+                identity("job-description", job_id, sequence - 1))
+            if (previous is None or previous["job_id"] != job_id
+                    or type(previous["sequence"]) is not int
+                    or previous["sequence"] != sequence - 1
+                    or not _is_sha256(previous["material_hash"])
+                    or row["material_hash"] == previous["material_hash"]):
+                continue
+            previous_at = _event_time(previous["recorded_at"])
+            if (previous_at is not None and occurred > previous_at
+                    and occurred > matched_at[job_id]):
+                result[job_id] = occurred
+                break
     return result
 
 
@@ -470,12 +471,17 @@ def create_daily_review_inbox_router(store, *, clock=None) -> APIRouter:
                                                timezone_name=value.timezone,
                                                limit=MAX_BATCH_SIZE,
                                                as_of=request_clock())
-            if job_id not in eligible_ids:
-                raise HTTPException(404, detail={"code": "DAILY_REVIEW_JOB_NOT_ELIGIBLE"})
-            selected_now = any(item["job_id"] == job_id for item in batch["items"])
+            # An idempotent replay of a durable decision reads back that decision
+            # even if the canonical job has since left the bounded candidate scan
+            # (for example, its current match was removed or rescored below the
+            # scan bound). New decisions still require current eligibility and
+            # selection; conflict content is refused inside the write helper.
             replay = _request_exists(store, profile_id, job_id, value.request_id)
-            if not selected_now and not replay:
-                raise HTTPException(404, detail={"code": "DAILY_REVIEW_JOB_NOT_SELECTED"})
+            if not replay:
+                if job_id not in eligible_ids:
+                    raise HTTPException(404, detail={"code": "DAILY_REVIEW_JOB_NOT_ELIGIBLE"})
+                if not any(item["job_id"] == job_id for item in batch["items"]):
+                    raise HTTPException(404, detail={"code": "DAILY_REVIEW_JOB_NOT_SELECTED"})
             if value.status == "SNOOZED" and not value.snooze_until:
                 raise HTTPException(422, detail={"code": "DAILY_REVIEW_SNOOZE_REQUIRED"})
             if value.status == "REVIEWED" and value.snooze_until is not None:

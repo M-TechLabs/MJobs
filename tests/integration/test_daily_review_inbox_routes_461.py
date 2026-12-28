@@ -1620,6 +1620,118 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         )
         self._assert_no_application_or_operation_side_effect()
 
+    def test_later_invalid_revision_does_not_mask_earlier_valid_material_change(self):
+        # America/Chicago fall-back day 2026-11-01 window:
+        # [2026-11-01T05:00:00+00:00, 2026-11-02T06:00:00+00:00).
+        # Each case has a valid material change at sequence 2 (2026-11-01T06:00Z)
+        # followed by a later in-window sequence 3 row that is not itself a valid
+        # material change. The later invalid row must not hide the earlier valid
+        # in-window material change.
+        cases = {
+            "mask-nonmaterial": ("b" * 64, "b" * 64,
+                                 identity("job-description", "mask-nonmaterial", 3),
+                                 "Non-material revision 3"),
+            "mask-wrong-id": ("b" * 64, "c" * 64,
+                              "mask-wrong-id-wrong-revision-id",
+                              "Mismatched revision 3"),
+            "mask-bad-hash": ("b" * 64, "not-a-sha256-hash",
+                              identity("job-description", "mask-bad-hash", 3),
+                              "Invalid hash revision 3"),
+        }
+        control_job = "control-later-valid"
+        self._add_match_event_job(control_job, control_job,
+                                  matched_at="2026-10-31T12:00:00+00:00")
+        rows = []
+        for job_id, (sequence2_hash, sequence3_hash, sequence3_id, description3) in cases.items():
+            self._add_match_event_job(job_id, job_id,
+                                      matched_at="2026-10-31T12:00:00+00:00")
+            rows.extend([
+                {
+                    "id": identity("job-description", job_id, 1),
+                    "job_id": job_id, "sequence": 1, "candidate_id": None,
+                    "description_hash": "a" * 64, "material_hash": "a" * 64,
+                    "description": "Baseline revision 1", "salary": {},
+                    "location": None, "remote_policy": {}, "observed_at": None,
+                    "recorded_at": "2026-10-31T11:00:00+00:00",
+                },
+                {
+                    "id": identity("job-description", job_id, 2),
+                    "job_id": job_id, "sequence": 2, "candidate_id": None,
+                    "description_hash": sequence2_hash, "material_hash": sequence2_hash,
+                    "description": "Valid material change 2", "salary": {},
+                    "location": None, "remote_policy": {}, "observed_at": None,
+                    "recorded_at": "2026-11-01T06:00:00+00:00",
+                },
+                {
+                    "id": sequence3_id,
+                    "job_id": job_id, "sequence": 3, "candidate_id": None,
+                    "description_hash": sequence3_hash, "material_hash": sequence3_hash,
+                    "description": description3, "salary": {},
+                    "location": None, "remote_policy": {}, "observed_at": None,
+                    "recorded_at": "2026-11-01T07:00:00+00:00",
+                },
+            ])
+        for sequence, recorded_at, digest in (
+            (1, "2026-10-31T11:00:00+00:00", "1" * 64),
+            (2, "2026-11-01T06:00:00+00:00", "2" * 64),
+            (3, "2026-11-01T07:00:00+00:00", "3" * 64),
+        ):
+            rows.append({
+                "id": identity("job-description", control_job, sequence),
+                "job_id": control_job, "sequence": sequence, "candidate_id": None,
+                "description_hash": digest, "material_hash": digest,
+                "description": f"Control revision {sequence}", "salary": {},
+                "location": None, "remote_policy": {}, "observed_at": None,
+                "recorded_at": recorded_at,
+            })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.job_description_revisions.insert(), rows)
+
+        response = self._get_for_window(
+            "profile-a", day="2026-11-01",
+            clock_at=datetime(2026, 11, 2, 12, tzinfo=timezone.utc),
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertEqual(payload["cutoff_start"], "2026-11-01T05:00:00+00:00")
+        self.assertEqual(payload["cutoff_end"], "2026-11-02T06:00:00+00:00")
+        self.assertEqual(
+            {item["job_id"]: (item["kind"], item["event_at"]) for item in payload["items"]},
+            {
+                "mask-nonmaterial": ("MATERIAL_CHANGE", "2026-11-01T06:00:00+00:00"),
+                "mask-wrong-id": ("MATERIAL_CHANGE", "2026-11-01T06:00:00+00:00"),
+                "mask-bad-hash": ("MATERIAL_CHANGE", "2026-11-01T06:00:00+00:00"),
+                control_job: ("MATERIAL_CHANGE", "2026-11-01T07:00:00+00:00"),
+            },
+        )
+        self._assert_no_application_or_operation_side_effect()
+
+    def test_replay_reads_back_durable_decision_when_job_leaves_candidate_scan(self):
+        version = self.store.profile("profile-a")["version"]
+        first = self._decision("profile-a", profile_version=version)
+        self.assertEqual(first.status_code, 200, first.text)
+        self.assertEqual(first.json()["status"], "REVIEWED")
+        events = self._decision_event_state()
+        self.assertEqual(len(events), 1)
+
+        # The canonical job still exists, but its current-profile match is gone,
+        # so a bounded candidate scan no longer includes it.
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.delete().where(m.matches.c.job_id == "job-1"))
+        self.assertEqual(self._get("profile-a").json()["items"], [])
+
+        replay = self._decision("profile-a", profile_version=version)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), first.json())
+        conflict = self._decision(
+            "profile-a", status="SNOOZED", profile_version=version,
+            snooze_until="2026-12-15T06:00:00Z",
+        )
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+        self.assertEqual(conflict.json()["detail"]["code"], "DAILY_REVIEW_REQUEST_CONFLICT")
+        self.assertEqual(self._decision_event_state(), events)
+        self._assert_no_application_or_operation_side_effect()
+
 
 if __name__ == "__main__":
     unittest.main()
