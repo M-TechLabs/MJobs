@@ -18,6 +18,10 @@ from services.company_discovery.ats_migration import (
     validate_ats_migration_configuration,
 )
 from services.company_discovery.monitoring import configure_monitoring
+from services.company_discovery.sources import (
+    set_company_source_pin,
+    set_company_source_watch,
+)
 from services.discovery.sources.collect import collect_source
 from services.discovery.sources.lever import Lever
 from workers.dispatch import enqueue_operation
@@ -724,6 +728,60 @@ class PersistedAtsMigration78Tests(unittest.TestCase):
         self.assertFalse(sources[previous["id"]]["enabled"])
         self.assertTrue(sources[replacement_id]["enabled"])
         self.assertEqual(sources[replacement_id]["provider"], "lever")
+        self.assertEqual(self._history_rows(self.store), history)
+
+    def test_approved_migration_preserves_user_watch_origin_and_pinned_priority(self):
+        operation_id, attempt = self._claim_rediscovery()
+        source_id = self.bound["id"]
+        set_company_source_watch(self.store, source_id, watched=True)
+        set_company_source_pin(self.store, source_id, pinned=True)
+        with self.store.engine.connect() as connection:
+            previous = dict(
+                connection.execute(
+                    select(m.company_sources).where(
+                        m.company_sources.c.id == source_id
+                    )
+                ).mappings().one()
+            )
+        self.assertEqual(previous["origin"], "USER_WATCHED")
+        self.assertEqual(previous["priority"], "USER_PINNED")
+        history = self._history_rows(self.store)
+        validation = self._validate_lever()
+        recorded = record_ats_migration_review(
+            self.store,
+            previous_source_id=source_id,
+            validation=validation,
+            operation_id=operation_id,
+            operation_attempt=attempt,
+        )
+        self._block_operation(self.store, operation_id)
+        approval = approve_ats_migration(
+            self.store,
+            recorded["proposal_id"],
+            recorded["proposal_digest"],
+            expected_source_id=source_id,
+            expected_source_version=recorded["payload"]["source_version"],
+            operation_id=operation_id,
+            operation_attempt=attempt,
+            approved=True,
+        )
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        with self.store.engine.connect() as connection:
+            sources = {
+                row["id"]: dict(row)
+                for row in connection.execute(select(m.company_sources)).mappings()
+            }
+        replacement = sources[approval["replacement_source_id"]]
+        self.assertFalse(sources[source_id]["enabled"])
+        self.assertTrue(replacement["enabled"])
+        self.assertEqual(replacement["provider"], "lever")
+        self.assertEqual(replacement["origin"], "USER_WATCHED")
+        self.assertEqual(replacement["priority"], "USER_PINNED")
+        self.assertEqual(
+            replacement["discovered_automatically"],
+            previous["discovered_automatically"],
+        )
         self.assertEqual(self._history_rows(self.store), history)
 
 

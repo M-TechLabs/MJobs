@@ -1007,14 +1007,15 @@ def approve_ats_migration(
             collection_strategy="API",
             confidence=0.99,
             enabled=True,
-            discovered_automatically=True,
+            priority=old["priority"],
+            discovered_automatically=old["discovered_automatically"],
             ats_tenant_id=tenant_record["id"],
             last_validation=stamp,
         )
         connection.execute(
             update(m.company_sources)
             .where(m.company_sources.c.id == replacement["id"])
-            .values(collector_source_id=collector_id)
+            .values(collector_source_id=collector_id, origin=old["origin"])
         )
         replacement = dict(
             connection.execute(
