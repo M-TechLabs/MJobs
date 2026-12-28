@@ -149,6 +149,65 @@ class SourceRelationshipGraphApiTests(unittest.TestCase):
         self.assertEqual(response.status_code, 404, response.text)
         self.assertEqual(response.json()["detail"], {"code": "SOURCE_RELATIONSHIP_GRAPH_PROFILE_NOT_FOUND"})
 
+    def test_large_profile_graph_is_bounded_on_normal_http_caller(self):
+        from services.operations.source_relationship_graph import (
+            MAX_GRAPH_EDGES,
+            MAX_GRAPH_NODES,
+        )
+
+        jobs, routes, applications = [], [], []
+        for index in range(400):
+            job_id = f"scale-job-{index:04d}"
+            jobs.append({
+                "id": job_id, "company_id": "company-a",
+                "requisition": f"REQ-{job_id}", "title": f"Scale Role {index:04d}",
+                "description": "Synthetic scale graph fixture", "skills": [],
+                "location": "Remote", "remote_type": "REMOTE", "attributes": {},
+            })
+            routes.append({
+                "id": f"scale-route-{index:04d}", "job_id": job_id,
+                "company_id": "company-a", "provider": "greenhouse",
+                "tenant": "scale-tenant", "requisition": f"REQ-{job_id}",
+                "url": f"https://apply.example.test/scale/{job_id}",
+            })
+            applications.append({
+                "id": f"scale-app-{index:04d}", "job_id": job_id,
+                "route_id": f"scale-route-{index:04d}", "profile_id": "fixture",
+                "profile_version": "v1", "state": "DRAFT", "target": "MOCK",
+                "fact_ids": [], "trace": {}, "document_version": 1,
+                "confirmation": None, "created_at": "2026-11-01T00:00:00Z",
+                "submitted_at": None,
+            })
+        postings = [{
+            "id": f"scale-posting-{index:05d}",
+            "job_id": f"scale-job-{index % 400:04d}",
+            "source": "feed", "source_job_id": f"source-{index:05d}",
+            "source_url": f"https://feed.example.test/{index:05d}",
+            "application_url": "https://apply.example.test",
+            "raw": {}, "fetched_at": "2026-11-01T00:00:00Z",
+        } for index in range(50_000)]
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), jobs)
+            connection.execute(m.routes.insert(), routes)
+            connection.execute(m.applications.insert(), applications)
+            for start in range(0, len(postings), 5_000):
+                connection.execute(m.postings.insert(), postings[start:start + 5_000])
+
+        response = self.client.get("/profiles/fixture/source-relationship-graph")
+
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertLessEqual(len(body["nodes"]), MAX_GRAPH_NODES + 1)
+        self.assertLessEqual(len(body["edges"]), MAX_GRAPH_EDGES + 1)
+        self.assertIs(body.get("truncated"), True)
+        returned_node_ids = {node["id"] for node in body["nodes"]}
+        for edge in body["edges"]:
+            self.assertIn(edge["source"], returned_node_ids)
+            self.assertIn(edge["target"], returned_node_ids)
+        second = self.client.get("/profiles/fixture/source-relationship-graph")
+        self.assertEqual(second.status_code, 200)
+        self.assertEqual(second.json(), body)
+
 
 if __name__ == "__main__":
     unittest.main()
