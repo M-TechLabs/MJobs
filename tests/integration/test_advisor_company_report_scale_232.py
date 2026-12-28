@@ -1,8 +1,7 @@
 """MJ-REQ-231 scale: advisor report must read applications in bounded batches."""
-from datetime import datetime, timezone
-from pathlib import Path
 import tempfile
 import unittest
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 from sqlalchemy import event
