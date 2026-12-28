@@ -2,6 +2,7 @@
 import csv
 import json
 import tempfile
+import unicodedata
 import unittest
 from pathlib import Path
 
@@ -137,6 +138,42 @@ class MultilingualUnicodeTests(unittest.TestCase):
         self.assertEqual(filtered[0]["company"], self.job["company"])
         self.assertEqual(filtered[0]["description"], self.job["description"])
         self.assertEqual(filtered[0]["search_evidence"]["optional_matches"], [])
+
+    def test_unicode_search_matches_equivalent_nfc_and_nfd_forms_without_mutating_source(self):
+        nfd_job = {
+            **self.job,
+            "title": unicodedata.normalize("NFD", self.job["title"]),
+            "company": unicodedata.normalize("NFD", self.job["company"]),
+            "description": unicodedata.normalize("NFD", self.job["description"]),
+            "location": unicodedata.normalize("NFD", self.job["location"]),
+        }
+        nfc_criteria = {
+            "required_keywords": [
+                unicodedata.normalize("NFC", "ANÁLISIS DE DATOS"),
+                unicodedata.normalize("NFC", "Compañía Ñandú"),
+            ],
+            "exact_phrases": [unicodedata.normalize("NFC", "Compañía Ñandú")],
+            "optional_keywords": [unicodedata.normalize("NFC", "Ingeniera de Datos")],
+        }
+        self.assertTrue(evaluate_search(nfc_criteria, nfd_job)["matched"])
+        filtered = filter_jobs([nfd_job], nfc_criteria)
+        self.assertEqual(len(filtered), 1)
+        self.assertEqual(filtered[0]["title"], nfd_job["title"])
+        self.assertEqual(filtered[0]["company"], nfd_job["company"])
+        self.assertEqual(filtered[0]["description"], nfd_job["description"])
+
+        nfd_criteria = {
+            "required_keywords": [unicodedata.normalize("NFD", "ANÁLISIS DE DATOS")],
+            "exact_phrases": [unicodedata.normalize("NFD", "Compañía Ñandú")],
+        }
+        self.assertTrue(evaluate_search(nfd_criteria, self.job)["matched"])
+
+        excluded = evaluate_search(
+            {**nfc_criteria, "excluded_keywords": [unicodedata.normalize("NFC", "COMPAÑÍA ÑANDÚ")]},
+            nfd_job,
+        )
+        self.assertFalse(excluded["matched"], excluded)
+        self.assertIn("EXCLUDED_KEYWORD", " ".join(excluded["reasons"]))
 
 
 if __name__ == "__main__":
