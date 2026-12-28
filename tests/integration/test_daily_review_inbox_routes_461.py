@@ -3700,6 +3700,156 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(replay.json(), reviewed.json())
         self.assertEqual(self._decision_event_state(), events)
 
+    def test_percent_ids_work_mounted_and_decoded_path_asgi_configurations(self):
+        from urllib.parse import quote, unquote_to_bytes
+
+        profile_id = "profile%2Da"
+        job_id = "job%2D1"
+        self.store.save_profile({
+            "id": profile_id, "name": "Mounted Percent Profile",
+            "email": "mounted@example.invalid", "facts": [], "answers": [],
+        })
+        profile = self.store.profile(profile_id)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), {
+                "id": job_id, "company_id": "company-1",
+                "requisition": "mounted-percent-req",
+                "title": "Mounted Percent Role",
+                "description": "Synthetic mounted percent role",
+                "skills": [], "location": "Remote",
+                "remote_type": "REMOTE", "attributes": {},
+            })
+            connection.execute(m.routes.insert(), {
+                "id": "route-mounted-percent-461", "job_id": job_id,
+                "company_id": "company-1", "provider": "fixture",
+                "tenant": "fixture", "requisition": "mounted-percent-req",
+                "url": "https://jobs.example.invalid/mounted-percent-461",
+            })
+            connection.execute(m.matches.insert(), {
+                "id": "match-mounted-percent", "job_id": job_id,
+                "profile_id": profile_id, "profile_version": profile["version"],
+                "score": 80, "missing": [],
+                "components": {"matched": ["Mounted percent rationale"]},
+            })
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", profile_id,
+                               job_id, profile["version"]),
+                "entity_id": profile_id, "action": "MATCH_SCORED",
+                "payload": {
+                    "job_id": job_id, "profile_version": profile["version"],
+                },
+                "timestamp": "2026-12-14T15:00:00+00:00",
+            })
+        self._create_application(
+            profile_id, job_id, "application-mounted-percent",
+            route_id="route-mounted-percent-461",
+        )
+        self._transition_to(
+            "application-mounted-percent", "AUTH_REQUIRED", "AUTH_REQUIRED",
+            datetime(2026, 12, 14, 15, 59, 56, tzinfo=timezone.utc),
+        )
+
+        class DecodedPathOnly:
+            def __init__(self, asgi_app, *, decoded_raw):
+                self.asgi_app = asgi_app
+                self.decoded_raw = decoded_raw
+
+            async def __call__(self, scope, receive, send):
+                if scope["type"] == "http":
+                    raw = scope.get("raw_path")
+                    if raw:
+                        decoded = unquote_to_bytes(
+                            bytes(raw).split(b"?", 1)[0]
+                        ).decode("utf-8")
+                        scope = dict(scope)
+                        scope["path"] = decoded
+                        if self.decoded_raw:
+                            scope["raw_path"] = decoded.encode("utf-8")
+                        else:
+                            scope.pop("raw_path", None)
+                await self.asgi_app(scope, receive, send)
+
+        mounted = FastAPI()
+        mounted.include_router(
+            create_daily_review_inbox_router(self.store, clock=lambda: NOW),
+            prefix="/api/v1",
+        )
+        encoded_profile = quote(profile_id, safe="")
+        encoded_job = quote(job_id, safe="")
+        inbox_path = f"/api/v1/profiles/{encoded_profile}/daily-review-inbox"
+        decision_path = (
+            f"{inbox_path}/{encoded_job}/decision"
+        )
+        body = {
+            "status": "REVIEWED", "request_id": "mounted-percent-review",
+            "expected_profile_version": profile["version"],
+            "day": DAY, "timezone": ZONE,
+        }
+        plain_client = TestClient(mounted)
+        try:
+            response = plain_client.get(
+                inbox_path,
+                params={"day": DAY, "timezone": ZONE, "limit": 25},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            items = {
+                item["job_id"]: item for item in response.json()["items"]
+            }
+            self.assertEqual(set(items), {job_id})
+            self.assertEqual(
+                items[job_id]["match_rationale"],
+                ["Mounted percent rationale"],
+            )
+            reviewed = plain_client.put(decision_path, json=body)
+            self.assertEqual(reviewed.status_code, 200, reviewed.text)
+            events = self._decision_event_state()
+            self.assertEqual(len(events), 1)
+            self.assertEqual(
+                events[0][1],
+                identity("daily-review-inbox", profile_id, job_id),
+            )
+        finally:
+            plain_client.close()
+
+        unmounted = FastAPI()
+        unmounted.include_router(
+            create_daily_review_inbox_router(self.store, clock=lambda: NOW),
+        )
+        for base_app, prefix in ((mounted, "/api/v1"), (unmounted, "")):
+            case_inbox_path = f"{prefix}{inbox_path[len('/api/v1'):]}"
+            case_decision_path = f"{prefix}{decision_path[len('/api/v1'):]}"
+            for decoded_raw in (False, True):
+                client = TestClient(DecodedPathOnly(
+                    base_app, decoded_raw=decoded_raw,
+                ))
+                try:
+                    reopened = client.get(
+                        case_inbox_path,
+                        params={"day": DAY, "timezone": ZONE, "limit": 25},
+                    )
+                    self.assertEqual(
+                        reopened.status_code, 200,
+                        (prefix, decoded_raw, reopened.text),
+                    )
+                    self.assertEqual(
+                        reopened.json()["cutoff_start"],
+                        "2026-12-14T06:00:00+00:00",
+                    )
+                    self.assertEqual(
+                        reopened.json()["cutoff_end"],
+                        "2026-12-14T20:00:00+00:00",
+                    )
+                    self.assertEqual(reopened.json()["items"], [])
+                    replay = client.put(case_decision_path, json=body)
+                    self.assertEqual(
+                        replay.status_code, 200,
+                        (prefix, decoded_raw, replay.text),
+                    )
+                    self.assertEqual(replay.json()["status"], "REVIEWED")
+                    self.assertEqual(self._decision_event_state(), events)
+                finally:
+                    client.close()
+
 
 if __name__ == "__main__":
     unittest.main()

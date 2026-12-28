@@ -131,48 +131,60 @@ def _document_has_validation_problem(document: dict, stored_facts: set[str]) -> 
     )
 
 
-def _decoded_raw_path(request: Request) -> str | None:
+def _decoded_request_path(request: Request) -> str | None:
     raw = request.scope.get("raw_path")
-    if not isinstance(raw, (bytes, bytearray)):
-        return None
-    value = bytes(raw).split(b"?", 1)[0]
-    root_path = request.scope.get("root_path")
-    if isinstance(root_path, str) and root_path:
-        root_bytes = root_path.encode("utf-8")
-        if value.startswith(root_bytes):
-            value = value[len(root_bytes):]
-    try:
-        return unquote_to_bytes(value).decode("utf-8")
-    except (UnicodeDecodeError, ValueError):
-        return None
+    path = request.scope.get("path")
+    if isinstance(raw, (bytes, bytearray)):
+        value = bytes(raw).split(b"?", 1)[0]
+        try:
+            raw_text = value.decode("utf-8")
+        except UnicodeDecodeError:
+            raw_text = None
+        # Some ASGI servers populate raw_path after decoding. When it already
+        # equals the decoded scope path, use it unchanged rather than decoding
+        # literal percent text in a legitimate profile or job identifier again.
+        if isinstance(path, str) and raw_text == path:
+            return path
+        try:
+            return unquote_to_bytes(value).decode("utf-8")
+        except (UnicodeDecodeError, ValueError):
+            return path if isinstance(path, str) else None
+    if isinstance(path, str):
+        return path
+    return None
 
 
 def _raw_inbox_profile_id(request: Request) -> str | None:
-    raw = _decoded_raw_path(request)
-    prefix = "/profiles/"
+    raw = _decoded_request_path(request)
     suffix = "/daily-review-inbox"
-    if raw is None or not raw.startswith(prefix) or not raw.endswith(suffix):
+    if raw is None or not raw.endswith(suffix):
         return None
-    value = raw[len(prefix):-len(suffix)]
-    if not value or "/" in value:
+    before = raw[:-len(suffix)]
+    prefix, separator, value = before.rpartition("/")
+    if not separator or not value or not prefix.endswith("/profiles"):
         return None
     return value
 
 
 def _raw_inbox_decision_ids(request: Request) -> tuple[str, str] | None:
-    raw = _decoded_raw_path(request)
-    prefix = "/profiles/"
+    raw = _decoded_request_path(request)
     marker = "/daily-review-inbox/"
     suffix = "/decision"
-    if raw is None or not raw.startswith(prefix) or not raw.endswith(suffix):
+    if raw is None or not raw.endswith(suffix):
         return None
-    middle = raw[len(prefix):-len(suffix)]
-    if marker not in middle:
-        return None
-    profile_value, job_value = middle.split(marker, 1)
-    if not profile_value or "/" in profile_value or not job_value:
-        return None
-    return profile_value, job_value
+    middle = raw[:-len(suffix)]
+    search = 0
+    while True:
+        index = middle.find(marker, search)
+        if index < 0:
+            return None
+        before = middle[:index]
+        job_value = middle[index + len(marker):]
+        prefix, separator, profile_value = before.rpartition("/")
+        if (separator and profile_value and job_value
+                and prefix.endswith("/profiles")):
+            return profile_value, job_value
+        search = index + 1
 
 
 def _current_match_groups(store, profile_id: str, profile_version: str,
