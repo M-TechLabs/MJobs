@@ -34,6 +34,7 @@ operation commands, not to this probe.
 """
 from __future__ import annotations
 
+import json
 import re
 
 
@@ -250,6 +251,15 @@ def execution_checks_for(mode):
 def valid_evidence_reason(value):
     """Return whether one evidence reason is a meaningful non-empty string."""
     return isinstance(value, str) and bool(value.strip())
+
+
+def valid_json_evidence(value):
+    """Return whether one report is representable as strict JSON evidence."""
+    try:
+        json.dumps(value, allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        return False
+    return True
 
 
 def operation_document(*, profile_id, api_origin, observed_at, operation):
@@ -540,6 +550,8 @@ def validate_execution_report(report):
     """
     if not isinstance(report, dict):
         raise ValueError("execution report must be an object")
+    if not valid_json_evidence(report):
+        raise ValueError("execution report is not representable as strict JSON")
     version = report.get("schema_version")
     if report.get("mode") == "FULL" and version == FULL_REPORT_SCHEMA_VERSION:
         for name in ("status", "exit_code", "runtime_before", "runtime_after",

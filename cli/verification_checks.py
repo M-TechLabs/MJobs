@@ -71,6 +71,8 @@ def validate_report(report, expected, *, pid):
     """Only accept the just-launched child's report for the exact invocation."""
     if not isinstance(report, dict):
         raise ValueError("invalid connected evidence")
+    if not contract.valid_json_evidence(report):
+        raise ValueError("invalid connected evidence")
     if "cleanup" in report:
         raise ValueError("connected evidence must not supply cleanup")
     for key in ("schema_version", "invocation_id", "revision", "source_sha256", "started_at", "execution_mode"):
@@ -250,6 +252,8 @@ def _corroborate(report, expected):
 
 def exit_status(report):
     if not isinstance(report, dict):
+        return 1
+    if not contract.valid_json_evidence(report):
         return 1
     try:
         checks = report["checks"]

@@ -2,11 +2,18 @@
 
 from copy import deepcopy
 from datetime import datetime, timezone
+import json
+import os
+from pathlib import Path
+import subprocess
 import sys
 
 import pytest
 
 from cli.verification_checks import checks_for, exit_status, new_report, validate_report
+
+
+ROOT = Path(__file__).resolve().parents[2]
 
 
 @pytest.mark.parametrize("mode", ["CONNECTED", "DRY_RUN"])
@@ -218,3 +225,145 @@ def test_full_completion_refuses_dry_run_functional_evidence(monkeypatch):
     result = cli.run_full("http://127.0.0.1:18801", fixture=True)
     assert result["status"] == "FAIL"
     assert result["exit_code"] == 1
+
+
+@pytest.mark.parametrize("corrupt", [
+    {1, 2},
+    b"bytes",
+    float("nan"),
+    float("inf"),
+    {("tuple",): "value"},
+])
+def test_exit_status_refuses_non_json_corrupt_report(corrupt):
+    report = new_report("fixture", "revision", "hash")
+    for row in report["checks"].values():
+        row.update(status="PASS", reason="synthetic")
+    report["cleanup"] = {"status": "PASS", "reason": "synthetic"}
+    report["corrupt"] = corrupt
+    assert exit_status(report) == 1
+
+
+@pytest.mark.parametrize("corrupt", [
+    {"extra": float("nan")},
+    {"extra": float("inf")},
+])
+def test_validate_report_refuses_non_strict_json_child_evidence(corrupt):
+    expected = new_report("current-invocation", "revision", "hash")
+    received = deepcopy(expected)
+    received.update(runtime={"pid": 123, "python": sys.version.split()[0]},
+                    finished_at=datetime.now(timezone.utc).isoformat(), **corrupt)
+    for row in received["checks"].values():
+        row.update(status="NOT_RUN", reason="synthetic")
+    with pytest.raises(ValueError, match="invalid connected evidence"):
+        validate_report(received, expected, pid=123)
+
+
+def _run_packaged_cli(monkeypatch, capsys, argv, functional):
+    from cli import verify_readiness as cli
+
+    revision = "a" * 40
+    runtime = {"ready": True, "checks": {}, "observed_at": "2026-12-14T00:00:00+00:00",
+               "scope": "observed API runtime readiness", "api_origin": "http://127.0.0.1:18801",
+               "deployment": {"commit": revision, "version": "1.0.0", "operation_mode": "PERSONAL"}}
+    monkeypatch.setattr(cli, "collect_readiness", lambda *_args, **_kwargs: dict(runtime))
+    monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (revision, "inputs"))
+    monkeypatch.setattr("cli.verification_checks.run_connected", lambda **kwargs: functional)
+    try:
+        code = cli.main(argv)
+        error = None
+    except BaseException as exc:
+        code = None
+        error = exc
+    captured = capsys.readouterr()
+    return code, error, captured.out, captured.err
+
+
+@pytest.mark.parametrize(("mode_args", "report_mode"), [
+    (["--connected", "--fixture"], "CONNECTED"),
+    (["--dry-run", "--fixture"], "DRY_RUN"),
+    (["--full", "--fixture"], "CONNECTED"),
+])
+@pytest.mark.parametrize(("mutation", "expected"), [
+    ("valid", 0),
+    ("missing_check", 1),
+    ("malformed_check_row", 1),
+    ("missing_check_reason", 1),
+    ("malformed_cleanup", 1),
+    ("not_run_cleanup_all_pass", 1),
+    ("partial_checks", 2),
+    ("corrupt_non_json_extra", 1),
+    ("corrupt_nan_extra", 1),
+    ("corrupt_tuple_check_key", 1),
+])
+def test_text_and_json_completion_exits_are_identical(
+        monkeypatch, capsys, mode_args, report_mode, mutation, expected):
+    report = new_report("invocation", "a" * 40, "inputs", mode=report_mode)
+    for row in report["checks"].values():
+        row.update(status="PASS", reason="synthetic")
+    report["cleanup"] = {"status": "PASS", "reason": "synthetic"}
+    first = report["checks"][checks_for(report_mode)[0]]
+    if mutation == "missing_check":
+        del report["checks"][checks_for(report_mode)[0]]
+    elif mutation == "malformed_check_row":
+        report["checks"][checks_for(report_mode)[0]] = "PASS"
+    elif mutation == "missing_check_reason":
+        del first["reason"]
+    elif mutation == "malformed_cleanup":
+        report["cleanup"] = "PASS"
+    elif mutation == "not_run_cleanup_all_pass":
+        report["cleanup"] = {"status": "NOT_RUN", "reason": "synthetic"}
+    elif mutation == "partial_checks":
+        first["status"] = "NOT_RUN"
+    elif mutation == "corrupt_non_json_extra":
+        report["extra"] = {1, 2}
+    elif mutation == "corrupt_nan_extra":
+        report["extra"] = float("nan")
+    elif mutation == "corrupt_tuple_check_key":
+        report["checks"][("unexpected",)] = {"status": "PASS", "reason": "synthetic"}
+    text = _run_packaged_cli(monkeypatch, capsys, mode_args, report)
+    json_run = _run_packaged_cli(monkeypatch, capsys, mode_args + ["--json"], report)
+    assert text[1] is None and json_run[1] is None, (text[1], json_run[1])
+    assert text[0] == json_run[0] == expected
+
+
+@pytest.mark.parametrize(("mutation", "corrupt_set"), [
+    ("missing_check", False),
+    ("corrupt_set", True),
+])
+def test_packaged_cli_text_and_json_refuse_same_corrupt_report(
+        tmp_path, mutation, corrupt_set):
+    report = new_report("invocation", "a" * 40, "inputs")
+    for row in report["checks"].values():
+        row.update(status="PASS", reason="synthetic")
+    report["cleanup"] = {"status": "PASS", "reason": "synthetic"}
+    if mutation == "missing_check":
+        del report["checks"][checks_for("CONNECTED")[0]]
+    report_path = tmp_path / "report.json"
+    report_path.write_text(json.dumps(report), encoding="utf-8")
+    (tmp_path / "sitecustomize.py").write_text(
+        "import json, os\n"
+        "from cli import verification_checks\n"
+        "with open(os.environ['MJOBS_TEST_COMPLETION_REPORT'], encoding='utf-8') as handle:\n"
+        "    report = json.load(handle)\n"
+        "if os.environ.get('MJOBS_TEST_CORRUPT_SET') == '1':\n"
+        "    report['extra'] = {1, 2}\n"
+        "verification_checks.run_connected = lambda **kwargs: report\n",
+        encoding="utf-8",
+    )
+    env = dict(os.environ)
+    env["PYTHONPATH"] = os.pathsep.join(
+        filter(None, [str(tmp_path), str(ROOT), os.environ.get("PYTHONPATH", "")]))
+    env["MJOBS_TEST_COMPLETION_REPORT"] = str(report_path)
+    if corrupt_set:
+        env["MJOBS_TEST_CORRUPT_SET"] = "1"
+    results = [
+        subprocess.run([sys.executable, "-m", "cli.verify_readiness", "--connected",
+                        "--fixture", *extra], cwd=ROOT, env=env,
+                       capture_output=True, text=True, timeout=60)
+        for extra in ([], ["--json"])
+    ]
+    for result in results:
+        assert result.returncode == 1, result.stdout + result.stderr
+        assert "Traceback" not in result.stdout + result.stderr
+    assert results[0].returncode == results[1].returncode

@@ -230,6 +230,10 @@ pins the invariants an agent may rely on:
   non-whitespace `reason`; `NOT_RUN` cleanup cannot accompany all-`PASS` checks.
 * a `FULL` report with `status: PASS` has `exit_code: 0`, every functional check
   `PASS`, and proven `cleanup` status `PASS`.
+* execution reports and their completion evidence are representable as strict
+  JSON (no non-JSON values or `NaN`/`Infinity`); corrupt completion evidence is
+  refused with exit `1` in both text and `--json` modes without an unhandled
+  serialization error.
 
 ## Resumption
 

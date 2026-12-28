@@ -229,7 +229,7 @@ def run_full(base_url, *, fixture=False, timeout=5.0, connected_timeout=120):
                       and contract.valid_evidence_reason(cleanup_evidence.get("reason")))
     passed = (before["ready"] and after["ready"] and identity_matches and connected_functional
               and functional_status == 0 and cleanup_passed)
-    return {
+    report = {
         "schema_version": 1, "mode": "FULL", "started_at": started,
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "status": "PASS" if passed else "FAIL",
@@ -245,6 +245,12 @@ def run_full(base_url, *, fixture=False, timeout=5.0, connected_timeout=120):
                        if identity_matches else "deployment/source revision or inputs missing, changed, different or local tree dirty"),
         },
     }
+    if not contract.valid_json_evidence(report):
+        report["status"] = "FAIL"
+        report["exit_code"] = 1
+        report["revision_identity"]["status"] = "FAIL"
+        report["revision_identity"]["reason"] = "completion evidence is not representable as strict JSON"
+    return report
 
 
 def print_functional(result):
@@ -252,6 +258,8 @@ def print_functional(result):
     print(f"Invocation: {result.get('invocation_id', '')} Revision: {result.get('revision', '')} "
           f"Inputs: {result.get('source_sha256', '')}")
     print(f"Execution: {result.get('execution_mode', '')}")
+    if not contract.valid_json_evidence(result):
+        print("[FAIL] Completion report: malformed non-JSON completion evidence")
     checks = result.get("checks")
     if not isinstance(checks, dict):
         print("[FAIL] Checks: malformed check evidence")
@@ -276,6 +284,13 @@ def print_functional(result):
     else:
         cleanup = {"status": "NOT_RUN", "reason": "no owned execution admitted"}
     print(f"[{cleanup['status']}] Isolated cleanup: {cleanup['reason']}")
+
+
+def _render_completion_json(result):
+    try:
+        return json.dumps(result, indent=2, allow_nan=False)
+    except (TypeError, ValueError, RecursionError):
+        return None
 
 
 class _ArgumentParser(argparse.ArgumentParser):
@@ -369,7 +384,12 @@ def main(argv=None):
         result = run_full(args.api, fixture=True, timeout=args.timeout,
                           connected_timeout=args.connected_timeout)
         if args.json:
-            print(json.dumps(result, indent=2))
+            rendered = _render_completion_json(result)
+            if rendered is None:
+                print("verify_readiness.py: error: completion report is not valid JSON evidence",
+                      file=sys.stderr)
+                return 1
+            print(rendered)
         else:
             print("Job Platform Verification")
             for label in ("runtime_before", "runtime_after"):
@@ -388,7 +408,12 @@ def main(argv=None):
         result = run_connected(fixture=True, timeout=args.connected_timeout,
                                mode="DRY_RUN" if args.dry_run else "CONNECTED")
         if args.json:
-            print(json.dumps(result, indent=2))
+            rendered = _render_completion_json(result)
+            if rendered is None:
+                print("verify_readiness.py: error: completion report is not valid JSON evidence",
+                      file=sys.stderr)
+                return 1
+            print(rendered)
         else:
             print("Job Platform Verification — isolated synthetic FIXTURE (not deployment readiness)")
             print_functional(result)

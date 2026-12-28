@@ -320,6 +320,16 @@ def test_execution_report_invariants_reject_not_run_cleanup_with_all_pass_checks
         contract.validate_execution_report(report)
 
 
+@pytest.mark.parametrize("extra", [
+    {1, 2}, b"bytes", float("nan"), float("inf"), {("tuple",): "value"},
+])
+def test_execution_report_invariants_reject_non_json_evidence(extra):
+    report = _completed_report()
+    report["extra"] = extra
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
 def test_full_execution_report_invariants_accept_and_reject():
     functional = _completed_report()
     full = {
