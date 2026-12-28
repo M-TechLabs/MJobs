@@ -29,6 +29,7 @@ from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, now
+from services.applications.form_source_precedence import SOURCE_DATA_AVAILABLE
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from tests.integration.test_spine import PROFILE
@@ -146,6 +147,32 @@ class FormReviewCancelRecovery008Tests(unittest.TestCase):
                 )
             time.sleep(0.05)
         self.fail("timed out waiting for owned child marker")
+
+    def _start_owned_child(self, script, *args):
+        return subprocess.Popen(
+            [sys.executable, "-c", script, *args],
+            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        )
+
+    def _owned_child_ready(self, process, marker, token):
+        ready = self._wait_for_owned_child_marker(process, marker)
+        self.assertEqual(ready["token"], token)
+        self.assertIsNone(process.poll())
+        if os.name == "nt":
+            # The Windows workspace venv launcher starts the interpreter
+            # as its direct child; the marker records that child's parent.
+            self.assertEqual(ready["owner_pid"], process.pid)
+        else:
+            self.assertEqual(ready["pid"], process.pid)
+            self.assertEqual(ready["owner_pid"], os.getpid())
+        return ready
+
+    def _operation_audit_events(self, store, operation_id):
+        with store.engine.connect() as connection:
+            rows = connection.execute(select(
+                m.audit.c.action, m.audit.c.payload,
+            ).where(m.audit.c.entity_id == operation_id)).mappings()
+            return [(row["action"], dict(row["payload"])) for row in rows]
 
     def _audit_events(self, store, operation_id):
         with store.engine.connect() as connection:
@@ -376,22 +403,11 @@ def fetch_html(_url):
     return '<form></form>'
 handle_form_review(store, operation, fetch_html=fetch_html, check=lambda: None)
 """
-        process = subprocess.Popen(
-            [sys.executable, "-c", child_script,
-             self.database_url, operation_id, str(marker), token],
-            stdout=subprocess.PIPE, stderr=subprocess.PIPE, text=True,
+        process = self._start_owned_child(
+            child_script, self.database_url, operation_id, str(marker), token,
         )
         try:
-            ready = self._wait_for_owned_child_marker(process, marker)
-            self.assertEqual(ready["token"], token)
-            self.assertIsNone(process.poll(), "owned child must remain paused at fetch")
-            if os.name == "nt":
-                # The Windows workspace venv launcher starts the interpreter
-                # as its direct child; the marker records that child's parent.
-                self.assertEqual(ready["owner_pid"], process.pid)
-            else:
-                self.assertEqual(ready["pid"], process.pid)
-                self.assertEqual(ready["owner_pid"], os.getpid())
+            ready = self._owned_child_ready(process, marker, token)
             self.assertEqual(ready["operation_id"], operation_id)
             self.assertEqual(ready["attempt_count"], 1)
             self.assertEqual(ready["state"], "RUNNING")
@@ -410,6 +426,9 @@ handle_form_review(store, operation, fetch_html=fetch_html, check=lambda: None)
         self.assertEqual(stale_operation["attempt_count"], 1)
         self.assertFalse(stale_operation["cancel_requested"])
         self.assertEqual(self._audit_events(reopened, operation_id), [])
+        self.assertEqual(self._operation_audit_events(reopened, operation_id), [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+        ])
 
         self._expire_lease(operation_id)
         self.assertEqual(recover_expired(reopened), 1)
@@ -424,6 +443,12 @@ handle_form_review(store, operation, fetch_html=fetch_html, check=lambda: None)
         self.assertIsNone(recovered["lease_expires_at"])
         self.assertIsNone(recovered["completed_at"])
         self.assertEqual(recovered["retry_count"], 1)
+        self.assertEqual(self._operation_audit_events(reopened, operation_id), [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+            ("LEASE_RECOVERY", {
+                "state": "QUEUED", "error": "LEASE_EXPIRED", "attempt_count": 1,
+            }),
+        ])
 
         claimed = claim(reopened, operation_id)
         self.assertIsNotNone(claimed)
@@ -438,6 +463,13 @@ handle_form_review(store, operation, fetch_html=fetch_html, check=lambda: None)
             )
         stale_fetch.assert_not_called()
         self.assertEqual(self._audit_events(reopened, operation_id), [])
+        self.assertEqual(self._operation_audit_events(reopened, operation_id), [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+            ("LEASE_RECOVERY", {
+                "state": "QUEUED", "error": "LEASE_EXPIRED", "attempt_count": 1,
+            }),
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 2}),
+        ])
 
         parser = Mock(return_value=deepcopy(SAFE_ANALYSIS))
         with patch("workers.application_form_review.analyze_application_form", parser):
@@ -448,7 +480,19 @@ handle_form_review(store, operation, fetch_html=fetch_html, check=lambda: None)
             )
         self.assertEqual(completed["status"], "REVIEW_REQUIRED")
         self.assertEqual(parser.call_count, 1)
-        self.assertEqual(len(self._audit_events(reopened, operation_id)), 1)
+        events = self._audit_events(reopened, operation_id)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["payload"], {
+            "operation_id": operation_id,
+            "request_id": params["request_id"],
+            "input_fingerprint": params["input_fingerprint"],
+            "profile_id": "fixture",
+            "route_id": self.route_id,
+            "provider": "greenhouse",
+            "analysis": deepcopy(SAFE_ANALYSIS),
+            "source_precedence": SOURCE_DATA_AVAILABLE,
+            "ocr": None,
+        })
 
         self._expire_lease(operation_id)
         self.assertEqual(recover_expired(reopened), 1)
@@ -472,6 +516,148 @@ handle_form_review(store, operation, fetch_html=fetch_html, check=lambda: None)
         )
         self.assertEqual(replayed, completed)
         replay_fetch.assert_not_called()
+        self.assertEqual(len(self._audit_events(reopened, operation_id)), 1)
+        self.assertEqual(self._operation_audit_events(reopened, operation_id), [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+            ("LEASE_RECOVERY", {
+                "state": "QUEUED", "error": "LEASE_EXPIRED", "attempt_count": 1,
+            }),
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 2}),
+            ("LEASE_RECOVERY", {
+                "state": "COMPLETED", "error": None, "attempt_count": 2,
+            }),
+        ])
+
+    def test_worker_killed_after_receipt_commit_recovers_completed(self):
+        params = {
+            "profile_id": "fixture",
+            "application_id": self.application_id,
+            "route_id": self.route_id,
+            "route_url": self.route_url,
+            "provider": "greenhouse",
+            "request_id": "cancel-008-crash-after-receipt",
+            "input_fingerprint": "d" * 64,
+        }
+        operation_id = enqueue_operation(
+            self.store, "APPLICATION_FORM_REVIEW", self.application_id, params,
+        )
+        marker = self.root / "crash-after-receipt-ready.json"
+        token = uuid4().hex
+        child_script = """
+import json, os, sys, time
+from pathlib import Path
+from packages.persistence.store import Store
+from workers import application_form_review as form_review
+from workers.operations import claim
+store = Store(sys.argv[1])
+store.bind_workspace_mode('FIXTURE')
+operation = claim(store, sys.argv[2])
+if operation is None:
+    raise SystemExit('claim refused')
+form_review.analyze_application_form = lambda *_args, **_kwargs: {
+    'status': 'REVIEW_REQUIRED',
+    'reason': 'FORM_REQUIRES_HUMAN_REVIEW',
+    'fields': [{
+        'id': 'email', 'name': 'email', 'type': 'email',
+        'required': True, 'review_reason': None,
+    }],
+}
+result = form_review.handle_form_review(
+    store, operation,
+    fetch_html=lambda _url: "<form><input type='email' name='email'></form>",
+    check=lambda: None,
+)
+target = Path(sys.argv[3])
+temporary = target.with_suffix('.tmp')
+temporary.write_text(json.dumps({
+    'pid': os.getpid(),
+    'owner_pid': os.getppid(),
+    'token': sys.argv[4],
+    'operation_id': operation['id'],
+    'attempt_count': operation['attempt_count'],
+    'result': result,
+}), encoding='utf-8')
+temporary.replace(target)
+time.sleep(120)
+"""
+        process = self._start_owned_child(
+            child_script, self.database_url, operation_id, str(marker), token,
+        )
+        try:
+            ready = self._owned_child_ready(process, marker, token)
+            self.assertEqual(ready["operation_id"], operation_id)
+            self.assertEqual(ready["attempt_count"], 1)
+            process.kill()
+            process.wait(timeout=15)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=15)
+
+        reopened = self._reopen_store()
+        with reopened.engine.connect() as connection:
+            crashed = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
+        self.assertEqual(crashed["state"], "RUNNING")
+        self.assertEqual(crashed["attempt_count"], 1)
+        self.assertFalse(crashed["cancel_requested"])
+        self.assertIsNone(crashed["error"])
+        self.assertIsNone(crashed["completed_at"])
+        self.assertIsNotNone(crashed["lease_expires_at"])
+        self.assertEqual(self._operation_audit_events(reopened, operation_id), [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+        ])
+        events = self._audit_events(reopened, operation_id)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["payload"], {
+            "operation_id": operation_id,
+            "request_id": params["request_id"],
+            "input_fingerprint": params["input_fingerprint"],
+            "profile_id": "fixture",
+            "route_id": self.route_id,
+            "provider": "greenhouse",
+            "analysis": deepcopy(SAFE_ANALYSIS),
+            "source_precedence": SOURCE_DATA_AVAILABLE,
+            "ocr": None,
+        })
+
+        self._expire_lease(operation_id)
+        self.assertEqual(recover_expired(reopened), 1)
+        with reopened.engine.connect() as connection:
+            saved = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id)).mappings().one())
+        self.assertEqual(saved["state"], "COMPLETED")
+        self.assertIsNone(saved["error"])
+        self.assertFalse(saved["cancel_requested"])
+        self.assertEqual(saved["progress"], 100)
+        self.assertEqual(saved["current_step"], "COMPLETED")
+        self.assertEqual(saved["recovery_metadata"], {"action": "NONE"})
+        self.assertEqual(saved["attempt_count"], 1)
+        self.assertIsNone(saved["lease_expires_at"])
+        self.assertIsNotNone(saved["completed_at"])
+        self.assertEqual(self._operation_audit_events(reopened, operation_id), [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+            ("LEASE_RECOVERY", {
+                "state": "COMPLETED", "error": None, "attempt_count": 1,
+            }),
+        ])
+        self.assertIsNone(claim(reopened, operation_id))
+
+        replay_fetch = Mock(side_effect=AssertionError("receipt must prevent another fetch"))
+        replayed = handle_form_review(
+            reopened, {
+                "id": operation_id,
+                "kind": "APPLICATION_FORM_REVIEW",
+                "entity_id": self.application_id,
+                "params": params,
+                "attempt_count": 1,
+            },
+            fetch_html=replay_fetch, check=lambda: None,
+        )
+        self.assertEqual(replayed, ready["result"])
+        replay_fetch.assert_not_called()
+        events_after_replay = self._audit_events(reopened, operation_id)
+        self.assertEqual(events_after_replay, events)
         self.assertEqual(len(self._audit_events(reopened, operation_id)), 1)
 
 
