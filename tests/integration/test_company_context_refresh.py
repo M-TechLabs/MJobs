@@ -1557,6 +1557,75 @@ class CompanyContextRefreshTests(unittest.TestCase):
         self.assertFalse(rejected["user_approved"])
         self.assertFalse(rejected["company_name_bound"])
 
+    def test_shared_verified_alias_stops_company_name_binding_for_review_and_restore(self):
+        record_company_alias(
+            self.store, "acme", "Acme Holdings", verified=True,
+            source="synthetic verified alias",
+        )
+        page = "Acme Holdings builds regional infrastructure."
+        summarize = lambda _payload: json.dumps({
+            "company_name": "Acme Holdings",
+            "industry": "Regional infrastructure",
+            "summary": page,
+            "key_signals": ["Regional infrastructure"],
+        })
+        first = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="shared-alias-one",
+            source_url="https://careers.acme.example/about",
+            summarize=summarize, client=self._client(page),
+        )
+        self.assertTrue(first["company_name_bound"])
+        self.assertEqual(first["source_support"], "SUPPORTED")
+        approved = refresh.review_generated_company_context(
+            self.store, first["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
+            content_sha256=first["content_sha256"],
+        )
+        self.assertTrue(approved["user_approved"])
+        pending = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=1,
+            request_id="shared-alias-two",
+            source_url="https://careers.acme.example/about",
+            summarize=summarize, client=self._client(page),
+        )
+        self.assertEqual(pending["review_state"], "PENDING")
+        baseline = self._revision_rows()
+
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "other", "name": "Other", "domain": "other.example",
+            })
+        record_company_alias(
+            self.store, "other", "Acme Holdings", verified=True,
+            source="synthetic conflicting alias",
+        )
+        history = refresh.list_generated_company_contexts(
+            self.store, self.source["id"], profile_id="fixture",
+        )
+        self.assertEqual(len(history), 2)
+        for row in history:
+            self.assertFalse(row["company_name_bound"])
+            self.assertFalse(row["user_approved"])
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            refresh.review_generated_company_context(
+                self.store, pending["id"], profile_id="fixture",
+                company_source_id=self.source["id"], approved=True,
+                content_sha256=pending["content_sha256"],
+            )
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            refresh.restore_generated_company_context(
+                self.store, first["id"], profile_id="fixture",
+                company_source_id=self.source["id"],
+                expected_profile_version=self.profile_version,
+                request_id="shared-alias-restore",
+            )
+        self.assertEqual(self._revision_rows(), baseline)
+
 
 class CompanyContextRefreshMigrationTests(unittest.TestCase):
     def _config(self, url):

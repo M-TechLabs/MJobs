@@ -507,13 +507,16 @@ def _company_name_bound(connection, row):
         m.companies.c.id == row["company_id"])).scalar_one_or_none()
     if not isinstance(current, str) or not current.strip():
         return False
-    # Only the current name and explicit verified aliases count. A former name
-    # does not make a summary about it current again.
-    allowed = {normalize_company_name(current)}
-    allowed.update(normalize_company_name(value)
-                   for value in _binding_aliases(connection, row["company_id"]))
-    allowed.discard("")
-    return normalize_company_name(generated) in allowed
+    # Match generation's accepted names exactly: the current name plus verified
+    # aliases that are uniquely owned by this company and are not former names.
+    verified = _verified_aliases(connection, row["company_id"], current)
+    name_aliases = _binding_aliases(connection, row["company_id"])
+    names = [current, *(alias for alias in verified if alias in name_aliases)]
+    return any(
+        normalize(generated) and normalize(generated) == normalize(value)
+        for value in names
+        for normalize in (_normalize_support_text, normalize_company_name)
+    )
 
 
 def _display(connection, row, *, replayed=False):
