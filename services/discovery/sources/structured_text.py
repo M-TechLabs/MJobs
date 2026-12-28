@@ -14,6 +14,8 @@ _HIDDEN_STYLE = re.compile(
 )
 _CSS_IMPORTANT = re.compile(r"!\s*important\s*$", re.I)
 _SOURCE_WHITESPACE = re.compile(r"\s+")
+_PREFORMATTED_TAGS = {"pre", "textarea"}
+_PREFORMATTED_WHITE_SPACE = {"pre", "pre-wrap", "break-spaces"}
 _BLOCK_TAGS = {
     "address", "article", "aside", "blockquote", "dd", "details", "div",
     "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form",
@@ -101,6 +103,15 @@ def _style_effects(style):
     return False, None
 
 
+def _is_preformatted(element):
+    if element.name in _PREFORMATTED_TAGS:
+        return True
+    style = element.get("style")
+    if not isinstance(style, str):
+        return False
+    return _style_declarations(style).get("white-space", "") in _PREFORMATTED_WHITE_SPACE
+
+
 def structured_text(value):
     """Return safe readable text while preserving headings, paragraphs, and lists."""
     value = str(value or "")[:500_000]
@@ -114,6 +125,16 @@ def structured_text(value):
             return ""
 
     parsed = BeautifulSoup(value, "html.parser")
+    for element in parsed.find_all(sorted(_PREFORMATTED_TAGS)):
+        if element.contents and isinstance(element.contents[0], NavigableString):
+            first = element.contents[0]
+            text = str(first)
+            if text.startswith("\r\n"):
+                text = text[2:]
+            elif text.startswith(("\r", "\n")):
+                text = text[1:]
+            if text != str(first):
+                first.replace_with(NavigableString(text))
     for element in parsed(("script", "style", "noscript", "template", "iframe", "object",
                            "embed", "head")):
         element.decompose()
@@ -187,7 +208,7 @@ def structured_text(value):
                         child.replace_with(NavigableString(collapsed))
             elif isinstance(child, Tag):
                 collapse_source_whitespace(
-                    child, preserve or child.name in {"pre", "textarea"},
+                    child, preserve or _is_preformatted(child),
                 )
 
     collapse_source_whitespace(parsed)
@@ -203,9 +224,33 @@ def structured_text(value):
         element.insert_before(NavigableString("\n"))
         element.insert_after(NavigableString("\n"))
 
+    placeholder_prefix = "\ue000mj173pre"
+    while placeholder_prefix in value:
+        placeholder_prefix += "x"
+    placeholders = {}
+    for element in list(parsed.find_all(True)):
+        if element.parent is None or not _is_preformatted(element):
+            continue
+        captured = element.get_text("", strip=False)
+        if not captured:
+            element.decompose()
+            continue
+        captured = captured.replace("\r\n", "\n").replace("\r", "\n")
+        token = f"{placeholder_prefix}{len(placeholders)}\ue001"
+        placeholders[token] = captured
+        for child in list(element.children):
+            if isinstance(child, Tag):
+                child.decompose()
+            else:
+                child.extract()
+        element.append(NavigableString(token))
+
     lines = []
     for line in parsed.get_text("", strip=False).splitlines():
         normalized = " ".join(line.split())
         if normalized:
             lines.append(normalized)
-    return "\n".join(lines)
+    result = "\n".join(lines)
+    for token, captured in placeholders.items():
+        result = result.replace(token, captured)
+    return result

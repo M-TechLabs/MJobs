@@ -200,6 +200,34 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         self.assertEqual(result, "- Build reliable systems.\n- Mentor teams.")
         self.assertNotIn("secret sentinel", result)
 
+    def test_structured_text_preserves_preformatted_whitespace_at_inline_boundary(self):
+        result = structured_text(
+            "<div>Lead <pre>  indented line\n\n    code  block  </pre> Tail</div>"
+        )
+
+        self.assertEqual(
+            result,
+            "Lead\n  indented line\n\n    code  block  \nTail",
+        )
+
+    def test_structured_text_preserves_visible_inline_preformatted_code_whitespace(self):
+        result = structured_text(
+            "<p>Run <code style='white-space: pre'>  npm  test  </code> now.</p>"
+        )
+
+        self.assertEqual(result, "Run   npm  test   now.")
+
+    def test_structured_text_preserves_preformatted_whitespace_without_hidden_content(self):
+        result = structured_text(
+            "<pre>  visible  <span hidden>hidden attr sentinel</span>tail  \n"
+            "  <span style='visibility:hidden'><span>visibility hidden sentinel</span>"
+            "<span style='visibility:visible'>shown</span></span>  end</pre>"
+        )
+
+        self.assertEqual(result, "  visible  tail  \n  shown  end")
+        self.assertNotIn("hidden attr sentinel", result)
+        self.assertNotIn("visibility hidden sentinel", result)
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"
