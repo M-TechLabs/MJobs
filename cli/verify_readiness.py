@@ -314,6 +314,8 @@ def _render_completion_json(result):
 
 def _print_full_completion(result):
     print("Job Platform Verification")
+    if not _completion_report_valid(result):
+        print("[FAIL] Completion report: malformed or unexpected execution report evidence")
     for label in ("runtime_before", "runtime_after"):
         runtime = result.get(label)
         if not isinstance(runtime, dict):

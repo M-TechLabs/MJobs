@@ -545,6 +545,22 @@ _VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
 _FULL_MANIFEST_COMPONENTS = (
     "runtime_before", "runtime_after", "functional", "revision_identity",
 )
+_FULL_REPORT_FIELDS = frozenset({
+    "schema_version", "mode", "started_at", "finished_at", "status", "exit_code",
+    "runtime_before", "runtime_after", "functional", "revision_identity", "manifest",
+})
+_RUNTIME_SNAPSHOT_FIELDS = frozenset({
+    "ready", "checks", "observed_at", "scope", "api_origin", "deployment",
+})
+_REVISION_IDENTITY_FIELDS = frozenset({
+    "status", "working_tree_clean", "source_before", "source_after",
+    "functional_inputs_match", "reason",
+})
+_EXECUTION_BODY_FIELDS = frozenset({
+    "schema_version", "scope", "execution_mode", "invocation_id", "revision",
+    "source_sha256", "started_at", "finished_at", "external_submission_enabled",
+    "checks", "observations", "runtime", "workspace", "cleanup",
+})
 
 
 def _canonical_digest(value):
@@ -606,6 +622,8 @@ def _evidence_instant(value, label):
 def _validate_runtime_snapshot(value, label):
     if not isinstance(value, dict):
         raise ValueError(f"full execution report has an unstable {label}")
+    if set(value) - _RUNTIME_SNAPSHOT_FIELDS:
+        raise ValueError(f"full execution report has unexpected {label} fields")
     observed = _evidence_instant(value.get("observed_at"), f"{label} observed_at")
     if type(value.get("ready")) is not bool:
         raise ValueError(f"full execution report has an unstable {label} ready")
@@ -618,6 +636,9 @@ def _validate_runtime_snapshot(value, label):
             raise ValueError(f"full execution report has an unstable {label} check")
     if value["ready"] and any(status != "PASS" for status in checks.values()):
         raise ValueError(f"{label} readiness contradicts its checks")
+    for key in ("scope", "api_origin"):
+        if key in value and (not isinstance(value[key], str) or not value[key]):
+            raise ValueError(f"full execution report has an unstable {label} {key}")
     deployment = value.get("deployment")
     if deployment is not None:
         if not isinstance(deployment, dict) or set(deployment) != {
@@ -637,6 +658,8 @@ def _validate_runtime_snapshot(value, label):
 def _validate_revision_identity(value):
     if not isinstance(value, dict):
         raise ValueError("full execution report has an unstable revision_identity")
+    if set(value) - _REVISION_IDENTITY_FIELDS:
+        raise ValueError("full execution report has unexpected revision_identity fields")
     for name in ("status", "working_tree_clean", "source_before", "source_after",
                  "functional_inputs_match", "reason"):
         if name not in value:
@@ -676,6 +699,8 @@ def validate_execution_report(report):
     if type(version) is not int:
         raise ValueError("unsupported execution report version")
     if report.get("mode") == "FULL" and version == FULL_REPORT_SCHEMA_VERSION:
+        if set(report) - _FULL_REPORT_FIELDS:
+            raise ValueError("full execution report has unexpected fields")
         for name in ("status", "exit_code", "runtime_before", "runtime_after",
                      "functional", "revision_identity", "started_at", "finished_at"):
             if name not in report:
@@ -750,6 +775,8 @@ def validate_execution_report(report):
 def _validate_execution_body(report):
     if not isinstance(report, dict):
         raise ValueError("execution report body must be an object")
+    if set(report) - _EXECUTION_BODY_FIELDS:
+        raise ValueError("execution report has unexpected fields")
     mode = report.get("execution_mode")
     if mode not in EXECUTION_MODES:
         raise ValueError("execution report has an unstable execution mode")
@@ -763,12 +790,29 @@ def _validate_execution_body(report):
         raise ValueError("execution report must state a full source revision")
     if not _HEX_DIGEST.fullmatch(str(report.get("source_sha256", ""))):
         raise ValueError("execution report must state a full input digest")
+    if "started_at" in report:
+        started_at = _evidence_instant(report["started_at"], "started_at")
+        if "finished_at" in report:
+            finished_at = _evidence_instant(report["finished_at"], "finished_at")
+            if finished_at < started_at:
+                raise ValueError("execution report finish precedes start")
+    elif "finished_at" in report:
+        _evidence_instant(report["finished_at"], "finished_at")
+    if "observations" in report and not isinstance(report["observations"], dict):
+        raise ValueError("execution report has unstable observations")
+    if "runtime" in report and not isinstance(report["runtime"], dict):
+        raise ValueError("execution report has unstable runtime")
+    if "workspace" in report and (
+            not isinstance(report["workspace"], str) or not report["workspace"]):
+        raise ValueError("execution report has unstable workspace")
     checks = report.get("checks")
     if not isinstance(checks, dict) or set(checks) != set(execution_checks_for(mode)):
         raise ValueError("execution report has an unstable check inventory")
     for name, row in checks.items():
         if not isinstance(name, str) or not name:
             raise ValueError("execution report has an unstable check name")
+        if isinstance(row, dict) and set(row) - {"status", "reason"}:
+            raise ValueError("execution report has unexpected check fields")
         if (not isinstance(row, dict) or not isinstance(row.get("status"), str)
                 or row["status"] not in STATUS_VALUES):
             raise ValueError("execution report has an unstable check status")
@@ -781,6 +825,8 @@ def _validate_execution_body(report):
         cleanup = report["cleanup"]
         if not isinstance(cleanup, dict):
             raise ValueError("execution report has an unstable cleanup shape")
+        if set(cleanup) != {"status", "reason"}:
+            raise ValueError("execution report has unexpected cleanup fields")
         status = cleanup.get("status")
         if not isinstance(status, str) or status not in STATUS_VALUES:
             raise ValueError("execution report has an unstable cleanup status")

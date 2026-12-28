@@ -411,6 +411,97 @@ def test_full_cli_refuses_substituted_older_component(
             assert document["status"] == "FAIL" and document["exit_code"] == 1
 
 
+def test_full_partial_without_optional_sections_stays_readable(
+        monkeypatch, capsys):
+    def observe(*_args, **_kwargs):
+        observation = runtime_report()
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        return observation
+
+    def execute(**kwargs):
+        report = functional_report()
+        next(iter(report["checks"].values()))["status"] = "NOT_RUN"
+        return report
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
+    monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
+    monkeypatch.setattr("cli.verification_checks.run_connected", execute)
+    valid = cli.run_full("http://127.0.0.1:18801", fixture=True)
+    partial = deepcopy(valid)
+    partial.pop("manifest", None)
+    for key in ("observations", "runtime", "workspace"):
+        partial["functional"].pop(key, None)
+    for snapshot in ("runtime_before", "runtime_after"):
+        partial[snapshot].pop("scope", None)
+        partial[snapshot].pop("api_origin", None)
+    monkeypatch.setattr(cli, "run_full", lambda *args, **kwargs: deepcopy(partial))
+    results = []
+    for extra in ([], ["--json"]):
+        status = cli.main(["--full", "--fixture", *extra])
+        results.append((status, capsys.readouterr()))
+    assert results[0][0] == results[1][0] == 2
+    combined = (results[0][1].out + results[0][1].err
+                + results[1][1].out + results[1][1].err)
+    assert "Traceback" not in combined
+    document = json.loads(results[1][1].out)
+    assert document["status"] == "FAIL" and document["exit_code"] == 2
+
+
+@pytest.mark.parametrize("sealed", [True, False])
+@pytest.mark.parametrize("extra_kind", [
+    "top_level", "functional", "runtime_before", "revision_identity",
+    "cleanup", "check_row", "observations_type",
+])
+def test_full_cli_refuses_extra_malformed_partial_data(
+        monkeypatch, capsys, sealed, extra_kind):
+    def observe(*_args, **_kwargs):
+        observation = runtime_report()
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        return observation
+
+    def execute(**kwargs):
+        report = functional_report()
+        next(iter(report["checks"].values()))["status"] = "NOT_RUN"
+        return report
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
+    monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
+    monkeypatch.setattr("cli.verification_checks.run_connected", execute)
+    valid = cli.run_full("http://127.0.0.1:18801", fixture=True)
+    assert valid["exit_code"] == 2
+    damaged = deepcopy(valid)
+    if not sealed:
+        damaged.pop("manifest", None)
+    if extra_kind == "top_level":
+        damaged["extra_malformed"] = {"unexpected": True}
+    elif extra_kind == "functional":
+        damaged["functional"]["extra_malformed"] = "bad"
+    elif extra_kind == "runtime_before":
+        damaged["runtime_before"]["extra_malformed"] = "bad"
+    elif extra_kind == "revision_identity":
+        damaged["revision_identity"]["extra_malformed"] = "bad"
+    elif extra_kind == "cleanup":
+        damaged["functional"]["cleanup"]["extra_malformed"] = "bad"
+    elif extra_kind == "check_row":
+        next(iter(damaged["functional"]["checks"].values()))["extra_malformed"] = "bad"
+    else:
+        assert extra_kind == "observations_type"
+        damaged["functional"]["observations"] = "bad"
+    monkeypatch.setattr(cli, "run_full", lambda *args, **kwargs: deepcopy(damaged))
+    for extra in ([], ["--json"]):
+        status = cli.main(["--full", "--fixture", *extra])
+        output = capsys.readouterr()
+        assert status == 1, output.out + output.err
+        assert "Traceback" not in output.out + output.err
+        if extra:
+            document = json.loads(output.out)
+            assert document["status"] == "FAIL" and document["exit_code"] == 1
+        else:
+            assert "[FAIL]" in output.out
+
+
 def test_live_collection_only_retains_valid_identity_and_structural_checks(monkeypatch):
     client = httpx.Client
     requests = []

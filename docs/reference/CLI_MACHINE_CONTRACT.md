@@ -252,6 +252,13 @@ pins the invariants an agent may rely on:
   `runtime_after`, `functional`, and `revision_identity` components; readback
   rejects a substituted older-but-individually-valid component whose digest no
   longer matches the enclosing report.
+* reports reject unexpected fields in the outer report, runtime snapshots,
+  revision identity, check rows, and cleanup, and reject malformed optional
+  values (`observations`, `runtime`, `workspace`, runtime `scope`/`api_origin`);
+  a valid partial report whose optional sections are simply absent (for example
+  after restart) remains readable with exit `2` in text and `--json`, while
+  corrupt, inconsistent, or extra malformed data returns a clear failure with
+  exit `1` in both modes.
 * execution reports and their completion evidence are representable as strict
   JSON (no non-JSON values or `NaN`/`Infinity`); corrupt completion evidence is
   refused with exit `1` in both text and `--json` modes without an unhandled

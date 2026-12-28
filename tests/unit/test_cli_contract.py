@@ -525,6 +525,35 @@ def test_full_execution_report_rejects_mismatched_partial_identity(mutate):
         contract.validate_execution_report(report)
 
 
+def test_full_execution_report_accepts_partial_without_optional_sections():
+    report = _full_report(status="FAIL", exit_code=2)
+    next(iter(report["functional"]["checks"].values()))["status"] = "NOT_RUN"
+    for key in ("observations", "runtime", "workspace"):
+        report["functional"].pop(key, None)
+    for snapshot in ("runtime_before", "runtime_after"):
+        report[snapshot].pop("scope", None)
+        report[snapshot].pop("api_origin", None)
+    assert contract.validate_execution_report(report) == report
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda r: r.update(unexpected={"bad": True}),
+    lambda r: r["functional"].update(unexpected="bad"),
+    lambda r: r["runtime_before"].update(unexpected="bad"),
+    lambda r: r["revision_identity"].update(unexpected="bad"),
+    lambda r: r["functional"]["cleanup"].update(unexpected="bad"),
+    lambda r: next(iter(r["functional"]["checks"].values())).update(unexpected="bad"),
+    lambda r: r["functional"].update(observations="not-an-object"),
+    lambda r: r["functional"].update(runtime=[]),
+    lambda r: r["functional"].update(workspace=["bad"]),
+])
+def test_full_execution_report_rejects_unexpected_or_malformed_extra_data(mutate):
+    report = _full_report()
+    mutate(report)
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
 def test_full_execution_report_invariants_accept_and_reject():
     full = _full_report()
     functional = full["functional"]
