@@ -268,6 +268,18 @@ def _approved_answer(profile, key):
     return value, None
 
 
+class _SelectedSupportingDocuments(list):
+    """Selected supporting metadata plus its source availability state.
+
+    Keeps the established two-value ``_documents`` return contract while
+    carrying the canonical snapshot's unavailable revision ids to callers.
+    """
+
+    def __init__(self, items, unavailable_revision_ids):
+        super().__init__(items)
+        self.unavailable_revision_ids = tuple(unavailable_revision_ids)
+
+
 def _documents(store, application, profile_version, *, _controlled_fixture=False):
     """Return generated artifact metadata only; never expose stored paths."""
     from services.applications.supporting_documents import selection_snapshot
@@ -302,7 +314,9 @@ def _documents(store, application, profile_version, *, _controlled_fixture=False
                     "sha256": digest if isinstance(digest, str)
                     and re.fullmatch(r"[a-f0-9]{64}", digest) else None,
                 })
-    return latest_by_kind, selected, tuple(selection["unavailable_revision_ids"])
+    return latest_by_kind, _SelectedSupportingDocuments(
+        selected, selection["unavailable_revision_ids"],
+    )
 
 
 def _safe_field_label(field):
@@ -359,9 +373,7 @@ def build_rehearsal(store, profile_id, application_id, *, _controlled=None) -> d
         blockers.append(analysis["reason"] or "FORM_ANALYSIS_UNKNOWN")
     elif not analysis["fields"]:
         blockers.append("FORM_HAS_NO_REVIEWABLE_FIELDS")
-    docs, selected, unavailable = _documents(
-        store, application, profile["version"], _controlled_fixture=_controlled is not None,
-    )
+    docs, selected = _documents(store, application, profile["version"], _controlled_fixture=_controlled is not None)
     preview_fields = []
     for field in analysis["fields"]:
         key = field["name"] or field["id"] or "unidentified_field"
@@ -404,7 +416,7 @@ def build_rehearsal(store, profile_id, application_id, *, _controlled=None) -> d
             if field["required"]:
                 blockers.append("REQUIRED_FIELD_UNRESOLVED")
 
-    if unavailable:
+    if selected.unavailable_revision_ids:
         blockers.append("SUPPORTING_DOCUMENT_UNAVAILABLE")
     blockers = list(dict.fromkeys(blockers))
     fingerprint = _fingerprint(profile["version"], application, analysis, docs, selected)

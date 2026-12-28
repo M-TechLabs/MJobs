@@ -258,6 +258,41 @@ class OrdinaryUploadEligibilityReceiptTests(unittest.TestCase):
         with self.assertRaisesRegex(AttemptConflict, "APPLICATION_RUN_INPUT_CHANGED"):
             validate_run_operation(self.store, modern_operation)
 
+    def test_rehearsal_uses_highest_sequence_selection_and_its_availability(self):
+        first = self._upload("eligibility-order-first.txt", b"Synthetic first ordering bytes.")
+        second = self._upload("eligibility-order-second.txt", b"Synthetic second ordering bytes.")
+        self._select(first["revision_id"], "eligibility-order-first")
+        first_preview = self._preview()
+        self._select(second["revision_id"], "eligibility-order-second")
+        second_preview = self._preview()
+        self.assertNotEqual(second_preview["fingerprint"], first_preview["fingerprint"])
+
+        with self.store.engine.begin() as connection:
+            rows = list(connection.execute(select(
+                m.audit.c.id, m.audit.c.payload,
+            ).where(
+                m.audit.c.entity_id == self.application_id,
+                m.audit.c.action == "APPLICATION_SUPPORTING_DOCUMENTS_SELECTED",
+            )).mappings())
+            by_request = {row["payload"]["request_id"]: row["id"] for row in rows}
+            connection.execute(m.audit.update().where(
+                m.audit.c.id == by_request["eligibility-order-first"],
+            ).values(timestamp="9999-12-31T23:59:59+00:00"))
+            connection.execute(m.audit.update().where(
+                m.audit.c.id == by_request["eligibility-order-second"],
+            ).values(timestamp="2000-01-01T00:00:00+00:00"))
+
+        ordered_preview = self._preview()
+        self.assertEqual(ordered_preview["fingerprint"], second_preview["fingerprint"])
+        archived = self.client.post(
+            f"/profiles/fixture/document-library/{second['revision_id']}/archive",
+            headers={"Idempotency-Key": "eligibility-order-archive"},
+        )
+        self.assertEqual(archived.status_code, 200, archived.text)
+        unavailable_preview = self._preview()
+        self.assertFalse(unavailable_preview["ready"])
+        self.assertIn("SUPPORTING_DOCUMENT_UNAVAILABLE", unavailable_preview["blockers"])
+
 
 if __name__ == "__main__":
     unittest.main()
