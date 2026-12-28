@@ -1,37 +1,33 @@
 {
   "schema_version": 1,
   "task_id": "MJ-REQ-290",
-  "objective": "Advance issue #291 locally reconciled phase/runtime acceptance with a distinct ordinary-caller mock application/confirmation proof (Refs #291, stays open)",
-  "owner": "DeepSeek Harness (task_cfe33f5ec8df)",
+  "objective": "Advance issue #291 locally reconciled phase/runtime acceptance with a failure/restart witness (Refs #291, stays open)",
+  "owner": "DeepSeek Harness (task_a24066eb0fd6)",
   "branch": "MulattoTech/recovery-1053-291-phase",
-  "head_sha": "3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
-  "base_sha": "02354ee0c7a438a42127c30d3ac776f9a3cb4ff8",
-  "head_sha_note": "head_sha is the tested code commit; this handoff and evidence are in its docs-only child. Merge 650d44ed64b2c9659655ea170ca4cf41d3a0e5cc brought in protected main 02354ee0 while preserving dd62407c809f4a5686095e4af8c1376df56a76b9.",
+  "head_sha": "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
+  "base_sha": "7a3cfb810dfa60e2c7328bed4dca2db243757e76",
+  "head_sha_note": "head_sha is the tested code commit; this handoff and evidence are in its docs-only child. Normal merge 3825bc29516c61b5e464e14c824119de1064f843 brought in protected main 7a3cfb810dfa60e2c7328bed4dca2db243757e76 while preserving exact dd62407c809f4a5686095e4af8c1376df56a76b9 and remote draft #2304 unchanged.",
   "routing_state": "PARTIALLY_BLOCKED",
-  "next_action": "Independent exact-head review of 3ca47ca0, approved fresh-clone one-use Gitleaks scan, publication gating decision and hosted CI / required; #291 stays BLOCKED by #172/#110/#156/#173 and is not closable.",
+  "next_action": "Independent exact-head non-author review, publication gating decision, approved fresh-clone one-use pinned Docker Gitleaks scan or CI secret-scan, and hosted CI / required; #291 stays BLOCKED by #172/#110/#156/#173 and is not closable. Remote draft #2304 and its protected receipt stay unchanged.",
   "created_at": "2026-12-28T00:37:56.446971+00:00",
   "requirements": [
     "MJ-REQ-290"
   ],
   "tests": [
     {
-      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_mock_application_confirmation_291.py on code commit 3ca47ca0d1876f6243f9da14781a2a0ac93c83f1: 1 passed in 9.31s (headless local mock Chromium loopback fixture only)",
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_failure_restart_291.py on code commit a44ab5900514ccad77196e82bd3a6e1f18da3ab9: 1 passed in 9.26s (loopback fixture/receipt-outage proxy, fresh temporary SQLite and headless local Chromium through mounted public API and real workers.tasks.execute_operation)",
       "result": "PASS"
     },
     {
-      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_public_api_readback_291.py on code commit 3ca47ca0d1876f6243f9da14781a2a0ac93c83f1: 1 passed in 5.33s",
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_public_api_readback_291.py tests/integration/test_phase_t_mock_application_confirmation_291.py tests/integration/test_phase_t_failure_restart_291.py tests/integration/test_e2e_acceptance_workflow_slice.py on code commit a44ab5900514ccad77196e82bd3a6e1f18da3ab9: 7 passed in 27.07s",
       "result": "PASS"
     },
     {
-      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider tests/integration/test_e2e_acceptance_workflow_slice.py on code commit 3ca47ca0d1876f6243f9da14781a2a0ac93c83f1: 4 passed in 5.40s",
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m unittest tests.unit.test_implementation_phase_readback on docs tree: 13 tests OK (lock-matched commit/tree, witness citations, LOCAL_EXECUTED partial criteria and document match)",
       "result": "PASS"
     },
     {
-      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m unittest tests.unit.test_implementation_phase_readback on docs/evidence tree: 13 tests OK",
-      "result": "PASS"
-    },
-    {
-      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m tools.verification.implementation_phase_readback --check: PASS (23 phases, 144 criteria; 20 PASS/94 PARTIAL/3 NOT_RUN/27 BLOCKED); --require-complete exit 2",
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m tools.verification.implementation_phase_readback --check: PASS (23 phases, 144 criteria; 20 PASS/94 PARTIAL/3 NOT_RUN/27 BLOCKED); --require-complete exit 2; protected receipt byte-bound",
       "result": "PASS"
     },
     {
@@ -48,7 +44,15 @@
     }
   ],
   "blockers": [
-    "Issue #291 remains OPEN/PARTIAL: 94 criteria PARTIAL, 3 NOT_RUN, 27 BLOCKED; named open dependencies #172, #110, #156, #173.",
-    "Publication separately gated: branch unpublished; requires independent exact-head non-author review GO (DeepSeek Flash High comment-only), approved fresh-clone Gitleaks scan or CI secret-scan with one-use exact-head grant, hosted CI / required and live capacity; draft #2304 kept separate unchanged."
+    "Issue #291 remains OPEN/PARTIAL: 94 criteria PARTIAL, 3 NOT_RUN, 27 BLOCKED; named open dependencies #172, #110, #156 and #173. Phase C Redis/task system, Phase R history/audit/confirmation and Phase V worker checks cite the local failure/restart witness as LOCAL_EXECUTED while remaining PARTIAL; Phase T stays BLOCKED by #156 with recorded evidence.",
+    "Publication separately gated: branch unpublished; requires independent exact-head non-author review GO (DeepSeek Flash High comment-only), approved fresh-clone one-use Gitleaks scan or CI secret-scan on exact head, hosted CI / required and live capacity; remote draft #2304 is preserved unchanged."
+  ],
+  "transfer_history": [
+    {
+      "from_owner": "DeepSeek Harness (task_cfe33f5ec8df)",
+      "to_owner": "DeepSeek Harness (task_a24066eb0fd6)",
+      "reason": "Recovery continuation task_a24066eb0fd6 adding the remaining phase failure/restart witness while preserving reconciled dd62407c and remote draft #2304.",
+      "transferred_at": "2026-12-28T00:41:24+00:00"
+    }
   ]
 }

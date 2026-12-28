@@ -3,14 +3,14 @@
   "requirement_id": "MJ-REQ-290",
   "issue": 291,
   "claim_scope": "IMPLEMENTATION_PHASE_READBACK_NOT_CANONICAL_ACCEPTANCE",
-  "recorded_at_utc": "2026-12-28T00:37:17Z",
-  "tested_source_commit": "3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
-  "tested_source_tree": "e53f5ad38fdf8a72f0d6cb01fe5b51cd8a24441f",
+  "recorded_at_utc": "2026-12-28T00:49:17Z",
+  "tested_source_commit": "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
+  "tested_source_tree": "f6d938c1543356a1f63bda41cac0d8ef54f41c90",
   "specification": "docs/spec/areas/delivery_control.md",
   "environment": {
-    "checked_at_utc": "2026-12-28T00:37:17Z",
-    "free_physical_gib": 18.91,
-    "committed_percent": 71.71,
+    "checked_at_utc": "2026-12-28T00:49:17Z",
+    "free_physical_gib": 23.17,
+    "committed_percent": 63.29,
     "os": "Microsoft Windows NT 10.0.26300.0"
   },
   "open_dependencies": [
@@ -53,7 +53,23 @@
   "executed_checks": [
     {
       "command": "git status --porcelain=v1 --untracked-files=all",
-      "result": "clean at merged readback baseline before public-API apply/confirmation proof edits"
+      "result": "clean at merged readback baseline 3825bc2951 before failure/restart witness edits"
+    },
+    {
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_failure_restart_291.py",
+      "result": "1 passed in 9.26s on tested_source_commit a44ab5900514ccad77196e82bd3a6e1f18da3ab9; loopback fixture/receipt-outage proxy, fresh temporary SQLite and headless local Chromium through mounted public API and real workers.tasks.execute_operation; third ordinary-caller failure/restart witness (lock-matched pinned venv Python 3.12.10)"
+    },
+    {
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_public_api_readback_291.py tests/integration/test_phase_t_mock_application_confirmation_291.py tests/integration/test_phase_t_failure_restart_291.py tests/integration/test_e2e_acceptance_workflow_slice.py",
+      "result": "7 passed in 27.07s on tested_source_commit a44ab5900514ccad77196e82bd3a6e1f18da3ab9 (two prior ordinary-caller mounted-API proofs, failure/restart witness and direct-service e2e slice; lock-matched pinned venv Python 3.12.10)"
+    },
+    {
+      "command": "python -m tools.verification.implementation_phase_readback --check",
+      "result": "PASS (23 phases, 144 criteria; PASS=20 PARTIAL=94 NOT_RUN=3 BLOCKED=27); protected receipt byte-bound; --require-complete exits 2 (lock-matched pinned venv Python 3.12.10)"
+    },
+    {
+      "command": "python -m unittest tests.unit.test_implementation_phase_readback",
+      "result": "13 tests passed; normal-caller CLI fixtures, protected receipt binding, failure/restart witness criterion locks and checked-in ledger/document match (lock-matched pinned venv Python 3.12.10)"
     },
     {
       "command": "python -m tools.verification.catalogue",
@@ -72,36 +88,16 @@
       "result": "PASS (0 errors; lock-matched pinned venv Python 3.12.10)"
     },
     {
-      "command": "python -m tools.verification.implementation_phase_readback --check",
-      "result": "PASS (23 phases, 144 criteria; PASS=20 PARTIAL=94 NOT_RUN=3 BLOCKED=27); protected receipt byte-bound; --require-complete exits 2 (lock-matched pinned venv Python 3.12.10)"
-    },
-    {
-      "command": "python -m unittest tests.unit.test_implementation_phase_readback",
-      "result": "13 tests passed; normal-caller CLI fixtures, protected receipt binding and checked-in ledger/document match (lock-matched pinned venv Python 3.12.10)"
-    },
-    {
-      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_public_api_readback_291.py",
-      "result": "1 passed in 5.33s on tested_source_commit 3ca47ca0d1876f6243f9da14781a2a0ac93c83f1; lock-matched pinned venv Python 3.12.10"
-    },
-    {
-      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_mock_application_confirmation_291.py",
-      "result": "1 passed in 9.31s on tested_source_commit 3ca47ca0d1876f6243f9da14781a2a0ac93c83f1; mounted public HTTP API normal caller proof through per-application answer review gate, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against owned loopback fixture with headless Chromium; lock-matched pinned venv Python 3.12.10"
-    },
-    {
-      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_e2e_acceptance_workflow_slice.py",
-      "result": "4 passed in 5.40s on tested_source_commit 3ca47ca0d1876f6243f9da14781a2a0ac93c83f1; direct-service fixture slice retained as supporting evidence; lock-matched pinned venv Python 3.12.10"
-    },
-    {
       "command": "git diff --check",
       "result": "PASS (no output, exit 0)"
     },
     {
-      "command": "python -m tools.verification.commit_provenance --commit 3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
+      "command": "python -m tools.verification.commit_provenance --commit a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
       "result": "PASS: provenance complete for 1 source files"
     },
     {
       "command": "bounded final-audit scan over 1045 tracked source files",
-      "result": "source scope unchanged (tests, docs, planning, prompts, fixtures excluded); 0 TODO, 0 FIXME, 0 debug calls; 9 NotImplementedError matches (5 raise sites in tools/dev/local_ci.py); 249 bare pass lines/125 files; 102 placeholder-token matches/47 files; 15 secret-regex matches/6 files reviewed non-secret; 190 swallowed-exception matches/95 files"
+      "result": "fresh scan on readback source: 1045 source files; 0 TODO, 0 FIXME, 0 debug calls; 9 NotImplementedError matches (5 raise sites in tools/dev/local_ci.py); 249 bare pass lines/125 files; 102 placeholder-token matches/47 files; 6 secret-regex matches/1 file reviewed as browser-companion UI field token labels (no credential literal); 640 generic exception-clause matches/206 files under broad pattern, not rewritten"
     }
   ],
   "phases": [
@@ -321,14 +317,15 @@
         {
           "criterion": "Redis/task system",
           "status": "PARTIAL",
-          "verification": "RECORDED_EVIDENCE",
+          "verification": "LOCAL_EXECUTED",
           "evidence": [
             "docs/evidence/2026-12-20-mj-req-290-implementation-phases.json",
             "workers/dispatch.py",
             "workers/operations.py",
-            "workers/tasks.py"
+            "workers/tasks.py",
+            "tests/integration/test_phase_t_failure_restart_291.py"
           ],
-          "gap": "Recorded phase evidence and current source/tests exist; no exact-readback-source execution was performed for this criterion in this slice."
+          "gap": "Recorded phase evidence and current source/tests exist; exact-readback-source local failure/restart witness tests/integration/test_phase_t_failure_restart_291.py exercised durable operation claim, dead-lettered failure readback, blocked blind retry, API/store restart and read-only receipt reconciliation through the real worker entrypoint on SQLite; Redis/RQ, PostgreSQL and Docker Compose execution remain unproven on this readback source."
         },
         {
           "criterion": "settings",
@@ -1457,14 +1454,15 @@
         {
           "criterion": "history",
           "status": "PARTIAL",
-          "verification": "RECORDED_EVIDENCE",
+          "verification": "LOCAL_EXECUTED",
           "evidence": [
             "docs/evidence/2026-12-20-mj-req-290-implementation-phases.json",
             "services/tracking/applications.py",
             "services/tracking/job_tasks.py",
-            "apps/web/src/application-history.tsx"
+            "apps/web/src/application-history.tsx",
+            "tests/integration/test_phase_t_failure_restart_291.py"
           ],
-          "gap": "Recorded phase evidence and current source/tests exist; no exact-readback-source execution was performed for this criterion in this slice."
+          "gap": "Recorded phase evidence and current source/tests exist; exact-readback-source local witness tests/integration/test_phase_t_failure_restart_291.py read back the immutable failed attempt history through public application readback before and after API/store restart and receipt reconciliation; browser history UI and PostgreSQL/Compose execution remain unproven on this readback source."
         },
         {
           "criterion": "notes",
@@ -1480,27 +1478,29 @@
         {
           "criterion": "audit",
           "status": "PARTIAL",
-          "verification": "RECORDED_EVIDENCE",
+          "verification": "LOCAL_EXECUTED",
           "evidence": [
             "docs/evidence/2026-12-20-mj-req-290-implementation-phases.json",
             "services/tracking/applications.py",
             "packages/persistence/models.py",
-            "services/applications/attempt_history.py"
+            "services/applications/attempt_history.py",
+            "tests/integration/test_phase_t_failure_restart_291.py"
           ],
-          "gap": "Recorded phase evidence and current source/tests exist; no exact-readback-source execution was performed for this criterion in this slice."
+          "gap": "Recorded phase evidence and current source/tests exist; exact-readback-source local witness tests/integration/test_phase_t_failure_restart_291.py read back the durable operation dead-letter failure and confirmation-check receipt records through public operation, dead-letter and confirmation routes before and after API/store restart; full audit UI and PostgreSQL/Compose execution remain unproven on this readback source."
         },
         {
           "criterion": "confirmation",
           "status": "PARTIAL",
-          "verification": "RECORDED_EVIDENCE",
+          "verification": "LOCAL_EXECUTED",
           "evidence": [
             "docs/evidence/2026-12-20-mj-req-290-implementation-phases.json",
             "services/applications/confirmation_detection.py",
             "services/applications/user_confirmation.py",
             "services/applications/confirmation_recovery.py",
-            "apps/web/src/application-confirmation-recovery.tsx"
+            "apps/web/src/application-confirmation-recovery.tsx",
+            "tests/integration/test_phase_t_failure_restart_291.py"
           ],
-          "gap": "Recorded phase evidence and current source/tests exist; no exact-readback-source execution was performed for this criterion in this slice."
+          "gap": "Recorded phase evidence and current source/tests exist; exact-readback-source local witness tests/integration/test_phase_t_failure_restart_291.py read back SUBMISSION_UNCONFIRMED with blocked blind retry after a forced receipt outage, then reconciled CONFIRMED once from the provider receipt through the public confirmation-check route after API/store restart with no browser relaunch or second submit; live/real provider confirmation and PostgreSQL/Compose execution remain unproven on this readback source."
         }
       ]
     },
@@ -1610,9 +1610,10 @@
             "services/discovery/pipeline.py",
             "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
             "tests/integration/test_phase_t_public_api_readback_291.py",
-            "tests/integration/test_phase_t_mock_application_confirmation_291.py"
+            "tests/integration/test_phase_t_mock_application_confirmation_291.py",
+            "tests/integration/test_phase_t_failure_restart_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission. A third local mounted-API normal-caller failure/restart witness (tests/integration/test_phase_t_failure_restart_291.py, 1 passed on this readback source) forces a confirmation-receipt outage after explicit mock submission, reads back durable DEAD_LETTERED/SUBMISSION_UNCONFIRMED with blocked blind retry, restarts the mounted API/store and reconciles CONFIRMED once through the public confirmation-check route without relaunching headless Chromium or submitting twice.",
           "blocked_by": [
             156
           ]
@@ -1629,9 +1630,10 @@
             "services/company_discovery/search.py",
             "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
             "tests/integration/test_phase_t_public_api_readback_291.py",
-            "tests/integration/test_phase_t_mock_application_confirmation_291.py"
+            "tests/integration/test_phase_t_mock_application_confirmation_291.py",
+            "tests/integration/test_phase_t_failure_restart_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission. A third local mounted-API normal-caller failure/restart witness (tests/integration/test_phase_t_failure_restart_291.py, 1 passed on this readback source) forces a confirmation-receipt outage after explicit mock submission, reads back durable DEAD_LETTERED/SUBMISSION_UNCONFIRMED with blocked blind retry, restarts the mounted API/store and reconciles CONFIRMED once through the public confirmation-check route without relaunching headless Chromium or submitting twice.",
           "blocked_by": [
             156
           ]
@@ -1648,9 +1650,10 @@
             "services/company_discovery/career_pages.py",
             "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
             "tests/integration/test_phase_t_public_api_readback_291.py",
-            "tests/integration/test_phase_t_mock_application_confirmation_291.py"
+            "tests/integration/test_phase_t_mock_application_confirmation_291.py",
+            "tests/integration/test_phase_t_failure_restart_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission. A third local mounted-API normal-caller failure/restart witness (tests/integration/test_phase_t_failure_restart_291.py, 1 passed on this readback source) forces a confirmation-receipt outage after explicit mock submission, reads back durable DEAD_LETTERED/SUBMISSION_UNCONFIRMED with blocked blind retry, restarts the mounted API/store and reconciles CONFIRMED once through the public confirmation-check route without relaunching headless Chromium or submitting twice.",
           "blocked_by": [
             156
           ]
@@ -1667,9 +1670,10 @@
             "services/company_discovery/ats_enrollment.py",
             "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
             "tests/integration/test_phase_t_public_api_readback_291.py",
-            "tests/integration/test_phase_t_mock_application_confirmation_291.py"
+            "tests/integration/test_phase_t_mock_application_confirmation_291.py",
+            "tests/integration/test_phase_t_failure_restart_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission. A third local mounted-API normal-caller failure/restart witness (tests/integration/test_phase_t_failure_restart_291.py, 1 passed on this readback source) forces a confirmation-receipt outage after explicit mock submission, reads back durable DEAD_LETTERED/SUBMISSION_UNCONFIRMED with blocked blind retry, restarts the mounted API/store and reconciles CONFIRMED once through the public confirmation-check route without relaunching headless Chromium or submitting twice.",
           "blocked_by": [
             156
           ]
@@ -1686,9 +1690,10 @@
             "services/dedupe/routes.py",
             "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
             "tests/integration/test_phase_t_public_api_readback_291.py",
-            "tests/integration/test_phase_t_mock_application_confirmation_291.py"
+            "tests/integration/test_phase_t_mock_application_confirmation_291.py",
+            "tests/integration/test_phase_t_failure_restart_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission. A third local mounted-API normal-caller failure/restart witness (tests/integration/test_phase_t_failure_restart_291.py, 1 passed on this readback source) forces a confirmation-receipt outage after explicit mock submission, reads back durable DEAD_LETTERED/SUBMISSION_UNCONFIRMED with blocked blind retry, restarts the mounted API/store and reconciles CONFIRMED once through the public confirmation-check route without relaunching headless Chromium or submitting twice.",
           "blocked_by": [
             156
           ]
@@ -1704,9 +1709,10 @@
             "services/matching/engine.py",
             "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
             "tests/integration/test_phase_t_public_api_readback_291.py",
-            "tests/integration/test_phase_t_mock_application_confirmation_291.py"
+            "tests/integration/test_phase_t_mock_application_confirmation_291.py",
+            "tests/integration/test_phase_t_failure_restart_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission. A third local mounted-API normal-caller failure/restart witness (tests/integration/test_phase_t_failure_restart_291.py, 1 passed on this readback source) forces a confirmation-receipt outage after explicit mock submission, reads back durable DEAD_LETTERED/SUBMISSION_UNCONFIRMED with blocked blind retry, restarts the mounted API/store and reconciles CONFIRMED once through the public confirmation-check route without relaunching headless Chromium or submitting twice.",
           "blocked_by": [
             156
           ]
@@ -1722,9 +1728,10 @@
             "services/documents/generate.py",
             "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
             "tests/integration/test_phase_t_public_api_readback_291.py",
-            "tests/integration/test_phase_t_mock_application_confirmation_291.py"
+            "tests/integration/test_phase_t_mock_application_confirmation_291.py",
+            "tests/integration/test_phase_t_failure_restart_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission. A third local mounted-API normal-caller failure/restart witness (tests/integration/test_phase_t_failure_restart_291.py, 1 passed on this readback source) forces a confirmation-receipt outage after explicit mock submission, reads back durable DEAD_LETTERED/SUBMISSION_UNCONFIRMED with blocked blind retry, restarts the mounted API/store and reconciles CONFIRMED once through the public confirmation-check route without relaunching headless Chromium or submitting twice.",
           "blocked_by": [
             156
           ]
@@ -1740,9 +1747,10 @@
             "services/applications/mock_adapter.py",
             "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
             "tests/integration/test_phase_t_public_api_readback_291.py",
-            "tests/integration/test_phase_t_mock_application_confirmation_291.py"
+            "tests/integration/test_phase_t_mock_application_confirmation_291.py",
+            "tests/integration/test_phase_t_failure_restart_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission. A third local mounted-API normal-caller failure/restart witness (tests/integration/test_phase_t_failure_restart_291.py, 1 passed on this readback source) forces a confirmation-receipt outage after explicit mock submission, reads back durable DEAD_LETTERED/SUBMISSION_UNCONFIRMED with blocked blind retry, restarts the mounted API/store and reconciles CONFIRMED once through the public confirmation-check route without relaunching headless Chromium or submitting twice.",
           "blocked_by": [
             156
           ]
@@ -1759,9 +1767,10 @@
             "services/applications/mock_adapter.py",
             "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
             "tests/integration/test_phase_t_public_api_readback_291.py",
-            "tests/integration/test_phase_t_mock_application_confirmation_291.py"
+            "tests/integration/test_phase_t_mock_application_confirmation_291.py",
+            "tests/integration/test_phase_t_failure_restart_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; two separate local mounted-API normal-caller proofs passed on this source: mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), and per-application answer review, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback mock server with headless Chromium (tests/integration/test_phase_t_mock_application_confirmation_291.py), without Docker, external provider or real submission. A third local mounted-API normal-caller failure/restart witness (tests/integration/test_phase_t_failure_restart_291.py, 1 passed on this readback source) forces a confirmation-receipt outage after explicit mock submission, reads back durable DEAD_LETTERED/SUBMISSION_UNCONFIRMED with blocked blind retry, restarts the mounted API/store and reconciles CONFIRMED once through the public confirmation-check route without relaunching headless Chromium or submitting twice.",
           "blocked_by": [
             156
           ]
@@ -1836,15 +1845,16 @@
         {
           "criterion": "worker checks",
           "status": "PARTIAL",
-          "verification": "RECORDED_EVIDENCE",
+          "verification": "LOCAL_EXECUTED",
           "evidence": [
             "docs/evidence/2026-12-20-mj-req-290-implementation-phases.json",
             "workers/main.py",
             "workers/tasks.py",
             "compose.yml",
-            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json"
+            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
+            "tests/integration/test_phase_t_failure_restart_291.py"
           ],
-          "gap": "Exact protected merge-group fixture validation on 03f41d965/tree 4ecdc90d records worker, document, application and confirmation paths through Redis/RQ/PostgreSQL fixture and recovery/backup negative controls (protected receipt); not rerun on exact readback source."
+          "gap": "Exact protected merge-group fixture validation on 03f41d965/tree 4ecdc90d records worker, document, application and confirmation paths through Redis/RQ/PostgreSQL fixture and recovery/backup negative controls (protected receipt); not rerun on exact readback source. A local exact-readback-source failure/restart witness tests/integration/test_phase_t_failure_restart_291.py passed through the real worker entrypoint and SQLite-only mounted API with a loopback receipt-outage proxy; Redis/RQ/PostgreSQL fixture validation and Docker Compose worker health checks were not rerun on this readback source."
         },
         {
           "criterion": "frontend build",

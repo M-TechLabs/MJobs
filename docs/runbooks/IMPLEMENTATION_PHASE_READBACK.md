@@ -66,7 +66,7 @@ reordered or invented criteria fail closed.
   any criterion is partial, else `NOT_RUN` if any criterion was not run, else
   `PASS`.
 
-## Current readback (2026-12-28, source `3ca47ca0d1876f6243f9da14781a2a0ac93c83f1`)
+## Current readback (2026-12-28, source `a44ab5900514ccad77196e82bd3a6e1f18da3ab9`)
 
 The ledger records 23 phases and 144 criteria: 20 PASS (baseline inspection,
 architecture documentation and bounded audit items executed in the readback),
@@ -76,10 +76,12 @@ Named open dependencies are #172 (persistent browser profiles), #110 (AI and
 document/answer consumer wiring and inference), #156 (continuous pipeline and
 mock end-to-end flow) and #173 (remote authentication/authorization, edge TLS
 and session-cookie evidence). The readback source merges protected main
-`02354ee0c7a438a42127c30d3ac776f9a3cb4ff8` through merge
-`650d44ed64b2c9659655ea170ca4cf41d3a0e5cc` onto the preserved prior local
-history (including exact `dd62407c809f4a5686095e4af8c1376df56a76b9`, which
-merged protected main `8a1abcbd7c0914d3c549312a1f6c89209b14e648`). Phase T and V
+`7a3cfb810dfa60e2c7328bed4dca2db243757e76` through merge
+`3825bc29516c61b5e464e14c824119de1064f843` onto the preserved prior local
+history (including protected main `02354ee0c7a438a42127c30d3ac776f9a3cb4ff8`
+through merge `650d44ed64b2c9659655ea170ca4cf41d3a0e5cc` and exact
+`dd62407c809f4a5686095e4af8c1376df56a76b9`, which merged protected main
+`8a1abcbd7c0914d3c549312a1f6c89209b14e648`). Phase T and V
 criteria cite and byte-bind the #2304 protected merge-group receipt for exact run
 51942623519/job 160596524556 on `03f41d965`/tree `4ecdc90d`; Phase T remains
 BLOCKED by #156 and Phase V remains PARTIAL because local exact-readback-source
@@ -97,7 +99,16 @@ continued a prepared synthetic mock application through the per-application
 answer review gate, a non-submitting dry run, explicit mock submission,
 confirmation readback and idempotent retry against the owned loopback fixture,
 using only headless local Chromium with no Docker, external provider or real
-submission. Neither local proof completes Phase T or replaces the
+submission. A third distinct mounted-API normal caller failure/restart witness
+(`tests/integration/test_phase_t_failure_restart_291.py`, 1 passed on this
+source) forced a confirmation-receipt outage after explicit mock submission,
+read back durable DEAD_LETTERED and SUBMISSION_UNCONFIRMED state with blocked
+blind retry, restarted the mounted API/store, and reconciled CONFIRMED once
+through the public confirmation-check route without relaunching headless
+Chromium or submitting twice. Phase C `Redis/task system`, Phase R `history`/
+`audit`/`confirmation` and Phase V `worker checks` record that local witness as
+`LOCAL_EXECUTED` while remaining PARTIAL; Phase T stays BLOCKED with recorded
+evidence. None of these local proofs completes Phase T or replaces the
 Compose/production/live gates. The Phase W manual mock-data/dead-code reviews
 remain NOT_RUN and historical passes stay attributed to their recorded
 revisions, not this readback source.

@@ -3,20 +3,20 @@
   "evidence_id": "MJ-REQ-290-PHASE-READBACK-20261227",
   "requirement": "MJ-REQ-290",
   "issue": 291,
-  "recorded_at_utc": "2026-12-28T00:37:17Z",
+  "recorded_at_utc": "2026-12-28T00:49:17Z",
   "branch": "MulattoTech/recovery-1053-291-phase",
-  "base_commit": "3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
-  "base_tree": "e53f5ad38fdf8a72f0d6cb01fe5b51cd8a24441f",
+  "base_commit": "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
+  "base_tree": "f6d938c1543356a1f63bda41cac0d8ef54f41c90",
   "environment": {
-    "checked_at_utc": "2026-12-28T00:37:17Z",
+    "checked_at_utc": "2026-12-28T00:49:17Z",
     "os": "Microsoft Windows NT 10.0.26300.0",
-    "free_physical_gib": 18.91,
-    "committed_percent": 71.71,
+    "free_physical_gib": 23.17,
+    "committed_percent": 63.29,
     "python": "Python 3.12.10",
     "git_status_clean_at_baseline": true
   },
   "bounded_final_audit": {
-    "scan_scope": "tracked source files under apps/, services/, packages/, workers/, cli/, tools/, infra/, scripts/ with source extensions; tests, docs, planning, prompts, fixtures and *.test.* excluded",
+    "scan_scope": "fresh read-only scan on the readback source over tracked apps/, services/, packages/, workers/, cli/, tools/, infra/, scripts/ files with source extensions (.py, .ts, .tsx, .js, .jsx, .css, .sh, .ps1, .sql, .html), excluding tests, *.test.*, fixtures*, docs, planning and prompts",
     "source_file_count": 1045,
     "counts": {
       "TODO": 0,
@@ -29,24 +29,24 @@
       "bare_pass_files": 125,
       "placeholder_token_matches": 102,
       "placeholder_token_files": 47,
-      "hardcoded_secret_regex_matches": 15,
-      "hardcoded_secret_regex_files": 6,
+      "hardcoded_secret_regex_matches": 6,
+      "hardcoded_secret_regex_files": 1,
       "debug_call_matches": 0,
-      "swallowed_exception_matches": 190,
-      "swallowed_exception_files": 95
+      "swallowed_exception_matches": 640,
+      "swallowed_exception_files": 206
     },
     "classification": {
       "TODO": "zero matches",
       "FIXME": "zero matches",
-      "NotImplementedError": "four catch-clause references in cli/local_backup.py and services/ai/providers/transport.py plus five raise sites in tools/dev/local_ci.py; not fixed in this readback",
-      "placeholder": "matches are predominantly input placeholder attributes in web components; manual review required; not retired",
-      "hardcoded_secret_assignment": "all 15 regex matches reviewed as UI token labels, a public OAuth token endpoint URL, an environment label, or a generated runtime env write; no credential literal found; values not reproduced",
+      "NotImplementedError": "four catch-clause references in cli/local_backup.py and services/ai/providers/transport.py plus five raise sites in tools/dev/local_ci.py; not fixed in this witness slice",
+      "placeholder": "matches are predominantly input placeholder attributes and labels in web components; manual review not retired",
+      "hardcoded_secret_assignment": "six regex matches in apps/browser-companion/sidepanel.js are contact-field UI token labels (token: '<field>'); no credential literal found; values not reproduced",
       "debug_calls": "zero matches for breakpoint(, pdb.set_trace, debugger, console.log(",
-      "swallowed_exceptions": "regex matches across best-effort cleanup and diagnostics paths; not rewritten; prior bounded audit recorded 26 except Exception: pass sites"
+      "swallowed_exceptions": "640 generic Exception/BaseException clause lines across 206 source files under the broad clause pattern; not rewritten and manual review remains partial"
     },
     "bounded": true,
     "repository_writes": false,
-    "note": "Source-file scope unchanged from prior readback; tests, docs, planning, prompts and fixtures excluded. Only the new integration test was added, and merged protected main changed only tests/unit/test_remote_provider_cancellation.py."
+    "note": "Fresh scan executed on the merged readback source after protected main 7a3cfb810 and only a new integration test was added; source file count remains 1045. Tests, docs, planning, prompts and fixtures are excluded from the scan scope."
   },
   "readback_artifact": "docs/evidence/2026-12-27-mj-req-290-implementation-phase-readback.md",
   "readback_ledger": "planning/acceptance/MJ-REQ-290-phase-readback.json",
@@ -55,7 +55,7 @@
     "status": "PASS",
     "valid": true,
     "complete": false,
-    "validated_base_commit": "3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
+    "validated_base_commit": "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
     "receipt_binding": {
       "path": "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
       "sha256": "e97c60e10171101780cfc44db39318cea5038ac9a6874eb7c5c5029070f1402f",
@@ -64,9 +64,9 @@
     "local_phase_t_public_api_proof": {
       "test": "tests/integration/test_phase_t_public_api_readback_291.py",
       "normal_caller": "mounted FastAPI TestClient public JSON routes plus real workers.tasks.execute_operation worker entrypoint",
-      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_public_api_readback_291.py",
-      "result": "1 passed in 5.33s",
-      "tested_source_commit": "3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_public_api_readback_291.py tests/integration/test_phase_t_mock_application_confirmation_291.py tests/integration/test_phase_t_failure_restart_291.py tests/integration/test_e2e_acceptance_workflow_slice.py",
+      "result": "included in 7 passed in 27.07s on tested_source_commit a44ab5900514ccad77196e82bd3a6e1f18da3ab9; standalone earlier 1 passed in 5.33s on 3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
+      "tested_source_commit": "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
       "scope": "Phase T mock discovery, company and ATS discovery/enrollment, employer enumeration, deduplication, scoring, document preparation and docx-txt readback with external_submission_enabled false",
       "limits": "No browser form fill/submit/confirmation, no Compose/Docker, no live provider or external submission, no sustained continuous operation; Phase T remains BLOCKED by #156."
     },
@@ -77,15 +77,15 @@
       },
       {
         "command": "python -m unittest tests.unit.test_implementation_phase_readback",
-        "result": "13 tests passed; normal-caller CLI fixtures, protected receipt binding and checked-in ledger/document match"
+        "result": "13 tests passed; normal-caller CLI fixtures, protected receipt binding, failure/restart witness criterion locks and checked-in ledger/document match"
       },
       {
-        "command": "python -m pytest -q tests/integration/test_phase_t_public_api_readback_291.py",
-        "result": "1 passed in 5.33s"
+        "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_failure_restart_291.py",
+        "result": "1 passed in 9.26s on a44ab5900514ccad77196e82bd3a6e1f18da3ab9"
       },
       {
-        "command": "python -m pytest -q tests/integration/test_e2e_acceptance_workflow_slice.py",
-        "result": "4 passed in 5.40s"
+        "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_public_api_readback_291.py tests/integration/test_phase_t_mock_application_confirmation_291.py tests/integration/test_phase_t_failure_restart_291.py tests/integration/test_e2e_acceptance_workflow_slice.py",
+        "result": "7 passed in 27.07s on a44ab5900514ccad77196e82bd3a6e1f18da3ab9"
       },
       {
         "command": "python -m tools.verification.catalogue",
@@ -104,28 +104,34 @@
         "result": "PASS (0 errors)"
       },
       {
-        "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_mock_application_confirmation_291.py",
-        "result": "1 passed in 9.31s"
-      },
-      {
         "command": "git diff --check",
         "result": "PASS (no output, exit 0)"
       },
       {
-        "command": "python -m tools.verification.commit_provenance --commit 3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
+        "command": "python -m tools.verification.commit_provenance --commit a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
         "result": "PASS: provenance complete for 1 source files"
       }
     ],
-    "note": "Readback validation passes while complete=false: issue #291 stays open with open dependencies #172, #110, #156 and #173 and non-PASS criteria.",
+    "note": "Readback validation passes while complete=false: issue #291 stays open with open dependencies #172, #110, #156 and #173 and non-PASS criteria. Phase C Redis/task system, Phase R history/audit/confirmation and Phase V worker checks cite the local failure/restart witness with LOCAL_EXECUTED verification while remaining PARTIAL; Phase T stays BLOCKED by #156 with RECORDED_EVIDENCE.",
     "local_phase_t_apply_confirmation_proof": {
       "test": "tests/integration/test_phase_t_mock_application_confirmation_291.py",
       "normal_caller": "mounted FastAPI TestClient public JSON routes plus real workers.tasks.execute_operation worker entrypoint",
-      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_mock_application_confirmation_291.py",
-      "result": "1 passed in 9.31s",
-      "tested_source_commit": "3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_public_api_readback_291.py tests/integration/test_phase_t_mock_application_confirmation_291.py tests/integration/test_phase_t_failure_restart_291.py tests/integration/test_e2e_acceptance_workflow_slice.py",
+      "result": "included in 7 passed in 27.07s on tested_source_commit a44ab5900514ccad77196e82bd3a6e1f18da3ab9; standalone earlier 1 passed in 9.31s on 3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
+      "tested_source_commit": "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
       "lock_environment": "lock-matched pinned venv Python 3.12.10 from requirements.txt",
       "scope": "Phase T application and confirmation: per-application answer review gate blocks an unreviewed saved-answer dry run with zero mock review/submit POSTs, then explicit reviews allow a mock submission with one review and one submit, CONFIRMED readback with submission_count 1, idempotent operation retry and external_submission_enabled false",
       "limits": "Headless Chromium was used only against the owned loopback fixture server; no Docker/Compose, external provider, live account or real employer submission. Phase T remains BLOCKED by #156 for continuous pipeline and sustained/live operation."
+    },
+    "local_phase_t_failure_restart_proof": {
+      "test": "tests/integration/test_phase_t_failure_restart_291.py",
+      "normal_caller": "mounted FastAPI TestClient public JSON routes plus real workers.tasks.execute_operation worker entrypoint",
+      "command": "python -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_failure_restart_291.py",
+      "result": "1 passed in 9.26s on tested_source_commit a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
+      "tested_source_commit": "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
+      "lock_environment": "lock-matched pinned venv Python 3.12.10 from requirements.txt",
+      "scope": "Phase T failure/restart: mounted public API mock discovery, company/ATS discovery and enrollment, preparation, explicit answer review and submission with a forced loopback confirmation-receipt outage; durable DEAD_LETTERED/SUBMISSION_UNCONFIRMED readback, blocked blind retry, API/store restart and single CONFIRMED reconciliation through the public confirmation-check route with no browser relaunch or second submit",
+      "limits": "Loopback fixture/outage proxy, fresh temporary SQLite and headless local Chromium only; no Docker/Compose, external provider, live account or real employer submission. Phase T remains BLOCKED by #156 for continuous pipeline and sustained/live operation."
     }
   },
   "no_real_application_submitted": true,
@@ -134,7 +140,7 @@
   "notes": [
     "This evidence record and the generated readback document are read-only planning artifacts, not canonical acceptance or closure authorization.",
     "The readback records open dependencies #172, #110, #156 and #173 from issue #291 reopen readback and leaves issue #291 open.",
-    "A second distinct mounted-API normal caller proof (tests/integration/test_phase_t_mock_application_confirmation_291.py) exercises the per-application answer review gate, non-submitting dry run, explicit mock submission, confirmation readback and idempotent retry against the owned loopback fixture; no real submission occurred."
+    "A third distinct mounted-API normal caller failure/restart witness (tests/integration/test_phase_t_failure_restart_291.py) forces a confirmation-receipt outage after explicit mock submission, reads back durable DEAD_LETTERED/SUBMISSION_UNCONFIRMED with blocked blind retry, restarts the mounted API/store and reconciles CONFIRMED once through the public confirmation-check route without relaunching headless Chromium or submitting twice; no real submission occurred."
   ],
   "readback_runbook": "docs/runbooks/IMPLEMENTATION_PHASE_READBACK.md",
   "protected_receipt_reconciliation": {
@@ -147,15 +153,19 @@
     "receipt_sha256": "e97c60e10171101780cfc44db39318cea5038ac9a6874eb7c5c5029070f1402f",
     "receipt_blob_sha1": "6da0e348bc1cebb0bf2749a46c8e5d087f11bbf0",
     "receipt_bytes": 19410,
-    "note": "Exact #2304 receipt bytes reconciled onto the prior local readback branch without editing the receipt, canonical matrices or other workers' planning entries; readback ledger now byte-binds the receipt and corrects Phase T/V evidence gaps.",
+    "note": "Exact #2304 receipt bytes preserved without editing the receipt, canonical matrices or other workers' planning entries; protected main advanced to 7a3cfb810dfa60e2c7328bed4dca2db243757e76 through disjoint PR #2347 and was merged normally at 3825bc29516c61b5e464e14c824119de1064f843 before the failure/restart witness. Readback ledger byte-binds the receipt and cites the new failure/restart witness on Phase C/R/T/V criteria.",
     "previous_reconciled_commit": "dd62407c809f4a5686095e4af8c1376df56a76b9",
-    "current_protected_main_merged": "02354ee0c7a438a42127c30d3ac776f9a3cb4ff8",
-    "merge_commit": "650d44ed64b2c9659655ea170ca4cf41d3a0e5cc",
+    "current_protected_main_merged": "7a3cfb810dfa60e2c7328bed4dca2db243757e76",
+    "merge_commit": "3825bc29516c61b5e464e14c824119de1064f843",
     "public_api_proof_commit": "3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
     "public_api_proof_test": "tests/integration/test_phase_t_mock_application_confirmation_291.py",
     "previous_protected_main_merged": "71a63bdf714d489783e10effd1dcc970a80c4e6a",
     "previous_merge_commit": "978474ac7b08018ba70c5491fd12f88c3b9290ca",
     "previous_public_api_proof_commit": "aa2648bb0010b0bcedb47dfa2cfc3d6a60916046",
-    "prior_public_api_proof_test": "tests/integration/test_phase_t_public_api_readback_291.py"
+    "prior_public_api_proof_test": "tests/integration/test_phase_t_public_api_readback_291.py",
+    "prior_protected_main_merged": "02354ee0c7a438a42127c30d3ac776f9a3cb4ff8",
+    "prior_merge_commit": "650d44ed64b2c9659655ea170ca4cf41d3a0e5cc",
+    "failure_restart_witness_commit": "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
+    "failure_restart_witness_test": "tests/integration/test_phase_t_failure_restart_291.py"
   }
 }

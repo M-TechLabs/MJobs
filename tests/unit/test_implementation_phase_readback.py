@@ -532,11 +532,11 @@ class PhaseReadbackCliTests(unittest.TestCase):
         self.assertEqual(report["summary"]["criterion_count"], 144)
         self.assertEqual(
             report["tested_source_commit"],
-            "3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
+            "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
         )
         self.assertEqual(
             report["tested_source_tree"],
-            "e53f5ad38fdf8a72f0d6cb01fe5b51cd8a24441f",
+            "f6d938c1543356a1f63bda41cac0d8ef54f41c90",
         )
         self.assertEqual(
             sorted(dep["issue"] for dep in report["open_dependencies"]),
@@ -562,6 +562,9 @@ class PhaseReadbackCliTests(unittest.TestCase):
         for phase in report["phases"]:
             if phase["letter"] == "T":
                 for item in phase["items"]:
+                    self.assertEqual(item["status"], "BLOCKED")
+                    self.assertEqual(item["verification"], "RECORDED_EVIDENCE")
+                    self.assertEqual(item["blocked_by"], [156])
                     self.assertIn(
                         "tests/integration/test_phase_t_public_api_readback_291.py",
                         item["evidence"],
@@ -570,13 +573,43 @@ class PhaseReadbackCliTests(unittest.TestCase):
                         "tests/integration/test_phase_t_mock_application_confirmation_291.py",
                         item["evidence"],
                     )
+                    self.assertIn(
+                        "tests/integration/test_phase_t_failure_restart_291.py",
+                        item["evidence"],
+                    )
                     self.assertIn("headless Chromium", item["gap"])
+                    self.assertIn("confirmation-receipt outage", item["gap"])
+        executed_partial = {
+            ("C", "Redis/task system"),
+            ("R", "history"),
+            ("R", "audit"),
+            ("R", "confirmation"),
+            ("V", "worker checks"),
+        }
+        for phase in report["phases"]:
+            for item in phase["items"]:
+                if (phase["letter"], item["criterion"]) in executed_partial:
+                    self.assertEqual(item["status"], "PARTIAL")
+                    self.assertEqual(item["verification"], "LOCAL_EXECUTED")
+                    self.assertIn(
+                        "tests/integration/test_phase_t_failure_restart_291.py",
+                        item["evidence"],
+                    )
+                    self.assertIn(
+                        "test_phase_t_failure_restart_291.py", item["gap"]
+                    )
         self.assertTrue(any(
             row["command"] == (
                 "python -m pytest -q -p no:cacheprovider "
-                "tests/integration/test_phase_t_mock_application_confirmation_291.py"
+                "tests/integration/test_phase_t_failure_restart_291.py"
             )
             and "1 passed" in row["result"]
+            for row in report["executed_checks"]
+        ))
+        self.assertTrue(any(
+            "tests/integration/test_phase_t_mock_application_confirmation_291.py"
+            in row["command"]
+            and "7 passed" in row["result"]
             for row in report["executed_checks"]
         ))
         incomplete = self.run_cli("--check", "--require-complete")
