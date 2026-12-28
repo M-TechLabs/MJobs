@@ -18,6 +18,7 @@ from sqlalchemy import insert, select
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity
+import services.company_discovery.flywheel as flywheel_module
 from services.company_discovery.domains import record_company_domain
 from services.company_discovery.flywheel import discover_company_source
 from services.company_discovery.public_client import HTTPStatusError, PublicCompanyClient
@@ -33,6 +34,7 @@ from services.discovery.sources.contract import (
     SourceCapability,
 )
 from services.discovery.sources.errors import SourceError
+from services.discovery.sources.strategy_decision import decide_source_collection
 from tests.integration.test_greenhouse import RAW as GREENHOUSE_RAW
 from tests.integration.test_spine import PROFILE
 from tests.unit.test_company_ats_provider_contracts import SYNTHETIC_ATS_CASES
@@ -270,6 +272,116 @@ def test_discovery_prefers_official_ats_api_over_advertised_feeds_without_browse
         assert sources[0]["collection_strategy"] == strategy
         assert store.count("job_postings") == 1
         assert client.requests == expected_requests
+    finally:
+        store.engine.dispose()
+
+
+def test_ordinary_discovery_reconciles_saved_browser_fallback_for_official_api(
+    tmp_path, monkeypatch,
+):
+    _forbid_browser(monkeypatch)
+    origin = "https://employer.example"
+    monkeypatch.setenv(
+        "MJOBS_BROWSER_COLLECTION_ORIGINS",
+        json.dumps({"employer-example": origin}),
+    )
+    fallback = {
+        "available": True,
+        "tenant": "employer-example",
+        "origin": origin,
+        "reason": "BROWSER_ORIGIN_CONFIGURED",
+    }
+    previous = decide_source_collection([], browser_fallback=fallback)
+    assert previous["selected_from"] == "BROWSER_FALLBACK"
+    store = _fixture_store(tmp_path, "discover-api-reconciliation.db", mode="PERSONAL")
+    try:
+        company_id = identity("company", "employer-example")
+        with store.engine.begin() as connection:
+            connection.execute(insert(m.companies).values(
+                id=company_id,
+                name="Employer Example",
+                domain="employer.example",
+            ))
+            connection.execute(insert(m.company_domains).values(
+                id=identity("company_domain", company_id, "employer.example"),
+                company_id=company_id,
+                domain="employer.example",
+                confidence=0.99,
+                verified=True,
+                verification_method="VERIFIED_EXISTING_DOMAIN",
+                first_seen_at="2026-12-12T00:00:00Z",
+                last_verified_at="2026-12-12T00:00:00Z",
+                evidence=["synthetic:verified-domain"],
+            ))
+        client = _OfflinePublicClient({
+            f"{origin}/": '<a href="/careers">Careers</a>',
+            f"{origin}/careers": (
+                '<script src="https://boards.greenhouse.io/embed/job_board/js?for=employerex">'
+                "</script>"
+            ),
+        })
+        real_collect = collect_source
+
+        def _offline_collect(s, sid, pid, pv=None, *, check=None, transport=None, **kwargs):
+            return real_collect(
+                s, sid, pid, pv,
+                check=check,
+                transport=transport or _structured_transport(
+                    "greenhouse", tenant="employerex",
+                ),
+                **kwargs,
+            )
+
+        monkeypatch.setattr("services.discovery.sources.collect.collect_source", _offline_collect)
+        calls = []
+        real_reconcile = flywheel_module.reconcile_source_collection
+
+        def _spy_reconcile(previous_decision, candidates=(), *, browser_fallback=None):
+            calls.append(previous_decision)
+            return real_reconcile(
+                previous_decision, candidates, browser_fallback=browser_fallback,
+            )
+
+        monkeypatch.setattr(
+            flywheel_module, "reconcile_source_collection", _spy_reconcile,
+        )
+        result = discover_company_source(
+            store,
+            {"company_name": "Employer Example", "company_website": f"{origin}/"},
+            client,
+            profile_id=PROFILE["id"],
+            previous_decision=previous,
+        )
+        assert calls == [previous]
+        assert result["provider"] == "greenhouse"
+        assert result["endpoint"] == (
+            "https://boards-api.greenhouse.io/v1/boards/employerex/jobs"
+        )
+        sources = list_company_job_sources(store, result["company"]["company_id"])
+        assert [(row["provider"], row["collection_strategy"]) for row in sources] == [
+            ("greenhouse", "API"),
+        ]
+        decision = result["strategy_decision"]
+        assert decision["selected"] == {
+            "strategy": "API",
+            "precedence_tier": "DOCUMENTED_OFFICIAL_API",
+            "precedence_order": 1,
+            "documented": True,
+        }
+        assert decision["selected_from"] == "CANDIDATE"
+        assert decision["browser_fallback"] == {
+            "configured": True,
+            "eligible": False,
+            "selected": False,
+            "reason": "STRUCTURED_ENDPOINT_PRESENT",
+        }
+        reconciliation = result["strategy_reconciliation"]
+        assert reconciliation["previous_selected_from"] == "BROWSER_FALLBACK"
+        assert reconciliation["previous_selected"]["strategy"] == "BROWSER"
+        assert reconciliation["routing_preserved"] is False
+        assert reconciliation["obsolete_fallback_metadata_cleared"] is True
+        assert reconciliation["cleanup_reason"] == "DOCUMENTED_OFFICIAL_API_SELECTED"
+        assert reconciliation["malformed_candidates_unselected"] is False
     finally:
         store.engine.dispose()
 

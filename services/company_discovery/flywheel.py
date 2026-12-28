@@ -37,6 +37,7 @@ from services.discovery.sources.strategy_decision import (
     decide_source_collection,
     default_strategy_precedence_order,
     feed_strategy_candidate,
+    reconcile_source_collection,
 )
 from services.company_discovery.ats_provider_contracts import public_ats_provider_contract
 from services.company_discovery.search import search_company_careers
@@ -362,8 +363,13 @@ def _search_provenance(candidate, provider, selected, rejected, attempted=False)
 def discover_company_source(store, candidate, client, check=None, search_provider=None,
                             profile_id=None, profile_version=None, preserve_source_id=None, enrollment_guard=None,
                             monitored_operation: MonitoredOperationContext | None = None,
-                            operation_id=None):
-    """Resolve one employer, prove its careers/ATS source, enroll, and enumerate immediately."""
+                            operation_id=None, previous_decision=None):
+    """Resolve one employer, prove its careers/ATS source, enroll, and enumerate immediately.
+
+    When ``previous_decision`` is supplied, selection is advanced through
+    ``reconcile_source_collection`` and the reconciliation is attached to the
+    result as ``strategy_reconciliation``.
+    """
     check = check or (lambda: None)
     if operation_id:
         from services.company_discovery.requests import authorize_source_less_discovery
@@ -891,20 +897,29 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         candidates = admitted_feeds()
         browser_fallback = configured_browser_fallback(_origin(str(careers.url)))
         selected_decision = None
+        selected_reconciliation = None
         if preserve_source_id:
             # Resolve documented precedence before comparing against the retained
             # source. Only the winning candidate can propose a migration.
             collected = list(candidates)
-            if collected:
-                selected_decision = decide_source_collection(
-                    (feed_strategy_candidate(item[1], item[0]) for item in collected),
+            feed_candidates = tuple(
+                feed_strategy_candidate(item[1], item[0]) for item in collected
+            )
+            if previous_decision is not None:
+                reconciled = reconcile_source_collection(
+                    previous_decision, feed_candidates,
                     browser_fallback=browser_fallback,
                 )
-                candidates = (collected[selected_decision["selected_index"]],)
+                selected_decision = reconciled["decision"]
+                selected_reconciliation = reconciled["reconciliation"]
             else:
                 selected_decision = decide_source_collection(
-                    (), browser_fallback=browser_fallback,
+                    feed_candidates, browser_fallback=browser_fallback,
                 )
+            if (collected
+                    and selected_decision["selected_index"] is not None):
+                candidates = (collected[selected_decision["selected_index"]],)
+            else:
                 candidates = ()
 
         successful_results = []
@@ -1305,17 +1320,31 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         if first_feed_result is not None:
             if preserve_source_id and selected_decision is not None:
                 decision = selected_decision
+                winner_reconciliation = selected_reconciliation
                 winner = first_feed_result
             else:
-                decision = decide_source_collection(
-                    (feed_strategy_candidate(feed, rank)
-                     for rank, feed, _result in successful_results),
-                    browser_fallback=browser_fallback,
+                feed_candidates = tuple(
+                    feed_strategy_candidate(feed, rank)
+                    for rank, feed, _result in successful_results
                 )
+                if previous_decision is not None:
+                    reconciled = reconcile_source_collection(
+                        previous_decision, feed_candidates,
+                        browser_fallback=browser_fallback,
+                    )
+                    decision = reconciled["decision"]
+                    winner_reconciliation = reconciled["reconciliation"]
+                else:
+                    decision = decide_source_collection(
+                        feed_candidates, browser_fallback=browser_fallback,
+                    )
+                    winner_reconciliation = None
                 selected_index = decision["selected_index"]
                 winner = (successful_results[selected_index][2]
                           if selected_index is not None else first_feed_result)
             winner["strategy_decision"] = decision
+            if winner_reconciliation is not None:
+                winner["strategy_reconciliation"] = winner_reconciliation
             if feed_failures:
                 winner["feed_errors"] = list(feed_failures)
             return winner
@@ -1343,15 +1372,29 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                         "COMPANY_BROWSER_FALLBACK_REQUIRED")
             raise (ValueError if fixture else PublicFetchError)("COMPANY_ATS_REVIEW_REQUIRED")
         enrollment_provider = native_provider or detected.provider
+        api_decision = None
+        api_reconciliation = None
+        if previous_decision is not None and supported_api:
+            reconciled = reconcile_source_collection(
+                previous_decision,
+                ({"strategy": "API", "documented": True},),
+                browser_fallback=browser_fallback,
+            )
+            api_decision = reconciled["decision"]
+            api_reconciliation = reconciled["reconciliation"]
         if not fixture and public_ats_provider_contract(enrollment_provider) is not None:
             from services.company_discovery.ats_enrollment import enroll_public_ats
-            return enroll_public_ats(store, candidate, resolved, str(careers.url), careers.text,
+            result = enroll_public_ats(store, candidate, resolved, str(careers.url), careers.text,
                 profile_id=profile_id, profile_version=profile_version, check=check,
                 enrollment_guard=enrollment_guard, preserve_source_id=preserve_source_id,
                 identity_confirmation=identity_confirmation, provider=enrollment_provider,
                 native_apply_proof=native_apply_proof,
                 native_apply_authorization=initial_authorization if native_apply_proof else None,
                 web_search_origin=_web_search_origin(search_context, homepage.url))
+            if api_decision is not None and isinstance(result, dict):
+                result["strategy_decision"] = api_decision
+                result["strategy_reconciliation"] = api_reconciliation
+            return result
         raise (ValueError if fixture else PublicFetchError)("COMPANY_ATS_ENUMERATION_UNSUPPORTED")
     check()
     payload = bounded_get(client, endpoint, str(careers.url)).json()
