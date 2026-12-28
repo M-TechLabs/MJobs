@@ -10,8 +10,10 @@ import json
 from types import SimpleNamespace
 
 import pytest
+from fastapi.testclient import TestClient
 from sqlalchemy import insert, select
 
+from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import identity
 from services.company_discovery.domains import record_company_domain
@@ -330,5 +332,144 @@ def test_malformed_feed_item_destination_is_skipped_without_failing_import(
         assert routes == [f"{ORIGIN}/jobs/json-1"]
         assert all("http://[::1" not in str(raw) for raw in raw_rows)
         assert all("%GG" not in str(raw) for raw in raw_rows)
+    finally:
+        store.engine.dispose()
+
+
+def test_valid_feed_jobs_read_back_on_subsequent_pages_with_mixed_destinations(
+    tmp_path, monkeypatch,
+):
+    _forbid_browser(monkeypatch)
+    feed_body = json.dumps({
+        "version": "https://jsonfeed.org/version/1.1",
+        "items": [
+            {
+                "id": "valid-1",
+                "title": "Alpha Platform Engineer",
+                "url": f"{ORIGIN}/jobs/json-1",
+                "content_text": "Build Python services.",
+            },
+            {
+                "id": "invalid-ipv6",
+                "title": "Broken Destination",
+                "url": "http://[::1",
+            },
+            {
+                "id": "valid-2",
+                "title": "Beta Platform Engineer",
+                "url": f"{ORIGIN}/jobs/json-2",
+                "content_text": "Build Python services.",
+            },
+            {
+                "id": "fallback-blank-url",
+                "title": "Delta Fallback Engineer",
+                "url": "   ",
+                "external_url": f"{ORIGIN}/jobs/json-4",
+                "content_text": "Build Python services.",
+            },
+            {
+                "id": "invalid-control",
+                "title": "Broken Control",
+                "url": f"{ORIGIN}/jobs/json-bad\nSet-Cookie: x",
+            },
+            {
+                "id": "valid-3",
+                "title": "Gamma Platform Engineer",
+                "url": f"{ORIGIN}/jobs/json-3",
+                "content_text": "Build Python services.",
+            },
+            {
+                "id": "fallback-invalid-primary",
+                "title": "Epsilon Fallback Engineer",
+                "url": "http://[::1",
+                "external_url": f"{ORIGIN}/jobs/json-5",
+                "content_text": "Build Python services.",
+            },
+            {
+                "id": "invalid-both-destinations",
+                "title": "Broken Both Destinations",
+                "url": "http://[::1",
+                "external_url": f"{ORIGIN}/jobs/%GG",
+            },
+        ],
+    })
+    pages = {
+        HOMEPAGE: '<a href="/careers">Careers</a>',
+        CAREERS: (
+            '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+            "<h1>Employer Example Careers</h1>"
+        ),
+        JSON_URL: feed_body,
+        f"{ORIGIN}/jobs/json-1": "<h1>Alpha Platform Engineer</h1>",
+        f"{ORIGIN}/jobs/json-2": "<h1>Beta Platform Engineer</h1>",
+        f"{ORIGIN}/jobs/json-3": "<h1>Gamma Platform Engineer</h1>",
+        f"{ORIGIN}/jobs/json-4": "<h1>Delta Fallback Engineer</h1>",
+        f"{ORIGIN}/jobs/json-5": "<h1>Epsilon Fallback Engineer</h1>",
+    }
+    client = _OfflinePublicClient(pages, media_types={
+        HOMEPAGE: "text/html; charset=utf-8",
+        CAREERS: "text/html; charset=utf-8",
+        JSON_URL: "application/feed+json",
+        f"{ORIGIN}/jobs/json-1": "text/html; charset=utf-8",
+        f"{ORIGIN}/jobs/json-2": "text/html; charset=utf-8",
+        f"{ORIGIN}/jobs/json-3": "text/html; charset=utf-8",
+        f"{ORIGIN}/jobs/json-4": "text/html; charset=utf-8",
+        f"{ORIGIN}/jobs/json-5": "text/html; charset=utf-8",
+    })
+    store, company_id = _verified_company_store(
+        tmp_path, "feed-page-readback.db",
+    )
+    try:
+        result = discover_company_source(
+            store,
+            {"company_name": "Employer Example", "company_website": HOMEPAGE},
+            client,
+            profile_id=PROFILE["id"],
+        )
+        assert result["jobs_enumerated"] == 8
+        assert result["jobs_imported"] == 5
+        repeated = discover_company_source(
+            store,
+            {"company_name": "Employer Example", "company_website": HOMEPAGE},
+            client,
+            profile_id=PROFILE["id"],
+        )
+        assert repeated["endpoint"] == JSON_URL
+        assert repeated["jobs_enumerated"] == 8
+        assert repeated["jobs_imported"] == 5
+        assert store.count("canonical_jobs") == 5
+        assert store.count("company_job_sources") == 1
+        source, = list_company_source_view(
+            store, PROFILE["id"], company_id=company_id,
+        )
+        assert source["jobs_found"] == 5
+        app = create_app(
+            store, "http://127.0.0.1:1", tmp_path, operation_mode="PERSONAL",
+        )
+        with TestClient(app) as api:
+            first = api.get("/jobs", params={
+                "profile_id": PROFILE["id"], "sort": "title", "limit": 3,
+            })
+            assert first.status_code == 200, first.text
+            first_body = first.json()
+            assert [row["title"] for row in first_body["jobs"]] == [
+                "Alpha Platform Engineer",
+                "Beta Platform Engineer",
+                "Delta Fallback Engineer",
+            ]
+            assert first_body["has_more"] is True
+            assert first_body["next_cursor"]
+            second = api.get("/jobs", params={
+                "profile_id": PROFILE["id"], "sort": "title", "limit": 3,
+                "cursor": first_body["next_cursor"],
+            })
+            assert second.status_code == 200, second.text
+            second_body = second.json()
+            assert [row["title"] for row in second_body["jobs"]] == [
+                "Epsilon Fallback Engineer",
+                "Gamma Platform Engineer",
+            ]
+            assert second_body["has_more"] is False
+            assert second_body["next_cursor"] is None
     finally:
         store.engine.dispose()

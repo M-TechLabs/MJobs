@@ -32,26 +32,32 @@ def _valid_destination_text(value):
 
 
 def _application_url(item, strategy, endpoint):
-    value = item.get('url') or item.get('external_url') if strategy == 'PUBLIC_JSON' else item.get('link')
-    value = str(value or '').strip()
-    if not value or not _valid_destination_text(value):
-        return None
-    try:
-        target = urljoin(endpoint, value)
-    except (TypeError, ValueError):
-        return None
-    if not _valid_destination_text(target):
-        return None
-    try:
-        parsed = urlsplit(target)
-        if (parsed.scheme.casefold() not in {'http', 'https'} or not parsed.hostname
-                or parsed.username is not None or parsed.password is not None
-                or '\\' in parsed.netloc):
-            return None
-        parsed.port
-    except (TypeError, ValueError):
-        return None
-    return target if len(target) <= 2000 else None
+    destinations = (
+        (item.get('url'), item.get('external_url'))
+        if strategy == 'PUBLIC_JSON' else (item.get('link'),)
+    )
+    for destination in destinations:
+        value = str(destination or '').strip()
+        if not value or not _valid_destination_text(value):
+            continue
+        try:
+            target = urljoin(endpoint, value)
+        except (TypeError, ValueError):
+            continue
+        if not _valid_destination_text(target):
+            continue
+        try:
+            parsed = urlsplit(target)
+            if (parsed.scheme.casefold() not in {'http', 'https'} or not parsed.hostname
+                    or parsed.username is not None or parsed.password is not None
+                    or '\\' in parsed.netloc):
+                continue
+            parsed.port
+        except (TypeError, ValueError):
+            continue
+        if len(target) <= 2000:
+            return target
+    return None
 
 
 @dataclass(frozen=True)
