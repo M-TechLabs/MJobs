@@ -126,16 +126,16 @@ def record_feedback(store, profile_id, job_id, category, request_id) -> dict:
             m.profiles.c.id == profile_id)).mappings().one_or_none()
         if profile is None:
             raise LookupError("Feedback profile not found")
-        job_exists = connection.execute(select(m.jobs.c.id).where(
-            m.jobs.c.id == job_id)).scalar_one_or_none()
-        if job_exists is None:
-            raise LookupError("Feedback job not found")
         stored = connection.execute(select(
             m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
         ).where(m.audit.c.id == event_id,
                 m.audit.c.entity_id == profile_id,
                 m.audit.c.action == "MATCH_FEEDBACK")).mappings().one_or_none()
         if stored is None:
+            job_exists = connection.execute(select(m.jobs.c.id).where(
+                m.jobs.c.id == job_id)).scalar_one_or_none()
+            if job_exists is None:
+                raise LookupError("Feedback job not found")
             match_exists = connection.execute(select(m.matches.c.id).where(
                 m.matches.c.profile_id == profile_id,
                 m.matches.c.job_id == job_id,
@@ -249,12 +249,6 @@ def apply_feedback_preference(store, profile_id, feedback_id, dimension, directi
         job_id = feedback_payload.get("job_id")
         if category not in FEEDBACK_CATEGORIES or not isinstance(job_id, str):
             raise ValueError("Stored feedback cannot support a preference")
-        job = connection.execute(select(m.jobs.c.company_id, m.jobs.c.attributes).where(
-            m.jobs.c.id == job_id,
-        )).mappings().one_or_none()
-        if job is None or not isinstance(job["company_id"], str) or not job["company_id"]:
-            raise ValueError("Stored feedback job has no company identity")
-        company_id = job["company_id"]
         event_id = identity("user-match-preference", 1, profile_id, request_id)
         stored = connection.execute(select(
             m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
@@ -275,8 +269,21 @@ def apply_feedback_preference(store, profile_id, feedback_id, dimension, directi
                     or stored_payload.get("request_id") != request_id):
                 raise FeedbackConflict(
                     "Preference request ID was reused with different review content")
+            result_job_id = stored_payload["job_id"]
+            result_company_id = stored_payload.get("company_id")
+            result_category = stored_payload["category"]
+            result_dimension = stored_payload["dimension"]
+            result_direction = stored_payload["direction"]
             stored_seniority_level = stored_payload.get("seniority_level")
         else:
+            job = connection.execute(select(
+                m.jobs.c.company_id, m.jobs.c.attributes).where(
+                m.jobs.c.id == job_id,
+            )).mappings().one_or_none()
+            if (job is None or not isinstance(job["company_id"], str)
+                    or not job["company_id"]):
+                raise ValueError("Stored feedback job has no company identity")
+            company_id = job["company_id"]
             attributes = job["attributes"]
             level = (attributes.get("experience_level")
                      if isinstance(attributes, Mapping) else None)
@@ -328,18 +335,23 @@ def apply_feedback_preference(store, profile_id, feedback_id, dimension, directi
                 comparable_payload.get("seniority_level")
                 if isinstance(comparable_payload, Mapping) else None
             )
+            result_job_id = job_id
+            result_company_id = company_id
+            result_category = category
+            result_dimension = dimension
+            result_direction = direction
     return {
         "profile_id": profile_id,
         "replayed": not inserted,
         "preference": {
             "id": stored["id"],
-            "job_id": job_id,
-            "company_id": company_id,
+            "job_id": result_job_id,
+            "company_id": result_company_id,
             "feedback_id": feedback_id,
-            "category": category,
+            "category": result_category,
             "seniority_level": stored_seniority_level,
-            "dimension": dimension,
-            "direction": direction,
+            "dimension": result_dimension,
+            "direction": result_direction,
             "created_at": stored["timestamp"],
         },
     }

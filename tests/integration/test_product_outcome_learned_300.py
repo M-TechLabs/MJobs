@@ -9,11 +9,13 @@ from sqlalchemy import select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, upsert
 from services.discovery.manual_capture import capture_manual_job
 from services.discovery.matching import recalculate
 from services.matching.user_match_feedback import (
     apply_feedback_preference,
+    list_feedback,
+    list_feedback_preferences,
     record_feedback,
 )
 from tests.integration.test_spine import PROFILE
@@ -319,6 +321,110 @@ class LearnedProductOutcomeReadbackTests(unittest.TestCase):
         self.assertCountEqual(other_events, [
             "Match feedback recorded: bad salary",
             "Reviewed preference applied: less weight on salary"])
+
+    def test_retried_earlier_events_keep_latest_and_reclassified_history(self):
+        with self.store.engine.begin() as connection:
+            row = connection.execute(select(m.jobs.c.attributes).where(
+                m.jobs.c.id == self.job["id"])).mappings().one()
+            connection.execute(update(m.jobs).where(
+                m.jobs.c.id == self.job["id"]).values(
+                attributes={**row["attributes"], "experience_level": "SENIOR"}))
+        earlier_feedback = record_feedback(
+            self.store, "fixture", self.job["id"], "TOO_SENIOR",
+            "reclassified-earlier-feedback")
+        earlier_preference = apply_feedback_preference(
+            self.store, "fixture", earlier_feedback["feedback"]["id"],
+            "seniority", "increase", "reclassified-earlier-preference")
+        earlier_company = earlier_preference["preference"]["company_id"]
+        self.assertEqual(earlier_preference["preference"]["seniority_level"], "SENIOR")
+
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "company-reclassified",
+                "name": "Reclassified Employer",
+                "domain": "reclassified.example.test",
+            })
+            row = connection.execute(select(m.jobs.c.attributes).where(
+                m.jobs.c.id == self.job["id"])).mappings().one()
+            connection.execute(update(m.jobs).where(
+                m.jobs.c.id == self.job["id"]).values(
+                company_id="company-reclassified",
+                title="Backend Engineer Reclassified",
+                attributes={**row["attributes"], "experience_level": "UNVERIFIED"}))
+
+        newer_feedback = record_feedback(
+            self.store, "fixture", self.job["id"], "TOO_SENIOR",
+            "reclassified-newer-feedback")
+        newer_preference = apply_feedback_preference(
+            self.store, "fixture", newer_feedback["feedback"]["id"],
+            "seniority", "decrease", "reclassified-newer-preference")
+        self.assertEqual(
+            newer_preference["preference"]["company_id"], "company-reclassified")
+        self.assertIsNone(newer_preference["preference"]["seniority_level"])
+
+        retried_feedback = record_feedback(
+            self.store, "fixture", self.job["id"], "TOO_SENIOR",
+            "reclassified-earlier-feedback")
+        retried_preference = apply_feedback_preference(
+            self.store, "fixture", earlier_feedback["feedback"]["id"],
+            "seniority", "increase", "reclassified-earlier-preference")
+        self.assertTrue(retried_feedback["replayed"])
+        self.assertEqual(retried_feedback["feedback"], earlier_feedback["feedback"])
+        self.assertTrue(retried_preference["replayed"])
+        self.assertEqual(
+            retried_preference["preference"], earlier_preference["preference"])
+        self.assertEqual(retried_preference["preference"]["company_id"], earlier_company)
+        self.assertEqual(retried_preference["preference"]["seniority_level"], "SENIOR")
+
+        preferences = list_feedback_preferences(self.store, "fixture")
+        preference_ids = [item["id"] for item in preferences["items"]]
+        self.assertEqual(len(preference_ids), 2)
+        self.assertEqual(preference_ids.count(earlier_preference["preference"]["id"]), 1)
+        self.assertEqual(preference_ids.count(newer_preference["preference"]["id"]), 1)
+        latest_preference = preferences["by_dimension"]["seniority"]
+        self.assertEqual(latest_preference["id"], newer_preference["preference"]["id"])
+        self.assertEqual(latest_preference["direction"], "DECREASE")
+        feedback_history = list_feedback(self.store, "fixture", self.job["id"])
+        feedback_ids = [item["id"] for item in feedback_history["items"]]
+        self.assertEqual(len(feedback_ids), 2)
+        self.assertEqual(feedback_ids.count(earlier_feedback["feedback"]["id"]), 1)
+        self.assertEqual(feedback_ids.count(newer_feedback["feedback"]["id"]), 1)
+        self.assertEqual(
+            feedback_history["latest"]["id"], newer_feedback["feedback"]["id"])
+
+        history = self.client.get("/profiles/fixture/audit-history")
+        self.assertEqual(history.status_code, 200, history.text)
+        learned = [event for event in history.json()["events"]
+                   if event["type"] in {"MATCH_FEEDBACK", "MATCH_PREFERENCE_APPLIED"}]
+        self.assertEqual(len(learned), 4)
+        summaries = [event["summary"] for event in learned]
+        self.assertEqual(summaries.count("Match feedback recorded: too senior"), 2)
+        self.assertEqual(
+            summaries.count("Reviewed preference applied: more weight on seniority"), 1)
+        self.assertEqual(
+            summaries.count("Reviewed preference applied: less weight on seniority"), 1)
+        self.assertEqual(
+            {(event["subject"], event["company"]) for event in learned},
+            {("Backend Engineer", "Example One"),
+             ("Backend Engineer Reclassified", "Reclassified Employer")})
+
+        self.client.close()
+        self.client = None
+        self.store.engine.dispose()
+        self.store = Store(f"sqlite:///{self.database.as_posix()}")
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE"))
+        reopened = self.client.get("/profiles/fixture/match-preferences")
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        self.assertEqual(
+            reopened.json()["by_dimension"]["seniority"]["id"],
+            newer_preference["preference"]["id"])
+        reopened_history = self.client.get("/profiles/fixture/audit-history")
+        self.assertEqual(reopened_history.status_code, 200, reopened_history.text)
+        reopened_learned = [
+            event for event in reopened_history.json()["events"]
+            if event["type"] in {"MATCH_FEEDBACK", "MATCH_PREFERENCE_APPLIED"}]
+        self.assertEqual(reopened_learned, learned)
 
 
 if __name__ == "__main__":
