@@ -1,0 +1,110 @@
+"""#108: withdrawn or ambiguous legal profile input refuses retry/recovery admission.
+
+The shared retry/recovery blocker is used by the public retry API and the worker
+recovery path. A queued APPLY_MOCK operation must not become runnable again when
+its pinned legal declaration is changed, withdrawn or persisted unreadably.
+"""
+from sqlalchemy import create_engine
+
+from packages.persistence import models as m
+from services.applications.run_requests import application_retry_blocker
+
+
+MARKER = "SYNTHETIC_RETRY_LEGAL_VALUE_DO_NOT_ECHO"
+
+
+def _legacy_operation_connection(*, pinned, current):
+    """Return a connection with one synthetic legacy APPLY_MOCK queue row."""
+    engine = create_engine("sqlite://")
+    for table in (
+        m.profiles, m.profile_versions, m.routes, m.applications, m.attempts,
+        m.operations, m.application_automation_mode_changes,
+    ):
+        table.create(engine)
+    connection = engine.connect()
+    transaction = connection.begin()
+    connection.execute(m.profiles.insert().values(
+        id="synthetic", name="Synthetic", email="synthetic@example.invalid",
+        version=current["version"],
+    ))
+    rows = (pinned, current) if pinned["version"] != current["version"] else (current,)
+    for row in rows:
+        connection.execute(m.profile_versions.insert().values(
+            id=f"row-{row['version']}", profile_id="synthetic",
+            version=row["version"], contact=row["contact"], answers=[],
+        ))
+    connection.execute(m.routes.insert().values(
+        id="route-1", job_id="job-1", company_id="company-1",
+        provider="mock-ats", tenant="example", requisition="B",
+        url="http://127.0.0.1:1/ats/mock/example/B",
+    ))
+    connection.execute(m.applications.insert().values(
+        id="app-1", job_id="job-1", route_id="route-1", profile_id="synthetic",
+        profile_version=pinned["version"], state="PREPARED", target="MOCK",
+        fact_ids=[], trace={}, document_version=1, created_at="2026-01-01T00:00:00Z",
+    ))
+    connection.execute(m.operations.insert().values(
+        id="op-1", kind="APPLY_MOCK", entity_id="app-1",
+        params={"submit": False}, state="DEAD_LETTERED",
+        updated_at="2026-01-01T00:00:00Z",
+    ))
+    return engine, connection, transaction
+
+
+def _blocker(*, pinned, current):
+    engine, connection, transaction = _legacy_operation_connection(
+        pinned=pinned, current=current,
+    )
+    try:
+        operation = dict(connection.execute(m.operations.select().where(
+            m.operations.c.id == "op-1",
+        )).mappings().one())
+        return application_retry_blocker(connection, operation)
+    finally:
+        transaction.rollback()
+        connection.close()
+        engine.dispose()
+
+
+def _contact(field, value):
+    return {"preferences": {field: value}}
+
+
+def test_withdrawn_legal_declaration_blocks_retry_admission():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": _contact(
+            "criminal_history_attestation", MARKER)},
+        current={"version": "v2", "contact": _contact(
+            "criminal_history_attestation", "")},
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_changed_legal_declaration_blocks_retry_admission():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": _contact(
+            "work_authorization", MARKER)},
+        current={"version": "v2", "contact": _contact(
+            "work_authorization", "SYNTHETIC_OTHER_VALUE")},
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_same_version_unreadable_legal_input_blocks_retry_admission():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": _contact(
+            "sponsorship_needs", "MAYBE")},
+        current={"version": "v1", "contact": _contact(
+            "sponsorship_needs", "MAYBE")},
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_nonlegal_profile_change_with_same_legal_value_allows_retry():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": _contact(
+            "criminal_history_attestation", MARKER)},
+        current={"version": "v2", "contact": _contact(
+            "criminal_history_attestation", MARKER)},
+    )
+    assert blocker is None
