@@ -460,25 +460,6 @@ def _preflight_dynamic_row_binding_valid(
         return False
     if field_rows != dynamic_fields:
         return False
-    if "optional_sections" in preflight:
-        sections = metadata.get("optional_sections")
-        if not isinstance(sections, list):
-            return False
-        derived_sections = []
-        for section in sections:
-            if (not isinstance(section, Mapping)
-                    or not isinstance(section.get("section_id"), str)
-                    or not section.get("section_id")
-                    or not isinstance(section.get("field_ids"), list)
-                    or any(not isinstance(item, str) or not item
-                           for item in section.get("field_ids"))):
-                return False
-            derived_sections.append({
-                "id": section["section_id"],
-                "field_ids": section["field_ids"],
-            })
-        if preflight.get("optional_sections") != derived_sections:
-            return False
     field_labels = {}
     mapping_by_id = {}
     for row in preflight.get("mappings", []):
@@ -489,6 +470,8 @@ def _preflight_dynamic_row_binding_valid(
         )
         mapping_by_id[identifier] = row
     expected_questions, _, _ = _ordinary_mock_confidence_contract()
+    field_sections = {}
+    redacted_label = "Sensitive or ambiguous question requires manual review"
     for field in field_rows:
         if not isinstance(field, Mapping):
             return False
@@ -504,23 +487,57 @@ def _preflight_dynamic_row_binding_valid(
             return False
         required = field.get("required")
         optional = field.get("optional")
+        if (("required" in field) != ("optional" in field)):
+            return False
         if "required" in field and type(required) is not bool:
             return False
         if "optional" in field and type(optional) is not bool:
             return False
+        for boolean_key in (
+            "visible", "conditional", "repeatable", "supported",
+            "ambiguous", "manual_review_required", "type_explicit",
+        ):
+            if boolean_key in field and type(field.get(boolean_key)) is not bool:
+                return False
         if (type(required) is bool and type(optional) is bool
                 and optional != (not required)):
             return False
         if (field_id in expected_questions and type(required) is bool
                 and required != (field_id not in {"optional_note", "region"})):
             return False
+        section_ids = field.get("optional_sections", [])
+        if (not isinstance(section_ids, list)
+                or any(not isinstance(section_id, str)
+                       or not _REVIEW_IDENTIFIER.fullmatch(section_id)
+                       for section_id in section_ids)
+                or len(set(section_ids)) != len(section_ids)):
+            return False
+        for section_id in section_ids:
+            field_sections.setdefault(section_id, []).append(field_id)
+        sensitivity = field.get("sensitivity", "UNKNOWN")
+        ambiguous = field.get("ambiguous") is True
+        if (sensitivity not in {"STANDARD", "SENSITIVE", "CREDENTIAL", "UNKNOWN"}
+                and "sensitivity" in field):
+            return False
+        if (sensitivity != "STANDARD" or ambiguous):
+            if (field.get("supported") is not False
+                    or field.get("manual_review_required") is not True):
+                return False
+        if "label" in field:
+            if field.get("label") == redacted_label:
+                if (sensitivity == "STANDARD"
+                        and field.get("ambiguous") is not True):
+                    return False
+                if field.get("options", []) != []:
+                    return False
+            elif (sensitivity != "STANDARD" or ambiguous):
+                return False
         row = mapping_by_id.get(field_id)
         if row is None:
             return False
         mapping_label = row.get("question") if "question" in row else row.get("label")
         field_label = field.get("label")
-        if (field_label != mapping_label
-                and field_label != "Sensitive or ambiguous question requires manual review"):
+        if field_label != mapping_label and field_label != redacted_label:
             return False
         if required is True:
             if not any(
@@ -528,6 +545,24 @@ def _preflight_dynamic_row_binding_valid(
             ):
                 return False
         field_labels[field_id] = field_label
+    expected_sections = [
+        {"section_id": section_id, "field_ids": sorted(field_ids)}
+        for section_id, field_ids in sorted(field_sections.items())
+    ]
+    metadata_sections = metadata.get("optional_sections", [])
+    if not isinstance(metadata_sections, list):
+        return False
+    if metadata_sections != expected_sections:
+        return False
+    if "optional_sections" in preflight:
+        derived_sections = [{
+            "id": section["section_id"],
+            "field_ids": section["field_ids"],
+        } for section in metadata_sections]
+        if preflight.get("optional_sections") != derived_sections:
+            return False
+    elif metadata_sections:
+        return False
     if set(field_labels) != mapping_ids:
         return False
     return True

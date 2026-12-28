@@ -894,6 +894,9 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
         dynamic_fields = []
         for item in payload["mappings"]:
             required = item["question_id"] not in optional_ids
+            sections = (
+                ["details"] if item["question_id"] == "optional-details" else []
+            )
             dynamic_fields.append({
                 "field_id": item["question_id"],
                 "question_id": item["question_id"],
@@ -907,7 +910,7 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                 "depends_on": None,
                 "options": [],
                 "repeatable": False,
-                "optional_sections": [],
+                "optional_sections": sections,
                 "supported": True,
                 "sensitivity": "STANDARD",
                 "ambiguous": False,
@@ -915,7 +918,9 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             })
         payload["dynamic_fields"] = copy.deepcopy(dynamic_fields)
         payload["dynamic_fields_fingerprint"] = payload.get("metadata_fingerprint")
-        payload["optional_sections"] = []
+        payload["optional_sections"] = [{
+            "id": "details", "field_ids": ["optional-details"],
+        }]
         payload["dynamic_form_metadata"] = {
             "schema_version": 1,
             "fingerprint": payload.get("metadata_fingerprint"),
@@ -926,10 +931,18 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                 "revision": 1,
             },
             "fields": copy.deepcopy(dynamic_fields),
-            "optional_sections": [],
+            "optional_sections": [{
+                "section_id": "details", "field_ids": ["optional-details"],
+            }],
             "repeatable_groups": [],
             "dependent_choices": [],
         }
+        payload["answer_review"] = [{
+            "question_id": "optional-details",
+            "fingerprint": "a" * 64,
+            "reason": None,
+            "review_required": False,
+        }]
 
         def sign(candidate):
             snapshot = candidate["dynamic_form_metadata"]
@@ -960,10 +973,74 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
         candidates.append(("metadata-fingerprint-refresh", fingerprint_refresh))
 
         stale_sections = copy.deepcopy(payload)
-        stale_sections["optional_sections"] = [{
-            "id": "details", "field_ids": ["optional-details"],
-        }]
-        candidates.append(("stale-optional-sections", stale_sections))
+        stale_sections["optional_sections"] = []
+        candidates.append(("withdrawn-preflight-projection", stale_sections))
+
+        withdrawn_fields = copy.deepcopy(payload)
+        for fields in (
+            withdrawn_fields["dynamic_fields"],
+            withdrawn_fields["dynamic_form_metadata"]["fields"],
+        ):
+            fields[-1]["optional_sections"] = []
+        sign(withdrawn_fields)
+        candidates.append(("withdrawn-field-sections", withdrawn_fields))
+
+        withdrawn_metadata_projection = copy.deepcopy(payload)
+        withdrawn_metadata_projection["dynamic_form_metadata"][
+            "optional_sections"
+        ] = []
+        sign(withdrawn_metadata_projection)
+        candidates.append((
+            "withdrawn-metadata-projection",
+            withdrawn_metadata_projection,
+        ))
+
+        withdrawn_current_metadata = copy.deepcopy(payload)
+        for fields in (
+            withdrawn_current_metadata["dynamic_fields"],
+            withdrawn_current_metadata["dynamic_form_metadata"]["fields"],
+        ):
+            fields[-1]["optional_sections"] = []
+        withdrawn_current_metadata["dynamic_form_metadata"][
+            "optional_sections"
+        ] = []
+        sign(withdrawn_current_metadata)
+        candidates.append((
+            "withdrawn-metadata-against-old-projection",
+            withdrawn_current_metadata,
+        ))
+
+        missing_projection = copy.deepcopy(payload)
+        missing_projection.pop("optional_sections")
+        candidates.append(("missing-projection", missing_projection))
+
+        withdrawn_old_approval_reference = copy.deepcopy(payload)
+        withdrawn_old_approval_reference["mappings"].pop()
+        for fields in (
+            withdrawn_old_approval_reference["dynamic_fields"],
+            withdrawn_old_approval_reference["dynamic_form_metadata"]["fields"],
+        ):
+            fields.pop()
+        withdrawn_old_approval_reference["optional_sections"] = []
+        withdrawn_old_approval_reference["dynamic_form_metadata"][
+            "optional_sections"
+        ] = []
+        sign(withdrawn_old_approval_reference)
+        candidates.append((
+            "old-approval-reference-after-withdrawal",
+            withdrawn_old_approval_reference,
+        ))
+
+        redacted_current_label = copy.deepcopy(payload)
+        for fields in (
+            redacted_current_label["dynamic_fields"],
+            redacted_current_label["dynamic_form_metadata"]["fields"],
+        ):
+            fields[-1]["label"] = (
+                "Sensitive or ambiguous question requires manual review"
+            )
+        sign(redacted_current_label)
+        candidates.append(("redacted-current-label", redacted_current_label))
 
         unsiged_refresh = copy.deepcopy(payload)
         for fields in (
@@ -1323,6 +1400,9 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
         dynamic_fields = []
         for item in payload["mappings"]:
             required = item["question_id"] not in optional_ids
+            sections = (
+                ["details"] if item["question_id"] == "optional-details" else []
+            )
             dynamic_fields.append({
                 "field_id": item["question_id"],
                 "question_id": item["question_id"],
@@ -1336,7 +1416,7 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                 "depends_on": None,
                 "options": [],
                 "repeatable": False,
-                "optional_sections": [],
+                "optional_sections": sections,
                 "supported": True,
                 "sensitivity": "STANDARD",
                 "ambiguous": False,
@@ -1344,7 +1424,9 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             })
         payload["dynamic_fields"] = copy.deepcopy(dynamic_fields)
         payload["dynamic_fields_fingerprint"] = payload.get("metadata_fingerprint")
-        payload["optional_sections"] = []
+        payload["optional_sections"] = [{
+            "id": "details", "field_ids": ["optional-details"],
+        }]
         payload["dynamic_form_metadata"] = {
             "schema_version": 1,
             "fingerprint": payload.get("metadata_fingerprint"),
@@ -1355,7 +1437,9 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                 "revision": 1,
             },
             "fields": copy.deepcopy(dynamic_fields),
-            "optional_sections": [],
+            "optional_sections": [{
+                "section_id": "details", "field_ids": ["optional-details"],
+            }],
             "repeatable_groups": [],
             "dependent_choices": [],
         }
@@ -1398,9 +1482,7 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             sign(candidate)
 
         def stale_sections(candidate):
-            candidate["optional_sections"] = [{
-                "id": "details", "field_ids": ["optional-details"],
-            }]
+            candidate["optional_sections"] = []
 
         def flip_canonical_required(candidate):
             for fields in (
@@ -1412,6 +1494,37 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                     if field["field_id"] == "optional_note"
                 )
                 target.update({"required": True, "optional": False})
+            sign(candidate)
+
+        def withdraw_field_sections(candidate):
+            for fields in (
+                candidate["dynamic_fields"],
+                candidate["dynamic_form_metadata"]["fields"],
+            ):
+                fields[-1]["optional_sections"] = []
+            sign(candidate)
+
+        def withdraw_projection(candidate):
+            candidate["dynamic_form_metadata"]["optional_sections"] = []
+            sign(candidate)
+
+        def withdraw_current_projection(candidate):
+            for fields in (
+                candidate["dynamic_fields"],
+                candidate["dynamic_form_metadata"]["fields"],
+            ):
+                fields[-1]["optional_sections"] = []
+            candidate["dynamic_form_metadata"]["optional_sections"] = []
+            sign(candidate)
+
+        def redact_extra_label(candidate):
+            for fields in (
+                candidate["dynamic_fields"],
+                candidate["dynamic_form_metadata"]["fields"],
+            ):
+                fields[-1]["label"] = (
+                    "Sensitive or ambiguous question requires manual review"
+                )
             sign(candidate)
 
         malformed = (
@@ -1431,6 +1544,12 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             ),
             refresh_required,
             flip_canonical_required,
+            withdraw_field_sections,
+            withdraw_projection,
+            withdraw_current_projection,
+            lambda candidate: candidate["optional_sections"].clear(),
+            lambda candidate: candidate.pop("optional_sections"),
+            redact_extra_label,
             refresh_fingerprint,
             lambda candidate: candidate.update({
                 "metadata_fingerprint": "f" * 64,
@@ -1459,6 +1578,22 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             mutate(candidate)
             with self.subTest(candidate=candidate["mappings"][-1]):
                 self.assertFalse(preflight_questions_resolved(candidate))
+
+        def refreshed_required(required):
+            candidate = copy.deepcopy(payload)
+            candidate["mappings"][-1]["answer_ids"] = ["fixture_question"]
+            for fields in (
+                candidate["dynamic_fields"],
+                candidate["dynamic_form_metadata"]["fields"],
+            ):
+                fields[-1].update({
+                    "required": required, "optional": not required,
+                })
+            sign(candidate)
+            return candidate
+
+        self.assertTrue(preflight_questions_resolved(refreshed_required(True)))
+        self.assertTrue(preflight_questions_resolved(refreshed_required(False)))
 
     def test_field_classification_confidence_policy_is_fail_closed_and_consistent(self):
         self.assertEqual(
