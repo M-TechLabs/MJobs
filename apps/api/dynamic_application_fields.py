@@ -28,6 +28,14 @@ _MAX_CHOICES = 100
 _MAX_TEXT = 500
 _MAX_SECTIONS = 32
 _MAX_REPEATABLE_ROWS = 20
+_BLOCKED_PREFLIGHT_REASONS = (
+    "INVALID_QUESTION_METADATA",
+    "INVALID_ANSWER_REVIEW_POLICY",
+    "QUESTION_METADATA_UNAVAILABLE",
+    "UNSUPPORTED_ATS",
+    "ANSWER_POLICY_UNAVAILABLE",
+    "STALE_PREFLIGHT",
+)
 
 
 def _snapshot(report: Mapping) -> dict:
@@ -111,6 +119,7 @@ def _fields(report: Mapping) -> list[dict] | None:
                          or min_rows < 0 or max_rows < 1 or min_rows > max_rows
                          or max_rows > _MAX_REPEATABLE_ROWS))
                 or not isinstance(choices, list) or len(choices) > _MAX_CHOICES
+                or not isinstance(sensitivity, str)
                 or sensitivity not in {"STANDARD", "SENSITIVE", "CREDENTIAL", "UNKNOWN"}
                 or ("supported" in item and type(item.get("supported")) is not bool)
                 or ("manual_review_required" in item
@@ -214,6 +223,29 @@ def _fields(report: Mapping) -> list[dict] | None:
 
     if any(has_cycle(field_id) for field_id in parents):
         return None
+    # Process parents first so a review restriction propagates through chains
+    # regardless of the order in which the persisted fields were supplied.
+    projected = set()
+
+    def redact_dependency(field_id: str) -> None:
+        if field_id in projected:
+            return
+        field = fields_by_id[field_id]
+        parent_id = field["depends_on"]
+        if parent_id is not None:
+            redact_dependency(parent_id)
+            parent = fields_by_id[parent_id]
+            if (("condition" in field or "options_by" in field)
+                    and (field["manual_review_required"] or parent["manual_review_required"])):
+                field.pop("condition", None)
+                field.pop("options_by", None)
+                field["options"] = []
+                field["supported"] = False
+                field["manual_review_required"] = True
+        projected.add(field_id)
+
+    for field_id in parents:
+        redact_dependency(field_id)
     return fields
 
 
@@ -463,7 +495,12 @@ def create_dynamic_application_fields_router(store) -> APIRouter:
                 "repeatable_groups": [],
             }
 
-        report = latest_preflight(store, application_id)
+        try:
+            report = latest_preflight(store, application_id)
+        except (AttributeError, TypeError):
+            # A corrupted or legacy non-object audit payload cannot be spread
+            # into the preflight mapping; treat it as unavailable review data.
+            report = None
         if not isinstance(report, Mapping):
             return {
                 "profile_id": profile_id,
@@ -478,6 +515,14 @@ def create_dynamic_application_fields_router(store) -> APIRouter:
         # current public result.
         if report.get("is_current") is not True:
             raise HTTPException(409, {"code": "DYNAMIC_FIELDS_STALE"})
+        if report.get("reason") in _BLOCKED_PREFLIGHT_REASONS:
+            return {
+                "profile_id": profile_id,
+                "application_id": application_id,
+                "fingerprint": None,
+                "status": "REVIEW_REQUIRED",
+                "fields": [],
+            }
 
         snapshot = _snapshot(report)
         fingerprint = snapshot["metadata_fingerprint"]
@@ -489,7 +534,10 @@ def create_dynamic_application_fields_router(store) -> APIRouter:
                 or current_profile.get("version") != application.get("profile_version")):
             raise HTTPException(409, {"code": "DYNAMIC_FIELDS_STALE"})
         fields = _fields(report)
-        if fields is None or report.get("result") not in {"PASS", "FAIL", "UNKNOWN"}:
+        result = report.get("result")
+        if (fields is None
+                or not isinstance(result, str)
+                or result not in {"PASS", "FAIL", "UNKNOWN"}):
             return {
                 "profile_id": profile_id,
                 "application_id": application_id,
@@ -520,7 +568,7 @@ def create_dynamic_application_fields_router(store) -> APIRouter:
             "optional_sections": optional_sections,
             "repeatable_groups": repeatable_groups,
         }
-        if report.get("result") != "PASS":
+        if result != "PASS":
             body["status"] = "REVIEW_REQUIRED"
         return body
 
