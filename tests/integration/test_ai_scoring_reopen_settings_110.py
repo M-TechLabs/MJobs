@@ -1,15 +1,18 @@
 """The ordinary queued scoring caller reads persisted, profile-scoped choices."""
 
+import copy
 import json
 
 import httpx
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from packages.persistence import models
 from packages.persistence.store import Store
-from services.ai.providers import OpenAICompatibleProvider
-from services.ai.tasks import AI_TASKS, AITaskRouter
+from services.ai.providers import AIProviderNotSentError, OpenAICompatibleProvider
+from services.ai.tasks import AI_TASKS, AITaskConfiguration, AITaskRouter
+from services.data_export import export_profile_backup
 from tests.integration import test_durable_ai_evaluation as durable
+from tests.integration.test_spine import PROFILE
 
 
 def test_scoring_after_store_reopen_refuses_disabled_then_uses_saved_model():
@@ -92,6 +95,211 @@ def test_scoring_after_store_reopen_refuses_disabled_then_uses_saved_model():
         other = case.client.get(history_url.replace("/fixture/", "/other/"))
         assert other.status_code == 200, other.text
         assert other.json()["runs"] == []
+    finally:
+        case.doCleanups()
+
+
+def test_restored_stale_disabled_task_row_does_not_pollute_settings_or_snapshot():
+    case = durable.DurableAIEvaluationTests(methodName="runTest")
+    case.setUp()
+    try:
+        source = copy.deepcopy(PROFILE)
+        source.update(
+            id="source", name="Synthetic source", email="source@example.invalid",
+        )
+        case.store.save_profile(source)
+        source_settings = {
+            task: {
+                "provider": "openai-compatible",
+                "model": f"synthetic-source-{task.replace('_', '-')}",
+            }
+            for task in AI_TASKS
+        }
+        case.store.save_ai_task_settings("source", source_settings)
+        with case.store.engine.begin() as connection:
+            connection.execute(models.ai_task_settings.insert().values(
+                id="stale-legacy-task-row-110",
+                profile_id="source",
+                task="job_match",
+                provider="disabled",
+                model=None,
+                updated_at="2026-10-11T00:00:00+00:00",
+            ))
+
+        backup = export_profile_backup(case.store, "source", output_dir=case.root)
+        preview = case.client.post("/profile-restores/preview", json={"backup": backup})
+        assert preview.status_code == 200, preview.text
+        restored = case.client.post("/profile-restores", json={
+            "backup": backup,
+            "request_id": "restored-stale-task-110",
+            "expected_fingerprint": preview.json()["fingerprint"],
+            "confirmed": True,
+        })
+        assert restored.status_code == 201, restored.text
+        restored_id = restored.json()["profile_id"]
+
+        with case.store.engine.connect() as connection:
+            raw = {
+                row["task"]: dict(row)
+                for row in connection.execute(
+                    select(models.ai_task_settings).where(
+                        models.ai_task_settings.c.profile_id == restored_id,
+                    )
+                ).mappings()
+            }
+        assert raw["job_match"]["provider"] == "disabled"
+        assert raw["job_match"]["model"] is None
+        assert set(raw) == set(AI_TASKS) | {"job_match"}
+
+        read = case.client.get(f"/profiles/{restored_id}/ai-task-settings")
+        assert read.status_code == 200, read.text
+        assert set(read.json()["tasks"]) == set(AI_TASKS)
+        assert all(selection == {"provider": "disabled", "model": None}
+                   for selection in read.json()["tasks"].values())
+
+        configured = {
+            task: {
+                "provider": "openai-compatible",
+                "model": f"synthetic-restored-{task.replace('_', '-')}",
+            }
+            for task in AI_TASKS
+        }
+        saved = case.client.put(
+            f"/profiles/{restored_id}/ai-task-settings",
+            json={"tasks": configured},
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["tasks"] == configured
+        assert "job_match" not in saved.json()["tasks"]
+        assert case.store.ai_task_settings(restored_id) == configured
+        with case.store.engine.connect() as connection:
+            stale = connection.execute(
+                select(models.ai_task_settings.c.provider, models.ai_task_settings.c.model)
+                .where(
+                    models.ai_task_settings.c.profile_id == restored_id,
+                    models.ai_task_settings.c.task == "job_match",
+                )
+            ).one()
+        assert stale == ("disabled", None)
+        assert AITaskConfiguration.from_mapping(
+            case.store.ai_task_settings(restored_id),
+        ).to_dict() == configured
+    finally:
+        case.doCleanups()
+
+
+def test_ordinary_scoring_retry_keeps_snapshot_with_stale_disabled_settings():
+    case = durable.DurableAIEvaluationTests(methodName="runTest")
+    case.setUp()
+    requests = []
+    attempts = {"count": 0}
+    configurations = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({
+            "category": "REVIEW",
+            "rationale": "Synthetic retried scoring result.",
+            "job_evidence": [],
+        })}}]})
+
+    provider = OpenAICompatibleProvider(client_factory=lambda **options: httpx.Client(
+        transport=httpx.MockTransport(respond), **options))
+
+    class Router:
+        def __init__(self, configuration):
+            configurations.append(configuration.to_dict())
+            self.router = AITaskRouter(configuration, provider_factory=lambda _name: provider)
+
+        def generate_structured(self, **kwargs):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise AIProviderNotSentError("AI_PROVIDER_CONCURRENCY_LIMIT")
+            return self.router.generate_structured(**kwargs)
+
+    def reopen():
+        case.client.close()
+        case.store.engine.dispose()
+        case.store = Store(case.url)
+        case.addCleanup(case.store.engine.dispose)
+        case.client = case.new_client()
+
+    try:
+        case.router = Router
+        with case.store.engine.begin() as connection:
+            connection.execute(models.ai_task_settings.insert().values(
+                id="stale-legacy-fixture-row-110",
+                profile_id="fixture",
+                task="job_match",
+                provider="disabled",
+                model=None,
+                updated_at="2026-10-11T00:00:00+00:00",
+            ))
+        configured = {
+            task: {
+                "provider": "openai-compatible",
+                "model": f"synthetic-retry-{task.replace('_', '-')}",
+            }
+            for task in AI_TASKS
+        }
+        saved = case.client.put(
+            "/profiles/fixture/ai-task-settings", json={"tasks": configured},
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["tasks"] == configured
+
+        admitted = case.client.post(
+            "/profiles/fixture/ai-cost-plan/evaluate/queued",
+            json={"request_id": "scoring-retry-stale-110-0001"},
+        )
+        assert admitted.status_code == 202, admitted.text
+        operation_id = admitted.json()["operation_id"]
+        first = case.run_worker(operation_id)
+        assert first["status"] == "QUEUED", first
+        assert first["error_category"] == "AI_PROVIDER_NOT_SENT_RETRYABLE"
+        assert requests == []
+
+        # Replay stale disabled settings while the admitted retry is waiting.
+        disabled = {
+            task: {"provider": "disabled", "model": None} for task in AI_TASKS
+        }
+        replayed = case.client.put(
+            "/profiles/fixture/ai-task-settings", json={"tasks": disabled},
+        )
+        assert replayed.status_code == 200, replayed.text
+        assert replayed.json()["tasks"] == disabled
+        assert "job_match" not in replayed.json()["tasks"]
+        with case.store.engine.begin() as connection:
+            connection.execute(update(models.operations).where(
+                models.operations.c.id == operation_id,
+            ).values(next_attempt_at="2000-01-01T00:00:00+00:00"))
+        reopen()
+
+        second = case.run_worker(operation_id)
+        assert second["status"] == "COMPLETED", second
+        assert attempts["count"] == 2
+        assert len(requests) == 1
+        assert requests[0]["model"] == configured["job_scoring"]["model"]
+        payload = json.dumps(requests[0])
+        for task, selection in configured.items():
+            if task != "job_scoring":
+                assert selection["model"] not in payload
+        assert configurations[-1] == configured
+        with case.store.engine.connect() as connection:
+            batch = connection.execute(
+                select(models.ai_evaluation_batches).where(
+                    models.ai_evaluation_batches.c.id == operation_id,
+                )
+            ).mappings().one()
+        assert batch["snapshot"]["configuration"] == configured
+        assert "job_match" not in batch["snapshot"]["configuration"]
+
+        reopen()
+        history = case.client.get("/profiles/fixture/ai-cost-plan/evaluations")
+        assert history.status_code == 200, history.text
+        run = history.json()["runs"][0]
+        assert run["run_id"] == operation_id
+        assert run["task_model"] == configured["job_scoring"]["model"]
     finally:
         case.doCleanups()
 
