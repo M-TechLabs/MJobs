@@ -1,6 +1,10 @@
 import unittest
 
-from services.documents.language import document_language_metadata
+from services.documents.language import (
+    document_language_metadata,
+    stored_document_language,
+    stored_generation_document_language,
+)
 
 
 class DocumentLanguageMetadataTests(unittest.TestCase):
@@ -36,3 +40,26 @@ class DocumentLanguageMetadataTests(unittest.TestCase):
             self.assertGreater(len(value), 64)
             with self.subTest(length=len(value)), self.assertRaises(ValueError):
                 document_language_metadata(value, "es")
+
+    def test_stored_language_readers_return_only_explicit_valid_tags(self):
+        self.assertEqual(stored_document_language("ES-MX"), "es-mx")
+        for value in (None, "", "English", "es_ES", 7, "a" * 65, ["es"]):
+            with self.subTest(value=value):
+                self.assertIsNone(stored_document_language(value))
+        self.assertEqual(
+            stored_generation_document_language({
+                "source_language": "es-mx",
+                "document_language": "ES",
+            }),
+            "es",
+        )
+        for context in (
+            {"source_language": "es-mx"},
+            {"document_language": "es_ES"},
+            {"document_language": "a" * 65},
+            {"document_language": 7},
+            None,
+            ["es"],
+        ):
+            with self.subTest(context=context):
+                self.assertIsNone(stored_generation_document_language(context))

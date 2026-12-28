@@ -34,6 +34,21 @@ def document_language_metadata(
     return {field: value.lower() for field, value in values.items()}
 
 
+def stored_document_language(value: object) -> str | None:
+    """Read one explicit stored document language tag without inference or translation."""
+    try:
+        return document_language_metadata(value, value)["document_language"]
+    except ValueError:
+        return None
+
+
+def stored_generation_document_language(generation_context: object) -> str | None:
+    """Return only the explicit document_language stored in generation_context."""
+    if not isinstance(generation_context, dict):
+        return None
+    return stored_document_language(generation_context.get("document_language"))
+
+
 def declared_application_language_metadata(
     store_or_connection, profile_id: str, job_id: str, *,
     application_id: str | None = None,

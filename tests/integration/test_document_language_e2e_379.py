@@ -176,6 +176,9 @@ class DocumentLanguageEndToEndTests(unittest.TestCase):
             json={"reviewed": True},
         )
         self.assertEqual(generate_response.status_code, 200, generate_response.text)
+        generated = generate_response.json()
+        self.assertEqual(generated["source_language"], "es-mx")
+        self.assertEqual(generated["document_language"], "es")
         application = self.client.get(
             f"/profiles/fixture/applications/{self.application_id}",
         ).json()

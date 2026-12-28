@@ -376,6 +376,11 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
         if not isinstance(generated, dict) or not isinstance(generated.get("application_id"), str):
             discard_record(preview_id, record)
             raise HTTPException(503, {"code": "RESUME_PAGE_FIT_GENERATION_UNAVAILABLE"})
+        from services.documents.language import declared_application_language_metadata
+        language_metadata = declared_application_language_metadata(
+            store, profile_id, job_id,
+            application_id=generated["application_id"],
+        ) or {}
         discard_record(preview_id, record)
         return {
             "profile_id": profile_id,
@@ -384,6 +389,7 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
             "application_id": generated["application_id"],
             "submit": False,
             "status": "PREPARED",
+            **language_metadata,
         }
 
     return router
