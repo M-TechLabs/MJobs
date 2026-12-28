@@ -12,6 +12,7 @@ from services.documents.resume_templates import list_resume_templates
 from services.documents.resume_workspace import (
     ResumeWorkspaceError,
     list_resume_workspace_revisions,
+    workspace_language_metadata,
 )
 from services.documents.resume_workspace_export import (
     read_reviewed_resume_workspace_export,
@@ -121,6 +122,18 @@ def _json_row(row):
 
 def create_resume_workspace_editor_router(store):
     router = APIRouter()
+
+    def workspace_export_language_headers(
+        profile_id: str, job_id: str, version: int,
+    ) -> dict[str, str]:
+        rows = list_resume_workspace_revisions(store, profile_id, job_id)
+        revision = next(
+            (row for row in rows if row.get("version") == version), None,
+        )
+        language = workspace_language_metadata(
+            revision.get("source_refs") if revision is not None else None,
+        ).get("document_language")
+        return {"Content-Language": language} if language else {}
 
     @router.get("/resume-workspace/templates")
     def templates():
@@ -242,7 +255,10 @@ def create_resume_workspace_editor_router(store):
             text = read_reviewed_resume_workspace_export(store, profile_id, job_id, version)
         except Exception as error:
             _raise(error, invalid_not_found=True)
-        return PlainTextResponse(text, headers={"Content-Disposition": f'attachment; filename="resume-workspace-v{version}.txt"'})
+        return PlainTextResponse(text, headers={
+            "Content-Disposition": f'attachment; filename="resume-workspace-v{version}.txt"',
+            **workspace_export_language_headers(profile_id, job_id, version),
+        })
 
     @router.get("/profiles/{profile_id}/jobs/{job_id}/resume-workspace/versions/{version}/{format}")
     def export_format(profile_id: str, job_id: str, version: int, format: str):
@@ -258,6 +274,9 @@ def create_resume_workspace_editor_router(store):
             "txt": "text/plain; charset=utf-8",
         }[format]
         return Response(content, media_type=media_type,
-                        headers={"Content-Disposition": f'attachment; filename="resume-workspace-v{version}.{format}"'})
+                        headers={
+                            "Content-Disposition": f'attachment; filename="resume-workspace-v{version}.{format}"',
+                            **workspace_export_language_headers(profile_id, job_id, version),
+                        })
 
     return router
