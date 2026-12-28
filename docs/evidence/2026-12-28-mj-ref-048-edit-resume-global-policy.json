@@ -1,0 +1,58 @@
+{
+  "schema_version": 1,
+  "requirement": "MJ-REF-048",
+  "issue": 459,
+  "candidate_commit": "c82ee218fd81cf4a22abb95781c7f72e347b06f7",
+  "base_commit": "4960db5af3a96e05ad9aab973146ac9ed4994458",
+  "recorded_at_utc": "2026-12-28T04:01:43Z",
+  "local_acceptance": {
+    "status": "PASS",
+    "scope": "Synthetic FIXTURE SQLite/API and isolated loopback Chromium only",
+    "demonstrated": [
+      "Normal PUT edit persists changed campaign criteria and a different sha256 configuration version.",
+      "Pause, SQLite store reopen, and resume preserve the edited campaign policy.",
+      "The one admitted scheduled run carries the edited campaign snapshot and exact profile version.",
+      "A second campaign for the same profile is denied by the stricter global daily limit.",
+      "Campaign external submission remains disabled and no application rows are created.",
+      "Mounted browser create/edit/pause/resume/schedule and checkpoint replay witnesses pass with external requests blocked."
+    ],
+    "commands": [
+      "python -m pytest -q tests/unit/test_campaign_configuration.py tests/unit/test_campaign_policy.py tests/integration/test_campaign_edit_reopen_global_459.py tests/integration/test_campaign_resume_reopen_459.py tests/integration/test_campaign_profile_pause_isolation_459.py tests/integration/test_campaign_daily_limit_scheduler.py tests/integration/test_campaign_discovery_lineage.py tests/integration/test_campaign_policy_consumers.py tests/browser/test_campaign_configuration_connected.py::CampaignConfigurationConnectedTests::test_saved_search_configuration_create_edit_pause_resume_and_schedule_lineage tests/browser/test_campaign_configuration_replay_459.py::CampaignConfigurationReplayTests::test_mounted_campaign_pause_resume_checkpoint_replay_pins_snapshots_without_duplicates",
+      "python -m tools.verification.commit_provenance --commit HEAD",
+      "git diff --check"
+    ],
+    "result": "66 passed, 66 subtests passed; commit provenance PASS; diff check PASS",
+    "tested_file_sha256": "582b9edc12b58a3e1f1e10413eec8d0345e90743251623719334772ddbc4510c"
+  },
+  "authoritative_prerequisites_at_base": {
+    "requirements": {
+      "MJ-REQ-021": "PASS",
+      "MJ-REQ-022": "PASS",
+      "MJ-REQ-124": "PARTIAL",
+      "MJ-REQ-149": "PASS",
+      "MJ-REQ-150": "NOT_RUN",
+      "MJ-REQ-151": "PASS",
+      "MJ-REQ-155": "PARTIAL",
+      "MJ-REQ-156": "PASS",
+      "MJ-REQ-276": "PASS"
+    },
+    "queue_foundations": {
+      "MJ-PR-006": "MERGED",
+      "MJ-PR-034": "INTEGRATED_PARTIAL",
+      "MJ-PR-041": "QUEUED",
+      "MJ-PR-043": "QUEUED",
+      "MJ-PR-075": "QUEUED",
+      "MJ-PR-148": "MERGED"
+    },
+    "issue_acceptance": "PARTIAL",
+    "reason": "The reference acceptance prerequisites above are not all PASS; this slice does not change their criteria or acceptance records."
+  },
+  "external_gates": {
+    "exact_head_review": "NOT_RUN",
+    "one_use_scan": "NOT_RUN",
+    "live_publication_capacity": "NOT_RUN",
+    "hosted_ci": "NOT_RUN",
+    "publication": "NOT_AUTHORIZED_PENDING_COORDINATOR_GATES",
+    "real_external_submission": "OFF"
+  }
+}
