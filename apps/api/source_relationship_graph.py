@@ -99,7 +99,10 @@ def create_source_relationship_graph_router(store):
                 detail={"code": "SOURCE_RELATIONSHIP_GRAPH_PROFILE_NOT_FOUND"},
             ) from None
         nodes, edges = _project_graph(graph)
-        return {"profile_id": profile_id, "nodes": nodes, "edges": edges}
+        body = {"profile_id": profile_id, "nodes": nodes, "edges": edges}
+        if graph.get("truncated") is True:
+            body["truncated"] = True
+        return body
 
     return router
 
