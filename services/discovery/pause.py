@@ -266,6 +266,30 @@ def _company_discover_company_ids(connection, entity_id, params):
     return company_ids
 
 
+def discovery_operation_company_ids(connection, kind, entity_id, params):
+    """Resolve the company scope of a discovery operation for pause dispatch gates."""
+    params = params if isinstance(params, dict) else {}
+    if kind == "DISCOVER":
+        return _discover_company_ids(connection, params)
+    if kind == "COMPANY_DISCOVER":
+        return _company_discover_company_ids(connection, entity_id, params)
+    if kind == "COMPANY_SOURCE_REFRESH":
+        source_id = (
+            params.get("source_id")
+            if isinstance(params.get("source_id"), str) and params.get("source_id")
+            else entity_id
+        )
+        if isinstance(source_id, str) and source_id:
+            company_id = connection.execute(
+                select(m.company_sources.c.company_id).where(
+                    m.company_sources.c.id == source_id,
+                )
+            ).scalar_one_or_none()
+            if isinstance(company_id, str) and company_id:
+                return {company_id}
+    return set()
+
+
 def discovery_switch_pause_reason(store, connection, entity_id, params):
     """Return the profile Discovery switch code for a DISCOVER binding, or None."""
     params = params if isinstance(params, dict) else {}

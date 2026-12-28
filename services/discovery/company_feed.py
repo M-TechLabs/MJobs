@@ -9,6 +9,7 @@ from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
 from services.company_discovery.sources import _token, _url
 from services.company_discovery.capabilities import feed_capabilities
+from services.company_discovery.public_client import PublicFetchError
 from services.discovery.search_semantics import (
     classify_location, normalize_employment_type, normalize_experience_level,
     normalize_title, parse_education_requirement, parse_salary, normalize_reported_timestamp,
@@ -25,6 +26,7 @@ from services.dedupe.source_values import lock_candidate_job, record_candidate, 
 from services.discovery.lifecycle import status_claim
 from services.dedupe.ingestion_identity import canonical_ingestion_job, lock_company_ingestion
 from services.audit_history import record_job_merged
+from services.discovery.pause import COMPANY_PAUSED_CODE, is_company_paused
 
 
 def _validate_source_identity(store, *, source_id, company_id, provider, tenant, endpoint, strategy):
@@ -83,19 +85,27 @@ def import_company_feed_jobs(store, *, company_id, source_id, provider, tenant,
     batch_postings = {}
     batch_identities = {}
     guard_rejected = False
+
+    def authorize_import(connection):
+        """Revalidate caller authority and company pause at both transaction fences."""
+        nonlocal guard_rejected
+        try:
+            if import_guard:
+                import_guard(connection)
+            if is_company_paused(connection, company_id):
+                raise PublicFetchError(COMPANY_PAUSED_CODE)
+        except Exception:
+            # A revoked local authorization or company pause is not a failed employer feed.
+            guard_rejected = True
+            raise
+
     try:
         reports = validate_reports(items, strategy, endpoint, link_reports, timestamp)
         with store.engine.begin() as connection:
             if connection.dialect.name == 'sqlite':
                 connection.exec_driver_sql('BEGIN IMMEDIATE')
             lock_company_ingestion(connection, [company_id])
-            if import_guard:
-                try:
-                    import_guard(connection)
-                except Exception:
-                    # A revoked local authorization is not a failed employer feed.
-                    guard_rejected = True
-                    raise
+            authorize_import(connection)
             current_source = connection.execute(select(m.company_sources).where(
                 m.company_sources.c.id == source_id).with_for_update()).mappings().one()
             if any(current_source[key] != source[key] for key in (
@@ -280,6 +290,9 @@ def import_company_feed_jobs(store, *, company_id, source_id, provider, tenant,
                 })
             if import_receipt:
                 import_receipt(connection)
+            # Recheck authority and pause after all writes so a late revocation,
+            # company pause or superseded operation rolls back the whole import.
+            authorize_import(connection)
     except Exception as failure:
         from workers.operations import OperationCancelled
         if guard_rejected or isinstance(failure, OperationCancelled) or import_guard and str(failure).startswith('MONITOR_'):

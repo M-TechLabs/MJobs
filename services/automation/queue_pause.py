@@ -7,7 +7,8 @@ from services.automation.global_switches import (
     GlobalAutomationSwitchDisabled, require_global_switch,
 )
 from services.discovery.pause import (
-    COMPANY_PAUSED_CODE, is_company_paused, paused_company_ids,
+    COMPANY_PAUSED_CODE, discovery_operation_company_ids, is_company_paused,
+    paused_company_ids,
 )
 
 
@@ -182,6 +183,13 @@ def _batch_operation_company_ids(connection, rows):
     job_ids = set()
     app_ids = set()
     ai_op_ids = set()
+    discovery_companies = {}
+    for index, row in enumerate(rows):
+        if row["kind"] in {"DISCOVER", "COMPANY_SOURCE_REFRESH", "COMPANY_DISCOVER"}:
+            params = row["params"] if isinstance(row["params"], dict) else {}
+            discovery_companies[index] = discovery_operation_company_ids(
+                connection, row["kind"], row["entity_id"], params,
+            )
     for row in rows:
         params = row["params"] if isinstance(row["params"], dict) else {}
         if isinstance(params.get("company_id"), str) and params["company_id"]:
@@ -222,10 +230,12 @@ def _batch_operation_company_ids(connection, rows):
         ):
             app_companies[app_id] = company_id
     resolved = []
-    for row in rows:
+    for index, row in enumerate(rows):
         params = row["params"] if isinstance(row["params"], dict) else {}
         company_id = params.get("company_id")
-        if isinstance(company_id, str) and company_id:
+        if index in discovery_companies:
+            resolved.append(discovery_companies[index])
+        elif isinstance(company_id, str) and company_id:
             resolved.append({company_id})
         elif isinstance(params.get("job_id"), str) and params["job_id"]:
             cid = job_companies.get(params["job_id"])
