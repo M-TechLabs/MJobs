@@ -39,6 +39,65 @@ def _normalize_segments(segments) -> str:
     return " ".join(" ".join(segments).split())
 
 
+class FormDisabledTracker:
+    """Track disabled fieldset inheritance and the first-legend exception."""
+
+    def __init__(self):
+        self._root = {
+            "tag": None,
+            "parent": None,
+            "disabled": False,
+            "first_legend": None,
+        }
+        self._frames = [self._root]
+
+    def start_tag(self, tag, attrs=None):
+        tag = str(tag).casefold()
+        parent = self._frames[-1]
+        frame = {
+            "tag": tag,
+            "parent": parent,
+            "disabled": (
+                tag == "fieldset" and isinstance(attrs, dict)
+                and "disabled" in attrs
+            ),
+            "first_legend": None,
+        }
+        if (tag == "legend" and parent["tag"] == "fieldset"
+                and parent["first_legend"] is None):
+            parent["first_legend"] = frame
+        if tag not in _VOID_TAGS:
+            self._frames.append(frame)
+
+    def end_tag(self, tag):
+        tag = str(tag).casefold()
+        if tag in _VOID_TAGS:
+            return
+        for index in range(len(self._frames) - 1, 0, -1):
+            if self._frames[index]["tag"] == tag:
+                del self._frames[index:]
+                return
+
+    def is_disabled(self, attrs=None):
+        if isinstance(attrs, dict) and "disabled" in attrs:
+            return True
+        current = self._frames[-1]
+        frame = current
+        while frame is not None:
+            if frame["tag"] == "fieldset" and frame["disabled"]:
+                first_legend = frame["first_legend"]
+                if first_legend is not None:
+                    ancestor = current
+                    while ancestor is not None and ancestor is not first_legend:
+                        ancestor = ancestor["parent"]
+                    if ancestor is first_legend:
+                        frame = frame["parent"]
+                        continue
+                return True
+            frame = frame["parent"]
+        return False
+
+
 _FORM_SCAN_RAW_TEXT_TAGS = frozenset({"option", "script", "style", "textarea"})
 _FORM_SCAN_IGNORED_TAGS = frozenset({"template", "noscript"})
 

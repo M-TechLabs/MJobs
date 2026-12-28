@@ -245,7 +245,8 @@ _DOM_METADATA_SCRIPT = r"""form => {
     doc.querySelectorAll('input[form],select[form],textarea[form]')
   ).some(element => element.form !== form);
   const controls = Array.from(doc.querySelectorAll('input,select,textarea'))
-    .filter(element => element.form === form)
+    .filter(element => element.form === form
+      && !element.matches(':disabled'))
     .slice(0, 101);
   return {
     ambiguous_form: ambiguousForm,

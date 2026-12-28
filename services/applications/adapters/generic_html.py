@@ -13,6 +13,7 @@ from urllib.parse import urlsplit, urlunsplit
 
 from services.applications.form_analysis import analyze_controls
 from services.applications.form_html_context import (
+    FormDisabledTracker,
     StaticFormContext,
     discover_single_form_id,
 )
@@ -223,6 +224,7 @@ class _GenericControlParser(HTMLParser):
         self.ignored_depth = 0
         self._table_depth = 0
         self._fostered_form_open = False
+        self._disabled_tracker = FormDisabledTracker()
         self._context = StaticFormContext()
 
     def _control_association(self, tag, values):
@@ -272,6 +274,7 @@ class _GenericControlParser(HTMLParser):
         if values is None:
             self.malformed = True
             return
+        self._disabled_tracker.start_tag(tag, values)
         if tag in _RAW_TEXT_ELEMENTS:
             self.raw_text_tag = tag
         if tag == "table":
@@ -337,6 +340,12 @@ class _GenericControlParser(HTMLParser):
                 if labelable:
                     self._label_unmodeled_target = True
             return
+        if self._disabled_tracker.is_disabled(values):
+            self._record_id(values, "disabled_control")
+            if (self._label_parts is not None and not self._label_has_for
+                    and self._implicit_label_control is None):
+                self._implicit_label_control = -1
+            return
         raw_type = values.get("type") if tag == "input" else tag
         input_type = raw_type.casefold() if isinstance(raw_type, str) else "text"
         if input_type in {"hidden", "submit", "reset", "button", "image"}:
@@ -388,6 +397,7 @@ class _GenericControlParser(HTMLParser):
         if self.raw_text_tag is not None:
             if tag == self.raw_text_tag:
                 self.raw_text_tag = None
+                self._disabled_tracker.end_tag(tag)
                 if self.form_open:
                     self._context.end_tag(tag)
             return
@@ -397,6 +407,7 @@ class _GenericControlParser(HTMLParser):
                 if self.ignored_depth == 0:
                     self.ignored_tag = None
             return
+        self._disabled_tracker.end_tag(tag)
         if tag == "table" and self._table_depth > 0:
             self._table_depth -= 1
         if tag in _RAW_TEXT_ELEMENTS:
@@ -501,13 +512,17 @@ def _extract_control_metadata(html):
             if (isinstance(index, int)
                     and 0 <= index < len(parser.controls)):
                 parser.controls[index]["labels"].extend(texts)
-        elif occurrences and occurrences[0].get("in_form") is True:
+        elif (occurrences and occurrences[0].get("in_form") is True
+              and occurrences[0].get("kind") != "disabled_control"):
             parser.unresolved_label = True
     for control in parser.controls:
         control.update(parser._context.metadata_for(control))
     duplicate_ids = {
         element_id for element_id, occurrences in parser.id_occurrences.items()
-        if len(occurrences) > 1
+        if len([
+            item for item in occurrences
+            if item.get("kind") != "disabled_control"
+        ]) > 1
         and any(item["kind"] == "control" for item in occurrences)
     }
     for index, control in enumerate(parser.controls):

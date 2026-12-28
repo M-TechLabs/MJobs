@@ -12,6 +12,7 @@ from services.applications.form_analysis import (
     analyze_controls,
 )
 from services.applications.form_html_context import (
+    FormDisabledTracker,
     StaticFormContext,
     discover_single_form_id,
 )
@@ -54,6 +55,7 @@ class _FormMetadataParser(HTMLParser):
         self._ignored_tag = None
         self._ignored_depth = 0
         self._table_depth = 0
+        self._disabled_tracker = FormDisabledTracker()
         self._context = StaticFormContext()
 
     def _control_association(self, tag, values):
@@ -104,6 +106,7 @@ class _FormMetadataParser(HTMLParser):
             self.invalid = True
             return
         self._challenge(" ".join((*values.keys(), *values.values())))
+        self._disabled_tracker.start_tag(tag, values)
         if tag in _RAW_TEXT_ELEMENTS:
             self._raw_text_tag = tag
         if tag == "table":
@@ -164,6 +167,12 @@ class _FormMetadataParser(HTMLParser):
                     if not label["has_for"] and label["first_control"] is None:
                         label["saw_synthetic"] = True
                         label["unmodeled_target"] = True
+            return
+        if is_control and self._disabled_tracker.is_disabled(values):
+            self._record_id(values, "disabled_control")
+            for label in self._labels:
+                if not label["has_for"] and label["first_control"] is None:
+                    label["first_control"] = -1
             return
         control = None
         if is_control:
@@ -259,11 +268,13 @@ class _FormMetadataParser(HTMLParser):
             if tag == self._raw_text_tag:
                 closing = self._raw_text_tag
                 self._raw_text_tag = None
+                self._disabled_tracker.end_tag(closing)
                 if closing == "option":
                     self._finish_option()
                 if self._active_form:
                     self._context.end_tag(tag)
             return
+        self._disabled_tracker.end_tag(tag)
         if tag == "table" and self._table_depth > 0:
             self._table_depth -= 1
         if tag == "label" and self._labels:
@@ -320,13 +331,17 @@ class _FormMetadataParser(HTMLParser):
                 if (isinstance(index, int)
                         and 0 <= index < len(self.controls)):
                     self.controls[index]["labels"].extend(texts)
-            elif occurrences and occurrences[0].get("in_form") is True:
+            elif (occurrences and occurrences[0].get("in_form") is True
+                  and occurrences[0].get("kind") != "disabled_control"):
                 self.unresolved_label = True
         for control in self.controls:
             control.update(self._context.metadata_for(control))
         duplicate_ids = {
             element_id for element_id, occurrences in self.id_occurrences.items()
-            if len(occurrences) > 1
+            if len([
+                item for item in occurrences
+                if item.get("kind") != "disabled_control"
+            ]) > 1
             and any(item["kind"] == "control" for item in occurrences)
         }
         for index, control in enumerate(self.controls):

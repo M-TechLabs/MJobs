@@ -833,6 +833,92 @@ class ApplicationFormReviewTests(unittest.TestCase):
             },
         )
 
+    def test_disabled_controls_and_nested_fieldset_first_legend_parity(self):
+        nested = (
+            '<form id="application"><fieldset disabled>'
+            '<legend><label for="legend_email">Work email</label>'
+            '<input id="legend_email" name="legend_email" type="email"></legend>'
+            '<label for="disabled_name">Full name</label>'
+            '<input id="disabled_name" name="disabled_name" type="text">'
+            '<fieldset><legend>Inner</legend>'
+            '<label for="nested_phone">Phone</label>'
+            '<input id="nested_phone" name="nested_phone" type="tel"></fieldset>'
+            '</fieldset><label for="enabled_email">Work email</label>'
+            '<input id="enabled_email" name="enabled_email" type="email"></form>'
+        )
+        self.assertEqual(
+            analyze_form_html("greenhouse", nested, route_url=self.route_url),
+            {
+                "status": "ANALYZED",
+                "reason": None,
+                "fields": [
+                    {"id": "legend_email", "name": "legend_email", "type": "email",
+                     "required": False, "review_reason": None},
+                    {"id": "enabled_email", "name": "enabled_email", "type": "email",
+                     "required": False, "review_reason": None},
+                ],
+            },
+        )
+
+        disabled_only = (
+            '<form id="application"><fieldset disabled><legend>Details</legend>'
+            '<label for="disabled_name">Full name</label>'
+            '<input id="disabled_name" name="disabled_name" type="text">'
+            '</fieldset></form>'
+        )
+        self.assertEqual(
+            analyze_form_html(
+                "greenhouse", disabled_only, route_url=self.route_url,
+            ),
+            {"status": "REVIEW_REQUIRED", "reason": "NO_FORM_CONTROLS", "fields": []},
+        )
+
+        external = (
+            '<form id="application"></form>'
+            '<label for="external_enabled">Work email</label>'
+            '<input id="external_enabled" name="external_enabled" type="email" '
+            'form="application">'
+            '<fieldset disabled><legend><label for="external_legend">Phone</label>'
+            '<input id="external_legend" name="external_legend" type="tel" '
+            'form="application"></legend>'
+            '<input id="external_disabled" name="external_disabled" type="text" '
+            'form="application"></fieldset>'
+            '<label for="external_own_disabled">Full name</label>'
+            '<input id="external_own_disabled" name="external_own_disabled" '
+            'type="text" form="application" disabled>'
+        )
+        self.assertEqual(
+            analyze_form_html("greenhouse", external, route_url=self.route_url),
+            {
+                "status": "ANALYZED",
+                "reason": None,
+                "fields": [
+                    {"id": "external_enabled", "name": "external_enabled",
+                     "type": "email", "required": False, "review_reason": None},
+                    {"id": "external_legend", "name": "external_legend",
+                     "type": "tel", "required": False, "review_reason": None},
+                ],
+            },
+        )
+
+        wrapping = (
+            '<form id="application"><label>Group label'
+            '<input id="disabled_first" name="disabled_first" type="text" disabled>'
+            '<input id="enabled_second" name="enabled_second" type="text">'
+            '</label></form>'
+        )
+        self.assertEqual(
+            analyze_form_html("greenhouse", wrapping, route_url=self.route_url),
+            {
+                "status": "ANALYZED",
+                "reason": None,
+                "fields": [{
+                    "id": "enabled_second", "name": "enabled_second", "type": "text",
+                    "required": False, "review_reason": None,
+                }],
+            },
+        )
+
     def test_nearby_text_does_not_cross_into_another_fields_wrapper(self):
         wrapped = (
             '<form>'
