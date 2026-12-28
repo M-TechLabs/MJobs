@@ -3306,6 +3306,155 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(replay.json(), reviewed.json())
         self.assertEqual(self._decision_event_state(), events)
 
+    def test_malformed_blocker_review_supports_equivalent_encoded_id_paths(self):
+        from urllib.parse import quote
+
+        from services.audit_history import record_job_merged
+
+        profile_id = "team alpha+100%é"
+        job_id = "job/with spaceé"
+        self.store.save_profile({
+            "id": profile_id, "name": "Encoded Profile",
+            "email": "encoded@example.invalid", "facts": [], "answers": [],
+        })
+        profile = self.store.profile(profile_id)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), {
+                "id": job_id, "company_id": "company-1",
+                "requisition": "encoded-job-req", "title": "Encoded Job Role",
+                "description": "Synthetic encoded job description",
+                "skills": [], "location": "Remote", "remote_type": "REMOTE",
+                "attributes": {},
+            })
+            connection.execute(m.routes.insert(), {
+                "id": "route-encoded-461", "job_id": job_id,
+                "company_id": "company-1", "provider": "fixture",
+                "tenant": "fixture", "requisition": "encoded-job-req",
+                "url": "https://jobs.example.invalid/encoded-461",
+            })
+            connection.execute(m.matches.insert(), {
+                "id": "match-encoded-profile-job", "job_id": job_id,
+                "profile_id": profile_id, "profile_version": profile["version"],
+                "score": 80, "missing": [],
+                "components": {"matched": ["Encoded match rationale"]},
+            })
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", profile_id,
+                               job_id, profile["version"]),
+                "entity_id": profile_id, "action": "MATCH_SCORED",
+                "payload": {"job_id": job_id, "profile_version": profile["version"]},
+                "timestamp": "2026-12-14T15:00:00+00:00",
+            })
+            connection.execute(m.postings.insert(), {
+                "id": "encoded-alias-posting", "job_id": job_id,
+                "source": "Encoded Board Alias",
+                "source_job_id": "encoded-source-alias",
+                "source_url": "https://jobs.example.invalid/encoded-alias",
+                "application_url": "https://jobs.example.invalid/encoded-alias",
+                "raw": {"posted_at": "2026-12-14"},
+                "fetched_at": "2026-12-14T15:30:00+00:00",
+            })
+            record_job_merged(
+                connection, profile_id, job_id, "encoded-alias-posting",
+            )
+        self._create_application(
+            profile_id, job_id, "application-encoded-461",
+            route_id="route-encoded-461",
+        )
+        self._transition_to(
+            "application-encoded-461", "AUTH_REQUIRED", "AUTH_REQUIRED",
+            datetime(2026, 12, 14, 15, 59, 56, tzinfo=timezone.utc),
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(m.applications.update().where(
+                m.applications.c.id == "application-encoded-461",
+            ).values(document_version=2))
+            upsert(connection, m.documents, {
+                "id": "document-encoded-461-resume-2",
+                "application_id": "application-encoded-461", "kind": "resume",
+                "version": 2, "profile_version": profile["version"],
+                "files": {}, "fact_ids": [], "sha256": {},
+                "template": "verified-facts-v1",
+                "created_at": "not-a-timestamp",
+                "generation_model": None,
+                "generation_context": {},
+            })
+            upsert(connection, m.documents, {
+                "id": "document-encoded-461-cover-2",
+                "application_id": "application-encoded-461",
+                "kind": "cover-letter", "version": 2,
+                "profile_version": profile["version"],
+                "files": {}, "fact_ids": [], "sha256": {},
+                "template": "verified-facts-v1",
+                "created_at": "2026-12-14T18:30:00+00:00",
+                "generation_model": None,
+                "generation_context": {"claim_validation": {
+                    "strategy": "DETERMINISTIC_EXACT_FACT_PRESERVATION",
+                    "claims": [{"fact_id": "python", "decision": "PRESERVED_EXACT"}],
+                }},
+            })
+        self._persist_preflight(
+            "application-encoded-461",
+            observed_at="2026-12-14T17:00:00+00:00",
+        )
+        encoded_profile = quote(profile_id, safe="")
+        encoded_job = quote(job_id, safe="")
+        response = self.client.get(
+            f"/profiles/{encoded_profile}/daily-review-inbox",
+            params={"day": DAY, "timezone": ZONE, "limit": 25},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        item = response.json()["items"][0]
+        self.assertEqual(item["job_id"], job_id)
+        self.assertEqual(item["kind"], "ATTENTION")
+        self.assertEqual(item["event_at"], "2026-12-14T17:00:00+00:00")
+        self.assertEqual(
+            item["match_rationale"], ["Encoded match rationale"],
+        )
+        self.assertIn(
+            "Encoded Board Alias",
+            [source["source"] for source in item["source_evidence"]],
+        )
+        body = {
+            "status": "REVIEWED", "request_id": "encoded-review-1",
+            "expected_profile_version": profile["version"],
+            "day": DAY, "timezone": ZONE,
+        }
+        reviewed = self.client.put(
+            f"/profiles/{encoded_profile}/daily-review-inbox/{encoded_job}/decision",
+            json=body,
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        self.assertEqual(reviewed.json()["status"], "REVIEWED")
+        events = self._decision_event_state()
+        self.assertEqual(len(events), 1)
+
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store,
+            clock=lambda: datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc),
+        ))
+        self.client = TestClient(app)
+        day2 = self.client.get(
+            f"/profiles/{encoded_profile}/daily-review-inbox",
+            params={"day": "2026-12-15", "timezone": ZONE, "limit": 25},
+        )
+        self.assertEqual(day2.status_code, 200, day2.text)
+        self.assertEqual(day2.json()["cutoff_start"], "2026-12-15T06:00:00+00:00")
+        self.assertEqual(day2.json()["cutoff_end"], "2026-12-15T12:00:00+00:00")
+        self.assertEqual(day2.json()["items"], [])
+        raw_job = quote(job_id, safe="/")
+        replay = self.client.put(
+            f"/profiles/{encoded_profile}/daily-review-inbox/{raw_job}/decision",
+            json=body,
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), reviewed.json())
+        self.assertEqual(self._decision_event_state(), events)
+
 
 if __name__ == "__main__":
     unittest.main()

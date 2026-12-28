@@ -660,7 +660,7 @@ def create_daily_review_inbox_router(store, *, clock=None) -> APIRouter:
         except ValueError as error:
             raise HTTPException(422, detail={"code": "DAILY_REVIEW_REQUEST_INVALID", "message": str(error)}) from None
 
-    @router.put("/profiles/{profile_id}/daily-review-inbox/{job_id}/decision")
+    @router.put("/profiles/{profile_id}/daily-review-inbox/{job_id:path}/decision")
     def daily_review_decision(profile_id: str, job_id: str, value: DailyReviewDecisionInput):
         try:
             day = date.fromisoformat(value.day)
