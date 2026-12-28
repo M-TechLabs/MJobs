@@ -26,7 +26,7 @@ from sqlalchemy import create_engine, event, text
 
 from apps.api.main import COMPANY_SOURCE_LEGACY_PAGE_SIZE, create_app
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from tests.integration.test_company_source_view_scale_232 import (
     AVAILABILITY_RULES, HISTORY_CAP, PAGE_SIZE, _company_id, _event_id,
     _is_history, _is_latest_availability, _source_id, _timestamp,
@@ -691,6 +691,118 @@ class CompanySourceViewScalePostgreSQLTests(unittest.TestCase):
             "candidate_sample": source_report["candidate_sample"],
             "fastest_sources": len(source_report["fastest_discovery"]["sources"]),
             "coverage": source_report["coverage"],
+        }))
+
+    def test_advisor_company_report_batches_application_reads_on_postgresql(self):
+        profile_version = self.store.profile("fixture")["version"]
+        with self.store.engine.begin() as connection:
+            connection.execute(m.companies.insert(), [
+                {"id": "advisor-pg-company-a", "name": "Advisor PG Company A",
+                 "domain": "advisor-pg-a.example.invalid"},
+                {"id": "advisor-pg-company-b", "name": "Advisor PG Company B",
+                 "domain": "advisor-pg-b.example.invalid"},
+            ])
+            connection.execute(
+                text(
+                    "INSERT INTO canonical_jobs "
+                    "(id, company_id, requisition, title, description, skills, "
+                    " location, remote_type, attributes) "
+                    "SELECT 'advisor-pg-job-' || lpad(g::text, 4, '0'), "
+                    "       CASE WHEN g < 600 THEN 'advisor-pg-company-a' "
+                    "            ELSE 'advisor-pg-company-b' END, "
+                    "       'advisor-pg-req-' || lpad(g::text, 4, '0'), "
+                    "       'Advisor PG Role ' || lpad(g::text, 4, '0'), "
+                    "       'Synthetic advisor scale fixture.', "
+                    "       '[]'::json, 'Remote', 'REMOTE', '{}'::json "
+                    "FROM generate_series(0, 1199) AS g"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO application_routes "
+                    "(id, job_id, company_id, provider, tenant, requisition, url) "
+                    "SELECT 'advisor-pg-route-' || lpad(g::text, 4, '0'), "
+                    "       'advisor-pg-job-' || lpad(g::text, 4, '0'), "
+                    "       CASE WHEN g < 600 THEN 'advisor-pg-company-a' "
+                    "            ELSE 'advisor-pg-company-b' END, "
+                    "       'fixture', 'advisor-pg-fixture', "
+                    "       'advisor-pg-req-' || lpad(g::text, 4, '0'), "
+                    "       'http://127.0.0.1:1/advisor/' || g::text "
+                    "FROM generate_series(0, 1199) AS g"
+                )
+            )
+            connection.execute(
+                text(
+                    "INSERT INTO applications "
+                    "(id, job_id, route_id, profile_id, profile_version, state, "
+                    " target, fact_ids, trace, document_version, created_at) "
+                    "SELECT 'advisor-pg-app-' || lpad(g::text, 4, '0'), "
+                    "       'advisor-pg-job-' || lpad(g::text, 4, '0'), "
+                    "       'advisor-pg-route-' || lpad(g::text, 4, '0'), "
+                    "       'fixture', :profile_version, 'PREPARED', 'MOCK', "
+                    "       '[]'::json, '{}'::json, 1, '2026-01-02T12:00:00+00:00' "
+                    "FROM generate_series(0, 1199) AS g"
+                ),
+                {"profile_version": profile_version},
+            )
+            audit = []
+            for application_id, status, sequence, timestamp in (
+                ("advisor-pg-app-0000", "APPLIED", 1, "2026-01-03T10:00:00+00:00"),
+                ("advisor-pg-app-0000", "INTERVIEW", 2, "2026-01-04T10:00:00+00:00"),
+                ("advisor-pg-app-1100", "OFFER", 1, "2026-01-06T10:00:00+00:00"),
+            ):
+                audit.append({
+                    "id": f"advisor-pg-event-{application_id}-{sequence}",
+                    "entity_id": identity(
+                        "application-tracking", "fixture", application_id),
+                    "action": "APPLICATION_PIPELINE_STATUS",
+                    "payload": {
+                        "status": status, "attribution": "USER_REPORTED",
+                        "sequence": sequence,
+                    },
+                    "timestamp": timestamp,
+                })
+            connection.execute(m.audit.insert(), audit)
+            for table in (m.companies, m.jobs, m.routes, m.applications, m.audit):
+                connection.exec_driver_sql("ANALYZE " + table.name)
+
+        response, measured, elapsed = self._measure(
+            lambda: self.client.get(
+                "/profiles/fixture/advisor/company-report",
+                params={"start_date": "2026-01-01", "end_date": "2026-01-31"},
+            ),
+            replay_limit=501,
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        self.assertEqual(response.json()["companies"], [
+            {
+                "company_id": "advisor-pg-company-a",
+                "company": "Advisor PG Company A",
+                "applications_created": 600,
+                "milestone_application_count": 1,
+                "milestones": {"APPLIED": 1, "INTERVIEW": 1},
+            },
+            {
+                "company_id": "advisor-pg-company-b",
+                "company": "Advisor PG Company B",
+                "applications_created": 600,
+                "milestone_application_count": 1,
+                "milestones": {"OFFER": 1},
+            },
+        ])
+        application_queries = [
+            (statement, returned) for statement, _params, returned in measured
+            if "from applications" in statement.lower()
+        ]
+        self.assertEqual(len(application_queries), 3)
+        for statement, returned in application_queries:
+            self.assertIn("LIMIT", statement.upper())
+            self.assertLessEqual(returned, 500, statement)
+        print("MJREQ231_ADVISOR_REPORT_POSTGRES_RESULT " + repr({
+            "status": response.status_code,
+            "elapsed_s": round(elapsed, 4),
+            "application_queries": len(application_queries),
+            "max_application_rows": max(returned for _, returned in application_queries),
         }))
 
 

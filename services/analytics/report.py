@@ -26,6 +26,8 @@ _MAX_APPLICATION_ROWS = 10_000
 _TRACKING_TARGETS = ("MOCK", "REAL", "EXTERNAL_REPORTED")
 _TRACKING_BATCH_ROWS = 500
 _READ_BATCH_ROWS = 500
+_ATTRIBUTION_JOB_BATCH_ROWS = 400
+_SOURCE_LABEL_BATCH_ROWS = 250
 
 
 def _timestamp(value: object) -> datetime | None:
@@ -286,24 +288,34 @@ def _legacy_tracking_status_counts(connection, profile_id: str,
     return counts
 
 
-def _source_label_join(agg, source_kind: str):
-    """Return (label join, label expression) with the same display strings."""
-    label_separator = literal(" · ")
-    if source_kind == "global":
-        label = (
-            m.job_sources.c.provider.op("||")(label_separator).op("||")(m.job_sources.c.name)
-        )
-        join = agg.outerjoin(m.job_sources, m.job_sources.c.id == agg.c.source_id)
-        return join, case((m.job_sources.c.id.is_not(None), label), else_=literal("Unknown source"))
-    label = (
-        m.companies.c.name.op("||")(label_separator).op("||")(m.company_sources.c.provider)
-    )
-    join = agg.outerjoin(
-        m.company_sources, m.company_sources.c.id == agg.c.source_id,
-    ).outerjoin(
-        m.companies, m.companies.c.id == m.company_sources.c.company_id,
-    )
-    return join, case((m.companies.c.id.is_not(None), label), else_=literal("Unknown source"))
+def _source_labels(connection, *,
+                   source_kind: str, source_ids: Iterable[str]) -> dict[str, str]:
+    """Load display labels in bounded batches for the same source strings."""
+    ordered = sorted(source_ids)
+    labels = {}
+    for offset in range(0, len(ordered), _SOURCE_LABEL_BATCH_ROWS):
+        chunk = ordered[offset:offset + _SOURCE_LABEL_BATCH_ROWS]
+        if source_kind == "global":
+            rows = connection.execute(
+                select(m.job_sources.c.id, m.job_sources.c.provider, m.job_sources.c.name)
+                .where(m.job_sources.c.id.in_(chunk))
+            ).mappings()
+            for row in rows:
+                if row["provider"] is not None and row["name"] is not None:
+                    labels[row["id"]] = f"{row['provider']} · {row['name']}"
+        else:
+            rows = connection.execute(
+                select(m.company_sources.c.id, m.company_sources.c.provider,
+                       m.companies.c.name)
+                .select_from(m.company_sources.outerjoin(
+                    m.companies, m.companies.c.id == m.company_sources.c.company_id,
+                ))
+                .where(m.company_sources.c.id.in_(chunk))
+            ).mappings()
+            for row in rows:
+                if row["name"] is not None and row["provider"] is not None:
+                    labels[row["id"]] = f"{row['name']} · {row['provider']}"
+    return labels
 
 
 def _bounded_source_attribution(
@@ -327,69 +339,74 @@ def _bounded_source_attribution(
         m.postings, m.postings.c.id == m.posting_value_candidates.c.posting_id,
     )
     ordered_job_ids = sorted(job_ids)
-    aggregate = (
-        select(
-            source_expression.label("source_id"),
-            func.count(func.distinct(m.postings.c.job_id)).label("jobs"),
-        )
-        .select_from(join_source)
-        .where(m.postings.c.job_id.in_(ordered_job_ids), valid_source)
-        .group_by(source_expression)
-        .subquery()
-    )
-    total_sources = int(
-        connection.execute(select(func.count()).select_from(aggregate)).scalar_one()
-    )
-    attributed_jobs = int(connection.execute(
-        select(func.count(func.distinct(m.postings.c.job_id)))
-        .select_from(join_source)
-        .where(m.postings.c.job_id.in_(ordered_job_ids), valid_source)
-    ).scalar_one() or 0)
-    label_join, label_expression = _source_label_join(aggregate, source_kind)
-    top_rows = [
-        dict(row)
-        for row in connection.execute(
-            select(
-                aggregate.c.source_id,
-                label_expression.label("source"),
-                aggregate.c.jobs,
-            )
-            .select_from(label_join)
-            .order_by(
-                aggregate.c.jobs.desc(),
-                func.lower(label_expression),
-                aggregate.c.source_id,
-            )
-            .limit(_MAX_SOURCE_ROWS)
-        ).mappings()
-    ]
-    top_source_ids = [row["source_id"] for row in top_rows]
-    overlap_job_ids = sorted(job_ids & application_job_ids)
-    jobs_with_applications: dict[str, int] = {}
-    if top_source_ids and overlap_job_ids:
+    jobs_by_source: dict[str, int] = {}
+    attributed_jobs = 0
+    for offset in range(0, len(ordered_job_ids), _ATTRIBUTION_JOB_BATCH_ROWS):
+        chunk = ordered_job_ids[offset:offset + _ATTRIBUTION_JOB_BATCH_ROWS]
         for row in connection.execute(
             select(
                 source_expression.label("source_id"),
-                func.count(func.distinct(m.postings.c.job_id)).label("job_count"),
+                func.count(func.distinct(m.postings.c.job_id)).label("jobs"),
             )
             .select_from(join_source)
-            .where(
-                m.postings.c.job_id.in_(overlap_job_ids),
-                source_expression.in_(top_source_ids),
-                valid_source,
-            )
+            .where(m.postings.c.job_id.in_(chunk), valid_source)
             .group_by(source_expression)
         ).mappings():
-            jobs_with_applications[row["source_id"]] = int(row["job_count"])
+            source_id = row["source_id"]
+            jobs_by_source[source_id] = jobs_by_source.get(source_id, 0) + int(row["jobs"])
+        attributed_jobs += int(connection.execute(
+            select(func.count(func.distinct(m.postings.c.job_id)))
+            .select_from(join_source)
+            .where(m.postings.c.job_id.in_(chunk), valid_source)
+        ).scalar_one() or 0)
+    total_sources = len(jobs_by_source)
+    if not total_sources:
+        return [], 0, attributed_jobs
+    labels = _source_labels(
+        connection, source_kind=source_kind, source_ids=jobs_by_source,
+    )
+    ranked_source_ids = sorted(
+        jobs_by_source,
+        key=lambda source_id: (
+            -jobs_by_source[source_id],
+            (labels.get(source_id) or "Unknown source").casefold(),
+            source_id,
+        ),
+    )
+    top_source_ids = ranked_source_ids[:_MAX_SOURCE_ROWS]
+    overlap_job_ids = sorted(job_ids & application_job_ids)
+    jobs_with_applications: dict[str, int] = {}
+    if top_source_ids and overlap_job_ids:
+        for offset in range(0, len(overlap_job_ids), _ATTRIBUTION_JOB_BATCH_ROWS):
+            chunk = overlap_job_ids[offset:offset + _ATTRIBUTION_JOB_BATCH_ROWS]
+            for row in connection.execute(
+                select(
+                    source_expression.label("source_id"),
+                    func.count(func.distinct(m.postings.c.job_id)).label("job_count"),
+                )
+                .select_from(join_source)
+                .where(
+                    m.postings.c.job_id.in_(chunk),
+                    source_expression.in_(top_source_ids),
+                    valid_source,
+                )
+                .group_by(source_expression)
+            ).mappings():
+                source_id = row["source_id"]
+                jobs_with_applications[source_id] = (
+                    jobs_with_applications.get(source_id, 0) + int(row["job_count"])
+                )
     rows = [
         {
-            "source_id": row["source_id"],
-            "source": row["source"],
-            "jobs": int(row["jobs"]),
-            "jobs_with_applications": jobs_with_applications.get(row["source_id"], 0),
-            "application_rate": _rate(jobs_with_applications.get(row["source_id"], 0), int(row["jobs"])),
+            "source_id": source_id,
+            "source": labels.get(source_id) or "Unknown source",
+            "jobs": jobs_by_source[source_id],
+            "jobs_with_applications": jobs_with_applications.get(source_id, 0),
+            "application_rate": _rate(
+                jobs_with_applications.get(source_id, 0), jobs_by_source[source_id],
+            ),
         }
-        for row in top_rows
+        for source_id in top_source_ids
     ]
     rows.sort(key=lambda row: (-row["jobs"], row["source"].casefold(), row["source_id"]))
     return rows, total_sources, attributed_jobs
