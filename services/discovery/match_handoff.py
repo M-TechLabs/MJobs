@@ -348,6 +348,51 @@ def _matched_event(connection, handoff):
     return payload
 
 
+def _staged_timestamp(connection, handoff):
+    row = connection.execute(select(m.audit.c.timestamp).where(
+        m.audit.c.id == handoff["handoff_id"],
+        m.audit.c.entity_id == handoff["operation_id"],
+        m.audit.c.action == MATCH_HANDOFF_STAGED_ACTION,
+    )).mappings().one_or_none()
+    if (row is None or not isinstance(row["timestamp"], str)
+            or not row["timestamp"]):
+        raise ValueError("MATCH_HANDOFF_INVALID")
+    return row["timestamp"]
+
+
+def _committed_match_result(connection, handoff, staged_at):
+    """Detect a matching result persisted before the completion marker write."""
+    if not isinstance(staged_at, str) or not staged_at:
+        raise ValueError("MATCH_HANDOFF_INVALID")
+    audit = connection.execute(select(m.audit.c.id).where(
+        m.audit.c.entity_id == handoff["profile_id"],
+        m.audit.c.action == "MATCHES_RECALCULATED",
+        m.audit.c.payload["profile_version"].as_string()
+        == handoff["profile_version"],
+        m.audit.c.timestamp >= staged_at,
+    ).limit(1)).first()
+    if audit is None:
+        return False
+    job_ids = list(handoff["job_ids"])
+    if not job_ids:
+        return True
+    existing_job_ids = set()
+    matched_job_ids = set()
+    for offset in range(0, len(job_ids), 500):
+        chunk = job_ids[offset:offset + 500]
+        existing_job_ids.update(connection.execute(select(
+            m.jobs.c.id,
+        ).where(m.jobs.c.id.in_(chunk))).scalars())
+        matched_job_ids.update(connection.execute(select(
+            m.matches.c.job_id,
+        ).where(
+            m.matches.c.profile_id == handoff["profile_id"],
+            m.matches.c.profile_version == handoff["profile_version"],
+            m.matches.c.job_id.in_(chunk),
+        )).scalars())
+    return existing_job_ids <= matched_job_ids
+
+
 def _project(payload, *, state, consumed_at=None):
     return {
         "handoff_id": payload["handoff_id"],
@@ -516,12 +561,19 @@ def consume_match_handoff(store, handoff_id, *, check=None,
             connection, handoff, require_running=require_running,
             expected_attempt=operation_attempt,
         )
-        completed_result = _matched_event(connection, handoff)
+        matched_marker = _matched_event(connection, handoff)
+        if matched_marker is None:
+            committed_result = _committed_match_result(
+                connection, handoff,
+                _staged_timestamp(connection, handoff),
+            )
+        else:
+            committed_result = True
     if handoff["state"] == MATCH_HANDOFF_CONSUMED:
         return _consumed_result(handoff, replayed=True)
     if handoff["state"] != MATCH_HANDOFF_PENDING:
         raise ValueError("MATCH_HANDOFF_INVALID")
-    if completed_result is None:
+    if not committed_result:
         if recalculate_fn is None:
             from services.discovery.matching import recalculate as recalculate_fn
         recalculate_fn(
@@ -531,9 +583,11 @@ def consume_match_handoff(store, handoff_id, *, check=None,
             scoring_criteria=handoff["scoring_criteria"],
             allow_source_less_discovery=allow_source_less_discovery,
         )
+    if matched_marker is None:
         # Record completed matching durably before acknowledgement so a later
-        # restarted attempt replays this result even if the acknowledgement
-        # transaction rolls back or cancellation pauses the retry boundary.
+        # restarted attempt replays the result even if acknowledgement rolls
+        # back, cancellation pauses the retry boundary, or a process stops
+        # between the committed matching transaction and this marker write.
         with store.engine.begin() as connection:
             if connection.dialect.name == "sqlite":
                 connection.exec_driver_sql("BEGIN IMMEDIATE")

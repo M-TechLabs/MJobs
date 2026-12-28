@@ -1121,6 +1121,115 @@ def test_restarted_attempt_replays_completed_result_after_rolled_back_ack(
     reopened.engine.dispose()
 
 
+def test_interrupted_result_before_marker_resumes_without_rescoring(
+        tmp_path, monkeypatch):
+    case = _paused_handoff_workspace(
+        tmp_path, monkeypatch, tag="interrupted-before-marker",
+    )
+    store = case["store"]
+    handoff = case["handoff"]
+    staged_version = handoff["profile_version"]
+    expected_job_ids = case["expected_job_ids"]
+    store.engine.dispose()
+    reopened = Store(case["url"])
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.search_profiles).where(
+            m.search_profiles.c.id == "handoff-search",
+        ).values(enabled=True))
+    old_attempt = claim(reopened, case["operation_id"])
+    assert old_attempt is not None and old_attempt["state"] == "RUNNING"
+    assert old_attempt["attempt_count"] == 2
+    original_append = handoff_module._append_once
+
+    def stop_before_completed_marker(
+            connection, event_id, entity_id, action, payload, timestamp=None):
+        if action == handoff_module.MATCH_HANDOFF_MATCHED_ACTION:
+            raise RuntimeError("synthetic process stop before completed marker")
+        return original_append(
+            connection, event_id, entity_id, action, payload, timestamp,
+        )
+
+    with patch.object(
+            handoff_module, "_append_once",
+            side_effect=stop_before_completed_marker), \
+            pytest.raises(RuntimeError):
+        consume_match_handoff(
+            reopened, handoff["handoff_id"],
+            operation_attempt=old_attempt["attempt_count"],
+        )
+    assert read_match_handoff(reopened, handoff["handoff_id"])["state"] == (
+        "PENDING"
+    )
+    assert _consumed_events(reopened, case["operation_id"]) == []
+    rows = _match_rows(reopened)
+    candidate_rows = [
+        row for row in rows if row["job_id"] in set(expected_job_ids)
+    ]
+    assert len(candidate_rows) == len(expected_job_ids)
+    for row in candidate_rows:
+        assert row["profile_version"] == staged_version
+        assert row["id"] == identity(
+            row["job_id"], "fixture", staged_version,
+        )
+    with reopened.engine.connect() as connection:
+        assert list(connection.execute(select(m.audit.c.id).where(
+            m.audit.c.action == handoff_module.MATCH_HANDOFF_MATCHED_ACTION,
+            m.audit.c.entity_id == case["operation_id"],
+        )).scalars()) == []
+        assert len(list(connection.execute(select(m.audit.c.id).where(
+            m.audit.c.action == "MATCHES_RECALCULATED",
+            m.audit.c.entity_id == "fixture",
+        )).scalars())) == 1
+    reopened.engine.dispose()
+    reopened = Store(case["url"])
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.operations).where(
+            m.operations.c.id == case["operation_id"],
+        ).values(lease_expires_at="2000-01-01T00:00:00+00:00"))
+    assert recover_expired(reopened) == 1
+    replacement = claim(reopened, case["operation_id"])
+    assert replacement is not None and replacement["state"] == "RUNNING"
+    assert replacement["attempt_count"] == 3
+
+    def committed_result_must_not_rescore(*_args, **_kwargs):
+        raise AssertionError(
+            "committed matching result was rescored after interruption",
+        )
+
+    result = consume_match_handoff(
+        reopened, handoff["handoff_id"],
+        operation_attempt=replacement["attempt_count"],
+        recalculate_fn=committed_result_must_not_rescore,
+    )
+    assert result["state"] == "CONSUMED"
+    assert result["replayed"] is False
+    assert result["profile_version"] == staged_version
+    assert result["matched_job_ids"] == expected_job_ids
+    assert sorted([row["id"] for row in _match_rows(reopened)]) == sorted(
+        [row["id"] for row in rows],
+    )
+    with reopened.engine.connect() as connection:
+        assert len(list(connection.execute(select(m.audit.c.id).where(
+            m.audit.c.action == handoff_module.MATCH_HANDOFF_MATCHED_ACTION,
+            m.audit.c.entity_id == case["operation_id"],
+        )).scalars())) == 1
+        assert len(list(connection.execute(select(m.audit.c.id).where(
+            m.audit.c.action == "MATCHES_RECALCULATED",
+            m.audit.c.entity_id == "fixture",
+        )).scalars())) == 1
+    assert len(_consumed_events(reopened, case["operation_id"])) == 1
+    with patch.object(
+            handoff_module, "_append_once",
+            side_effect=AssertionError("replay wrote a second event")):
+        replay = consume_match_handoff(
+            reopened, handoff["handoff_id"],
+            operation_attempt=replacement["attempt_count"],
+        )
+    assert replay["replayed"] is True
+    assert len(_consumed_events(reopened, case["operation_id"])) == 1
+    reopened.engine.dispose()
+
+
 ROOT = Path(__file__).resolve().parents[2]
 
 
