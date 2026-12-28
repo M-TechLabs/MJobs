@@ -2592,6 +2592,62 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertFalse(profile_b.json()["candidate_scan_truncated"])
         self._assert_no_application_or_operation_side_effect()
 
+    def test_replayed_decision_survives_removed_canonical_job_after_reopen(self):
+        version = self.store.profile("profile-a")["version"]
+        reviewed = self._decision(
+            "profile-a", status="REVIEWED", request_id="removed-job-review",
+            profile_version=version, job_id="job-1",
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        events = self._decision_event_state()
+        self.assertEqual(len(events), 1)
+
+        current_time = [datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)]
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.delete().where(m.matches.c.job_id == "job-1"))
+            connection.execute(m.postings.delete().where(m.postings.c.job_id == "job-1"))
+            connection.execute(m.routes.delete().where(m.routes.c.job_id == "job-1"))
+            connection.execute(m.jobs.delete().where(m.jobs.c.id == "job-1"))
+        before_read = self._read_state()
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: current_time[0],
+        ))
+        self.client = TestClient(app)
+
+        cutoff_replay = self._get("profile-a")
+        self.assertEqual(cutoff_replay.status_code, 200, cutoff_replay.text)
+        self.assertEqual(cutoff_replay.json()["cutoff_start"], "2026-12-14T06:00:00+00:00")
+        self.assertEqual(cutoff_replay.json()["cutoff_end"], "2026-12-15T06:00:00+00:00")
+        self.assertEqual(cutoff_replay.json()["items"], [])
+        replay = self._decision(
+            "profile-a", status="REVIEWED", request_id="removed-job-review",
+            profile_version=version, job_id="job-1",
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), reviewed.json())
+        conflict = self._decision(
+            "profile-a", status="SNOOZED", request_id="removed-job-review",
+            profile_version=version, job_id="job-1",
+            snooze_until="2026-12-15T06:00:00Z",
+        )
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+        self.assertEqual(conflict.json()["detail"]["code"], "DAILY_REVIEW_REQUEST_CONFLICT")
+        new_request = self._decision(
+            "profile-a", status="REVIEWED", request_id="removed-job-new",
+            profile_version=version, job_id="job-1",
+        )
+        self.assertEqual(new_request.status_code, 404, new_request.text)
+        self.assertEqual(
+            new_request.json()["detail"]["code"], "DAILY_REVIEW_JOB_NOT_ELIGIBLE",
+        )
+        self.assertEqual(self._decision_event_state(), events)
+        self.assertEqual(self._read_state(), before_read)
+        self._assert_no_application_or_operation_side_effect()
+
 
 if __name__ == "__main__":
     unittest.main()

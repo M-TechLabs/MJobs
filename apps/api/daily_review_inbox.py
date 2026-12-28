@@ -194,17 +194,18 @@ def record_review_decision(store, profile_id: str, job_id: str, status: str,
                 raise NoResultFound()
             if current_version != expected_profile_version:
                 raise ProfileVersionConflict("Profile changed after the daily inbox was selected")
-            current_job = connection.execute(select(m.jobs.c.id).where(
-                m.jobs.c.id == job_id,
-            ).with_for_update()).scalar_one_or_none()
-            if current_job is None:
-                raise NoResultFound()
         existing = connection.execute(select(m.audit).where(m.audit.c.id == event_id)).mappings().one_or_none()
         if existing is not None:
             if existing["entity_id"] != entity or existing["action"] != "DAILY_REVIEW_DECISION" or any(
                     existing["payload"].get(key) != value for key, value in expected.items()):
                 raise ValueError("Request identifier was already used for different review content")
         else:
+            if expected_profile_version is not None:
+                current_job = connection.execute(select(m.jobs.c.id).where(
+                    m.jobs.c.id == job_id,
+                ).with_for_update()).scalar_one_or_none()
+                if current_job is None:
+                    raise NoResultFound()
             history = connection.execute(select(m.audit.c.payload).where(
                 m.audit.c.entity_id == entity,
                 m.audit.c.action == "DAILY_REVIEW_DECISION",
