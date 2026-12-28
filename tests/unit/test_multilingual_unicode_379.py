@@ -175,6 +175,38 @@ class MultilingualUnicodeTests(unittest.TestCase):
         self.assertFalse(excluded["matched"], excluded)
         self.assertIn("EXCLUDED_KEYWORD", " ".join(excluded["reasons"]))
 
+    def test_unicode_search_prefilter_matches_equivalent_nfc_and_nfd_forms(self):
+        from services.discovery.cheap_prefilter import prefilter_postings
+
+        nfd_job = {
+            **self.job,
+            "title": unicodedata.normalize("NFD", self.job["title"]),
+            "company": unicodedata.normalize("NFD", self.job["company"]),
+            "description": unicodedata.normalize("NFD", self.job["description"]),
+            "skills": [unicodedata.normalize("NFD", skill) for skill in self.job["skills"]],
+            "location": unicodedata.normalize("NFD", self.job["location"]),
+        }
+        criteria = {
+            "include_titles": [unicodedata.normalize("NFC", "Ingeniera de Datos — Análisis")],
+            "required_keywords": [unicodedata.normalize("NFC", "ANÁLISIS DE DATOS")],
+            "exact_phrases": [unicodedata.normalize("NFC", "Compañía Ñandú")],
+        }
+        result = prefilter_postings([nfd_job], criteria)
+        self.assertEqual(result["candidates"], [nfd_job])
+        self.assertEqual(result["rejected"], [])
+        filtered = filter_jobs(result["candidates"], criteria)
+        self.assertEqual(len(filtered), 1)
+        self.assertEqual(filtered[0]["title"], nfd_job["title"])
+        self.assertEqual(filtered[0]["company"], nfd_job["company"])
+        self.assertEqual(filtered[0]["description"], nfd_job["description"])
+
+        excluded = prefilter_postings(
+            [nfd_job],
+            {**criteria, "excluded_keywords": [unicodedata.normalize("NFC", "COMPAÑÍA ÑANDÚ")]},
+        )
+        self.assertEqual(excluded["candidates"], [])
+        self.assertEqual(excluded["rejected"], [nfd_job])
+
 
 if __name__ == "__main__":
     unittest.main()
