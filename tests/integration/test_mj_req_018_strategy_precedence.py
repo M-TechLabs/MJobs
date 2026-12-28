@@ -1947,6 +1947,258 @@ def test_worker_reopen_follows_repeated_approved_replacements_with_scoped_branch
         reopened.engine.dispose()
 
 
+def test_worker_reopen_ranks_active_approved_terminals_by_structured_precedence(
+    tmp_path, monkeypatch,
+):
+    _forbid_browser(monkeypatch)
+    monkeypatch.delenv("MJOBS_BROWSER_COLLECTION_ORIGINS", raising=False)
+    origin = "https://employer.example"
+    store = _fixture_store(
+        tmp_path, "discover-approved-terminal-precedence.db",
+        mode="PERSONAL",
+    )
+    url = str(store.engine.url)
+    try:
+        company_id = identity("company", "employer-example")
+        with store.engine.begin() as connection:
+            connection.execute(insert(m.companies).values(
+                id=company_id,
+                name="Employer Example",
+                domain="employer.example",
+            ))
+            connection.execute(insert(m.company_domains).values(
+                id=identity("company_domain", company_id, "employer.example"),
+                company_id=company_id,
+                domain="employer.example",
+                confidence=0.99,
+                verified=True,
+                verification_method="VERIFIED_EXISTING_DOMAIN",
+                first_seen_at="2026-12-12T00:00:00Z",
+                last_verified_at="2026-12-12T00:00:00Z",
+                evidence=["synthetic:verified-domain"],
+            ))
+        profile_version = store.profile(PROFILE["id"])["version"]
+        obsolete = upsert_company_job_source(
+            store,
+            company_id=company_id,
+            provider="rss",
+            tenant_identifier=company_id,
+            career_url=f"{origin}/careers",
+            feed_url=f"{origin}/jobs.xml",
+            collection_strategy="RSS",
+            enabled=True,
+            discovered_automatically=True,
+            confidence=0.88,
+        )
+        intermediate = upsert_company_job_source(
+            store,
+            company_id=company_id,
+            provider="json_feed",
+            tenant_identifier=company_id,
+            career_url=f"{origin}/careers/intermediate",
+            public_api_url=f"{origin}/jobs-intermediate.json",
+            collection_strategy="PUBLIC_JSON",
+            enabled=False,
+            discovered_automatically=True,
+            confidence=0.88,
+        )
+        structured = upsert_company_job_source(
+            store,
+            company_id=company_id,
+            provider="json_feed",
+            tenant_identifier=company_id,
+            career_url=f"{origin}/careers/structured",
+            public_api_url=f"{origin}/jobs-structured.json",
+            collection_strategy="PUBLIC_JSON",
+            enabled=True,
+            discovered_automatically=True,
+            confidence=0.88,
+        )
+        browser_terminal = upsert_company_job_source(
+            store,
+            company_id=company_id,
+            provider="browser",
+            tenant_identifier="employer-example",
+            career_url=f"{origin}/careers/browser",
+            search_url=f"{origin}/careers/browser",
+            collection_strategy="BROWSER",
+            enabled=True,
+            discovered_automatically=True,
+            confidence=0.88,
+        )
+        request_id = _seed_discovery_request(
+            store, company_id=company_id, source=obsolete, origin=origin,
+        )
+        with store.engine.begin() as connection:
+            connection.execute(
+                m.company_sources.update().where(
+                    m.company_sources.c.id == obsolete["id"],
+                ).values(enabled=False),
+            )
+        _record_migration_approval(
+            store, obsolete["id"], intermediate["id"],
+            timestamp="2026-12-12T00:00:01Z",
+            profile_id=PROFILE["id"],
+            profile_version=profile_version,
+        )
+        _record_migration_approval(
+            store, intermediate["id"], structured["id"],
+            timestamp="2026-12-12T00:00:02Z",
+            profile_id=PROFILE["id"],
+            profile_version=profile_version,
+        )
+        _record_migration_approval(
+            store, intermediate["id"], browser_terminal["id"],
+            timestamp="2026-12-12T00:00:03Z",
+            profile_id=PROFILE["id"],
+            profile_version=profile_version,
+        )
+        operation_id = enqueue_operation(
+            store,
+            "COMPANY_DISCOVER",
+            company_id,
+            {
+                "candidate": {
+                    "company_name": "Employer Example",
+                    "company_website": f"{origin}/",
+                },
+                "fetch_mode": "PUBLIC_HTTPS",
+                "trigger_reason": "HIGH_MATCH_JOB",
+                "profile_id": PROFILE["id"],
+                "profile_version": profile_version,
+                "discovery_request_id": request_id,
+            },
+        )
+    finally:
+        store.engine.dispose()
+
+    def set_enabled(source_states):
+        changed = Store(url)
+        changed.bind_workspace_mode("PERSONAL")
+        try:
+            with changed.engine.begin() as connection:
+                for source, enabled in source_states:
+                    connection.execute(
+                        m.company_sources.update().where(
+                            m.company_sources.c.id == source["id"],
+                        ).values(enabled=enabled),
+                    )
+        finally:
+            changed.engine.dispose()
+
+    def run_discovery():
+        reopened = Store(url)
+        reopened.bind_workspace_mode("PERSONAL")
+        try:
+            with reopened.engine.begin() as connection:
+                connection.execute(
+                    update(m.job_sources).values(last_attempt=None),
+                )
+            client = _OfflinePublicClient({
+                f"{origin}/": '<a href="/careers">Careers</a>',
+                f"{origin}/careers": (
+                    '<script src="https://boards.greenhouse.io/embed/job_board/js?for=employerex">'
+                    "</script>"
+                ),
+            })
+            real_collect = collect_source
+
+            def _offline_collect(
+                s, sid, pid, pv=None, *, check=None, transport=None, **kwargs,
+            ):
+                return real_collect(
+                    s, sid, pid, pv,
+                    check=check,
+                    transport=transport or _structured_transport(
+                        "greenhouse", tenant="employerex",
+                    ),
+                    **kwargs,
+                )
+
+            monkeypatch.setattr(
+                "services.discovery.sources.collect.collect_source",
+                _offline_collect,
+            )
+            result = discover_company_source(
+                reopened,
+                {
+                    "company_name": "Employer Example",
+                    "company_website": f"{origin}/",
+                },
+                client,
+                profile_id=PROFILE["id"],
+                operation_id=operation_id,
+            )
+            sources = {
+                row["id"]: row
+                for row in list_company_job_sources(reopened, company_id)
+            }
+            return result, sources, list(client.requests)
+        finally:
+            reopened.engine.dispose()
+
+    structured_result, structured_sources, requests = run_discovery()
+    assert structured_result["provider"] == "greenhouse"
+    assert requests == [f"{origin}/", f"{origin}/careers"]
+    assert structured_sources[structured["id"]]["enabled"] is True
+    assert structured_sources[browser_terminal["id"]]["enabled"] is True
+    structured_decision = structured_result["strategy_decision"]
+    assert structured_decision["browser_fallback"] == {
+        "configured": False,
+        "eligible": False,
+        "selected": False,
+        "reason": "STRUCTURED_ENDPOINT_PRESENT",
+    }
+    structured_reconciliation = structured_result["strategy_reconciliation"]
+    assert structured_reconciliation["previous_selected"] == {
+        "strategy": "PUBLIC_JSON",
+        "precedence_tier": "PUBLIC_STRUCTURED_JSON",
+        "precedence_order": 4,
+        "documented": False,
+    }
+    assert structured_reconciliation["previous_selected_from"] == "CANDIDATE"
+    assert structured_reconciliation["previous_selection_superseded"] is True
+    assert structured_reconciliation["obsolete_fallback_metadata_cleared"] is False
+    assert structured_reconciliation["cleanup_reason"] is None
+
+    set_enabled(((structured, False), (browser_terminal, True)))
+    fallback_result, fallback_sources, fallback_requests = run_discovery()
+    assert fallback_result["provider"] == "greenhouse"
+    assert fallback_requests == [f"{origin}/", f"{origin}/careers"]
+    assert fallback_sources[structured["id"]]["enabled"] is False
+    assert fallback_sources[browser_terminal["id"]]["enabled"] is True
+    fallback_decision = fallback_result["strategy_decision"]
+    assert fallback_decision["browser_fallback"] == {
+        "configured": False,
+        "eligible": False,
+        "selected": False,
+        "reason": "STRUCTURED_ENDPOINT_PRESENT",
+    }
+    fallback_reconciliation = fallback_result["strategy_reconciliation"]
+    assert fallback_reconciliation["previous_selected"] == {
+        "strategy": "BROWSER",
+        "precedence_tier": "BROWSER_RENDERING",
+        "precedence_order": 6,
+        "documented": False,
+    }
+    assert fallback_reconciliation["previous_selected_from"] == "CANDIDATE"
+    assert fallback_reconciliation["previous_selection_superseded"] is True
+    assert fallback_reconciliation["obsolete_fallback_metadata_cleared"] is True
+    assert (
+        fallback_reconciliation["cleanup_reason"]
+        == "DOCUMENTED_OFFICIAL_API_SELECTED"
+    )
+    assert "browser_fallback.reason" in fallback_reconciliation["cleared_metadata_fields"]
+
+    set_enabled(((structured, True), (browser_terminal, False)))
+    restored_result, restored_sources, restored_requests = run_discovery()
+    assert restored_result["provider"] == "greenhouse"
+    assert restored_requests == [f"{origin}/", f"{origin}/careers"]
+    assert restored_sources[structured["id"]]["enabled"] is True
+    assert restored_sources[browser_terminal["id"]]["enabled"] is False
+    assert restored_result["strategy_reconciliation"] == structured_reconciliation
+
+
 @pytest.mark.parametrize("mismatch", ["profile", "profile_version", "company"])
 def test_worker_reopen_isolates_request_snapshot_by_profile_and_company(
     tmp_path, monkeypatch, mismatch,

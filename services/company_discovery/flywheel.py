@@ -59,6 +59,7 @@ _MAX_LINKED_CAREER_PAGES = 5
 # documentation URL per page; verify it at most once per discovery operation.
 _MAX_FEED_DOCUMENTATION_FETCHES = 1
 _MAX_APPROVED_REPLACEMENT_LINKS = 256
+_MAX_APPROVED_REPLACEMENT_VISITS = 1024
 _DISCOVERY_ENDPOINT_BINDING_ACTION = "COMPANY_SOURCE_ENDPOINT_BOUND"
 _MONITORED_FEED_TYPES = {
     "RSS": {"application/rss+xml", "application/atom+xml"},
@@ -451,18 +452,22 @@ def _recover_saved_strategy_decision(
             initial_rows = approval_rows(source_id)
             if not initial_rows:
                 return None, "none"
-
-            def walk(current_id, current, seen, depth):
+            queue = [(source_id, 0)]
+            visited = {source_id}
+            terminals = []
+            root_applicable = False
+            visits = 0
+            position = 0
+            while position < len(queue):
+                current_id, depth = queue[position]
+                position += 1
+                visits += 1
+                if visits > _MAX_APPROVED_REPLACEMENT_VISITS:
+                    return None, "invalid"
                 rows = approval_rows(current_id)
-                if not rows:
-                    if (current_id != source_id and current is not None
-                            and current["enabled"]
-                            and current["company_id"] == company_id):
-                        return current, "approved"
-                    return None, "invalid"
-                if depth >= _MAX_APPROVED_REPLACEMENT_LINKS:
-                    return None, "invalid"
+                current = load_source(current_id)
                 applicable = False
+                children = []
                 for row in rows:
                     payload = row["payload"]
                     if not isinstance(payload, dict):
@@ -478,7 +483,7 @@ def _recover_saved_strategy_decision(
                             or not replacement_id):
                         applicable = True
                         continue
-                    if replacement_id in seen:
+                    if replacement_id in visited:
                         applicable = True
                         continue
                     candidate = load_source(replacement_id)
@@ -486,28 +491,43 @@ def _recover_saved_strategy_decision(
                             and candidate["company_id"] != company_id):
                         continue
                     applicable = True
-                    successor, approval = walk(
-                        replacement_id, candidate,
-                        seen | {replacement_id}, depth + 1,
-                    )
-                    if successor is not None:
-                        return successor, approval
-                if not applicable:
-                    if current_id == source_id:
-                        return None, "none"
-                    if (current is not None and current["enabled"]
+                    children.append(replacement_id)
+                if current_id == source_id and applicable:
+                    root_applicable = True
+                if not rows or not applicable:
+                    if (current_id != source_id and current is not None
+                            and current["enabled"]
                             and current["company_id"] == company_id):
-                        return current, "approved"
+                        terminals.append(current)
+                    continue
+                if depth >= _MAX_APPROVED_REPLACEMENT_LINKS:
+                    continue
+                for replacement_id in children:
+                    if replacement_id in visited:
+                        continue
+                    visited.add(replacement_id)
+                    queue.append((replacement_id, depth + 1))
+            if not terminals:
+                if not root_applicable:
+                    return None, "none"
                 return None, "invalid"
-
-            successor, approval = walk(
-                source_id, load_source(source_id), {source_id}, 0,
-            )
-            if successor is not None:
-                return successor, approval
-            if approval == "none":
-                return None, "none"
-            return None, "invalid"
+            ranked = []
+            for terminal in terminals:
+                decision = saved_decision_from_source_metadata(
+                    terminal, confirmed_source=terminal,
+                )
+                if decision is None:
+                    continue
+                selected = decision.get("selected") or {}
+                order = selected.get("precedence_order")
+                ranked.append((
+                    order if isinstance(order, int) else 99,
+                    terminal["id"], terminal,
+                ))
+            if not ranked:
+                return None, "invalid"
+            ranked.sort(key=lambda item: (item[0], item[1]))
+            return ranked[0][2], "approved"
 
         contexts = []
 
