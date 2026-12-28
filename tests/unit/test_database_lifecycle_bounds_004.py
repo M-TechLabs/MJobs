@@ -1437,6 +1437,166 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         self.assertEqual(len(self.store.database_bounds._raw_epochs), 0)
         self.assertEqual(self.store.engine.pool.checkedout(), 0)
 
+    def test_abandoned_timeout_late_cleanup_releases_owner_map_and_raw(self):
+        self.store.migrate()
+        with self.store.engine.begin() as connection:
+            connection.exec_driver_sql("create table timed_out_rows (x integer)")
+            connection.exec_driver_sql("insert into timed_out_rows values (1), (2), (3)")
+        close_count_before = self.control.close_count
+        entered = threading.Event()
+        peer_ready = threading.Event()
+        peer_release = threading.Event()
+        peer_outcome = []
+        outer_errors = []
+        outer_values = []
+        outer_holder = {}
+        peer_holder = {}
+        self.addCleanup(peer_release.set)
+        self.addCleanup(self.control.unstall, "fetchone")
+        try:
+            def outer_work():
+                connection = self.store.engine.connect()
+                outer_holder["connection"] = connection
+                raw = connection.connection.dbapi_connection
+                outer_holder["raw"] = raw
+                outer_holder["raw_ref"] = weakref.ref(raw)
+                before = connection.execute(
+                    text("select sum(x) from timed_out_rows"),
+                ).scalar_one()
+                outer_values.append(("before", before))
+                _, release = self.control.stall("fetchone")
+                outer_holder["release"] = release
+                entered.set()
+                try:
+                    return connection.execute(
+                        text("select sum(x) from timed_out_rows"),
+                    ).scalar_one()
+                except BaseException as error:
+                    outer_errors.append((
+                        type(error).__name__, getattr(error, "code", None),
+                    ))
+                    raise
+                finally:
+                    try:
+                        connection.close()
+                    except BaseException:
+                        pass
+
+            started = time.monotonic()
+            try:
+                self.store.run_bounded(outer_work, timeout=.4)
+                self.fail("timed-out scope unexpectedly returned")
+            except DatabaseOperationTimeout as error:
+                self.assertEqual(error.code, "DATABASE_NETWORK_TIMEOUT")
+            self._assert_bounded(started, 1.5)
+            self.assertTrue(entered.wait(2), "timed-out call did not reach its fetch")
+            self.assertEqual(len(self.store.database_bounds._abandoned), 1)
+            self.assertEqual(len(self.store.database_bounds._scope_owners), 1)
+            self.assertEqual(len(self.store.database_bounds._raw_epochs), 1)
+
+            def peer():
+                try:
+                    with self.store.engine.connect() as connection:
+                        outer_holder["peer_reused_old_raw"] = (
+                            connection.connection.dbapi_connection
+                            is outer_holder["raw"]
+                        )
+                        first = sum(connection.execute(
+                            text("select x from timed_out_rows order by x"),
+                        ).scalars().all())
+                        peer_ready.set()
+                        if not peer_release.wait(5):
+                            raise RuntimeError("peer release latch timed out")
+                        second = sum(connection.execute(
+                            text("select x from timed_out_rows order by x"),
+                        ).scalars().all())
+                        peer_outcome.append(("OK", first, second))
+                except BaseException as error:
+                    peer_outcome.append((
+                        "ERROR", type(error).__name__, str(error)[:160],
+                    ))
+
+            peer_thread = threading.Thread(
+                target=peer, name="peer-after-abandoned-timeout", daemon=True,
+            )
+            peer_holder["thread"] = peer_thread
+            peer_thread.start()
+            if not peer_ready.wait(3):
+                raise RuntimeError(
+                    f"peer did not check out a replacement raw: {peer_outcome!r} "
+                    f"pool={self.store.engine.pool.status()!r} "
+                    f"checkedout={self.store.engine.pool.checkedout()}",
+                )
+            self.control.unstall("fetchone")
+            outer_holder["release"].set()
+            pool = self.store.database_bounds._pool_worker
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                with pool._condition:
+                    if not pool._jobs and pool._idle == pool._workers:
+                        break
+                time.sleep(.01)
+            else:
+                self.fail("bounded pool did not finish late timeout cleanup")
+            old_raw_ref = outer_holder["raw_ref"]
+            old_raw = old_raw_ref()
+            self.assertIsNotNone(old_raw)
+            self.assertIsNone(
+                self.store.database_bounds._scope_owner(old_raw),
+                "late timeout cleanup retained scope ownership of the abandoned raw",
+            )
+            self.assertNotIn(
+                id(old_raw), self.store.database_bounds._raw_epochs,
+                "abandoned raw epoch was not released by late timeout cleanup",
+            )
+            self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
+            self.assertEqual(len(self.store.database_bounds._abandoned), 0)
+            self.assertEqual(
+                self.control.close_count, close_count_before + 1,
+                "late timeout cleanup did not close the abandoned raw exactly once",
+            )
+            self.assertFalse(outer_holder.get("peer_reused_old_raw"))
+            self.assertEqual(len(outer_errors), 1)
+            self.assertEqual(
+                outer_errors[0],
+                ("DatabaseOperationTimeout", "DATABASE_NETWORK_TIMEOUT"),
+            )
+            self.assertEqual(outer_values, [("before", 6)])
+            peer_release.set()
+            peer_thread.join(5)
+            self.assertFalse(peer_thread.is_alive())
+            self.assertEqual(peer_outcome, [("OK", 6, 6)])
+            self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
+            self.assertEqual(len(self.store.database_bounds._abandoned), 0)
+            self.assertEqual(len(self.store.database_bounds._raw_epochs), 0)
+            del old_raw
+            outer_holder.pop("connection", None)
+            outer_holder.pop("raw", None)
+            gc.collect()
+            self.assertIsNone(
+                old_raw_ref(),
+                "bounds retained the abandoned raw after late timeout cleanup",
+            )
+        finally:
+            self.control.unstall("fetchone")
+            release = outer_holder.get("release")
+            if release is not None:
+                release.set()
+            peer_release.set()
+            peer_thread = peer_holder.get("thread")
+            if peer_thread is not None:
+                peer_thread.join(5)
+            connection = outer_holder.pop("connection", None)
+            if connection is not None:
+                try:
+                    connection.close()
+                except BaseException:
+                    pass
+        self.assertEqual(len(self.store.database_bounds._abandoned), 0)
+        self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
+        self.assertEqual(len(self.store.database_bounds._raw_epochs), 0)
+        self.assertEqual(self.store.engine.pool.checkedout(), 0)
+
     def test_scope_timeout_does_not_condemn_connection_owned_by_another_caller(self):
         self.store.migrate()
         with self.store.engine.begin() as connection:

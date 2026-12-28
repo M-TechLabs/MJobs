@@ -482,11 +482,10 @@ class DatabaseBounds:
             return
         with self._lock:
             entry = self._raw_epochs.get(id(raw))
-            if entry is None or entry[0] is not raw or entry[1] != epoch:
-                return
-            self._raw_epochs.pop(id(raw), None)
-            self._abandoned_epochs.pop(id(raw), None)
-            self._abandoned.pop(id(raw), None)
+            if entry is not None and entry[0] is raw and entry[1] == epoch:
+                self._raw_epochs.pop(id(raw), None)
+                self._abandoned_epochs.pop(id(raw), None)
+                self._abandoned.pop(id(raw), None)
             owner_entry = self._scope_owners.get(id(raw))
             if owner_entry is not None and owner_entry[1] is scope:
                 self._scope_owners.pop(id(raw), None)
