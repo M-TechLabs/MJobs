@@ -1,0 +1,172 @@
+{
+  "schema_version": 1,
+  "recorded_at_utc": "2026-12-28T00:44:00Z",
+  "requirement_id": "MJ-REQ-004",
+  "issue": 5,
+  "issue_status": "OPEN/PARTIAL; Refs #5, stays open",
+  "result": "PARTIAL",
+  "scope": "Local narrow remediation of reviewer NO-GO msg_b5cdfb8d1bf6 on exact candidate 1ed0c4c674db5068773cbf9e5f52edacc6f6d30f. BoundedCallPool workers now add only SIGALRM to their inherited signal mask; no other signal mask or disposition is changed and no synchronous-fatal exception list exists. The exact original commit, original branch ref, raw NO-GO witness and prior Linux witness artifacts are preserved untouched. No push, scan, label, settings, credential, deployment or remote-head mutation was performed.",
+  "reviewer_no_go": {
+    "message_id": "msg_b5cdfb8d1bf6",
+    "reviewed_exact_candidate": "1ed0c4c674db5068773cbf9e5f52edacc6f6d30f",
+    "reason": "helper masked every valid signal except a fixed partial list that can include synchronous fault signals; fork test exercised only SIGALRM and did not prove broad mask safety"
+  },
+  "base_reconciliation": {
+    "live_protected_main": "02354ee0c7a438a42127c30d3ac776f9a3cb4ff8",
+    "checked_at_utc": "2026-12-28T00:35:33Z",
+    "main_touched_owned_paths_since_base": [],
+    "remediation_code_commit_projection": {
+      "merge_tree_exit": 0,
+      "projected_tree": "f8d9f601d47e1fe362308385f3a3a462457ec42b"
+    },
+    "named_holds_preserved": ["#2299", "#391"],
+    "pr_2257_remote_head_unchanged": "59901750e2b92d52bc7fc111c71265707605c9b0"
+  },
+  "current_candidate": {
+    "branch": "local/pr2257-shard6-fix-v2",
+    "tested_code_commit": "cec4cd6a7350b3876bb56f73dea535d4de07339b",
+    "tested_code_tree": "d9d69de59493983ae08636f16678c13936fcde17",
+    "parent_preserved_original": "1ed0c4c674db5068773cbf9e5f52edacc6f6d30f",
+    "owned_changed_paths": {
+      "packages/domain/sync_bounds.py": "Replace broad _mask_worker_signals with _block_worker_sigalrm that calls pthread_sigmask(SIG_BLOCK, {SIGALRM}) only, preserving all unrelated inherited signal masks.",
+      "tests/unit/test_worker_fork_database_serialization.py": "Keep forked-horse SIGALRM timeout regression and assert exact worker mask equals inherited mask plus SIGALRM only for parent and forked-child pool workers, covering all valid maskable signals plus SIGUSR1/SIGUSR2 controls."
+    }
+  },
+  "preserved_original_and_raw_witness": {
+    "original_commit": "1ed0c4c674db5068773cbf9e5f52edacc6f6d30f",
+    "original_tree": "58702b0701072d9c0fdd32b42af284cb3dce077e",
+    "original_branch_ref": "refs/heads/local/pr2257-shard6-fix",
+    "original_ref_unchanged": true,
+    "raw_no_go_file": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-2257-shard6-remediation-task_586f5f5703f7\\raw-no-go-msg_b5cdfb8d1bf6.txt",
+    "raw_no_go_sha256": "76c4d2b04099a3b3b4f0e16fc2e7e61b8143f4f0354ae1f98637b8fd4068e51a",
+    "manifest_path": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-2257-shard6-remediation-task_586f5f5703f7\\preserved-witness-manifest.json",
+    "manifest_sha256": "d1e946b5f4c750198b3c49fdec9d1e6c07b671e715e8628469b2f8f0620b53f4",
+    "prior_linux_report": {
+      "path": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-2257-shard6-task_ce9d8198c20d\\report-shard6-task_ce9d8198c20d.md",
+      "sha256": "0f55e537756e19c0f7696cbb8a4fe8737a081544bcbecb5ee52ba24d81907fe5"
+    },
+    "prior_linux_junit": {
+      "path": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-2257-local-ci-repo\\outputs\\local-ci\\artifacts\\20261228T001722Z-integration-direct\\outputs\\ci\\integration-6.xml",
+      "sha256": "bc37b1e8a742c64e16d6c57401c238fb95f31604197585cffbb595b21981d3e1"
+    }
+  },
+  "tests": {
+    "lock_matched_interpreter": {
+      "python": "3.12.10",
+      "path": "C:/Users/Dylan/AppData/Local/Temp/mjobs-295-ctx25b267da/Scripts/python.exe",
+      "pytest": "9.0.3",
+      "sqlalchemy": "2.1.1",
+      "rq": "2.12.0",
+      "redis": "8.1.0",
+      "requirements_pins_matched": "60/60",
+      "pip_check": "clean"
+    },
+    "windows_targeted": {
+      "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_worker_fork_database_serialization.py tests/unit/test_database_lifecycle_bounds_004.py",
+      "result": "PASS",
+      "summary": "19 passed, 3 skipped (POSIX-only signal tests on Windows), 15 subtests passed in 6.25s",
+      "log_path": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-2257-shard6-remediation-task_586f5f5703f7\\windows-focused-tests.log",
+      "log_sha256": "9b5bb9f5c23d47e85b4559595e04e6ab6c0378d9fd12fc7efd7b09165ef17630"
+    },
+    "linux_redis_bounded_route": {
+      "route": "tools.dev.local_ci direct-dind integration with focused diagnostic test selection in an isolated temp clone and isolated temporary LOCALAPPDATA",
+      "slot_coordination": "Exclusive #1888 slot explicitly released by owner msg_221db85be000; owner session later ended; pre-admission audit confirmed no overlapping owned run",
+      "owned_paths": {
+        "task_root": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-2257-shard6-remediation-task_586f5f5703f7",
+        "temp_clone": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-2257-shard6-remediation-task_586f5f5703f7\\local-ci-repo",
+        "isolated_localappdata": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-2257-shard6-remediation-task_586f5f5703f7\\local-ci-env"
+      },
+      "temp_clone_head": "cec4cd6a7350b3876bb56f73dea535d4de07339b",
+      "temp_clone_tree": "d9d69de59493983ae08636f16678c13936fcde17",
+      "pre_admission": {
+        "snapshot_path": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-2257-shard6-remediation-task_586f5f5703f7\\pre-admission-remediation.json",
+        "snapshot_sha256": "e38e6e9cffb44d775455521178f52231b5f20cf7f991503270a10205b28f3bca",
+        "guard_audit_rows": 0,
+        "local_ci_containers": 0,
+        "local_ci_networks": 0,
+        "runner_image_id": "sha256:cc174e97c3cf6a642a6cf162cd3d7a81a2aba6aa2d1b01e8378d415b8b3aff0a",
+        "dind_image_id": "sha256:5543832f8893ff210dad88a860f4ecdeaafd4afec7500d926a9c05cab8c4fd69",
+        "free_gib": 19.51,
+        "committed_pct": 70.24,
+        "cpu_load_pct": 38.0,
+        "disk_free_gib": 202.96
+      },
+      "owned_fixture_verification": {
+        "token": "6e28a2933fa7",
+        "labels": "com.mjobs.local-ci.owner=local-ci, job=integration, token=6e28a2933fa7, expires=1798421924",
+        "job_container": "2 CPUs / 4 GiB / pids 2048 / restart no / no host Docker socket mount",
+        "private_dind": "2 CPUs / 4 GiB / restart no / private owned bridge network",
+        "services": [
+          "redis:7 sha256:a2b507fe6b2e82fcb18886555c8366638942bc435c61b4d93d76296dd34ae500 healthy, cmd [redis-server], loopback 127.0.0.1:6379->6379, 1 CPU / 512 MiB / pids 256 / no-new-privileges / restart no",
+          "postgres:17 sha256:4b444e65387d720c34e85ca9a6ae6b1c232d0d02d23f874dbaf8779a34c35359 healthy, cmd [postgres], loopback 127.0.0.1:5432->5432, 1 CPU / 512 MiB / pids 256 / no-new-privileges / restart no"
+        ]
+      },
+      "command": "python -m tools.dev.local_ci integration --shard 6 --image mtl-local-runner:ubuntu-2404-10 --dind-image mtl-local-dind:27-2",
+      "diagnostic_only_workflow_step": "Temp clone workflow step narrowed to the focused selection below; no workflow change is part of the committed candidate.",
+      "selected_tests": [
+        "tests/integration/test_signal_mask_remediation_2257.py (temp diagnostic: narrow vs old broad control and forked timeout; source hash below)",
+        "tests/unit/test_worker_fork_database_serialization.py",
+        "tests/unit/test_database_lifecycle_bounds_004.py",
+        "tests/integration/test_source_trust_construction_recovery_004.py",
+        "tests/integration/test_aggregator_bootstrap_postgres.py::PostgresSessionTimeoutCapTests"
+      ],
+      "result": "PASS",
+      "exit_code": 0,
+      "elapsed_seconds": 185.906,
+      "pytest_summary": "25 passed, 19 subtests passed in 101.59s",
+      "junit": {
+        "path": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-2257-shard6-remediation-task_586f5f5703f7\\local-ci-repo\\outputs\\local-ci\\artifacts\\20261228T003833Z-integration-direct\\outputs\\ci\\integration-6.xml",
+        "sha256": "50a0de176dfd8166ae152f3dce7296510d387528a01b72031abff5c9ba291f4a",
+        "tests_including_subtests": 44,
+        "failures": 0,
+        "errors": 0,
+        "skipped": 0
+      },
+      "report": {
+        "path": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-2257-shard6-remediation-task_586f5f5703f7\\local-ci-remediation-report.json",
+        "sha256": "f9918cc507099b8350402b621dd57c73496463d0ce43e62ff45b28af4b36f3f8",
+        "head": "cec4cd6a7350b3876bb56f73dea535d4de07339b"
+      },
+      "log": {
+        "path": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-2257-shard6-remediation-task_586f5f5703f7\\local-ci-remediation.log",
+        "sha256": "45ec67c05c88f68f6c348e503ab7e3495770c594efa6b08bbec43291f2dcf0ae"
+      },
+      "diagnostic_probe": {
+        "source_path": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-2257-shard6-remediation-task_586f5f5703f7\\probe_signal_mask.py",
+        "source_sha256": "4c57143ef493120bca3168b4390143dc1a729e57966e0f6ff3a51cb6681185b2",
+        "test_path": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-2257-shard6-remediation-task_586f5f5703f7\\probe_signal_mask_test.py",
+        "test_sha256": "e7ef396d49fff89ccf55ccee9a538e2191b97c33491e44a61f3b5ced086c9f59",
+        "result": "PASS in bounded Linux/Redis job (test_exact_mask_preservation_and_fork_timeout_baseline_control, 0.829s): narrow mode exact_sigalrm_only true with added == [SIGALRM], removed == [], unrelated_changed == [], SIGUSR1 inherited blocked, SIGUSR2 inherited unblocked; old broad-mask control produced unrelated changes; forked child worker exact mask inherited+SIGALRM only and pending SIGALRM fired only after main unblocked."
+      },
+      "actual_fork_timeout_behavior": "tests/integration/test_source_trust_construction_recovery_004.py::SourceTrustConstructionRecovery004Tests::test_cold_ssl_constructor_is_hard_timed_out_then_durably_requeued passed inside the bounded Linux/Redis job in 91.888s, exercising the real RQ fork/hard-timeout monitor path.",
+      "post_run_cleanup": {
+        "utc": "2026-12-28T00:41:53Z",
+        "snapshot_path": "C:\\Users\\Dylan\\AppData\\Local\\Temp\\mjobs-2257-shard6-remediation-task_586f5f5703f7\\post-cleanup-remediation.json",
+        "snapshot_sha256": "24e9b7a1e8855602919671f8588a0b8aedf3e7cf3e1462878c6c6be948a864c0",
+        "owned_containers": 0,
+        "owned_networks": 0,
+        "token_containers": 0,
+        "token_networks": 0,
+        "local_ci_processes": 0,
+        "guard_audit_rows": 0,
+        "free_gib": 11.07,
+        "committed_pct": 80.79,
+        "disk_free_gib": 203.1
+      }
+    }
+  },
+  "gated_pr_eligibility": {
+    "status": "NOT_YET_ELIGIBLE",
+    "fresh_independent_review": "Required on final exact local head; original 1ed0c4c NO-GO remains preserved and only fresh independent review can clear the remediation.",
+    "exact_head_one_use_scan": "NOT_RUN; requires fresh temporary clone and explicit one-use grant; no local Gitleaks binary or scan performed.",
+    "hosted_ci": "Do not rerun either failed hosted head; a fresh candidate requires separate publication authorization, push, fresh required CI and gates.",
+    "remote_head_unchanged": "59901750e2b92d52bc7fc111c71265707605c9b0",
+    "publication": "No push, scan, label, settings, credential, deployment, external submission or unrelated resource mutation performed.",
+    "named_holds_preserved": ["#2299", "#391"]
+  },
+  "limitations": [
+    "Targeted tests only; full suite was not run locally.",
+    "Linux/Redis run used a focused diagnostic workflow step in an isolated temp clone rather than the full shard-6 selection; engine, images, loopback services, resource limits, labels and cleanup were the documented local_ci direct-dind route.",
+    "Fresh independent review, one-use exact-head scan, hosted CI and publication remain gated and unperformed."
+  ]
+}
