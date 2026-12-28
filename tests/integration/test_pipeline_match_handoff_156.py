@@ -117,6 +117,11 @@ def _seed_workspace(url, registry):
     else:
         # Opt-in PostgreSQL fixtures use an isolated applied schema in tests;
         # production and deployment still use versioned Alembic migrations.
+        from packages.persistence import (  # noqa: F401
+            ats_compatibility, job_decision_briefs,
+            profile_section_recommendations, resume_impact, resume_outcomes,
+            resume_workspace,
+        )
         m.metadata.create_all(store.engine)
     store.bind_workspace_mode("FIXTURE")
     profile = deepcopy(PROFILE)
