@@ -226,25 +226,53 @@ def _preferred_route_identities(connection, company_id):
     return {identity for (_, identity), preferred in latest.items() if preferred}
 
 
-def _resolution_route(connection, company_id, keep_routes, drop_routes):
+def _preserved_review_route_ids(jobs, routes_by_id):
+    """Return existing route-review targets that survive this merge."""
+    preserved = set()
+    for job in jobs:
+        attributes = job.get("attributes")
+        if not isinstance(attributes, dict):
+            continue
+        resolution = attributes.get("source_resolution")
+        if (not isinstance(resolution, dict)
+                or resolution.get("route_review_required") is not True):
+            continue
+        route_id = resolution.get("preserved_route_id")
+        if isinstance(route_id, str) and route_id in routes_by_id:
+            preserved.add(route_id)
+    return preserved
+
+
+def _resolution_route(connection, company_id, keep_routes, drop_routes,
+                      *, preserved_route_ids=()):
     """Choose one existing route for canonical value resolution.
 
     ``resolve_job_values`` requires either a collector-owned route whose id is
     the job id or exactly one saved route. A surviving job with opaque route
-    ids may have several routes, including a user-preferred one; expose the
-    user-preferred/active/most-authoritative route while the others are
-    restored and the loser's routes attached afterwards.
+    ids may have several routes, including a user-preferred one. A route that
+    was already under review stays the representative so merging cannot clear
+    its preserved target or reroute a pinned application; otherwise expose the
+    user-preferred/active/most-authoritative route while restoring the others
+    and attaching the loser's routes afterwards.
     """
-    candidates = list(keep_routes) or list(drop_routes)
+    all_routes = {
+        row["id"]: row for row in (*keep_routes, *drop_routes)
+    }
+    preserved = [
+        all_routes[route_id] for route_id in sorted(preserved_route_ids)
+        if route_id in all_routes
+    ]
+    candidates = preserved or list(keep_routes) or list(drop_routes)
     if not candidates:
         return None
-    preferred = _preferred_route_identities(connection, company_id)
-    matching = [
-        row for row in candidates
-        if (row.get("provider"), row.get("tenant")) in preferred
-    ]
-    if matching:
-        candidates = matching
+    if not preserved:
+        preferred = _preferred_route_identities(connection, company_id)
+        matching = [
+            row for row in candidates
+            if (row.get("provider"), row.get("tenant")) in preferred
+        ]
+        if matching:
+            candidates = matching
     route_ids = [row["id"] for row in candidates]
     in_use = set(connection.execute(select(m.applications.c.route_id).where(
         m.applications.c.route_id.in_(route_ids))).scalars())
@@ -407,6 +435,10 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
         m.routes.c.job_id == keep)).mappings()]
     drop_routes = [dict(row) for row in connection.execute(select(m.routes).where(
         m.routes.c.job_id == drop)).mappings()]
+    preserved_review_routes = _preserved_review_route_ids(
+        (locked[keep], locked[drop]),
+        {row["id"]: row for row in (*keep_routes, *drop_routes)},
+    )
     moved_routes = len(drop_routes)
     moved_applications = connection.execute(select(func.count()).select_from(
         m.applications).where(m.applications.c.job_id == drop)).scalar_one()
@@ -443,13 +475,15 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
             m.postings, m.postings.c.id == m.posting_value_candidates.c.posting_id)
     ).where(m.postings.c.job_id == keep)).scalar_one()
     if has_candidates:
-        if any(row["id"] == keep for row in keep_routes):
+        if not preserved_review_routes and any(
+                row["id"] == keep for row in keep_routes):
             connection.execute(update(m.routes).where(
                 m.routes.c.job_id == drop).values(job_id=keep))
             resolve_job_values(connection, keep, at=at, seen_at=at, profile=None)
         else:
             representative = _resolution_route(
-                connection, company_id, keep_routes, drop_routes)
+                connection, company_id, keep_routes, drop_routes,
+                preserved_route_ids=preserved_review_routes)
             if representative is None:
                 resolve_job_values(connection, keep, at=at, seen_at=at, profile=None)
             else:
