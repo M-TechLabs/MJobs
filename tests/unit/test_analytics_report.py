@@ -711,6 +711,65 @@ class AnalyticsReportTests(unittest.TestCase):
             "value": 0.0, "numerator": 0, "denominator": 1,
         })
 
+    def test_report_bounds_deep_discovery_match_and_salary_queries(self):
+        timestamp = (self.now - timedelta(days=1)).isoformat()
+        profile = self.store.profile("profile-a")
+        jobs, discoveries, matches = [], [], []
+        for index in range(520):
+            job_id = f"deep-job-{index:04d}"
+            jobs.append({
+                "id": job_id, "company_id": "company-a",
+                "requisition": f"deep-req-{index:04d}",
+                "title": f"Deep Role {index:04d}",
+                "description": "Synthetic deep read fixture",
+                "skills": [], "location": "Remote", "remote_type": "REMOTE",
+                "attributes": {},
+            })
+            discoveries.append({
+                "id": f"deep-discovery-{index:04d}", "entity_id": "profile-a",
+                "action": "JOB_DISCOVERED", "payload": {"job_id": job_id},
+                "timestamp": timestamp,
+            })
+            matches.append({
+                "id": f"deep-match-{index:04d}", "job_id": job_id,
+                "profile_id": "profile-a", "profile_version": profile["version"],
+                "score": 50.0, "missing": [], "components": {},
+            })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), jobs)
+            connection.execute(m.audit.insert(), discoveries)
+            connection.execute(m.matches.insert(), matches)
+        statements = []
+
+        def capture(_connection, _cursor, statement, parameters, _context, _many):
+            if statement.lstrip().upper().startswith("SELECT"):
+                statements.append((statement.lower(), parameters))
+
+        event.listen(self.store.engine, "before_cursor_execute", capture)
+        self.addCleanup(event.remove, self.store.engine, "before_cursor_execute", capture)
+        response = self.client.get("/profiles/profile-a/analytics", params={"days": 30})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()
+        self.assertEqual(report["jobs"]["total"], 524)
+        self.assertEqual(report["average_match"], {"value": 50.0, "sample_size": 524})
+        self.assertEqual(report["salary_distribution"][0]["sample_size"], 3)
+        for table in ("from audit_events", "from job_matches", "from canonical_jobs"):
+            selects = [
+                (statement, parameters) for statement, parameters in statements
+                if table in statement
+            ]
+            self.assertTrue(selects, table)
+            for statement, parameters in selects:
+                self.assertTrue(
+                    any(token in statement for token in (
+                        "limit", "group by", "count(", "row_number() over",
+                    )),
+                    statement,
+                )
+                if table in ("from job_matches", "from canonical_jobs"):
+                    self.assertLessEqual(len(parameters or ()), 510, statement)
+
     def test_report_ties_sampled_confirmation_count_to_eligible_sample(self):
         timestamp = (self.now - timedelta(days=1)).isoformat()
         self._insert_bulk_applications(10_001, timestamp)

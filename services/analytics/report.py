@@ -25,6 +25,7 @@ _MAX_SALARY_ROWS = 100
 _MAX_APPLICATION_ROWS = 10_000
 _TRACKING_TARGETS = ("MOCK", "REAL", "EXTERNAL_REPORTED")
 _TRACKING_BATCH_ROWS = 500
+_READ_BATCH_ROWS = 500
 
 
 def _timestamp(value: object) -> datetime | None:
@@ -98,7 +99,8 @@ def _daily_counts_from_map(counts: dict[str, int], first_day: date, days: int) -
 
 
 def _salary_distribution(jobs: Iterable[dict]) -> tuple[list[dict], int]:
-    grouped: dict[tuple[str, str], list[float]] = defaultdict(list)
+    seen_groups: set[tuple[str, str]] = set()
+    grouped: dict[tuple[str, str], list[float]] = {}
     for row in jobs:
         attributes = row.get("attributes") or {}
         if not isinstance(attributes, dict):
@@ -112,9 +114,19 @@ def _salary_distribution(jobs: Iterable[dict]) -> tuple[list[dict], int]:
         period = attributes.get("salary_period")
         currency = currency.strip().upper() if isinstance(currency, str) and currency.strip() else "UNKNOWN"
         period = period.strip().upper() if isinstance(period, str) and period.strip() else "UNKNOWN"
-        grouped[(currency, period)].append(sample)
+        key = (currency, period)
+        seen_groups.add(key)
+        if key in grouped:
+            grouped[key].append(sample)
+        elif len(grouped) < _MAX_SALARY_ROWS:
+            grouped[key] = [sample]
+        else:
+            largest = max(grouped)
+            if key < largest:
+                del grouped[largest]
+                grouped[key] = [sample]
     rows = []
-    for currency, period in sorted(grouped)[:_MAX_SALARY_ROWS]:
+    for currency, period in sorted(grouped):
         samples = grouped[(currency, period)]
         rows.append({
             "currency": currency,
@@ -124,7 +136,7 @@ def _salary_distribution(jobs: Iterable[dict]) -> tuple[list[dict], int]:
             "median": _median(samples),
             "maximum": max(samples),
         })
-    return rows, len(grouped)
+    return rows, len(seen_groups)
 
 
 def _global_source_expression(connection):
@@ -405,18 +417,41 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
     job_discoveries: dict[str, datetime] = {}
 
     with store.engine.connect() as connection:
-        for row in connection.execute(select(m.audit.c.timestamp, m.audit.c.payload).where(
+        last_timestamp = None
+        last_id = None
+        while True:
+            discovery_query = select(
+                m.audit.c.id, m.audit.c.timestamp, m.audit.c.payload,
+            ).where(
                 m.audit.c.entity_id == profile_id,
                 m.audit.c.action == "JOB_DISCOVERED",
                 m.audit.c.timestamp >= query_start,
-                m.audit.c.timestamp <= query_end)).mappings():
-            occurred = _timestamp(row["timestamp"])
-            payload = row["payload"]
-            job_id = payload.get("job_id") if isinstance(payload, dict) else None
-            if occurred and start <= occurred <= end and isinstance(job_id, str) and job_id:
-                previous = job_discoveries.get(job_id)
-                if previous is None or occurred < previous:
-                    job_discoveries[job_id] = occurred
+                m.audit.c.timestamp <= query_end,
+            )
+            if last_id is not None:
+                discovery_query = discovery_query.where(or_(
+                    m.audit.c.timestamp > last_timestamp,
+                    and_(m.audit.c.timestamp == last_timestamp,
+                         m.audit.c.id > last_id),
+                ))
+            rows = connection.execute(
+                discovery_query.order_by(m.audit.c.timestamp, m.audit.c.id)
+                .limit(_READ_BATCH_ROWS)
+            ).mappings().all()
+            if not rows:
+                break
+            for row in rows:
+                occurred = _timestamp(row["timestamp"])
+                payload = row["payload"]
+                job_id = payload.get("job_id") if isinstance(payload, dict) else None
+                if occurred and start <= occurred <= end and isinstance(job_id, str) and job_id:
+                    previous = job_discoveries.get(job_id)
+                    if previous is None or occurred < previous:
+                        job_discoveries[job_id] = occurred
+            last_timestamp = rows[-1]["timestamp"]
+            last_id = rows[-1]["id"]
+            if len(rows) < _READ_BATCH_ROWS:
+                break
 
         job_ids = set(job_discoveries)
         job_times = list(job_discoveries.values())
@@ -509,19 +544,58 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
         salary_distribution = []
         salary_total = 0
         if job_ids:
-            with connection.execute(
-                select(m.jobs.c.id, m.jobs.c.attributes)
-                .where(m.jobs.c.id.in_(job_ids))
-                .execution_options(yield_per=500)
-            ) as result:
-                salary_distribution, salary_total = _salary_distribution(
-                    dict(row) for row in result.mappings()
-                )
-        match_rows = list(connection.execute(select(
-            m.matches.c.job_id, m.matches.c.score,
-        ).where(m.matches.c.profile_id == profile_id,
-                m.matches.c.profile_version == profile["version"],
-                m.matches.c.job_id.in_(job_ids))).mappings()) if job_ids else []
+            ordered_job_ids = sorted(job_ids)
+
+            def salary_rows():
+                for offset in range(0, len(ordered_job_ids), _READ_BATCH_ROWS):
+                    batch = ordered_job_ids[offset:offset + _READ_BATCH_ROWS]
+                    with connection.execute(
+                        select(m.jobs.c.id, m.jobs.c.attributes)
+                        .where(m.jobs.c.id.in_(batch))
+                        .order_by(m.jobs.c.id)
+                        .limit(_READ_BATCH_ROWS)
+                        .execution_options(yield_per=_READ_BATCH_ROWS)
+                    ) as result:
+                        for row in result.mappings():
+                            yield dict(row)
+
+            salary_distribution, salary_total = _salary_distribution(salary_rows())
+            match_scores = []
+            seen_match_jobs = set()
+            for offset in range(0, len(ordered_job_ids), _READ_BATCH_ROWS):
+                batch = ordered_job_ids[offset:offset + _READ_BATCH_ROWS]
+                last_job = None
+                last_match_id = None
+                while True:
+                    match_query = select(
+                        m.matches.c.id, m.matches.c.job_id, m.matches.c.score,
+                    ).where(
+                        m.matches.c.profile_id == profile_id,
+                        m.matches.c.profile_version == profile["version"],
+                        m.matches.c.job_id.in_(batch),
+                    )
+                    if last_match_id is not None:
+                        match_query = match_query.where(or_(
+                            m.matches.c.job_id > last_job,
+                            and_(m.matches.c.job_id == last_job,
+                                 m.matches.c.id > last_match_id),
+                        ))
+                    match_rows = connection.execute(
+                        match_query.order_by(m.matches.c.job_id, m.matches.c.id)
+                        .limit(_READ_BATCH_ROWS)
+                    ).mappings().all()
+                    if not match_rows:
+                        break
+                    for row in match_rows:
+                        if row["score"] is not None and row["job_id"] not in seen_match_jobs:
+                            seen_match_jobs.add(row["job_id"])
+                            match_scores.append(float(row["score"]))
+                    last_job = match_rows[-1]["job_id"]
+                    last_match_id = match_rows[-1]["id"]
+                    if len(match_rows) < _READ_BATCH_ROWS:
+                        break
+        else:
+            match_scores = []
 
         source_expression, valid_source = _global_source_expression(connection)
         source_effectiveness, source_total, globally_attributed_count = _bounded_source_attribution(
@@ -545,7 +619,7 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
                 application_job_ids=application_job_ids,
             )
         )
-    score_values = _measured_match_scores(match_rows)
+    score_values = match_scores
     source_truncated = source_total > _MAX_SOURCE_ROWS
     company_source_truncated = company_source_total > _MAX_SOURCE_ROWS
     salary_truncated = salary_total > _MAX_SALARY_ROWS
