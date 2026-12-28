@@ -343,10 +343,7 @@ class _FormMetadataParser(HTMLParser):
             control.update(self._context.metadata_for(control))
         duplicate_ids = {
             element_id for element_id, occurrences in self.id_occurrences.items()
-            if len([
-                item for item in occurrences
-                if item.get("kind") != "disabled_control"
-            ]) > 1
+            if len(occurrences) > 1
             and any(item["kind"] == "control" for item in occurrences)
         }
         for index, control in enumerate(self.controls):

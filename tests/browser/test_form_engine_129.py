@@ -244,6 +244,100 @@ class FormEngine129BrowserTests(unittest.TestCase):
             finally:
                 browser.close()
 
+    def test_static_duplicate_label_targets_match_real_dom_ownership_and_fail_closed(self):
+        from services.applications.adapters.generic_html import GenericHTMLApplicationAdapter
+        from services.applications.form_review import analyze_form_html
+
+        cases = (
+            (
+                "disabled-first",
+                '<form id="application">'
+                '<fieldset disabled><legend>Archived contact</legend>'
+                '<label for="contact">Social Security number</label>'
+                '<input id="contact" name="archived_contact" type="text"></fieldset>'
+                '<fieldset><legend>Current contact</legend>'
+                '<label for="contact">Email</label>'
+                '<input id="contact" name="current_contact" type="text" '
+                'aria-label="Current contact"></fieldset>'
+                '</form>',
+                [
+                    {"name": "archived_contact", "disabled": True,
+                     "labels": ["Social Security number", "Email"]},
+                    {"name": "current_contact", "disabled": False, "labels": []},
+                ],
+                "AMBIGUOUS_FIELD",
+            ),
+            (
+                "enabled-first",
+                '<form id="application">'
+                '<fieldset><legend>Current contact</legend>'
+                '<label for="contact">Email</label>'
+                '<input id="contact" name="current_contact" type="text"></fieldset>'
+                '<fieldset disabled><legend>Archived contact</legend>'
+                '<label for="contact">Social Security number</label>'
+                '<input id="contact" name="archived_contact" type="text"></fieldset>'
+                '</form>',
+                [
+                    {"name": "current_contact", "disabled": False,
+                     "labels": ["Email", "Social Security number"]},
+                    {"name": "archived_contact", "disabled": True, "labels": []},
+                ],
+                "SENSITIVE_FIELD",
+            ),
+        )
+        with sync_playwright() as playwright:
+            browser = playwright.chromium.launch(headless=True)
+            try:
+                page = browser.new_page()
+                for name, markup, ownership, review_reason in cases:
+                    with self.subTest(case=name):
+                        page.set_content(
+                            f"<!doctype html><html><body>{markup}</body></html>",
+                            wait_until="load",
+                        )
+                        observed = page.evaluate(
+                            """() => Array.from(
+                              document.querySelectorAll('input,select,textarea')
+                            ).map(element => ({
+                              name: element.name,
+                              disabled: element.matches(':disabled'),
+                              labels: Array.from(element.labels || [])
+                                .map(label => label.textContent.trim()),
+                            }))"""
+                        )
+                        self.assertEqual(observed, ownership)
+                        review = analyze_form_html(
+                            "greenhouse", markup, route_url=GREENHOUSE_ROUTE,
+                        )
+                        self.assertEqual(review["status"], "REVIEW_REQUIRED")
+                        self.assertEqual(
+                            review["reason"], "AMBIGUOUS_CONTROL_IDENTITY",
+                        )
+                        self.assertEqual(
+                            [field["review_reason"] for field in review["fields"]],
+                            [review_reason],
+                        )
+                        generic = GenericHTMLApplicationAdapter().analyze_form(
+                            markup,
+                        )
+                        self.assertEqual(generic["status"], "UNKNOWN")
+                        self.assertEqual(
+                            generic["reason"], "AMBIGUOUS_CONTROL_IDENTITY",
+                        )
+                        self.assertEqual(
+                            [field["review_reason"]
+                             for field in generic["fields"]],
+                            [review_reason],
+                        )
+                        self.assertNotIn(
+                            "Social Security number", json.dumps(review),
+                        )
+                        self.assertNotIn(
+                            "Social Security number", json.dumps(generic),
+                        )
+            finally:
+                browser.close()
+
     def test_connected_review_flow_classifies_via_context_and_suppresses_text(self):
         self.assertTrue((ROOT / "apps/web/dist/index.html").is_file(),
                         "Build apps/web before running connected browser review test")

@@ -959,7 +959,7 @@ class ApplicationFormReviewTests(unittest.TestCase):
             analyze_form_html("greenhouse", in_form, route_url=self.route_url),
             {
                 "status": "REVIEW_REQUIRED",
-                "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+                "reason": "AMBIGUOUS_CONTROL_IDENTITY",
                 "fields": [
                     {
                         "id": "answer", "name": "answer", "type": "text",
@@ -967,11 +967,58 @@ class ApplicationFormReviewTests(unittest.TestCase):
                     },
                     {
                         "id": "active", "name": "active", "type": "text",
-                        "required": False, "review_reason": None,
+                        "required": False, "review_reason": "AMBIGUOUS_FIELD",
                     },
                 ],
             },
         )
+
+    def test_duplicate_label_targets_across_enabled_and_disabled_fieldsets_fail_closed(self):
+        disabled_first = (
+            '<form id="application">'
+            '<fieldset disabled><legend>Archived contact</legend>'
+            '<label for="contact">Social Security number</label>'
+            '<input id="contact" name="archived_contact" type="text"></fieldset>'
+            '<fieldset><legend>Current contact</legend>'
+            '<label for="contact">Email</label>'
+            '<input id="contact" name="current_contact" type="text" '
+            'aria-label="Current contact"></fieldset>'
+            '</form>'
+        )
+        self.assertEqual(
+            analyze_form_html(
+                "greenhouse", disabled_first, route_url=self.route_url,
+            ),
+            {
+                "status": "REVIEW_REQUIRED",
+                "reason": "AMBIGUOUS_CONTROL_IDENTITY",
+                "fields": [{
+                    "id": "contact", "name": "current_contact", "type": "text",
+                    "required": False, "review_reason": "AMBIGUOUS_FIELD",
+                }],
+            },
+        )
+
+        enabled_first = (
+            '<form id="application">'
+            '<fieldset><legend>Current contact</legend>'
+            '<label for="contact">Email</label>'
+            '<input id="contact" name="current_contact" type="text"></fieldset>'
+            '<fieldset disabled><legend>Archived contact</legend>'
+            '<label for="contact">Social Security number</label>'
+            '<input id="contact" name="archived_contact" type="text"></fieldset>'
+            '</form>'
+        )
+        report = analyze_form_html(
+            "greenhouse", enabled_first, route_url=self.route_url,
+        )
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["reason"], "AMBIGUOUS_CONTROL_IDENTITY")
+        self.assertEqual(
+            [field["review_reason"] for field in report["fields"]],
+            ["SENSITIVE_FIELD"],
+        )
+        self.assertNotIn("Social Security number", json.dumps(report))
 
     def test_nearby_text_does_not_cross_into_another_fields_wrapper(self):
         wrapped = (

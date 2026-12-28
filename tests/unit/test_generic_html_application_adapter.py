@@ -724,8 +724,8 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
             '</form>'
         )
         self.assertEqual(self.adapter.analyze_form(in_form), {
-            "status": "REVIEW_REQUIRED",
-            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "status": "UNKNOWN",
+            "reason": "AMBIGUOUS_CONTROL_IDENTITY",
             "fields": [
                 {
                     "id": "answer", "name": "answer", "type": "text",
@@ -733,10 +733,50 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
                 },
                 {
                     "id": "active", "name": "active", "type": "text",
-                    "required": False, "review_reason": "UNKNOWN_QUESTION",
+                    "required": False, "review_reason": "AMBIGUOUS_FIELD",
                 },
             ],
         })
+
+    def test_duplicate_label_targets_across_enabled_and_disabled_fieldsets_fail_closed(self):
+        disabled_first = (
+            '<form id="application">'
+            '<fieldset disabled><legend>Archived contact</legend>'
+            '<label for="contact">Social Security number</label>'
+            '<input id="contact" name="archived_contact" type="text"></fieldset>'
+            '<fieldset><legend>Current contact</legend>'
+            '<label for="contact">Email</label>'
+            '<input id="contact" name="current_contact" type="text" '
+            'aria-label="Current contact"></fieldset>'
+            '</form>'
+        )
+        self.assertEqual(self.adapter.analyze_form(disabled_first), {
+            "status": "UNKNOWN",
+            "reason": "AMBIGUOUS_CONTROL_IDENTITY",
+            "fields": [{
+                "id": "contact", "name": "current_contact", "type": "text",
+                "required": False, "review_reason": "AMBIGUOUS_FIELD",
+            }],
+        })
+
+        enabled_first = (
+            '<form id="application">'
+            '<fieldset><legend>Current contact</legend>'
+            '<label for="contact">Email</label>'
+            '<input id="contact" name="current_contact" type="text"></fieldset>'
+            '<fieldset disabled><legend>Archived contact</legend>'
+            '<label for="contact">Social Security number</label>'
+            '<input id="contact" name="archived_contact" type="text"></fieldset>'
+            '</form>'
+        )
+        report = self.adapter.analyze_form(enabled_first)
+        self.assertEqual(report["status"], "UNKNOWN")
+        self.assertEqual(report["reason"], "AMBIGUOUS_CONTROL_IDENTITY")
+        self.assertEqual(
+            [field["review_reason"] for field in report["fields"]],
+            ["SENSITIVE_FIELD"],
+        )
+        self.assertNotIn("Social Security number", json.dumps(report))
 
 
 if __name__ == "__main__":
