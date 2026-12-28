@@ -11,6 +11,7 @@ from services.company_discovery.ats_migration import (
     approve_ats_migration,
     classify_ats_migration_detection,
     list_pending_ats_migration_proposals,
+    propose_ats_migration_from_detection,
     read_ats_migration_proposal,
     record_ats_migration_review,
     source_version,
@@ -619,6 +620,111 @@ class PersistedAtsMigration78Tests(unittest.TestCase):
                 )
             },
         )
+
+    def test_detected_replacement_requires_explicit_revalidation_before_switching_identity(self):
+        operation_id, attempt = self._claim_rediscovery()
+        with self.store.engine.connect() as connection:
+            previous = dict(
+                connection.execute(
+                    select(m.company_sources).where(
+                        m.company_sources.c.id == self.bound["id"]
+                    )
+                ).mappings().one()
+            )
+        history = self._history_rows(self.store)
+
+        detected = detect_ats(self.bound["career_url"], LEVER_CAREERS_HTML)
+        self.assertEqual((detected.status, detected.provider), ("MATCH", "lever"))
+        with patch.object(
+            Lever,
+            "_get",
+            lambda adapter, suffix, params=None: list(LEVER_JOBS),
+        ):
+            pending = propose_ats_migration_from_detection(
+                self.store,
+                previous_source_id=previous["id"],
+                detected=detected,
+                career_url=self.bound["career_url"],
+                html=LEVER_CAREERS_HTML,
+                operation_id=operation_id,
+                detected_evidence=["ATS_PAGE_EVIDENCE"],
+            )
+        self.assertEqual(pending["outcome"], "REVIEW_REQUIRED")
+        self.assertTrue(previous["enabled"])
+        self.assertEqual(len(self._pending_reviews(self.store, previous["id"])), 1)
+        self.assertEqual(self._history_rows(self.store), history)
+
+        self._block_operation(self.store, operation_id)
+        with self.store.engine.begin() as connection:
+            connection.execute(
+                update(m.company_domains)
+                .where(
+                    m.company_domains.c.company_id == previous["company_id"],
+                    m.company_domains.c.domain == "employer.example",
+                )
+                .values(verified=False)
+            )
+        with self.assertRaisesRegex(ValueError, "ATS_MIGRATION_DOMAIN_UNVERIFIED"):
+            approve_ats_migration(
+                self.store,
+                pending["proposal_id"],
+                pending["proposal_digest"],
+                expected_source_id=previous["id"],
+                expected_source_version=pending["source_version"],
+                operation_id=operation_id,
+                operation_attempt=attempt,
+                approved=True,
+            )
+        with self.store.engine.connect() as connection:
+            sources = {
+                row["id"]: dict(row)
+                for row in connection.execute(select(m.company_sources)).mappings()
+            }
+            approvals = list(
+                connection.execute(
+                    select(m.audit).where(
+                        m.audit.c.action == "COMPANY_SOURCE_MIGRATION_APPROVED"
+                    )
+                ).mappings()
+            )
+        self.assertEqual(list(sources), [previous["id"]])
+        self.assertTrue(sources[previous["id"]]["enabled"])
+        self.assertEqual(approvals, [])
+        self.assertEqual(self._history_rows(self.store), history)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(
+                update(m.company_domains)
+                .where(
+                    m.company_domains.c.company_id == previous["company_id"],
+                    m.company_domains.c.domain == "employer.example",
+                )
+                .values(verified=True)
+            )
+        approved = approve_ats_migration(
+            self.store,
+            pending["proposal_id"],
+            pending["proposal_digest"],
+            expected_source_id=previous["id"],
+            expected_source_version=pending["source_version"],
+            operation_id=operation_id,
+            operation_attempt=attempt,
+            approved=True,
+        )
+        self.assertTrue(approved["approved"])
+        replacement_id = approved["replacement_source_id"]
+        self.assertNotEqual(replacement_id, previous["id"])
+        self.store.engine.dispose()
+        self.store = Store(self.store.url)
+        with self.store.engine.connect() as connection:
+            sources = {
+                row["id"]: dict(row)
+                for row in connection.execute(select(m.company_sources)).mappings()
+            }
+        self.assertFalse(sources[previous["id"]]["enabled"])
+        self.assertTrue(sources[replacement_id]["enabled"])
+        self.assertEqual(sources[replacement_id]["provider"], "lever")
+        self.assertEqual(self._history_rows(self.store), history)
 
 
 if __name__ == "__main__":
