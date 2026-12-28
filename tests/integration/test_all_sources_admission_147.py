@@ -8,7 +8,7 @@ from sqlalchemy import delete, select
 from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store, identity, upsert
-from services.dedupe.routes import canonical_destination_key
+from services.dedupe.routes import canonical_destination_key, route_underlying_key
 from tests.integration.all_sources_fixture_147 import (
     COMPANY_ID,
     DESTINATION_KEY,
@@ -814,6 +814,310 @@ class AllSourcesAdmission147Tests(AllSourcesFixture147):
             self.assertEqual(blocked, [])
         self.assertEqual(reopened.count("applications"), 1)
         self.assertEqual(reopened.count("application_route_choices"), 1)
+
+    def _set_legacy_confirmed_route_choice(self, application_id, legacy_key):
+        with self.store.engine.begin() as connection:
+            rows = [
+                dict(row)
+                for row in connection.execute(
+                    select(m.application_route_choices).where(
+                        m.application_route_choices.c.application_id
+                        == application_id,
+                    ),
+                ).mappings()
+            ]
+            self.assertEqual(len(rows), 1)
+            original = rows[0]
+            connection.execute(
+                delete(m.application_route_choices).where(
+                    m.application_route_choices.c.application_id
+                    == application_id,
+                ),
+            )
+            upsert(connection, m.application_route_choices, {
+                "id": identity(
+                    "application-route-choice", application_id, legacy_key,
+                ),
+                "application_id": application_id,
+                "route_id": original["route_id"],
+                "underlying_key": legacy_key,
+                "requested_mode": original["requested_mode"],
+                "state": original["state"],
+                "created_at": "2026-12-01T12:00:00Z",
+            })
+            connection.execute(
+                m.applications.update()
+                .where(m.applications.c.id == application_id)
+                .values(
+                    state="CONFIRMED",
+                    confirmation="synthetic-confirmation",
+                    submitted_at="2026-12-01T12:01:00Z",
+                ),
+            )
+        return (
+            original["route_id"],
+            original["requested_mode"],
+            original["state"],
+        )
+
+    def test_legacy_employer_route_choice_stays_singular_across_ordinary_retry(self):
+        canonical_url = "https://careers.acme.test/jobs/424242"
+        self._replace_routes_with_employer_aliases(
+            (
+                ("route-employer-a", "opaque-employer-a", canonical_url),
+                (
+                    "route-employer-b",
+                    "opaque-employer-b",
+                    "https://Careers.Acme.Test/jobs//424242/?utm_source=dice",
+                ),
+            ),
+            (("listing-employer", "company-page", canonical_url),),
+        )
+        payload = {
+            "profile_id": "fixture",
+            "job_id": self.job_id,
+            "request_id": "employer-legacy-choice-retry-1",
+            "expected_profile_version": self.profile_version,
+            "route_mode": "ALL_DISTINCT",
+        }
+        with (
+            block_outside_network() as blocked,
+            patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("All Sources admission must not submit"),
+            ) as apply_mock,
+            self.client() as client,
+        ):
+            admitted = client.post("/applications", json=payload)
+            self.assertEqual(admitted.status_code, 202, admitted.text)
+            data = admitted.json()
+            completed = execute_operation(data["operation_id"])
+            self.assertEqual(completed["status"], "COMPLETED", completed)
+            routes_response = client.get(
+                f"/jobs/{self.job_id}/routes",
+                params={"profile_id": "fixture"},
+            )
+            self.assertEqual(
+                routes_response.status_code, 200, routes_response.text,
+            )
+            option = routes_response.json()["all_options"][0]
+            canonical_key = canonical_destination_key(option["preferred_route"])
+            legacy_key = route_underlying_key({
+                "company_id": COMPANY_ID,
+                "requisition": "opaque-employer-a",
+            })
+            self.assertNotEqual(legacy_key, canonical_key)
+            route_id, requested_mode, state = (
+                self._set_legacy_confirmed_route_choice(
+                    data["application_id"], legacy_key,
+                )
+            )
+            before_application, before_choices, before_documents = (
+                self._channel_rows(data["application_id"])
+            )
+            self.assertEqual(len(before_choices), 1)
+            self.assertEqual(before_choices[0]["underlying_key"], legacy_key)
+
+            retried = client.post("/applications", json={
+                **payload, "request_id": "employer-legacy-choice-retry-2",
+            })
+            self.assertEqual(retried.status_code, 202, retried.text)
+            self.assertEqual(
+                retried.json()["application_channel_mode"], "SAME_CHANNEL",
+            )
+            self.assertEqual(
+                retried.json()["application_id"], data["application_id"],
+            )
+            completed = execute_operation(retried.json()["operation_id"])
+            self.assertEqual(completed["status"], "COMPLETED", completed)
+            self.assertFalse(apply_mock.called)
+            application, choices, documents = self._channel_rows(
+                data["application_id"],
+            )
+            self.assertEqual(application, before_application)
+            self.assertEqual(documents, before_documents)
+            self.assertEqual(len(choices), 1)
+            self.assertEqual(choices[0]["id"], before_choices[0]["id"])
+            self.assertEqual(choices[0]["underlying_key"], legacy_key)
+            self.assertEqual(choices[0]["route_id"], route_id)
+            self.assertEqual(choices[0]["requested_mode"], requested_mode)
+            self.assertEqual(choices[0]["state"], state)
+            self.assertEqual(choices[0]["created_at"], "2026-12-01T12:00:00Z")
+            self.assertEqual(
+                choices[0]["underlying_key"],
+                route_underlying_key({
+                    "company_id": COMPANY_ID,
+                    "requisition": "opaque-employer-a",
+                }),
+            )
+            readback = client.get(
+                f"/profiles/fixture/applications/{data['application_id']}",
+            )
+            self.assertEqual(readback.status_code, 200, readback.text)
+            detail = readback.json()
+            self.assertEqual(detail["state"], "CONFIRMED")
+            self.assertEqual(
+                [choice["underlying_key"] for choice in detail["route_choices"]],
+                [legacy_key],
+            )
+            explanation = detail["route_explanation"]
+            self.assertEqual(explanation["route_choice_count"], 1)
+            self.assertEqual(
+                explanation["primary_destination_key"], canonical_key,
+            )
+            self.assertIs(explanation["selected_route_known"], True)
+            self.assertEqual(
+                explanation["destinations"][0]["persisted_route_choice_count"], 1,
+            )
+            settings = client.get("/settings")
+            self.assertEqual(settings.status_code, 200, settings.text)
+            self.assertIs(settings.json()["external_submission_enabled"], False)
+            self.assertEqual(blocked, [])
+
+    def test_legacy_employer_route_choice_keeps_blocked_destination_blocked_on_retry(self):
+        canonical_url = "https://careers.acme.test/jobs/424242"
+        self._replace_routes_with_employer_aliases(
+            (
+                ("route-employer-a", "opaque-employer-a", canonical_url),
+                (
+                    "route-employer-b",
+                    "opaque-employer-b",
+                    "https://Careers.Acme.Test/jobs//424242/?utm_source=dice",
+                ),
+            ),
+            (("listing-employer", "company-page", canonical_url),),
+        )
+        payload = {
+            "profile_id": "fixture",
+            "job_id": self.job_id,
+            "request_id": "employer-legacy-blocked-retry-1",
+            "expected_profile_version": self.profile_version,
+            "route_mode": "ALL_DISTINCT",
+        }
+        with (
+            block_outside_network() as blocked,
+            patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("All Sources admission must not submit"),
+            ) as apply_mock,
+            self.client() as client,
+        ):
+            admitted = client.post("/applications", json=payload)
+            self.assertEqual(admitted.status_code, 202, admitted.text)
+            data = admitted.json()
+            completed = execute_operation(data["operation_id"])
+            self.assertEqual(completed["status"], "COMPLETED", completed)
+            routes_response = client.get(
+                f"/jobs/{self.job_id}/routes",
+                params={"profile_id": "fixture"},
+            )
+            self.assertEqual(
+                routes_response.status_code, 200, routes_response.text,
+            )
+            option = routes_response.json()["all_options"][0]
+            canonical_key = canonical_destination_key(option["preferred_route"])
+            legacy_key = route_underlying_key({
+                "company_id": COMPANY_ID,
+                "requisition": "opaque-employer-a",
+            })
+            self._set_legacy_confirmed_route_choice(
+                data["application_id"], legacy_key,
+            )
+            with self.store.engine.begin() as connection:
+                upsert(connection, m.routes, {
+                    "id": "route-legacy-blocked",
+                    "job_id": self.job_id,
+                    "company_id": COMPANY_ID,
+                    "provider": "job-board",
+                    "tenant": "board",
+                    "requisition": "OTHER-1",
+                    "url": "https://redirect.example/apply/other",
+                })
+                upsert(connection, m.postings, {
+                    "id": "listing-legacy-blocked",
+                    "job_id": self.job_id,
+                    "source": "mystery-board",
+                    "source_job_id": "mystery-1",
+                    "source_url": "https://mystery.example.invalid/1",
+                    "application_url": "https://redirect.example/apply/other",
+                    "raw": {"source": "mystery-board", "synthetic": True},
+                    "fetched_at": "2026-12-20T12:00:00Z",
+                })
+            routes_body = client.get(
+                f"/jobs/{self.job_id}/routes",
+                params={"profile_id": "fixture"},
+            ).json()
+            self.assertEqual(routes_body["distinct_count"], 2)
+            options = {
+                item["underlying_key"]: item
+                for item in routes_body["all_options"]
+            }
+            self.assertIn(canonical_key, options)
+            self.assertEqual(
+                {alias["id"] for alias in options[canonical_key]["aliases"]},
+                {"route-employer-a", "route-employer-b"},
+            )
+            blocked_keys = set(options) - {canonical_key}
+            self.assertEqual(len(blocked_keys), 1)
+            blocked_key = next(iter(blocked_keys))
+            self.assertEqual(
+                [alias["id"] for alias in options[blocked_key]["aliases"]],
+                ["route-legacy-blocked"],
+            )
+            before = self.snapshot()
+
+            retried = client.post("/applications", json={
+                **payload, "request_id": "employer-legacy-blocked-retry-2",
+            })
+            self.assertEqual(retried.status_code, 409, retried.text)
+            self.assertEqual(
+                retried.json()["detail"],
+                "APPLICATION_CHANNEL_EVIDENCE_REQUIRED",
+            )
+            self.assertEqual(self.snapshot(), before)
+            readback = client.get(
+                f"/profiles/fixture/applications/{data['application_id']}",
+            )
+            self.assertEqual(readback.status_code, 200, readback.text)
+            detail = readback.json()
+            self.assertEqual(detail["state"], "CONFIRMED")
+            self.assertEqual(detail["route_id"], option["preferred_route"]["id"])
+            self.assertEqual(
+                [choice["underlying_key"] for choice in detail["route_choices"]],
+                [legacy_key],
+            )
+            explanation = detail["route_explanation"]
+            self.assertEqual(explanation["destination_count"], 2)
+            self.assertEqual(explanation["route_choice_count"], 1)
+            self.assertEqual(
+                explanation["primary_destination_key"], canonical_key,
+            )
+            self.assertIs(explanation["selected_route_known"], True)
+            by_key = {
+                item["destination_key"]: item
+                for item in explanation["destinations"]
+            }
+            self.assertIs(
+                by_key[canonical_key]["selected_for_application"], True,
+            )
+            self.assertEqual(
+                by_key[canonical_key]["persisted_route_choice_count"], 1,
+            )
+            self.assertIs(
+                by_key[blocked_key]["selected_for_application"], False,
+            )
+            self.assertIs(
+                by_key[blocked_key]["primary_for_application"], False,
+            )
+            self.assertEqual(
+                by_key[blocked_key]["persisted_route_choice_count"], 0,
+            )
+            self.assertEqual(self.snapshot(), before)
+            self.assertFalse(apply_mock.called)
+            settings = client.get("/settings")
+            self.assertEqual(settings.status_code, 200, settings.text)
+            self.assertIs(settings.json()["external_submission_enabled"], False)
+            self.assertEqual(blocked, [])
 
 
 if __name__ == "__main__":
