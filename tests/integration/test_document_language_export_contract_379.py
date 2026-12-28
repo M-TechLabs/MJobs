@@ -15,15 +15,18 @@ from docx.oxml.ns import qn
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
 from pypdf import PdfReader
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from apps.api.main import create_app
+from apps.api.profile_restore import create_profile_restore_router
 from apps.api.resume_workspace_editor import create_resume_workspace_editor_router
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.resume_workspace import resume_workspace_revisions
 from packages.persistence.store import Store, identity
+from services.data_export import export_profile_backup
 from services.discovery.pipeline import discover
+from services.documents.generate import prepare
 from services.documents.resume_templates import list_resume_templates
 from services.documents.tailor import target_fingerprint
 from tests.integration.test_spine import PROFILE
@@ -374,6 +377,306 @@ class DocumentLanguageExportContractTests(unittest.TestCase):
                         if properties is not None else None
                     )
                     self.assertIsNone(marker)
+
+    def test_restored_metadata_without_language_field_versus_current_generation(self):
+        source_profile = self.store.profile("fixture")
+        template = next(
+            row for row in list_resume_templates()
+            if row["template_id"] == "verified-headings-v1"
+        )
+        fact_ids = [row["fact_id"] for row in source_profile["facts"]]
+        sections = [
+            {"section_id": "experience", "visible": True, "position": 0,
+             "fact_ids": [fact_ids[0]]},
+            {"section_id": "skill", "visible": True, "position": 1,
+             "fact_ids": [fact_ids[1]]},
+        ]
+        source_workspace_api = FastAPI()
+        source_workspace_api.include_router(
+            create_resume_workspace_editor_router(self.store),
+        )
+        with TestClient(source_workspace_api) as client:
+            source_path = (
+                f"/profiles/fixture/jobs/{self.job['id']}/resume-workspace"
+            )
+            preview = client.post(source_path + "/preview", json={
+                "template_id": template["template_id"],
+                "sections": sections,
+                "expected_profile_version": source_profile["version"],
+                "expected_job_fingerprint": target_fingerprint(
+                    self.store.job(self.job["id"], "fixture"),
+                ),
+                "expected_template_version": template["version"],
+            })
+            self.assertEqual(preview.status_code, 200, preview.text)
+            saved = client.put(source_path, json={
+                "expected_version": None,
+                "profile_version": source_profile["version"],
+                "job_fingerprint": target_fingerprint(
+                    self.store.job(self.job["id"], "fixture"),
+                ),
+                "template_id": template["template_id"],
+                "sections": sections,
+                "preview_fingerprint": preview.json()["preview_fingerprint"],
+                "reviewed": True,
+                "request_id": "restored-source-workspace",
+            })
+            self.assertEqual(saved.status_code, 200, saved.text)
+        source_documents = self.prepare_documents(
+            "restored-source-documents", "es-MX", "es",
+        )
+        self.assertEqual(
+            {row["kind"] for row in source_documents}, {"resume", "cover-letter"},
+        )
+        self.assertTrue(all(
+            row["generation_context"]["document_language"] == "es"
+            for row in source_documents
+        ))
+        backup = export_profile_backup(
+            self.store, "fixture", output_dir=self.root,
+        )
+
+        target_root = self.root / "restored-target"
+        target_root.mkdir()
+        target = Store(
+            f"sqlite:///{(self.root / 'restored-target.db').as_posix()}",
+        )
+        self.addCleanup(target.engine.dispose)
+        target.migrate()
+        target.bind_workspace_mode("FIXTURE")
+        restore_api = FastAPI()
+        restore_api.include_router(
+            create_profile_restore_router(target, target_root),
+        )
+        with TestClient(restore_api) as restore_client:
+            preview = restore_client.post(
+                "/profile-restores/preview", json={"backup": backup},
+            )
+            self.assertEqual(preview.status_code, 200, preview.text)
+            restored = restore_client.post("/profile-restores", json={
+                "backup": backup,
+                "request_id": "restored-language-readback",
+                "expected_fingerprint": preview.json()["fingerprint"],
+                "confirmed": True,
+            })
+            self.assertEqual(restored.status_code, 201, restored.text)
+            restored_profile_id = restored.json()["profile_id"]
+
+        with target.engine.connect() as connection:
+            restored_docs = connection.execute(
+                select(m.documents).join(
+                    m.applications,
+                    m.documents.c.application_id == m.applications.c.id,
+                ).where(m.applications.c.profile_id == restored_profile_id)
+            ).mappings().all()
+            restored_app = connection.execute(select(m.applications).where(
+                m.applications.c.profile_id == restored_profile_id,
+            )).mappings().one()
+            from packages.persistence import resume_workspace as workspace
+            restored_workspaces = connection.execute(
+                select(workspace.resume_workspace_revisions).where(
+                    workspace.resume_workspace_revisions.c.profile_id
+                    == restored_profile_id,
+                )
+            ).mappings().all()
+        self.assertEqual({row["kind"] for row in restored_docs}, {
+            "resume", "cover-letter",
+        })
+        self.assertTrue(all(
+            row["generation_context"] is None for row in restored_docs
+        ))
+        self.assertEqual(len(restored_workspaces), 1)
+        self.assertNotIn(
+            "language", restored_workspaces[0]["source_refs"],
+        )
+        restored_job = next(
+            row for row in target.jobs(restored_profile_id)
+            if row["requisition"] == "B"
+        )
+        target_environment = patch.dict(os.environ, {
+            "MJOBS_DATABASE_URL": target.url,
+            "MJOBS_OUTPUT_DIR": str(target_root),
+            "MJOBS_MOCK_ORIGIN": self.origin,
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_NOTIFICATIONS_ENABLED": "0",
+        })
+        target_environment.start()
+        self.addCleanup(target_environment.stop)
+        with target.engine.begin() as connection:
+            connection.execute(update(m.facts).where(
+                m.facts.c.profile_id == restored_profile_id,
+            ).values(verified=True, user_approved=True, confidence=100))
+        prepare(
+            target, restored_job["id"], restored_profile_id, target_root,
+            route_mode="THIS_ROUTE", route_id=restored_app["route_id"],
+            source_language="es-MX", document_language="es",
+        )
+        restored_profile = target.profile(restored_profile_id)
+        restored_fact_ids = [
+            row["fact_id"] for row in restored_profile["facts"]
+        ]
+        restored_sections = [
+            {"section_id": "experience", "visible": True, "position": 0,
+             "fact_ids": [restored_fact_ids[0]]},
+            {"section_id": "skill", "visible": True, "position": 1,
+             "fact_ids": [restored_fact_ids[1]]},
+        ]
+        restored_fingerprint = target_fingerprint(
+            target.job(restored_job["id"], restored_profile_id),
+        )
+        workspace_path = (
+            f"/profiles/{restored_profile_id}/jobs/{restored_job['id']}"
+            "/resume-workspace"
+        )
+        workspace_api = FastAPI()
+        workspace_api.include_router(
+            create_resume_workspace_editor_router(target),
+        )
+        with TestClient(workspace_api) as workspace_client:
+            tagged_preview = workspace_client.post(
+                workspace_path + "/preview", json={
+                    "template_id": template["template_id"],
+                    "sections": restored_sections,
+                    "expected_profile_version": restored_profile["version"],
+                    "expected_job_fingerprint": restored_fingerprint,
+                    "expected_template_version": template["version"],
+                    "expected_workspace_version": 1,
+                    "source_language": "es-MX",
+                    "document_language": "es",
+                },
+            )
+            self.assertEqual(tagged_preview.status_code, 200, tagged_preview.text)
+            tagged_save = workspace_client.put(workspace_path, json={
+                "expected_version": 1,
+                "profile_version": restored_profile["version"],
+                "job_fingerprint": restored_fingerprint,
+                "template_id": template["template_id"],
+                "sections": restored_sections,
+                "preview_fingerprint": tagged_preview.json()["preview_fingerprint"],
+                "reviewed": True,
+                "request_id": "restored-current-workspace",
+                "source_language": "es-MX",
+                "document_language": "es",
+            })
+            self.assertEqual(tagged_save.status_code, 200, tagged_save.text)
+            current_version = tagged_save.json()["workspace_revision"]["version"]
+            self.assertEqual(current_version, 2)
+
+        target_app = create_app(
+            target, self.origin, target_root, operation_mode="FIXTURE",
+        )
+        with TestClient(target_app) as client:
+            documents = client.get(
+                f"/profiles/{restored_profile_id}/applications/"
+                f"{restored_app['id']}/documents",
+            )
+            self.assertEqual(documents.status_code, 200, documents.text)
+            rows = documents.json()["documents"]
+            restored_rows = {
+                row["kind"]: row for row in rows if row["version"] == 1
+            }
+            current_rows = {
+                row["kind"]: row for row in rows if row["version"] == 2
+            }
+            self.assertEqual(set(restored_rows), {"resume", "cover-letter"})
+            self.assertEqual(set(current_rows), {"resume", "cover-letter"})
+            for row in restored_rows.values():
+                self.assertIsNone(row["generation_context"])
+            for row in current_rows.values():
+                context = row["generation_context"]
+                self.assertEqual(context["source_language"], "es-mx")
+                self.assertEqual(context["document_language"], "es")
+
+            restored_outputs = {}
+            for file_format in ("txt", "docx", "pdf"):
+                restored_download = client.get(
+                    f"/profiles/{restored_profile_id}/documents/"
+                    f"{restored_rows['resume']['id']}/{file_format}",
+                )
+                self.assertEqual(
+                    restored_download.status_code, 200,
+                    restored_download.text,
+                )
+                self.assertIsNone(
+                    restored_download.headers.get("content-language"),
+                )
+                restored_outputs[file_format] = restored_download.content
+            restored_text = restored_outputs["txt"].decode("utf-8")
+            self.assertIn(MIXED_FACT, restored_text)
+            restored_docx = Document(io.BytesIO(restored_outputs["docx"]))
+            self.assertIn(
+                MIXED_FACT,
+                "\n".join(p.text for p in restored_docx.paragraphs),
+            )
+            restored_pdf = PdfReader(io.BytesIO(restored_outputs["pdf"]))
+            restored_pdf_text = " ".join(
+                page.extract_text() or "" for page in restored_pdf.pages
+            )
+            self.assertEqual(restored_pdf_text.split(), restored_text.split())
+            for kind, row in current_rows.items():
+                with self.subTest(current_kind=kind):
+                    for file_format in ("txt", "docx", "pdf"):
+                        download = client.get(
+                            f"/profiles/{restored_profile_id}/documents/"
+                            f"{row['id']}/{file_format}",
+                        )
+                        self.assert_export_language(download, "es")
+                    text = client.get(
+                        f"/profiles/{restored_profile_id}/documents/"
+                        f"{row['id']}/txt",
+                    ).text
+                    self.assertIn(MIXED_FACT, text)
+                    document = Document(io.BytesIO(client.get(
+                        f"/profiles/{restored_profile_id}/documents/"
+                        f"{row['id']}/docx",
+                    ).content))
+                    self.assertIn(
+                        MIXED_FACT,
+                        "\n".join(paragraph.text for paragraph in document.paragraphs),
+                    )
+                    pdf = PdfReader(io.BytesIO(client.get(
+                        f"/profiles/{restored_profile_id}/documents/"
+                        f"{row['id']}/pdf",
+                    ).content))
+                    self.assertEqual(str(pdf.trailer["/Root"]["/Lang"]), "es")
+
+            for suffix in ("txt", "text", "docx", "pdf"):
+                restored_export = client.get(
+                    f"{workspace_path}/versions/1/{suffix}",
+                )
+                self.assertEqual(
+                    restored_export.status_code, 200, restored_export.text,
+                )
+                self.assertIsNone(
+                    restored_export.headers.get("content-language"),
+                )
+                current_export = client.get(
+                    f"{workspace_path}/versions/2/{suffix}",
+                )
+                self.assert_export_language(current_export, "es")
+                if suffix in {"txt", "text"}:
+                    self.assertIn(MIXED_FACT, restored_export.text)
+                    self.assertIn(MIXED_FACT, current_export.text)
+                if suffix == "docx":
+                    restored_docx = Document(io.BytesIO(restored_export.content))
+                    for paragraph in restored_docx.paragraphs:
+                        for run in paragraph.runs:
+                            properties = run._element.rPr
+                            marker = (
+                                properties.find(qn("w:lang"))
+                                if properties is not None else None
+                            )
+                            self.assertIsNone(marker)
+                if suffix == "pdf":
+                    restored_pdf = PdfReader(io.BytesIO(restored_export.content))
+                    self.assertNotIn("/Lang", restored_pdf.trailer["/Root"])
+                    current_pdf = PdfReader(io.BytesIO(current_export.content))
+                    self.assertEqual(
+                        str(current_pdf.trailer["/Root"]["/Lang"]), "es",
+                    )
+            old_again = client.get(f"{workspace_path}/versions/1/txt")
+            self.assertEqual(old_again.status_code, 200, old_again.text)
+            self.assertIsNone(old_again.headers.get("content-language"))
 
 
 if __name__ == "__main__":
