@@ -135,7 +135,13 @@ class BoundedCallPool:
                     finally:
                         self._idle -= 1
                 job = self._jobs.popleft()
-            self._execute(job)
+            try:
+                self._execute(job)
+            finally:
+                # A completed job can carry a raw DBAPI cursor or connection.
+                # Drop it before the worker waits so idle workers never retain
+                # result resources (including Windows SQLite file handles).
+                job = None
 
     @staticmethod
     def _execute(job):

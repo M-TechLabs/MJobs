@@ -1,4 +1,5 @@
 """MJ-REQ-004 database connect/DNS/pre-ping/network/reset/recovery/finalization bounds."""
+import gc
 import sqlite3
 from sqlite3 import dbapi2 as sqlite_dbapi
 import tempfile
@@ -7,6 +8,7 @@ import time
 import unittest
 from pathlib import Path
 from unittest import mock
+import weakref
 
 from sqlalchemy import text
 from sqlalchemy.exc import NoResultFound
@@ -113,6 +115,14 @@ class _OwnedLatch:
     def wait(self, timeout=5):
         self.entered.set()
         return self.release.wait(timeout)
+
+
+class _ResultMarker:
+    pass
+
+
+def _return_result_marker():
+    return _ResultMarker()
 
 
 class DatabaseLifecycleBoundsTests(unittest.TestCase):
@@ -268,6 +278,24 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         self.assertEqual(
             len(calls), 1,
             "control read lifecycle work must share one bounded dispatch",
+        )
+
+    def test_bounded_pool_worker_releases_completed_job_result_before_waiting(self):
+        pool = bounds_module.BoundedCallPool("test-result-retention", max_workers=1)
+        result = pool.run(_return_result_marker, 1)
+        reference = weakref.ref(result)
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            with pool._condition:
+                if pool._idle == 1:
+                    break
+            time.sleep(.01)
+        self.assertEqual(pool._idle, 1, "bounded pool worker did not become idle")
+        del result
+        gc.collect()
+        self.assertIsNone(
+            reference(),
+            "idle bounded worker retained the completed job result",
         )
 
     def test_scope_timeout_does_not_condemn_connection_owned_by_another_caller(self):
