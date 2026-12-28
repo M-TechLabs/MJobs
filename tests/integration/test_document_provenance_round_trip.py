@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from copy import deepcopy
+import hashlib
 from pathlib import Path
 import tempfile
 import unittest
@@ -77,6 +78,46 @@ class DocumentProvenanceRoundTripTests(unittest.TestCase):
             connection.execute(update(m.documents).where(
                 m.documents.c.id == document_id,
             ).values(generation_context=context))
+
+    def _reopen(self):
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.url)
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root,
+            operation_mode="FIXTURE",
+        ))
+
+    def _preview_body(self, *, style="warm", length="concise"):
+        profile = self.store.profile("fixture")
+        detail = self.client.get(
+            f"/jobs/{self.job['id']}", params={"profile_id": "fixture"},
+        )
+        self.assertEqual(detail.status_code, 200, detail.text)
+        return profile, {
+            "expected_profile_version": profile["version"],
+            "expected_job_fingerprint":
+                detail.json()["cover_letter_preview_fingerprint"],
+            "style": style,
+            "length": length,
+        }
+
+    def _reprepare(self, *, base, profile, reviewed=None):
+        payload = {
+            "expected_document_version": base["document_version"],
+            "expected_application_profile_version": base["profile_version"],
+            "expected_profile_version": profile["version"],
+            "expected_state": base["state"],
+        }
+        if reviewed is not None:
+            payload.update({
+                "reviewed_cover_letter_document_id": reviewed["document_id"],
+                "reviewed_cover_letter_sha256": reviewed["preview_sha256"],
+            })
+        return self.client.post(
+            f"/profiles/fixture/applications/{self.application_id}/reprepare",
+            json=payload,
+        )
 
     def test_prepared_documents_retain_provenance_across_preview_history_and_reopen(self):
         profile = self.store.profile("fixture")
@@ -285,6 +326,179 @@ class DocumentProvenanceRoundTripTests(unittest.TestCase):
                 row = self._document(restored, kind)
                 self.assertIsNone(row["preview_error"])
                 self.assertIsNotNone(row["preview_text"])
+
+    def test_reopened_history_keeps_old_snapshot_truthful_and_refuses_stale_review_promotion(self):
+        profile, body = self._preview_body()
+        preview_response = self.client.post(
+            f"/profiles/fixture/jobs/{self.job['id']}/cover-letter-preview",
+            json=body,
+        )
+        self.assertEqual(preview_response.status_code, 200, preview_response.text)
+        preview = preview_response.json()
+        edited_text = preview["preview_text"] + "\n\nPython"
+        base = self.store.application(self.application_id)
+        approval = self.client.post(
+            f"/profiles/fixture/applications/{self.application_id}/cover-letter-reviews",
+            json={
+                **body,
+                "expected_base_document_version": base["document_version"],
+                "preview_sha256": hashlib.sha256(
+                    edited_text.encode("utf-8"),
+                ).hexdigest(),
+                "reviewed_text": edited_text,
+                "request_id": "round-trip-stale-review",
+            },
+        )
+        self.assertEqual(approval.status_code, 201, approval.text)
+        reviewed = approval.json()
+        reviewed_id = reviewed["document_id"]
+        before = {
+            row["id"]: row for row in self._rows(client=self.client)
+        }
+        self.assertEqual(before[reviewed_id]["preview_text"], edited_text)
+        before_downloads = {}
+        for document_id, row in before.items():
+            response = self.client.get(
+                f"/profiles/fixture/documents/{document_id}/txt",
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            before_downloads[document_id] = (
+                response.content,
+                row["preview_text"],
+                deepcopy(row["facts_used"]),
+            )
+
+        changed = deepcopy(profile)
+        changed["facts"].append({
+            "id": "newly-approved-fact",
+            "kind": "experience",
+            "text": "A newly approved synthetic fact outside the retained pins.",
+            "source": "updated synthetic fixture",
+            "verified": True,
+            "user_approved": True,
+            "confidence": 95,
+        })
+        new_version = self.store.save_profile(changed)
+        self.assertNotEqual(new_version, profile["version"])
+        changed["version"] = new_version
+        self._reopen()
+
+        reopened = {
+            row["id"]: row for row in self._rows(client=self.client)
+        }
+        for document_id, prior in before.items():
+            with self.subTest(retained=prior["kind"], version=prior["version"]):
+                current = reopened[document_id]
+                self.assertIsNone(current["preview_error"])
+                self.assertEqual(current["preview_text"], prior["preview_text"])
+                self.assertEqual(current["profile_version"], profile["version"])
+                self.assertEqual(
+                    [fact["text"] for fact in current["facts_used"]],
+                    [fact["text"] for fact in prior["facts_used"]],
+                )
+                self.assertNotIn(
+                    "A newly approved synthetic fact outside the retained pins.",
+                    str(current["facts_used"]),
+                )
+                download = self.client.get(
+                    f"/profiles/fixture/documents/{document_id}/txt",
+                )
+                self.assertEqual(download.status_code, 200, download.text)
+                self.assertEqual(
+                    download.content, before_downloads[document_id][0],
+                )
+
+        with self.subTest(case="old-profile-expected"):
+            stale_profile = self._reprepare(
+                base=base, profile=profile,
+            )
+            self.assertEqual(stale_profile.status_code, 409, stale_profile.text)
+            self.assertEqual(
+                stale_profile.json()["detail"]["code"],
+                "APPLICATION_REPREPARE_STALE",
+            )
+        with self.subTest(case="reviewed-under-old-profile"):
+            refused = self._reprepare(
+                base=base, profile=changed, reviewed=reviewed,
+            )
+            self.assertEqual(refused.status_code, 422, refused.text)
+            self.assertEqual(
+                refused.json()["detail"]["code"],
+                "COVER_LETTER_REVIEW_SELECTION_STALE",
+            )
+        self.assertEqual(
+            self.store.application(self.application_id)["document_version"],
+            base["document_version"],
+        )
+
+        plain = self._reprepare(base=base, profile=changed)
+        self.assertEqual(plain.status_code, 200, plain.text)
+        application = self.store.application(self.application_id)
+        self.assertEqual(application["document_version"], base["document_version"] + 1)
+        self.assertEqual(application["profile_version"], new_version)
+        self._reopen()
+
+        after = self._rows(client=self.client)
+        current_version = [
+            row for row in after if row["version"] == application["document_version"]
+        ]
+        current_valid = [
+            row for row in current_version if row["preview_error"] is None
+        ]
+        self.assertEqual(
+            {(row["kind"], row["profile_version"]) for row in current_valid},
+            {("resume", new_version), ("cover-letter", new_version)},
+        )
+        for row in current_version:
+            with self.subTest(current=row["kind"], row=row["profile_version"][:8]):
+                if row["profile_version"] == new_version:
+                    self.assertIsNone(row["preview_error"])
+                    self.assertIsNotNone(row["preview_text"])
+                    download = self.client.get(
+                        f"/profiles/fixture/documents/{row['id']}/txt",
+                    )
+                    self.assertEqual(download.status_code, 200, download.text)
+                else:
+                    self.assertIsNone(row["preview_text"])
+                    self.assertIsNotNone(row["preview_error"])
+                    download = self.client.get(
+                        f"/profiles/fixture/documents/{row['id']}/txt",
+                    )
+                    self.assertEqual(download.status_code, 409, download.text)
+        stale_rows = [
+            row for row in after
+            if row["id"] == reviewed_id
+        ]
+        self.assertEqual(len(stale_rows), 1)
+        self.assertEqual(stale_rows[0]["version"], application["document_version"])
+        self.assertEqual(stale_rows[0]["profile_version"], profile["version"])
+        self.assertIsNone(stale_rows[0]["preview_text"])
+        self.assertIsNotNone(stale_rows[0]["preview_error"])
+        stale_download = self.client.get(
+            f"/profiles/fixture/documents/{reviewed_id}/txt",
+        )
+        self.assertEqual(stale_download.status_code, 409, stale_download.text)
+        old_revision = [
+            row for row in after if row["version"] == base["document_version"]
+        ]
+        self.assertEqual(
+            {row["profile_version"] for row in old_revision},
+            {profile["version"]},
+        )
+        for row in old_revision:
+            with self.subTest(old=row["kind"]):
+                self.assertIsNone(row["preview_error"])
+                self.assertEqual(
+                    row["preview_text"],
+                    before[row["id"]]["preview_text"],
+                )
+                download = self.client.get(
+                    f"/profiles/fixture/documents/{row['id']}/txt",
+                )
+                self.assertEqual(download.status_code, 200, download.text)
+                self.assertEqual(
+                    download.content, before_downloads[row["id"]][0],
+                )
 
 
 if __name__ == "__main__":

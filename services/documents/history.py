@@ -72,11 +72,24 @@ def _verify_retained_fact_fingerprints(profile, document, context, label):
         )
 
 
+def _ensure_current_revision_profile(application, document, label):
+    if (application.get("document_version") is not None
+            and document.get("version") == application.get("document_version")
+            and document.get("profile_version")
+            != application.get("profile_version")):
+        raise PreparationError(
+            "DOCUMENT_CONTENT_MISMATCH",
+            f"{label} belongs to an earlier profile snapshot and cannot "
+            "represent the current application revision",
+        )
+
+
 def validated_resume_preview(store, document, output_dir):
     """Validate immutable resume bytes and resolve any selected story revisions."""
     application = store.application(document["application_id"])
     document.setdefault("profile_id", application["profile_id"])
     document.setdefault("job_id", application["job_id"])
+    _ensure_current_revision_profile(application, document, "Resume")
     root = Path(output_dir).resolve()
     application_root = (root / document["application_id"]).resolve()
     if not application_root.is_relative_to(root):
@@ -138,6 +151,7 @@ def validated_resume_preview(store, document, output_dir):
 def validated_letter_preview(store, document, output_dir):
     application = store.application(document["application_id"])
     document.setdefault("profile_id", application["profile_id"])
+    _ensure_current_revision_profile(application, document, "Cover letter")
     root = Path(output_dir).resolve()
     application_root = (root / document["application_id"]).resolve()
     if not application_root.is_relative_to(root):

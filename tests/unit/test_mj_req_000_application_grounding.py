@@ -185,6 +185,54 @@ class MJReq000ApplicationGroundingTests(unittest.TestCase):
             expected_source_fact_fingerprints(unapproved, [fact['fact_id']])
         self.assertEqual(raised.exception.code, 'UNSUPPORTED_CLAIM')
 
+    def test_retained_review_snapshot_stays_truthful_when_approved_facts_change(self):
+        from copy import deepcopy
+
+        fact = self.profile['facts'][0]
+        original_profile = deepcopy(self.profile)
+        original_fingerprints = expected_source_fact_fingerprints(
+            original_profile, [fact['fact_id']],
+        )
+        baseline = 'I would welcome the opportunity.'
+        edited = [baseline, fact['text']]
+        accepted = validate_reviewed_cover_letter_edit(
+            edited, original_profile, [fact['fact_id']], [],
+            baseline_text=baseline,
+        )
+        self.assertEqual(
+            accepted['claims'][0]['fact_id'], fact['fact_id'],
+        )
+
+        changed_profile = deepcopy(original_profile)
+        changed_profile['facts'][0]['text'] = (
+            'Changed approved fact wording that is not in the retained letter.'
+        )
+        changed_fingerprints = expected_source_fact_fingerprints(
+            changed_profile, [fact['fact_id']],
+        )
+        self.assertNotEqual(original_fingerprints, changed_fingerprints)
+        with self.assertRaises(PreparationError) as raised:
+            validate_reviewed_cover_letter_edit(
+                edited, changed_profile, [fact['fact_id']], [],
+                baseline_text=baseline,
+            )
+        self.assertEqual(raised.exception.code, 'UNSUPPORTED_CLAIM')
+
+        revoked_profile = deepcopy(original_profile)
+        revoked_profile['facts'][0]['user_approved'] = False
+        with self.assertRaises(PreparationError) as revoked:
+            expected_source_fact_fingerprints(
+                revoked_profile, [fact['fact_id']],
+            )
+        self.assertEqual(revoked.exception.code, 'UNSUPPORTED_CLAIM')
+        self.assertEqual(
+            validate_reviewed_cover_letter_edit(
+                edited, original_profile, [fact['fact_id']], [],
+                baseline_text=baseline,
+            )['claims'][0]['fact_id'],
+            fact['fact_id'],
+        )
+
 
 if __name__ == '__main__':
     unittest.main()
