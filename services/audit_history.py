@@ -27,6 +27,30 @@ _APPLICATION_PREPARATION_EVENTS = {
     "APPLICATION_QUEUED", "APPLICATION_STARTED", "APPLICATION_FAILED",
 }
 _COMPANY_EVENTS = {"COMPANY_DISCOVERED", "COMPANY_SOURCE_ENROLLED"}
+_FEEDBACK_EVENTS = {"MATCH_FEEDBACK", "MATCH_PREFERENCE_APPLIED"}
+_FEEDBACK_SUMMARIES = {
+    "GOOD_MATCH": "Match feedback recorded: good match",
+    "BAD_MATCH": "Match feedback recorded: bad match",
+    "TOO_SENIOR": "Match feedback recorded: too senior",
+    "WRONG_TECHNOLOGY": "Match feedback recorded: wrong technology",
+    "WRONG_LOCATION": "Match feedback recorded: wrong location",
+    "BAD_SALARY": "Match feedback recorded: bad salary",
+    "BAD_COMPANY": "Match feedback recorded: bad company",
+    "NOT_INTERESTED": "Match feedback recorded: not interested",
+}
+_FEEDBACK_DIMENSION_LABELS = {
+    "overall": "overall match",
+    "overall_fit": "overall match",
+    "seniority": "seniority",
+    "technology": "technology",
+    "location": "location",
+    "salary": "salary",
+    "company": "company",
+}
+_FEEDBACK_DIRECTION_LABELS = {
+    "INCREASE": "more weight on",
+    "DECREASE": "less weight on",
+}
 _DOCUMENT_EVENTS = {
     "resume": ("RESUME_GENERATED", "Resume prepared", "RESUME"),
     "cover-letter": ("COVER_LETTER_GENERATED", "Cover letter prepared", "COVER_LETTER"),
@@ -241,6 +265,18 @@ def _append_once(connection, profile_id: str, action: str, job_id: str,
     connection.execute(statement)
 
 
+def job_subject_snapshot(connection, job_id: str) -> dict:
+    """Capture bounded, sanitized job labels inside the event transaction."""
+    job = connection.execute(select(m.jobs.c.title, m.companies.c.name).select_from(
+        m.jobs.join(m.companies, m.jobs.c.company_id == m.companies.c.id)).where(
+        m.jobs.c.id == job_id)).first()
+    subject, company = job if job else (None, None)
+    return {
+        "subject": _display_label(subject, "Details withheld"),
+        "company": _display_label(company, ""),
+    }
+
+
 def _snapshot_payload(connection, action: str, payload: dict) -> dict:
     """Capture only safe labels in the same transaction as their audit event."""
     if action in _COMPANY_EVENTS:
@@ -249,10 +285,8 @@ def _snapshot_payload(connection, action: str, payload: dict) -> dict:
         company: str | None = ""
     elif action in {"JOB_DISCOVERED", "JOB_MERGED", "MATCH_SCORED",
                     *_APPLICATION_PREPARATION_EVENTS}:
-        job = connection.execute(select(m.jobs.c.title, m.companies.c.name).select_from(
-            m.jobs.join(m.companies, m.jobs.c.company_id == m.companies.c.id)).where(
-                m.jobs.c.id == payload["job_id"])).first()
-        subject, company = job if job else (None, None)
+        return {**payload, "subject_snapshot": job_subject_snapshot(
+            connection, payload["job_id"])}
     else:
         return payload
     return {**payload, "subject_snapshot": {
@@ -327,9 +361,14 @@ def list_audit_history(store, profile_id: str, limit: int = 100) -> dict:
         profile_rows = list(connection.execute(select(
             m.audit.c.id, m.audit.c.action, m.audit.c.timestamp, m.audit.c.payload,
         ).where(m.audit.c.entity_id == profile_id,
-               m.audit.c.action.in_(_PROFILE_EVENTS)).order_by(
+               m.audit.c.action.in_([*_PROFILE_EVENTS, *_FEEDBACK_EVENTS])).order_by(
             m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(limit)).mappings())
         for row in profile_rows:
+            if row["action"] in _FEEDBACK_EVENTS:
+                feedback_event = _feedback_event(row)
+                if feedback_event is not None:
+                    events.append(feedback_event)
+                continue
             event_type, summary = _PROFILE_EVENTS[row["action"]]
             if row["action"] in {"JOB_DISCOVERED", "JOB_MERGED", "MATCH_SCORED",
                                   *_APPLICATION_PREPARATION_EVENTS, *_COMPANY_EVENTS}:
@@ -423,6 +462,35 @@ def _event(row, event_type: str, summary: str, subject: str, company: str,
             and not _PRIVATE_LABEL.search(application_id)):
         event["application_id"] = application_id
     return event
+
+
+def _feedback_event(row) -> dict | None:
+    """Read one profile-owned learning event without trusting its payload text."""
+    payload = row["payload"]
+    if not isinstance(payload, dict):
+        return None
+    action = row["action"]
+    if action == "MATCH_FEEDBACK":
+        category = payload.get("category")
+        if not isinstance(category, str) or category not in _FEEDBACK_SUMMARIES:
+            return None
+        summary = _FEEDBACK_SUMMARIES[category]
+    elif action == "MATCH_PREFERENCE_APPLIED":
+        dimension = payload.get("dimension")
+        direction = payload.get("direction")
+        dimension_label = (_FEEDBACK_DIMENSION_LABELS.get(dimension)
+                           if isinstance(dimension, str) else None)
+        if dimension_label is None or not isinstance(direction, str) \
+                or direction not in _FEEDBACK_DIRECTION_LABELS:
+            return None
+        summary = (
+            f"Reviewed preference applied: {_FEEDBACK_DIRECTION_LABELS[direction]} "
+            f"{dimension_label}"
+        )
+    else:
+        return None
+    subject, company = _historical_labels(payload)
+    return _event(row, action, summary, subject, company)
 
 
 def _display_label(value, fallback: str) -> str:

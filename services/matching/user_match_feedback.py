@@ -15,6 +15,7 @@ from sqlalchemy.dialects.sqlite import insert as sqlite_insert
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now
+from services.audit_history import job_subject_snapshot
 
 
 FEEDBACK_CATEGORIES = frozenset({
@@ -137,6 +138,7 @@ def record_feedback(store, profile_id, job_id, category, request_id) -> dict:
         if match_exists is None:
             raise LookupError("Job is not currently matched to this profile")
 
+        payload = {**payload, "subject_snapshot": job_subject_snapshot(connection, job_id)}
         created_at = now()
         inserted = _append_once(connection, {
             "id": event_id,
@@ -264,6 +266,7 @@ def apply_feedback_preference(store, profile_id, feedback_id, dimension, directi
             "dimension": dimension,
             "direction": direction,
             "request_id": request_id,
+            "subject_snapshot": job_subject_snapshot(connection, job_id),
         }
         inserted = _append_once(connection, {
             "id": event_id,
@@ -282,13 +285,18 @@ def apply_feedback_preference(store, profile_id, feedback_id, dimension, directi
 
     stored_payload = stored["payload"]
     expected_payload = dict(payload)
-    if isinstance(stored_payload, Mapping) and "seniority_level" not in stored_payload:
-        expected_payload.pop("seniority_level")
-    if stored_payload != expected_payload:
+    expected_payload.pop("subject_snapshot", None)
+    comparable_payload = (
+        {key: value for key, value in stored_payload.items() if key != "subject_snapshot"}
+        if isinstance(stored_payload, Mapping) else stored_payload
+    )
+    if isinstance(comparable_payload, Mapping) and "seniority_level" not in comparable_payload:
+        expected_payload.pop("seniority_level", None)
+    if comparable_payload != expected_payload:
         raise FeedbackConflict("Preference request ID was reused with different review content")
     stored_seniority_level = (
-        stored_payload.get("seniority_level")
-        if isinstance(stored_payload, Mapping) else None
+        comparable_payload.get("seniority_level")
+        if isinstance(comparable_payload, Mapping) else None
     )
     return {
         "profile_id": profile_id,

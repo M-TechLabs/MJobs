@@ -1,0 +1,173 @@
+"""Activity readback tracks learned match feedback without exposing payloads."""
+from copy import deepcopy
+from pathlib import Path
+import tempfile
+import unittest
+
+from fastapi.testclient import TestClient
+
+from apps.api.main import create_app
+from packages.persistence import models as m
+from packages.persistence.store import Store
+from services.discovery.manual_capture import capture_manual_job
+from services.discovery.matching import recalculate
+from services.matching.user_match_feedback import (
+    apply_feedback_preference,
+    record_feedback,
+)
+from tests.integration.test_spine import PROFILE
+
+
+class LearnedProductOutcomeReadbackTests(unittest.TestCase):
+    def setUp(self):
+        self.directory = tempfile.TemporaryDirectory(prefix="mjobs-learned-300-")
+        self.root = Path(self.directory.name)
+        self.database = self.root / "learned.db"
+        self.store = Store(f"sqlite:///{self.database.as_posix()}")
+        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
+        self.store.save_profile(deepcopy(PROFILE))
+        self.store.save_profile({
+            **deepcopy(PROFILE), "id": "other", "name": "Other Synthetic Applicant",
+            "email": "other@example.invalid",
+        })
+        self.job = capture_manual_job(self.store, {
+            "request_id": "learned-300-job",
+            "title": "Backend Engineer",
+            "company": "Example One",
+            "description": "Build synthetic Python services.",
+            "reference_url": "https://jobs.example.invalid/learned-300",
+            "profile_id": "fixture",
+        })["job"]
+        recalculate(self.store, "fixture")
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE"))
+
+    def tearDown(self):
+        if self.client is not None:
+            self.client.close()
+        self.store.engine.dispose()
+        self.directory.cleanup()
+
+    def test_feedback_and_reviewed_preference_survive_reopen_in_activity_history(self):
+        feedback = self.client.post(
+            f"/profiles/fixture/jobs/{self.job['id']}/match-feedback",
+            json={"category": "BAD_SALARY", "request_id": "private-feedback-request-300"},
+        )
+        self.assertEqual(feedback.status_code, 200, feedback.text)
+        feedback_id = feedback.json()["feedback"]["id"]
+        preference = self.client.post("/profiles/fixture/match-preferences", json={
+            "feedback_id": feedback_id, "dimension": "salary",
+            "direction": "decrease", "request_id": "private-preference-request-300",
+        })
+        self.assertEqual(preference.status_code, 200, preference.text)
+
+        history = self.client.get("/profiles/fixture/audit-history")
+        self.assertEqual(history.status_code, 200, history.text)
+        body = history.json()
+        feedback_event = next(
+            event for event in body["events"] if event["type"] == "MATCH_FEEDBACK")
+        preference_event = next(
+            event for event in body["events"] if event["type"] == "MATCH_PREFERENCE_APPLIED")
+        self.assertEqual(feedback_event["summary"], "Match feedback recorded: bad salary")
+        self.assertEqual(feedback_event["subject"], "Backend Engineer")
+        self.assertEqual(feedback_event["company"], "Example One")
+        self.assertEqual(preference_event["summary"],
+                         "Reviewed preference applied: less weight on salary")
+        self.assertEqual(preference_event["subject"], "Backend Engineer")
+        self.assertEqual(preference_event["company"], "Example One")
+        self.assertNotIn("private-feedback-request-300", history.text)
+        self.assertNotIn("private-preference-request-300", history.text)
+        self.assertNotIn("preference_proposal", history.text)
+        other = self.client.get("/profiles/other/audit-history")
+        self.assertEqual(other.status_code, 200, other.text)
+        self.assertFalse(any(
+            event["type"] in {"MATCH_FEEDBACK", "MATCH_PREFERENCE_APPLIED"}
+            for event in other.json()["events"]))
+
+        self.client.close()
+        self.client = None
+        self.store.engine.dispose()
+        reopened = Store(f"sqlite:///{self.database.as_posix()}")
+        reopened_client = TestClient(create_app(
+            reopened, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE"))
+        try:
+            after_reopen = reopened_client.get("/profiles/fixture/audit-history")
+            self.assertEqual(after_reopen.status_code, 200, after_reopen.text)
+            self.assertEqual(after_reopen.json(), body)
+        finally:
+            reopened_client.close()
+            reopened.engine.dispose()
+
+    def test_legacy_and_malformed_learning_events_keep_labels_and_payloads_bounded(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.audit.insert().values(
+                id="legacy-feedback-300", entity_id="fixture", action="MATCH_FEEDBACK",
+                payload={"job_id": self.job["id"], "category": "GOOD_MATCH",
+                         "request_id": "legacy-private-request"},
+                timestamp="2026-12-28T00:00:00+00:00"))
+            connection.execute(m.audit.insert().values(
+                id="private-label-feedback-300", entity_id="fixture",
+                action="MATCH_FEEDBACK",
+                payload={
+                    "job_id": self.job["id"], "category": "TOO_SENIOR",
+                    "request_id": "private-label-request",
+                    "subject_snapshot": {
+                        "subject": "Bearer private-secret-value",
+                        "company": "https://private.example/company",
+                    },
+                },
+                timestamp="2026-12-28T00:01:00+00:00"))
+            connection.execute(m.audit.insert().values(
+                id="malformed-feedback-300", entity_id="fixture", action="MATCH_FEEDBACK",
+                payload={"job_id": self.job["id"], "category": "PRIVATE_CATEGORY",
+                         "request_id": "malformed-private-request"},
+                timestamp="2026-12-28T00:02:00+00:00"))
+            connection.execute(m.audit.insert().values(
+                id="malformed-preference-300", entity_id="fixture",
+                action="MATCH_PREFERENCE_APPLIED",
+                payload={"job_id": self.job["id"], "dimension": "private-dimension",
+                         "direction": "INCREASE", "request_id": "private-dimension-request"},
+                timestamp="2026-12-28T00:03:00+00:00"))
+
+        history = self.client.get("/profiles/fixture/audit-history")
+        self.assertEqual(history.status_code, 200, history.text)
+        events = {event["id"]: event for event in history.json()["events"]}
+        legacy = events["legacy-feedback-300"]
+        self.assertEqual(legacy["summary"], "Match feedback recorded: good match")
+        self.assertEqual(legacy["subject"], "Historical details not recorded")
+        self.assertEqual(legacy["company"], "")
+        private = events["private-label-feedback-300"]
+        self.assertEqual(private["summary"], "Match feedback recorded: too senior")
+        self.assertEqual(private["subject"], "Details withheld")
+        self.assertEqual(private["company"], "")
+        self.assertNotIn("malformed-feedback-300", events)
+        self.assertNotIn("malformed-preference-300", events)
+        for secret in (
+            "private-secret-value", "private.example", "PRIVATE_CATEGORY",
+            "private-dimension", "legacy-private-request", "private-label-request",
+        ):
+            self.assertNotIn(secret, history.text)
+
+    def test_service_feedback_and_preference_capture_labels_for_readback(self):
+        feedback = record_feedback(
+            self.store, "fixture", self.job["id"], "WRONG_LOCATION",
+            "service-feedback-300")
+        apply_feedback_preference(
+            self.store, "fixture", feedback["feedback"]["id"],
+            "location", "increase", "service-preference-300")
+        replay = record_feedback(
+            self.store, "fixture", self.job["id"], "WRONG_LOCATION",
+            "service-feedback-300")
+        self.assertTrue(replay["replayed"])
+        history = self.client.get("/profiles/fixture/audit-history").json()["events"]
+        self.assertCountEqual(
+            [event["summary"] for event in history
+             if event["type"] in {"MATCH_FEEDBACK", "MATCH_PREFERENCE_APPLIED"}],
+            ["Reviewed preference applied: more weight on location",
+             "Match feedback recorded: wrong location"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()
