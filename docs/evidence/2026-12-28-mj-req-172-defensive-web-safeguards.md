@@ -24,12 +24,12 @@
   overlap with any changed path on this branch. No force-push or history
   rewrite was used.
 - Candidate code head tested:
-  `cc2da4895daf22b4c286ef1f7946359ce94b09ca` (tree
-  `55b96954a1462add37c12bd96774e66dc1fbdffa`), followed only by this
+  `c0d08f688095b25af006d1d1cf350e5e15e506f1` (tree
+  `0e08b73232affee94212390da3e7b72b4be599cd`), followed only by this
   docs-only evidence record. Earlier candidate heads `9763a2a0f...`,
-  `77614746c...`, `9aa6e5f6b...`, `135d305e7...`, `e74772dbf...`, and
-  `c9618b774...` remain preserved in history. The final published head is
-  recorded in the PR description.
+  `77614746c...`, `9aa6e5f6b...`, `135d305e7...`, `e74772dbf...`,
+  `c9618b774...`, and `cc2da4895...` remain preserved in history. The final
+  published head is recorded in the PR description.
 - Preserved prior work: the old `finishline-173-preview-followthrough`
   worktree (whose base-child commit `47fa8c361` is adopted unchanged),
   `dsh-harden-evidence-link-173`, `paced-0728-retry-173-source`,
@@ -313,6 +313,36 @@ free and 90% committed boundaries preserved).
   host admission requested), live probe, exploit, browser GUI, real data, or
   nested worker was used.
 
+## Continuation collision-free preformatted placeholder markers (exact code head `c0d08f688`)
+
+- `c0d08f688` — `fix(discovery): make preformatted placeholders collision-free
+  (Refs #173)`: `structured_text` generated preformatted placeholder tokens
+  from a fixed private-use prefix checked only against the raw input, so
+  ordinary posting text split across inline tags or comments could concatenate
+  into a token after parsing and be replaced with captured preformatted
+  content. A private-use marker absent from both the raw input and the parsed
+  visible text is now chosen before generating tokens (with a checked-prefix
+  fallback), so ordinary placeholder-like text round-trips unchanged while
+  hidden content remains suppressed. Added inert synthetic regressions for
+  placeholder-like text across tags/comments with preformatted blocks and
+  hidden content, and multiple pre blocks with placeholder-like markers.
+- Two new placeholder-collision regressions failed before the fix (ordinary
+  text was replaced by captured preformatted content) and passed after it.
+  Exact-head focused and affected group on
+  `c0d08f688095b25af006d1d1cf350e5e15e506f1`: `756 passed, 337 subtests passed
+  in 24.21s`. Lock-matched focused web Vitest with the unchanged lock
+  `9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C`:
+  `7 files passed (7)`, `79 tests passed (79)` including the mounted inert
+  posting-quote fixture. Protected `prepare-worker-python.ps1 -Worktree
+  H:/DEV/Orca/workspaces/MJobs/dsh-0505-173-finish -ExpectedHead
+  c0d08f688095b25af006d1d1cf350e5e15e506f1` exited 0 (`No broken requirements
+  found.`); `commit_provenance --commit
+  c0d08f688095b25af006d1d1cf350e5e15e506f1` PASS; `git diff --check` clean.
+  Free physical memory was 16.65 GiB with 72% committed; no full suite,
+  PostgreSQL/Redis/Docker/WSL, browser readback (no named isolated lease/fresh
+  host admission requested), live probe, exploit, browser GUI, real data, or
+  nested worker was used.
+
 ## Remaining blocked / owner-controlled evidence (NOT_RUN)
 
 - Deployed-host authentication and authorization: complete Cloudflare Access
@@ -327,10 +357,10 @@ free and 90% committed boundaries preserved).
   deployed-host browser confirmation.
 - Hosted `CI / required`, PR CI secret scan, and independent non-author review
   on the final published head (the docs-only commit following code head
-  `cc2da4895daf22b4c286ef1f7946359ce94b09ca`) must be confirmed on that exact
+  `c0d08f688095b25af006d1d1cf350e5e15e506f1`) must be confirmed on that exact
   head; the branch is updated with an ordinary non-force push only. Hosted
   `CI / required` and all scoped fast jobs passed on the earlier head
-  `9fb3beae8acd3a22f9ee53aebc0ac314b67ff713`; because code changed after that
+  `cc80bde9102e43eb3713534636420c4b7b2e84c1`; because code changed after that
   head, a separate non-author exact GO is required on the new final head. The
   headless mounted browser readback is NOT_RUN on this continuation (no named
   isolated lease/fresh host admission requested; combined with the locked web
