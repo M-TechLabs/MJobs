@@ -223,6 +223,52 @@ def _preflight_mappings_valid(mappings: object) -> bool:
     return True
 
 
+def _preflight_document_selection_valid(preflight: Mapping) -> bool:
+    """Bind present mapping rows to the ordinary-mock required-document contract.
+
+    Missing or empty mapping lists remain the minimal legacy allowlist. Once
+    mapping rows are present, the resume and cover-letter question rows must
+    carry their exact required document kinds and no other row may introduce a
+    different document requirement.
+    """
+    mappings = preflight.get("mappings")
+    if not isinstance(mappings, list) or not mappings:
+        return True
+    _, _, expected_requirements = _ordinary_mock_confidence_contract()
+    document_questions = {"resume", "cover-letter"}
+    seen_document_questions = set()
+    for row in mappings:
+        if not isinstance(row, Mapping):
+            return False
+        identifier = (
+            row.get("question_id")
+            if row.get("question_id") is not None
+            else row.get("field_id")
+        )
+        if not isinstance(identifier, str) or not identifier:
+            return False
+        raw_kinds = row.get("document_kinds", [])
+        if (not isinstance(raw_kinds, list)
+                or len(raw_kinds) > 50
+                or any(
+                    not isinstance(value, str)
+                    or value not in _DOCUMENT_KINDS
+                    for value in raw_kinds
+                )
+                or len(set(raw_kinds)) != len(raw_kinds)):
+            return False
+        expected_kinds = expected_requirements.get(
+            identifier, {},
+        ).get("document_kinds", [])
+        if identifier in document_questions:
+            if raw_kinds != expected_kinds:
+                return False
+            seen_document_questions.add(identifier)
+        elif raw_kinds:
+            return False
+    return seen_document_questions == document_questions
+
+
 def preflight_questions_resolved(preflight: object) -> bool:
     """Return True only for a complete PASS preflight with no unresolved gate.
 
@@ -240,6 +286,8 @@ def preflight_questions_resolved(preflight: object) -> bool:
     if not field_classification_confidence_acceptable(preflight):
         return False
     if "mappings" in preflight and not _preflight_mappings_valid(preflight["mappings"]):
+        return False
+    if not _preflight_document_selection_valid(preflight):
         return False
     if ("mappings" in preflight
             and isinstance(preflight["mappings"], list)

@@ -556,6 +556,113 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
         self._assert_no_submission_claim(decision)
         self.assertIn("SENSITIVE_REVIEW_REQUIRED", decision.reasons)
 
+    def test_changed_required_document_selection_refuses_admission(self):
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        original = copy.deepcopy(row["payload"])
+
+        def mapping(payload, question_id):
+            return next(
+                item for item in payload["mappings"]
+                if item.get("question_id") == question_id
+            )
+
+        def set_document_kinds(payload, question_id, kinds):
+            mapping(payload, question_id)["document_kinds"] = copy.deepcopy(kinds)
+
+        def remove_document_kinds(payload, question_id):
+            mapping(payload, question_id).pop("document_kinds")
+
+        def remove_mapping(payload, question_id):
+            payload["mappings"] = [
+                item for item in payload["mappings"]
+                if item.get("question_id") != question_id
+            ]
+
+        cases = (
+            ("resume-empty", lambda payload: set_document_kinds(
+                payload, "resume", [])),
+            ("resume-wrong", lambda payload: set_document_kinds(
+                payload, "resume", ["cover-letter"])),
+            ("cover-empty", lambda payload: set_document_kinds(
+                payload, "cover-letter", [])),
+            ("cover-wrong", lambda payload: set_document_kinds(
+                payload, "cover-letter", ["resume"])),
+            ("cover-both", lambda payload: set_document_kinds(
+                payload, "cover-letter", ["resume", "cover-letter"])),
+            ("cover-key-removed", lambda payload: remove_document_kinds(
+                payload, "cover-letter")),
+            ("resume-key-removed", lambda payload: remove_document_kinds(
+                payload, "resume")),
+            ("swapped-kinds", lambda payload: (
+                set_document_kinds(payload, "resume", ["cover-letter"]),
+                set_document_kinds(payload, "cover-letter", ["resume"]),
+            )),
+            ("cover-row-removed", lambda payload: remove_mapping(
+                payload, "cover-letter")),
+            ("both-document-rows-removed", lambda payload: payload.update({
+                "mappings": [
+                    item for item in payload["mappings"]
+                    if item.get("question_id") not in {
+                        "resume", "cover-letter",
+                    }
+                ],
+            })),
+            ("other-row-gains-document-kind", lambda payload: set_document_kinds(
+                payload, "optional_note", ["resume"])),
+            ("extra-row-gains-document-kind", lambda payload: payload[
+                "mappings"
+            ].append({
+                "question_id": "extra_document",
+                "question": "Extra document",
+                "fact_ids": [],
+                "answer_ids": [],
+                "profile_paths": [],
+                "document_kinds": ["cover-letter"],
+                "application_context": [],
+            })),
+            ("malformed-document-kinds", lambda payload: mapping(
+                payload, "cover-letter").update({
+                    "document_kinds": "cover-letter",
+                })),
+            ("duplicate-document-kinds", lambda payload: mapping(
+                payload, "cover-letter").update({
+                    "document_kinds": ["cover-letter", "cover-letter"],
+                })),
+            ("unknown-document-kind", lambda payload: mapping(
+                payload, "resume").update({
+                    "document_kinds": ["other"],
+                })),
+        )
+        for label, mutate in cases:
+            with self.subTest(label=label):
+                payload = copy.deepcopy(original)
+                mutate(payload)
+                self._rewrite_audit(row, payload)
+                decision = self._admit()
+                self._assert_no_submission_claim(decision)
+                self.assertEqual(
+                    decision.reasons,
+                    ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",),
+                )
+        self._rewrite_audit(row, original)
+
+    def test_changed_required_document_selection_refuses_real_admission(self):
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        payload = copy.deepcopy(row["payload"])
+        for item in payload["mappings"]:
+            if item.get("question_id") == "cover-letter":
+                item["document_kinds"] = ["resume"]
+        self._rewrite_audit(row, payload)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == self.application_id,
+            ).values(target="REAL"))
+        decision = authorize_submission(
+            self.store, self.application_id, 100, policy=self.policy,
+        )
+        self._assert_no_submission_claim(decision)
+        self.assertIn("SENSITIVE_REVIEW_REQUIRED", decision.reasons)
+
     def test_malformed_document_generation_context_refuses_admission(self):
         for context in ("not-a-dict", ["x"], []):
             with self.subTest(context=context):
@@ -788,6 +895,63 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
         self.assertIsNone(preflight_sensitive_review_required({
             **valid, "min_field_classification_confidence": 65.0,
         }))
+
+    def test_preflight_required_document_selection_preserves_legacy_controls(self):
+        legacy = {"result": "PASS", "reason": None, "missing": []}
+        self.assertTrue(preflight_questions_resolved(legacy))
+        self.assertTrue(preflight_questions_resolved({
+            **legacy, "mappings": [],
+        }))
+        document_rows = [{
+            "question_id": "resume",
+            "question": "Resume",
+            "document_kinds": ["resume"],
+        }, {
+            "question_id": "cover-letter",
+            "question": "Cover letter",
+            "document_kinds": ["cover-letter"],
+        }]
+        current = {**legacy, "mappings": copy.deepcopy(document_rows)}
+        self.assertTrue(preflight_questions_resolved(current))
+        with_extra = {
+            **current,
+            "mappings": [
+                *copy.deepcopy(document_rows),
+                {
+                    "question_id": "extra-field",
+                    "question": "New optional field",
+                    "fact_ids": [],
+                    "answer_ids": [],
+                    "profile_paths": [],
+                    "document_kinds": [],
+                    "application_context": [],
+                },
+            ],
+        }
+        self.assertTrue(preflight_questions_resolved(with_extra))
+        mutations = (
+            lambda rows: rows[0].update({"document_kinds": []}),
+            lambda rows: rows[1].update({"document_kinds": ["resume"]}),
+            lambda rows: rows[0].update({"document_kinds": ["cover-letter"]}),
+            lambda rows: rows[1].pop("document_kinds"),
+            lambda rows: rows[1].update({
+                "document_kinds": ["cover-letter", "cover-letter"],
+            }),
+            lambda rows: rows[1].update({"document_kinds": ["other"]}),
+            lambda rows: rows[1].update({"document_kinds": "cover-letter"}),
+            lambda rows: rows[0].update({"document_kinds": "resume"}),
+            lambda rows: rows.append({
+                **rows[0], "question_id": "extra", "document_kinds": ["resume"],
+            }),
+            lambda rows: rows.pop(1),
+        )
+        for mutate in mutations:
+            rows = copy.deepcopy(document_rows)
+            mutate(rows)
+            with self.subTest(rows=rows):
+                self.assertFalse(preflight_questions_resolved({
+                    **legacy, "mappings": rows,
+                }))
 
     def test_field_classification_confidence_policy_is_fail_closed_and_consistent(self):
         self.assertEqual(
