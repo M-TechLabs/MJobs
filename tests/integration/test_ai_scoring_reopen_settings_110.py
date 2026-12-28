@@ -116,15 +116,22 @@ def test_restored_stale_disabled_task_row_does_not_pollute_settings_or_snapshot(
             for task in AI_TASKS
         }
         case.store.save_ai_task_settings("source", source_settings)
+        archived_variants = {
+            "job_match": ("source-archived-job-match", "synthetic-source-archived-match"),
+            "JOB_SCORING": ("source-archived-upper", "synthetic-source-archived-upper"),
+            "job-scoring": ("source-archived-hyphen", "synthetic-source-archived-hyphen"),
+            " job_scoring ": ("source-archived-space", "synthetic-source-archived-space"),
+        }
         with case.store.engine.begin() as connection:
-            connection.execute(models.ai_task_settings.insert().values(
-                id="stale-legacy-task-row-110",
-                profile_id="source",
-                task="job_match",
-                provider="disabled",
-                model=None,
-                updated_at="2026-10-11T00:00:00+00:00",
-            ))
+            for index, (task, (row_id, model)) in enumerate(archived_variants.items()):
+                connection.execute(models.ai_task_settings.insert().values(
+                    id=row_id,
+                    profile_id="source",
+                    task=task,
+                    provider="openai-compatible",
+                    model=model,
+                    updated_at=f"2025-0{index + 1}-01T00:00:00+00:00",
+                ))
 
         backup = export_profile_backup(case.store, "source", output_dir=case.root)
         preview = case.client.post("/profile-restores/preview", json={"backup": backup})
@@ -149,7 +156,19 @@ def test_restored_stale_disabled_task_row_does_not_pollute_settings_or_snapshot(
             }
         assert raw["job_match"]["provider"] == "disabled"
         assert raw["job_match"]["model"] is None
-        assert set(raw) == set(AI_TASKS) | {"job_match"}
+        assert set(raw) == set(AI_TASKS) | set(archived_variants)
+        for task in archived_variants:
+            assert raw[task]["provider"] == "disabled"
+            assert raw[task]["model"] is None
+        restored_archived = {
+            task: {
+                "provider": raw[task]["provider"],
+                "model": raw[task]["model"],
+                "updated_at": raw[task]["updated_at"],
+                "id": raw[task]["id"],
+            }
+            for task in archived_variants
+        }
 
         read = case.client.get(f"/profiles/{restored_id}/ai-task-settings")
         assert read.status_code == 200, read.text
@@ -171,7 +190,38 @@ def test_restored_stale_disabled_task_row_does_not_pollute_settings_or_snapshot(
         assert saved.status_code == 200, saved.text
         assert saved.json()["tasks"] == configured
         assert "job_match" not in saved.json()["tasks"]
+        for task in archived_variants:
+            assert task not in saved.json()["tasks"]
         assert case.store.ai_task_settings(restored_id) == configured
+        with case.store.engine.connect() as connection:
+            stale_rows = {
+                row["task"]: {
+                    "provider": row["provider"],
+                    "model": row["model"],
+                    "updated_at": row["updated_at"],
+                    "id": row["id"],
+                }
+                for row in connection.execute(
+                    select(models.ai_task_settings).where(
+                        models.ai_task_settings.c.profile_id == restored_id,
+                    )
+                ).mappings()
+                if row["task"] in archived_variants
+            }
+        assert stale_rows == restored_archived
+        reopened = Store(case.url)
+        try:
+            assert reopened.ai_task_settings(restored_id) == configured
+            assert AITaskConfiguration.from_mapping(
+                reopened.ai_task_settings(restored_id),
+            ).to_dict() == configured
+        finally:
+            reopened.engine.dispose()
+        other_settings = case.client.get("/profiles/other/ai-task-settings")
+        assert other_settings.status_code == 200, other_settings.text
+        assert all(selection == {"provider": "disabled", "model": None}
+                   for selection in other_settings.json()["tasks"].values())
+        assert case.store.ai_task_settings("other") == {}
         with case.store.engine.connect() as connection:
             stale = connection.execute(
                 select(models.ai_task_settings.c.provider, models.ai_task_settings.c.model)
@@ -609,7 +659,8 @@ def test_active_and_archived_rows_protect_current_assignment_and_retry_snapshot(
                     select(models.ai_task_settings).where(
                         models.ai_task_settings.c.profile_id == "fixture",
                         models.ai_task_settings.c.task.in_(
-                            ("job_match", "Job_Scoring"),
+                            ("job_match", "Job_Scoring", "JOB_SCORING",
+                             "job-scoring", " job_scoring "),
                         ),
                     )
                 ).mappings()
@@ -632,12 +683,41 @@ def test_active_and_archived_rows_protect_current_assignment_and_retry_snapshot(
                 "model": "synthetic-archived-case-scoring",
                 "updated_at": "2025-02-01T00:00:00+00:00",
             },
+            "JOB_SCORING": {
+                "id": "archived-upper-conflict-row-110",
+                "task": "JOB_SCORING",
+                "provider": "openai-compatible",
+                "model": "synthetic-archived-upper-scoring",
+                "updated_at": "2025-03-01T00:00:00+00:00",
+            },
+            "job-scoring": {
+                "id": "archived-hyphen-conflict-row-110",
+                "task": "job-scoring",
+                "provider": "openai-compatible",
+                "model": "synthetic-archived-hyphen-scoring",
+                "updated_at": "2025-04-01T00:00:00+00:00",
+            },
+            " job_scoring ": {
+                "id": "archived-space-conflict-row-110",
+                "task": " job_scoring ",
+                "provider": "openai-compatible",
+                "model": "synthetic-archived-space-scoring",
+                "updated_at": "2025-05-01T00:00:00+00:00",
+            },
         }
         with case.store.engine.begin() as connection:
             for expected in archived.values():
                 connection.execute(models.ai_task_settings.insert().values(
                     profile_id="fixture", **expected,
                 ))
+            connection.execute(models.ai_task_settings.insert().values(
+                id="other-archived-variant-row-110",
+                profile_id="other",
+                task="JOB_SCORING",
+                provider="openai-compatible",
+                model="synthetic-other-archived-scoring",
+                updated_at="2025-06-01T00:00:00+00:00",
+            ))
         before_archived = archived_rows()
         for task, expected in archived.items():
             row = before_archived[task]
@@ -671,6 +751,9 @@ def test_active_and_archived_rows_protect_current_assignment_and_retry_snapshot(
         replayed = case.store.save_ai_task_settings("fixture", {
             "job_match": {"provider": "disabled", "model": None},
             "Job_Scoring": {"provider": "disabled", "model": None},
+            "JOB_SCORING": {"provider": "disabled", "model": None},
+            "job-scoring": {"provider": "disabled", "model": None},
+            " job_scoring ": {"provider": "disabled", "model": None},
         })
         assert replayed == admitted_tasks
         assert archived_rows() == before_archived
@@ -735,5 +818,22 @@ def test_active_and_archived_rows_protect_current_assignment_and_retry_snapshot(
         assert run["run_id"] == operation_id
         assert run["task_model"] == admitted_scoring["model"]
         assert archived_rows() == before_archived
+        assert case.store.ai_task_settings("other") == {}
+        other_settings = case.client.get("/profiles/other/ai-task-settings")
+        assert other_settings.status_code == 200, other_settings.text
+        assert all(selection == {"provider": "disabled", "model": None}
+                   for selection in other_settings.json()["tasks"].values())
+        with case.store.engine.connect() as connection:
+            other_archived = connection.execute(
+                select(models.ai_task_settings.c.provider, models.ai_task_settings.c.model,
+                       models.ai_task_settings.c.updated_at).where(
+                    models.ai_task_settings.c.profile_id == "other",
+                    models.ai_task_settings.c.task == "JOB_SCORING",
+                )
+            ).one()
+        assert tuple(other_archived) == (
+            "openai-compatible", "synthetic-other-archived-scoring",
+            "2025-06-01T00:00:00+00:00",
+        )
     finally:
         case.doCleanups()
