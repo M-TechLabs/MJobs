@@ -492,9 +492,11 @@ def restore_merge_route_review(connection, payload):
     if superseded:
         if (resolution.get("route_review_required") is True
                 and resolution.get("preserved_route_id") == route_id
-                and resolution.get("preserved_route_url") == preserved_url):
+                and resolution.get("preserved_route_url") == preserved_url
+                and resolution.get("selected_application_url") == preserved_url):
             # Clear only the historical instruction this replay had restored;
-            # preserve any other current resolution fields or newer review.
+            # an active source review has a selected URL that differs from the
+            # preserved route URL and must stay required to prevent rerouting.
             connection.execute(update(m.jobs).where(m.jobs.c.id == kept).values(
                 attributes={**attributes, "source_resolution": {
                     **resolution,
