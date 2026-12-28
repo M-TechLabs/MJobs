@@ -1,6 +1,6 @@
 {
   "schema_version": 3,
-  "generated_at": "2026-12-25T16:43:23Z",
+  "generated_at": "2026-12-28T11:15:00Z",
   "canonical_namespace": "MJ-REF",
   "original_catalogue_count": 366,
   "reference_gap_count": 59,
@@ -130,8 +130,11 @@
       ]
     },
     "MJ-REF-009": {
-      "result": "NOT_RUN",
-      "evidence": []
+      "result": "PASS",
+      "evidence": [
+        "docs/evidence/2026-12-28-mj-ref-009-multilingual-acceptance.json"
+      ],
+      "note": "PASS on exact code head 3056e77b31499bd8ce502e7da84886eca36d9327 (protected main c90cb6d0 plus preserved candidate e2c16842 and Unicode NFC search-fold fix). All five criteria were locally verified: shared en/es LocaleProvider/useLocale/catalog boundary with localized Documents/shell/resume export-revision copy and Spanish persistence/fallback; explicit source_language/document_language in generation_context, per-revision resume source_refs and DOCX run w:lang / PDF catalog /Lang; Unicode parsing/JSON/CSV export tests and NFC/NFD equivalent search/exclusion tests; es-MX headless Chromium Documents, Spanish generated-document and resume-workspace saved-revision readback/export/failed-PDF acceptance (5 passed, 6 subtests); authoritative source text preserved with no silent translation. Focused #379 Python 25 passed with 12 PostgreSQL-guarded skips and 25 subtests; affected resume 54 passed with 151 subtests; Unicode/search 230 passed with 564 subtests; web 151 tests, typecheck, production build and targeted eslint passed; catalogue, progress validate, dashboard CURRENT, commit provenance and git diff check passed. Hosted CI / required, PR CI secret scan, fresh independent non-author review of this new head, draft publication, merge and integration-owner closure remain pending; additional heavy UI screens and translated generated prose are not claimed. Original MJ-REQ requirements remain separate."
     },
     "MJ-REF-010": {
       "result": "PASS",
