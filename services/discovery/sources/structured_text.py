@@ -34,7 +34,7 @@ def structured_text(value):
             return ""
 
     parsed = BeautifulSoup(value, "html.parser")
-    for element in parsed(("script", "style", "noscript", "template")):
+    for element in parsed(("script", "style", "noscript", "template", "iframe", "object", "embed")):
         element.decompose()
     for element in list(parsed.find_all(True)):
         if element.parent is None:
