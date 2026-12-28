@@ -455,6 +455,41 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         ):
             self.assertNotIn(sentinel, result)
 
+    def test_structured_text_handles_nested_axis_calculated_sizes_and_exponents(self):
+        result = structured_text(
+            "<p>Label <span style='width:0e0px; overflow-x:hidden'>"
+            "Hidden exponent zero</span> Tail</p>"
+            "<p>Label <span style='width:calc(0px+0px); overflow-x:hidden'>"
+            "Visible invalid calc syntax</span> Tail</p>"
+            "<div style='width:calc(0px + 0px)'>"
+            "<div style='width:inherit'><div style='width:100%; overflow-x:hidden; height:10px'>"
+            "Hidden nested percentage x</div></div></div>"
+            "<div style='width:calc(0px)'>"
+            "<div style='width:inherit; overflow-y:hidden; height:10px'>"
+            "Visible axis y label</div></div>"
+            "<div style='width:calc(200px)'>"
+            "<div style='width:inherit'><div style='width:100%; overflow-x:hidden; height:10px'>"
+            "Visible nested label</div></div></div>"
+            "<div style='height:calc(0px)'>"
+            "<div style='height:inherit; overflow-y:hidden'>"
+            "Hidden inherited height axis y</div></div>"
+            "<pre>  Label <span style='width:calc(0px * 2); overflow-x:hidden'>"
+            "Hidden pre calc product</span>  Tail  </pre>"
+        )
+
+        self.assertEqual(
+            result,
+            "Label Tail\nLabel Visible invalid calc syntax Tail\nVisible axis y label\n"
+            "Visible nested label\n  Label   Tail  ",
+        )
+        for sentinel in (
+            "Hidden exponent zero",
+            "Hidden nested percentage x",
+            "Hidden inherited height axis y",
+            "Hidden pre calc product",
+        ):
+            self.assertNotIn(sentinel, result)
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"

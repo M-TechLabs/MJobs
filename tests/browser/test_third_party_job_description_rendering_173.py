@@ -23,7 +23,9 @@ from tests.integration.test_spine import PROFILE
 ROOT = Path(__file__).resolve().parents[2]
 EXPECTED_PREFIX = (
     "Role summary\nBuild reliable services.\n- Keep the fixture readable.\n"
-    "Visible label tail\nAlias kept alias label tail\nCalc label"
+    "Visible label tail\nAlias kept alias label tail\nCalc label\n"
+    "Visible nested calc label\nExponent label\n"
+    "Invalid calc visible invalid calc label"
 )
 
 
@@ -48,7 +50,17 @@ def collected_lever_job():
                 "<span style='clip-path: none; -webkit-clip-path: inset(50%)'>"
                 "hidden alias sentinel</span>tail</p>"
                 "<p>Calc <span style='width:calc(0px); overflow:hidden'>"
-                "hidden calc sentinel</span> label</p><p>"
+                "hidden calc sentinel</span> label</p>"
+                "<div style='width:calc(0px + 0px)'><div style='width:inherit'>"
+                "<div style='width:100%; overflow-x:hidden; height:10px'>"
+                "nested calc clipped sentinel</div></div></div>"
+                "<div style='width:calc(200px)'><div style='width:inherit'>"
+                "<div style='width:100%; overflow-x:visible; height:10px'>"
+                "Visible nested calc label</div></div></div>"
+                "<p>Exponent <span style='width:0e0px; overflow-x:hidden'>"
+                "exponent clipped sentinel</span> label</p>"
+                "<p>Invalid calc <span style='width:calc(0px+0px); overflow-x:hidden'>"
+                "visible invalid calc</span> label</p><p>"
                 + "Routine role note. " * 3_000
                 + "</p>"
             )
@@ -90,6 +102,8 @@ class ThirdPartyJobDescriptionRendering173Tests(unittest.TestCase):
                 "Inherited clipped sentinel",
                 "hidden alias sentinel",
                 "hidden calc sentinel",
+                "nested calc clipped sentinel",
+                "exponent clipped sentinel",
             ):
                 self.assertNotIn(sentinel, job["description"])
 

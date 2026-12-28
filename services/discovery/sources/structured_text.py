@@ -54,8 +54,12 @@ _CLIP_RECT = re.compile(r"^rect\(\s*(.*?)\s*\)$", re.I | re.S)
 _CLIP_INSET = re.compile(r"^inset\(\s*(.*?)\s*\)$", re.I | re.S)
 _CLIP_CIRCLE = re.compile(r"^circle\(\s*([^)]*?)\s*\)$", re.I | re.S)
 _CLIP_ELLIPSE = re.compile(r"^ellipse\(\s*([^)]*?)\s*\)$", re.I | re.S)
-_CSS_LENGTH = re.compile(r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+))([a-z%]*)$", re.I)
-_ZERO_LENGTH = re.compile(r"^[+-]?(?:0+(?:\.0*)?|\.0+)(?:[a-z%]+)?$", re.I)
+_CSS_LENGTH = re.compile(
+    r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?)([a-z%]*)$", re.I,
+)
+_ZERO_LENGTH = re.compile(
+    r"^[+-]?(?:0+(?:\.0*)?|\.0+)(?:[eE][+-]?\d+)?(?:[a-z%]+)?$", re.I,
+)
 _CSS_NUMBER_TOKEN = re.compile(
     r"(?:\d+(?:\.\d*)?|\.\d+)(?:[eE][+-]?\d+)?([a-z%]*)", re.I,
 )
@@ -410,11 +414,15 @@ def _evaluate_css_math(value):
         if left is None:
             return None, index
         while True:
+            space_before = index < length and value[index].isspace()
             index = skip_space(index)
             if index >= length or value[index] not in "+-":
                 return left, index
             operator = value[index]
-            right, index = parse_term(index + 1)
+            after = index + 1
+            if not space_before or after >= length or not value[after].isspace():
+                return None, index
+            right, index = parse_term(after)
             if right is None:
                 return None, index
             left = _math_add(left, right, subtract=operator == "-")
@@ -426,11 +434,11 @@ def _evaluate_css_math(value):
         if left is None:
             return None, index
         while True:
-            index = skip_space(index)
-            if index >= length or value[index] not in "*/":
+            next_index = skip_space(index)
+            if next_index >= length or value[next_index] not in "*/":
                 return left, index
-            operator = value[index]
-            right, index = parse_factor(index + 1)
+            operator = value[next_index]
+            right, index = parse_factor(next_index + 1)
             if right is None:
                 return None, index
             left = _math_multiply(left, right, divide=operator == "/")

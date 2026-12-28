@@ -373,6 +373,31 @@ def test_listing_description_omits_calculated_inherited_clipping_and_preserves_l
             assert sentinel not in value
 
 
+def test_listing_description_handles_calculated_axis_sizes_and_exponent_syntax():
+    description = (
+        '<p>Visible <span style="width:0e0px; overflow-x:hidden">'
+        'hidden exponent</span> label.</p>'
+        '<p>Visible <span style="width:calc(0px+0px); overflow-x:hidden">'
+        'kept invalid calc</span> label.</p>'
+        '<div style="width:calc(0px + 0px)"><div style="width:inherit">'
+        '<div style="width:100%; overflow-x:hidden; height:10px">'
+        'hidden nested pct</div></div></div>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible label. Visible kept invalid calc label.'
+        for sentinel in ('hidden exponent', 'hidden nested pct'):
+            assert sentinel not in value
+
+
 def test_listing_description_skips_closed_container_cell_for_later_visible_cell():
     body = (
         '<!doctype html><html><head><title>Acme Company Jobs &amp; Careers</title></head>'
