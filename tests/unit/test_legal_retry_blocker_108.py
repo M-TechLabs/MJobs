@@ -288,7 +288,7 @@ def test_same_version_duplicate_current_fact_identifier_blocks_retry():
     assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
 
 
-def test_intermediate_fork_resolved_to_one_current_source_blocks_retry():
+def test_intermediate_fork_resolved_to_one_current_source_allows_explicit_logical_retry():
     blocker = _blocker(
         pinned={"version": "v1", "contact": {}},
         current={"version": "v3", "contact": {}},
@@ -303,10 +303,10 @@ def test_intermediate_fork_resolved_to_one_current_source_blocks_retry():
             _fact_row(id="row-v3-python", version="v3", fact_id="python"),
         ),
     )
-    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+    assert blocker is None
 
 
-def test_intermediate_fork_with_withdrawn_branch_blocks_retry():
+def test_intermediate_fork_with_withdrawn_branch_allows_explicit_logical_retry():
     blocker = _blocker(
         pinned={"version": "v1", "contact": {}},
         current={"version": "v3", "contact": {}},
@@ -325,7 +325,7 @@ def test_intermediate_fork_with_withdrawn_branch_blocks_retry():
             ),
         ),
     )
-    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+    assert blocker is None
 
 
 def test_intermediate_fork_all_approved_distinct_candidates_keeps_retryable():
