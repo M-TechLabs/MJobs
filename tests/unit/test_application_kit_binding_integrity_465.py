@@ -1712,3 +1712,353 @@ def test_reopened_identical_retry_after_partial_repair_and_unrelated_valid_prep(
                 assert connection.execute(select(m.attempts.c.id)).first() is None
     finally:
         reopened.engine.dispose()
+
+
+def test_reopened_identical_retry_across_required_artifact_archive_and_restore(tmp_path):
+    store, database, output, app_id = _create_application(
+        tmp_path, name="archive-retry", applied=False)
+    fingerprint, _ = _insert_mocked_documents(store, app_id)
+    _insert_answer_export(store, app_id, fingerprint)
+    version = store.profile(PROFILE_ID)["version"]
+    base = f"/profiles/{PROFILE_ID}/applications/{app_id}"
+    manifest_url = base + "/application-kit-manifest"
+    versions_url = base + "/application-kit-manifests"
+
+    with _client(store, output) as client:
+        prepared = client.post(manifest_url)
+        assert prepared.status_code == 200, prepared.text
+        first = prepared.json()
+    store.engine.dispose()
+
+    reopened = Store(f"sqlite:///{database.as_posix()}")
+    try:
+        failed = _mark_follow_up_unbound(_mark_draft_answers_failed(first))
+        _replace_persisted_manifest(reopened, app_id, 1, failed)
+        typed_text = "Pending identical edit across withdrawal"
+        typed_bytes = (
+            f"Question: {QUESTION}\nAnswer: {typed_text}\n"
+        ).encode("utf-8")
+        with _client(reopened, output) as client:
+            writer_one = client.post(manifest_url, json={
+                "generate": True,
+                "expected_profile_version": version,
+                "expected_manifest_version": 1,
+                "answers": [{"question": QUESTION, "text": typed_text,
+                             "reviewed": True}],
+            })
+            assert writer_one.status_code == 200, writer_one.text
+            second = writer_one.json()
+            assert second["manifest_version"] == 2
+            assert second["artifacts"]["follow_up"]["state"] == "missing"
+            with reopened.engine.begin() as connection:
+                connection.execute(update(m.jobs).where(
+                    m.jobs.c.id == "archive-retry-job",
+                ).values(title="Unrelated Valid Preparation Before Withdrawal"))
+            unrelated = client.post(manifest_url)
+            assert unrelated.status_code == 200, unrelated.text
+            third = unrelated.json()
+            assert third["manifest_version"] == 3
+            assert "stale" in third["artifacts"]["draft_answers"]["states"]
+            rows_before = deepcopy(_kit_rows_for(reopened, app_id))
+            assert [row["manifest_version"] for row in rows_before] == [1, 2, 3]
+
+            cover_id = f"{app_id}-cover-letter"
+            archived = client.post(
+                f"/profiles/{PROFILE_ID}/document-library/{cover_id}/archive",
+                headers={"Idempotency-Key": "archive-required-kit-artifact"},
+            )
+            assert archived.status_code == 200, archived.text
+            archive_body = archived.json()
+            assert archive_body["archived"] is True
+            assert archive_body["changed"] is True
+
+            rows_after_archive = deepcopy(_kit_rows_for(reopened, app_id))
+            assert rows_after_archive == rows_before
+            latest = client.get(versions_url + "/latest")
+            assert latest.status_code == 200, latest.text
+            partial = latest.json()
+            assert partial["manifest_id"] == third["manifest_id"]
+            assert partial["invalid_artifacts"] == ["cover_letter"]
+            assert partial["profile"] == third["profile"]
+            assert partial["job"] == third["job"]
+            assert partial["artifacts"]["cover_letter"] == (
+                third["artifacts"]["cover_letter"])
+            for name in ("tailored_resume", "draft_answers", "follow_up"):
+                assert partial["artifacts"][name] == third["artifacts"][name]
+
+            for stale_base in (1, 2):
+                refused = client.post(manifest_url, json={
+                    "generate": True,
+                    "expected_profile_version": version,
+                    "expected_manifest_version": stale_base,
+                    "answers": [{"question": QUESTION, "text": typed_text,
+                                 "reviewed": True}],
+                })
+                assert refused.status_code == 409, refused.text
+                assert refused.json()["detail"]["code"] == (
+                    "APPLICATION_KIT_MANIFEST_CHANGED")
+            assert deepcopy(_kit_rows_for(reopened, app_id)) == rows_before
+            download = client.get(
+                f"/profiles/{PROFILE_ID}/documents/"
+                f"{third['artifacts']['draft_answers']['artifact_id']}/txt")
+            assert download.status_code == 200
+            assert download.content == typed_bytes
+            assert client.get(versions_url + "/1/follow-up").status_code == 409
+            assert client.get(versions_url + "/2/follow-up").status_code == 404
+            assert client.get(versions_url + "/3/follow-up").status_code == 404
+            assert client.get(versions_url + "/1").json()["invalid_artifacts"] == [
+                "cover_letter", "draft_answers", "follow_up"]
+            assert client.get(versions_url + "/2").json()["invalid_artifacts"] == [
+                "cover_letter"]
+
+            restored = client.post(
+                f"/profiles/{PROFILE_ID}/document-library/{cover_id}/restore",
+                headers={"Idempotency-Key": "restore-required-kit-artifact"},
+            )
+            assert restored.status_code == 200, restored.text
+            assert restored.json()["archived"] is False
+            assert restored.json()["changed"] is True
+            assert client.get(versions_url + "/latest").json() == third
+            assert client.get(versions_url + "/1").json()["invalid_artifacts"] == [
+                "draft_answers", "follow_up"]
+            assert client.get(versions_url + "/2").json() == second
+
+            for stale_base in (1, 2, 2):
+                retry = client.post(manifest_url, json={
+                    "generate": True,
+                    "expected_profile_version": version,
+                    "expected_manifest_version": stale_base,
+                    "answers": [{"question": QUESTION, "text": typed_text,
+                                 "reviewed": True}],
+                })
+                assert retry.status_code == 200, retry.text
+                assert retry.json() == third
+            assert deepcopy(_kit_rows_for(reopened, app_id)) == rows_before
+            with reopened.engine.connect() as connection:
+                export_versions = connection.execute(select(
+                    m.documents.c.version,
+                ).where(
+                    m.documents.c.application_id == app_id,
+                    m.documents.c.kind == "application-answer-export",
+                ).order_by(m.documents.c.version)).scalars().all()
+                assert list(export_versions) == [1, 2]
+                audits = connection.execute(select(
+                    m.audit.c.action,
+                ).where(
+                    m.audit.c.entity_id == app_id,
+                    m.audit.c.action.in_((
+                        "APPLICATION_KIT_PREPARED",
+                        "APPLICATION_ANSWERS_EXPORTED",
+                        "DOCUMENT_ARCHIVED",
+                        "DOCUMENT_ARCHIVE_RESTORED",
+                    )),
+                )).scalars().all()
+                assert audits.count("APPLICATION_KIT_PREPARED") == 3
+                assert audits.count("APPLICATION_ANSWERS_EXPORTED") == 1
+                assert audits.count("DOCUMENT_ARCHIVED") == 1
+                assert audits.count("DOCUMENT_ARCHIVE_RESTORED") == 1
+                application = connection.execute(select(
+                    m.applications.c.state, m.applications.c.submitted_at,
+                ).where(m.applications.c.id == app_id)).one()
+                assert tuple(application) == ("PREPARED", None)
+                assert connection.execute(select(m.operations.c.id)).first() is None
+                assert connection.execute(select(m.attempts.c.id)).first() is None
+    finally:
+        reopened.engine.dispose()
+
+
+def test_reopened_pending_edits_across_archive_withdrawal_before_regeneration_and_restoration(tmp_path):
+    store, database, output, app_id = _create_application(
+        tmp_path, name="archive-before", applied=False)
+    fingerprint, _ = _insert_mocked_documents(store, app_id)
+    _insert_answer_export(store, app_id, fingerprint)
+    version = store.profile(PROFILE_ID)["version"]
+    base = f"/profiles/{PROFILE_ID}/applications/{app_id}"
+    manifest_url = base + "/application-kit-manifest"
+    versions_url = base + "/application-kit-manifests"
+
+    with _client(store, output) as client:
+        prepared = client.post(manifest_url)
+        assert prepared.status_code == 200, prepared.text
+        first = prepared.json()
+    store.engine.dispose()
+
+    reopened = Store(f"sqlite:///{database.as_posix()}")
+    try:
+        failed = _mark_follow_up_unbound(_mark_draft_answers_failed(first))
+        _replace_persisted_manifest(reopened, app_id, 1, failed)
+        typed_text = "Pending answer across withdrawal then restoration"
+        typed_bytes = (
+            f"Question: {QUESTION}\nAnswer: {typed_text}\n"
+        ).encode("utf-8")
+        with _client(reopened, output) as client:
+            writer_one = client.post(manifest_url, json={
+                "generate": True,
+                "expected_profile_version": version,
+                "expected_manifest_version": 1,
+                "answers": [{"question": QUESTION, "text": typed_text,
+                             "reviewed": True}],
+            })
+            assert writer_one.status_code == 200, writer_one.text
+            second = writer_one.json()
+            assert second["manifest_version"] == 2
+            cover_id = f"{app_id}-cover-letter"
+            cover_before = deepcopy(second["artifacts"]["cover_letter"])
+            archived = client.post(
+                f"/profiles/{PROFILE_ID}/document-library/{cover_id}/archive",
+                headers={"Idempotency-Key": "archive-before-regeneration"},
+            )
+            assert archived.status_code == 200, archived.text
+            assert archived.json()["archived"] is True
+            partial_second = client.get(versions_url + "/2").json()
+            assert partial_second["invalid_artifacts"] == ["cover_letter"]
+            assert partial_second["manifest_id"] == second["manifest_id"]
+            rows_after_archive = deepcopy(_kit_rows_for(reopened, app_id))
+
+            with reopened.engine.begin() as connection:
+                connection.execute(update(m.jobs).where(
+                    m.jobs.c.id == "archive-before-job",
+                ).values(title="Unrelated Regeneration While Withdrawn"))
+            unrelated = client.post(manifest_url)
+            assert unrelated.status_code == 200, unrelated.text
+            third = unrelated.json()
+            assert third["manifest_version"] == 3
+            assert "invalid_artifacts" not in third
+            withdrawn_cover = third["artifacts"]["cover_letter"]
+            assert withdrawn_cover["state"] == "missing"
+            assert withdrawn_cover["review_required"] is True
+            assert withdrawn_cover["states"] == ["generation_failed"]
+            assert withdrawn_cover["generation_error"] == "DOCUMENT_ARCHIVED"
+            assert not any(key in withdrawn_cover for key in (
+                "artifact_id", "version", "sha256"))
+            draft = third["artifacts"]["draft_answers"]
+            assert draft["artifact_id"] == (
+                second["artifacts"]["draft_answers"]["artifact_id"])
+            assert draft["sha256"]["txt"] == hashlib.sha256(
+                typed_bytes).hexdigest()
+            assert "stale" in draft["states"]
+            assert third["artifacts"]["follow_up"]["state"] == "missing"
+            assert deepcopy(_kit_rows_for(reopened, app_id))[:2] == rows_after_archive
+            assert client.get(versions_url + "/2").json() == partial_second
+            assert client.get(versions_url + "/1/follow-up").status_code == 409
+            assert client.get(versions_url + "/2/follow-up").status_code == 404
+            assert client.get(versions_url + "/3/follow-up").status_code == 404
+    finally:
+        reopened.engine.dispose()
+
+    reopened = Store(f"sqlite:///{database.as_posix()}")
+    try:
+        with _client(reopened, output) as client:
+            assert client.get(versions_url + "/latest").json() == third
+            rows_before_restore = deepcopy(_kit_rows_for(reopened, app_id))
+            assert [row["manifest_version"] for row in rows_before_restore] == [
+                1, 2, 3]
+            for stale_base in (1, 2):
+                retry = client.post(manifest_url, json={
+                    "generate": True,
+                    "expected_profile_version": version,
+                    "expected_manifest_version": stale_base,
+                    "answers": [{"question": QUESTION, "text": typed_text,
+                                 "reviewed": True}],
+                })
+                assert retry.status_code == 200, retry.text
+                assert retry.json() == third
+            assert deepcopy(_kit_rows_for(reopened, app_id)) == rows_before_restore
+            download = client.get(
+                f"/profiles/{PROFILE_ID}/documents/"
+                f"{third['artifacts']['draft_answers']['artifact_id']}/txt")
+            assert download.status_code == 200
+            assert download.content == typed_bytes
+
+            restored = client.post(
+                f"/profiles/{PROFILE_ID}/document-library/{cover_id}/restore",
+                headers={"Idempotency-Key": "restore-after-regeneration"},
+            )
+            assert restored.status_code == 200, restored.text
+            assert restored.json()["archived"] is False
+            assert restored.json()["changed"] is True
+            assert client.get(versions_url + "/2").json() == second
+            assert client.get(versions_url + "/latest").json() == third
+            assert deepcopy(_kit_rows_for(reopened, app_id)) == rows_before_restore
+
+            for stale_base in (1, 2):
+                refused = client.post(manifest_url, json={
+                    "generate": True,
+                    "expected_profile_version": version,
+                    "expected_manifest_version": stale_base,
+                    "answers": [{"question": QUESTION, "text": typed_text,
+                                 "reviewed": True}],
+                })
+                assert refused.status_code == 409, refused.text
+                assert refused.json()["detail"]["code"] == (
+                    "APPLICATION_KIT_MANIFEST_CHANGED")
+            assert deepcopy(_kit_rows_for(reopened, app_id)) == rows_before_restore
+
+            recovered = client.post(manifest_url, json={
+                "generate": True,
+                "expected_profile_version": version,
+                "expected_manifest_version": 3,
+                "answers": [{"question": QUESTION, "text": typed_text,
+                             "reviewed": True}],
+            })
+            assert recovered.status_code == 200, recovered.text
+            fourth = recovered.json()
+            assert fourth["manifest_version"] == 4
+            assert "invalid_artifacts" not in fourth
+            assert fourth["profile"] == second["profile"]
+            assert fourth["job"] == third["job"]
+            restored_cover = fourth["artifacts"]["cover_letter"]
+            assert restored_cover["artifact_id"] == cover_before["artifact_id"]
+            assert restored_cover["version"] == cover_before["version"]
+            assert restored_cover["sha256"] == cover_before["sha256"]
+            assert restored_cover["state"] == "review_required"
+            assert "stale" in restored_cover["states"]
+            draft_fourth = fourth["artifacts"]["draft_answers"]
+            assert draft_fourth["version"] == 3
+            assert draft_fourth["sha256"]["txt"] == hashlib.sha256(
+                typed_bytes).hexdigest()
+            assert fourth["artifacts"]["follow_up"]["state"] == "missing"
+            for stale_base in (3, 4, 4):
+                retry = client.post(manifest_url, json={
+                    "generate": True,
+                    "expected_profile_version": version,
+                    "expected_manifest_version": stale_base,
+                    "answers": [{"question": QUESTION, "text": typed_text,
+                                 "reviewed": True}],
+                })
+                assert retry.status_code == 200, retry.text
+                assert retry.json() == fourth
+            with reopened.engine.connect() as connection:
+                rows = _kit_rows_for(reopened, app_id)
+                assert [row["manifest_version"] for row in rows] == [1, 2, 3, 4]
+                assert deepcopy(rows)[:3] == rows_before_restore
+                export_versions = connection.execute(select(
+                    m.documents.c.version,
+                ).where(
+                    m.documents.c.application_id == app_id,
+                    m.documents.c.kind == "application-answer-export",
+                ).order_by(m.documents.c.version)).scalars().all()
+                assert list(export_versions) == [1, 2, 3]
+                audits = connection.execute(select(
+                    m.audit.c.action,
+                ).where(
+                    m.audit.c.entity_id == app_id,
+                    m.audit.c.action.in_((
+                        "APPLICATION_KIT_PREPARED",
+                        "APPLICATION_ANSWERS_EXPORTED",
+                        "DOCUMENT_ARCHIVED",
+                        "DOCUMENT_ARCHIVE_RESTORED",
+                    )),
+                )).scalars().all()
+                assert audits.count("APPLICATION_KIT_PREPARED") == 4
+                assert audits.count("APPLICATION_ANSWERS_EXPORTED") == 2
+                assert audits.count("DOCUMENT_ARCHIVED") == 1
+                assert audits.count("DOCUMENT_ARCHIVE_RESTORED") == 1
+                application = connection.execute(select(
+                    m.applications.c.state, m.applications.c.submitted_at,
+                ).where(m.applications.c.id == app_id)).one()
+                assert tuple(application) == ("PREPARED", None)
+                assert connection.execute(select(m.operations.c.id)).first() is None
+                assert connection.execute(select(m.attempts.c.id)).first() is None
+    finally:
+        reopened.engine.dispose()

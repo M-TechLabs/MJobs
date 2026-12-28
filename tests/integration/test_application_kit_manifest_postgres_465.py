@@ -927,6 +927,162 @@ class ApplicationKitManifestPostgres465Tests(unittest.TestCase):
         finally:
             reopened.engine.dispose()
 
+    def test_reopened_archived_required_artifact_blocks_then_restores_stale_retry(self):
+        typed_text = "Postgres typed answer across archive withdrawal"
+        typed_bytes = (
+            f"Question: {QUESTION}\nAnswer: {typed_text}\n"
+        ).encode("utf-8")
+        with self._client() as client:
+            fingerprint = self._fingerprint(client)
+            self._insert_documents(fingerprint)
+            first_response = client.post(self.prepare_url)
+            self.assertEqual(first_response.status_code, 200, first_response.text)
+            first = first_response.json()
+        self.store.engine.dispose()
+
+        reopened = Store(self.database_url)
+        try:
+            failed = deepcopy(first)
+            failed_draft = failed["artifacts"]["draft_answers"]
+            failed_draft["states"] = ["generation_failed", "unsupported"]
+            failed_draft["generation_error"] = "ANSWER_EXPORT_FAILED"
+            failed_draft["review_required"] = True
+            failed["artifacts"]["follow_up"].update({
+                "artifact_id": "unbound-follow-up",
+                "version": 1,
+                "sha256": {"txt": "b" * 64},
+            })
+            self._replace_manifest(reopened, 1, failed)
+            with self._client(reopened) as client:
+                writer_one = client.post(self.prepare_url, json={
+                    "generate": True,
+                    "expected_profile_version": self.version,
+                    "expected_manifest_version": 1,
+                    "answers": [{
+                        "question": QUESTION,
+                        "text": typed_text,
+                        "reviewed": True,
+                    }],
+                })
+                self.assertEqual(writer_one.status_code, 200, writer_one.text)
+                second = writer_one.json()
+                self.assertEqual(second["manifest_version"], 2)
+                with reopened.engine.begin() as connection:
+                    connection.execute(update(m.jobs).where(
+                        m.jobs.c.id == "pg-kit-job",
+                    ).values(title="Unrelated Postgres Job Before Archive"))
+                unrelated = client.post(self.prepare_url)
+                self.assertEqual(unrelated.status_code, 200, unrelated.text)
+                third = unrelated.json()
+                self.assertEqual(third["manifest_version"], 3)
+                rows_before = deepcopy(self._kit_rows(reopened))
+                self.assertEqual(
+                    [row["manifest_version"] for row in rows_before], [1, 2, 3])
+
+                cover_id = f"{self.application_id}-cover-letter"
+                archived = client.post(
+                    f"/profiles/{PROFILE_ID}/document-library/{cover_id}/archive",
+                    headers={"Idempotency-Key": "pg-archive-required-artifact"},
+                )
+                self.assertEqual(archived.status_code, 200, archived.text)
+                self.assertTrue(archived.json()["archived"])
+                self.assertEqual(deepcopy(self._kit_rows(reopened)), rows_before)
+                partial = client.get(self.versions_url + "/latest")
+                self.assertEqual(partial.status_code, 200, partial.text)
+                partial_body = partial.json()
+                self.assertEqual(partial_body["manifest_id"], third["manifest_id"])
+                self.assertEqual(partial_body["invalid_artifacts"], ["cover_letter"])
+                self.assertEqual(
+                    partial_body["artifacts"]["draft_answers"],
+                    third["artifacts"]["draft_answers"],
+                )
+                for stale_base in (1, 2):
+                    refused = client.post(self.prepare_url, json={
+                        "generate": True,
+                        "expected_profile_version": self.version,
+                        "expected_manifest_version": stale_base,
+                        "answers": [{
+                            "question": QUESTION,
+                            "text": typed_text,
+                            "reviewed": True,
+                        }],
+                    })
+                    self.assertEqual(refused.status_code, 409, refused.text)
+                    self.assertEqual(refused.json()["detail"]["code"],
+                                     "APPLICATION_KIT_MANIFEST_CHANGED")
+                self.assertEqual(deepcopy(self._kit_rows(reopened)), rows_before)
+                download = client.get(
+                    f"/profiles/{PROFILE_ID}/documents/"
+                    f"{third['artifacts']['draft_answers']['artifact_id']}/txt")
+                self.assertEqual(download.status_code, 200)
+                self.assertEqual(download.content, typed_bytes)
+                self.assertEqual(
+                    client.get(self.versions_url + "/1/follow-up").status_code, 409)
+                self.assertEqual(
+                    client.get(self.versions_url + "/2/follow-up").status_code, 404)
+                self.assertEqual(
+                    client.get(self.versions_url + "/3/follow-up").status_code, 404)
+
+                restored = client.post(
+                    f"/profiles/{PROFILE_ID}/document-library/{cover_id}/restore",
+                    headers={"Idempotency-Key": "pg-restore-required-artifact"},
+                )
+                self.assertEqual(restored.status_code, 200, restored.text)
+                self.assertFalse(restored.json()["archived"])
+                self.assertEqual(
+                    client.get(self.versions_url + "/latest").json(), third)
+                self.assertEqual(
+                    client.get(self.versions_url + "/2").json(), second)
+                for stale_base in (1, 2):
+                    retry = client.post(self.prepare_url, json={
+                        "generate": True,
+                        "expected_profile_version": self.version,
+                        "expected_manifest_version": stale_base,
+                        "answers": [{
+                            "question": QUESTION,
+                            "text": typed_text,
+                            "reviewed": True,
+                        }],
+                    })
+                    self.assertEqual(retry.status_code, 200, retry.text)
+                    self.assertEqual(retry.json(), third)
+                self.assertEqual(deepcopy(self._kit_rows(reopened)), rows_before)
+                with reopened.engine.connect() as connection:
+                    export_versions = connection.execute(select(
+                        m.documents.c.version,
+                    ).where(
+                        m.documents.c.application_id == self.application_id,
+                        m.documents.c.kind == "application-answer-export",
+                    ).order_by(m.documents.c.version)).scalars().all()
+                    self.assertEqual(list(export_versions), [1, 2])
+                    audits = connection.execute(select(
+                        m.audit.c.action,
+                    ).where(
+                        m.audit.c.entity_id == self.application_id,
+                        m.audit.c.action.in_((
+                            "APPLICATION_KIT_PREPARED",
+                            "APPLICATION_ANSWERS_EXPORTED",
+                            "DOCUMENT_ARCHIVED",
+                            "DOCUMENT_ARCHIVE_RESTORED",
+                        )),
+                    )).scalars().all()
+                    self.assertEqual(audits.count("APPLICATION_KIT_PREPARED"), 3)
+                    self.assertEqual(
+                        audits.count("APPLICATION_ANSWERS_EXPORTED"), 1)
+                    self.assertEqual(audits.count("DOCUMENT_ARCHIVED"), 1)
+                    self.assertEqual(
+                        audits.count("DOCUMENT_ARCHIVE_RESTORED"), 1)
+                    application = connection.execute(select(
+                        m.applications.c.state, m.applications.c.submitted_at,
+                    ).where(
+                        m.applications.c.id == self.application_id,
+                    )).one()
+                    self.assertEqual(tuple(application), ("PREPARED", None))
+                    self.assertIsNone(connection.execute(
+                        select(m.operations.c.id)).first())
+        finally:
+            reopened.engine.dispose()
+
 
 if __name__ == "__main__":
     unittest.main()

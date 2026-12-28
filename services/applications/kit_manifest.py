@@ -35,6 +35,8 @@ _IDENTITY_FIELDS = ("schema", "profile", "job", "artifacts", "context_states", "
 _DOCUMENT_SHA_FORMATS = frozenset(("docx", "pdf", "txt"))
 _ANSWER_SHA_FORMATS = frozenset(("txt",))
 _SHA256_HEX = re.compile(r"^[0-9a-f]{64}$")
+_DOCUMENT_ARCHIVE_ACTIONS = ("DOCUMENT_ARCHIVED", "DOCUMENT_ARCHIVE_RESTORED")
+_DOCUMENT_ARCHIVED_ERROR = "DOCUMENT_ARCHIVED"
 
 
 def _digest_map(value, allowed_formats):
@@ -61,6 +63,32 @@ _PERSISTED_DOCUMENT_ARTIFACTS = (
     ("cover_letter", "cover-letter", _DOCUMENT_SHA_FORMATS),
     ("draft_answers", _ANSWER_EXPORT_KIND, _ANSWER_SHA_FORMATS),
 )
+
+
+def _archived_document_ids(connection, profile_id: str, application_id: str,
+                           document_ids) -> set[str]:
+    wanted = {document_id for document_id in document_ids
+              if isinstance(document_id, str) and document_id}
+    if not wanted:
+        return set()
+    rows = connection.execute(select(
+        m.audit.c.action, m.audit.c.payload, m.audit.c.timestamp, m.audit.c.id,
+    ).where(
+        m.audit.c.entity_id == application_id,
+        m.audit.c.action.in_(_DOCUMENT_ARCHIVE_ACTIONS),
+    ).order_by(m.audit.c.timestamp, m.audit.c.id)).mappings()
+    state = {}
+    for row in rows:
+        payload = row["payload"]
+        if not isinstance(payload, dict):
+            continue
+        document_id = payload.get("document_id")
+        if (document_id not in wanted
+                or payload.get("profile_id") != profile_id
+                or payload.get("application_id") != application_id):
+            continue
+        state[document_id] = row["action"] == "DOCUMENT_ARCHIVED"
+    return {document_id for document_id, archived in state.items() if archived}
 
 
 def _validate_persisted_manifest_identity(connection, row) -> dict:
@@ -98,7 +126,8 @@ def _validate_persisted_manifest_identity(connection, row) -> dict:
 
 
 def _persisted_document_artifact_invalid(connection, row, artifacts, name: str,
-                                         kind: str, allowed_formats) -> bool:
+                                         kind: str, allowed_formats, *,
+                                         archived_ids=frozenset()) -> bool:
     artifact = artifacts.get(name)
     if not isinstance(artifact, dict):
         return True
@@ -114,6 +143,8 @@ def _persisted_document_artifact_invalid(connection, row, artifacts, name: str,
     if (document is None
             or document["application_id"] != row["application_id"]
             or document["kind"] != kind):
+        return True
+    if document["id"] in archived_ids:
         return True
     context = document["generation_context"]
     recorded = context.get("job_fingerprint") if isinstance(context, dict) else None
@@ -169,10 +200,17 @@ def _persisted_manifest_state(connection, row):
     """Keep valid lineage and report only artifact names that fail verification."""
     manifest = _validate_persisted_manifest_identity(connection, row)
     artifacts = manifest["artifacts"]
+    archived_ids = _archived_document_ids(
+        connection, row["profile_id"], row["application_id"],
+        [artifacts.get(name, {}).get("artifact_id")
+         for name, _kind, _formats in _PERSISTED_DOCUMENT_ARTIFACTS
+         if isinstance(artifacts.get(name), dict)],
+    )
     invalid = []
     for name, kind, allowed_formats in _PERSISTED_DOCUMENT_ARTIFACTS:
         if _persisted_document_artifact_invalid(
-                connection, row, artifacts, name, kind, allowed_formats):
+                connection, row, artifacts, name, kind, allowed_formats,
+                archived_ids=archived_ids):
             invalid.append(name)
     if _persisted_follow_up_invalid(row, artifacts.get("follow_up")):
         invalid.append("follow_up")
@@ -203,11 +241,16 @@ def _validate_regenerated_manifest(connection, row, latest_invalid) -> dict:
     if candidate_invalid:
         raise ApplicationKitManifestMismatch(row["application_id"])
     resolved = []
+    withdrawn = []
     for name in latest_invalid:
         artifact = manifest["artifacts"].get(name)
-        if isinstance(artifact, dict) and artifact.get("state") != "missing":
+        if not isinstance(artifact, dict):
+            continue
+        if artifact.get("state") != "missing":
             resolved.append(name)
-    if latest_invalid and not resolved:
+        elif artifact.get("generation_error") == _DOCUMENT_ARCHIVED_ERROR:
+            withdrawn.append(name)
+    if latest_invalid and not resolved and len(withdrawn) != len(latest_invalid):
         raise ApplicationKitManifestMismatch(row["application_id"])
     return manifest
 
@@ -378,6 +421,11 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
         m.documents.c.application_id == application_id,
         m.documents.c.kind == _ANSWER_EXPORT_KIND,
     ).order_by(m.documents.c.version.desc()).limit(1)).mappings().one_or_none()
+    archived_ids = _archived_document_ids(
+        connection, profile_id, application_id,
+        [document["id"] for document in documents]
+        + ([answer_export["id"]] if answer_export is not None else []),
+    )
     profile = store.profile(profile_id, connection=connection)
     catalog = _source_catalog(profile)
     job_fingerprint = _job_fingerprint(store, connection, dict(job), profile_id)
@@ -388,9 +436,12 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
     document_catalogs = {profile["version"]: catalog}
     generation_failures = dict(generation_failures or {})
     for document in documents:
+        name = _DOCUMENT_KINDS[document["kind"]]
+        if document["id"] in archived_ids:
+            generation_failures[name] = _DOCUMENT_ARCHIVED_ERROR
+            continue
         context = document["generation_context"]
         recorded = context.get("job_fingerprint") if isinstance(context, dict) else None
-        name = _DOCUMENT_KINDS[document["kind"]]
         digest_map = _digest_map(document["sha256"], _DOCUMENT_SHA_FORMATS)
         if digest_map is None:
             generation_failures[name] = "DOCUMENT_DIGEST_INVALID"
@@ -427,12 +478,16 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
     # answer export failed. Its own persisted manifest and document remain
     # available in history without being bound into the new manifest.
     if answer_export is not None and "draft_answers" not in generation_failures:
-        export_sha = _digest_map(answer_export["sha256"], _ANSWER_SHA_FORMATS)
-        if export_sha is None or set(export_sha) != {"txt"}:
-            generation_failures["draft_answers"] = "ANSWER_EXPORT_DIGEST_INVALID"
+        if answer_export["id"] in archived_ids:
+            generation_failures["draft_answers"] = _DOCUMENT_ARCHIVED_ERROR
         else:
-            artifacts["draft_answers"] = _draft_answers_artifact(
-                answer_export, profile_id=profile_id, job_id=application["job_id"])
+            export_sha = _digest_map(answer_export["sha256"], _ANSWER_SHA_FORMATS)
+            if export_sha is None or set(export_sha) != {"txt"}:
+                generation_failures["draft_answers"] = "ANSWER_EXPORT_DIGEST_INVALID"
+            else:
+                artifacts["draft_answers"] = _draft_answers_artifact(
+                    answer_export, profile_id=profile_id,
+                    job_id=application["job_id"])
     follow_up = _follow_up_artifact(
         store, profile_id, application, job, profile_version=profile["version"],
         job_fingerprint=job_fingerprint, catalog=catalog)
