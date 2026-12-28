@@ -417,15 +417,31 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
         m.documents.c.version == application["document_version"],
         m.documents.c.kind.in_(tuple(_DOCUMENT_KINDS)),
     ).order_by(m.documents.c.id)).mappings())
-    answer_export = connection.execute(select(m.documents).where(
+    answer_exports = list(connection.execute(select(m.documents).where(
         m.documents.c.application_id == application_id,
         m.documents.c.kind == _ANSWER_EXPORT_KIND,
-    ).order_by(m.documents.c.version.desc()).limit(1)).mappings().one_or_none()
+    ).order_by(
+        m.documents.c.version.desc(),
+        m.documents.c.id.desc(),
+    )).mappings())
     archived_ids = _archived_document_ids(
         connection, profile_id, application_id,
         [document["id"] for document in documents]
-        + ([answer_export["id"]] if answer_export is not None else []),
+        + [document["id"] for document in answer_exports],
     )
+    active_documents = [
+        document for document in documents if document["id"] not in archived_ids
+    ]
+    archived_document_names = {
+        _DOCUMENT_KINDS[document["kind"]]
+        for document in documents if document["id"] in archived_ids
+    }
+    answer_export = next(
+        (document for document in answer_exports
+         if document["id"] not in archived_ids),
+        None,
+    )
+    archived_answer_export = answer_export is None and bool(answer_exports)
     profile = store.profile(profile_id, connection=connection)
     catalog = _source_catalog(profile)
     job_fingerprint = _job_fingerprint(store, connection, dict(job), profile_id)
@@ -435,11 +451,8 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
     # current profile. Missing historical snapshots must fail closed.
     document_catalogs = {profile["version"]: catalog}
     generation_failures = dict(generation_failures or {})
-    for document in documents:
+    for document in active_documents:
         name = _DOCUMENT_KINDS[document["kind"]]
-        if document["id"] in archived_ids:
-            generation_failures[name] = _DOCUMENT_ARCHIVED_ERROR
-            continue
         context = document["generation_context"]
         recorded = context.get("job_fingerprint") if isinstance(context, dict) else None
         digest_map = _digest_map(document["sha256"], _DOCUMENT_SHA_FORMATS)
@@ -474,20 +487,22 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
                 for fact_id in (document["fact_ids"] or []) if isinstance(fact_id, str)
             ],
         }
+    for name in sorted(archived_document_names):
+        if name not in artifacts and name not in generation_failures:
+            generation_failures[name] = _DOCUMENT_ARCHIVED_ERROR
     # The latest saved TXT belongs to an earlier attempt if this attempt's
     # answer export failed. Its own persisted manifest and document remain
     # available in history without being bound into the new manifest.
     if answer_export is not None and "draft_answers" not in generation_failures:
-        if answer_export["id"] in archived_ids:
-            generation_failures["draft_answers"] = _DOCUMENT_ARCHIVED_ERROR
+        export_sha = _digest_map(answer_export["sha256"], _ANSWER_SHA_FORMATS)
+        if export_sha is None or set(export_sha) != {"txt"}:
+            generation_failures["draft_answers"] = "ANSWER_EXPORT_DIGEST_INVALID"
         else:
-            export_sha = _digest_map(answer_export["sha256"], _ANSWER_SHA_FORMATS)
-            if export_sha is None or set(export_sha) != {"txt"}:
-                generation_failures["draft_answers"] = "ANSWER_EXPORT_DIGEST_INVALID"
-            else:
-                artifacts["draft_answers"] = _draft_answers_artifact(
-                    answer_export, profile_id=profile_id,
-                    job_id=application["job_id"])
+            artifacts["draft_answers"] = _draft_answers_artifact(
+                answer_export, profile_id=profile_id,
+                job_id=application["job_id"])
+    elif archived_answer_export and "draft_answers" not in generation_failures:
+        generation_failures["draft_answers"] = _DOCUMENT_ARCHIVED_ERROR
     follow_up = _follow_up_artifact(
         store, profile_id, application, job, profile_version=profile["version"],
         job_fingerprint=job_fingerprint, catalog=catalog)
