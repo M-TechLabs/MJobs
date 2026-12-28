@@ -32,6 +32,7 @@ from packages.persistence.store import Store, identity, now
 from services.applications.form_source_precedence import SOURCE_DATA_AVAILABLE
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from services.operations.progress import record_running_operation_progress
 from tests.integration.test_spine import PROFILE
 from workers.application_form_review import handle_form_review
 from workers.dispatch import enqueue_operation
@@ -1370,6 +1371,335 @@ tasks.execute_operation(sys.argv[2])
             ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
             ("LEASE_RECOVERY", {
                 "state": "COMPLETED", "error": None, "attempt_count": 1,
+            }),
+        ])
+
+    def test_stale_progress_replay_preserves_monotonic_receipt_checkpoint(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == self.application_id,
+            ).values(target="REAL"))
+        path = f"/profiles/fixture/applications/{self.application_id}/form-reviews"
+        request_id = "cancel-008-stale-progress-replay"
+        with TestClient(create_app(
+            self.store, self.origin, self.root, operation_mode="FIXTURE",
+        )) as client:
+            queued = client.post(path, json={"request_id": request_id})
+            self.assertEqual(queued.status_code, 202, queued.text)
+            operation_id = queued.json()["operation_id"]
+
+        claimed = claim(self.store, operation_id)
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed["attempt_count"], 1)
+        self.assertTrue(record_running_operation_progress(
+            self.store, operation_id, attempt_count=1,
+            current_step="PERSISTING", progress=99,
+        ))
+        self._expire_lease(operation_id)
+        self.assertEqual(recover_expired(self.store), 1)
+        with self.store.engine.connect() as connection:
+            recovered = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+        self.assertEqual(recovered["state"], "QUEUED")
+        self.assertEqual(recovered["attempt_count"], 1)
+        self.assertEqual(recovered["progress"], 99)
+        self.assertEqual(recovered["current_step"], "RECOVERING")
+        self.assertEqual(recovered["recovery_metadata"], {"action": "RESUME"})
+        self.assertEqual(recovered["retry_count"], 1)
+        # A stale progress delivery from the previous attempt cannot write
+        # while the recovered operation is queued or after attempt 2 claims.
+        self.assertFalse(record_running_operation_progress(
+            self.store, operation_id, attempt_count=1,
+            current_step="PERSISTING", progress=50,
+        ))
+
+        marker = self.root / "stale-progress-checkpoint-ready.json"
+        token = uuid4().hex
+        child_script = """
+import json, os, sys, time
+from pathlib import Path
+from sqlalchemy import select
+from packages.persistence import models as m
+from workers import tasks
+from workers import application_form_review as form_review
+os.environ.update({
+    'MJOBS_OPERATION_MODE': 'FIXTURE',
+    'MJOBS_DATABASE_URL': sys.argv[1],
+    'MJOBS_REDIS_URL': 'redis://127.0.0.1:1/0',
+    'MJOBS_MOCK_ORIGIN': 'http://127.0.0.1:1',
+    'MJOBS_OUTPUT_DIR': sys.argv[5],
+})
+class FakeResponse:
+    headers = {'content-type': 'text/html; charset=utf-8'}
+    content = b"<form><input id='email' name='email' type='email'></form>"
+class FakePublicClient:
+    def __init__(self, url, check=None, total_timeout=None):
+        self.website = url
+        self.check = check
+    def get(self, url):
+        self.check()
+        if url != self.website:
+            raise AssertionError('Worker requested a different URL')
+        response = FakeResponse()
+        response.url = url
+        return response
+    def allowed(self, url):
+        return url == self.website
+    def close(self):
+        pass
+tasks.PublicCompanyClient = FakePublicClient
+form_review.analyze_application_form = lambda *_args, **_kwargs: {
+    'status': 'REVIEW_REQUIRED',
+    'reason': 'FORM_REQUIRES_HUMAN_REVIEW',
+    'fields': [{
+        'id': 'email', 'name': 'email', 'type': 'email',
+        'required': True, 'review_reason': None,
+    }],
+}
+real_handle = tasks.handle_form_review
+target = Path(sys.argv[3])
+def handle_then_checkpoint(store, operation, **kwargs):
+    result = real_handle(store, operation, **kwargs)
+    with store.engine.connect() as connection:
+        row = dict(connection.execute(select(m.operations).where(
+            m.operations.c.id == operation['id'],
+        )).mappings().one())
+    temporary = target.with_suffix('.tmp')
+    temporary.write_text(json.dumps({
+        'pid': os.getpid(),
+        'owner_pid': os.getppid(),
+        'token': sys.argv[4],
+        'operation_id': operation['id'],
+        'attempt_count': row['attempt_count'],
+        'state': row['state'],
+        'current_step': row['current_step'],
+        'progress': row['progress'],
+    }), encoding='utf-8')
+    temporary.replace(target)
+    time.sleep(120)
+    return result
+tasks.handle_form_review = handle_then_checkpoint
+tasks.execute_operation(sys.argv[2])
+"""
+        process = self._start_owned_child(
+            child_script, self.database_url, operation_id, str(marker), token,
+            str(self.root / "documents"),
+        )
+        try:
+            ready = self._owned_child_ready(process, marker, token)
+            self.assertEqual(ready["operation_id"], operation_id)
+            self.assertEqual(ready["attempt_count"], 2)
+            self.assertEqual(ready["state"], "RUNNING")
+            self.assertEqual(ready["current_step"], "FINALIZING")
+            self.assertEqual(ready["progress"], 99)
+            process.kill()
+            process.wait(timeout=15)
+        finally:
+            if process.poll() is None:
+                process.kill()
+                process.wait(timeout=15)
+
+        reopened = self._reopen_store()
+        with reopened.engine.connect() as connection:
+            checkpointed = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+        self.assertEqual(checkpointed["state"], "RUNNING")
+        self.assertEqual(checkpointed["attempt_count"], 2)
+        self.assertEqual(checkpointed["current_step"], "FINALIZING")
+        self.assertEqual(checkpointed["progress"], 99)
+        self.assertFalse(checkpointed["cancel_requested"])
+        self.assertIsNone(checkpointed["completed_at"])
+        self.assertIsNotNone(checkpointed["lease_expires_at"])
+
+        audit_before_replay = self._operation_audit_events(
+            reopened, operation_id,
+        )
+        self.assertEqual(audit_before_replay, [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+            ("OPERATION_PROGRESS_UPDATED", {
+                "state": "RUNNING", "current_step": "PERSISTING",
+                "progress": 99, "retry_count": 0,
+            }),
+            ("LEASE_RECOVERY", {
+                "state": "QUEUED", "error": "LEASE_EXPIRED", "attempt_count": 1,
+            }),
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 2}),
+        ])
+        # Stale progress from attempt 1 delivered after lease recovery and
+        # attempt 2's checkpoint must be refused without regressing progress.
+        self.assertFalse(record_running_operation_progress(
+            reopened, operation_id, attempt_count=1,
+            current_step="PERSISTING", progress=100,
+        ))
+        with reopened.engine.connect() as connection:
+            still_checkpointed = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+        self.assertEqual(still_checkpointed["state"], "RUNNING")
+        self.assertEqual(still_checkpointed["attempt_count"], 2)
+        self.assertEqual(still_checkpointed["current_step"], "FINALIZING")
+        self.assertEqual(still_checkpointed["progress"], 99)
+        self.assertEqual(
+            self._operation_audit_events(reopened, operation_id),
+            audit_before_replay,
+        )
+        params = checkpointed["params"]
+        events = self._audit_events(reopened, operation_id)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["payload"], {
+            "operation_id": operation_id,
+            "request_id": params["request_id"],
+            "input_fingerprint": params["input_fingerprint"],
+            "profile_id": "fixture",
+            "route_id": self.route_id,
+            "provider": "greenhouse",
+            "analysis": deepcopy(SAFE_ANALYSIS),
+            "source_precedence": SOURCE_DATA_AVAILABLE,
+            "ocr": None,
+        })
+
+        environment = {
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_DATABASE_URL": self.database_url,
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+            "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+            "MJOBS_OUTPUT_DIR": str(self.root / "documents"),
+        }
+        replay_parser = Mock(
+            side_effect=AssertionError("duplicate resume must not analyze"),
+        )
+        replay_client = Mock(
+            side_effect=AssertionError("duplicate resume must not fetch"),
+        )
+        with TestClient(create_app(
+            reopened, self.origin, self.root, operation_mode="FIXTURE",
+        )) as client:
+            operation_readback = client.get(f"/operations/{operation_id}")
+            self.assertEqual(
+                operation_readback.status_code, 200, operation_readback.text,
+            )
+            self.assertEqual(operation_readback.json()["state"], "RUNNING")
+            self.assertEqual(
+                operation_readback.json()["current_step"], "FINALIZING",
+            )
+            self.assertEqual(operation_readback.json()["progress"], 99)
+            receipt_readback = client.get(f"{path}/{request_id}")
+            self.assertEqual(receipt_readback.status_code, 200, receipt_readback.text)
+            self.assertEqual(receipt_readback.json()["state"], "RUNNING")
+            self.assertEqual(
+                receipt_readback.json()["analysis"], deepcopy(SAFE_ANALYSIS),
+            )
+            with patch.dict("os.environ", environment), \
+                    patch("workers.application_form_review.analyze_application_form",
+                          replay_parser), \
+                    patch("workers.tasks.PublicCompanyClient", replay_client):
+                duplicate = execute_operation(operation_id)
+            self.assertEqual(
+                duplicate, {"status": "ALREADY_CLAIMED_OR_CAPACITY"},
+            )
+            replay_parser.assert_not_called()
+            replay_client.assert_not_called()
+
+        self._expire_lease(operation_id)
+        self.assertEqual(recover_expired(reopened), 1)
+        with reopened.engine.connect() as connection:
+            completed = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+        self.assertEqual(completed["state"], "COMPLETED")
+        self.assertIsNone(completed["error"])
+        self.assertFalse(completed["cancel_requested"])
+        self.assertEqual(completed["progress"], 100)
+        self.assertEqual(completed["current_step"], "COMPLETED")
+        self.assertEqual(completed["recovery_metadata"], {"action": "NONE"})
+        self.assertEqual(completed["attempt_count"], 2)
+        self.assertIsNone(completed["lease_expires_at"])
+        self.assertIsNotNone(completed["completed_at"])
+        self.assertEqual(self._operation_audit_events(reopened, operation_id), [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+            ("OPERATION_PROGRESS_UPDATED", {
+                "state": "RUNNING", "current_step": "PERSISTING",
+                "progress": 99, "retry_count": 0,
+            }),
+            ("LEASE_RECOVERY", {
+                "state": "QUEUED", "error": "LEASE_EXPIRED", "attempt_count": 1,
+            }),
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 2}),
+            ("LEASE_RECOVERY", {
+                "state": "COMPLETED", "error": None, "attempt_count": 2,
+            }),
+        ])
+        self.assertEqual(self._audit_events(reopened, operation_id), events)
+
+        # Late progress from either the stale attempt or the completed
+        # attempt cannot change terminal state or duplicate the receipt.
+        for attempt_count in (1, 2):
+            self.assertFalse(record_running_operation_progress(
+                reopened, operation_id, attempt_count=attempt_count,
+                current_step="PERSISTING", progress=100,
+            ))
+        with reopened.engine.connect() as connection:
+            terminal = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+        self.assertEqual(terminal["state"], "COMPLETED")
+        self.assertEqual(terminal["progress"], 100)
+        self.assertEqual(terminal["current_step"], "COMPLETED")
+        self.assertEqual(self._audit_events(reopened, operation_id), events)
+        self.assertEqual(self._operation_audit_events(reopened, operation_id), [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+            ("OPERATION_PROGRESS_UPDATED", {
+                "state": "RUNNING", "current_step": "PERSISTING",
+                "progress": 99, "retry_count": 0,
+            }),
+            ("LEASE_RECOVERY", {
+                "state": "QUEUED", "error": "LEASE_EXPIRED", "attempt_count": 1,
+            }),
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 2}),
+            ("LEASE_RECOVERY", {
+                "state": "COMPLETED", "error": None, "attempt_count": 2,
+            }),
+        ])
+        with TestClient(create_app(
+            reopened, self.origin, self.root, operation_mode="FIXTURE",
+        )) as client:
+            final_readback = client.get(f"{path}/{request_id}")
+            self.assertEqual(final_readback.status_code, 200, final_readback.text)
+            final_body = final_readback.json()
+            self.assertEqual(final_body["state"], "COMPLETED")
+            self.assertEqual(final_body["analysis"], deepcopy(SAFE_ANALYSIS))
+            repeated = client.post(path, json={"request_id": request_id})
+            self.assertEqual(repeated.status_code, 202, repeated.text)
+            self.assertEqual(repeated.json(), {
+                "request_id": request_id,
+                "operation_id": operation_id,
+                "state": "COMPLETED",
+            })
+            with patch.dict("os.environ", environment), \
+                    patch("workers.application_form_review.analyze_application_form",
+                          replay_parser), \
+                    patch("workers.tasks.PublicCompanyClient", replay_client):
+                duplicate = execute_operation(operation_id)
+            self.assertEqual(
+                duplicate, {"status": "ALREADY_CLAIMED_OR_CAPACITY"},
+            )
+            replay_parser.assert_not_called()
+            replay_client.assert_not_called()
+        self.assertEqual(self._audit_events(reopened, operation_id), events)
+        self.assertEqual(self._operation_audit_events(reopened, operation_id), [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+            ("OPERATION_PROGRESS_UPDATED", {
+                "state": "RUNNING", "current_step": "PERSISTING",
+                "progress": 99, "retry_count": 0,
+            }),
+            ("LEASE_RECOVERY", {
+                "state": "QUEUED", "error": "LEASE_EXPIRED", "attempt_count": 1,
+            }),
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 2}),
+            ("LEASE_RECOVERY", {
+                "state": "COMPLETED", "error": None, "attempt_count": 2,
             }),
         ])
 

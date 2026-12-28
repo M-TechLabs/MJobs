@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import re
 from collections.abc import Mapping
 
-from sqlalchemy import select, update
+from sqlalchemy import case, select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import now
@@ -527,10 +527,15 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None,
             m.operations.c.state == "RUNNING",
             m.operations.c.cancel_requested.is_(False),
             m.operations.c.attempt_count == claimed["attempt_count"],
-            m.operations.c.progress <= _RECEIPT_CHECKPOINT_PROGRESS,
         ).values(
             current_step=_RECEIPT_CHECKPOINT_STEP,
-            progress=_RECEIPT_CHECKPOINT_PROGRESS,
+            # Preserve higher progress replayed from a previous attempt while
+            # still advancing the step to the committed-receipt checkpoint.
+            progress=case(
+                (m.operations.c.progress <= _RECEIPT_CHECKPOINT_PROGRESS,
+                 _RECEIPT_CHECKPOINT_PROGRESS),
+                else_=m.operations.c.progress,
+            ),
             updated_at=now(),
         ))
     return {"operation_id": operation_id, "status": analysis["status"],
