@@ -270,7 +270,8 @@ def test_debug_capture_migration_restriction_failure_preserves_existing_broad_tr
         private_storage.require_private_directory(root)
 
 
-def test_debug_capture_hardlinked_screenshot_is_refused_with_private_metadata(tmp_path):
+def test_debug_capture_hardlinked_screenshot_destination_is_not_followed_with_private_metadata(
+        tmp_path, monkeypatch):
     external = tmp_path / "external-screenshot.bin"
     external.write_bytes(b"SYNTHETIC_EXTERNAL_SCREENSHOT")
     _broaden_acl(external)
@@ -278,25 +279,48 @@ def test_debug_capture_hardlinked_screenshot_is_refused_with_private_metadata(tm
     class Page:
         url = "https://example.test/apply"
 
+        def __init__(self):
+            self.calls = []
+
         def locator(self, _selector):
             return object()
 
-        def screenshot(self, *, path, **_kwargs):
-            os.link(external, path)
+        def screenshot(self, **kwargs):
+            assert "path" not in kwargs
+            self.calls.append(kwargs)
+            return b"synthetic-redacted-screenshot"
 
     root = tmp_path / "debug-captures"
-    target = capture_browser_failure(
-        Page(), root, attempt_id="b" * 32, step="DETECT_FORM",
-        configured_url="https://example.test/apply",
-        error=RuntimeError("SYNTHETIC_PRIVATE_FAILURE"),
-    )
+    original_create_attempt = debug_capture_module._create_capture_attempt
+    planted = []
 
+    def plant_hardlink(path):
+        original_create_attempt(path)
+        os.link(external, path / "screenshot.png")
+        assert external.stat().st_nlink == 2
+        planted.append(True)
+
+    page = Page()
+    with monkeypatch.context() as patch:
+        patch.setattr(debug_capture_module, "_create_capture_attempt", plant_hardlink)
+        target = capture_browser_failure(
+            page, root, attempt_id="b" * 32, step="DETECT_FORM",
+            configured_url="https://example.test/apply",
+            error=RuntimeError("SYNTHETIC_PRIVATE_FAILURE"),
+        )
+
+    assert planted == [True]
     assert target is not None
+    assert len(page.calls) == 1
     metadata = json.loads((target / "metadata.json").read_text(encoding="utf-8"))
-    assert metadata["screenshot"] == {"file": None, "status": "FAILED"}
-    assert not (target / "screenshot.png").exists()
+    assert metadata["screenshot"] == {"file": "screenshot.png", "status": "CAPTURED"}
+    screenshot = target / "screenshot.png"
+    assert screenshot.read_bytes() == b"synthetic-redacted-screenshot"
+    assert not screenshot.samefile(external)
     assert external.read_bytes() == b"SYNTHETIC_EXTERNAL_SCREENSHOT"
+    assert external.stat().st_nlink == 1
     assert _acl_state(external)[0] == "broad"
+    _assert_owner_only(screenshot)
     private_storage.require_private_directory(root)
     private_storage.require_private_directory(target)
     for artifact in target.iterdir():
