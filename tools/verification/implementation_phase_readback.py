@@ -6,7 +6,9 @@ every named evidence path inside the repository, and renders deterministic JSON
 or Markdown. It executes no product tests, changes no canonical planning record,
 and never authorizes issue closure. A PASS criterion requires a check executed
 locally on the readback source; recorded or source-only evidence can only yield
-PARTIAL, NOT_RUN or BLOCKED.
+PARTIAL, NOT_RUN or BLOCKED. The local evidence consumer also requires every
+cited evidence path to have an exact SHA-256 binding and rejects stale or
+unbound evidence before deriving any criterion disposition.
 """
 from __future__ import annotations
 
@@ -15,6 +17,7 @@ from collections import Counter
 from datetime import datetime, timezone
 import hashlib
 import json
+import os
 import re
 import sys
 from pathlib import Path, PurePosixPath, PureWindowsPath
@@ -40,7 +43,7 @@ TOP_KEYS = frozenset({
     "schema_version", "requirement_id", "issue", "claim_scope",
     "recorded_at_utc", "tested_source_commit", "tested_source_tree",
     "specification", "environment", "open_dependencies", "executed_checks",
-    "phases",
+    "evidence_bindings", "phases",
 })
 OPTIONAL_TOP_KEYS = frozenset({"protected_receipts"})
 PHASE_KEYS = frozenset({"letter", "title", "items"})
@@ -52,6 +55,12 @@ ENVIRONMENT_KEYS = frozenset({
 DEPENDENCY_KEYS = frozenset({"issue", "requirement", "state", "affects"})
 CHECK_KEYS = frozenset({"command", "result"})
 RECEIPT_KEYS = frozenset({"path", "sha256", "evidence_id"})
+EVIDENCE_BINDING_KEYS = frozenset({"path", "sha256"})
+DIRECTORY_DIGEST_IGNORED_NAMES = frozenset({
+    "__pycache__", ".git", ".pytest_cache", ".mypy_cache", ".ruff_cache",
+    "node_modules", "dist", "build", "coverage",
+})
+DIRECTORY_DIGEST_IGNORED_SUFFIXES = (".pyc", ".pyo")
 HEX40 = re.compile(r"^[0-9a-f]{40}$")
 REQUIREMENT_RE = re.compile(r"^MJ-REQ-[0-9]{3}$")
 PHASE_HEADING = re.compile(r"^## PHASE ([A-Z]) — (.+?)[ \t]*$", re.MULTILINE)
@@ -153,6 +162,35 @@ def _evidence_error(root: Path, entry: Any) -> str | None:
     except OSError:
         return f"evidence path is unreadable: {entry}"
     return None
+
+
+def _evidence_digest(root: Path, entry: str) -> tuple[str | None, str | None]:
+    """Hash one evidence file or a deterministic directory manifest."""
+    target = root.joinpath(*PurePosixPath(entry).parts).resolve()
+    try:
+        if target.is_file():
+            return hashlib.sha256(target.read_bytes()).hexdigest(), None
+        entries: list[str] = []
+        for current, dirnames, filenames in os.walk(target, topdown=True, followlinks=False):
+            dirnames[:] = sorted(
+                name for name in dirnames
+                if name not in DIRECTORY_DIGEST_IGNORED_NAMES and not name.startswith(".")
+            )
+            for filename in sorted(filenames):
+                if filename.startswith(".") or filename.endswith(DIRECTORY_DIGEST_IGNORED_SUFFIXES):
+                    continue
+                path = Path(current) / filename
+                if path.is_symlink() or not path.is_file():
+                    return None, f"evidence directory contains an unsupported entry: {entry}"
+                try:
+                    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                except OSError:
+                    return None, f"evidence directory entry is unreadable: {entry}"
+                relative = path.relative_to(target).as_posix()
+                entries.append(f"{relative}\0{digest}\n")
+        return hashlib.sha256("".join(entries).encode("utf-8")).hexdigest(), None
+    except OSError:
+        return None, f"evidence path is unreadable: {entry}"
 
 
 def _validate_string_list(
@@ -345,6 +383,45 @@ def _validate_protected_receipts(
     return normalized, seen_paths
 
 
+def _validate_evidence_bindings(
+    root: Path, value: Any, errors: list[str]
+) -> tuple[list[dict[str, str]], set[str]]:
+    """Require exact SHA-256 bindings so stale or unbound evidence fails closed."""
+    if not isinstance(value, list):
+        errors.append("ledger.evidence_bindings must be a list")
+        return [], set()
+    normalized: list[dict[str, str]] = []
+    seen_paths: set[str] = set()
+    for index, row in enumerate(value):
+        label = f"evidence_bindings[{index}]"
+        if not isinstance(row, dict) or set(row) != EVIDENCE_BINDING_KEYS:
+            errors.append(f"{label} fields must be exactly path, sha256")
+            continue
+        path, digest = row.get("path"), row.get("sha256")
+        path_ok = isinstance(path, str) and path not in seen_paths
+        if isinstance(path, str):
+            if path in seen_paths:
+                errors.append(f"{label}.path duplicates {path}")
+            seen_paths.add(path)
+        else:
+            errors.append(f"{label}.path must be a repository evidence path")
+        problem = _evidence_error(root, path)
+        if problem:
+            errors.append(f"{label}.{problem}")
+            path_ok = False
+        digest_ok = isinstance(digest, str) and bool(re.fullmatch(r"[0-9a-f]{64}", digest))
+        if not digest_ok:
+            errors.append(f"{label}.sha256 must be a 64-character lowercase SHA-256")
+        elif path_ok:
+            actual, digest_problem = _evidence_digest(root, path)
+            if digest_problem:
+                errors.append(f"{label}.{digest_problem}")
+            elif actual != digest:
+                errors.append(f"{label} evidence is stale: {path}")
+        normalized.append({"path": path, "sha256": digest})
+    return normalized, seen_paths
+
+
 def _validate_item(
     root: Path,
     raw: Any,
@@ -471,6 +548,7 @@ def _empty_report(errors: list[str]) -> dict[str, Any]:
             "phase_dispositions": {},
         },
         "protected_receipts": [],
+        "evidence_bindings": [],
         "phases": [],
     }
 
@@ -528,6 +606,9 @@ def validate_readback(
     checks = _validate_checks(ledger.get("executed_checks"), errors)
     protected_receipts, receipt_paths = _validate_protected_receipts(
         root, ledger.get("protected_receipts"), errors
+    )
+    evidence_bindings, binding_paths = _validate_evidence_bindings(
+        root, ledger.get("evidence_bindings"), errors
     )
     open_issue_ids = {
         row["issue"] for row in dependencies
@@ -595,6 +676,10 @@ def validate_readback(
     for path in sorted(receipt_paths):
         if path not in cited_evidence:
             errors.append(f"protected receipt is not cited by any readback item: {path}")
+    for path in sorted(cited_evidence - binding_paths):
+        errors.append(f"evidence path is unbound: {path}")
+    for path in sorted(binding_paths - cited_evidence):
+        errors.append(f"evidence binding is not cited by any readback item: {path}")
     status_counts = Counter(
         item["status"] for phase in derived_phases for item in phase["items"]
     )
@@ -624,6 +709,7 @@ def validate_readback(
         "open_dependencies": dependencies,
         "executed_checks": checks,
         "protected_receipts": protected_receipts,
+        "evidence_bindings": evidence_bindings,
         "summary": {
             "phase_count": len(derived_phases),
             "criterion_count": total_items,
@@ -679,6 +765,8 @@ def render_markdown(report: dict[str, Any]) -> str:
         f"NOT_RUN={counts['NOT_RUN']}, BLOCKED={counts['BLOCKED']}",
         f"- Phase dispositions: PASS={phase_counts['PASS']}, PARTIAL={phase_counts['PARTIAL']}, "
         f"NOT_RUN={phase_counts['NOT_RUN']}, BLOCKED={phase_counts['BLOCKED']}",
+        f"- Evidence bindings: {len(report.get('evidence_bindings', []))} exact SHA-256 "
+        "file/directory bindings",
         "",
         "## Open dependencies",
         "",

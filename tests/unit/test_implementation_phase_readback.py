@@ -64,6 +64,16 @@ def base_ledger() -> dict:
             "command": "python -m tests.fixture",
             "result": "PASS",
         }],
+        "evidence_bindings": [
+            {
+                "path": "src/ok.py",
+                "sha256": "9e26bf369911c45c243c684147b23fc9e1dcfcf257d299a1c632016a6fcd33f4",
+            },
+            {
+                "path": "dir/child.txt",
+                "sha256": "2fa14f53e6b15cac9ac77846c7be87862c2a7e9ec0c6cea319db939317f126ed",
+            },
+        ],
         "phases": [
             {
                 "letter": "A",
@@ -110,10 +120,10 @@ class PhaseReadbackCliTests(unittest.TestCase):
         (self.root / SPEC_REL).parent.mkdir(parents=True)
         (self.root / SPEC_REL).write_text(SPEC_TEXT, encoding="utf-8")
         (self.root / "src").mkdir()
-        (self.root / "src" / "ok.py").write_text("x = 1\n", encoding="utf-8")
+        (self.root / "src" / "ok.py").write_bytes(b"x = 1\n")
         (self.root / "dir").mkdir()
-        (self.root / "dir" / "child.txt").write_text("child\n", encoding="utf-8")
-        (self.root / "empty.txt").write_text("", encoding="utf-8")
+        (self.root / "dir" / "child.txt").write_bytes(b"child\n")
+        (self.root / "empty.txt").write_bytes(b"")
         (self.root / "emptydir").mkdir()
         self.write_ledger(base_ledger())
 
@@ -219,6 +229,9 @@ class PhaseReadbackCliTests(unittest.TestCase):
         ledger["phases"][0]["items"][1].update(
             status="PASS", verification="LOCAL_EXECUTED", evidence=["src/ok.py"]
         )
+        ledger["evidence_bindings"] = [
+            row for row in ledger["evidence_bindings"] if row["path"] == "src/ok.py"
+        ]
         ledger["phases"][1]["items"][0].update(
             status="PASS", verification="LOCAL_EXECUTED", evidence=["src/ok.py"]
         )
@@ -504,6 +517,9 @@ class PhaseReadbackCliTests(unittest.TestCase):
                 "verification": "LOCAL_EXECUTED", "evidence": ["src/ok.py"],
             }],
         }]
+        ledger["evidence_bindings"] = [
+            row for row in ledger["evidence_bindings"] if row["path"] == "src/ok.py"
+        ]
         self.write_ledger(ledger)
         self.assertEqual(self.run_cli("--check", root=self.root).returncode, 0)
         # Malformed and missing ledgers fail closed.
@@ -551,6 +567,11 @@ class PhaseReadbackCliTests(unittest.TestCase):
             "sha256": "e97c60e10171101780cfc44db39318cea5038ac9a6874eb7c5c5029070f1402f",
             "evidence_id": "MJ-REQ-290-PROTECTED-MERGE-GROUP-RECEIPT-20261226",
         }])
+        self.assertGreater(len(report["evidence_bindings"]), 0)
+        self.assertEqual(
+            [row["path"] for row in report["evidence_bindings"]],
+            sorted(row["path"] for row in report["evidence_bindings"]),
+        )
         for phase in report["phases"]:
             if phase["letter"] in ("T", "V"):
                 for item in phase["items"]:
@@ -639,6 +660,7 @@ class PhaseReadbackCliTests(unittest.TestCase):
             ledger["protected_receipts"] = [entry, deepcopy(entry)] if duplicate else [entry]
             if cite:
                 ledger["phases"][0]["items"][0]["evidence"].append(relative)
+                ledger["evidence_bindings"].append({"path": relative, "sha256": digest})
             if ledger_mutate is not None:
                 ledger_mutate(ledger)
             self.write_ledger(ledger)
@@ -712,6 +734,72 @@ class PhaseReadbackCliTests(unittest.TestCase):
         self.assertEqual(rendered.returncode, 0, rendered.stdout + rendered.stderr)
         checked_in = (REPO_ROOT / EVIDENCE_DOC).read_text(encoding="utf-8")
         self.assertEqual(checked_in, rendered.stdout)
+
+    def test_stale_or_unbound_evidence_is_rejected(self) -> None:
+        def check(mutate, expected: str) -> None:
+            ledger = base_ledger()
+            mutate(ledger)
+            self.write_ledger(ledger)
+            result = self.run_cli("--check", root=self.root)
+            self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
+            self.assertIn("Phase readback validation: FAIL", result.stdout)
+            self.assertIn(expected, result.stdout)
+
+        # Unbound cited evidence cannot pass merely because the file exists.
+        check(
+            lambda d: d.update(evidence_bindings=[
+                row for row in d["evidence_bindings"] if row["path"] != "src/ok.py"
+            ]),
+            "evidence path is unbound: src/ok.py",
+        )
+        # A stale binding for a changed file is rejected.
+        self.write_ledger(base_ledger())
+        (self.root / "src" / "ok.py").write_bytes(b"x = 2\n")
+        stale = self.run_cli("--check", root=self.root)
+        self.assertEqual(stale.returncode, 1, stale.stdout + stale.stderr)
+        self.assertIn("evidence is stale: src/ok.py", stale.stdout)
+        (self.root / "src" / "ok.py").write_bytes(b"x = 1\n")
+        # Orphan bindings and duplicate bindings fail closed.
+        check(
+            lambda d: d["evidence_bindings"].append({
+                "path": "empty.txt",
+                "sha256": hashlib.sha256(b"").hexdigest(),
+            }),
+            "evidence binding is not cited by any readback item: empty.txt",
+        )
+        check(
+            lambda d: d["evidence_bindings"].append(deepcopy(d["evidence_bindings"][0])),
+            "duplicates src/ok.py",
+        )
+        check(
+            lambda d: d["evidence_bindings"][0].update(sha256="not-a-hash"),
+            "64-character lowercase SHA-256",
+        )
+        check(
+            lambda d: d["evidence_bindings"][0].update(path="gone.py"),
+            "evidence path does not exist: gone.py",
+        )
+        # Directory evidence is bound to its deterministic manifest digest.
+        directory_digest = hashlib.sha256(
+            b"child.txt\0" + hashlib.sha256(b"child\n").hexdigest().encode() + b"\n"
+        ).hexdigest()
+
+        def directory_ledger(ledger: dict) -> None:
+            ledger["phases"][0]["items"][1]["evidence"] = ["dir"]
+            ledger["evidence_bindings"] = [
+                row for row in ledger["evidence_bindings"] if row["path"] != "dir/child.txt"
+            ]
+            ledger["evidence_bindings"].append({"path": "dir", "sha256": directory_digest})
+
+        ledger = base_ledger()
+        directory_ledger(ledger)
+        self.write_ledger(ledger)
+        valid = self.run_cli("--check", root=self.root)
+        self.assertEqual(valid.returncode, 0, valid.stdout + valid.stderr)
+        (self.root / "dir" / "changed.txt").write_bytes(b"changed\n")
+        stale_directory = self.run_cli("--check", root=self.root)
+        self.assertEqual(stale_directory.returncode, 1, stale_directory.stdout + stale_directory.stderr)
+        self.assertIn("evidence is stale: dir", stale_directory.stdout)
 
 
 if __name__ == "__main__":
