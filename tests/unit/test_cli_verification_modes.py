@@ -34,7 +34,8 @@ def functional_report():
 
 
 def runtime_report():
-    return {"ready": True, "checks": {"Application worker": "PASS"},
+    return {"ready": True,
+            "checks": {"Application worker": "PASS", "Deployment identity": "PASS"},
             "deployment": {"commit": REVISION, "version": "1.0.0", "operation_mode": "PERSONAL"}}
 
 
@@ -503,6 +504,50 @@ def test_full_cli_refuses_extra_malformed_partial_data(
             assert "[FAIL]" in output.out
 
 
+@pytest.mark.parametrize("malformed", ["empty_checks", "missing_identity_check"])
+def test_full_partial_cli_reports_precise_incoherent_readiness(
+        monkeypatch, capsys, malformed):
+    def observe(*_args, **_kwargs):
+        observation = runtime_report()
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        return observation
+
+    def execute(**kwargs):
+        report = functional_report()
+        next(iter(report["checks"].values()))["status"] = "NOT_RUN"
+        return report
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
+    monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
+    monkeypatch.setattr("cli.verification_checks.run_connected", execute)
+    valid = cli.run_full("http://127.0.0.1:18801", fixture=True)
+    assert valid["exit_code"] == 2
+    damaged = deepcopy(valid)
+    damaged.pop("manifest", None)
+    for snapshot in ("runtime_before", "runtime_after"):
+        if malformed == "empty_checks":
+            damaged[snapshot]["checks"] = {}
+        else:
+            assert malformed == "missing_identity_check"
+            damaged[snapshot]["checks"].pop("Deployment identity")
+    monkeypatch.setattr(cli, "run_full", lambda *args, **kwargs: deepcopy(damaged))
+    results = []
+    for extra in ([], ["--json"]):
+        status = cli.main(["--full", "--fixture", *extra])
+        results.append((status, capsys.readouterr()))
+    assert results[0][0] == results[1][0] == 1
+    combined = (results[0][1].out + results[0][1].err
+                + results[1][1].out + results[1][1].err)
+    assert "Traceback" not in combined
+    document = json.loads(results[1][1].out)
+    assert document["status"] == "FAIL" and document["exit_code"] == 1
+    expected_reason = ("checks are empty" if malformed == "empty_checks"
+                       else "deployment identity contradicts its checks")
+    assert f"[FAIL] Completion report: full execution report runtime_before {expected_reason}" \
+        in results[0][1].out
+
+
 @pytest.mark.parametrize(("mode_args", "report_mode"), [
     (["--connected", "--fixture"], "CONNECTED"),
     (["--dry-run", "--fixture"], "DRY_RUN"),
@@ -582,6 +627,30 @@ def test_standalone_partial_runtime_report_readback(
         assert "[FAIL]" in results[0][1].out
         with pytest.raises(ValueError):
             contract.validate_execution_report(document)
+
+
+@pytest.mark.parametrize(("malformed", "expected_reason"), [
+    ("runtime_pid", "execution report has unstable runtime pid"),
+    ("cleanup_not_run", "execution report has incomplete cleanup evidence"),
+])
+def test_standalone_partial_text_reports_precise_malformed_shape(
+        monkeypatch, capsys, malformed, expected_reason):
+    report = new_report("invocation", REVISION, DIGEST)
+    for row in report["checks"].values():
+        row.update(status="PASS", reason="synthetic")
+    next(iter(report["checks"].values()))["status"] = "NOT_RUN"
+    report["cleanup"] = {"status": "PASS", "reason": "synthetic"}
+    report["finished_at"] = datetime.now(timezone.utc).isoformat()
+    if malformed == "runtime_pid":
+        report["runtime"] = {"pid": "bad"}
+    else:
+        assert malformed == "cleanup_not_run"
+        report["cleanup"] = {"status": "NOT_RUN", "reason": "synthetic"}
+    monkeypatch.setattr("cli.verification_checks.run_connected",
+                        lambda **kwargs: deepcopy(report))
+    assert cli.main(["--connected", "--fixture"]) == 1
+    output = capsys.readouterr().out
+    assert f"[FAIL] Completion report: {expected_reason}" in output
 
 
 def test_live_collection_only_retains_valid_identity_and_structural_checks(monkeypatch):

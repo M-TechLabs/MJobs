@@ -196,12 +196,16 @@ def working_tree_clean():
         return False
 
 
-def _completion_report_valid(result):
+def _completion_report_error(result):
     try:
         contract.validate_execution_report(result)
-    except ValueError:
-        return False
-    return True
+    except ValueError as error:
+        return str(error)
+    return None
+
+
+def _completion_report_valid(result):
+    return _completion_report_error(result) is None
 
 
 def run_full(base_url, *, fixture=False, timeout=5.0, connected_timeout=120):
@@ -275,10 +279,11 @@ def print_functional(result):
     print(f"Invocation: {result.get('invocation_id', '')} Revision: {result.get('revision', '')} "
           f"Inputs: {result.get('source_sha256', '')}")
     print(f"Execution: {result.get('execution_mode', '')}")
+    report_error = _completion_report_error(result)
     if not contract.valid_json_evidence(result):
         print("[FAIL] Completion report: malformed non-JSON completion evidence")
-    elif not _completion_report_valid(result):
-        print("[FAIL] Completion report: inconsistent or truncated execution report evidence")
+    elif report_error is not None:
+        print(f"[FAIL] Completion report: {report_error}")
     checks = result.get("checks")
     if not isinstance(checks, dict):
         print("[FAIL] Checks: malformed check evidence")
@@ -314,8 +319,9 @@ def _render_completion_json(result):
 
 def _print_full_completion(result):
     print("Job Platform Verification")
-    if not _completion_report_valid(result):
-        print("[FAIL] Completion report: malformed or unexpected execution report evidence")
+    report_error = _completion_report_error(result)
+    if report_error is not None:
+        print(f"[FAIL] Completion report: {report_error}")
     for label in ("runtime_before", "runtime_after"):
         runtime = result.get(label)
         if not isinstance(runtime, dict):

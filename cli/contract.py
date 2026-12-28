@@ -633,6 +633,8 @@ def _validate_runtime_snapshot(value, label):
     checks = value.get("checks")
     if not isinstance(checks, dict):
         raise ValueError(f"full execution report has an unstable {label} checks")
+    if not checks:
+        raise ValueError(f"full execution report {label} checks are empty")
     for name, status in checks.items():
         if (not isinstance(name, str) or not name or not isinstance(status, str)
                 or status not in STATUS_VALUES):
@@ -655,6 +657,16 @@ def _validate_runtime_snapshot(value, label):
                 or not isinstance(operation_mode, str)
                 or operation_mode not in {"PERSONAL", "FIXTURE"}):
             raise ValueError(f"full execution report has an unstable {label} deployment")
+        if checks.get("Deployment identity") != "PASS":
+            raise ValueError(
+                f"full execution report {label} deployment identity contradicts its checks")
+    else:
+        if value["ready"]:
+            raise ValueError(
+                f"full execution report {label} readiness requires deployment identity")
+        if checks.get("Deployment identity") == "PASS":
+            raise ValueError(
+                f"full execution report {label} deployment identity contradicts its checks")
     return value, observed
 
 

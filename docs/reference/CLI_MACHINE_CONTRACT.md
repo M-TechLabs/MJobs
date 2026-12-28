@@ -242,8 +242,11 @@ pins the invariants an agent may rely on:
   functional.finished_at <= runtime_after.observed_at <= finished_at`; stale or
   reused earlier report/snapshot evidence is refused instead of claiming
   completion from a prior unrelated run.
-* `runtime_before`/`runtime_after` snapshots carry boolean readiness with
-  consistent check statuses and complete deployment identity when present;
+* `runtime_before`/`runtime_after` snapshots carry boolean readiness with a
+  non-empty typed check map and coherent deployment identity metadata: a
+  present deployment requires the `Deployment identity` check to be `PASS`,
+  missing deployment metadata permits only `NOT_RUN`/absent identity evidence
+  and cannot claim readiness, complete deployment identity when present;
   `revision_identity` records status, clean-tree/matching-input booleans, and
   both source revisions/digests. `PASS` and partial (`NOT_RUN`, exit `2`)
   evidence requires both snapshots ready with identical deployment identity
@@ -274,7 +277,8 @@ pins the invariants an agent may rely on:
   while preserving exit `2` for a valid partial (`NOT_RUN`) report. Missing
   runtime, source, or revision-identity evidence in FULL text readback renders
   as failure lines with exit `1` rather than crashing, keeping lost evidence
-  distinct from an intentional valid partial report.
+  distinct from an intentional valid partial report; text readback reports the
+  canonical validation reason for the malformed shape.
 
 ## Resumption
 

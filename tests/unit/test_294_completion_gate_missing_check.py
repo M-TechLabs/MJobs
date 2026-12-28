@@ -290,7 +290,8 @@ def _run_packaged_cli(monkeypatch, capsys, argv, functional):
 
     revision = "a" * 40
     digest = "b" * 64
-    runtime = {"ready": True, "checks": {},
+    runtime = {"ready": True,
+               "checks": {"Application worker": "PASS", "Deployment identity": "PASS"},
                "scope": "observed API runtime readiness", "api_origin": "http://127.0.0.1:18801",
                "deployment": {"commit": revision, "version": "1.0.0", "operation_mode": "PERSONAL"}}
 

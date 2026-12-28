@@ -400,12 +400,14 @@ def _full_report(**overrides):
         "schema_version": 1, "mode": "FULL", "started_at": "2026-12-14T00:00:00+00:00",
         "finished_at": "2026-12-14T00:00:03+00:00", "status": "PASS", "exit_code": 0,
         "runtime_before": {
-            "ready": True, "checks": {"Application worker": "PASS"},
+            "ready": True,
+            "checks": {"Application worker": "PASS", "Deployment identity": "PASS"},
             "observed_at": "2026-12-14T00:00:00.500000+00:00",
             "deployment": dict(deployment),
         },
         "runtime_after": {
-            "ready": True, "checks": {"Application worker": "PASS"},
+            "ready": True,
+            "checks": {"Application worker": "PASS", "Deployment identity": "PASS"},
             "observed_at": "2026-12-14T00:00:02.500000+00:00",
             "deployment": dict(deployment),
         },
@@ -569,6 +571,40 @@ def test_full_execution_report_accepts_partial_without_optional_sections():
     for snapshot in ("runtime_before", "runtime_after"):
         report[snapshot].pop("scope", None)
         report[snapshot].pop("api_origin", None)
+    assert contract.validate_execution_report(report) == report
+
+
+@pytest.mark.parametrize("label", ["runtime_before", "runtime_after"])
+@pytest.mark.parametrize("mutation", [
+    "empty_checks", "missing_identity_check", "identity_not_run_with_deployment",
+    "identity_pass_without_deployment", "ready_without_deployment",
+])
+def test_full_execution_report_rejects_incoherent_deployment_readiness(label, mutation):
+    report = _full_report(status="FAIL", exit_code=1)
+    snapshot = report[label]
+    if mutation == "empty_checks":
+        snapshot["checks"] = {}
+    elif mutation == "missing_identity_check":
+        snapshot["checks"].pop("Deployment identity")
+    elif mutation == "identity_not_run_with_deployment":
+        snapshot.update(ready=False)
+        snapshot["checks"]["Deployment identity"] = "NOT_RUN"
+    elif mutation == "identity_pass_without_deployment":
+        snapshot.update(ready=False, deployment=None)
+    else:
+        assert mutation == "ready_without_deployment"
+        snapshot.pop("deployment")
+        snapshot["checks"].pop("Deployment identity")
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
+def test_full_execution_report_accepts_failed_readiness_without_deployment():
+    report = _full_report(status="FAIL", exit_code=1)
+    for snapshot in ("runtime_before", "runtime_after"):
+        report[snapshot].update(
+            ready=False, deployment=None,
+            checks={"Deployment identity": "NOT_RUN", "Application worker": "NOT_RUN"})
     assert contract.validate_execution_report(report) == report
 
 
