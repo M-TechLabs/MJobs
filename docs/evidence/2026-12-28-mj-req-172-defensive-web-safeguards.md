@@ -24,14 +24,14 @@
   overlap with any changed path on this branch. No force-push or history
   rewrite was used.
 - Candidate code head tested:
-  `5b8a8e60c7060639c7662d7fde54d0ed138dc869` (tree
-  `c77eb809cdcbdcda111f0f14a71ad2813e33bbb4`), followed only by this
+  `e725da9c0ad63d68f9352ea5287eea0d2161d25e` (tree
+  `ac9c74d683e76c9d8ee66ba1a474cb6c41e80068`), followed only by this
   docs-only evidence record. Earlier candidate heads `9763a2a0f...`,
   `77614746c...`, `9aa6e5f6b...`, `135d305e7...`, `e74772dbf...`,
   `c9618b774...`, `cc2da4895...`, `c0d08f688...`, `e8fe6ebc9...`,
-  `d10498c74...`, `79739dda5...`, `555efb841...`, and `6ee9a565e...` remain
-  preserved in history. The final published head is recorded in the PR
-  description.
+  `d10498c74...`, `79739dda5...`, `555efb841...`, `6ee9a565e...`, and
+  `5b8a8e60c...` remain preserved in history. The final published head is
+  recorded in the PR description.
 - Preserved prior work: the old `finishline-173-preview-followthrough`
   worktree (whose base-child commit `47fa8c361` is adopted unchanged),
   `dsh-harden-evidence-link-173`, `paced-0728-retry-173-source`,
@@ -530,6 +530,33 @@ free and 90% committed boundaries preserved).
   validate` PASS and `progress_dashboard --check` CURRENT; `git diff --check`
   clean.
 
+## Continuation nested calculated axis sizes, exponent zeros, and calc whitespace (exact code head `e725da9c0`)
+
+- `e725da9c0` — `fix(discovery): validate calc spacing and exponent zero
+  sizes (Refs #173)`: scientific-notation zero dimensions (`0e0px`) now count
+  as zero sizes, while `calc()`/`min()`/`max()`/`clamp()` binary `+`/`-`
+  operators now require CSS whitespace so syntactically invalid expressions
+  do not hide visible labels. Extended the inert mounted synthetic browser
+  fixture with nested calculated zero/nonzero inherited axis sizes, exponent
+  zero clipping, and invalid-calc visible-label cases.
+- Two new exponent/calc-syntax structured-text and TestedRecruits regressions
+  failed before the fix (exponent zero leaked clipped words; no-space invalid
+  calc hid visible labels) and passed after it. Exact-head focused and
+  affected group on `e725da9c0ad63d68f9352ea5287eea0d2161d25e`: `772 passed,
+  337 subtests passed in 20.02s`. Lock-matched focused web Vitest with the
+  unchanged lock `9C0A91DA46B380487E7341C33AC98EB7F783167CD12700936F9ED9B37BEAFA6C`:
+  `7 files passed (7)`, `79 tests passed (79)` including the mounted inert
+  posting-quote fixture. Headless mounted browser readback on the exact code
+  head: `1 passed in 9.26s` (isolated temp SQLite loopback, built assets,
+  headless Chromium, zero external requests, fresh memory 14.40 GiB free and
+  71% committed). Protected `prepare-worker-python.ps1 -Worktree
+  H:/DEV/Orca/workspaces/MJobs/dsh-0505-173-finish -ExpectedHead
+  e725da9c0ad63d68f9352ea5287eea0d2161d25e` exited 0 (`No broken requirements
+  found.`); `commit_provenance --commit
+  e725da9c0ad63d68f9352ea5287eea0d2161d25e` PASS; policy validators `progress
+  validate` PASS and `progress_dashboard --check` CURRENT; `git diff --check`
+  clean.
+
 ## Remaining blocked / owner-controlled evidence (NOT_RUN)
 
 - Deployed-host authentication and authorization: complete Cloudflare Access
@@ -544,10 +571,10 @@ free and 90% committed boundaries preserved).
   deployed-host browser confirmation.
 - Hosted `CI / required`, PR CI secret scan, and independent non-author review
   on the final published head (the docs-only commit following code head
-  `5b8a8e60c7060639c7662d7fde54d0ed138dc869`) must be confirmed on that exact
+  `e725da9c0ad63d68f9352ea5287eea0d2161d25e`) must be confirmed on that exact
   head; the branch is updated with an ordinary non-force push only. Hosted
   `CI / required` and all scoped fast jobs passed on the earlier head
-  `b3d363722c2fb63b5abb9cb8d12c9f8888573ea6`; because code changed after that
+  `a41bf9063ac037d34d73f33da2252db01da8ff1f`; because code changed after that
   head, a separate non-author exact GO is required on the new final head. Full
   suites, PostgreSQL/Redis/Docker/Compose fixtures, and any separately
   requested pinned-Docker gitleaks diagnostic scan are NOT_RUN.
