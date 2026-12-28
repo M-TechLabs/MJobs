@@ -526,7 +526,8 @@ _PUBLIC_EXCEPTION_ERRORS = frozenset({
     "SystemError", "SystemExit", "TabError", "TargetClosedError", "TimeoutError",
     "TransportError", "TypeError", "URLError", "UnboundLocalError",
     "UnicodeDecodeError", "UnicodeEncodeError", "UnicodeError",
-    "UnicodeTranslateError", "UserWarning", "ValueError", "Warning", "WriteError",
+    "UnicodeTranslateError", "UploadIntegrityError", "UserWarning", "ValueError",
+    "Warning", "WriteError",
     "WriteTimeout", "ZeroDivisionError",
 })
 _TERMINAL_STATES = {"COMPLETED", "FAILED", "BLOCKED", "CANCELLED", "DEAD_LETTERED", "DISCARDED"}

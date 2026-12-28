@@ -506,6 +506,14 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
                                  operation_error_category(code))
 
     def test_worker_produced_safe_operation_errors_are_preserved_across_readbacks(self):
+        from services.applications.upload_integrity import UploadIntegrityError
+        from workers.tasks import _classify_unexpected_failure
+
+        self.assertEqual(
+            _classify_unexpected_failure(UploadIntegrityError("UPLOAD_CONTENT_CHANGED")),
+            "UploadIntegrityError",
+        )
+        self.assertEqual(operation_error_category("UploadIntegrityError"), "UPLOAD_FAILED")
         identifier = "worker-safe-errors-172"
         request_id = f"request-{identifier}"
         self._insert(identifier)
@@ -513,6 +521,7 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
             "BOOTSTRAP_RATE_BUDGET_INCOMPATIBLE",
             "HTTP_STATUS_BLOCKED",
             "COMPANY_CAREERS_LINK_UNPROVEN",
+            "UploadIntegrityError",
         )
         for code in safe_codes:
             with self.subTest(code=code):
@@ -551,6 +560,9 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
             "BOOTSTRAP_RATE_BUDGET_INCOMPATIBLE_EXTRA",
             "HTTP_STATUS_BLOCKED_PRIVATE",
             "COMPANY_CAREERS_LINK_UNPROVEN_NOTE",
+            "UploadIntegrityError_EXTRA",
+            "UploadIntegrityError_PRIVATE",
+            "uploadintegrityerror",
             "Http_Status_Blocked",
             "PRIVATE_OP_ERROR_WITH_TOKEN_abc123",
             None, 17, ["HTTP_STATUS_BLOCKED"],
@@ -565,6 +577,8 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
             "SYNTHETIC_PRIVATE_ERROR_172",
             "BOOTSTRAP_RATE_BUDGET_INCOMPATIBLE_EXTRA",
             "HTTP_STATUS_BLOCKED_PRIVATE",
+            "UploadIntegrityError_EXTRA",
+            "uploadintegrityerror",
         ):
             with self.subTest(readback_value=value):
                 with self.store.engine.begin() as connection:
