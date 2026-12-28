@@ -1,6 +1,87 @@
 # Acceptance evidence: #465 / MJ-REF-054 Application Kit
 
-## 2026-12-28 partial repair of multiple invalid artifacts continuation (current record)
+## 2026-12-28 repeated partial regeneration and competing writers continuation (current record)
+
+This section supersedes the prior candidate sections below as the current
+candidate record while preserving their tested revisions and history. Canonical
+ready PR #2350 now carries exact tested source revision
+`1ac4bb271815c02071c76c8f40d7b333e7cbadf8` (tree
+`3c00610e13900f971436d021f1470403f851a5a2`) on `MulattoTech/sweep-1255-465`,
+following prior head `a678ebcf67e2095a8ee3d0b5966362f3b93c283c`. Live main
+`fd49c00a234553d2323cedbd53c5517cadf2f7a0` merged cleanly in projection tree
+`a86d518b556ca3a21a9e9485da04c22fa0f30f10`.
+
+This kit-local continuation advances recovery across repeated partial
+regeneration with two competing writers repairing different artifacts:
+
+- Kit-local manifest preparation validates invalid `expected_manifest_version`
+  values first, then reuses an identical latest strict-valid manifest before
+  evaluating a stale expected-version mismatch, so a retry or competing writer
+  reproducing the winning manifest receives the existing immutable version
+  with no new row/audit; any candidate differing from latest valid state still
+  refuses `409 APPLICATION_KIT_MANIFEST_CHANGED`.
+- Reviewed-answer generation allows a stale expected-version request to proceed
+  only when the expected value is a valid positive integer, latest manifest is
+  strict-valid, the read-only preview manifest equals latest manifest, no
+  missing-document generation is pending, and supplied entered reviewed answers
+  reproduce the latest bound answer export (content digest, recorded manifest
+  items and current confidence policy match); otherwise it refuses `409` before
+  any answer export side effect. A matching stale retry returns the winning
+  version `200` with no new manifest version, export document, file write or
+  audit.
+- After reopen, a version with invalid `draft_answers` and unresolved
+  `follow_up` missing binding is partially repaired by writer 1's reviewed
+  answers into version 2 binding typed draft answers while follow_up stays
+  clean missing (`404 APPLICATION_KIT_FOLLOW_UP_NOT_FOUND` for the new version,
+  old invalid follow-up still `409 APPLICATION_KIT_MANIFEST_CHANGED`). Plain
+  repeat preparation reuses version 2 idempotently. Once the application is
+  applied, plain writer 2 repairs follow_up into version 3 while preserving
+  typed reviewed draft answers, valid prior resume/cover artifacts and both
+  historical versions; version 3 follow-up returns exact bytes, and stale
+  expected-version 2 and current expected-version 3 reviewed-answer retries
+  both return version 3 idempotently with answer export versions unchanged.
+- Interleaving writer 1's reviewed-answer draft repair with writer 2's
+  follow-up repair after status applies lets writer 2 append immutable version
+  2 binding both repairs; writer 1 with stale expected version 1 reuses the
+  identical winning version 2 `200` after its exported document validation
+  matches. Only manifest versions [1,2] exist, typed answers and valid prior
+  artifacts are preserved, follow-up bytes match and preparation never changes
+  application state or authorizes submission/sending.
+- Baseline reproduction failed before the fix: two new SQLite regressions
+  returned `409` instead of `200`. Advanced the existing competing-append
+  version check to the identical-winner `200` idempotent contract while still
+  proving no version 3, extended the web conflict-refresh regression to retry
+  with the refreshed expected version and retain reviewed text, and added a
+  guarded PostgreSQL repeated-partial-regeneration/idempotent-retry test.
+
+Exact-head commands and results on
+`1ac4bb271815c02071c76c8f40d7b333e7cbadf8`:
+
+| Command | Result |
+| --- | --- |
+| Lock-matched Python preflight (`prepare-worker-python.ps1`, exact expected head) | PASS: isolated Python 3.12.10, `pip check` clean |
+| Focused kit pytest (11 files, including new repeated partial regeneration, competing writers and idempotent repair regressions) | 70 passed in 72.63s |
+| Targeted web Vitest (5 kit files + `application-answer-matching-root-retry.test.tsx`) | 6 files / 68 tests passed in 26.51s |
+| `npm --prefix apps/web run build` | PASS in 325 ms; typecheck + Vite; `dist/assets/index-CDm9mMr0.js` 1,842.65 kB (sha256 `01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f`); existing chunk advisory only |
+| Affected state-machine/preview regression | 37 passed, 620 subtests passed in 12.22s |
+| Mounted headless Chromium under named slot lease (12 tests across 7 application-kit browser files) | 12 passed in 111.16s; slot-2 claimed at 2026-12-28T15:36:45Z and released with exit 0; loopback-only synthetic SQLite; screenshot dir unset; no containers/Redis/live provider |
+| Guarded disposable PostgreSQL 17 (`python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_kit_manifest_postgres_465.py`) | 6 passed, 6 subtests passed in 15.02s; fixture `mjobs-fixture-91232ca688fe`, container `403a3e0a1992c986838e3a6ed895fec2a0fcc5e053b8663c6f521d2e7847bd52`, image `sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f` on `127.0.0.1:49354`; disposed; guard audit exit 0 and empty; slot-1 claimed at 2026-12-28T15:35:11Z |
+| Catalogue, progress validate, progress_dashboard check, `git diff --check`, `commit_provenance --commit 1ac4bb271` | PASS / PASS / CURRENT / PASS / PASS (5 source files) |
+
+Details and receipts: `docs/evidence/2026-12-28-mj-ref-054-repeated-partial-idempotent-repair.json`.
+Owned only kit-local service/UI-test/465 test paths; no #1/#148 document
+generator, #108 answers, #136 pre-submit validation, #299 merge, #2205 edits,
+supporting-documents, shared endpoint, source-graph or common shell changed.
+Named holds #2299, #2269, #2019 and #2205 remain untouched at their observed
+heads and the PR #2205 ordering boundary was preserved. Hosted CI / PR secret
+scan, fresh independent non-author exact GO, audit-go/queue/auto-merge and
+issue #465 closure remain Lead/owner gates; external submission stays OFF and
+full/Redis/RQ/live-provider checks remain NOT_RUN. Prior 2026-12-28 partial
+repair, regenerated-artifact, partial readback, manifest-version concurrency,
+reviewed-answer ownership and 2026-12-27 chronology sections below remain as
+superseded historical candidate records.
+
+## Prior partial repair of multiple invalid artifacts continuation (2026-12-28, superseded as current record)
 
 This section supersedes the prior candidate sections below as the current
 candidate record while preserving their tested revisions and history. Canonical

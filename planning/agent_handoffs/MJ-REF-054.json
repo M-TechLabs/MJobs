@@ -1,20 +1,20 @@
 {
   "schema_version": 1,
   "task_id": "MJ-REF-054",
-  "objective": "Finish #465/MJ-REF-054 through canonical PR #2350: advance partial repair of multiple invalid kit artifacts after reopen and competing repair version winner refresh while preserving still-valid artifacts, operator text, historical versions and no follow-up on unresolved repair, with implementation, regressions and exact-head evidence; hand remaining review/CI/owner gates to Lead.",
-  "owner": "DeepSeek Flash Orca worker (dispatch ctx_35a929fac731)",
+  "objective": "Finish #465/MJ-REF-054 through canonical PR #2350: complete repeated partial Application Kit recovery across reopen and two competing writers repairing different artifacts with idempotent repair reuse, preserving the winning immutable version, typed reviewed answers, valid prior artifacts, historical versions and strict follow-up gating; evidence exact-head checks and hand remaining review/CI/owner gates to Lead.",
+  "owner": "DeepSeek Flash Orca worker (dispatch ctx_4278a4990e87)",
   "branch": "MulattoTech/sweep-1255-465",
-  "head_sha": "4330397d2ee16bb0caf96d8712cbcaa6cc18255a",
+  "head_sha": "1ac4bb271815c02071c76c8f40d7b333e7cbadf8",
   "routing_state": "READY_FOR_REVIEW",
   "next_action": "Publish the tested source commit plus this kit-specific evidence/handoff commit by normal non-force fast-forward to existing PR #2350 branch MulattoTech/sweep-1255-465 under current publication capacity, and update the PR body to the exact published head with Refs #465 only. Hosted CI / PR CI secret scan and CI / required on the published head, fresh independent non-author exact GO, audit-go/queue/auto-merge and issue #465 closure remain Lead/owner gates.",
   "created_at": "2026-12-27T23:07:59Z",
-  "updated_at": "2026-12-28T14:50:00Z",
+  "updated_at": "2026-12-28T15:41:00Z",
   "requirements": [
     "MJ-REF-054"
   ],
-  "tested_source_commit": "4330397d2ee16bb0caf96d8712cbcaa6cc18255a",
-  "tested_source_tree": "671111f9397a070f645f5a29355e113041d3f47a",
-  "prior_head": "0c397e54b6d0d6756dfbc1cf74967e4b3c8496f7",
+  "tested_source_commit": "1ac4bb271815c02071c76c8f40d7b333e7cbadf8",
+  "tested_source_tree": "3c00610e13900f971436d021f1470403f851a5a2",
+  "prior_head": "a678ebcf67e2095a8ee3d0b5966362f3b93c283c",
   "prior_no_go_head": "e4e444d8e848516872b62c1148205fc52251db78",
   "preserved_2323": {
     "folded_in": "1f65186f97297fca77e86f11b3f07f58a12c732c",
@@ -33,23 +33,25 @@
     "number": 2350,
     "state_before_update": "OPEN",
     "is_draft_before_update": false,
-    "head_before_update": "0c397e54b6d0d6756dfbc1cf74967e4b3c8496f7",
+    "head_before_update": "a678ebcf67e2095a8ee3d0b5966362f3b93c283c",
     "branch": "MulattoTech/sweep-1255-465",
     "closing_line": "Refs #465",
     "closing_issues_references": [],
-    "publication_note": "Normal non-force fast-forward update from 0c397e54b6d0d6756dfbc1cf74967e4b3c8496f7; final published head is recorded in the PR body and worker_done."
+    "publication_note": "Normal non-force fast-forward update from a678ebcf67e2095a8ee3d0b5966362f3b93c283c; final published head is recorded in the PR body and worker_done."
   },
   "current_candidate_2026_12_28": {
-    "scope": "Kit-local service/UI/465 test paths only: services/applications/kit_manifest.py, apps/web/src/application-kit-review.tsx, apps/web/src/application-kit-review.test.tsx, tests/unit/test_application_kit_binding_integrity_465.py, tests/unit/test_application_kit_manifest_route_465.py, tests/integration/test_application_kit_manifest_postgres_465.py, tests/browser/test_application_kit_reviewed_answers_465.py, plus kit-specific evidence/handoff.",
+    "scope": "Kit-local service/UI-test/465 test paths only: services/applications/kit_manifest.py, apps/web/src/application-kit-review.test.tsx, tests/unit/test_application_kit_binding_integrity_465.py, tests/unit/test_application_kit_reviewed_answer_binding_465.py, tests/integration/test_application_kit_manifest_postgres_465.py, plus kit-specific evidence/handoff.",
     "changes": [
-      "Kit-local preparation now appends an immutable repaired manifest version when a strict-valid candidate binds at least one formerly invalid artifact as non-missing while other formerly invalid artifacts remain explicit clean missing entries for review; identity tampering, candidates with remaining invalid artifacts and zero-progress repairs remain 409 APPLICATION_KIT_MANIFEST_CHANGED with no append, and historical invalid versions stay immutable partial readback.",
-      "Unresolved follow-up repair leaves a clean missing follow-up artifact whose new-version download returns 404 APPLICATION_KIT_FOLLOW_UP_NOT_FOUND while the old invalid version download remains 409 APPLICATION_KIT_MANIFEST_CHANGED; still-valid follow-up remains exact before job change and 409 FOLLOW_UP_CHANGED afterwards. Reviewed-answer export bytes and still-valid selected artifacts are preserved.",
-      "The kit-local UI re-reads the latest review-only manifest after APPLICATION_KIT_MANIFEST_CHANGED so a competing valid repair version that already won replaces stale partial readback with preserved valid downloads and explicit missing/failed review details while typed operator text is retained and stale review cleared; failed refresh falls back to the previous verified readback.",
-      "Added four SQLite binding regressions (partial repair, unresolved follow-up, zero-progress refusal retaining operator export, stale repair after winner), one route partial-repair test, one guarded PostgreSQL partial-repair test, new/advanced web component tests and a mounted browser partial-repair conflict test plus advanced concurrency witness."
+      "Kit-local manifest preparation validates invalid expected_manifest_version values first, then reuses an identical latest strict-valid manifest before evaluating a stale expected-version mismatch; candidate differences still refuse 409 and invalid latest manifests are never idempotently reused.",
+      "Reviewed-answer generation allows a stale expected-version request to continue only when the expected value is a valid positive integer, latest manifest is strict-valid, the read-only preview manifest equals latest, no missing-document generation is pending, and entered reviewed answers reproduce the latest bound answer export content digest, recorded items and current confidence policy; otherwise it refuses 409 before answer export side effects. Matching stale retries return the winning version 200 with no new manifest/export/audit.",
+      "Repeated partial regeneration after reopen with writer 1 reviewed-answer draft repair (version 2, follow_up clean missing with 404 follow-up and old invalid follow-up 409, plain repeat idempotent), followed by writer 2 follow-up repair after status applied (version 3 preserving typed reviewed answers, valid prior artifacts and both historical versions with exact follow-up bytes), and stale expected 2/current expected 3 reviewed retries both idempotently return version 3 with answer export versions unchanged.",
+      "Interleaved competing writers repairing different artifacts: writer 2's follow-up repair appends immutable version 2 binding both repairs; writer 1's typed draft repair reuses identical winning version 2 idempotently, versions stay [1,2], typed answers and valid prior artifacts are preserved, follow-up is exact, repeated plain preparation reuses version 2, and no operations/follow-up actions are created.",
+      "Added two SQLite binding regressions and a guarded PostgreSQL repeated-partial-regeneration test; advanced the existing competing-append version test to identical-winner 200 idempotent reuse with no version 3; extended the web conflict-refresh test for idempotent retry with retained reviewed text."
     ],
-    "red_green": "Three new SQLite regressions failed baseline (409 instead of 200) and passed after the fix; guard zero-progress repair remains 409 while retaining exported operator answer text; route/binding/web/browser/PostgreSQL partial-repair and winner-conflict regressions passed on exact source.",
+    "red_green": "Two new SQLite regressions failed baseline (409 instead of 200) and passed after the fix; existing stale reviewed-answer edits with differing candidate still refuse 409 without new answer export; advanced competing append test reuses identical version 2 with manifests [1,2] and no version 3; PostgreSQL repeated partial regeneration/idempotent retry passed on 17; web retry preserves reviewed text and winning version without extra refresh.",
     "evidence": [
       "docs/evidence/2026-12-27-mj-ref-054-application-kit-acceptance.md",
+      "docs/evidence/2026-12-28-mj-ref-054-repeated-partial-idempotent-repair.json",
       "docs/evidence/2026-12-28-mj-ref-054-partial-repair-lineage.json",
       "docs/evidence/2026-12-28-mj-ref-054-regenerated-artifact-lineage.json",
       "docs/evidence/2026-12-28-mj-ref-054-partial-readback.json",
@@ -60,31 +62,31 @@
     "tests": [
       {
         "command": "focused Application Kit pytest (11 files)",
-        "result": "68 passed in 66.08s"
+        "result": "70 passed in 72.63s"
       },
       {
         "command": "targeted web Vitest (5 kit files + application-answer-matching-root-retry.test.tsx)",
-        "result": "6 files / 68 tests passed in 24.57s"
+        "result": "6 files / 68 tests passed in 26.51s"
       },
       {
         "command": "npm --prefix apps/web run build",
-        "result": "PASS in 324 ms (typecheck + Vite; dist/assets/index-CDm9mMr0.js 1,842.65 kB; sha256 01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f)"
+        "result": "PASS in 325 ms (typecheck + Vite; dist/assets/index-CDm9mMr0.js 1,842.65 kB; sha256 01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f)"
       },
       {
         "command": "mounted headless Chromium under named slot lease (12 tests)",
-        "result": "12 passed in 106.38s; slot-1 claimed 2026-12-28T14:45:40Z and released test_exit=0"
+        "result": "12 passed in 111.16s; slot-2 claimed 2026-12-28T15:36:45Z and released test_exit=0"
       },
       {
         "command": "guarded disposable PostgreSQL 17 fixture (test_application_kit_manifest_postgres_465.py)",
-        "result": "5 passed, 6 subtests passed in 9.56s; fixture mjobs-fixture-d841ce52f35e disposed; guard audit exit 0 and empty"
+        "result": "6 passed, 6 subtests passed in 15.02s; fixture mjobs-fixture-91232ca688fe disposed; guard audit exit 0 and empty"
       },
       {
         "command": "affected state-machine/preview regression",
-        "result": "37 passed, 620 subtests passed in 9.89s"
+        "result": "37 passed, 620 subtests passed in 12.22s"
       },
       {
         "command": "catalogue/progress validate/dashboard check/diff check/commit provenance",
-        "result": "PASS / PASS / CURRENT / PASS / PASS (7 source files on 4330397d2)"
+        "result": "PASS / PASS / CURRENT / PASS / PASS (5 source files on 1ac4bb271)"
       },
       {
         "command": "hosted CI / PR CI secret scan / independent exact-head review / full suites / Redis/RQ / live provider-ATS-deployment",
@@ -105,7 +107,12 @@
   "prior_regenerated_artifact_2026_12_28": {
     "source_commit": "092a5992658b0e779a6b3a50c673c029e91b814d",
     "docs_commit": "0c397e54b6d0d6756dfbc1cf74967e4b3c8496f7",
-    "note": "Single-artifact regeneration append and UI success transition; preserved intact and extended here to partial repair of multiple invalid artifacts with winner conflict refresh."
+    "note": "Single-artifact regeneration append and UI success transition; preserved intact and extended to partial repair of multiple invalid artifacts."
+  },
+  "prior_partial_repair_2026_12_28": {
+    "source_commit": "4330397d2ee16bb0caf96d8712cbcaa6cc18255a",
+    "docs_commit": "a678ebcf67e2095a8ee3d0b5966362f3b93c283c",
+    "note": "Partial repair of multiple invalid artifacts, unresolved follow-up no-follow-up behavior and UI winner conflict refresh; preserved intact and extended here with repeated regeneration and idempotent stale-request reuse."
   },
   "mj_req_137_chronology": {
     "db234fbbe19f14575f0f0a992c598088c47ee01e": "CAPABILITY_MATRIX shows MJ-REQ-137 PARTIAL",
@@ -120,17 +127,16 @@
     "manifest_version_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-manifest-version-conflict.json",
     "partial_readback_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-partial-readback.json",
     "regenerated_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-regenerated-artifact-lineage.json",
-    "new_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-partial-repair-lineage.json"
+    "partial_repair_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-partial-repair-lineage.json",
+    "new_2026_12_28_receipt": "docs/evidence/2026-12-28-mj-ref-054-repeated-partial-idempotent-repair.json"
   },
   "held_paths_verification": {
     "slice_changed_paths": [
       "apps/web/src/application-kit-review.test.tsx",
-      "apps/web/src/application-kit-review.tsx",
       "services/applications/kit_manifest.py",
-      "tests/browser/test_application_kit_reviewed_answers_465.py",
       "tests/integration/test_application_kit_manifest_postgres_465.py",
       "tests/unit/test_application_kit_binding_integrity_465.py",
-      "tests/unit/test_application_kit_manifest_route_465.py"
+      "tests/unit/test_application_kit_reviewed_answer_binding_465.py"
     ],
     "excluded_paths_touched": [],
     "apps_web_main_tsx_unchanged": true,
@@ -140,7 +146,7 @@
       2019,
       2205
     ],
-    "pr_2205_ordering_boundary": "Held PR #2205 and all #2205 paths were left untouched; kit_manifest changes only kit-local preparation/regeneration eligibility and UI manifest conflict refresh."
+    "pr_2205_ordering_boundary": "Held PR #2205 and all #2205 paths were left untouched; kit_manifest changes only kit-local preparation/regeneration eligibility and idempotent stale-request reuse."
   },
   "matrix_overlap": {
     "file": "planning/REFERENCE_GAP_MATRIX.json",
