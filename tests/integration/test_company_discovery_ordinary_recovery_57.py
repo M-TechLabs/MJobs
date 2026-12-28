@@ -2334,6 +2334,199 @@ class ReviewedKnownSourceBrokenRecovery57Tests(unittest.TestCase):
         self.assertEqual(stale_foreign.status_code, 404, stale_foreign.text)
         self._terminal_replay_forbidden(second_id)
 
+    def test_authority_change_between_retries_blocks_old_and_separates_new_after_reopen(self):
+        from services.company_discovery.public_client import PublicCompanyClient
+        from services.company_discovery.source_failure import (
+            SourceBrokenAuthorizationError,
+            authorize_source_broken_rediscovery,
+            queue_broken_source_rediscovery,
+        )
+        from services.discovery.sources.greenhouse import Greenhouse
+        from workers.operations import claim, recover_expired
+        from workers.tasks import execute_operation
+        request, source = self._enroll()
+        self._fail_normal_queued_run()
+        first = self._broken_operations()[0]
+        first_id = first["id"]
+        first_fingerprint = first["params"]["source_broken_fingerprint"]
+
+        claimed = claim(self.store, first_id)
+        self.assertEqual((claimed["state"], claimed["attempt_count"]), ("RUNNING", 1))
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == first_id,
+                m.operations.c.state == "RUNNING",
+            ).values(lease_expires_at=(
+                datetime.now(timezone.utc) - timedelta(seconds=1)
+            ).isoformat()))
+        self.assertEqual(recover_expired(self.store), 1)
+        retry_pending = self._operation(first_id)
+        self.assertEqual(
+            (retry_pending["state"], retry_pending["error"],
+             retry_pending["attempt_count"], retry_pending["retry_count"]),
+            ("QUEUED", "LEASE_EXPIRED", 1, 1),
+        )
+
+        # A fresh approval receipt becomes current while the single reviewed
+        # binding moves to a new approved careers URL between retries.
+        new_reference = self._restore_reviewed_confirmation_with_new_receipt(
+            request["id"], source["id"],
+        )
+        rebound = self._rebind_reviewed_source(
+            source["id"], "https://employer.example/careers-next",
+        )
+        self.assertNotEqual(
+            new_reference["operation_id"],
+            source["identity_authorization"]["operation_id"],
+        )
+        self.assertNotEqual(rebound["career_url"], source["career_url"])
+        collector_before = self._collector()
+        tables_before = self._table_counts()
+        with self.assertRaisesRegex(
+                SourceBrokenAuthorizationError, "DISCOVERY_AUTHORIZATION_CHANGED"):
+            authorize_source_broken_rediscovery(
+                self.store, self._operation(first_id),
+            )
+
+        forbidden = []
+
+        def forbid(*args, **kwargs):
+            forbidden.append("egress")
+            raise AssertionError("stale generation attempted egress")
+
+        with patch.dict(os.environ, self.env), \
+                patch.object(PublicCompanyClient, "_request_once", side_effect=forbid), \
+                patch.object(Greenhouse, "_get", side_effect=forbid):
+            stale = execute_operation(first_id)
+        self.assertEqual(stale["status"], "BLOCKED", stale)
+        self.assertEqual(stale["error_category"], "DISCOVERY_AUTHORIZATION_CHANGED")
+        self.assertEqual(forbidden, [])
+        blocked = self._operation(first_id)
+        self.assertEqual(blocked["state"], "BLOCKED")
+        self.assertEqual(blocked["error"], "DISCOVERY_AUTHORIZATION_CHANGED")
+        self.assertEqual(blocked["attempt_count"], 2)
+        self.assertEqual(blocked["retry_count"], 1)
+        self.assertEqual(blocked["recovery_metadata"]["action"], "MANUAL_REVIEW")
+        self.assertEqual(self._collector(), collector_before)
+        self.assertEqual(self._table_counts(), tables_before)
+        with self.assertRaisesRegex(
+                SourceBrokenAuthorizationError, "DISCOVERY_AUTHORIZATION_CHANGED"):
+            authorize_source_broken_rediscovery(self.store, blocked)
+
+        second_id = queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        )
+        self.assertIsNotNone(second_id)
+        self.assertNotEqual(second_id, first_id)
+        self.assertIsNone(queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        ))
+        operations = self._broken_operations()
+        self.assertEqual(
+            sorted((row["id"], row["state"]) for row in operations),
+            sorted([(first_id, "BLOCKED"), (second_id, "QUEUED")]),
+        )
+        second = next(row for row in operations if row["id"] == second_id)
+        self.assertNotEqual(
+            second["params"]["source_broken_fingerprint"], first_fingerprint,
+        )
+        self.assertEqual(
+            second["params"]["candidate"]["company_website"],
+            "https://employer.example/careers-next",
+        )
+        self.assertEqual(len(self._audits(
+            "COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED")), 2)
+
+        # Closing and reopening the Store preserves separation between the
+        # blocked old generation and the current queued recovery.
+        self.store.engine.dispose()
+        reopened = Store(self.store.url)
+        self.addCleanup(reopened.engine.dispose)
+        self.store = reopened
+        with self.store.engine.connect() as connection:
+            persisted = {
+                row["id"]: dict(row) for row in connection.execute(select(
+                    m.operations,
+                ).where(
+                    m.operations.c.params["trigger_reason"].as_string()
+                    == "KNOWN_SOURCE_BROKEN",
+                )).mappings()
+            }
+        self.assertEqual(
+            (persisted[first_id]["state"], persisted[first_id]["error"]),
+            ("BLOCKED", "DISCOVERY_AUTHORIZATION_CHANGED"),
+        )
+        self.assertEqual(
+            (persisted[second_id]["state"], persisted[second_id]["error"]),
+            ("QUEUED", None),
+        )
+        self.assertEqual(set(persisted), {first_id, second_id})
+        self.assertIsNone(queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        ))
+        authorization = authorize_source_broken_rediscovery(
+            self.store, self._operation(second_id),
+        )
+        self.assertEqual(authorization["authorization"], "USER_CONFIRMED_DOMAIN")
+        self.assertEqual(
+            authorization["source_authorization"],
+            {key: value for key, value in rebound["identity_authorization"].items()
+             if key != "binding_sha256"},
+        )
+        other = PROFILE.copy()
+        other["id"] = "authority-change-other-profile"
+        self.store.save_profile(other)
+        for operation_id, expected_state in (
+                (first_id, "BLOCKED"), (second_id, "QUEUED")):
+            owned = self._read_progress(operation_id, "fixture")
+            self.assertEqual(owned.status_code, 200, owned.text)
+            self.assertEqual(owned.json()["state"], expected_state)
+            foreign = self._read_progress(
+                operation_id, "authority-change-other-profile",
+            )
+            self.assertEqual(foreign.status_code, 404, foreign.text)
+
+        def page(client, url, deadline):
+            if url.endswith("/careers-next"):
+                return httpx.Response(
+                    200,
+                    text='<a href="https://job-boards.greenhouse.io/reviewed">Open jobs</a>',
+                    request=httpx.Request("GET", url),
+                )
+            return self._page(client, url, deadline)
+
+        with patch.dict(os.environ, self.env), \
+                patch.object(PublicCompanyClient, "_request_once", page), \
+                patch.object(
+                    Greenhouse, "_get",
+                    lambda adapter, suffix, params=None: self._board(adapter, suffix, params),
+                ):
+            completed = execute_operation(second_id)
+        self.assertEqual(completed["status"], "COMPLETED", completed)
+        persisted = {
+            operation_id: self._operation(operation_id)
+            for operation_id in (first_id, second_id)
+        }
+        self.assertEqual(persisted[first_id]["state"], "BLOCKED")
+        self.assertEqual(persisted[second_id]["state"], "COMPLETED")
+        self.assertEqual(
+            self._source_row(source["id"])["identity_authorization"],
+            rebound["identity_authorization"],
+        )
+        self.assertEqual(self._source_row(source["id"])["career_url"],
+                         "https://employer.example/careers-next")
+        self.assertEqual(self._collector()["health_status"], "HEALTHY")
+        for operation_id, expected_state in (
+                (first_id, "BLOCKED"), (second_id, "COMPLETED")):
+            owned = self._read_progress(operation_id, "fixture")
+            self.assertEqual(owned.status_code, 200, owned.text)
+            self.assertEqual(owned.json()["state"], expected_state)
+            foreign = self._read_progress(
+                operation_id, "authority-change-other-profile",
+            )
+            self.assertEqual(foreign.status_code, 404, foreign.text)
+        self._terminal_replay_forbidden(first_id)
+
 
 if __name__ == "__main__":
     unittest.main()
