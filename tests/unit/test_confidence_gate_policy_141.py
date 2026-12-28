@@ -328,6 +328,79 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                     "APPLICATION_FORM_CLASSIFICATION_REQUIRED", retry.reasons,
                 )
 
+    def test_stale_attempt_changed_or_removed_admitted_field_refuses_admission(self):
+        from services.applications.form_classification_receipts import (
+            _MOCK_STAGE_IDENTITIES,
+        )
+
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        initial = copy.deepcopy(row["payload"])
+        initial["min_field_classification_confidence"] = 95.0
+        initial["field_confidences"] = {
+            identity: 95.0 for identity in _MOCK_STAGE_IDENTITIES
+        }
+        original_mappings = copy.deepcopy(initial["mappings"])
+        first_policy = Policy(
+            minimum_match=0, minimum_confidence=96, hourly_limit=100,
+            daily_limit=100, company_limit=100,
+            max_application_routes_per_canonical_job=100,
+        )
+
+        def remove_question(payload, question_id):
+            payload["mappings"] = [
+                mapping for mapping in payload["mappings"]
+                if mapping.get("question_id") != question_id
+            ]
+
+        def rename_field(confidences, old, new):
+            confidences[new] = confidences.pop(old)
+
+        cases = (
+            ("remove-mapping-email",
+             lambda payload: remove_question(payload, "email")),
+            ("remove-mapping-optional-note",
+             lambda payload: remove_question(payload, "optional_note")),
+            ("remove-all-mappings",
+             lambda payload: payload.update({"mappings": []})),
+            ("rename-mapping-email",
+             lambda payload: payload.update({"mappings": [{
+                 **mapping,
+                 "question_id": (
+                     "renamed_email_field"
+                     if mapping.get("question_id") == "email"
+                     else mapping["question_id"]
+                 ),
+             } for mapping in payload["mappings"]]})),
+            ("add-unknown-mapping",
+             lambda payload: payload.update({"mappings": [
+                 *payload["mappings"],
+                 {**original_mappings[0], "question_id": "extra_field"},
+             ]})),
+            ("remove-field-confidence-email",
+             lambda payload: payload["field_confidences"].pop("email")),
+            ("rename-field-confidence-email",
+             lambda payload: rename_field(
+                 payload["field_confidences"], "email", "email_old",
+             )),
+        )
+        for label, mutate in cases:
+            with self.subTest(case=label):
+                self._rewrite_audit(row, copy.deepcopy(initial))
+                first = authorize_submission(
+                    self.store, self.application_id, 100,
+                    policy=first_policy, active_attempt_id=self.attempt_id,
+                )
+                self._assert_no_submission_claim(first)
+
+                changed = copy.deepcopy(initial)
+                mutate(changed)
+                self._rewrite_audit(row, changed)
+                retry = authorize_submission(
+                    self.store, self.application_id, 100,
+                    policy=self.policy, active_attempt_id=self.attempt_id,
+                )
+                self._assert_no_submission_claim(retry)
+
     def test_malformed_persisted_preflight_mappings_refuse_admission(self):
         row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
         original = copy.deepcopy(row["payload"])

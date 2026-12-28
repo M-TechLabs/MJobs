@@ -72,6 +72,7 @@ def field_classification_confidence_acceptable(
         preflight: object,
         *,
         minimum_confidence: float = DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE,
+        expected_identities: object = None,
 ) -> bool:
     """Validate persisted field-classification confidence evidence fail closed.
 
@@ -91,6 +92,19 @@ def field_classification_confidence_acceptable(
         scores = preflight["field_confidences"]
         if not isinstance(scores, Mapping) or not scores:
             return False
+        if expected_identities is not None:
+            if (isinstance(expected_identities, (str, bytes))
+                    or not expected_identities):
+                return False
+            try:
+                expected = set(expected_identities)
+            except TypeError:
+                return False
+            if (not expected
+                    or any(not isinstance(item, str) or not item
+                           for item in expected)
+                    or set(scores) != expected):
+                return False
         numeric_scores = []
         for key, score in scores.items():
             if not isinstance(key, str) or not key or not _valid_confidence_score(score):
@@ -110,6 +124,23 @@ def field_classification_confidence_acceptable(
         if map_minimum is not None and minimum_value != map_minimum:
             return False
     return True
+
+
+def _ordinary_mock_confidence_contract() -> tuple[frozenset[str], frozenset[str]]:
+    """Return the bounded ordinary-mock question and stage identity contract."""
+    from services.applications.form_classification_receipts import (
+        _CONDITIONAL_QUESTION_ABSENCE,
+        _MOCK_STAGE_IDENTITIES,
+        _OPTIONAL_QUESTION_ABSENCE,
+        _QUESTION_CONTROLS,
+    )
+
+    question_ids = (
+        frozenset(_QUESTION_CONTROLS)
+        | frozenset(_OPTIONAL_QUESTION_ABSENCE)
+        | frozenset(_CONDITIONAL_QUESTION_ABSENCE)
+    )
+    return question_ids, frozenset(_MOCK_STAGE_IDENTITIES)
 
 
 def _preflight_mappings_valid(mappings: object) -> bool:
@@ -156,6 +187,26 @@ def preflight_questions_resolved(preflight: object) -> bool:
         return False
     if "mappings" in preflight and not _preflight_mappings_valid(preflight["mappings"]):
         return False
+    if ("mappings" in preflight
+            and isinstance(preflight["mappings"], list)
+            and ("min_field_classification_confidence" in preflight
+                 or "field_confidences" in preflight)):
+        expected_questions, expected_identities = _ordinary_mock_confidence_contract()
+        mapping_identities = {
+            row.get("question_id")
+            if row.get("question_id") is not None
+            else row.get("field_id")
+            for row in preflight["mappings"]
+            if isinstance(row, Mapping)
+        }
+        if mapping_identities != expected_questions:
+            return False
+        if "field_confidences" in preflight and not (
+            field_classification_confidence_acceptable(
+                preflight, expected_identities=expected_identities,
+            )
+        ):
+            return False
     if "answer_review" not in preflight:
         return True
     review = preflight["answer_review"]
