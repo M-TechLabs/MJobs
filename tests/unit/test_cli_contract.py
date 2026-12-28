@@ -358,13 +358,28 @@ def _full_report(**overrides):
     functional = _completed_report(
         started_at="2026-12-14T00:00:01+00:00",
         finished_at="2026-12-14T00:00:02+00:00")
+    deployment = {"commit": REVISION, "version": "1.0.0", "operation_mode": "PERSONAL"}
     report = {
         "schema_version": 1, "mode": "FULL", "started_at": "2026-12-14T00:00:00+00:00",
         "finished_at": "2026-12-14T00:00:03+00:00", "status": "PASS", "exit_code": 0,
-        "runtime_before": {"observed_at": "2026-12-14T00:00:00.500000+00:00"},
-        "runtime_after": {"observed_at": "2026-12-14T00:00:02.500000+00:00"},
+        "runtime_before": {
+            "ready": True, "checks": {"Application worker": "PASS"},
+            "observed_at": "2026-12-14T00:00:00.500000+00:00",
+            "deployment": dict(deployment),
+        },
+        "runtime_after": {
+            "ready": True, "checks": {"Application worker": "PASS"},
+            "observed_at": "2026-12-14T00:00:02.500000+00:00",
+            "deployment": dict(deployment),
+        },
         "functional": functional,
-        "revision_identity": {},
+        "revision_identity": {
+            "status": "PASS", "working_tree_clean": True,
+            "source_before": {"revision": REVISION, "source_sha256": DIGEST},
+            "source_after": {"revision": REVISION, "source_sha256": DIGEST},
+            "functional_inputs_match": True,
+            "reason": "synthetic ordered sequence",
+        },
     }
     report.update(overrides)
     return report
@@ -402,6 +417,59 @@ def test_full_execution_report_invariants_reject_inconsistent_encodings(change):
 ])
 def test_full_execution_report_invariants_reject_stale_or_out_of_order_sequence(mutate):
     report = _full_report()
+    mutate(report)
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda r: r["runtime_before"]["deployment"].update(commit="c" * 40),
+    lambda r: r["runtime_after"]["deployment"].update(commit="c" * 40),
+    lambda r: r["runtime_after"].update(
+        deployment={"commit": REVISION, "version": "2.0.0", "operation_mode": "PERSONAL"}),
+    lambda r: r["runtime_before"].update(ready=False),
+    lambda r: r["runtime_before"].update(checks={"Application worker": "FAIL"}),
+    lambda r: r["runtime_before"].update(ready="yes"),
+    lambda r: r["runtime_before"].pop("deployment"),
+    lambda r: r["runtime_after"]["deployment"].pop("version"),
+    lambda r: r["revision_identity"]["source_before"].update(revision="c" * 40),
+    lambda r: r["revision_identity"]["source_after"].update(source_sha256="c" * 64),
+    lambda r: r["revision_identity"].update(functional_inputs_match=False),
+    lambda r: r["revision_identity"].update(working_tree_clean=False),
+    lambda r: r["revision_identity"].update(status="FAIL"),
+    lambda r: r["revision_identity"].update(reason="   "),
+    lambda r: r["revision_identity"].pop("source_before"),
+    lambda r: r["functional"].update(revision="c" * 40),
+])
+def test_full_execution_report_rejects_mismatched_or_unproven_run_identity(mutate):
+    report = _full_report()
+    mutate(report)
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
+def test_full_execution_report_rejects_dry_run_inner_evidence_for_full_pass():
+    report = _full_report()
+    report["functional"] = _completed_report(
+        "DRY_RUN", started_at="2026-12-14T00:00:01+00:00",
+        finished_at="2026-12-14T00:00:02+00:00")
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
+def test_full_execution_report_accepts_valid_matching_partial_exit_two():
+    report = _full_report(status="FAIL", exit_code=2)
+    next(iter(report["functional"]["checks"].values()))["status"] = "NOT_RUN"
+    assert contract.validate_execution_report(report) == report
+
+
+@pytest.mark.parametrize("mutate", [
+    lambda r: r["runtime_after"]["deployment"].update(commit="c" * 40),
+    lambda r: r["revision_identity"].update(functional_inputs_match=False),
+])
+def test_full_execution_report_rejects_mismatched_partial_identity(mutate):
+    report = _full_report(status="FAIL", exit_code=2)
+    next(iter(report["functional"]["checks"].values()))["status"] = "NOT_RUN"
     mutate(report)
     with pytest.raises(ValueError):
         contract.validate_execution_report(report)

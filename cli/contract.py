@@ -540,6 +540,7 @@ def validate_document(document):
 
 _HEX_REVISION = re.compile(r"[0-9a-f]{40}")
 _HEX_DIGEST = re.compile(r"[0-9a-f]{64}")
+_VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
 
 
 def _evidence_instant(value, label):
@@ -552,6 +553,64 @@ def _evidence_instant(value, label):
     if parsed.tzinfo is None or parsed.utcoffset() is None:
         raise ValueError(f"execution report has an unstable {label}")
     return parsed
+
+
+def _validate_runtime_snapshot(value, label):
+    if not isinstance(value, dict):
+        raise ValueError(f"full execution report has an unstable {label}")
+    observed = _evidence_instant(value.get("observed_at"), f"{label} observed_at")
+    if type(value.get("ready")) is not bool:
+        raise ValueError(f"full execution report has an unstable {label} ready")
+    checks = value.get("checks")
+    if not isinstance(checks, dict):
+        raise ValueError(f"full execution report has an unstable {label} checks")
+    for name, status in checks.items():
+        if (not isinstance(name, str) or not name or not isinstance(status, str)
+                or status not in STATUS_VALUES):
+            raise ValueError(f"full execution report has an unstable {label} check")
+    if value["ready"] and any(status != "PASS" for status in checks.values()):
+        raise ValueError(f"{label} readiness contradicts its checks")
+    deployment = value.get("deployment")
+    if deployment is not None:
+        if not isinstance(deployment, dict) or set(deployment) != {
+                "commit", "version", "operation_mode"}:
+            raise ValueError(f"full execution report has an unstable {label} deployment")
+        operation_mode = deployment.get("operation_mode")
+        if (not isinstance(deployment.get("commit"), str)
+                or not _HEX_REVISION.fullmatch(deployment["commit"])
+                or not isinstance(deployment.get("version"), str)
+                or not _VERSION.fullmatch(deployment["version"])
+                or not isinstance(operation_mode, str)
+                or operation_mode not in {"PERSONAL", "FIXTURE"}):
+            raise ValueError(f"full execution report has an unstable {label} deployment")
+    return value, observed
+
+
+def _validate_revision_identity(value):
+    if not isinstance(value, dict):
+        raise ValueError("full execution report has an unstable revision_identity")
+    for name in ("status", "working_tree_clean", "source_before", "source_after",
+                 "functional_inputs_match", "reason"):
+        if name not in value:
+            raise ValueError(f"full execution report revision_identity missing {name}")
+    status = value["status"]
+    if not isinstance(status, str) or status not in {"PASS", "FAIL"}:
+        raise ValueError("full execution report revision_identity has an unstable status")
+    if (type(value["working_tree_clean"]) is not bool
+            or type(value["functional_inputs_match"]) is not bool):
+        raise ValueError("full execution report revision_identity has an unstable flag")
+    if not valid_evidence_reason(value["reason"]):
+        raise ValueError("full execution report revision_identity has an unstable reason")
+    for key in ("source_before", "source_after"):
+        source = value[key]
+        if not isinstance(source, dict) or set(source) != {"revision", "source_sha256"}:
+            raise ValueError(f"full execution report revision_identity has an unstable {key}")
+        if (not isinstance(source["revision"], str)
+                or not _HEX_REVISION.fullmatch(source["revision"])
+                or not isinstance(source["source_sha256"], str)
+                or not _HEX_DIGEST.fullmatch(source["source_sha256"])):
+            raise ValueError(f"full execution report revision_identity has an unstable {key}")
+    return value
 
 
 def validate_execution_report(report):
@@ -576,14 +635,15 @@ def validate_execution_report(report):
         for name in ("runtime_before", "runtime_after", "revision_identity"):
             if not isinstance(report[name], dict):
                 raise ValueError(f"full execution report has an unstable {name}")
+        before, before_observed = _validate_runtime_snapshot(
+            report["runtime_before"], "runtime_before")
+        after, after_observed = _validate_runtime_snapshot(
+            report["runtime_after"], "runtime_after")
+        identity = _validate_revision_identity(report["revision_identity"])
         started_at = _evidence_instant(report["started_at"], "started_at")
         finished_at = _evidence_instant(report["finished_at"], "finished_at")
         if finished_at < started_at:
             raise ValueError("full execution report finish precedes start")
-        before_observed = _evidence_instant(
-            report["runtime_before"].get("observed_at"), "runtime_before observed_at")
-        after_observed = _evidence_instant(
-            report["runtime_after"].get("observed_at"), "runtime_after observed_at")
         if report["status"] not in {"PASS", "FAIL"}:
             raise ValueError("full execution report has an unstable status")
         if (type(report["exit_code"]) is not int
@@ -599,6 +659,29 @@ def validate_execution_report(report):
         if not (started_at <= before_observed <= functional_started
                 and functional_finished <= after_observed <= finished_at):
             raise ValueError("full execution report evidence sequence is stale or out of order")
+        if body.get("execution_mode") != "CONNECTED":
+            raise ValueError("full execution report requires CONNECTED functional evidence")
+        if report["exit_code"] in {EXIT_SUCCESS, EXIT_REFUSED}:
+            expected_source = {"revision": body["revision"], "source_sha256": body["source_sha256"]}
+            before_deployment = before.get("deployment")
+            after_deployment = after.get("deployment")
+            if (before.get("ready") is not True or after.get("ready") is not True
+                    or not isinstance(before_deployment, dict)
+                    or before_deployment != after_deployment
+                    or before_deployment.get("commit") != body["revision"]
+                    or identity["status"] != "PASS"
+                    or identity["working_tree_clean"] is not True
+                    or identity["functional_inputs_match"] is not True
+                    or identity["source_before"] != expected_source
+                    or identity["source_after"] != expected_source):
+                raise ValueError("full execution report evidence identity does not match its run")
+            cleanup = body.get("cleanup")
+            if not isinstance(cleanup, dict) or cleanup.get("status") != "PASS":
+                raise ValueError("full partial execution report requires proven cleanup")
+            if report["exit_code"] == EXIT_REFUSED:
+                statuses = {row["status"] for row in body["checks"].values()}
+                if "NOT_RUN" not in statuses or statuses & {"FAIL", "BLOCKED"}:
+                    raise ValueError("full partial execution report requires incomplete NOT_RUN evidence")
         if report["status"] == "PASS":
             if any(row["status"] != "PASS" for row in body["checks"].values()):
                 raise ValueError("full execution report PASS requires all functional checks PASS")

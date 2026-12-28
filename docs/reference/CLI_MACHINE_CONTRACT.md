@@ -240,6 +240,13 @@ pins the invariants an agent may rely on:
   functional.finished_at <= runtime_after.observed_at <= finished_at`; stale or
   reused earlier report/snapshot evidence is refused instead of claiming
   completion from a prior unrelated run.
+* `runtime_before`/`runtime_after` snapshots carry boolean readiness with
+  consistent check statuses and complete deployment identity when present;
+  `revision_identity` records status, clean-tree/matching-input booleans, and
+  both source revisions/digests. `PASS` and partial (`NOT_RUN`, exit `2`)
+  evidence requires both snapshots ready with identical deployment identity
+  matching the `CONNECTED` functional revision and matching source/clean
+  identity; mismatched inner/outer run evidence fails with exit `1`.
 * execution reports and their completion evidence are representable as strict
   JSON (no non-JSON values or `NaN`/`Infinity`); corrupt completion evidence is
   refused with exit `1` in both text and `--json` modes without an unhandled

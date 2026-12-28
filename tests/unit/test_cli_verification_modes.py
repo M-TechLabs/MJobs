@@ -226,6 +226,79 @@ def test_interrupted_full_sequence_refuses_stale_runtime_snapshot(monkeypatch, c
     assert report["exit_code"] == 1
 
 
+def test_full_cli_refuses_mismatched_inner_outer_report_despite_ordered_times(
+        monkeypatch, capsys):
+    def observe(*_args, **_kwargs):
+        observation = runtime_report()
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        return observation
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
+    monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
+    monkeypatch.setattr("cli.verification_checks.run_connected",
+                        lambda **kwargs: functional_report())
+    valid = cli.run_full("http://127.0.0.1:18801", fixture=True)
+    assert valid["status"] == "PASS" and valid["exit_code"] == 0
+    mismatched = deepcopy(valid)
+    mismatched["runtime_before"]["deployment"]["commit"] = OTHER_REVISION
+    monkeypatch.setattr(cli, "run_full", lambda *args, **kwargs: deepcopy(mismatched))
+    results = []
+    for extra in ([], ["--json"]):
+        status = cli.main(["--full", "--fixture", *extra])
+        output = capsys.readouterr()
+        results.append((status, output.out, output.err))
+    assert results[0][0] == results[1][0] == 1
+    document = json.loads(results[1][1])
+    assert document["status"] == "FAIL" and document["exit_code"] == 1
+    assert "Traceback" not in results[0][1] + results[0][2] + results[1][1] + results[1][2]
+
+
+@pytest.mark.parametrize("mutation", ["failed_check_with_ready", "incomplete_deployment"])
+def test_full_run_refuses_inconsistent_outer_runtime_snapshot(
+        monkeypatch, mutation):
+    def observe(*_args, **_kwargs):
+        observation = runtime_report()
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        if mutation == "failed_check_with_ready":
+            observation["checks"] = {"Application worker": "FAIL"}
+        else:
+            assert mutation == "incomplete_deployment"
+            observation["deployment"] = {"commit": REVISION}
+        return observation
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
+    monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
+    monkeypatch.setattr("cli.verification_checks.run_connected",
+                        lambda **kwargs: functional_report())
+    result = cli.run_full("http://127.0.0.1:18801", fixture=True)
+    assert result["status"] == "FAIL"
+    assert result["exit_code"] == 1
+
+
+def test_full_partial_exit_is_preserved_for_matching_ordered_evidence(
+        monkeypatch, capsys):
+    def observe(*_args, **_kwargs):
+        observation = runtime_report()
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        return observation
+
+    def execute(**kwargs):
+        report = functional_report()
+        next(iter(report["checks"].values()))["status"] = "NOT_RUN"
+        return report
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
+    monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
+    monkeypatch.setattr("cli.verification_checks.run_connected", execute)
+    status = cli.main(["--full", "--fixture", "--json"])
+    report = json.loads(capsys.readouterr().out)
+    assert status == 2
+    assert report["status"] == "FAIL" and report["exit_code"] == 2
+
+
 def test_live_collection_only_retains_valid_identity_and_structural_checks(monkeypatch):
     client = httpx.Client
     requests = []
