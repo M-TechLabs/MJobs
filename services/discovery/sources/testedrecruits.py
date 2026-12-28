@@ -5,7 +5,6 @@ not assert control of the company's domain or expose application capabilities.
 """
 from __future__ import annotations
 
-from html import unescape
 import re
 import threading
 from types import SimpleNamespace
@@ -41,13 +40,7 @@ _COUNT = re.compile(r"\bCurrent\s+Job\s+Postings\s*:\s*([0-9]+(?:,[0-9]{3})*)\b"
 
 
 def _plain_text(value: str, limit: int) -> str:
-    value = str(value or "")[:MAX_BODY_BYTES]
-    for _ in range(2):
-        value = unescape(value)
-    parsed = BeautifulSoup(value, "html.parser")
-    for element in parsed(("script", "style", "noscript", "template")):
-        element.decompose()
-    return parsed.get_text(" ", strip=True)[:limit]
+    return " ".join(structured_text(str(value or "")[:MAX_BODY_BYTES]).split())[:limit]
 
 
 class _ListingTransport(httpx.BaseTransport):

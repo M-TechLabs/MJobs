@@ -148,6 +148,38 @@ def test_builtin_registry_exposes_the_configured_public_listing_adapter():
     assert isinstance(selected, TestedRecruits)
 
 
+def test_listing_description_drops_active_embed_fallback_and_hidden_text():
+    description = (
+        '<p>Visible role summary.</p>'
+        '<iframe src="https://fixture.invalid/"><p>iframe fallback sentinel</p></iframe>'
+        '<object data="https://fixture.invalid/"><p>object fallback sentinel</p></object>'
+        '<p hidden>hidden attribute sentinel</p>'
+        '<div style="display:none">hidden style sentinel</div>'
+        '<p>Visible duties.</p>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert 'Visible role summary.' in value
+        assert 'Visible duties.' in value
+        for sentinel in (
+            'iframe fallback sentinel',
+            'object fallback sentinel',
+            'hidden attribute sentinel',
+            'hidden style sentinel',
+        ):
+            assert sentinel not in value
+        for markup in ('<iframe', '<object', 'display:none', 'hidden'):
+            assert markup not in value
+
+
 def test_injected_transport_routes_through_shared_bounded_http_client(monkeypatch):
     """Reproduce the direct seam through a mock endpoint and shared client."""
     created = []
