@@ -170,12 +170,36 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         # then remove the temporary database directory (registered above so it
         # also runs when Store setup fails).
         self.addCleanup(self.connect_patch.stop)
-        self.addCleanup(self.store.engine.dispose)
+        self.addCleanup(self._dispose_store_engine)
         self.addCleanup(self._release_all_stalls)
+
+    def _wait_for_bounded_pool_quiescent(self, pool, timeout=5):
+        deadline = time.monotonic() + timeout
+        while time.monotonic() < deadline:
+            with pool._condition:
+                if not pool._jobs and pool._idle == pool._workers:
+                    return True
+            time.sleep(.01)
+        return False
 
     def _release_all_stalls(self):
         for entry in list(self.control.stalls.values()):
             entry[1].set()
+        # Released bounded workers may still be completing a late connection
+        # close (for example after an ordinary control-read connect timeout).
+        # Drain them before engine disposal and TemporaryDirectory cleanup so
+        # pending work cannot recreate bounds.db during rmtree.
+        bounds = getattr(self.store, "database_bounds", None)
+        pool = getattr(bounds, "_pool_worker", None)
+        if pool is not None and not self._wait_for_bounded_pool_quiescent(pool):
+            self.fail("bounded database workers did not drain before fixture cleanup")
+
+    def _dispose_store_engine(self):
+        self.store.engine.dispose()
+        bounds = getattr(self.store, "database_bounds", None)
+        pool = getattr(bounds, "_pool_worker", None)
+        if pool is not None and not self._wait_for_bounded_pool_quiescent(pool):
+            self.fail("bounded database workers did not drain after engine disposal")
 
     def _timeout_patch(self, name, value):
         patcher = mock.patch.object(bounds_module, name, value)
@@ -2095,6 +2119,67 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         self.control.unstall("connect")
         self.assertTrue(self.control.close_event.wait(2),
                         "late-created connection was not closed after control read timeout")
+
+    def test_control_read_timeout_teardown_waits_for_pending_connect_cleanup(self):
+        self._timeout_patch("DATABASE_CONNECT_TIMEOUT_SECONDS", 0.3)
+        entered, release = self.control.stall("connect")
+        self.addCleanup(release.set)
+        original_connect = self.real_connect
+        connect_started = threading.Event()
+        connect_release = threading.Event()
+
+        def gated_connect(*args, **kwargs):
+            connect_started.set()
+            if not connect_release.wait(5):
+                raise RuntimeError("late connect gate was not released")
+            return original_connect(*args, **kwargs)
+
+        self.real_connect = gated_connect
+        settle_done = threading.Event()
+        settle_errors = []
+        settle_thread = None
+        try:
+            started = time.monotonic()
+            with self.assertRaises(OperationControlUnavailable):
+                check_cancelled(self.store, "missing-operation", 1)
+            self._assert_bounded(started)
+            self.assertTrue(entered.wait(2), "control-read connect stall was not entered")
+
+            def settle():
+                try:
+                    self._release_all_stalls()
+                except BaseException as error:
+                    settle_errors.append(error)
+                finally:
+                    settle_done.set()
+
+            settle_thread = threading.Thread(
+                target=settle, name="bounds-fixture-drain", daemon=True,
+            )
+            settle_thread.start()
+            self.assertTrue(connect_started.wait(2), "late connect did not start")
+            self.assertFalse(
+                settle_done.is_set(),
+                "teardown returned while pending connect cleanup was still active",
+            )
+            connect_release.set()
+            self.assertTrue(settle_done.wait(2), "fixture cleanup drain did not finish")
+            self.assertEqual(settle_errors, [])
+            self.assertTrue(
+                self.control.close_event.is_set(),
+                "pending late connection was not closed before teardown returned",
+            )
+            self.real_connect = original_connect
+            self.control.unstall("connect")
+            with self.store.engine.connect() as peer:
+                self.assertEqual(peer.execute(text("select 1")).scalar_one(), 1)
+        finally:
+            connect_release.set()
+            self.control.unstall("connect")
+            self.real_connect = original_connect
+            if settle_thread is not None:
+                settle_thread.join(5)
+            self.control.close_event.wait(2)
 
     def test_database_timeout_has_fixed_safe_classification(self):
         error = DatabaseOperationTimeout("DATABASE_CONNECT_TIMEOUT")
