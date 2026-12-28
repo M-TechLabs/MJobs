@@ -1,0 +1,470 @@
+"""Ordinary approved-request discovery recovery across an expired worker lease (#57).
+
+Reuses the existing synthetic blocked-redirect fixture. An approved
+NEW_ATS_TENANT discovery request queues one ordinary COMPANY_DISCOVER
+operation; a separate Python process claims it and exits abruptly before any
+provider work. The parent expires the lease, proves a single recovery through
+the production recovery path, checks the public profile progress readback, and
+a fresh process completes the same request exactly once with mocked local
+transports only. No network, Redis, PostgreSQL, browser or provider is used.
+"""
+from __future__ import annotations
+
+import json
+import os
+import subprocess
+import sys
+import unittest
+from datetime import datetime, timedelta, timezone
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select, update
+
+from apps.api.main import create_app
+from packages.persistence import models as m
+from packages.persistence.store import Store
+from services.company_discovery.domains import record_company_domain
+from services.dedupe.route_redirects import RouteRedirectProbeClient
+from tests.integration import test_company_redirect_discovery_57 as fixture
+from workers.operations import recover_expired
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+_CLAIM_THEN_EXIT_CHILD = r"""
+import json
+import os
+import sys
+from pathlib import Path
+
+from packages.persistence.store import Store
+from workers.operations import claim
+
+database_url, operation_id, observation_path = sys.argv[1:4]
+store = Store(database_url)
+try:
+    claimed = claim(store, operation_id)
+    assert claimed is not None, "ordinary discovery operation was not claimable"
+    assert claimed["state"] == "RUNNING", claimed
+    assert claimed["attempt_count"] == 1, claimed
+    assert claimed["lease_expires_at"], claimed
+    with Path(observation_path).open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps({
+            "stage": "ordinary_claimed_then_abrupt_exit",
+            "pid": os.getpid(),
+            "state": claimed["state"],
+            "attempt_count": claimed["attempt_count"],
+            "lease_expires_at": claimed["lease_expires_at"],
+        }, sort_keys=True) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+finally:
+    store.engine.dispose()
+# Deliberately bypass Python cleanup and worker finalization after the claim
+# transaction commits. No provider request has started in this child.
+os._exit(73)
+"""
+
+_RESUME_CHILD = r"""
+import json
+import os
+import socket
+import sys
+from pathlib import Path
+from unittest.mock import patch
+
+import httpx
+from sqlalchemy import select
+
+from packages.persistence import models as m
+from packages.persistence.store import Store
+from services.company_discovery.public_client import PublicCompanyClient
+from services.dedupe.route_redirects import RouteRedirectProbeClient
+from workers.tasks import execute_operation
+
+database_url, operation_id, observation_path = sys.argv[1:4]
+pages = {
+    "/robots.txt": "User-agent: *\nAllow: /",
+    "/": '<a rel="careers" href="/careers">Careers</a>',
+    "/careers": '<link rel="alternate" type="application/feed+json" href="/jobs.json">',
+    "/jobs.json": (
+        '{"version":"https://jsonfeed.org/version/1.1","items":['
+        '{"id":"extra-role","title":"Python Engineer",'
+        '"content_text":"Python SQL","url":"https://acme57.example/jobs/extra-role"}]}'
+    ),
+    "/jobs/extra-role": "<html>No structured evidence</html>",
+}
+requests = []
+
+def response(_client, url, _deadline):
+    requests.append(str(url))
+    request = httpx.Request("GET", url)
+    payload = pages.get(request.url.path)
+    if payload is None:
+        return httpx.Response(404, request=request)
+    return httpx.Response(200, text=payload, request=request)
+
+def forbid(*_args, **_kwargs):
+    raise AssertionError("completed recovery replay attempted egress")
+
+def trap(*_args, **_kwargs):
+    raise AssertionError("unexpected network access in ordinary resume process")
+
+def observe(payload):
+    with Path(observation_path).open("a", encoding="utf-8") as stream:
+        stream.write(json.dumps(payload, sort_keys=True) + "\n")
+        stream.flush()
+        os.fsync(stream.fileno())
+
+store = Store(database_url)
+try:
+    with store.engine.connect() as connection:
+        before = dict(connection.execute(select(m.operations).where(
+            m.operations.c.id == operation_id,
+        )).mappings().one())
+    with patch.object(socket, "create_connection", side_effect=trap), \
+            patch.object(socket, "getaddrinfo", side_effect=trap), \
+            patch.object(PublicCompanyClient, "_request_once", response), \
+            patch.object(RouteRedirectProbeClient, "_request_once", trap), \
+            patch.object(RouteRedirectProbeClient, "_load_robots", trap):
+        first = execute_operation(operation_id)
+    requests_after_first = len(requests)
+    with patch.object(socket, "create_connection", side_effect=trap), \
+            patch.object(socket, "getaddrinfo", side_effect=trap), \
+            patch.object(PublicCompanyClient, "_request_once", forbid), \
+            patch.object(RouteRedirectProbeClient, "_request_once", forbid), \
+            patch.object(RouteRedirectProbeClient, "_load_robots", forbid):
+        replay = execute_operation(operation_id)
+    observe({
+        "stage": "ordinary_resume",
+        "pid": os.getpid(),
+        "seen_before": {
+            "state": before["state"],
+            "attempt_count": before["attempt_count"],
+            "retry_count": before["retry_count"],
+            "error": before["error"],
+            "lease_expires_at": before["lease_expires_at"],
+            "params": before["params"],
+        },
+        "first": first,
+        "replay": replay,
+        "requests": requests,
+        "requests_after_first": requests_after_first,
+        "requests_after_replay": len(requests),
+    })
+finally:
+    store.engine.dispose()
+"""
+
+
+class CompanyDiscoveryOrdinaryRecovery57Tests(unittest.TestCase):
+    def setUp(self):
+        self.case = fixture.CompanyRedirectDiscovery57Tests(methodName="runTest")
+        self.addCleanup(self.case.tearDown)
+        self.case.setUp()
+        self.observation_path = self.case.root / "ordinary-recovery-observations.jsonl"
+
+    def _environment(self):
+        python_path = str(ROOT)
+        if os.environ.get("PYTHONPATH"):
+            python_path += os.pathsep + os.environ["PYTHONPATH"]
+        inherited = {
+            key: os.environ[key] for key in (
+                "PATH", "SYSTEMROOT", "SystemDrive", "WINDIR", "TEMP",
+                "TMP", "LOCALAPPDATA", "APPDATA",
+            ) if key in os.environ
+        }
+        return {
+            **inherited,
+            "PYTHONPATH": python_path,
+            "PYTHONUTF8": "1",
+            "MJOBS_DATABASE_URL": self.case.store.url,
+            "MJOBS_OPERATION_MODE": "PERSONAL",
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+            "MJOBS_OUTPUT_DIR": str(self.case.root / "outputs"),
+        }
+
+    def _run_child(self, script, *arguments):
+        return subprocess.run(
+            [sys.executable, "-c", script, self.case.store.url, *arguments],
+            cwd=ROOT,
+            env=self._environment(),
+            capture_output=True,
+            text=True,
+            timeout=60,
+            check=False,
+        )
+
+    def _observation(self, stage):
+        rows = [
+            json.loads(line)
+            for line in self.observation_path.read_text(encoding="utf-8").splitlines()
+            if line.strip()
+        ]
+        matched = [row for row in rows if row.get("stage") == stage]
+        self.assertEqual(len(matched), 1, rows)
+        return matched[0]
+
+    def _operation(self, operation_id):
+        with self.case.store.engine.connect() as connection:
+            return dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+
+    def _request(self, request_id):
+        with self.case.store.engine.connect() as connection:
+            return dict(connection.execute(select(m.company_discovery_requests).where(
+                m.company_discovery_requests.c.id == request_id,
+            )).mappings().one())
+
+    def _read_progress(self, operation_id, profile_id="fixture"):
+        reopened = Store(self.case.store.url)
+        try:
+            app = create_app(
+                reopened, "http://127.0.0.1:1", self.case.root / "outputs",
+                redis_url="redis://127.0.0.1:1/0", operation_mode="PERSONAL",
+            )
+            client = TestClient(app)
+            try:
+                return client.get(
+                    f"/profiles/{profile_id}/operations/{operation_id}/progress",
+                )
+            finally:
+                client.close()
+        finally:
+            reopened.engine.dispose()
+
+    def _approve_blocked_redirect(self):
+        with self.case.store.engine.begin() as connection:
+            connection.execute(update(m.matches).where(
+                m.matches.c.id == "match-57",
+            ).values(score=50.0))
+            connection.execute(update(m.posting_value_candidates).where(
+                m.posting_value_candidates.c.id == "cand-57",
+            ).values(normalized={"attributes": {
+                "source_endpoint": "https://board.example/feed",
+            }}))
+
+        def request_once(client, url, deadline):
+            return httpx.Response(
+                302,
+                headers={"location": "https://boards.greenhouse.io/newco/jobs/42"},
+                request=httpx.Request("GET", url),
+            )
+
+        with patch.object(RouteRedirectProbeClient, "_load_robots"), \
+                patch.object(RouteRedirectProbeClient, "_request_once", request_once), \
+                patch("services.company_discovery.public_client.MIN_REQUEST_INTERVAL", 0):
+            blocked = self.case.client.post(
+                self.case.endpoint,
+                json={"expected_profile_version": self.case.profile["version"]},
+            )
+        self.assertEqual(blocked.status_code, 200, blocked.text)
+        body = blocked.json()
+        self.assertEqual(body["status"], "BLOCKED")
+        discovery = body["discovery_request"]
+        self.assertEqual(discovery["state"], "NEEDS_ORIGIN_REVIEW")
+        self.assertEqual(discovery["reasons"], ["NEW_ATS_TENANT"])
+
+        record_company_domain(
+            self.case.store, "comp-57", "acme57.example",
+            "VERIFIED_EXISTING_DOMAIN", ["Synthetic reviewed evidence"],
+        )
+        review = self.case.client.post(
+            f"/company-discovery/requests/{discovery['id']}/review",
+            json={
+                "website": "https://acme57.example/",
+                "revision": discovery["revision"],
+            },
+        )
+        self.assertEqual(review.status_code, 202, review.text)
+        queued = review.json()
+        self.assertEqual(queued["status"], "QUEUED")
+        self.assertIsNotNone(queued["operation_id"])
+        return discovery, queued
+
+    def test_recovery_authorization_refuses_foreign_profile_parameters(self):
+        from services.company_discovery.requests import authorize_discovery_request
+        from services.company_discovery.public_client import PublicFetchError
+
+        _, queued = self._approve_blocked_redirect()
+        operation = self._operation(queued['operation_id'])
+        authorize_discovery_request(self.case.store, operation)
+        original = operation['params']
+        for field, value in (('profile_id', 'foreign-profile-57'),
+                             ('profile_version', 'foreign-version-57')):
+            with self.subTest(field=field):
+                operation['params'] = {**original, field: value}
+                with self.assertRaisesRegex(PublicFetchError, 'DISCOVERY_AUTHORIZATION_CHANGED'):
+                    authorize_discovery_request(self.case.store, operation)
+
+    def test_approved_request_recovers_expired_worker_lease_and_completes_once(self):
+        discovery, queued = self._approve_blocked_redirect()
+        request_id = discovery["id"]
+        operation_id = queued["operation_id"]
+        pending_request = self._request(request_id)
+        pending_operation = self._operation(operation_id)
+        self.assertEqual(pending_request["state"], "QUEUED")
+        self.assertEqual(pending_request["authorization"], "USER_CANDIDATE")
+        self.assertEqual(pending_request["reasons"], ["NEW_ATS_TENANT"])
+        self.assertEqual(pending_request["operation_id"], operation_id)
+        self.assertEqual(pending_operation["kind"], "COMPANY_DISCOVER")
+        self.assertEqual(pending_operation["state"], "QUEUED")
+        self.assertEqual(pending_operation["entity_id"], "comp-57")
+        # Ordinary admission currently uses the fallback trigger for this reason;
+        # the durable request above retains the original NEW_ATS_TENANT reason.
+        self.assertEqual(pending_operation["params"]["trigger_reason"], "PREVIOUSLY_UNSEEN_COMPANY")
+        self.assertEqual(pending_operation["params"]["discovery_request_id"], request_id)
+        self.assertEqual(
+            pending_operation["params"]["discovery_request_revision"],
+            pending_request["revision"],
+        )
+        self.assertEqual(
+            pending_operation["params"]["candidate"]["company_website"],
+            "https://acme57.example/",
+        )
+        with self.case.store.engine.connect() as connection:
+            before_sources = connection.execute(
+                select(func.count()).select_from(m.company_sources),
+            ).scalar_one()
+
+        crashed = self._run_child(
+            _CLAIM_THEN_EXIT_CHILD, operation_id, str(self.observation_path),
+        )
+        self.assertEqual(crashed.returncode, 73, crashed.stderr)
+        claimed = self._observation("ordinary_claimed_then_abrupt_exit")
+        self.assertEqual(claimed["state"], "RUNNING")
+        self.assertEqual(claimed["attempt_count"], 1)
+        self.assertTrue(claimed["lease_expires_at"])
+        running = self._operation(operation_id)
+        self.assertEqual(running["state"], "RUNNING")
+        self.assertEqual(running["attempt_count"], 1)
+        self.assertEqual(running["lease_expires_at"], claimed["lease_expires_at"])
+        self.assertEqual(self._request(request_id), pending_request)
+
+        with self.case.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == operation_id,
+                m.operations.c.state == "RUNNING",
+            ).values(lease_expires_at=(
+                datetime.now(timezone.utc) - timedelta(seconds=1)
+            ).isoformat()))
+        self.assertEqual(recover_expired(self.case.store), 1)
+        self.assertEqual(recover_expired(self.case.store), 0)
+        recovered = self._operation(operation_id)
+        self.assertEqual(recovered["state"], "QUEUED")
+        self.assertEqual(recovered["error"], "LEASE_EXPIRED")
+        self.assertEqual(recovered["attempt_count"], 1)
+        self.assertEqual(recovered["retry_count"], 1)
+        self.assertIsNone(recovered["lease_expires_at"])
+        self.assertEqual(self._request(request_id), pending_request)
+        with self.case.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(
+                select(func.count()).select_from(m.operations).where(
+                    m.operations.c.id == operation_id,
+                ),
+            ).scalar_one(), 1)
+            self.assertEqual(connection.execute(
+                select(func.count()).select_from(m.operations).where(
+                    m.operations.c.kind == "COMPANY_DISCOVER",
+                ),
+            ).scalar_one(), 1)
+
+        queued_progress = self._read_progress(operation_id)
+        self.assertEqual(queued_progress.status_code, 200, queued_progress.text)
+        queued_body = queued_progress.json()
+        self.assertEqual(queued_body["operation_id"], operation_id)
+        self.assertEqual(queued_body["operation_type"], "COMPANY_DISCOVER")
+        self.assertEqual(queued_body["entity_id"], "comp-57")
+        self.assertEqual(queued_body["state"], "QUEUED")
+        self.assertEqual(queued_body["current_step"], "RECOVERING")
+        self.assertEqual(queued_body["recovery_summary"], "RESUME")
+        self.assertEqual(queued_body["retry_count"], 1)
+        self.assertLess(queued_body["progress"], 100)
+        self.assertIsNone(queued_body["completed_at"])
+        self.assertIsNone(queued_body["error_category"])
+        for private_field in ("params", "error", "recovery_metadata", "manual_auth_owner"):
+            self.assertNotIn(private_field, queued_body)
+        foreign = self._read_progress(operation_id, "foreign-profile-57")
+        self.assertEqual(foreign.status_code, 404)
+        self.assertEqual(foreign.json(), {"detail": {"code": "OPERATION_NOT_FOUND"}})
+
+        resumed = self._run_child(
+            _RESUME_CHILD, operation_id, str(self.observation_path),
+        )
+        self.assertEqual(
+            resumed.returncode, 0,
+            f"resume child failed: {resumed.stdout}\n{resumed.stderr}",
+        )
+        observation = self._observation("ordinary_resume")
+        self.assertNotEqual(observation["pid"], claimed["pid"])
+        self.assertEqual(observation["seen_before"]["state"], "QUEUED")
+        self.assertEqual(observation["seen_before"]["attempt_count"], 1)
+        self.assertEqual(observation["seen_before"]["retry_count"], 1)
+        self.assertEqual(observation["seen_before"]["error"], "LEASE_EXPIRED")
+        self.assertEqual(observation["first"]["status"], "COMPLETED")
+        self.assertEqual(observation["replay"]["status"], "ALREADY_CLAIMED_OR_CAPACITY")
+        self.assertEqual(
+            observation["requests_after_replay"],
+            observation["requests_after_first"],
+        )
+        self.assertTrue(observation["requests"])
+
+        completed = self._operation(operation_id)
+        self.assertEqual(completed["state"], "COMPLETED")
+        self.assertEqual(completed["attempt_count"], 2)
+        self.assertEqual(completed["retry_count"], 1)
+        self.assertIsNone(completed["error"])
+        self.assertEqual(self._request(request_id), pending_request)
+        with self.case.store.engine.connect() as connection:
+            operations = connection.execute(select(m.operations).where(
+                m.operations.c.kind == "COMPANY_DISCOVER",
+            )).mappings().all()
+            leases = connection.execute(select(m.audit).where(
+                m.audit.c.action == "LEASE_RECOVERY",
+                m.audit.c.entity_id == operation_id,
+            )).mappings().all()
+            discovered = connection.execute(select(m.audit).where(
+                m.audit.c.action == "COMPANY_SOURCE_DISCOVERED",
+            )).mappings().all()
+            authorized = connection.execute(select(m.audit).where(
+                m.audit.c.action == "COMPANY_DISCOVERY_REQUEST_AUTHORIZED",
+                m.audit.c.entity_id == request_id,
+            )).mappings().all()
+            sources_after = connection.execute(
+                select(func.count()).select_from(m.company_sources),
+            ).scalar_one()
+            jobs_for_company = connection.execute(select(m.jobs.c.requisition).where(
+                m.jobs.c.company_id == "comp-57",
+            )).scalars().all()
+            sources = connection.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == "comp-57",
+            )).mappings().all()
+        self.assertEqual(len(operations), 1)
+        self.assertEqual(len(leases), 1)
+        self.assertEqual(len(discovered), 1)
+        self.assertEqual(len(authorized), 1)
+        self.assertEqual(sources_after, before_sources + 1)
+        self.assertEqual(sorted(jobs_for_company), ["extra-role", "req-57"])
+        self.assertTrue(any(
+            row["provider"] == "json_feed" and row["enabled"]
+            for row in sources
+        ))
+
+        completed_progress = self._read_progress(operation_id)
+        self.assertEqual(completed_progress.status_code, 200, completed_progress.text)
+        completed_body = completed_progress.json()
+        self.assertEqual(completed_body["state"], "COMPLETED")
+        self.assertEqual(completed_body["current_step"], "COMPLETED")
+        self.assertEqual(completed_body["progress"], 100)
+        self.assertEqual(completed_body["retry_count"], 1)
+        self.assertEqual(completed_body["recovery_summary"], "NONE")
+        self.assertIsNotNone(completed_body["completed_at"])
+        self.assertIsNone(completed_body["error_category"])
+
+
+if __name__ == "__main__":
+    unittest.main()

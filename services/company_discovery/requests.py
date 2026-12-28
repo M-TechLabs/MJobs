@@ -1724,6 +1724,8 @@ def _authorize_discovery_request(store, operation, connection, *, lock):
         if (not mode_authorized or row is None
                 or row['company_id'] != initial['company_id']
                 or row['company_source_id'] != initial['company_source_id']
+                or row['profile_id'] != params.get('profile_id')
+                or row['profile_version'] != params.get('profile_version')
                 or row['state'] != 'QUEUED'
                 or row['revision'] != params.get('discovery_request_revision') or row['operation_id'] != operation['id']
                 or row['selected_website'] != params.get('candidate', {}).get('company_website')):
