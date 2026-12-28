@@ -1,0 +1,38 @@
+{
+  "schema_version": 1,
+  "task_id": "task_4685e10b0e41",
+  "objective": "Finish issue #391 company workspace from the exact preserved candidate as non-author through approved admission steps to a ready PR.",
+  "owner": "DeepSeek Harness worker (Orca session 1f62326d-c8fb-4b8e-bb4b-9dbed02b7497, dispatch ctx_65208d76be8b)",
+  "branch": "MulattoTech/dsh-0445-391-finish",
+  "base_sha": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+  "candidate_sha": "17751a5c7b9b2e79f4b812035565e62261096303",
+  "source_head_sha": "0bcfb4b1b1a00a2c2f41a8fd00d02f5d29d381b1",
+  "routing_state": "BLOCKED_ON_REVIEW_SCAN_AND_REMOTE_AUTHORIZATION",
+  "next_action": "Another independent non-author review of new source head 0bcfb4b1b1a00a2c2f41a8fd00d02f5d29d381b1 plus this evidence-only commit on top, then separate exact clearance for publication with Lead verification of ownership and authorization, gitleaks scan using the pinned Docker image on a fresh temporary clone or authorized CI secret-scan job, hosted CI / required, PostgreSQL/Redis connected acceptance, live-deployment acceptance and owner admission. Issue #391 remains OPEN/PARTIAL.",
+  "created_at": "2026-12-28T11:03:26Z",
+  "requirements": ["MJ-REF-021"],
+  "evidence": [
+    "docs/evidence/2026-12-28-mj-ref-021-company-workspace-review-finish.json",
+    "docs/evidence/2026-12-28-mj-ref-021-company-workspace-finish.json"
+  ],
+  "tests": [
+    {
+      "command": "Exact preserved candidate 17751a5c7: affected Python 5 files 70 passed/19 subtests; Vitest 4 files 60 passed; build/lint PASS; 3 headless Chromium witnesses passed; catalogue/progress/dashboard/diff/provenance PASS.",
+      "result": "PASS"
+    },
+    {
+      "command": "New source commit 0bcfb4b1b: affected Python 5 files 72 passed/19 subtests; Vitest 4 files 61 passed; build/lint PASS; 3 headless Chromium witnesses passed; catalogue/progress/dashboard/diff/provenance PASS.",
+      "result": "PASS"
+    },
+    {
+      "command": "Independent non-author review of new head, gitleaks scan, publication/hosted CI, owner admission, PostgreSQL/Redis connected runtime, live-deployment acceptance and full suite.",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": [
+    "No exact current clearance for remote publication of the held draft branch and no Lead ownership/authorization verification; remote draft head is none.",
+    "No separate gitleaks scan grant; pinned Docker image on a fresh temporary clone or authorized CI secret-scan job is required.",
+    "New head 0bcfb4b1b requires another independent non-author reviewer because candidate bytes changed during review.",
+    "Owner decision 2026-12-24 keeps issue #391 open after 1.0 pending owner access/credentials; canonical matrix remains PARTIAL."
+  ]
+}
