@@ -1027,6 +1027,214 @@ class CampaignMountedAttribution460Tests(unittest.TestCase):
                 )
                 self.assertNotIn("campaigns", response.json())
 
+    def test_mounted_response_guard_rejects_typed_record_and_window_conflicts(self):
+        from copy import deepcopy
+        from unittest.mock import patch
+
+        params = {"start_at": WINDOW_START, "end_at": WINDOW_END}
+        base = self._report(params=params)
+
+        def group_of(report_body, campaign_id, source):
+            return next(
+                group for group in report_body["campaigns"]
+                if (group["campaign_id"], group["source"])
+                == (campaign_id, source)
+            )
+
+        mutations = []
+
+        def add(label, mutate):
+            mutated = deepcopy(base)
+            mutate(mutated)
+            mutations.append((label, mutated))
+
+        def duplicate_response_event(body):
+            group = group_of(body, "campaign-a", "feed-a")
+            group["responses"] += 1
+            group["drilldown"]["responses"].append(
+                deepcopy(group["drilldown"]["responses"][0]),
+            )
+            group["sample_sizes"]["raw_application_events"] += 1
+            group["sample_sizes"]["deduplicated_application_events"] += 1
+
+        def empty_discovery_only_group(body):
+            group = group_of(body, "campaign-a", "feed-a")
+            group.update({
+                "attribution_coverage": "DISCOVERY_ONLY",
+                "qualified_matches": None,
+                "applications": 0,
+                "responses": 0,
+                "interviews": 0,
+                "outcomes": {
+                    "offers": 0, "rejections": 0, "withdrawals": 0,
+                    "unknown": 0,
+                },
+                "known_new_jobs": 0,
+                "discovered_jobs": None,
+                "time_series": [],
+                "drilldown": {
+                    "search_runs": [],
+                    "search_runs_truncated": False,
+                    "qualified_matches": [],
+                    "applications": [],
+                    "responses": [],
+                    "interviews": [],
+                    "outcomes": {
+                        "offers": [], "rejections": [], "withdrawals": [],
+                        "unknown": [],
+                    },
+                    "truncated": False,
+                },
+            })
+            group["sample_sizes"].update({
+                "search_runs": 0,
+                "runs_with_new_job_counts": 0,
+                "runs_missing_new_job_counts": 0,
+                "match_batches": 0,
+                "match_results": 0,
+                "applications": 0,
+                "raw_application_events": 0,
+                "deduplicated_application_events": 0,
+                "outcome_unknown": 0,
+            })
+
+        add(
+            "observed-outcome record carries pipeline-only response kind",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["responses"][0].update(
+                record_kind="OBSERVED_OUTCOME", kind="RECRUITER_CONTACT",
+            ),
+        )
+        add(
+            "pipeline record carries observed-outcome-only response kind",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["responses"][0].update(
+                record_kind="PIPELINE_STATUS", kind="RESPONSE",
+            ),
+        )
+        add(
+            "observed-outcome record carries pipeline-only interview kind",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["interviews"][0].update(
+                record_kind="OBSERVED_OUTCOME", kind="TECHNICAL_INTERVIEW",
+            ),
+        )
+        add(
+            "duplicate response event and application counted twice",
+            duplicate_response_event,
+        )
+        add(
+            "qualified match below the strong-match threshold",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["qualified_matches"][0].update(score=74.9),
+        )
+        add(
+            "match results without any match batch",
+            lambda body: group_of(
+                body, None, "feed-b",
+            )["sample_sizes"].update(match_results=1),
+        )
+        add(
+            "discovery-only coverage without any search run",
+            empty_discovery_only_group,
+        )
+        add(
+            "response occurred before the requested window",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["responses"][0].update(
+                occurred_at="2026-10-07T23:59:59.000000+00:00",
+            ),
+        )
+        add(
+            "response occurred after the requested window",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["responses"][0].update(
+                occurred_at="2026-10-13T00:00:00.000001+00:00",
+            ),
+        )
+        add(
+            "application created outside the requested window",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["applications"][0].update(
+                created_at="2026-10-14T00:00:00.000000+00:00",
+            ),
+        )
+        add(
+            "application lacks a durable created timestamp",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["applications"][0].update(created_at=None),
+        )
+        add(
+            "match evaluated before the requested window",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["qualified_matches"][0].update(
+                evaluated_at="2026-10-07T23:59:59.000000+00:00",
+            ),
+        )
+        add(
+            "search run finished after the requested window",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["search_runs"][0].update(
+                finished_at="2026-10-13T00:00:00.000001+00:00",
+            ),
+        )
+        add(
+            "time series day outside the requested window",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["time_series"][0].update(date="2026-10-14"),
+        )
+        add(
+            "causal limitation disclosure only matches the word because",
+            lambda body: body.update(
+                limitations=[
+                    "Causal effectiveness is established because outcomes rose.",
+                ],
+            ),
+        )
+        add(
+            "campaign source carries uncanonical whitespace",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            ).update(source=" feed-a "),
+        )
+        add(
+            "unattributed group carries a configured source label",
+            lambda body: group_of(
+                body, None, "feed-a",
+            ).update(source_label="feed-a"),
+        )
+
+        for label, mutated in mutations:
+            with self.subTest(label=label):
+                with patch(
+                    "services.discovery.campaign_analytics.campaign_analytics",
+                    return_value=mutated,
+                ):
+                    response = self.client.get(
+                        "/profiles/fixture/campaign-analytics",
+                        params=params,
+                    )
+                self.assertEqual(
+                    response.status_code, 500,
+                    f"{label}: {response.text}",
+                )
+                self.assertEqual(
+                    response.json()["detail"],
+                    {"code": "CAMPAIGN_ANALYTICS_RESPONSE_INVALID"},
+                )
+                self.assertNotIn("campaigns", response.json())
+
     def test_ordinary_mounted_analytics_routes_remain_read_only(self):
         # The ordinary routes defined in main.py and apps/api/analytics.py are
         # exercised read-only against the same isolated synthetic store.

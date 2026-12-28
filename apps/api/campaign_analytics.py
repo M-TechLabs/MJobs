@@ -2,7 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
-from datetime import datetime, timezone
+from datetime import date, datetime, timezone
 import math
 import re
 
@@ -36,19 +36,43 @@ _LINEAGE_STATUSES = frozenset({
     "ATTRIBUTED", "MISSING", "AMBIGUOUS", "INVALID",
 })
 _RECORD_KINDS = frozenset({"PIPELINE_STATUS", "OBSERVED_OUTCOME"})
+_QUALIFIED_MATCH_MIN_SCORE = 75.0
 _CONFIGURATION_VERSION = re.compile(r"sha256:[0-9a-f]{64}")
 _USER_ATTRIBUTIONS = frozenset({
     "USER_REPORTED", "EXTERNAL_USER_REPORTED", "USER_REPORTED_EMAIL",
 })
-_STAGE_KINDS = {
-    "responses": frozenset({"RECRUITER_CONTACT", "RESPONSE", "SCREEN"}),
-    "interviews": frozenset({
-        "INTERVIEW", "TECHNICAL_INTERVIEW", "FINAL_INTERVIEW",
-    }),
-    "offers": frozenset({"OFFER"}),
-    "rejections": frozenset({"REJECTED"}),
-    "withdrawals": frozenset({"WITHDRAWN"}),
+_EVENT_KINDS = {
+    "responses": {
+        "PIPELINE_STATUS": frozenset({"RECRUITER_CONTACT"}),
+        "OBSERVED_OUTCOME": frozenset({"RESPONSE", "SCREEN"}),
+    },
+    "interviews": {
+        "PIPELINE_STATUS": frozenset({
+            "INTERVIEW", "TECHNICAL_INTERVIEW", "FINAL_INTERVIEW",
+        }),
+        "OBSERVED_OUTCOME": frozenset({"INTERVIEW"}),
+    },
+    "offers": {
+        "PIPELINE_STATUS": frozenset({"OFFER"}),
+        "OBSERVED_OUTCOME": frozenset({"OFFER"}),
+    },
+    "rejections": {
+        "PIPELINE_STATUS": frozenset({"REJECTED"}),
+        "OBSERVED_OUTCOME": frozenset({"REJECTED"}),
+    },
+    "withdrawals": {
+        "PIPELINE_STATUS": frozenset({"WITHDRAWN"}),
+        "OBSERVED_OUTCOME": frozenset({"WITHDRAWN"}),
+    },
 }
+_NON_CAUSAL_DISCLOSURE = re.compile(
+    r"(?i)(?:\bnon[- ]?causal\b"
+    r"|\bcaus(?:al(?:ly|ity)?|e|ation)\b[^.]{0,80}"
+    r"\b(?:not|no|never|without|cannot)\b"
+    r"|\b(?:not|no|never|without|cannot)\b[^.]{0,80}"
+    r"\bcaus(?:al(?:ly|ity)?|e|ation)\b)"
+)
+_ISO_DATE = re.compile(r"[0-9]{4}-[0-9]{2}-[0-9]{2}")
 _ISO_WINDOW_VALUE = re.compile(
     r"[0-9]{4}-[0-9]{2}-[0-9]{2}"
     r"(?:[Tt ][0-9]{2}:[0-9]{2}"
@@ -92,6 +116,38 @@ def _canonical_bound(value: datetime | None) -> str | None:
     return value.astimezone(timezone.utc).isoformat(timespec="microseconds")
 
 
+def _bound_moment(value: datetime | None) -> datetime | None:
+    if value is None or not isinstance(value, datetime):
+        return None
+    if value.tzinfo is None or value.utcoffset() is None:
+        return None
+    try:
+        return value.astimezone(timezone.utc)
+    except (OverflowError, ValueError):
+        return None
+
+
+def _response_moment(value) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    try:
+        return parsed.astimezone(timezone.utc)
+    except (OverflowError, ValueError):
+        return None
+
+
+def _in_window(moment: datetime | None, start, end) -> bool:
+    if moment is None:
+        return False
+    return (start is None or moment >= start) and (end is None or moment <= end)
+
+
 def _nonnegative_int(value) -> bool:
     return type(value) is int and value >= 0
 
@@ -100,20 +156,27 @@ def _nonempty_text(value) -> bool:
     return isinstance(value, str) and bool(value.strip())
 
 
+def _valid_source(value) -> bool:
+    return (
+        isinstance(value, str) and 1 <= len(value) <= 256
+        and value == value.strip()
+        and not any(ord(character) < 32 or ord(character) == 127 for character in value)
+    )
+
+
 def _valid_configuration_version(value) -> bool:
     return value is None or (
         isinstance(value, str) and _CONFIGURATION_VERSION.fullmatch(value) is not None
     )
 
 
-def _valid_application_record(value) -> bool:
+def _valid_application_record(value, start, end) -> bool:
     if not isinstance(value, Mapping):
         return False
     return (
         _nonempty_text(value.get("application_id"))
         and _nonempty_text(value.get("job_id"))
-        and (value.get("created_at") is None
-             or _nonempty_text(value.get("created_at")))
+        and _in_window(_response_moment(value.get("created_at")), start, end)
         and _nonempty_text(value.get("state"))
         and _nonempty_text(value.get("target"))
         and value.get("lineage_status") in _LINEAGE_STATUSES
@@ -123,8 +186,8 @@ def _valid_application_record(value) -> bool:
     )
 
 
-def _valid_group_application(value, campaign_id) -> bool:
-    if not _valid_application_record(value):
+def _valid_group_application(value, campaign_id, start, end) -> bool:
+    if not _valid_application_record(value, start, end):
         return False
     if campaign_id is None:
         return (
@@ -151,15 +214,17 @@ def _valid_configuration_snapshot(value, campaign_id) -> bool:
     return True
 
 
-def _valid_event_record(value, allowed_kinds) -> bool:
+def _valid_event_record(value, allowed_kinds, start, end) -> bool:
     if not isinstance(value, Mapping):
         return False
+    record_kind = value.get("record_kind")
+    kind = value.get("kind")
     return (
         _nonempty_text(value.get("event_id"))
         and _nonempty_text(value.get("application_id"))
-        and value.get("record_kind") in _RECORD_KINDS
-        and value.get("kind") in allowed_kinds
-        and _nonempty_text(value.get("occurred_at"))
+        and isinstance(record_kind, str) and record_kind in _RECORD_KINDS
+        and isinstance(kind, str) and kind in allowed_kinds.get(record_kind, ())
+        and _in_window(_response_moment(value.get("occurred_at")), start, end)
         and value.get("attribution") in _USER_ATTRIBUTIONS
         and _valid_configuration_version(
             value.get("campaign_configuration_version"),
@@ -167,26 +232,27 @@ def _valid_event_record(value, allowed_kinds) -> bool:
     )
 
 
-def _valid_match_record(value) -> bool:
+def _valid_match_record(value, start, end) -> bool:
     if not isinstance(value, Mapping):
         return False
     score = value.get("score")
     return (
         _nonempty_text(value.get("job_id"))
-        and _nonempty_text(value.get("evaluated_at"))
+        and _in_window(_response_moment(value.get("evaluated_at")), start, end)
         and not isinstance(score, bool)
         and isinstance(score, (int, float))
         and math.isfinite(score)
+        and score >= _QUALIFIED_MATCH_MIN_SCORE
     )
 
 
-def _valid_search_run_record(value) -> bool:
+def _valid_search_run_record(value, start, end) -> bool:
     if not isinstance(value, Mapping):
         return False
     new_jobs = value.get("new_jobs")
     return (
         _nonempty_text(value.get("run_id"))
-        and _nonempty_text(value.get("finished_at"))
+        and _in_window(_response_moment(value.get("finished_at")), start, end)
         and _nonempty_text(value.get("status"))
         and (new_jobs is None or _nonnegative_int(new_jobs))
         and _valid_configuration_version(
@@ -226,19 +292,19 @@ def _validate_campaign_analytics_response(
     }
     if not isinstance(window, Mapping) or dict(window) != expected_window:
         raise _response_invalid()
+    start_moment = _bound_moment(start_at)
+    end_moment = _bound_moment(end_at)
     limitations = report.get("limitations")
     if (not isinstance(limitations, list)
             or any(not isinstance(item, str) or not item.strip() for item in limitations)
             or not limitations
-            or not any(
-                "causal" in item.lower() or "cause" in item.lower()
-                for item in limitations
-            )):
+            or not any(_NON_CAUSAL_DISCLOSURE.search(item) for item in limitations)):
         raise _response_invalid()
     campaigns = report.get("campaigns")
     if not isinstance(campaigns, list):
         raise _response_invalid()
     seen_groups = set()
+    seen_event_ids = set()
     for group in campaigns:
         if not isinstance(group, Mapping):
             raise _response_invalid()
@@ -246,7 +312,7 @@ def _validate_campaign_analytics_response(
         if campaign_id is not None and not _valid_campaign_id(campaign_id):
             raise _response_invalid()
         source = group.get("source")
-        if not isinstance(source, str) or not source.strip():
+        if not _valid_source(source):
             raise _response_invalid()
         group_key = (campaign_id, source)
         if group_key in seen_groups:
@@ -264,7 +330,10 @@ def _validate_campaign_analytics_response(
             raise _response_invalid()
         if campaign_id is None and campaign_name is not None:
             raise _response_invalid()
-        if "source_label" in group and not _nonempty_text(group.get("source_label")):
+        if "source_label" in group and (
+            campaign_id is None
+            or not _valid_source(group.get("source_label"))
+        ):
             raise _response_invalid()
         sample_sizes = group.get("sample_sizes")
         if not isinstance(sample_sizes, Mapping) or any(
@@ -289,7 +358,10 @@ def _validate_campaign_analytics_response(
             raise _response_invalid()
         if campaign_id is None and sample_sizes.get("match_batches") != 0:
             raise _response_invalid()
-        if sample_sizes.get("match_batches") == 0 and qualified_matches is not None:
+        if sample_sizes.get("match_batches") == 0 and (
+            qualified_matches is not None
+            or sample_sizes.get("match_results") != 0
+        ):
             raise _response_invalid()
         if sample_sizes.get("match_batches") > 0 and qualified_matches is None:
             raise _response_invalid()
@@ -311,7 +383,8 @@ def _validate_campaign_analytics_response(
                 < sample_sizes.get("deduplicated_application_events")):
             raise _response_invalid()
         if coverage == "DISCOVERY_ONLY" and (
-            sample_sizes.get("match_batches") != 0
+            sample_sizes.get("search_runs") == 0
+            or sample_sizes.get("match_batches") != 0
             or qualified_matches is not None
             or any(group.get(field) != 0 for field in _COUNT_FIELDS)
             or any(outcomes.get(field) != 0 for field in _OUTCOME_FIELDS)
@@ -358,11 +431,21 @@ def _validate_campaign_analytics_response(
         for day in time_series:
             if not isinstance(day, Mapping):
                 raise _response_invalid()
-            if not _nonempty_text(day.get("date")):
+            day_text = day.get("date")
+            if (not _nonempty_text(day_text)
+                    or _ISO_DATE.fullmatch(day_text) is None):
                 raise _response_invalid()
-            if day["date"] in seen_dates:
+            try:
+                day_date = date.fromisoformat(day_text)
+            except ValueError:
+                raise _response_invalid() from None
+            if ((start_moment is not None and day_date < start_moment.date())
+                    or (end_moment is not None
+                        and day_date > end_moment.date())):
                 raise _response_invalid()
-            seen_dates.add(day["date"])
+            if day_text in seen_dates:
+                raise _response_invalid()
+            seen_dates.add(day_text)
             if any(not _nonnegative_int(day.get(field)) for field in (
                     "search_runs", "runs_with_new_job_counts",
                     "known_new_jobs")):
@@ -408,7 +491,8 @@ def _validate_campaign_analytics_response(
             raise _response_invalid()
         if not _drilldown_reconciles(
             drilldown["search_runs"], sample_sizes["search_runs"],
-            search_runs_truncated, _valid_search_run_record,
+            search_runs_truncated,
+            lambda item: _valid_search_run_record(item, start_moment, end_moment),
         ):
             raise _response_invalid()
         if qualified_matches is None:
@@ -416,34 +500,66 @@ def _validate_campaign_analytics_response(
                 raise _response_invalid()
         elif not _drilldown_reconciles(
             drilldown["qualified_matches"], qualified_matches,
-            truncated, _valid_match_record,
+            truncated,
+            lambda item: _valid_match_record(item, start_moment, end_moment),
         ):
             raise _response_invalid()
         if not _drilldown_reconciles(
             drilldown["applications"], group["applications"],
-            truncated, lambda item: _valid_group_application(item, campaign_id),
+            truncated,
+            lambda item: _valid_group_application(
+                item, campaign_id, start_moment, end_moment,
+            ),
         ):
             raise _response_invalid()
+        application_ids = [
+            record["application_id"] for record in drilldown["applications"]
+        ]
+        if len(set(application_ids)) != len(application_ids):
+            raise _response_invalid()
+        event_ids = []
         for field in ("responses", "interviews"):
             if not _drilldown_reconciles(
                 drilldown[field], group[field], truncated,
                 lambda item, field=field: _valid_event_record(
-                    item, _STAGE_KINDS[field],
+                    item, _EVENT_KINDS[field], start_moment, end_moment,
                 ),
             ):
                 raise _response_invalid()
+            field_ids = [
+                record["application_id"] for record in drilldown[field]
+            ]
+            if len(set(field_ids)) != len(field_ids):
+                raise _response_invalid()
+            event_ids.extend(record["event_id"] for record in drilldown[field])
         for field in ("offers", "rejections", "withdrawals"):
             if not _drilldown_reconciles(
                 drilldown_outcomes[field], outcomes[field],
                 truncated,
                 lambda item, field=field: _valid_event_record(
-                    item, _STAGE_KINDS[field],
+                    item, _EVENT_KINDS[field], start_moment, end_moment,
                 ),
             ):
                 raise _response_invalid()
+            field_ids = [
+                record["application_id"] for record in drilldown_outcomes[field]
+            ]
+            if len(set(field_ids)) != len(field_ids):
+                raise _response_invalid()
+            event_ids.extend(
+                record["event_id"] for record in drilldown_outcomes[field]
+            )
+        if len(set(event_ids)) != len(event_ids):
+            raise _response_invalid()
+        if set(event_ids) & seen_event_ids:
+            raise _response_invalid()
+        seen_event_ids.update(event_ids)
         if not _drilldown_reconciles(
             drilldown_outcomes["unknown"], outcomes["unknown"],
-            truncated, lambda item: _valid_group_application(item, campaign_id),
+            truncated,
+            lambda item: _valid_group_application(
+                item, campaign_id, start_moment, end_moment,
+            ),
         ):
             raise _response_invalid()
         unknown_ids = [
@@ -460,12 +576,6 @@ def _validate_campaign_analytics_response(
         if set(unknown_ids) & outcome_event_ids:
             raise _response_invalid()
         if not truncated:
-            application_ids = [
-                record["application_id"]
-                for record in drilldown["applications"]
-            ]
-            if len(set(application_ids)) != len(application_ids):
-                raise _response_invalid()
             if set(unknown_ids) != set(application_ids) - outcome_event_ids:
                 raise _response_invalid()
 
