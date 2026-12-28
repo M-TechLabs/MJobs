@@ -90,9 +90,6 @@ _PUBLIC_PREPARATION_PRIORITY_KEYS = frozenset({
     "policy", "tier", "queue_priority", "match_score", "freshness_band",
     "enqueued_at", "timestamp_source", "timestamp_kind", "timestamp_state",
 })
-_PUBLIC_COLLECTION_CONTRACT_KEYS = frozenset({
-    "expected_count", "tail_key", "expected_tail", "required_item_fields",
-})
 _PUBLIC_HEX64 = re.compile(r"^[0-9a-f]{64}$")
 _PUBLIC_ERROR_TOKEN = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,127}$")
 _TERMINAL_STATES = {"COMPLETED", "FAILED", "BLOCKED", "CANCELLED", "DEAD_LETTERED", "DISCARDED"}

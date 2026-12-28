@@ -1,9 +1,9 @@
 """Public operation progress validates preparation priority fields before readback."""
-from datetime import datetime, timezone
-from pathlib import Path
 import json
 import tempfile
 import unittest
+from datetime import UTC, datetime
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select, update
@@ -161,7 +161,7 @@ class OperationProgressPriorityProjectionTests(unittest.TestCase):
 
     def test_valid_priority_projection_is_preserved(self):
         identifier = "priority-valid-172"
-        enqueued_at = datetime.now(timezone.utc).isoformat()
+        enqueued_at = datetime.now(UTC).isoformat()
         priority = {
             "policy": "fresh-preparation-v1",
             "tier": 2,
@@ -193,7 +193,7 @@ class OperationProgressPriorityProjectionTests(unittest.TestCase):
 
     def test_completed_success_progress_metadata_stays_safe(self):
         identifier = "priority-completed-172"
-        started_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        started_at = datetime.now(UTC).replace(microsecond=0).isoformat()
         priority = {
             "policy": "fresh-preparation-v1",
             "tier": 2,
@@ -248,7 +248,7 @@ class OperationProgressPriorityProjectionTests(unittest.TestCase):
 
     def test_blocked_progress_metadata_stays_safe_with_invalid_priority(self):
         identifier = "priority-blocked-172"
-        started_at = datetime.now(timezone.utc).replace(microsecond=0).isoformat()
+        started_at = datetime.now(UTC).replace(microsecond=0).isoformat()
         self._insert(
             identifier, self._params(), state="BLOCKED", progress=40,
             started_at=started_at,

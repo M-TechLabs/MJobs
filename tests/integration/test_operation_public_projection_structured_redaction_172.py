@@ -1,8 +1,8 @@
 """Synthetic private values under structured operation parameters stay redacted."""
-from pathlib import Path
 import json
 import tempfile
 import unittest
+from pathlib import Path
 
 from fastapi.testclient import TestClient
 from sqlalchemy import select
@@ -11,7 +11,10 @@ from apps.api.main import create_app
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.company_discovery.aggregator_bootstrap import canonical_digest
-from services.operations.progress import record_operation_progress
+from services.operations.progress import (
+    operation_public_record,
+    record_operation_progress,
+)
 
 
 class OperationPublicStructuredRedactionTests(unittest.TestCase):
@@ -220,6 +223,239 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
         self.assertNotIn(self.sentinel, json.dumps(audit))
         self.assertEqual(audit["recovery_summary"], "")
         self.assertEqual(self._rows(identifier)["recovery_metadata"], before["recovery_metadata"])
+
+    def test_synthetic_sensitive_employment_data_is_omitted_from_public_responses(self):
+        contact = "SYNTHETIC CONTACT 172 jane.roe@example.test +1 555 0100"
+        resume_content = "SYNTHETIC RESUME CONTENT 172: twelve years of synthetic delivery"
+        employment_history = "SYNTHETIC EMPLOYMENT HISTORY 172: Example Corp, Principal Engineer"
+        application_answers = "SYNTHETIC APPLICATION ANSWER 172: I confirm synthetic authorization"
+        session_data = "SYNTHETIC SESSION DATA 172: cookie=opaque-session-value; token=private"
+        sensitive = (contact, resume_content, employment_history, application_answers, session_data)
+
+        safe_priority = {
+            "policy": "fresh-preparation-v1",
+            "tier": 1,
+            "queue_priority": "HIGH",
+            "match_score": 88.5,
+            "freshness_band": "FRESH",
+            "enqueued_at": "2026-12-27T00:00:00Z",
+            "timestamp_source": "attributes.reported_posted_at",
+            "timestamp_kind": "POSTED",
+            "timestamp_state": "KNOWN",
+        }
+        safe_binding = {
+            "version": 1,
+            "digest": "a" * 64,
+            "db_scope_digest": "b" * 64,
+        }
+        safe_metadata = {
+            "action": "RETRY",
+            "reason_code": "NETWORK_ERROR",
+            "error_category": "NETWORK_ERROR",
+            "retry_after_seconds": 30,
+            "retryable": True,
+        }
+
+        def sensitive_params(request_id):
+            return {
+                "request_id": request_id,
+                "source_id": "source-172",
+                "profile_version": "v1",
+                "profile_ids": ["fixture"],
+                "preparation_priority": {
+                    **safe_priority,
+                    "profile_version": contact,
+                    "job_fingerprint": resume_content,
+                    "reported_posted_at_raw": employment_history,
+                },
+                "collection_contract": {
+                    "expected_count": 2,
+                    "tail_key": contact,
+                    "expected_tail": application_answers,
+                    "required_item_fields": [resume_content, employment_history],
+                },
+                "browser_admission_binding": {
+                    **safe_binding,
+                    "private_note": session_data,
+                },
+                "campaign_snapshot": {
+                    "id": "campaign-172",
+                    "name": "Synthetic campaign",
+                    "criteria": {
+                        "include_titles": ["Synthetic Engineer"],
+                        "private_criteria_note": contact,
+                    },
+                    "source_ids": ["source-172"],
+                    "updated_at": "2026-12-27T00:00:00Z",
+                    "private_snapshot_note": resume_content,
+                },
+                "contact": contact,
+                "resume_content": resume_content,
+                "employment_history": employment_history,
+                "application_answers": [application_answers],
+                "session": {"cookies": session_data},
+                "resume_result": {"resume": resume_content, "history": employment_history},
+                "input_snapshot": {
+                    "contact": contact,
+                    "answers": application_answers,
+                    "session": session_data,
+                },
+                "application_context": {"contact": contact, "answers": application_answers},
+                "api_token": session_data,
+            }
+
+        def sensitive_metadata():
+            return {
+                **safe_metadata,
+                "next_step": contact,
+                "manual_auth_owner": {
+                    "contact": contact,
+                    "session": session_data,
+                    "resume": resume_content,
+                    "history": employment_history,
+                    "answers": application_answers,
+                },
+                "private_note": application_answers,
+                "employment_history": employment_history,
+            }
+
+        def insert_row(identifier, *, state, request_id, progress):
+            with self.store.engine.begin() as connection:
+                connection.execute(m.operations.insert().values(
+                    id=identifier, kind="DISCOVER", entity_id="fixture",
+                    params=sensitive_params(request_id), state=state,
+                    error=" ".join(sensitive), current_step=" ".join(sensitive),
+                    updated_at="2026-12-27T00:00:00Z", attempt_count=1,
+                    progress=progress, started_at="2026-12-27T00:00:00Z",
+                    completed_at="2026-12-27T00:00:00Z" if state == "DEAD_LETTERED" else None,
+                    dead_lettered_at="2026-12-27T00:00:00Z"
+                    if state == "DEAD_LETTERED" else None,
+                    retry_count=0, recovery_metadata=sensitive_metadata(),
+                    cancel_requested=False,
+                ))
+
+        dead_letter_id = "employment-dead-letter-172"
+        cancel_id = "employment-cancel-172"
+        audit_id = "employment-audit-172"
+        insert_row(dead_letter_id, state="DEAD_LETTERED",
+                   request_id="employment-request-172", progress=100)
+        insert_row(cancel_id, state="QUEUED",
+                   request_id="employment-cancel-request-172", progress=0)
+        insert_row(audit_id, state="QUEUED",
+                   request_id="employment-audit-request-172", progress=0)
+        before = {identifier: self._rows(identifier)
+                  for identifier in (dead_letter_id, cancel_id, audit_id)}
+
+        expected_params = {
+            "request_id": "employment-request-172",
+            "source_id": "source-172",
+            "profile_version": "v1",
+            "profile_ids": ["fixture"],
+            "preparation_priority": safe_priority,
+            "collection_contract": {"expected_count": 2},
+            "browser_admission_binding": safe_binding,
+            "campaign_snapshot": {
+                "id": "campaign-172",
+                "name": "Synthetic campaign",
+                "criteria": {"include_titles": ["Synthetic Engineer"]},
+                "source_ids": ["source-172"],
+                "updated_at": "2026-12-27T00:00:00Z",
+            },
+        }
+        responses = {
+            "detail": self.client.get(f"/operations/{dead_letter_id}"),
+            "list": self.client.get("/operations", params={"profile_id": "fixture"}),
+            "request": self.client.get(
+                "/operations", params={"profile_id": "fixture",
+                                       "request_id": "employment-request-172"}),
+            "dead_letter": self.client.get(
+                "/operations/dead-letter-queue", params={"profile_id": "fixture"}),
+            "cancel": self.client.post(f"/operations/{cancel_id}/cancel"),
+            "progress": self.client.get("/profiles/fixture/operations/progress"),
+            "progress_detail": self.client.get(
+                f"/profiles/fixture/operations/{dead_letter_id}/progress"),
+        }
+        for label, response in responses.items():
+            with self.subTest(readback=label):
+                self.assertEqual(response.status_code, 202 if label == "cancel" else 200,
+                                 response.text)
+                for value in sensitive:
+                    self.assertNotIn(value, response.text)
+        for label in ("detail", "list", "request", "dead_letter"):
+            response = responses[label]
+            if label == "detail":
+                body = response.json()
+            elif label == "request":
+                self.assertEqual(len(response.json()["operations"]), 1)
+                body = response.json()["operations"][0]
+            else:
+                body = next(row for row in response.json()["operations"]
+                            if row["id"] == dead_letter_id)
+            with self.subTest(projection=label):
+                self.assertEqual(body["params"], expected_params)
+                self.assertEqual(body["public_params_sha256"],
+                                 canonical_digest(expected_params))
+                self.assertEqual(body["recovery_metadata"], safe_metadata)
+                self.assertIsNone(body["error"])
+                self.assertIsNone(body["current_step"])
+        self.assertEqual(responses["cancel"].json()["state"], "CANCELLED")
+        self.assertEqual(responses["cancel"].json()["recovery_metadata"], {"action": "NONE"})
+
+        # A newly supplied code-shaped private reason is accepted for durable
+        # storage but must not become the public progress audit summary.
+        private_reason = "SYNTHETIC_PRIVATE_EMPLOYMENT_REASON_172"
+        record_operation_progress(
+            self.store, audit_id, current_step="PREPARING", progress=1,
+            recovery_metadata={"action": "RETRY", "reason_code": private_reason},
+        )
+        with self.store.engine.connect() as connection:
+            audit = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == audit_id,
+                m.audit.c.action == "OPERATION_PROGRESS_UPDATED")).scalar_one()
+        self.assertEqual(audit["recovery_summary"], "RETRY")
+        self.assertNotIn(private_reason, json.dumps(audit))
+        public_audit = self.client.get(f"/operations/{audit_id}")
+        self.assertEqual(public_audit.status_code, 200, public_audit.text)
+        self.assertNotIn(private_reason, public_audit.text)
+        self.assertEqual(public_audit.json()["recovery_metadata"], {"action": "RETRY"})
+        self.assertEqual(self._rows(audit_id)["recovery_metadata"]["reason_code"],
+                         private_reason)
+        self.assertEqual(self._rows(audit_id)["params"], before[audit_id]["params"])
+        self.assertEqual(self._rows(cancel_id)["params"], before[cancel_id]["params"])
+        self.assertEqual(self._rows(dead_letter_id), before[dead_letter_id])
+
+    def test_recovery_metadata_projection_only_emits_validated_public_fields(self):
+        valid = {
+            "action": "RETRY",
+            "reason_code": "SOURCE_HTTP_503",
+            "error_category": "NETWORK_ERROR",
+            "retry_after_seconds": 30,
+            "retryable": True,
+        }
+        self.assertEqual(operation_public_record({"recovery_metadata": valid})[
+            "recovery_metadata"], valid)
+        invalid = (
+            {"action": "retry"},
+            {"action": {"private": self.sentinel}},
+            {"reason_code": self.sentinel},
+            {"reason_code": "SYNTHETIC LOWER reason"},
+            {"error_category": self.sentinel},
+            {"retry_after_seconds": True},
+            {"retry_after_seconds": -1},
+            {"retry_after_seconds": 86401},
+            {"retryable": 1},
+            {"retryable": "true"},
+            {"next_step": self.sentinel},
+            {"manual_auth_owner": self.sentinel},
+            {"private_note": self.sentinel},
+        )
+        for metadata in invalid:
+            with self.subTest(metadata=metadata):
+                result = operation_public_record({"recovery_metadata": metadata})
+                self.assertNotIn(self.sentinel, str(result))
+                self.assertNotIn("next_step", result["recovery_metadata"])
+                self.assertNotIn("manual_auth_owner", result["recovery_metadata"])
+                self.assertNotIn("private_note", result["recovery_metadata"])
 
     def test_invalid_tier_is_independent_on_ordinary_and_progress_readback(self):
         identifier = "priority-tier-172"

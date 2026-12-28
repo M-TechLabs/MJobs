@@ -5,13 +5,12 @@ At most five hourly promotions put any eligible waiting preparation in tier zero
 immutable enqueue time then puts it ahead of later arrivals. Running work is never
 preempted. Retry delays and cancellation remain independent eligibility gates.
 """
-from datetime import datetime, timezone
 import re
+from datetime import UTC, datetime
 
 from services.discovery.matching import score_ordinary_match
 from services.documents.tailor import target_fingerprint
 from services.matching.queue_priority import calculate_job_queue_priority
-
 
 POLICY = "fresh-preparation-v1"
 AGING_SECONDS = 3600
@@ -48,7 +47,7 @@ def admission_snapshot(job, profile, timestamp, *, feedback_preferences=None):
 def _instant(value):
     try:
         result = datetime.fromisoformat(value)
-        return result.astimezone(timezone.utc) if result.tzinfo else None
+        return result.astimezone(UTC) if result.tzinfo else None
     except (TypeError, ValueError, OverflowError):
         return None
 
