@@ -176,3 +176,30 @@ def test_string_identifier_precedence_and_guid_fallback_remain_supported():
     )
     assert guid is not None
     assert guid.external_key == "fixture-guid"
+
+
+def test_fallback_resolved_destination_key_separates_reused_identifiers():
+    first = describe_feed_item(
+        {
+            "id": "reused-role",
+            "title": "Alpha First Engineer",
+            "url": "http://[::1",
+            "external_url": "https://employer.example/jobs/first",
+        },
+        "PUBLIC_JSON",
+        ENDPOINT,
+    )
+    second = describe_feed_item(
+        {
+            "id": "reused-role",
+            "title": "Alpha Second Engineer",
+            "url": "   ",
+            "external_url": "https://employer.example/jobs/second",
+        },
+        "PUBLIC_JSON",
+        ENDPOINT,
+    )
+    assert first is not None and second is not None
+    assert first.external_key == "https://employer.example/jobs/first"
+    assert second.external_key == "https://employer.example/jobs/second"
+    assert first.external_key != second.external_key

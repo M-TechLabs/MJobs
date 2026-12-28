@@ -617,3 +617,144 @@ def test_feed_page_retry_with_malformed_keys_does_not_duplicate_postings(
             ] == [row["id"] for row in page2_body["jobs"]]
     finally:
         store.engine.dispose()
+
+
+def test_reused_id_with_different_resolved_destinations_retains_later_pages(
+    tmp_path, monkeypatch,
+):
+    _forbid_browser(monkeypatch)
+    first_feed = json.dumps({
+        "version": "https://jsonfeed.org/version/1.1",
+        "items": [
+            {
+                "id": "reused-role",
+                "title": "Alpha First Engineer",
+                "url": "http://[::1",
+                "external_url": f"{ORIGIN}/jobs/retry-1",
+                "content_text": "Build Python services.",
+            },
+            {
+                "id": "valid-later",
+                "title": "Zulu Later Engineer",
+                "url": f"{ORIGIN}/jobs/retry-2",
+                "content_text": "Build Python services.",
+            },
+        ],
+    })
+    retry_feed = json.dumps({
+        "version": "https://jsonfeed.org/version/1.1",
+        "items": [
+            {
+                "id": "reused-role",
+                "title": "Alpha First Engineer",
+                "url": "http://[::1",
+                "external_url": f"{ORIGIN}/jobs/retry-1",
+                "content_text": "Build Python services.",
+            },
+            {
+                "id": "reused-role",
+                "title": "Alpha Second Engineer",
+                "url": "   ",
+                "external_url": f"{ORIGIN}/jobs/retry-3",
+                "content_text": "Build Python services.",
+            },
+            {
+                "id": "valid-later",
+                "title": "Zulu Later Engineer",
+                "url": f"{ORIGIN}/jobs/retry-2",
+                "content_text": "Build Python services.",
+            },
+        ],
+    })
+    pages = {
+        HOMEPAGE: '<a href="/careers">Careers</a>',
+        CAREERS: (
+            '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+            "<h1>Employer Example Careers</h1>"
+        ),
+        JSON_URL: first_feed,
+        f"{ORIGIN}/jobs/retry-1": "<h1>Alpha First Engineer</h1>",
+        f"{ORIGIN}/jobs/retry-2": "<h1>Zulu Later Engineer</h1>",
+        f"{ORIGIN}/jobs/retry-3": "<h1>Alpha Second Engineer</h1>",
+    }
+    client = _OfflinePublicClient(pages, media_types={
+        HOMEPAGE: "text/html; charset=utf-8",
+        CAREERS: "text/html; charset=utf-8",
+        JSON_URL: "application/feed+json",
+        f"{ORIGIN}/jobs/retry-1": "text/html; charset=utf-8",
+        f"{ORIGIN}/jobs/retry-2": "text/html; charset=utf-8",
+        f"{ORIGIN}/jobs/retry-3": "text/html; charset=utf-8",
+    })
+    store, company_id = _verified_company_store(
+        tmp_path, "reused-id-destinations.db",
+    )
+    try:
+        first = discover_company_source(
+            store,
+            {"company_name": "Employer Example", "company_website": HOMEPAGE},
+            client,
+            profile_id=PROFILE["id"],
+        )
+        assert first["jobs_enumerated"] == 2
+        assert first["jobs_imported"] == 2
+        assert store.count("canonical_jobs") == 2
+        assert store.count("job_postings") == 2
+
+        app = create_app(
+            store, "http://127.0.0.1:1", tmp_path, operation_mode="PERSONAL",
+        )
+        with TestClient(app) as api:
+            page1 = api.get("/jobs", params={
+                "profile_id": PROFILE["id"], "sort": "title", "limit": 1,
+            })
+            assert page1.status_code == 200, page1.text
+            page1_body = page1.json()
+            assert [row["title"] for row in page1_body["jobs"]] == [
+                "Alpha First Engineer",
+            ]
+            first_page_url = page1_body["jobs"][0]["application_url"]
+
+            pages[JSON_URL] = retry_feed
+            retry = discover_company_source(
+                store,
+                {"company_name": "Employer Example", "company_website": HOMEPAGE},
+                client,
+                profile_id=PROFILE["id"],
+            )
+            assert retry["jobs_enumerated"] == 3
+            assert retry["jobs_imported"] == 3
+            assert store.count("canonical_jobs") == 3
+            assert store.count("job_postings") == 3
+            assert store.count("posting_snapshots") == 3
+            assert store.count("application_routes") == 3
+            source, = list_company_source_view(
+                store, PROFILE["id"], company_id=company_id,
+            )
+            assert source["jobs_found"] == 3
+
+            later_page = api.get("/jobs", params={
+                "profile_id": PROFILE["id"], "sort": "title", "limit": 2,
+                "cursor": page1_body["next_cursor"],
+            })
+            assert later_page.status_code == 200, later_page.text
+            later_body = later_page.json()
+            assert [row["title"] for row in later_body["jobs"]] == [
+                "Alpha Second Engineer",
+                "Zulu Later Engineer",
+            ]
+            assert later_body["has_more"] is False
+            retried_later = api.get("/jobs", params={
+                "profile_id": PROFILE["id"], "sort": "title", "limit": 2,
+                "cursor": page1_body["next_cursor"],
+            })
+            assert retried_later.status_code == 200, retried_later.text
+            assert [
+                row["id"] for row in retried_later.json()["jobs"]
+            ] == [row["id"] for row in later_body["jobs"]]
+            first_page = api.get("/jobs", params={
+                "profile_id": PROFILE["id"], "sort": "title", "limit": 1,
+            })
+            assert first_page.status_code == 200, first_page.text
+            assert first_page.json()["jobs"][0]["application_url"] == first_page_url
+    finally:
+        store.engine.dispose()
