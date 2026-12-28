@@ -43,27 +43,36 @@ def _metadata_json(raw, error):
 
 
 def _withdrawal_refusal(error, names):
-    pending=(b'receipt.pending' in names and b'receipt.ready' not in names
-             and b'receipt.consumed' not in names)
-    ready=(b'receipt.ready' in names and b'receipt.pending' not in names
-           and b'receipt.consumed' not in names)
+    markers={name for name in names
+             if name in (b'receipt.pending',b'receipt.ready',b'receipt.consumed')}
     if isinstance(error,guard.MigrationRefused):
-        if pending:
-            return guard.MigrationRefused(
-                f'{error}; authorization is in pending (withdrawn) state; preserve the archive and inspect the migration run')
-        if ready:
-            return guard.MigrationRefused(
-                f'{error}; authorization remains in ready (published) state; preserve the archive and inspect the migration run')
+        prefix=f'{error}; '
+        unknown='authorization withdrawal could not be confirmed; preserve the archive and inspect the migration run'
+    else:
+        prefix='Migration authorization handoff was interrupted before launch; '
+        unknown='withdrawal could not be confirmed; preserve the archive and inspect the migration run'
+    if markers=={b'receipt.pending'}:
         return guard.MigrationRefused(
-            f'{error}; authorization withdrawal could not be confirmed; preserve the archive and inspect the migration run')
-    if pending:
+            prefix+'authorization is in pending (withdrawn) state; preserve the archive and inspect the migration run')
+    if markers=={b'receipt.ready'}:
         return guard.MigrationRefused(
-            'Migration authorization publication was interrupted; authorization is in pending (withdrawn) state; preserve the archive and inspect the migration run')
-    if ready:
+            prefix+'authorization remains in ready (published) state; preserve the archive and inspect the migration run')
+    if markers=={b'receipt.consumed'}:
         return guard.MigrationRefused(
-            'Migration authorization publication was interrupted; authorization remains in ready (published) state; preserve the archive and inspect the migration run')
-    return guard.MigrationRefused(
-        'Migration authorization publication or withdrawal could not be confirmed; preserve the archive and inspect the migration run')
+            prefix+'authorization receipt marker is in consumed state; preserve the archive and inspect the migration run')
+    if markers:
+        return guard.MigrationRefused(
+            prefix+'authorization receipt marker state is ambiguous; preserve the archive and inspect the migration run')
+    return guard.MigrationRefused(prefix+unknown)
+
+
+def _marker_names(execute, destination):
+    try:
+        observed=execute('ls','-1','--',destination,
+                         action='Inspect unpublished migration authorization')
+    except Exception:
+        return None
+    return set(observed.split())
 
 
 def inspect_service(project, service, environment):
@@ -242,19 +251,19 @@ def run(project, archive):
                                 environment=environment,stdin=request,timeout=600,action='Run guarded database migration')
         except (Exception,KeyboardInterrupt,SystemExit) as error:
             if publish_started and not launched:
-                try:
-                    execute('mv','-T','--',destination+'/receipt.ready',destination+'/receipt.pending',
-                          action='Withdraw unpublished migration authorization')
-                except (Exception,KeyboardInterrupt,SystemExit):
-                    if isinstance(error,Exception):
-                        try:
-                            observed=execute('ls','-1','--',destination,
-                                             action='Inspect unpublished migration authorization')
-                            names=set(observed.split())
-                        except Exception:
-                            names=set()
-                        raise _withdrawal_refusal(error,names) from None
-                    raise
+                names=None
+                for attempt in range(2):
+                    try:
+                        execute('mv','-T','--',destination+'/receipt.ready',destination+'/receipt.pending',
+                              action='Withdraw unpublished migration authorization')
+                    except (Exception,KeyboardInterrupt,SystemExit):
+                        pass
+                    names=_marker_names(execute,destination)
+                    markers={name for name in (names or set())
+                             if name in (b'receipt.pending',b'receipt.ready',b'receipt.consumed')}
+                    if markers!={b'receipt.ready'}:
+                        break
+                raise _withdrawal_refusal(error,names or set()) from None
             raise
     return archive
 

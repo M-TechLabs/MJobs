@@ -720,7 +720,8 @@ class OfflineSequenceTests(unittest.TestCase):
             if (failure=='staging' and args and args[0][:2]==['docker','cp']):
                 raise host.backup.BackupError('synthetic staging copy failure')
             return b''
-        markers={'pending':False,'ready':False}
+        markers={'pending':False,'ready':False,'consumed':False}
+        withdraw_calls=[0]
         volume=root/'volume'
         def local_path(path):
             if isinstance(path,str) and path.startswith(host.VOLUME_PATH+'/'):
@@ -748,8 +749,9 @@ class OfflineSequenceTests(unittest.TestCase):
                     raise host.backup.BackupError('synthetic publish failure')
                 local_src=local_path(args[-2]); local_dst=local_path(args[-1])
                 if local_src.exists(): local_src.replace(local_dst)
-                markers['pending']=False; markers['ready']=True
-                if failure in ('publish_transport_failure','publish_withdraw_ack_lost'):
+                markers['pending']=False; markers['ready']=True; markers['consumed']=False
+                if failure in ('publish_transport_failure','publish_withdraw_ack_lost',
+                               'publish_withdraw_late_publish','publish_withdraw_late_consumed'):
                     raise host.backup.BackupError('synthetic lost publish response')
                 if failure=='publish_interrupted':
                     raise KeyboardInterrupt('synthetic interruption during publication')
@@ -762,6 +764,17 @@ class OfflineSequenceTests(unittest.TestCase):
                 local_src=local_path(args[-2]); local_dst=local_path(args[-1])
                 if local_src.exists(): local_src.replace(local_dst)
                 markers['ready']=False; markers['pending']=True
+                withdraw_calls[0]+=1
+                if failure=='publish_withdraw_late_publish' and withdraw_calls[0]==1:
+                    # The original publication command completes after withdrawal.
+                    local_dst.replace(local_src)
+                    markers['pending']=False; markers['ready']=True
+                if failure=='publish_withdraw_late_consumed' and withdraw_calls[0]==1:
+                    # A late publication completes and the protected handoff consumes it.
+                    local_dst.replace(local_src)
+                    markers['pending']=False; markers['ready']=True
+                    local_src.replace(local_src.parent/'receipt.consumed')
+                    markers['ready']=False; markers['consumed']=True
                 if failure in ('withdraw_ack_lost','publish_withdraw_ack_lost'):
                     raise host.backup.BackupError('synthetic lost withdrawal acknowledgement')
                 return b''
@@ -874,20 +887,24 @@ class OfflineSequenceTests(unittest.TestCase):
     def test_interrupted_or_unconfirmed_publication_withdraws_unpublished_authorization(self):
         from cli import guarded_migration as host
         cases=(
-            ('publish_transport_failure',host.backup.BackupError),
-            ('publish_interrupted',KeyboardInterrupt),
-            ('prelaunch_interrupted',KeyboardInterrupt),
+            'publish_transport_failure',
+            'publish_interrupted',
+            'prelaunch_interrupted',
         )
-        for failure,error_type in cases:
+        message=('Migration authorization handoff was interrupted before launch; authorization is in '
+                 'pending (withdrawn) state; preserve the archive and inspect the migration run')
+        for failure in cases:
             with self.subTest(failure=failure),tempfile.TemporaryDirectory() as directory:
                 root=Path(directory)
                 events,archive,error,markers=self.exercise(
                     root,failure=failure,capture_error=True,capture_state=True)
-                self.assertIsInstance(error,error_type)
+                self.assertIsInstance(error,host.guard.MigrationRefused)
+                self.assertEqual(str(error),message)
                 self.assertNotIn('launch',events)
                 self.assertIn('Publish one-use migration authorization',events)
                 self.assertIn('Withdraw unpublished migration authorization',events)
-                self.assertEqual(markers,{'pending':True,'ready':False})
+                self.assertIn('Inspect unpublished migration authorization',events)
+                self.assertEqual(markers,{'pending':True,'ready':False,'consumed':False})
                 before={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
                         for path in archive.rglob('*') if path.is_file()}
                 retry_events,retry_archive,_,retry_markers=self.exercise(
@@ -896,7 +913,7 @@ class OfflineSequenceTests(unittest.TestCase):
                        for path in archive.rglob('*') if path.is_file()}
                 self.assertEqual(before,after)
                 self.assertEqual(retry_events.count('launch'),1)
-                self.assertEqual(retry_markers,{'pending':False,'ready':True})
+                self.assertEqual(retry_markers,{'pending':False,'ready':True,'consumed':False})
                 self.assertTrue(retry_archive.is_dir())
                 self.assertEqual(list(root.glob('.migration-snapshot-*')),[])
 
@@ -923,7 +940,7 @@ class OfflineSequenceTests(unittest.TestCase):
                 self.assertIn('Publish one-use migration authorization',events)
                 self.assertIn('Withdraw unpublished migration authorization',events)
                 self.assertIn('Inspect unpublished migration authorization',events)
-                self.assertEqual(markers,{'pending':False,'ready':True})
+                self.assertEqual(markers,{'pending':False,'ready':True,'consumed':False})
                 before={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
                         for path in archive.rglob('*') if path.is_file()}
                 retry_events,retry_archive,_,retry_markers=self.exercise(
@@ -932,15 +949,15 @@ class OfflineSequenceTests(unittest.TestCase):
                        for path in archive.rglob('*') if path.is_file()}
                 self.assertEqual(before,after)
                 self.assertEqual(retry_events.count('launch'),1)
-                self.assertEqual(retry_markers,{'pending':False,'ready':True})
+                self.assertEqual(retry_markers,{'pending':False,'ready':True,'consumed':False})
                 self.assertTrue(retry_archive.is_dir())
 
     def test_lost_withdrawal_acknowledgement_reports_withdrawn_state_and_protected_handoff(self):
         from cli import guarded_migration as host
         cases=(
             ('publish_withdraw_ack_lost',
-             'Migration authorization publication was interrupted; authorization is in pending '
-             '(withdrawn) state; preserve the archive and inspect the migration run'),
+             'Migration authorization handoff was interrupted before launch; authorization is in '
+             'pending (withdrawn) state; preserve the archive and inspect the migration run'),
             ('withdraw_ack_lost',
              'Migration service changed before launch; authorization is in pending (withdrawn) state; '
              'preserve the archive and inspect the migration run'),
@@ -958,7 +975,7 @@ class OfflineSequenceTests(unittest.TestCase):
                 self.assertIn('Publish one-use migration authorization',events)
                 self.assertIn('Withdraw unpublished migration authorization',events)
                 self.assertIn('Inspect unpublished migration authorization',events)
-                self.assertEqual(markers,{'pending':True,'ready':False})
+                self.assertEqual(markers,{'pending':True,'ready':False,'consumed':False})
                 run_dirs=[path for path in (root/'volume').iterdir() if path.is_dir()]
                 self.assertEqual(len(run_dirs),1)
                 run=run_dirs[0]; run_id=run.name
@@ -1002,9 +1019,80 @@ class OfflineSequenceTests(unittest.TestCase):
                        for path in archive.rglob('*') if path.is_file()}
                 self.assertEqual(before,after)
                 self.assertEqual(retry_events.count('launch'),1)
-                self.assertEqual(retry_markers,{'pending':False,'ready':True})
+                self.assertEqual(retry_markers,{'pending':False,'ready':True,'consumed':False})
                 self.assertTrue(retry_archive.is_dir())
                 self.assertEqual((run/'receipt.pending').read_bytes(),pending_bytes)
+                self.assertEqual(list(root.glob('.migration-snapshot-*')),[])
+
+    def test_late_publication_after_withdrawal_reconciles_or_reports_consumed_state(self):
+        from cli import guarded_migration as host
+        cases=(
+            ('publish_withdraw_late_publish',
+             'Migration authorization handoff was interrupted before launch; authorization is in '
+             'pending (withdrawn) state; preserve the archive and inspect the migration run',
+             {'pending':True,'ready':False,'consumed':False},2,
+             'Migration authorization receipt is in pending (withdrawn) state; operator inspection required',
+             'receipt.pending'),
+            ('publish_withdraw_late_consumed',
+             'Migration authorization handoff was interrupted before launch; authorization receipt '
+             'marker is in consumed state; preserve the archive and inspect the migration run',
+             {'pending':False,'ready':False,'consumed':True},1,
+             'Migration authorization receipt is already consumed; operator inspection required',
+             'receipt.consumed'),
+        )
+        for failure,message,expected_markers,withdrawals,handoff_message,marker_file in cases:
+            with self.subTest(failure=failure), tempfile.TemporaryDirectory() as directory:
+                root=Path(directory)
+                events,archive,error,markers=self.exercise(
+                    root,failure=failure,capture_error=True,capture_state=True)
+                self.assertIsInstance(error,host.guard.MigrationRefused)
+                self.assertEqual(str(error),message)
+                self.assertNotIn('launch',events)
+                self.assertIn('Publish one-use migration authorization',events)
+                self.assertEqual(events.count('Withdraw unpublished migration authorization'),withdrawals)
+                self.assertEqual(events.count('Inspect unpublished migration authorization'),withdrawals)
+                self.assertEqual(markers,expected_markers)
+                run_dirs=[path for path in (root/'volume').iterdir() if path.is_dir()]
+                self.assertEqual(len(run_dirs),1)
+                run=run_dirs[0]; run_id=run.name
+                self.assertRegex(run_id,r'^[0-9a-f]{32}$')
+                for name in ('receipt.pending','receipt.ready','receipt.consumed'):
+                    self.assertEqual((run/name).exists(),name==marker_file)
+                marker_bytes=(run/marker_file).read_bytes()
+                before={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                        for path in archive.rglob('*') if path.is_file()}
+                config=MagicMock(); script=MagicMock(); script.get_heads.return_value=['new']
+                script.walk_revisions.return_value=[type('Revision',(),{'revision':'old'})()]
+                engine=MagicMock()
+                from sqlalchemy.dialects.postgresql import dialect
+                engine.connect.return_value.__enter__.return_value.dialect=dialect()
+                anchor={'id':'workspace','operation_mode':'PERSONAL','bound_at':'2026-10-17T00:00:00Z'}
+                identity={'system_identifier':'123','database':'mjobs_test','database_oid':42}
+                with _protected_runtime_patches(), \
+                        patch.object(guard,'RUN_ROOT',root/'volume'), \
+                        patch.object(guard,'create_engine',return_value=engine), \
+                        patch.object(guard.ScriptDirectory,'from_config',return_value=script), \
+                        patch.object(guard,'current_heads',return_value=['old']), \
+                        patch.object(guard,'workspace_anchor',return_value=anchor), \
+                        patch.object(guard,'database_identity',return_value=identity), \
+                        patch.object(guard.command,'upgrade') as upgrade:
+                    with self.assertRaises(guard.MigrationRefused) as caught:
+                        guard.migrate_guarded('synthetic-never-connected',config,
+                                              run_id=run_id,nonce='b'*64)
+                    self.assertEqual(str(caught.exception),handoff_message)
+                self.assertEqual(upgrade.call_count,0)
+                self.assertEqual((run/marker_file).read_bytes(),marker_bytes)
+                for name in ('receipt.pending','receipt.ready','receipt.consumed'):
+                    self.assertEqual((run/name).exists(),name==marker_file)
+                retry_events,retry_archive,_,retry_markers=self.exercise(
+                    root,archive_name='retry-archive',capture_error=True,capture_state=True)
+                after={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                       for path in archive.rglob('*') if path.is_file()}
+                self.assertEqual(before,after)
+                self.assertEqual(retry_events.count('launch'),1)
+                self.assertEqual(retry_markers,{'pending':False,'ready':True,'consumed':False})
+                self.assertTrue(retry_archive.is_dir())
+                self.assertEqual((run/marker_file).read_bytes(),marker_bytes)
                 self.assertEqual(list(root.glob('.migration-snapshot-*')),[])
 
     def test_backup_native_verification_publish_then_launch_and_archive_retained(self):
