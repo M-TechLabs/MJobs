@@ -554,6 +554,10 @@ export function ApplicationKitReview({
     const selection = {...currentSelection.current};
     const isCurrent = () => requestSequence.current === sequence
       && selectionMatches(selection);
+    const baseManifestVersion = manifest?.manifest_version;
+    const expectedManifestVersion = typeof baseManifestVersion === 'number'
+      && Number.isSafeInteger(baseManifestVersion) && baseManifestVersion >= 1
+      ? baseManifestVersion : undefined;
     setLoading(true);
     setError(null);
     setReadbackError(false);
@@ -606,6 +610,8 @@ export function ApplicationKitReview({
             generate: true,
             ...(effectiveBinding?.profileVersion
               ? { expected_profile_version: effectiveBinding.profileVersion } : {}),
+            ...(expectedManifestVersion !== undefined
+              ? { expected_manifest_version: expectedManifestVersion } : {}),
             answers: effectiveAnswers,
           }) } : {}),
         },
@@ -620,7 +626,8 @@ export function ApplicationKitReview({
     } catch (problem) {
       if (!isCurrent()) return;
       const changed = problem && typeof problem === 'object' && 'code' in problem
-        && problem.code === 'APPLICATION_KIT_INPUTS_CHANGED';
+        && (problem.code === 'APPLICATION_KIT_INPUTS_CHANGED'
+          || problem.code === 'APPLICATION_KIT_MANIFEST_CHANGED');
       if (changed && !useExternalAnswers) {
         setLocalDrafts(rows => rows.map(row => ({...row, reviewed:false, reviewedFor:undefined})));
       }

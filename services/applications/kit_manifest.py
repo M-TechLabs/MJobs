@@ -317,9 +317,34 @@ def _present_persisted(row) -> dict:
     }
 
 
+def _expected_manifest_version_mismatch(connection, profile_id: str, application_id: str,
+                                        expected_manifest_version,
+                                        latest=None) -> bool:
+    """A reviewed-answer edit must name the manifest version it was based on."""
+    if expected_manifest_version is None:
+        return False
+    if (isinstance(expected_manifest_version, bool)
+            or not isinstance(expected_manifest_version, int)
+            or expected_manifest_version < 1):
+        return True
+    if latest is None:
+        latest_version = connection.execute(select(
+            m.application_kit_manifests.c.manifest_version,
+        ).where(
+            m.application_kit_manifests.c.application_id == application_id,
+            m.application_kit_manifests.c.profile_id == profile_id,
+        ).order_by(
+            m.application_kit_manifests.c.manifest_version.desc(),
+        ).limit(1)).scalar_one_or_none()
+    else:
+        latest_version = latest["manifest_version"]
+    return latest_version != expected_manifest_version
+
+
 def prepare_application_kit_manifest_for_application(store, profile_id: str, application_id: str,
                                                     *, generation_failures=None,
-                                                    validate_generation=None) -> dict:
+                                                    validate_generation=None,
+                                                    expected_manifest_version=None) -> dict:
     """Persist an immutable manifest version, reusing an identical latest version.
 
     SQLite uses an immediate write transaction and PostgreSQL locks the profile
@@ -357,6 +382,10 @@ def prepare_application_kit_manifest_for_application(store, profile_id: str, app
         ).order_by(m.application_kit_manifests.c.manifest_version.desc()).limit(1)).mappings().one_or_none()
         if latest is not None:
             _validate_persisted_manifest(connection, latest)
+        if _expected_manifest_version_mismatch(
+                connection, profile_id, application_id,
+                expected_manifest_version, latest):
+            raise ApplicationKitManifestMismatch(application_id)
         if (latest is not None
                 and latest["manifest_id"] == manifest["manifest_id"]
                 and latest["manifest"] == manifest):
@@ -537,7 +566,8 @@ def read_kit_follow_up(store, profile_id, application_id, manifest_version):
 
 
 def generate_application_kit(store, profile_id, application_id, output_dir, *,
-                             answers, expected_profile_version=None, application_registry=None):
+                             answers, expected_profile_version=None,
+                             expected_manifest_version=None, application_registry=None):
     """Generate missing material through the existing local preparation services."""
     from services.automation.global_switches import require_global_switch
     from services.documents.answers import export_answers
@@ -553,6 +583,9 @@ def generate_application_kit(store, profile_id, application_id, output_dir, *,
             if (expected_profile_version != profile["version"]
                     or expected_profile_version != application["profile_version"]):
                 raise PreparationError("APPLICATION_KIT_INPUTS_CHANGED", "Reload the application kit")
+        if _expected_manifest_version_mismatch(
+                connection, profile_id, application_id, expected_manifest_version):
+            raise ApplicationKitManifestMismatch(application_id)
         job = _load_job(connection, application_id, application["job_id"])
         fingerprint = _job_fingerprint(store, connection, job, profile_id)
         existing = set(connection.execute(select(m.documents.c.kind).where(
@@ -629,4 +662,5 @@ def generate_application_kit(store, profile_id, application_id, output_dir, *,
 
     return prepare_application_kit_manifest_for_application(
         store, profile_id, application_id, generation_failures=failures,
+        expected_manifest_version=expected_manifest_version,
         validate_generation=validate_generation if answers else None)

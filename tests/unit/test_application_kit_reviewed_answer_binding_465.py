@@ -224,3 +224,247 @@ def test_competing_export_between_generation_and_manifest_cannot_replace_reviewe
         download = client.get(f"/profiles/fixture/documents/{artifact['artifact_id']}/txt")
         assert b"Original fixture" in download.content and b"Competing fixture" not in download.content
     store.engine.dispose()
+
+
+def test_reopened_manifest_version_refuses_stale_reviewed_answer_edit_then_retry(tmp_path):
+    store, app_id, version = _kit_fixture(tmp_path)
+    database = tmp_path / "kit.db"
+    output = tmp_path / "artifacts"
+    base = f"/profiles/fixture/applications/{app_id}"
+    url = base + "/application-kit-manifest"
+    question = "Preferred working language?"
+
+    def request(text, manifest_version=None):
+        payload = {"generate": True, "expected_profile_version": version, "answers": [
+            {"question": question, "text": text, "reviewed": True},
+        ]}
+        if manifest_version is not None:
+            payload["expected_manifest_version"] = manifest_version
+        return payload
+
+    with TestClient(create_app(store, "http://127.0.0.1:1", output,
+                              "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as client:
+        first = client.post(url, json=request("Initial fixture"))
+        assert first.status_code == 200, first.text
+        first_manifest = first.json()
+        assert first_manifest["manifest_version"] == 1
+    store.engine.dispose()
+
+    reopened = Store(f"sqlite:///{database.as_posix()}")
+    try:
+        with TestClient(create_app(reopened, "http://127.0.0.1:1", output,
+                                  "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as client:
+            assert client.get(base + "/application-kit-manifests/latest").json() == first_manifest
+            concurrent_response = client.post(url, json=request("Concurrent fixture", 1))
+            assert concurrent_response.status_code == 200, concurrent_response.text
+            concurrent = concurrent_response.json()
+            assert concurrent["manifest_version"] == 2
+
+            refused = client.post(url, json=request("Operator fixture", 1))
+            assert refused.status_code == 409, refused.text
+            assert refused.json()["detail"]["code"] == "APPLICATION_KIT_MANIFEST_CHANGED"
+
+            with reopened.engine.connect() as connection:
+                versions = connection.execute(select(
+                    m.application_kit_manifests.c.manifest_version,
+                ).where(
+                    m.application_kit_manifests.c.application_id == app_id,
+                ).order_by(
+                    m.application_kit_manifests.c.manifest_version,
+                )).scalars().all()
+                exports = connection.execute(select(
+                    m.documents.c.version,
+                ).where(
+                    m.documents.c.application_id == app_id,
+                    m.documents.c.kind == "application-answer-export",
+                ).order_by(m.documents.c.version)).scalars().all()
+            assert versions == [1, 2]
+            assert exports == [1, 2]
+            assert client.get(base + "/application-kit-manifests/latest").json() == concurrent
+            assert client.get(base + "/application-kit-manifests/1").json() == first_manifest
+
+            retried = client.post(url, json=request("Operator fixture", 2))
+            assert retried.status_code == 200, retried.text
+            retried_manifest = retried.json()
+            assert retried_manifest["manifest_version"] == 3
+            artifact = retried_manifest["artifacts"]["draft_answers"]
+            assert artifact["version"] == 3
+            expected_bytes = (
+                f"Question: {question}\nAnswer: Operator fixture\n"
+            ).encode("utf-8")
+            assert artifact["sha256"]["txt"] == hashlib.sha256(expected_bytes).hexdigest()
+            download = client.get(
+                f"/profiles/fixture/documents/{artifact['artifact_id']}/txt")
+            assert download.status_code == 200
+            assert download.content == expected_bytes
+            assert client.get(base + "/application-kit-manifests/2").json() == concurrent
+    finally:
+        reopened.engine.dispose()
+
+
+def test_reopened_concurrent_prepare_race_refuses_and_keeps_operator_export_text(tmp_path):
+    store, app_id, version = _kit_fixture(tmp_path)
+    database = tmp_path / "kit.db"
+    output = tmp_path / "artifacts"
+    base = f"/profiles/fixture/applications/{app_id}"
+    url = base + "/application-kit-manifest"
+    question = "Preferred working language?"
+    operator_text = "Operator fixture retained"
+
+    with TestClient(create_app(store, "http://127.0.0.1:1", output,
+                              "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as client:
+        first = client.post(url, json={"generate": True, "expected_profile_version": version,
+                                       "answers": [{"question": question, "text": "Initial fixture",
+                                                    "reviewed": True}]})
+        assert first.status_code == 200, first.text
+        assert first.json()["manifest_version"] == 1
+    store.engine.dispose()
+
+    reopened = Store(f"sqlite:///{database.as_posix()}")
+    try:
+        with TestClient(create_app(reopened, "http://127.0.0.1:1", output,
+                                  "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as client:
+            concurrent_state = {"started": False}
+
+            def concurrent_prepare(*args, **kwargs):
+                if concurrent_state["started"]:
+                    return prepare_application_kit_manifest_for_application(*args, **kwargs)
+                concurrent_state["started"] = True
+                concurrent = client.post(url, json={
+                    "generate": True,
+                    "expected_profile_version": version,
+                    "answers": [{"question": "Concurrent question?",
+                                 "text": "Concurrent fixture", "reviewed": True}],
+                })
+                assert concurrent.status_code == 200, concurrent.text
+                return prepare_application_kit_manifest_for_application(*args, **kwargs)
+
+            with patch("services.applications.kit_manifest.prepare_application_kit_manifest_for_application",
+                       new=concurrent_prepare):
+                refused = client.post(url, json={
+                    "generate": True,
+                    "expected_profile_version": version,
+                    "expected_manifest_version": 1,
+                    "answers": [{"question": question, "text": operator_text,
+                                 "reviewed": True}],
+                })
+            assert refused.status_code == 409, refused.text
+            assert refused.json()["detail"]["code"] == "APPLICATION_KIT_INPUTS_CHANGED"
+
+            with reopened.engine.connect() as connection:
+                versions = connection.execute(select(
+                    m.application_kit_manifests.c.manifest_version,
+                ).where(
+                    m.application_kit_manifests.c.application_id == app_id,
+                ).order_by(
+                    m.application_kit_manifests.c.manifest_version,
+                )).scalars().all()
+                exports = [dict(row) for row in connection.execute(select(
+                    m.documents.c.id, m.documents.c.version, m.documents.c.sha256,
+                ).where(
+                    m.documents.c.application_id == app_id,
+                    m.documents.c.kind == "application-answer-export",
+                ).order_by(m.documents.c.version)).mappings()]
+            assert versions == [1, 2]
+            assert [row["version"] for row in exports] == [1, 2, 3]
+            operator_export = exports[1]
+            expected_operator = (
+                f"Question: {question}\nAnswer: {operator_text}\n"
+            ).encode("utf-8")
+            assert operator_export["sha256"]["txt"] == hashlib.sha256(
+                expected_operator).hexdigest()
+            retained = client.get(
+                f"/profiles/fixture/documents/{operator_export['id']}/txt")
+            assert retained.status_code == 200
+            assert retained.content == expected_operator
+            latest = client.get(base + "/application-kit-manifests/latest").json()
+            assert latest["manifest_version"] == 2
+            assert latest["artifacts"]["draft_answers"]["artifact_id"] != operator_export["id"]
+
+            retry = client.post(url, json={
+                "generate": True,
+                "expected_profile_version": version,
+                "expected_manifest_version": 2,
+                "answers": [{"question": question, "text": operator_text,
+                             "reviewed": True}],
+            })
+            assert retry.status_code == 200, retry.text
+            assert retry.json()["manifest_version"] == 3
+            retried_artifact = retry.json()["artifacts"]["draft_answers"]
+            assert retry.json()["artifacts"]["draft_answers"]["sha256"]["txt"] == (
+                hashlib.sha256(expected_operator).hexdigest())
+            assert client.get(
+                f"/profiles/fixture/documents/{retried_artifact['artifact_id']}/txt"
+            ).content == expected_operator
+    finally:
+        reopened.engine.dispose()
+
+
+def test_reopened_manifest_version_check_after_competing_append_refuses_without_v3(tmp_path):
+    store, app_id, version = _kit_fixture(tmp_path)
+    database = tmp_path / "kit.db"
+    output = tmp_path / "artifacts"
+    base = f"/profiles/fixture/applications/{app_id}"
+    url = base + "/application-kit-manifest"
+    question = "Preferred working language?"
+
+    with TestClient(create_app(store, "http://127.0.0.1:1", output,
+                              "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as client:
+        first = client.post(url, json={"generate": True, "expected_profile_version": version,
+                                       "answers": [{"question": question, "text": "Initial fixture",
+                                                    "reviewed": True}]})
+        assert first.status_code == 200, first.text
+        assert first.json()["manifest_version"] == 1
+    store.engine.dispose()
+
+    reopened = Store(f"sqlite:///{database.as_posix()}")
+    try:
+        with TestClient(create_app(reopened, "http://127.0.0.1:1", output,
+                                  "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as client:
+            def append_competing_version(*args, **kwargs):
+                competing = dict(kwargs)
+                competing["expected_manifest_version"] = None
+                appended = prepare_application_kit_manifest_for_application(*args, **competing)
+                assert appended["manifest_version"] == 2
+                return prepare_application_kit_manifest_for_application(*args, **kwargs)
+
+            with patch("services.applications.kit_manifest.prepare_application_kit_manifest_for_application",
+                       new=append_competing_version):
+                refused = client.post(url, json={
+                    "generate": True,
+                    "expected_profile_version": version,
+                    "expected_manifest_version": 1,
+                    "answers": [{"question": question, "text": "Operator fixture",
+                                 "reviewed": True}],
+                })
+            assert refused.status_code == 409, refused.text
+            assert refused.json()["detail"]["code"] == "APPLICATION_KIT_MANIFEST_CHANGED"
+            with reopened.engine.connect() as connection:
+                versions = connection.execute(select(
+                    m.application_kit_manifests.c.manifest_version,
+                ).where(
+                    m.application_kit_manifests.c.application_id == app_id,
+                ).order_by(m.application_kit_manifests.c.manifest_version)).scalars().all()
+            assert versions == [1, 2]
+    finally:
+        reopened.engine.dispose()
+
+
+def test_expected_manifest_version_rejects_invalid_values_without_writes(tmp_path):
+    store, app_id, version = _kit_fixture(tmp_path)
+    url = f"/profiles/fixture/applications/{app_id}/application-kit-manifest"
+    with TestClient(create_app(store, "http://127.0.0.1:1", tmp_path / "artifacts",
+                              "redis://127.0.0.1:1/0", operation_mode="FIXTURE")) as client:
+        for value in (0, -1, True, "1"):
+            response = client.post(url, json={
+                "generate": True,
+                "expected_profile_version": version,
+                "expected_manifest_version": value,
+                "answers": [{"question": "Preferred language?",
+                             "text": "Private fixture response", "reviewed": True}],
+            })
+            assert response.status_code == 422, (value, response.text)
+        with store.engine.connect() as connection:
+            assert connection.execute(select(m.application_kit_manifests)).first() is None
+            assert connection.execute(select(m.documents)).first() is None
+    store.engine.dispose()
