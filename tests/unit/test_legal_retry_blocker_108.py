@@ -272,3 +272,17 @@ def test_duplicate_persisted_current_fact_identifier_blocks_ambiguous_retry():
             ),
         )
         assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_same_version_duplicate_current_fact_identifier_blocks_retry():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v1", "contact": {}},
+        operation_params={"request_id": "same-version-duplicate"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python-a", version="v1", fact_id="python"),
+            _fact_row(id="row-v1-python-b", version="v1", fact_id="python"),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
