@@ -59,6 +59,65 @@ def test_preview_changes_rank_math_without_writing_any_table_or_calling_a_provid
     assert "$90000" not in str(body) and "facts" not in body
 
 
+def test_snapshot_identifies_the_evaluated_search_and_inputs_even_for_equal_scores(workspace):
+    store, client, saved = workspace
+
+    def preview(search_id="preference-search"):
+        response = client.post(PREVIEW_URL.replace("preference-search", search_id), json=request(saved))
+        assert response.status_code == 200, response.text
+        return response.json()
+
+    original = preview()
+    with store.engine.begin() as connection:
+        search = connection.execute(select(m.search_profiles).where(
+            m.search_profiles.c.id == "preference-search",
+        )).mappings().one()
+        connection.execute(m.search_profiles.insert().values({**search, "id": "peer", "name": "Peer"}))
+    peer = preview("peer")
+    assert peer["jobs"] == original["jobs"]
+    assert peer["draft_id"] == original["draft_id"]
+    assert peer["snapshot_id"] != original["snapshot_id"]
+
+    with store.engine.begin() as connection:
+        connection.execute(update(m.jobs).where(m.jobs.c.id == "aligned-job").values(
+            description="Linux and Active Directory revised synthetic description.",
+        ))
+    revised = preview()
+    assert revised["jobs"] == original["jobs"]
+    assert revised["snapshot_id"] != original["snapshot_id"]
+    assert preview() == revised
+
+    def source_snapshot(sources):
+        with store.engine.begin() as connection:
+            connection.execute(update(m.search_profiles).where(
+                m.search_profiles.c.id == "preference-search",
+            ).values(source_ids=sources))
+        body = preview()
+        assert body["jobs"] == []
+        return body["snapshot_id"]
+
+    first = source_snapshot(["a", "b"])
+    assert source_snapshot(["b", "a", "b"]) == first
+    assert source_snapshot(["c"]) != first
+
+
+def test_preview_identity_ignores_persisted_scores_and_unrelated_match_versions(workspace):
+    store, client, saved = workspace
+    before = client.post(PREVIEW_URL, json=request(saved)).json()
+    other_version = store.profile("other")["version"]
+    with store.engine.begin() as connection:
+        connection.execute(update(m.matches).where(m.matches.c.job_id == "aligned-job").values(score=1))
+        for owner, version in (("fixture", "historical"), ("other", other_version)):
+            connection.execute(m.matches.insert().values(
+                id=f"unrelated-{owner}", profile_id=owner, profile_version=version,
+                job_id="aligned-job", score=99, missing=[], components={},
+            ))
+    after = client.post(PREVIEW_URL, json=request(saved)).json()
+    assert after == before
+    aligned = next(row for row in after["jobs"] if row["job_id"] == "aligned-job")
+    assert (aligned["current_score"], aligned["draft_score"]) == (75, 100)
+
+
 def test_preview_enforces_saved_search_filters_and_never_changes_them(workspace):
     store, client, saved = workspace
     scoped = criteria(store)
