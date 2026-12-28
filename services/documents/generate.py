@@ -818,6 +818,29 @@ def prepare(store, job_id, profile_id, output_dir, check=None, profile_version=N
                 ) from error
             prior = planned["existing"]
             planned_channel_mode = planned["mode"]
+        if prior is not None:
+            prior_route = routes_by_id.get(prior.get("route_id"))
+            if (prior_route is not None and prior_route["id"] != route["id"]
+                    and same_application_channel(prior_route, route)
+                    and (str(route_mode).upper() != "THIS_ROUTE"
+                         or prior.get("state") not in (
+                             "PREPARED", "DRY_RUN_COMPLETE", "REVIEW_REQUIRED"))):
+                # The selected destination resolves to the same submission
+                # channel already bound to this application. Reuse the
+                # persisted route alias so ALL_DISTINCT/admission retries stay
+                # idempotent instead of rebinding aliases or regenerating.
+                requested_route_id = route["id"]
+                route_plan = {
+                    **route_plan,
+                    "selected": [
+                        ({**option, "preferred_route": prior_route}
+                         if option["preferred_route"]["id"] == requested_route_id
+                         else option)
+                        for option in route_plan["selected"]
+                    ],
+                }
+                route = prior_route
+                saved_preparation_config["resolved_route_id"] = route["id"]
         reprepare_audit = None
         reviewed_cover_letter = None
         if reprepare_expected is not None:

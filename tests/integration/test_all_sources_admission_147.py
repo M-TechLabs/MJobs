@@ -2,10 +2,11 @@
 import unittest
 from unittest.mock import patch
 
-from sqlalchemy import select
+from sqlalchemy import delete, select
 
 from packages.persistence import models as m
-from packages.persistence.store import identity
+from packages.persistence.store import identity, upsert
+from services.dedupe.routes import canonical_destination_key
 from tests.integration.all_sources_fixture_147 import (
     COMPANY_ID,
     DESTINATION_KEY,
@@ -244,6 +245,307 @@ class AllSourcesAdmission147Tests(AllSourcesFixture147):
             self.assertEqual(
                 {row["requested_mode"] for row in choices}, {"THIS_ROUTE"},
             )
+            self.assertEqual(attempts, [])
+            settings = client.get("/settings")
+            self.assertEqual(settings.status_code, 200, settings.text)
+            self.assertIs(settings.json()["external_submission_enabled"], False)
+            self.assertEqual(blocked, [])
+
+    def test_verified_employer_canonical_url_aliases_resolve_to_one_destination(self):
+        self.remove_routes(
+            ROUTE_GH, ROUTE_GH_ALIAS, ROUTE_GH_DICE, ROUTE_GH_HIRING,
+            ROUTE_LEVER, ROUTE_UNPROVEN,
+        )
+        employer_routes = {
+            "route-employer-a": (
+                "redirect-" + "a" * 48,
+                "https://careers.acme.test/jobs/424242",
+            ),
+            "route-employer-b": (
+                "opaque-employer-b",
+                "https://Careers.Acme.Test/jobs//424242/?utm_source=dice",
+            ),
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(delete(m.postings))
+            for route_id, (requisition, url) in employer_routes.items():
+                upsert(connection, m.routes, {
+                    "id": route_id,
+                    "job_id": self.job_id,
+                    "company_id": COMPANY_ID,
+                    "provider": "employer",
+                    "tenant": "",
+                    "requisition": requisition,
+                    "url": url,
+                })
+            for posting_id, source, url in (
+                (
+                    "listing-employer-a",
+                    "company-page",
+                    "https://careers.acme.test/jobs/424242",
+                ),
+                (
+                    "listing-employer-b",
+                    "dice",
+                    "https://careers.acme.test/jobs/424242?utm_source=dice",
+                ),
+            ):
+                upsert(connection, m.postings, {
+                    "id": posting_id,
+                    "job_id": self.job_id,
+                    "source": source,
+                    "source_job_id": f"{source}-424242",
+                    "source_url": f"https://{source}.example.invalid/424242",
+                    "application_url": url,
+                    "raw": {"source": source, "synthetic": True},
+                    "fetched_at": "2026-12-20T12:00:00Z",
+                })
+        with (
+            block_outside_network() as blocked,
+            patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("All Sources admission must not submit"),
+            ) as apply_mock,
+            self.client() as client,
+        ):
+            routes_response = client.get(
+                f"/jobs/{self.job_id}/routes",
+                params={"profile_id": "fixture"},
+            )
+            self.assertEqual(
+                routes_response.status_code, 200, routes_response.text,
+            )
+            routes_body = routes_response.json()
+            self.assertEqual(routes_body["distinct_count"], 1)
+            self.assertEqual(len(routes_body["all_options"]), 1)
+            option = routes_body["all_options"][0]
+            self.assertEqual(
+                {alias["id"] for alias in option["aliases"]},
+                set(employer_routes),
+            )
+            preferred_id = option["preferred_route"]["id"]
+            self.assertEqual(preferred_id, "route-employer-b")
+            self.assertEqual(
+                option["underlying_key"],
+                canonical_destination_key(option["preferred_route"]),
+            )
+            explanation = routes_body["destination_explanation"]
+            self.assertEqual(explanation["destination_count"], 1)
+            self.assertEqual(explanation["source_listing_count"], 2)
+            self.assertEqual(explanation["unmatched_source_listing_count"], 0)
+            self.assertEqual(
+                explanation["destinations"][0]["route_ids"],
+                sorted(employer_routes),
+            )
+            self.assertEqual(
+                explanation["destinations"][0]["source_posting_ids"],
+                ["listing-employer-a", "listing-employer-b"],
+            )
+
+            admitted = client.post("/applications", json={
+                "profile_id": "fixture",
+                "job_id": self.job_id,
+                "request_id": "all-sources-employer-alias-147",
+                "expected_profile_version": self.profile_version,
+                "route_mode": "ALL_DISTINCT",
+            })
+            self.assertEqual(admitted.status_code, 202, admitted.text)
+            data = admitted.json()
+            self.assertEqual(data["route_ids"], [preferred_id])
+            self.assertEqual(data["application_channel_mode"], "NEW_PRIMARY")
+            self.assertNotIn("application_ids", data)
+            self.assertEqual(
+                data["application_id"], identity(self.job_id, "fixture"),
+            )
+
+            completed = execute_operation(data["operation_id"])
+            self.assertEqual(completed["status"], "COMPLETED", completed)
+            self.assertFalse(apply_mock.called)
+            with self.store.engine.connect() as connection:
+                applications = [
+                    dict(row)
+                    for row in connection.execute(select(m.applications)).mappings()
+                ]
+                choices = [
+                    dict(row)
+                    for row in connection.execute(
+                        select(m.application_route_choices),
+                    ).mappings()
+                ]
+                attempts = connection.execute(select(m.attempts)).all()
+                documents = [
+                    dict(row)
+                    for row in connection.execute(select(m.documents)).mappings()
+                ]
+            self.assertEqual(len(applications), 1)
+            self.assertEqual(applications[0]["id"], data["application_id"])
+            self.assertEqual(applications[0]["route_id"], preferred_id)
+            self.assertEqual(applications[0]["state"], "PREPARED")
+            self.assertEqual(len(choices), 1)
+            self.assertEqual(choices[0]["route_id"], preferred_id)
+            self.assertEqual(
+                choices[0]["underlying_key"], option["underlying_key"],
+            )
+            self.assertEqual(choices[0]["requested_mode"], "ALL_DISTINCT")
+            self.assertEqual(attempts, [])
+            self.assertIn("resume", {row["kind"] for row in documents})
+            settings = client.get("/settings")
+            self.assertEqual(settings.status_code, 200, settings.text)
+            self.assertIs(settings.json()["external_submission_enabled"], False)
+            self.assertEqual(blocked, [])
+
+    def _prepare_gh_alias_application(self, client, request_id):
+        admitted = client.post("/applications", json={
+            "profile_id": "fixture",
+            "job_id": self.job_id,
+            "request_id": request_id,
+            "expected_profile_version": self.profile_version,
+            "route_mode": "THIS_ROUTE",
+            "route_id": ROUTE_GH,
+        })
+        self.assertEqual(admitted.status_code, 202, admitted.text)
+        data = admitted.json()
+        self.assertEqual(data["route_ids"], [ROUTE_GH])
+        completed = execute_operation(data["operation_id"])
+        self.assertEqual(completed["status"], "COMPLETED", completed)
+        return data["application_id"]
+
+    def _channel_rows(self, application_id):
+        with self.store.engine.connect() as connection:
+            application = dict(connection.execute(
+                select(m.applications).where(
+                    m.applications.c.id == application_id,
+                ),
+            ).mappings().one())
+            choices = [
+                dict(row)
+                for row in connection.execute(
+                    select(m.application_route_choices).where(
+                        m.application_route_choices.c.application_id
+                        == application_id,
+                    ).order_by(m.application_route_choices.c.id),
+                ).mappings()
+            ]
+            documents = [
+                dict(row)
+                for row in connection.execute(
+                    select(m.documents).where(
+                        m.documents.c.application_id == application_id,
+                    ).order_by(m.documents.c.id),
+                ).mappings()
+            ]
+        return application, choices, documents
+
+    def test_all_distinct_reuses_prepared_route_alias_without_regenerating(self):
+        self.remove_routes(ROUTE_LEVER, ROUTE_UNPROVEN)
+        with (
+            block_outside_network() as blocked,
+            patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("All Sources admission must not submit"),
+            ) as apply_mock,
+            self.client() as client,
+        ):
+            existing_id = self._prepare_gh_alias_application(
+                client, "all-sources-alias-prepared-first",
+            )
+            before = self._channel_rows(existing_id)
+            application, choices, documents = before
+            self.assertEqual(application["route_id"], ROUTE_GH)
+            self.assertEqual(application["state"], "PREPARED")
+            self.assertEqual(application["document_version"], 1)
+            self.assertEqual(len(choices), 1)
+            self.assertEqual(choices[0]["route_id"], ROUTE_GH)
+            self.assertIn("resume", {row["kind"] for row in documents})
+
+            admitted = client.post("/applications", json={
+                "profile_id": "fixture",
+                "job_id": self.job_id,
+                "request_id": "all-sources-alias-prepared-all",
+                "expected_profile_version": self.profile_version,
+                "route_mode": "ALL_DISTINCT",
+            })
+            self.assertEqual(admitted.status_code, 202, admitted.text)
+            data = admitted.json()
+            self.assertEqual(data["application_channel_mode"], "SAME_CHANNEL")
+            self.assertEqual(data["application_id"], existing_id)
+            self.assertNotIn("application_ids", data)
+            self.assertEqual(data["route_ids"], [ROUTE_GH_HIRING])
+
+            completed = execute_operation(data["operation_id"])
+            self.assertEqual(completed["status"], "COMPLETED", completed)
+            self.assertFalse(apply_mock.called)
+            self.assertEqual(self._channel_rows(existing_id), before)
+            self.assertEqual(self.store.count("applications"), 1)
+            self.assertEqual(self.store.count("documents"), len(documents))
+            with self.store.engine.connect() as connection:
+                attempts = connection.execute(select(m.attempts)).all()
+            self.assertEqual(attempts, [])
+            settings = client.get("/settings")
+            self.assertEqual(settings.status_code, 200, settings.text)
+            self.assertIs(settings.json()["external_submission_enabled"], False)
+            self.assertEqual(blocked, [])
+
+    def test_all_distinct_reuses_confirmed_alias_application_and_other_channel(self):
+        self.remove_routes(ROUTE_UNPROVEN)
+        with (
+            block_outside_network() as blocked,
+            patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("All Sources admission must not submit"),
+            ) as apply_mock,
+            self.client() as client,
+        ):
+            existing_id = self._prepare_gh_alias_application(
+                client, "all-sources-confirmed-alias-first",
+            )
+            with self.store.engine.begin() as connection:
+                connection.execute(
+                    m.applications.update()
+                    .where(m.applications.c.id == existing_id)
+                    .values(
+                        state="CONFIRMED",
+                        confirmation="synthetic-confirmation",
+                        submitted_at="2026-12-01T12:01:00Z",
+                    ),
+                )
+            before = self._channel_rows(existing_id)
+            self.assertEqual(before[0]["state"], "CONFIRMED")
+            self.assertEqual(before[0]["route_id"], ROUTE_GH)
+
+            admitted = client.post("/applications", json={
+                "profile_id": "fixture",
+                "job_id": self.job_id,
+                "request_id": "all-sources-confirmed-alias-all",
+                "expected_profile_version": self.profile_version,
+                "route_mode": "ALL_DISTINCT",
+            })
+            self.assertEqual(admitted.status_code, 202, admitted.text)
+            data = admitted.json()
+            self.assertEqual(data["application_channel_mode"], "SAME_CHANNEL")
+            self.assertEqual(data["application_ids"][0], existing_id)
+            self.assertEqual(len(data["application_ids"]), 2)
+            self.assertEqual(
+                set(data["route_ids"]),
+                {ROUTE_GH_HIRING, ROUTE_LEVER},
+            )
+
+            completed = execute_operation(data["operation_id"])
+            self.assertEqual(completed["status"], "COMPLETED", completed)
+            self.assertFalse(apply_mock.called)
+            self.assertEqual(self._channel_rows(existing_id), before)
+            new_application_id = data["application_ids"][1]
+            new_application, new_choices, new_documents = self._channel_rows(
+                new_application_id,
+            )
+            self.assertEqual(new_application["route_id"], ROUTE_LEVER)
+            self.assertEqual(new_application["state"], "PREPARED")
+            self.assertEqual(new_application["document_version"], 1)
+            self.assertEqual(len(new_choices), 1)
+            self.assertEqual(new_choices[0]["route_id"], ROUTE_LEVER)
+            self.assertIn("resume", {row["kind"] for row in new_documents})
+            with self.store.engine.connect() as connection:
+                attempts = connection.execute(select(m.attempts)).all()
             self.assertEqual(attempts, [])
             settings = client.get("/settings")
             self.assertEqual(settings.status_code, 200, settings.text)

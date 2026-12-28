@@ -80,6 +80,7 @@ def distinct_route_options(routes):
     rows = []
     parents = []
     owners = {}
+    proof_owners = {}
     underlying_groups = {}
 
     def find(index):
@@ -113,6 +114,19 @@ def distinct_route_options(routes):
                 union(index, owners[token])
             else:
                 owners[token] = index
+        proof = (
+            route_channel_proof(rows[index])
+            if (ats_key is None
+                and str(rows[index].get("authority") or "").upper()
+                == "VERIFIED_EMPLOYER")
+            else None
+        )
+        if proof is not None:
+            token = ("proof", proof)
+            if token in proof_owners:
+                union(index, proof_owners[token])
+            else:
+                proof_owners[token] = index
     for members in underlying_groups.values():
         ats_keys = {key for _, key in members if key is not None}
         if len(ats_keys) <= 1:
@@ -134,14 +148,18 @@ def distinct_route_options(routes):
         has_unverified = any(
             _qualified_ats_identity(row) is None for row in group
         )
+        preferred = max(group, key=lambda row: (
+            rank[row["authority"]], bool(row.get("preferred_by_profile")), str(row.get("id"))))
         if len(underlying_keys) == 1 and (has_unverified or not ats_keys):
             key = next(iter(underlying_keys))
         elif ats_keys:
             key = ats_keys[0]
+        elif any(
+                str(row.get("authority") or "").upper() == "VERIFIED_EMPLOYER"
+                for row in group):
+            key = canonical_destination_key(preferred)
         else:
             key = min(underlying_keys)
-        preferred = max(group, key=lambda row: (
-            rank[row["authority"]], bool(row.get("preferred_by_profile")), str(row.get("id"))))
         result.append({
             "underlying_key": key,
             "preferred_route": preferred,
@@ -745,6 +763,16 @@ def canonical_destination_key(route):
     identity = _qualified_ats_identity(route)
     if identity is not None:
         return _ats_destination_key(identity)
+    if str(route.get("authority") or "").upper() == "VERIFIED_EMPLOYER":
+        company_id = route.get("company_id")
+        canonical = canonical_application_url(route.get("url"))
+        if (isinstance(company_id, str) and company_id.strip()
+                and len(company_id) <= 128
+                and isinstance(canonical, str) and canonical
+                and len(canonical) <= 2000):
+            return "employer:" + json.dumps(
+                [company_id, canonical], separators=(",", ":"), ensure_ascii=True,
+            )
     return route_underlying_key(route)
 
 
