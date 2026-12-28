@@ -149,7 +149,9 @@ SHA-256 `1D3C2A792BCDFEC38C41C2F2AE687A07127B60DA2A02663318E89ADC11EA50B9`.
   `services/discovery/jobs_query_policy.py` overlaps open PR #2370, so it was
   not edited. Exact scope remains pending Lead disposition.
 
-This is a `Refs #232` slice. MJ-REQ-231/issue #232 remains OPEN/PARTIAL; no
-canonical acceptance matrices or planning records are changed. Hosted CI /
-required, CI secret scan, independent non-author exact-head review GO, review
-threads, readiness, queue/merge and owner decisions remain pending gates.
+This is a `Refs #232` slice. MJ-REQ-231/issue #232 remains OPEN/PARTIAL;
+canonical acceptance matrices and requirement statuses are unchanged, while the
+follow-up planning notes are updated in `planning/IMPLEMENTATION_STATE.json` and
+`planning/PR_QUEUE.json` under MJ-REQ-231 / MJ-PR-063. Hosted CI / required, CI
+secret scan, independent non-author exact-head review GO, review threads,
+readiness, queue/merge and owner decisions remain pending gates.
