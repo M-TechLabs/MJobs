@@ -386,13 +386,15 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
         # approved value itself must still be present.
         return text
 
-    pinned_approved = [
+    pinned_matches = [
         row for row in pinned
         if (row["fact_id"] in wanted or row["id"] in wanted)
-        and approved(row) is not None
     ]
-    if not pinned_approved:
+    if not pinned_matches:
         return False
+    if any(approved(row) is None for row in pinned_matches):
+        return True
+    pinned_approved = pinned_matches
     identity_rows = None
     for pinned_row in pinned_approved:
         if identity_rows is None:
@@ -436,11 +438,7 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
             return True
         if approved(candidates[0]) != pinned_row["text"]:
             return True
-        if any(
-            approved(row) is not None
-            and approved(row) != pinned_row["text"]
-            for row in linked
-        ):
+        if any(approved(row) != pinned_row["text"] for row in linked):
             return True
     return False
 
