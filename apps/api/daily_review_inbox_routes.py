@@ -2,9 +2,10 @@
 
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Literal
+from urllib.parse import unquote_to_bytes
 from zoneinfo import ZoneInfo, ZoneInfoNotFoundError
 
-from fastapi import APIRouter, HTTPException, Query
+from fastapi import APIRouter, HTTPException, Query, Request
 from pydantic import BaseModel, ConfigDict, Field
 from sqlalchemy import and_, func, or_, select
 from sqlalchemy.exc import NoResultFound
@@ -128,6 +129,50 @@ def _document_has_validation_problem(document: dict, stored_facts: set[str]) -> 
         isinstance(fact_id, str) and fact_id not in stored_facts
         for fact_id in fact_ids
     )
+
+
+def _decoded_raw_path(request: Request) -> str | None:
+    raw = request.scope.get("raw_path")
+    if not isinstance(raw, (bytes, bytearray)):
+        return None
+    value = bytes(raw).split(b"?", 1)[0]
+    root_path = request.scope.get("root_path")
+    if isinstance(root_path, str) and root_path:
+        root_bytes = root_path.encode("utf-8")
+        if value.startswith(root_bytes):
+            value = value[len(root_bytes):]
+    try:
+        return unquote_to_bytes(value).decode("utf-8")
+    except (UnicodeDecodeError, ValueError):
+        return None
+
+
+def _raw_inbox_profile_id(request: Request) -> str | None:
+    raw = _decoded_raw_path(request)
+    prefix = "/profiles/"
+    suffix = "/daily-review-inbox"
+    if raw is None or not raw.startswith(prefix) or not raw.endswith(suffix):
+        return None
+    value = raw[len(prefix):-len(suffix)]
+    if not value or "/" in value:
+        return None
+    return value
+
+
+def _raw_inbox_decision_ids(request: Request) -> tuple[str, str] | None:
+    raw = _decoded_raw_path(request)
+    prefix = "/profiles/"
+    marker = "/daily-review-inbox/"
+    suffix = "/decision"
+    if raw is None or not raw.startswith(prefix) or not raw.endswith(suffix):
+        return None
+    middle = raw[len(prefix):-len(suffix)]
+    if marker not in middle:
+        return None
+    profile_value, job_value = middle.split(marker, 1)
+    if not profile_value or "/" in profile_value or not job_value:
+        return None
+    return profile_value, job_value
 
 
 def _current_match_groups(store, profile_id: str, profile_version: str,
@@ -648,9 +693,13 @@ def create_daily_review_inbox_router(store, *, clock=None) -> APIRouter:
     def daily_review_inbox(
         profile_id: str,
         day: date,
+        request: Request,
         timezone: str = Query(min_length=1, max_length=128),
         limit: int = Query(default=25, ge=1, le=MAX_BATCH_SIZE),
     ):
+        raw_profile_id = _raw_inbox_profile_id(request)
+        if raw_profile_id is not None:
+            profile_id = raw_profile_id
         try:
             batch, _ = _build_batch(store, profile_id, day=day, timezone_name=timezone,
                                     limit=limit, as_of=request_clock())
@@ -661,7 +710,11 @@ def create_daily_review_inbox_router(store, *, clock=None) -> APIRouter:
             raise HTTPException(422, detail={"code": "DAILY_REVIEW_REQUEST_INVALID", "message": str(error)}) from None
 
     @router.put("/profiles/{profile_id}/daily-review-inbox/{job_id:path}/decision")
-    def daily_review_decision(profile_id: str, job_id: str, value: DailyReviewDecisionInput):
+    def daily_review_decision(profile_id: str, job_id: str,
+                              value: DailyReviewDecisionInput, request: Request):
+        raw_ids = _raw_inbox_decision_ids(request)
+        if raw_ids is not None:
+            profile_id, job_id = raw_ids
         try:
             day = date.fromisoformat(value.day)
         except ValueError:

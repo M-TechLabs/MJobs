@@ -3455,6 +3455,251 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(replay.json(), reviewed.json())
         self.assertEqual(self._decision_event_state(), events)
 
+    def test_encoded_equivalent_job_ids_are_profile_scoped_across_reopen(self):
+        from urllib.parse import quote
+
+        job_id = "job/shared profile spaceé"
+        encoded_job = quote(job_id, safe="")
+        raw_job = quote(job_id, safe="/")
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), {
+                "id": job_id, "company_id": "company-1",
+                "requisition": "encoded-shared-req",
+                "title": "Encoded Shared Role",
+                "description": "Synthetic shared encoded role",
+                "skills": [], "location": "Remote", "remote_type": "REMOTE",
+                "attributes": {},
+            })
+            connection.execute(m.routes.insert(), {
+                "id": "route-encoded-shared", "job_id": job_id,
+                "company_id": "company-1", "provider": "fixture",
+                "tenant": "fixture", "requisition": "encoded-shared-req",
+                "url": "https://jobs.example.invalid/encoded-shared",
+            })
+            for profile_id, matched_at in (
+                ("profile-a", "2026-12-14T15:00:00+00:00"),
+                ("profile-b", "2026-12-14T15:05:00+00:00"),
+            ):
+                profile = self.store.profile(profile_id)
+                connection.execute(m.matches.insert(), {
+                    "id": f"match-encoded-shared-{profile_id}",
+                    "job_id": job_id, "profile_id": profile_id,
+                    "profile_version": profile["version"],
+                    "score": 80, "missing": [],
+                    "components": {"matched": ["Encoded shared rationale"]},
+                })
+                connection.execute(m.audit.insert(), {
+                    "id": identity("profile-audit", "MATCH_SCORED",
+                                   profile_id, job_id, profile["version"]),
+                    "entity_id": profile_id, "action": "MATCH_SCORED",
+                    "payload": {
+                        "job_id": job_id,
+                        "profile_version": profile["version"],
+                    },
+                    "timestamp": matched_at,
+                })
+        for profile_id, app_id, start in (
+            ("profile-a", "application-shared-a", (15, 59, 56)),
+            ("profile-b", "application-shared-b", (16, 9, 56)),
+        ):
+            self._create_application(
+                profile_id, job_id, app_id, route_id="route-encoded-shared",
+            )
+            self._transition_to(
+                app_id, "AUTH_REQUIRED", "AUTH_REQUIRED",
+                datetime(2026, 12, 14, start[0], start[1], start[2],
+                         tzinfo=timezone.utc),
+            )
+        version_a = self.store.profile("profile-a")["version"]
+        version_b = self.store.profile("profile-b")["version"]
+        reviewed_a = self.client.put(
+            f"/profiles/profile-a/daily-review-inbox/{encoded_job}/decision",
+            json={
+                "status": "REVIEWED", "request_id": "shared-encoded-request",
+                "expected_profile_version": version_a, "day": DAY,
+                "timezone": ZONE,
+            },
+        )
+        self.assertEqual(reviewed_a.status_code, 200, reviewed_a.text)
+        snoozed_b = self.client.put(
+            f"/profiles/profile-b/daily-review-inbox/{raw_job}/decision",
+            json={
+                "status": "SNOOZED", "request_id": "shared-encoded-request",
+                "expected_profile_version": version_b, "day": DAY,
+                "timezone": ZONE,
+                "snooze_until": "2026-12-15T06:00:00Z",
+            },
+        )
+        self.assertEqual(snoozed_b.status_code, 200, snoozed_b.text)
+        self.assertEqual(snoozed_b.json()["status"], "SNOOZED")
+        events = self._decision_event_state()
+        self.assertEqual(len(events), 2)
+        self.assertEqual(
+            {row[1] for row in events},
+            {
+                identity("daily-review-inbox", "profile-a", job_id),
+                identity("daily-review-inbox", "profile-b", job_id),
+            },
+        )
+        replay_a = self.client.put(
+            f"/profiles/profile-a/daily-review-inbox/{raw_job}/decision",
+            json={
+                "status": "REVIEWED", "request_id": "shared-encoded-request",
+                "expected_profile_version": version_a, "day": DAY,
+                "timezone": ZONE,
+            },
+        )
+        replay_b = self.client.put(
+            f"/profiles/profile-b/daily-review-inbox/{encoded_job}/decision",
+            json={
+                "status": "SNOOZED", "request_id": "shared-encoded-request",
+                "expected_profile_version": version_b, "day": DAY,
+                "timezone": ZONE,
+                "snooze_until": "2026-12-15T06:00:00Z",
+            },
+        )
+        self.assertEqual(replay_a.status_code, 200, replay_a.text)
+        self.assertEqual(replay_a.json(), reviewed_a.json())
+        self.assertEqual(replay_b.status_code, 200, replay_b.text)
+        self.assertEqual(replay_b.json(), snoozed_b.json())
+        self.assertEqual(self._decision_event_state(), events)
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: NOW,
+        ))
+        self.client = TestClient(app)
+        for profile_id in ("profile-a", "profile-b"):
+            reopened = self._get(profile_id)
+            self.assertEqual(reopened.status_code, 200, reopened.text)
+            self.assertEqual(
+                reopened.json()["cutoff_start"],
+                "2026-12-14T06:00:00+00:00",
+            )
+            self.assertEqual(
+                reopened.json()["cutoff_end"],
+                "2026-12-14T20:00:00+00:00",
+            )
+            self.assertNotIn(
+                job_id,
+                {item["job_id"] for item in reopened.json()["items"]},
+            )
+        self.assertEqual(self._decision_event_state(), events)
+
+    def test_percent_encoded_ids_do_not_collide_across_profiles_or_jobs(self):
+        from urllib.parse import quote
+
+        profile_id = "profile%2Da"
+        job_id = "job%2D1"
+        self.store.save_profile({
+            "id": profile_id, "name": "Percent Profile",
+            "email": "percent@example.invalid", "facts": [], "answers": [],
+        })
+        profile = self.store.profile(profile_id)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), {
+                "id": job_id, "company_id": "company-1",
+                "requisition": "percent-job-req", "title": "Percent Job Role",
+                "description": "Synthetic percent job description",
+                "skills": [], "location": "Remote", "remote_type": "REMOTE",
+                "attributes": {},
+            })
+            connection.execute(m.routes.insert(), {
+                "id": "route-percent-461", "job_id": job_id,
+                "company_id": "company-1", "provider": "fixture",
+                "tenant": "fixture", "requisition": "percent-job-req",
+                "url": "https://jobs.example.invalid/percent-461",
+            })
+            connection.execute(m.matches.insert(), {
+                "id": "match-percent-profile-job", "job_id": job_id,
+                "profile_id": profile_id, "profile_version": profile["version"],
+                "score": 80, "missing": [],
+                "components": {"matched": ["Percent match rationale"]},
+            })
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", profile_id,
+                               job_id, profile["version"]),
+                "entity_id": profile_id, "action": "MATCH_SCORED",
+                "payload": {"job_id": job_id, "profile_version": profile["version"]},
+                "timestamp": "2026-12-14T15:00:00+00:00",
+            })
+        self._create_application(
+            profile_id, job_id, "application-percent-461",
+            route_id="route-percent-461",
+        )
+        self._transition_to(
+            "application-percent-461", "AUTH_REQUIRED", "AUTH_REQUIRED",
+            datetime(2026, 12, 14, 15, 59, 56, tzinfo=timezone.utc),
+        )
+        encoded_profile = quote(profile_id, safe="")
+        encoded_job = quote(job_id, safe="")
+        self.assertEqual(encoded_profile, "profile%252Da")
+        self.assertEqual(encoded_job, "job%252D1")
+        response = self.client.get(
+            f"/profiles/{encoded_profile}/daily-review-inbox",
+            params={"day": DAY, "timezone": ZONE, "limit": 25},
+        )
+        self.assertEqual(response.status_code, 200, response.text)
+        items = {item["job_id"]: item for item in response.json()["items"]}
+        self.assertEqual(set(items), {job_id})
+        self.assertEqual(items[job_id]["kind"], "ATTENTION")
+        self.assertEqual(
+            items[job_id]["match_rationale"], ["Percent match rationale"],
+        )
+        reviewed = self.client.put(
+            f"/profiles/{encoded_profile}/daily-review-inbox/{encoded_job}/decision",
+            json={
+                "status": "REVIEWED", "request_id": "percent-review-1",
+                "expected_profile_version": profile["version"],
+                "day": DAY, "timezone": ZONE,
+            },
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        self.assertEqual(reviewed.json()["status"], "REVIEWED")
+        events = self._decision_event_state()
+        self.assertEqual(len(events), 1)
+        self.assertEqual(
+            events[0][1],
+            identity("daily-review-inbox", profile_id, job_id),
+        )
+        profile_a_items = self._get("profile-a").json()["items"]
+        self.assertEqual(
+            [item["job_id"] for item in profile_a_items], ["job-1"],
+        )
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: NOW,
+        ))
+        self.client = TestClient(app)
+        reopened = self.client.get(
+            f"/profiles/{encoded_profile}/daily-review-inbox",
+            params={"day": DAY, "timezone": ZONE, "limit": 25},
+        )
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        self.assertEqual(
+            reopened.json()["cutoff_start"], "2026-12-14T06:00:00+00:00",
+        )
+        self.assertEqual(
+            reopened.json()["cutoff_end"], "2026-12-14T20:00:00+00:00",
+        )
+        self.assertEqual(reopened.json()["items"], [])
+        replay = self.client.put(
+            f"/profiles/{encoded_profile}/daily-review-inbox/{encoded_job}/decision",
+            json={
+                "status": "REVIEWED", "request_id": "percent-review-1",
+                "expected_profile_version": profile["version"],
+                "day": DAY, "timezone": ZONE,
+            },
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), reviewed.json())
+        self.assertEqual(self._decision_event_state(), events)
+
 
 if __name__ == "__main__":
     unittest.main()
