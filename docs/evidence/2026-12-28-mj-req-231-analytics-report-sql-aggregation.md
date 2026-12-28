@@ -1,11 +1,11 @@
 # MJ-REQ-231 / issue #232: bounded profile analytics reads and adversarial cardinality (PARTIAL)
 
-Refs #232. Tested executable source: `66f587662c052d5168c435b200658115e85c3305`
+Refs #232. Tested executable source: `3b7c9bf890f6bf64ec3623a38a01976236e2e832`
 (protected base `c12568c809948de3e22c791e58b0e5cd004dda6f`; earlier executable
-heads `a3961be00`, `4640047c3`, `23a998836`, `1eae00449`, `4f26f0978`). This
-record is documentation only; its commit does not alter executable or
-verification inputs. The requirement remains **PARTIAL** and issue #232 stays
-open.
+heads `f06368877`, `66f587662`, `a3961be00`, `4640047c3`, `23a998836`,
+`1eae00449`, `4f26f0978`). This record is documentation only; its commit does
+not alter executable or verification inputs. The requirement remains
+**PARTIAL** and issue #232 stays open.
 
 ## Resumed candidate and slices
 
@@ -73,11 +73,35 @@ confirmation count explicit instead of leaving a bare numerator:
   and adds `confirmations_reported_by_you_sample` with `numerator`,
   `denominator` (applications in the checked eligible newest-application
   sample), `total_applications` and `truncated`.
-- `attribution_note` now states the confirmation sample numerator and
-  denominator explicitly when truncated (`numerator X, denominator 10,000
-  applications (of M total)`) and states when the complete window was checked.
-  The sample count remains the number of active valid reports among sampled
-  applications; the excluded older applications are never implied to be zero.
+- `attribution_note` states the confirmation sample numerator and denominator
+  explicitly when truncated (`numerator X, denominator 10,000 applications (of M
+  total)`) and states when the complete window was checked. The sample count
+  remains the number of active valid reports among sampled applications; the
+  excluded older applications are never implied to be zero.
+
+Commit `f06368877406ac87385a7f0530a3637e700f99ac` bounds the large
+posting-consuming `/analytics/source-attribution` read path while keeping normal
+legacy response keys:
+
+- Candidate evidence is streamed in stable `(job_id, observed_at, id)` order
+  with SQL `LIMIT 50,001` and `yield_per=500`, and only deduplicated first
+  discovery times, route matches for profile application routes and selected
+  posting sources are retained instead of hydrating every historical candidate
+  row. `candidate_sample` reports `sampled`, exact `total_count` when truncated
+  and `truncated`.
+- The existing 5,000-job sample keeps stable `job_id` ordering, exact
+  `total_jobs`, `sampled_jobs` and `truncated`. Discovery-speed source rows are
+  capped to the top 100 deterministic sorted sources; `sources_total_count` and
+  `sources_truncated` are reported and the leader is computed before slicing.
+  Per-job tied first-discovery source labels are capped to 20 sorted names with
+  `sources_total_count` and `sources_truncated`.
+- Source label lookup is chunked in batches of 500 ids and application routes
+  are loaded before candidate streaming so only route-matching evidence is
+  accumulated. Existing keys and legacy page semantics stay intact.
+
+Commit `3b7c9bf890f6bf64ec3623a38a01976236e2e832` extends the disposable
+PostgreSQL stated-scale witness to request the real source-attribution endpoint
+and assert these bounds.
 
 ## Failing regressions before fixes
 
@@ -103,7 +127,7 @@ It now asserts exact rates `50.0` (2/4) and `25.0` (1/4), preserved
 confirmation/attribution sample disclosure, and a bounded SQL aggregate query
 containing `row_number() over` and `group by`.
 
-New sampled-confirmation regression:
+Sampled-confirmation regression:
 `tests/unit/test_analytics_report.py::AnalyticsReportTests::test_report_ties_sampled_confirmation_count_to_eligible_sample`.
 
 It seeds the same 10,001 bulk applications (10,004 total) and records valid user
@@ -118,6 +142,24 @@ After the fix it asserts `confirmations_reported_by_you` `1`,
 `total_applications` `10,004`, `truncated` true, and the explicit note sentence.
 Complete-window, tracking-sample and empty-profile tests also assert the new
 sample block.
+
+Bounded posting-attribution regressions in
+`tests/integration/test_source_attribution_analytics.py`:
+
+- `test_candidate_sample_is_bounded_with_truthful_counts` seeds 50,001 extra
+  candidate rows over the 10 fixture rows (total 50,011) on the fixture job.
+  Against baseline `66a8db3c9` it failed with `KeyError: 'candidate_sample'`
+  after the response hydrated all candidates; after `f06368877` it passes with
+  `candidate_sample` sampled `50,000`, total `50,011`, truncated true and a
+  captured candidate query containing `LIMIT`.
+- `test_fastest_discovery_sources_are_bounded_with_truthful_metadata` adds 100
+  observed named sources (103 total). Against baseline `66a8db3c9` it failed
+  with `AssertionError: 103 != 100`; after `f06368877` it returns the top 100 in
+  deterministic rank order with `sources_total_count` `103` and
+  `sources_truncated` true.
+- `test_job_tied_source_lists_are_bounded_with_truthful_metadata` adds 25 tied
+  sources to `job-tied` (27 tied labels) and asserts 20 sorted labels,
+  `sources_total_count` `27` and `sources_truncated` true.
 
 Companion regressions:
 `test_report_preserves_legacy_tracking_statuses_without_ownership_context`
@@ -134,26 +176,24 @@ remain green: `test_report_bounds_salary_distribution_rows_for_adversarial_metad
 ## Exact local checks
 
 Workspace interpreter was prepared with the protected
-`H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1` for the verified exact
-head (`3773c1df1...` on this slice; `e1275b64e...` and `8a9bd657e...` on the
-prior slices): Python 3.12.10 isolated venv, `pip check` clean.
+`H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1` for the verified
+starting head `66a8db3c9...`: Python 3.12.10 isolated venv, `pip check` clean.
 
-- `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_analytics_report.py`
-  -> `18 passed, 4 subtests passed in 15.20s`.
+- `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_source_attribution_analytics.py`
+  -> `5 passed in 9.63s`.
 - `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_analytics_report.py tests/integration/test_discovery_analytics_156.py tests/integration/test_user_confirmation_api_144.py tests/integration/test_company_source_view_scale_232.py tests/unit/test_mj_req_231_volume_harness.py`
-  -> `52 passed, 64 subtests passed in 42.20s`.
-- `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_scheduled_router_pipeline_156.py tests/integration/test_scheduled_continuous_pipeline_156.py tests/integration/test_scheduled_two_run_history_pending_156.py tests/integration/test_source_attribution_analytics.py`
-  -> `5 passed in 40.18s`.
-- `.venv/Scripts/python.exe -m py_compile services/analytics/report.py tests/unit/test_analytics_report.py`,
+  -> `52 passed, 64 subtests passed in 41.42s`.
+- `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_scheduled_router_pipeline_156.py tests/integration/test_scheduled_continuous_pipeline_156.py tests/integration/test_scheduled_two_run_history_pending_156.py tests/integration/test_source_attribution_analytics.py tests/integration/test_mj_req_155_connected_pipeline.py tests/integration/test_pipeline_review_bridge_156.py`
+  -> `13 passed in 57.16s`.
+- `.venv/Scripts/python.exe -m py_compile services/analytics/report.py services/analytics/source_attribution.py tests/unit/test_analytics_report.py tests/integration/test_source_attribution_analytics.py tests/integration/test_company_source_view_scale_232_postgres.py`,
   `git diff --check HEAD^ HEAD`, and the verification validators
   (`catalogue`, `progress validate`, `progress_dashboard --check`,
-  `commit_provenance --commit 66f587662...`) -> all PASS.
-- This response-shape slice introduces no SQL dialect change; the prior
-  `a3961be00` PostgreSQL dialect compilation of the probe, tracked-status
-  aggregate and legacy fallback SQL passed locally. No exact-head PostgreSQL
-  runtime witness was run: the prior `4640047c3` attempt OOM-killed the 512MiB
-  disposable container inside the existing test helper re-execution, so per the
-  dispatch instruction that fixture sequence was not repeated.
+  `commit_provenance`) -> all PASS for `f06368877`, `3b7c9bf89` and the final
+  docs-only evidence commit.
+- The exact-head executable `3b7c9bf890f6bf64ec3623a38a01976236e2e832` passed
+  the guarded disposable PostgreSQL scale witness described below; the fixture
+  replay helper was bounded instead of repeating the unbounded wrapper that hit
+  the 512MiB OOM.
 
 ## Guarded synthetic PostgreSQL scale witnesses
 
@@ -164,18 +204,37 @@ returning at most 100 rows. The salary head `23a998836` introduced no SQL dialec
 change and its PostgreSQL witness was NOT_RUN for lack of an admissible slot.
 Prior CI run on `8a9bd657e` passed Repository / policy and docs and CI / required.
 
-The application-bound head `4640047c3` was attempted under named `slot-1` lease
-(owner `task_ce4e5260d991`, dispatch `ctx_b4978ad09aec`, CPU samples 38/54/42,
-20.34 GiB free, 67% committed, 10-minute TTL, released 2026-12-28T14:14:31Z)
-against the existing stated-scale PostgreSQL fixture. The analytics request call
-returned before the existing test helper `_measure` failed at line 172 while
-re-executing captured SELECT statements: the 512MiB disposable container was
-OOM-killed (`server closed the connection unexpectedly`, `oom_killed=true`), so
-the test aborted before asserting the response. Per the dispatch instruction not
-to repeat the 512MiB OOM fixture, no further heavy PostgreSQL run was performed;
-the exact-head PostgreSQL runtime witness for this slice remains
-NOT_RUN/NOT_PROVEN. Raw log: `issue232-analytics-application-pg-r1-20261228.log`
-SHA-256 `0aa3c727aec10cd34b5d5a3767b02b77ae9baffff6d2289ad9a7e0f5754f8722`.
+The earlier application-bound head `4640047c3` attempt under a named slot hit a
+512MiB disposable-container OOM inside the existing `_measure` helper while it
+replayed every captured SELECT with an unbounded `SELECT COUNT(*) FROM
+(statement)` wrapper. For this slice the helper was bounded: replay runs in a
+transaction with `SET LOCAL work_mem = '4MB'`, `max_parallel_workers_per_gather =
+0` and `jit = off`, and analytics replay uses `SELECT 1 FROM (statement) AS
+measured LIMIT SCALE_SOURCES + 1` (101 rows) instead of the unbounded wrapper.
+No container or memory allocation was expanded and the unchanged OOM sequence
+was not repeated.
+
+On `f06368877` and then the exact test head `3b7c9bf89`, the modified
+stated-scale fixture passed under a fresh named `slot-1` lease (`task_812a18d91cee`,
+dispatch `ctx_a38d73566fd6`, CPU samples 59/68/46, 15.8 GiB free, 70% committed,
+started 2026-12-28T15:01:07Z, released 2026-12-28T15:01:32Z, test exit 0). The
+exact-head run completed in 21.52s and reported:
+
+- Counts: 100 companies, 10,000 jobs, 100,000 postings, 2,000 applications, 100
+  sources, 100,007 candidates; seed 8.9089s.
+- Profile analytics request: status 200, elapsed 4.0557s, 8 attribution
+  queries, maximum 100 attribution rows, `jobs_total` 10,000,
+  `applications_total` 2,000, 100 source rows and 100 company-source rows.
+- Source-attribution request: status 200, elapsed 1.6149s, 5,000 job rows with
+  stable ascending job ids, `candidate_sample` sampled 50,000 of 50,007
+  (truncated true), 100 discovery-speed source rows (total 100, not truncated),
+  coverage `total_jobs` 10,000 / `sampled_jobs` 5,000 / `first_discovered` 5,000
+  / `authoritative_posting` 0 / `application_source` 0.
+
+Raw exact-head log: `issue232-analytics-posting-pg-20261228.log` SHA-256
+`17c8de38fb41f8ad26a711889953fb9c37729b3390a07801405383257122d29c`; the earlier
+`f06368877` run log is `issue232-analytics-posting-pg-r1-20261228.log` SHA-256
+`41ad4cb0b9b835cb1026f251a48a9f36f7b86b1e0dfca714bc109c5d3b92d6ff`.
 
 ## Remaining gates and limitations
 
@@ -184,13 +243,17 @@ SHA-256 `0aa3c727aec10cd34b5d5a3767b02b77ae9baffff6d2289ad9a7e0f5754f8722`.
 - Application total, timeline, state counts, manual-attempt counts and
   tracking-status rates are exact and SQL-bounded; on datasets above 10,000
   in-window applications, confirmation count and attribution use the disclosed
-  bounded newest sample, with confirmation now carrying explicit numerator,
+  bounded newest sample, with confirmation carrying explicit numerator,
   denominator, total and truncation fields plus note disclosure. Exact
   confirmation aggregation remains intentionally not attempted because stored
-  payload validation is required by its contract. Salary distribution and source
-  attribution tables are capped at 100 rows with disclosure. Other application
-  modes, deep pagination, sustained browser/total process memory, sustained or
-  concurrent latency, and other posting-consuming views remain unproven.
+  payload validation is required by its contract. Salary distribution and profile
+  report source attribution tables are capped at 100 rows with disclosure.
+  `/analytics/source-attribution` is now bounded to 5,000 stable-ordered jobs,
+  50,000 source-ordered posting candidates, 100 sorted discovery-speed sources
+  and 20 tied source labels per job with truthful totals/truncation. Other
+  application modes, deep pagination, sustained browser/total process memory,
+  sustained or concurrent latency, and other posting-consuming views remain
+  unproven.
 - Timings are local disposable-container or SQLite observations, not an SLA or
   benchmark; hosted CI, pinned Docker Gitleaks via PR CI, automated DeepSeek
   first-pass review, independent non-author exact-head GO, unresolved-thread,
