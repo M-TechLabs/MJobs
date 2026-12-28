@@ -875,7 +875,7 @@
     },
     {
       "path": "tests/unit",
-      "sha256": "be1bfbd695df6201e0f15981ebb8ea683356f74882f1d43cb46b4ef06037ee4a"
+      "sha256": "02d8a265c679fafead5b475a3e1bcbc18acca3fba6e0f1bc4f8f996454d59fbc"
     },
     {
       "path": "tests/unit/test_application_adapter_contract.py",

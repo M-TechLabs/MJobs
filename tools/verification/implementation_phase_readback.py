@@ -335,26 +335,31 @@ def _validate_checks(value: Any, errors: list[str]) -> list[dict[str, str]]:
 
 def _validate_protected_receipts(
     root: Path, value: Any, errors: list[str]
-) -> tuple[list[dict[str, str]], set[str]]:
+) -> tuple[list[dict[str, str]], set[str], set[str]]:
     """Bind optional docs-only protected receipts by canonical bytes and safeguards."""
     if value is None:
-        return [], set()
+        return [], set(), set()
     if not isinstance(value, list):
         errors.append("ledger.protected_receipts must be a list")
-        return [], set()
+        return [], set(), set()
     normalized: list[dict[str, str]] = []
     seen_paths: set[str] = set()
     seen_ids: set[str] = set()
+    invalid_paths: set[str] = set()
     for index, row in enumerate(value):
         label = f"protected_receipts[{index}]"
         if not isinstance(row, dict) or set(row) != RECEIPT_KEYS:
             errors.append(f"{label} fields must be exactly path, sha256, evidence_id")
+            if isinstance(row, dict) and isinstance(row.get("path"), str):
+                invalid_paths.add(row["path"])
             continue
+        row_errors_start = len(errors)
         path, digest, evidence_id = row.get("path"), row.get("sha256"), row.get("evidence_id")
         path_ok = isinstance(path, str) and path not in seen_paths
         if isinstance(path, str):
             if path in seen_paths:
                 errors.append(f"{label}.path duplicates {path}")
+                invalid_paths.add(path)
             seen_paths.add(path)
         problem = _evidence_error(root, path)
         if problem:
@@ -372,20 +377,25 @@ def _validate_protected_receipts(
                 id_ok = False
             seen_ids.add(evidence_id)
         if not (path_ok and digest_ok and id_ok):
+            if isinstance(path, str):
+                invalid_paths.add(path)
             continue
         target = root.joinpath(*PurePosixPath(path).parts)
         if not target.is_file():
             errors.append(f"{label}.path must name a receipt file: {path}")
+            invalid_paths.add(path)
             continue
         try:
             raw = target.read_bytes()
         except OSError:
             errors.append(f"{label} receipt is unreadable: {path}")
+            invalid_paths.add(path)
             continue
         canonical = _canonical_evidence_bytes(raw)
         actual = hashlib.sha256(canonical).hexdigest()
         if actual != digest:
             errors.append(f"{label}.sha256 does not match receipt bytes: {path}")
+            invalid_paths.add(path)
             continue
         try:
             receipt = json.loads(
@@ -393,9 +403,11 @@ def _validate_protected_receipts(
             )
         except (UnicodeDecodeError, ValueError):
             errors.append(f"{label} receipt is not valid JSON: {path}")
+            invalid_paths.add(path)
             continue
         if not isinstance(receipt, dict):
             errors.append(f"{label} receipt must be a JSON object: {path}")
+            invalid_paths.add(path)
             continue
         checks = (
             (receipt.get("schema_version") == 1, f"{label} receipt schema_version must be 1"),
@@ -424,29 +436,35 @@ def _validate_protected_receipts(
                 f"{label} receipt safety must declare read-only verification, "
                 "no canonical file change and no publication"
             )
+        if len(errors) != row_errors_start:
+            invalid_paths.add(path)
         normalized.append({"path": path, "sha256": digest, "evidence_id": evidence_id})
-    return normalized, seen_paths
+    return normalized, seen_paths, invalid_paths
 
 
 def _validate_evidence_bindings(
     root: Path, value: Any, errors: list[str]
-) -> tuple[list[dict[str, str]], set[str]]:
+) -> tuple[list[dict[str, str]], set[str], set[str]]:
     """Require exact SHA-256 bindings so stale or unbound evidence fails closed."""
     if not isinstance(value, list):
         errors.append("ledger.evidence_bindings must be a list")
-        return [], set()
+        return [], set(), set()
     normalized: list[dict[str, str]] = []
     seen_paths: set[str] = set()
+    invalid_paths: set[str] = set()
     for index, row in enumerate(value):
         label = f"evidence_bindings[{index}]"
         if not isinstance(row, dict) or set(row) != EVIDENCE_BINDING_KEYS:
             errors.append(f"{label} fields must be exactly path, sha256")
+            if isinstance(row, dict) and isinstance(row.get("path"), str):
+                invalid_paths.add(row["path"])
             continue
         path, digest = row.get("path"), row.get("sha256")
         path_ok = isinstance(path, str) and path not in seen_paths
         if isinstance(path, str):
             if path in seen_paths:
                 errors.append(f"{label}.path duplicates {path}")
+                invalid_paths.add(path)
             seen_paths.add(path)
         else:
             errors.append(f"{label}.path must be a repository evidence path")
@@ -454,17 +472,23 @@ def _validate_evidence_bindings(
         if problem:
             errors.append(f"{label}.{problem}")
             path_ok = False
+            if isinstance(path, str):
+                invalid_paths.add(path)
         digest_ok = isinstance(digest, str) and bool(re.fullmatch(r"[0-9a-f]{64}", digest))
         if not digest_ok:
             errors.append(f"{label}.sha256 must be a 64-character lowercase SHA-256")
+            if isinstance(path, str):
+                invalid_paths.add(path)
         elif path_ok:
             actual, digest_problem = _evidence_digest(root, path)
             if digest_problem:
                 errors.append(f"{label}.{digest_problem}")
+                invalid_paths.add(path)
             elif actual != digest:
                 errors.append(f"{label} evidence is stale: {path}")
+                invalid_paths.add(path)
         normalized.append({"path": path, "sha256": digest})
-    return normalized, seen_paths
+    return normalized, seen_paths, invalid_paths
 
 
 def _validate_item(
@@ -575,6 +599,18 @@ def _missing_item(expected_criterion: str) -> dict[str, Any]:
     }
 
 
+def _missing_phase(spec_phase: dict[str, Any]) -> dict[str, Any]:
+    items = [_missing_item(expected) for expected in spec_phase["items"]]
+    counts = Counter(item["status"] for item in items)
+    return {
+        "letter": spec_phase["letter"],
+        "title": spec_phase["title"],
+        "disposition": "NOT_RUN",
+        "counts": {status: counts.get(status, 0) for status in STATUSES},
+        "items": items,
+    }
+
+
 def _phase_disposition(items: list[dict[str, Any]]) -> str:
     statuses = {item.get("status") for item in items}
     if "BLOCKED" in statuses:
@@ -664,10 +700,10 @@ def validate_readback(
     environment = _validate_environment(ledger.get("environment"), errors)
     dependencies = _validate_dependencies(ledger.get("open_dependencies"), errors)
     checks = _validate_checks(ledger.get("executed_checks"), errors)
-    protected_receipts, receipt_paths = _validate_protected_receipts(
+    protected_receipts, receipt_paths, invalid_receipt_paths = _validate_protected_receipts(
         root, ledger.get("protected_receipts"), errors
     )
-    evidence_bindings, binding_paths = _validate_evidence_bindings(
+    evidence_bindings, binding_paths, invalid_binding_paths = _validate_evidence_bindings(
         root, ledger.get("evidence_bindings"), errors
     )
     open_issue_ids = {
@@ -684,27 +720,18 @@ def validate_readback(
             f"ledger must contain exactly {len(spec_phases)} phases; found {len(raw_phases)}"
         )
     derived_phases: list[dict[str, Any]] = []
+    phase_error_flags: list[bool] = []
+    item_error_flags: list[list[bool]] = []
     for index, spec_phase in enumerate(spec_phases):
         letter = spec_phase["letter"]
         raw_phase = raw_phases[index] if index < len(raw_phases) else None
         phase_label = f"phase {letter}"
         if not isinstance(raw_phase, dict):
             errors.append(f"{phase_label} is missing or not an object")
-            placeholder_items = [
-                _missing_item(expected) for expected in spec_phase["items"]
-            ]
-            placeholder_counts = Counter(
-                item["status"] for item in placeholder_items
-            )
-            derived_phases.append({
-                "letter": letter,
-                "title": spec_phase["title"],
-                "disposition": "NOT_RUN",
-                "counts": {
-                    status: placeholder_counts.get(status, 0) for status in STATUSES
-                },
-                "items": placeholder_items,
-            })
+            placeholder = _missing_phase(spec_phase)
+            derived_phases.append(placeholder)
+            phase_error_flags.append(False)
+            item_error_flags.append([False] * len(placeholder["items"]))
             continue
         phase_errors_start = len(errors)
         if set(raw_phase) != PHASE_KEYS:
@@ -718,6 +745,10 @@ def validate_readback(
         raw_items = raw_phase.get("items")
         if not isinstance(raw_items, list):
             errors.append(f"{phase_label}.items must be a list")
+            placeholder = _missing_phase(spec_phase)
+            derived_phases.append(placeholder)
+            phase_error_flags.append(True)
+            item_error_flags.append([False] * len(placeholder["items"]))
             continue
         if len(raw_items) != len(spec_phase["items"]):
             errors.append(
@@ -725,19 +756,24 @@ def validate_readback(
                 f"found {len(raw_items)}"
             )
         derived_items: list[dict[str, Any]] = []
+        derived_item_errors: list[bool] = []
         for item_index, expected in enumerate(spec_phase["items"]):
             raw_item = raw_items[item_index] if item_index < len(raw_items) else None
             item_label = f"{phase_label} item {item_index + 1} ({expected})"
             if raw_item is None:
                 errors.append(f"{item_label} is missing")
                 derived_items.append(_missing_item(expected))
+                derived_item_errors.append(False)
                 continue
+            item_errors_start = len(errors)
             derived_items.append(_validate_item(
                 root, raw_item, expected, item_label, open_issue_ids, errors
             ))
+            derived_item_errors.append(len(errors) != item_errors_start)
         counts = Counter(item["status"] for item in derived_items)
         disposition = _phase_disposition(derived_items)
-        if len(errors) != phase_errors_start:
+        phase_had_error = len(errors) != phase_errors_start
+        if phase_had_error:
             disposition = "NOT_RUN"
         derived_phases.append({
             "letter": letter,
@@ -746,6 +782,8 @@ def validate_readback(
             "counts": {status: counts.get(status, 0) for status in STATUSES},
             "items": derived_items,
         })
+        phase_error_flags.append(phase_had_error)
+        item_error_flags.append(derived_item_errors)
 
     cited_evidence = {
         path
@@ -753,13 +791,37 @@ def validate_readback(
         for item in phase["items"]
         for path in item["evidence"]
     }
+    unbound_paths = cited_evidence - binding_paths
+    invalid_evidence_paths = (
+        set(invalid_binding_paths) | set(invalid_receipt_paths) | set(unbound_paths)
+    )
     for path in sorted(receipt_paths):
         if path not in cited_evidence:
             errors.append(f"protected receipt is not cited by any readback item: {path}")
-    for path in sorted(cited_evidence - binding_paths):
+    for path in sorted(unbound_paths):
         errors.append(f"evidence path is unbound: {path}")
     for path in sorted(binding_paths - cited_evidence):
         errors.append(f"evidence binding is not cited by any readback item: {path}")
+    for phase_index, phase in enumerate(derived_phases):
+        flags = item_error_flags[phase_index]
+        for item_index, item in enumerate(phase["items"]):
+            if item["status"] != "PASS":
+                continue
+            bad_binding = any(
+                path in invalid_evidence_paths for path in item["evidence"]
+            )
+            if bad_binding or flags[item_index]:
+                item["status"] = "NOT_RUN"
+                item["verification"] = "NOT_EXECUTED"
+                if not item.get("gap"):
+                    item["gap"] = "evidence binding is invalid or item validation failed"
+        counts = Counter(item["status"] for item in phase["items"])
+        phase["counts"] = {status: counts.get(status, 0) for status in STATUSES}
+        phase["disposition"] = (
+            "NOT_RUN"
+            if phase_error_flags[phase_index]
+            else _phase_disposition(phase["items"])
+        )
     status_counts = Counter(
         item["status"] for phase in derived_phases for item in phase["items"]
     )

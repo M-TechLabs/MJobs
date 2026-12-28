@@ -398,6 +398,114 @@ class PhaseReadbackCliTests(unittest.TestCase):
         self.assertEqual(result.returncode, 1, result.stdout + result.stderr)
         self.assertIn("must match MJ-REQ-NNN", result.stdout)
 
+    def test_corrupt_or_missing_scoped_binding_isolates_phase_and_keeps_later_readable(self) -> None:
+        from tools.verification.implementation_phase_readback import validate_readback
+
+        def all_pass_ledger() -> dict:
+            ledger = base_ledger()
+            ledger["phases"][0]["items"][1].pop("gap")
+            ledger["phases"][0]["items"][1].update(
+                status="PASS", verification="LOCAL_EXECUTED", evidence=["dir/child.txt"]
+            )
+            ledger["phases"][1]["items"][0].pop("gap")
+            ledger["phases"][1]["items"][0].pop("blocked_by")
+            ledger["phases"][1]["items"][0].update(
+                status="PASS", verification="LOCAL_EXECUTED", evidence=["dir/child.txt"]
+            )
+            return ledger
+
+        baseline = all_pass_ledger()
+        self.write_ledger(baseline)
+        report = validate_readback(self.root)
+        self.assertTrue(report["valid"])
+        self.assertTrue(report["complete"])
+
+        cases = {
+            "stale": (
+                lambda d: d["evidence_bindings"][0].update(sha256="0" * 64),
+                "evidence_bindings[0] evidence is stale: src/ok.py",
+            ),
+            "missing": (
+                lambda d: d.update(evidence_bindings=[
+                    row for row in d["evidence_bindings"] if row["path"] != "src/ok.py"
+                ]),
+                "evidence path is unbound: src/ok.py",
+            ),
+            "malformed row": (
+                lambda d: d["evidence_bindings"].__setitem__(
+                    0, {"path": "src/ok.py"}
+                ),
+                "evidence_bindings[0] fields must be exactly path, sha256",
+            ),
+        }
+        for name, (mutate, expected) in cases.items():
+            with self.subTest(name):
+                ledger = all_pass_ledger()
+                mutate(ledger)
+                self.write_ledger(ledger)
+                report = validate_readback(self.root)
+                self.assertFalse(report["valid"])
+                self.assertFalse(report["complete"])
+                self.assertIn(expected, report["errors"])
+                self.assertEqual(
+                    report["summary"]["counts"],
+                    {"PASS": 2, "PARTIAL": 0, "NOT_RUN": 1, "BLOCKED": 0},
+                )
+                self.assertEqual(
+                    report["summary"]["phase_dispositions"],
+                    {"PASS": 1, "PARTIAL": 0, "NOT_RUN": 1, "BLOCKED": 0},
+                )
+                affected = report["phases"][0]
+                self.assertEqual(affected["disposition"], "NOT_RUN")
+                self.assertEqual(affected["items"][0]["status"], "NOT_RUN")
+                self.assertEqual(affected["items"][0]["verification"], "NOT_EXECUTED")
+                self.assertIn(
+                    "evidence binding is invalid or item validation failed",
+                    affected["items"][0]["gap"],
+                )
+                self.assertEqual(affected["items"][1]["status"], "PASS")
+                later = report["phases"][1]
+                self.assertEqual(later["letter"], "B")
+                self.assertEqual(later["disposition"], "PASS")
+                self.assertEqual(later["items"][0]["status"], "PASS")
+
+                check = self.run_cli("--check", root=self.root)
+                self.assertEqual(check.returncode, 1, check.stdout + check.stderr)
+                self.assertIn("Phase readback validation: FAIL", check.stdout)
+                self.assertIn(expected, check.stdout)
+                incomplete = self.run_cli("--check", "--require-complete", root=self.root)
+                self.assertEqual(incomplete.returncode, 1, incomplete.stdout + incomplete.stderr)
+                self.assertIn("Phase readback validation: FAIL", incomplete.stdout)
+
+    def test_mixed_phase_status_status_and_exit_behavior(self) -> None:
+        from tools.verification.implementation_phase_readback import validate_readback
+
+        self.write_ledger(base_ledger())
+        report = validate_readback(self.root)
+        self.assertTrue(report["valid"])
+        self.assertFalse(report["complete"])
+        self.assertEqual(
+            report["summary"]["counts"],
+            {"PASS": 1, "PARTIAL": 1, "NOT_RUN": 0, "BLOCKED": 1},
+        )
+        self.assertEqual(
+            report["summary"]["phase_dispositions"],
+            {"PASS": 0, "PARTIAL": 1, "NOT_RUN": 0, "BLOCKED": 1},
+        )
+        self.assertEqual(
+            [phase["disposition"] for phase in report["phases"]],
+            ["PARTIAL", "BLOCKED"],
+        )
+
+        check = self.run_cli("--check", root=self.root)
+        self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
+        self.assertIn(
+            "PASS=1 PARTIAL=1 NOT_RUN=0 BLOCKED=1", check.stdout
+        )
+        incomplete = self.run_cli("--check", "--require-complete", root=self.root)
+        self.assertEqual(incomplete.returncode, 2, incomplete.stdout + incomplete.stderr)
+        self.assertIn("Phase readback incomplete", incomplete.stdout)
+
     def test_evidence_paths_fail_closed_on_traversal_absolute_and_duplicates(self) -> None:
         cases = {
             "traversal": (["../outside.py"], "must stay inside the repository"),
