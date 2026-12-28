@@ -277,21 +277,18 @@ def _legal_profile_changed(connection, application, *, allow_missing_pinned=Fals
     return current_legal is None or pinned_legal != current_legal
 
 
-def _approved_fact_values(connection, profile_id, version, fact_ids=None):
+def _profile_fact_rows(connection, profile_id, version):
     if not isinstance(version, str) or not version:
         return None
     if not connection.dialect.has_table(connection, m.facts.name):
         return []
-    query = select(
-        m.facts.c.fact_id, m.facts.c.kind, m.facts.c.text, m.facts.c.source,
+    return list(connection.execute(select(
+        m.facts.c.id, m.facts.c.fact_id, m.facts.c.kind, m.facts.c.text, m.facts.c.source,
         m.facts.c.verified, m.facts.c.user_approved, m.facts.c.confidence,
     ).where(
         m.facts.c.profile_id == profile_id,
         m.facts.c.version == version,
-    )
-    if fact_ids is not None:
-        query = query.where(m.facts.c.fact_id.in_(fact_ids))
-    return list(connection.execute(query).mappings())
+    )).mappings())
 
 
 def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
@@ -310,10 +307,10 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
         current_version = _current_profile_version(connection, profile_id)
     if current_version == pinned_version:
         return False
-    pinned = _approved_fact_values(connection, profile_id, pinned_version, wanted)
-    if not pinned:
+    pinned = _profile_fact_rows(connection, profile_id, pinned_version)
+    if pinned is None:
         return False
-    current = _approved_fact_values(connection, profile_id, current_version)
+    current = _profile_fact_rows(connection, profile_id, current_version)
     if current is None:
         return True
 
@@ -334,18 +331,22 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
         # approved value itself must still be present.
         return text
 
-    current_approved = {}
-    for row in current:
-        value = approved(row)
-        if value is not None:
-            current_approved[value] = current_approved.get(value, 0) + 1
-    for row in pinned:
-        value = approved(row)
-        if value is None:
-            continue
-        if current_approved.get(value, 0) <= 0:
+    pinned_approved = [
+        row for row in pinned
+        if (row["fact_id"] in wanted or row["id"] in wanted)
+        and approved(row) is not None
+    ]
+    if not pinned_approved:
+        return False
+    for pinned_row in pinned_approved:
+        identities = {pinned_row["fact_id"], pinned_row["id"]}
+        candidates = [
+            row for row in current if row["fact_id"] in identities
+        ]
+        if not any(
+            approved(row) == pinned_row["text"] for row in candidates
+        ):
             return True
-        current_approved[value] -= 1
     return False
 
 
