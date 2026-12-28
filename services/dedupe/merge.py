@@ -40,6 +40,15 @@ _JOB_REFERENCE_TABLES = {
     *PINNED_ARTIFACT_TABLES,
 }
 _USER_AUDIT_PREFIXES = ("job-tracking", "job-task-list", "daily-review-inbox")
+_ROUTE_PREFERENCE_ACTION = "APPLICATION_ROUTE_PREFERENCE"
+_ROUTE_AUTHORITY_RANK = {
+    "UNKNOWN": 0,
+    "AGGREGATOR": 10,
+    "TRUSTED_INTEGRATED_BOARD": 15,
+    "DIRECT_EMPLOYER": 20,
+    "VERIFIED_ATS": 30,
+    "VERIFIED_EMPLOYER": 40,
+}
 
 
 def _check_supported_references():
@@ -197,6 +206,63 @@ def _merge_ai_history(connection, keep, drop):
                     job_id=keep))
 
 
+def _preferred_route_identities(connection, company_id):
+    """Return currently user-preferred route identities for one company."""
+    rows = connection.execute(select(
+        m.audit.c.entity_id, m.audit.c.payload, m.audit.c.timestamp, m.audit.c.id,
+    ).where(
+        m.audit.c.action == _ROUTE_PREFERENCE_ACTION,
+        m.audit.c.payload["company_id"].as_string() == company_id,
+    ).order_by(m.audit.c.timestamp, m.audit.c.id)).mappings()
+    latest = {}
+    for row in rows:
+        payload = row["payload"]
+        if not isinstance(payload, dict) or payload.get("company_id") != company_id:
+            continue
+        provider, tenant = payload.get("provider"), payload.get("tenant")
+        if not isinstance(provider, str) or not isinstance(tenant, str):
+            continue
+        latest[(row["entity_id"], (provider, tenant))] = payload.get("preferred") is True
+    return {identity for (_, identity), preferred in latest.items() if preferred}
+
+
+def _resolution_route(connection, company_id, keep_routes, drop_routes):
+    """Choose one existing route for canonical value resolution.
+
+    ``resolve_job_values`` requires either a collector-owned route whose id is
+    the job id or exactly one saved route. A surviving job with opaque route
+    ids may have several routes, including a user-preferred one; expose the
+    user-preferred/active/most-authoritative route while the others are
+    restored and the loser's routes attached afterwards.
+    """
+    candidates = list(keep_routes) or list(drop_routes)
+    if not candidates:
+        return None
+    preferred = _preferred_route_identities(connection, company_id)
+    matching = [
+        row for row in candidates
+        if (row.get("provider"), row.get("tenant")) in preferred
+    ]
+    if matching:
+        candidates = matching
+    route_ids = [row["id"] for row in candidates]
+    in_use = set(connection.execute(select(m.applications.c.route_id).where(
+        m.applications.c.route_id.in_(route_ids))).scalars())
+    if not in_use:
+        in_use = set(connection.execute(select(m.application_route_choices.c.route_id).where(
+            m.application_route_choices.c.route_id.in_(route_ids))).scalars())
+    active = [row for row in candidates if row["id"] in in_use]
+    if active:
+        candidates = active
+    from services.dedupe.routes import qualify_route_authority
+    qualified = qualify_route_authority(
+        connection, [dict(row) for row in candidates])
+    return max(zip(candidates, qualified), key=lambda pair: (
+        _ROUTE_AUTHORITY_RANK.get(str(pair[1].get("authority") or "UNKNOWN"), 0),
+        str(pair[0]["id"]),
+    ))[0]
+
+
 def _combine_review_rows(existing, incoming):
     result = dict(existing)
     left_decision = existing.get("decision")
@@ -321,6 +387,7 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
     left, right = candidate_ids
     if locked[left]["company_id"] != locked[right]["company_id"]:
         raise ValueError("DUPLICATE_MERGE_COMPANY_MISMATCH")
+    company_id = locked[left]["company_id"]
     pinned = _pinned_jobs(connection, (left, right))
     if pinned == {left, right}:
         raise ValueError("DUPLICATE_MERGE_USER_DATA_CONFLICT")
@@ -336,24 +403,14 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
 
     moved_postings = list(connection.execute(select(m.postings.c.id).where(
         m.postings.c.job_id == drop)).scalars())
-    keep_route_ids = list(connection.execute(select(m.routes.c.id).where(
-        m.routes.c.job_id == keep)).scalars())
-    drop_route_ids = list(connection.execute(select(m.routes.c.id).where(
-        m.routes.c.job_id == drop)).scalars())
-    moved_routes = len(drop_route_ids)
-    # Canonical value resolution expects one collector-owned route whose id is
-    # the job id, a single route, or one exact verified-ATS route. Surviving
-    # jobs can legitimately carry opaque route ids (manual captures, discovered
-    # routes). Keep the survivor's own routes visible during resolution and
-    # attach the loser's preserved routes immediately after, before deletion.
-    defer_drop_routes = bool(keep_route_ids) and keep not in keep_route_ids and (
-        len(keep_route_ids) + len(drop_route_ids) > 1)
+    keep_routes = [dict(row) for row in connection.execute(select(m.routes).where(
+        m.routes.c.job_id == keep)).mappings()]
+    drop_routes = [dict(row) for row in connection.execute(select(m.routes).where(
+        m.routes.c.job_id == drop)).mappings()]
+    moved_routes = len(drop_routes)
     moved_applications = connection.execute(select(func.count()).select_from(
         m.applications).where(m.applications.c.job_id == drop)).scalar_one()
 
-    if not defer_drop_routes:
-        connection.execute(update(m.routes).where(
-            m.routes.c.job_id == drop).values(job_id=keep))
     connection.execute(update(m.postings).where(
         m.postings.c.job_id == drop).values(job_id=keep))
     connection.execute(update(m.job_lifecycle_observations).where(
@@ -386,10 +443,28 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
             m.postings, m.postings.c.id == m.posting_value_candidates.c.posting_id)
     ).where(m.postings.c.job_id == keep)).scalar_one()
     if has_candidates:
-        resolve_job_values(connection, keep, at=at, seen_at=at, profile=None)
+        if any(row["id"] == keep for row in keep_routes):
+            connection.execute(update(m.routes).where(
+                m.routes.c.job_id == drop).values(job_id=keep))
+            resolve_job_values(connection, keep, at=at, seen_at=at, profile=None)
+        else:
+            representative = _resolution_route(
+                connection, company_id, keep_routes, drop_routes)
+            if representative is None:
+                resolve_job_values(connection, keep, at=at, seen_at=at, profile=None)
+            else:
+                # Keep only the representative route visible to canonical
+                # resolution; restore every survivor route and attach the
+                # loser's routes immediately after resolution.
+                connection.execute(update(m.routes).where(
+                    m.routes.c.job_id == keep).values(job_id=drop))
+                connection.execute(update(m.routes).where(
+                    m.routes.c.id == representative["id"]).values(job_id=keep))
+                resolve_job_values(connection, keep, at=at, seen_at=at, profile=None)
+                connection.execute(update(m.routes).where(
+                    m.routes.c.job_id == drop).values(job_id=keep))
     else:
         resolve_lifecycle(connection, keep)
-    if defer_drop_routes:
         connection.execute(update(m.routes).where(
             m.routes.c.job_id == drop).values(job_id=keep))
     connection.execute(delete(m.jobs).where(m.jobs.c.id == drop))

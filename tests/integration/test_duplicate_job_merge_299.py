@@ -18,6 +18,7 @@ from services.dedupe.reviews import (
     record_review_decision,
     save_review_candidate,
 )
+from services.dedupe.route_trust import set_preferred_application_route
 from services.discovery.company_feed import import_company_feed_jobs
 from services.documents.generate import prepare
 from services.tracking.jobs import add_job_note, read_job_tracking, set_job_disposition
@@ -284,6 +285,108 @@ class _DuplicateMergeFixture(unittest.TestCase):
         self.assertEqual(resolution["authority"], "VERIFIED_EMPLOYER")
         self.assertFalse(resolution["route_review_required"])
 
+    def _preferred_route_merge_proof(self):
+        employer_job, aggregator_job = self._collect_duplicates()
+        with self.store.engine.begin() as connection:
+            connection.execute(m.routes.update().where(
+                m.routes.c.job_id == employer_job).values(id="route-employer"))
+            connection.execute(m.routes.insert().values(
+                id="route-extra",
+                job_id=employer_job,
+                company_id="company",
+                provider="rss",
+                tenant="extra",
+                requisition="req-123",
+                url="https://extra.example/apply",
+            ))
+            posting_ids = sorted(row["id"] for row in connection.execute(
+                select(m.postings.c.id)).mappings())
+        set_preferred_application_route(
+            self.store, "fixture", "company", "route-employer", True,
+            "preferred-route-retained",
+        )
+        application_id = prepare(
+            self.store, employer_job, "fixture", self.root,
+            route_mode="THIS_ROUTE", route_id="route-employer",
+        )
+        review = save_review_candidate(
+            self.store, aggregator_job, employer_job, 0.87, {"reason": "POSSIBLE"},
+        )
+        with TestClient(self._api()) as client:
+            response = client.put(
+                f"/duplicate-reviews/{review['id']}", json={"action": "MERGE"},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            body = response.json()
+            self.assertEqual(body["merged_into_job_id"], employer_job)
+            self.assertEqual(body["merge"]["routes_moved"], 1)
+            self.assertEqual(body["merge"]["postings_moved"], 1)
+            routes_response = client.get(
+                f"/jobs/{employer_job}/routes", params={"profile_id": "fixture"},
+            )
+            self.assertEqual(routes_response.status_code, 200, routes_response.text)
+            route_payload = routes_response.json()
+        aliases = {
+            route["id"]: route
+            for option in route_payload["all_options"]
+            for route in option["aliases"]
+        }
+        self.assertEqual(set(aliases),
+                         {"route-employer", "route-extra", aggregator_job})
+        self.assertTrue(aliases["route-employer"]["preferred_by_profile"])
+        self.assertFalse(aliases["route-extra"]["preferred_by_profile"])
+        self.assertEqual(route_payload["distinct_count"], 2)
+        selected = {
+            option["underlying_key"]: option["preferred_route"]["id"]
+            for option in route_payload["selected"]
+        }
+        self.assertEqual(selected["employer:company:req-123"], "route-employer")
+        self.assertEqual(selected["employer:company:listing-999"], aggregator_job)
+        self.assertEqual(len(route_payload["source_records"]), 2)
+        self.assertEqual(
+            {row["posting_id"] for row in route_payload["source_records"]},
+            set(posting_ids),
+        )
+        self._reopen()
+        with TestClient(self._api()) as client:
+            replay = client.put(
+                f"/duplicate-reviews/{review['id']}", json={"action": "MERGE"},
+            )
+            self.assertEqual(replay.status_code, 200, replay.text)
+            self.assertEqual(replay.json()["merged_into_job_id"], employer_job)
+            replay_routes = client.get(
+                f"/jobs/{employer_job}/routes", params={"profile_id": "fixture"},
+            )
+            self.assertEqual(replay_routes.status_code, 200, replay_routes.text)
+            replay_aliases = {
+                route["id"]: route
+                for option in replay_routes.json()["all_options"]
+                for route in option["aliases"]
+            }
+        self.assertTrue(replay_aliases["route-employer"]["preferred_by_profile"])
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+        self.assertEqual(self.store.count("job_postings"), 2)
+        self.assertEqual(self.store.count("application_routes"), 3)
+        self.assertEqual(self.store.count("applications"), 1)
+        job = self.store.job(employer_job, "fixture")
+        self.assertEqual(job["title"], "Python Developer")
+        self.assertEqual({posting["raw"]["guid"] for posting in job["postings"]},
+                         {"req-123", "listing-999"})
+        self.assertEqual({route["id"] for route in job["routes"]},
+                         {"route-employer", "route-extra", aggregator_job})
+        resolution = job["attributes"]["source_resolution"]
+        self.assertEqual(resolution["authority"], "VERIFIED_EMPLOYER")
+        self.assertFalse(resolution["route_review_required"])
+        application = self.store.application(application_id)
+        self.assertEqual(application["job_id"], employer_job)
+        self.assertEqual(application["route_id"], "route-employer")
+        self.assertEqual(
+            prepare(self.store, employer_job, "fixture", self.root,
+                    route_mode="THIS_ROUTE", route_id="route-employer"),
+            application_id,
+        )
+        self.assertEqual(self.store.count("applications"), 1)
+
 
 class DuplicateJobMerge299Tests(_DuplicateMergeFixture):
     def test_merge_preserves_source_priority_routes_applications_and_durable_readback(self):
@@ -318,6 +421,9 @@ class DuplicateJobMerge299Tests(_DuplicateMergeFixture):
 
     def test_merge_preserves_routes_with_opaque_ids_and_source_resolution(self):
         self._opaque_route_merge_proof()
+
+    def test_merge_preserves_preferred_route_and_posting_identity_after_replay(self):
+        self._preferred_route_merge_proof()
 
     def test_merge_remaps_and_combines_related_review_pairs(self):
         employer_job, aggregator_job = self._collect_duplicates()
@@ -529,6 +635,9 @@ class DuplicateJobMerge299PostgresTests(_DuplicateMergeFixture):
 
     def test_postgres_merge_preserves_routes_with_opaque_ids_and_source_resolution(self):
         self._opaque_route_merge_proof()
+
+    def test_postgres_merge_preserves_preferred_route_and_posting_identity_after_replay(self):
+        self._preferred_route_merge_proof()
 
     def test_postgres_concurrent_merges_serialize_without_deadlock_or_duplicate_audit(self):
         import threading
