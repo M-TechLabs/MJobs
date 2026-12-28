@@ -225,13 +225,15 @@ def test_actual_socket_probe_outcomes_persist_after_api_and_sqlite_reopen(caplog
                     assert connection._PROBE_TIMEOUT_SECONDS == 8.0
                     if mode == "headers":
                         # Only the deliberate network-timeout negative gets a
-                        # short budget. Finish cold CA/client setup first so it
-                        # cannot satisfy this oracle without touching a socket.
+                        # short but not tight budget. Finish cold CA/client setup
+                        # first so it cannot satisfy this oracle without touching
+                        # a socket; 1.5s still times out mid-trickle while leaving
+                        # headroom for bounded pre-header scheduling/loopback DNS.
                         prepared = client_factory(
                             trust_env=False, timeout=httpx.Timeout(8.0), follow_redirects=False)
                         controls.callback(prepared.close)
                         selected_factory = lambda **_kwargs: prepared
-                        controls.enter_context(patch.object(connection, "_PROBE_TIMEOUT_SECONDS", .25))
+                        controls.enter_context(patch.object(connection, "_PROBE_TIMEOUT_SECONDS", 1.5))
                     # Positive/rejected API cases use the production eight-second
                     # budget, including client initialization. The independent
                     # default-cap socket test still executes that actual deadline.
