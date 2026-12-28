@@ -1703,6 +1703,155 @@ tasks.execute_operation(sys.argv[2])
             }),
         ])
 
+    def test_saved_receipt_checkpoint_refuses_later_generic_progress(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == self.application_id,
+            ).values(target="REAL"))
+        path = f"/profiles/fixture/applications/{self.application_id}/form-reviews"
+        request_id = "cancel-008-progress-after-receipt"
+        with TestClient(create_app(
+            self.store, self.origin, self.root, operation_mode="FIXTURE",
+        )) as client:
+            queued = client.post(path, json={"request_id": request_id})
+            self.assertEqual(queued.status_code, 202, queued.text)
+            operation_id = queued.json()["operation_id"]
+
+        claimed = claim(self.store, operation_id)
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed["attempt_count"], 1)
+        # Genuine pre-receipt progress remains accepted and monotonic.
+        self.assertTrue(record_running_operation_progress(
+            self.store, operation_id, attempt_count=1,
+            current_step="PERSISTING", progress=10,
+        ))
+        parser = Mock(return_value=deepcopy(SAFE_ANALYSIS))
+        with patch("workers.application_form_review.analyze_application_form",
+                   parser):
+            committed = handle_form_review(
+                self.store, claimed,
+                fetch_html=lambda _url: (
+                    "<form><input type='email' name='email'></form>"
+                ),
+                check=lambda: None,
+            )
+        self.assertEqual(committed["status"], "REVIEW_REQUIRED")
+        self.assertEqual(parser.call_count, 1)
+
+        with self.store.engine.connect() as connection:
+            checkpointed = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+        self.assertEqual(checkpointed["state"], "RUNNING")
+        self.assertEqual(checkpointed["attempt_count"], 1)
+        self.assertEqual(checkpointed["current_step"], "FINALIZING")
+        self.assertEqual(checkpointed["progress"], 95)
+        self.assertFalse(checkpointed["cancel_requested"])
+        self.assertIsNone(checkpointed["error"])
+        self.assertIsNone(checkpointed["completed_at"])
+        self.assertIsNotNone(checkpointed["lease_expires_at"])
+
+        replay_fetch = Mock(side_effect=AssertionError("receipt replay must not fetch"))
+        self.assertEqual(handle_form_review(
+            self.store, claimed, fetch_html=replay_fetch, check=lambda: None,
+        ), committed)
+        replay_fetch.assert_not_called()
+        self.assertEqual(parser.call_count, 1)
+        events = self._audit_events(self.store, operation_id)
+        self.assertEqual(len(events), 1)
+        params = checkpointed["params"]
+        self.assertEqual(events[0]["payload"], {
+            "operation_id": operation_id,
+            "request_id": params["request_id"],
+            "input_fingerprint": params["input_fingerprint"],
+            "profile_id": "fixture",
+            "route_id": self.route_id,
+            "provider": "greenhouse",
+            "analysis": deepcopy(SAFE_ANALYSIS),
+            "source_precedence": SOURCE_DATA_AVAILABLE,
+            "ocr": None,
+        })
+        audit_before = self._operation_audit_events(self.store, operation_id)
+        self.assertEqual(audit_before, [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+            ("OPERATION_PROGRESS_UPDATED", {
+                "state": "RUNNING", "current_step": "PERSISTING",
+                "progress": 10, "retry_count": 0,
+            }),
+        ])
+        # Same-attempt generic progress requests after the saved receipt must
+        # not demote the FINALIZING checkpoint or alter its monotonic progress.
+        for step, progress in (
+            ("PREPARING", 95), ("PERSISTING", 96), ("FINALIZING", 99),
+        ):
+            self.assertFalse(record_running_operation_progress(
+                self.store, operation_id, attempt_count=1,
+                current_step=step, progress=progress,
+            ))
+        # A stale/noncurrent attempt is fenced as well.
+        self.assertFalse(record_running_operation_progress(
+            self.store, operation_id, attempt_count=2,
+            current_step="FINALIZING", progress=100,
+        ))
+        with self.store.engine.connect() as connection:
+            preserved = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+        self.assertEqual(preserved["state"], "RUNNING")
+        self.assertEqual(preserved["attempt_count"], 1)
+        self.assertEqual(preserved["current_step"], "FINALIZING")
+        self.assertEqual(preserved["progress"], 95)
+        self.assertEqual(
+            self._operation_audit_events(self.store, operation_id), audit_before,
+        )
+        self.assertEqual(self._audit_events(self.store, operation_id), events)
+
+        self._expire_lease(operation_id)
+        reopened = self._reopen_store()
+        self.assertEqual(recover_expired(reopened), 1)
+        with reopened.engine.connect() as connection:
+            completed = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+        self.assertEqual(completed["state"], "COMPLETED")
+        self.assertIsNone(completed["error"])
+        self.assertFalse(completed["cancel_requested"])
+        self.assertEqual(completed["progress"], 100)
+        self.assertEqual(completed["current_step"], "COMPLETED")
+        self.assertEqual(completed["recovery_metadata"], {"action": "NONE"})
+        self.assertEqual(completed["attempt_count"], 1)
+        self.assertIsNone(completed["lease_expires_at"])
+        self.assertIsNotNone(completed["completed_at"])
+        self.assertEqual(self._operation_audit_events(reopened, operation_id), [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+            ("OPERATION_PROGRESS_UPDATED", {
+                "state": "RUNNING", "current_step": "PERSISTING",
+                "progress": 10, "retry_count": 0,
+            }),
+            ("LEASE_RECOVERY", {
+                "state": "COMPLETED", "error": None, "attempt_count": 1,
+            }),
+        ])
+        self.assertEqual(self._audit_events(reopened, operation_id), events)
+        self.assertFalse(record_running_operation_progress(
+            reopened, operation_id, attempt_count=1,
+            current_step="PERSISTING", progress=99,
+        ))
+        with TestClient(create_app(
+            reopened, self.origin, self.root, operation_mode="FIXTURE",
+        )) as client:
+            readback = client.get(f"{path}/{request_id}")
+            self.assertEqual(readback.status_code, 200, readback.text)
+            body = readback.json()
+            self.assertEqual(body["state"], "COMPLETED")
+            self.assertEqual(body["analysis"], deepcopy(SAFE_ANALYSIS))
+            self.assertEqual(body["source_precedence"], SOURCE_DATA_AVAILABLE)
+            self.assertIsNone(body["ocr"])
+            latest = client.get(f"{path}/latest")
+            self.assertEqual(latest.status_code, 200, latest.text)
+            self.assertEqual(latest.json(), body)
+        self.assertEqual(self._audit_events(reopened, operation_id), events)
+
 
 if __name__ == "__main__":
     unittest.main()
