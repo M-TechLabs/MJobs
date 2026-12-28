@@ -28,6 +28,16 @@ _REVIEW_IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 _FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
 _MAX_PREFLIGHT_ROWS = 200
 _MAX_QUESTION_LABEL = 300
+_MAPPING_REQUIREMENT_KEYS = (
+    "fact_ids", "answer_ids", "profile_paths", "document_kinds",
+    "application_context",
+)
+_CONFIDENCE_MAPPING_KEYS = frozenset({
+    "question_id", "field_id", "question", "label",
+    *_MAPPING_REQUIREMENT_KEYS,
+    "metadata_provider", "metadata_tenant", "metadata_requisition",
+    "metadata_revision",
+})
 _ANSWER_REVIEW_KEYS = frozenset({
     "question_id", "fingerprint", "reason", "review_required",
 })
@@ -126,13 +136,15 @@ def field_classification_confidence_acceptable(
     return True
 
 
-def _ordinary_mock_confidence_contract() -> tuple[frozenset[str], frozenset[str]]:
+def _ordinary_mock_confidence_contract() -> tuple[
+        frozenset[str], frozenset[str], dict[str, dict[str, list[str]]]]:
     """Return the bounded ordinary-mock question and stage identity contract."""
     from services.applications.form_classification_receipts import (
         _CONDITIONAL_QUESTION_ABSENCE,
         _MOCK_STAGE_IDENTITIES,
         _OPTIONAL_QUESTION_ABSENCE,
         _QUESTION_CONTROLS,
+        _QUESTION_REQUIREMENTS,
     )
 
     question_ids = (
@@ -140,7 +152,24 @@ def _ordinary_mock_confidence_contract() -> tuple[frozenset[str], frozenset[str]
         | frozenset(_OPTIONAL_QUESTION_ABSENCE)
         | frozenset(_CONDITIONAL_QUESTION_ABSENCE)
     )
-    return question_ids, frozenset(_MOCK_STAGE_IDENTITIES)
+    expected_requirements: dict[str, dict[str, list[str]]] = {}
+    for question_id in question_ids:
+        expected = {key: [] for key in _MAPPING_REQUIREMENT_KEYS}
+        supplied = _QUESTION_REQUIREMENTS.get(question_id)
+        if supplied is None:
+            supplied = {
+                "optional_note": {"answer_ids": ["optional_note"]},
+                "region": {"answer_ids": ["state"]},
+            }.get(question_id, {})
+        for key, values in supplied.items():
+            if key in expected:
+                expected[key] = list(values)
+        expected_requirements[question_id] = expected
+    return (
+        question_ids,
+        frozenset(_MOCK_STAGE_IDENTITIES),
+        expected_requirements,
+    )
 
 
 def _preflight_mappings_valid(mappings: object) -> bool:
@@ -191,14 +220,25 @@ def preflight_questions_resolved(preflight: object) -> bool:
             and isinstance(preflight["mappings"], list)
             and ("min_field_classification_confidence" in preflight
                  or "field_confidences" in preflight)):
-        expected_questions, expected_identities = _ordinary_mock_confidence_contract()
-        mapping_identities = {
-            row.get("question_id")
-            if row.get("question_id") is not None
-            else row.get("field_id")
-            for row in preflight["mappings"]
-            if isinstance(row, Mapping)
-        }
+        (
+            expected_questions,
+            expected_identities,
+            expected_requirements,
+        ) = _ordinary_mock_confidence_contract()
+        mapping_identities = set()
+        for row in preflight["mappings"]:
+            if not isinstance(row, Mapping):
+                return False
+            identifier = (
+                row.get("question_id")
+                if row.get("question_id") is not None
+                else row.get("field_id")
+            )
+            if not isinstance(identifier, str) or not set(row) <= _CONFIDENCE_MAPPING_KEYS:
+                return False
+            if {key: row.get(key, []) for key in _MAPPING_REQUIREMENT_KEYS} != expected_requirements.get(identifier):
+                return False
+            mapping_identities.add(identifier)
         if mapping_identities != expected_questions:
             return False
         if "field_confidences" in preflight and not (

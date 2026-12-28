@@ -355,6 +355,11 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
         def rename_field(confidences, old, new):
             confidences[new] = confidences.pop(old)
 
+        def change_requirements(payload, question_id, **changes):
+            for mapping in payload["mappings"]:
+                if mapping.get("question_id") == question_id:
+                    mapping.update(copy.deepcopy(changes))
+
         cases = (
             ("remove-mapping-email",
              lambda payload: remove_question(payload, "email")),
@@ -381,6 +386,35 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             ("rename-field-confidence-email",
              lambda payload: rename_field(
                  payload["field_confidences"], "email", "email_old",
+             )),
+            ("optional-note-target-changed",
+             lambda payload: change_requirements(
+                 payload, "optional_note", answer_ids=["remote"],
+             )),
+            ("optional-note-extra-target",
+             lambda payload: change_requirements(
+                 payload, "optional_note",
+                 answer_ids=["optional_note", "remote"],
+             )),
+            ("region-target-changed",
+             lambda payload: change_requirements(
+                 payload, "region", answer_ids=["country"],
+             )),
+            ("region-extra-target",
+             lambda payload: change_requirements(
+                 payload, "region", profile_paths=["name"],
+             )),
+            ("required-email-target-changed",
+             lambda payload: change_requirements(
+                 payload, "email", profile_paths=["name"],
+             )),
+            ("required-application-id-target-removed",
+             lambda payload: change_requirements(
+                 payload, "application-id", application_context=[],
+             )),
+            ("optional-note-unknown-target-key",
+             lambda payload: change_requirements(
+                 payload, "optional_note", target_identity="remote",
              )),
         )
         for label, mutate in cases:
@@ -625,6 +659,20 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             {"min_field_classification_confidence": 90.0},
             minimum_confidence=float("nan"),
         ))
+        mapped = {"field_confidences": {"name": 95.0, "email": 95.0}}
+        self.assertTrue(field_classification_confidence_acceptable(
+            mapped, expected_identities={"name", "email"},
+        ))
+        for expected_identities in (
+            {"name"},
+            {"name", "email", "remote"},
+            "name",
+            set(),
+        ):
+            with self.subTest(expected_identities=expected_identities):
+                self.assertFalse(field_classification_confidence_acceptable(
+                    mapped, expected_identities=expected_identities,
+                ))
 
     def test_document_policy_rejects_unbound_or_malformed_evidence(self):
         documents = [{
