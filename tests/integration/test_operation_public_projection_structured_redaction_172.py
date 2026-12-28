@@ -505,6 +505,77 @@ class OperationPublicStructuredRedactionTests(unittest.TestCase):
                 self.assertEqual(response.json()["error_category"],
                                  operation_error_category(code))
 
+    def test_worker_produced_safe_operation_errors_are_preserved_across_readbacks(self):
+        identifier = "worker-safe-errors-172"
+        request_id = f"request-{identifier}"
+        self._insert(identifier)
+        safe_codes = (
+            "BOOTSTRAP_RATE_BUDGET_INCOMPATIBLE",
+            "HTTP_STATUS_BLOCKED",
+            "COMPANY_CAREERS_LINK_UNPROVEN",
+        )
+        for code in safe_codes:
+            with self.subTest(code=code):
+                with self.store.engine.begin() as connection:
+                    connection.execute(m.operations.update().where(
+                        m.operations.c.id == identifier).values(error=code))
+                before = self._rows(identifier)
+                responses = {
+                    "detail": self.client.get(f"/operations/{identifier}"),
+                    "list": self.client.get("/operations", params={"profile_id": "fixture"}),
+                    "request": self.client.get(
+                        "/operations", params={"profile_id": "fixture", "request_id": request_id}),
+                    "dead_letter": self.client.get(
+                        "/operations/dead-letter-queue", params={"profile_id": "fixture"}),
+                }
+                for label, response in responses.items():
+                    with self.subTest(readback=label):
+                        self.assertEqual(response.status_code, 200, response.text)
+                        self.assertNotIn(self.sentinel, response.text)
+                        if label == "detail":
+                            body = response.json()
+                        elif label == "request":
+                            self.assertEqual(len(response.json()["operations"]), 1)
+                            body = response.json()["operations"][0]
+                        else:
+                            body = next(row for row in response.json()["operations"]
+                                        if row["id"] == identifier)
+                        self.assertEqual(body["error"], code)
+                        self.assertEqual(body["error_category"], operation_error_category(code))
+                self.assertEqual(self._rows(identifier), before)
+
+    def test_unknown_and_extended_operation_error_codes_are_refused(self):
+        for value in (
+            "SYNTHETIC_PRIVATE_ERROR_172",
+            "NOT_A_PUBLIC_OPERATION_ERROR",
+            "BOOTSTRAP_RATE_BUDGET_INCOMPATIBLE_EXTRA",
+            "HTTP_STATUS_BLOCKED_PRIVATE",
+            "COMPANY_CAREERS_LINK_UNPROVEN_NOTE",
+            "Http_Status_Blocked",
+            "PRIVATE_OP_ERROR_WITH_TOKEN_abc123",
+            None, 17, ["HTTP_STATUS_BLOCKED"],
+        ):
+            with self.subTest(value=value):
+                projection = operation_public_record({"error": value})
+                self.assertIsNone(projection["error"])
+                self.assertIsNone(projection["error_category"])
+        identifier = "worker-unknown-error-172"
+        self._insert(identifier)
+        for value in (
+            "SYNTHETIC_PRIVATE_ERROR_172",
+            "BOOTSTRAP_RATE_BUDGET_INCOMPATIBLE_EXTRA",
+            "HTTP_STATUS_BLOCKED_PRIVATE",
+        ):
+            with self.subTest(readback_value=value):
+                with self.store.engine.begin() as connection:
+                    connection.execute(m.operations.update().where(
+                        m.operations.c.id == identifier).values(error=value))
+                detail = self.client.get(f"/operations/{identifier}")
+                self.assertEqual(detail.status_code, 200, detail.text)
+                self.assertNotIn(self.sentinel, detail.text)
+                self.assertIsNone(detail.json()["error"])
+                self.assertIsNone(detail.json()["error_category"])
+
     def test_campaign_snapshot_keeps_only_allowlisted_definition_fields(self):
         configuration = {
             "schema_version": 1,
