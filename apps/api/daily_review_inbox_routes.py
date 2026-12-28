@@ -68,7 +68,9 @@ def _source_posted_at(posting: dict, raw: dict, detail: dict) -> str | None:
 def _source_evidence(store, row: dict, profile_id: str) -> list[dict]:
     """Project original posting source/date evidence from a canonical job."""
     try:
-        detail = store.job(row["id"], profile_id)
+        # Canonical job detail is profile-scoped only by the unused match row;
+        # avoid failing on a canonical group with duplicate current matches.
+        detail = store.job(row["id"])
     except (NoResultFound, ValueError):
         return []
     result = []
@@ -91,6 +93,37 @@ def _source_evidence(store, row: dict, profile_id: str) -> list[dict]:
             "posted_at": _source_posted_at(posting, raw, detail),
         })
     return result
+
+
+def _trimmed_text_list(value) -> list[str]:
+    if not isinstance(value, list):
+        return []
+    return [
+        item.strip() for item in value
+        if isinstance(item, str) and item.strip()
+    ]
+
+
+def _current_match_groups(store, profile_id: str, profile_version: str,
+                          job_ids: list[str]) -> dict[str, list[dict]]:
+    """Read all current match rows grouped by canonical job id."""
+    if not job_ids:
+        return {}
+    groups: dict[str, list[dict]] = {}
+    with store.engine.connect() as connection:
+        for start in range(0, len(job_ids), 400):
+            chunk = job_ids[start:start + 400]
+            rows = connection.execute(select(
+                m.matches.c.id, m.matches.c.job_id, m.matches.c.score,
+                m.matches.c.components, m.matches.c.missing,
+            ).where(
+                m.matches.c.profile_id == profile_id,
+                m.matches.c.profile_version == profile_version,
+                m.matches.c.job_id.in_(chunk),
+            ).order_by(m.matches.c.job_id, m.matches.c.id)).mappings().all()
+            for row in rows:
+                groups.setdefault(row["job_id"], []).append(dict(row))
+    return groups
 
 
 def _event_time(value) -> datetime | None:
@@ -387,28 +420,57 @@ def _candidate_rows(store, profile_id: str, *, day: date, timezone_name: str,
     rows = scan_rows[:500]
     selected = []
     seen = set()
+    candidate_rows = []
     for source_row in rows:
         row = dict(source_row)
         job_id = row.get("id")
-        if (not isinstance(job_id, str) or not job_id or job_id in seen
-                or row.get("match_score") is None):
+        if not isinstance(job_id, str) or not job_id or job_id in seen:
             continue
         seen.add(job_id)
+        candidate_rows.append(row)
+    match_groups = _current_match_groups(
+        store, profile_id, profile["version"], [row["id"] for row in candidate_rows],
+    )
+    for row in candidate_rows:
+        job_id = row["id"]
+        group = match_groups.get(job_id, [])
+        if not group:
+            continue
+        rationale: list[str] = []
+        unknowns: list[str] = []
+        any_scored = False
+        any_withheld = False
+        any_missing_rationale = False
+        for match_row in group:
+            score = match_row.get("score")
+            if score is None:
+                any_withheld = True
+            else:
+                any_scored = True
+            components = match_row.get("components")
+            components = components if isinstance(components, dict) else {}
+            reasons = _trimmed_text_list(components.get("matched"))
+            if reasons:
+                for reason in reasons:
+                    if reason not in rationale:
+                        rationale.append(reason)
+            else:
+                any_missing_rationale = True
+            for value in _trimmed_text_list(match_row.get("missing")):
+                if value not in unknowns:
+                    unknowns.append(value)
+        if not any_scored and not rationale:
+            continue
+        if not rationale:
+            unknowns.append("Match rationale is unavailable.")
+        elif any_missing_rationale:
+            unknowns.append("Match rationale is unavailable for some match evidence.")
+        if any_withheld:
+            unknowns.append(
+                "Match score is withheld for some match evidence."
+                if any_scored else "Match score is withheld.",
+            )
         evidence = _source_evidence(store, row, profile_id)
-        components = row.get("match_components")
-        components = components if isinstance(components, dict) else {}
-        rationale = components.get("matched")
-        rationale = (
-            [value.strip() for value in rationale
-             if isinstance(value, str) and value.strip()]
-            if isinstance(rationale, list) else []
-        )
-        missing = row.get("missing")
-        unknowns = (
-            [value.strip() for value in missing
-             if isinstance(value, str) and value.strip()]
-            if isinstance(missing, list) else []
-        )
         if not evidence:
             unknowns.append("Source posting evidence is unavailable.")
         elif any(not item.get("posted_at") for item in evidence):

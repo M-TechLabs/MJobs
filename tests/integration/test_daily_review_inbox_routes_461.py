@@ -2154,6 +2154,110 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(self._read_state(), before_read)
         self._assert_no_application_or_operation_side_effect()
 
+    def test_canonical_group_match_context_preserves_rationale_and_records_unknowns(self):
+        cases = {
+            "group-withheld-max": {
+                "first": (80, ["salary not provided"], {"matched": []}),
+                "second": (
+                    None, [], {"matched": ["Python matches approved evidence"]},
+                ),
+                "rationale": ["Python matches approved evidence"],
+                "unknowns": [
+                    "salary not provided",
+                    "Match rationale is unavailable for some match evidence.",
+                    "Match score is withheld for some match evidence.",
+                    "Source posting evidence is unavailable.",
+                ],
+            },
+            "group-eligible-max": {
+                "first": (
+                    None, [], {"matched": ["Distributed systems match approved evidence"]},
+                ),
+                "second": (90, ["salary not provided"], {"matched": []}),
+                "rationale": ["Distributed systems match approved evidence"],
+                "unknowns": [
+                    "salary not provided",
+                    "Match rationale is unavailable for some match evidence.",
+                    "Match score is withheld for some match evidence.",
+                    "Source posting evidence is unavailable.",
+                ],
+            },
+            "group-combined-rationale": {
+                "first": (
+                    None, [], {"matched": ["Python matches approved evidence"]},
+                ),
+                "second": (
+                    85, [], {"matched": ["Distributed systems match approved evidence"]},
+                ),
+                "rationale": [
+                    "Python matches approved evidence",
+                    "Distributed systems match approved evidence",
+                ],
+                "unknowns": [
+                    "Match score is withheld for some match evidence.",
+                    "Source posting evidence is unavailable.",
+                ],
+            },
+            "eligible-no-rationale": {
+                "first": (80, ["salary not provided"], {"matched": []}),
+                "second": None,
+                "rationale": [],
+                "unknowns": [
+                    "salary not provided",
+                    "Match rationale is unavailable.",
+                    "Source posting evidence is unavailable.",
+                ],
+            },
+            "withheld-rationale-only": {
+                "first": (
+                    None, [], {"matched": ["API integration matches approved evidence"]},
+                ),
+                "second": None,
+                "rationale": ["API integration matches approved evidence"],
+                "unknowns": [
+                    "Match score is withheld.",
+                    "Source posting evidence is unavailable.",
+                ],
+            },
+        }
+        for index, (job_id, case) in enumerate(cases.items()):
+            self._add_match_event_job(
+                job_id, job_id, matched_at=f"2026-12-14T15:{index:02d}:00+00:00",
+            )
+            score, missing, components = case["first"]
+            with self.store.engine.begin() as connection:
+                connection.execute(m.matches.update().where(
+                    m.matches.c.job_id == job_id,
+                    m.matches.c.profile_id == "profile-a",
+                ).values(score=score, missing=missing, components=components))
+                if case["second"] is not None:
+                    second_score, second_missing, second_components = case["second"]
+                    connection.execute(m.matches.insert(), {
+                        "id": f"zzz-second-{job_id}", "job_id": job_id,
+                        "profile_id": "profile-a",
+                        "profile_version": self.store.profile("profile-a")["version"],
+                        "score": second_score, "missing": second_missing,
+                        "components": second_components,
+                    })
+
+        before_read = self._read_state()
+        response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        items = response.json()["items"]
+        by_job = {}
+        for item in items:
+            by_job.setdefault(item["job_id"], []).append(item)
+        self.assertEqual(
+            [len(by_job[job_id]) for job_id in cases], [1] * len(cases),
+        )
+        for job_id, case in cases.items():
+            with self.subTest(job_id=job_id):
+                item = by_job[job_id][0]
+                self.assertEqual(item["match_rationale"], case["rationale"])
+                self.assertEqual(item["unknowns"], case["unknowns"])
+        self.assertEqual(self._read_state(), before_read)
+        self._assert_no_application_or_operation_side_effect()
+
 
 if __name__ == "__main__":
     unittest.main()
