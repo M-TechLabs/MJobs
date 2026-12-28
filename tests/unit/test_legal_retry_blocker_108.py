@@ -419,6 +419,48 @@ def test_converged_historical_roots_withdrawn_current_alias_blocks_retry():
     assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
 
 
+def test_converged_historical_roots_withdrawn_linked_source_blocks_retry():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "converged-roots-linked-withdrawn"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="root-a", version="v1", fact_id="python"),
+            _fact_row(
+                id="root-b", version="v1", fact_id="sql",
+                user_approved=False,
+            ),
+            _fact_row(
+                id="root-a-legacy", version="v2", fact_id="root-a",
+            ),
+            _fact_row(
+                id="root-b-legacy", version="v2", fact_id="root-b",
+                user_approved=False,
+            ),
+            _fact_row(id="sql", version="v3", fact_id="root-a"),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_withdrawn_pinned_approved_fact_blocks_retry():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v2", "contact": {}},
+        operation_params={"request_id": "withdrawn-pinned-approved-fact"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(
+                id="row-v1-python", version="v1", fact_id="python",
+                user_approved=False,
+            ),
+            _fact_row(id="row-v2-python", version="v2", fact_id="python"),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
 def test_intermediate_fork_all_approved_distinct_candidates_keeps_retryable():
     blocker = _blocker(
         pinned={"version": "v1", "contact": {}},

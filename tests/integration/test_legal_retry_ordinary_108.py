@@ -2249,6 +2249,180 @@ class OrdinaryLegalRetryTests(unittest.TestCase):
             finally:
                 reopened.engine.dispose()
 
+    def test_fallback_alias_linked_source_withdrawn_before_lease_blocks_execution(self):
+        directory = tempfile.TemporaryDirectory(
+            prefix="mjobs-legal-retry-fallback-stale-linked-",
+        )
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        store, origin, application_id, operation_id = self.seed(root)
+        before_profile = store.profile(PROFILE_ID)
+        before_version = before_profile["version"]
+        before_answers = semantic_rows(before_profile["answers"], ANSWER_KEYS)
+        pinned_row_ids = sorted(row["id"] for row in before_profile["facts"])
+        pinned_python_row_id = next(
+            row["id"] for row in before_profile["facts"]
+            if row["fact_id"] == "python"
+        )
+        store.save_profile(store.profile(PROFILE_ID))
+        with TestClient(create_app(
+            store, origin, root, operation_mode="FIXTURE",
+        )) as client:
+            current = client.get(f"/profiles/{PROFILE_ID}").json()
+            payload = profile_payload(current)
+            payload["name"] = "Synthetic fallback alias reapproval before withdrawal"
+            payload["facts"] = [
+                {**row, "user_approved": True}
+                for row in payload["facts"]
+                if row["id"] in pinned_row_ids
+            ]
+            put = client.put("/profiles", json=payload)
+            self.assertEqual(put.status_code, 200, put.text)
+        with store.engine.connect() as connection:
+            alias_rows = list(connection.execute(select(m.facts).where(
+                m.facts.c.profile_id == PROFILE_ID,
+                m.facts.c.version == before_version,
+                m.facts.c.fact_id == pinned_python_row_id,
+            )).mappings())
+        self.assertEqual(len(alias_rows), 1)
+        store_url = store.url
+        store.engine.dispose()
+        reopened = Store(store_url)
+        try:
+            with TestClient(create_app(
+                reopened, origin, root, operation_mode="FIXTURE",
+            )) as client:
+                item = self.dead_letter_item(client, operation_id)
+                self.assertTrue(item["retryable"], item)
+                retried = client.post(f"/operations/{operation_id}/retry")
+                self.assertEqual(retried.status_code, 202, retried.text)
+                self.assertEqual(retried.json()["state"], "QUEUED")
+            with reopened.engine.begin() as connection:
+                changed = connection.execute(update(m.facts).where(
+                    m.facts.c.profile_id == PROFILE_ID,
+                    m.facts.c.version == before_version,
+                    m.facts.c.fact_id == pinned_python_row_id,
+                ).values(user_approved=False))
+                self.assertEqual(changed.rowcount, 1)
+            with patch.dict(os.environ, {
+                "MJOBS_OPERATION_MODE": "FIXTURE",
+                "MJOBS_DATABASE_URL": reopened.url,
+                "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+                "MJOBS_MOCK_ORIGIN": origin,
+                "MJOBS_OUTPUT_DIR": str(root),
+            }), patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("adapter must not start"),
+            ) as adapter, patch(
+                "services.applications.mock_adapter.sync_playwright",
+                side_effect=AssertionError("browser must not start"),
+            ) as browser:
+                result = execute_operation(operation_id)
+            adapter.assert_not_called()
+            browser.assert_not_called()
+            self.assertEqual(result["status"], "BLOCKED", result)
+            self.assertEqual(
+                result["failure"]["code"], "APPLICATION_RUN_INPUT_CHANGED",
+            )
+            operation = operation_row(reopened, operation_id)
+            self.assertEqual(operation["state"], "BLOCKED")
+            self.assertEqual(
+                operation["error"], "APPLICATION_RUN_INPUT_CHANGED",
+            )
+            self.assertEqual(reopened.count("worker_operations"), 1)
+            self.assertEqual(reopened.count("application_attempts"), 0)
+            profile = reopened.profile(PROFILE_ID)
+            self.assertEqual(
+                semantic_rows(profile["answers"], ANSWER_KEYS),
+                before_answers,
+            )
+            self.assertEqual(
+                sorted(row["fact_id"] for row in profile["facts"]),
+                pinned_row_ids,
+            )
+            self.assertTrue(
+                all(row["user_approved"] for row in profile["facts"])
+            )
+            with reopened.engine.connect() as connection:
+                rows = list(connection.execute(select(m.facts.c.id).where(
+                    m.facts.c.profile_id == PROFILE_ID,
+                )).mappings())
+            self.assertEqual(len(rows), 6)
+        finally:
+            reopened.engine.dispose()
+
+    def test_pinned_source_withdrawn_before_lease_blocks_execution(self):
+        directory = tempfile.TemporaryDirectory(
+            prefix="mjobs-legal-retry-pinned-source-withdrawn-",
+        )
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        store, origin, application_id, operation_id = self.seed(root)
+        before_profile = store.profile(PROFILE_ID)
+        pinned_version = before_profile["version"]
+        before_answers = semantic_rows(before_profile["answers"], ANSWER_KEYS)
+        with TestClient(create_app(
+            store, origin, root, operation_mode="FIXTURE",
+        )) as client:
+            current = client.get(f"/profiles/{PROFILE_ID}").json()
+            payload = profile_payload(current)
+            payload["name"] = "Synthetic pinned source withdrawal race"
+            put = client.put("/profiles", json=payload)
+            self.assertEqual(put.status_code, 200, put.text)
+        store_url = store.url
+        store.engine.dispose()
+        reopened = Store(store_url)
+        try:
+            with TestClient(create_app(
+                reopened, origin, root, operation_mode="FIXTURE",
+            )) as client:
+                item = self.dead_letter_item(client, operation_id)
+                self.assertTrue(item["retryable"], item)
+                retried = client.post(f"/operations/{operation_id}/retry")
+                self.assertEqual(retried.status_code, 202, retried.text)
+                self.assertEqual(retried.json()["state"], "QUEUED")
+            with reopened.engine.begin() as connection:
+                changed = connection.execute(update(m.facts).where(
+                    m.facts.c.profile_id == PROFILE_ID,
+                    m.facts.c.version == pinned_version,
+                    m.facts.c.fact_id == "python",
+                ).values(user_approved=False))
+                self.assertEqual(changed.rowcount, 1)
+            with patch.dict(os.environ, {
+                "MJOBS_OPERATION_MODE": "FIXTURE",
+                "MJOBS_DATABASE_URL": reopened.url,
+                "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+                "MJOBS_MOCK_ORIGIN": origin,
+                "MJOBS_OUTPUT_DIR": str(root),
+            }), patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("adapter must not start"),
+            ) as adapter, patch(
+                "services.applications.mock_adapter.sync_playwright",
+                side_effect=AssertionError("browser must not start"),
+            ) as browser:
+                result = execute_operation(operation_id)
+            adapter.assert_not_called()
+            browser.assert_not_called()
+            self.assertEqual(result["status"], "BLOCKED", result)
+            self.assertEqual(
+                result["failure"]["code"], "APPLICATION_RUN_INPUT_CHANGED",
+            )
+            operation = operation_row(reopened, operation_id)
+            self.assertEqual(operation["state"], "BLOCKED")
+            self.assertEqual(
+                operation["error"], "APPLICATION_RUN_INPUT_CHANGED",
+            )
+            self.assertEqual(reopened.count("worker_operations"), 1)
+            self.assertEqual(reopened.count("application_attempts"), 0)
+            profile = reopened.profile(PROFILE_ID)
+            self.assertEqual(
+                semantic_rows(profile["answers"], ANSWER_KEYS),
+                before_answers,
+            )
+        finally:
+            reopened.engine.dispose()
+
 
 if __name__ == "__main__":
     unittest.main()
