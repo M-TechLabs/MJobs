@@ -141,6 +141,11 @@ class MockClient:
                             raise cancellation_errors[0]
                         result = httpx.Response(response.status_code, headers=response.headers,
                                                 content=bytes(content), request=response.request)
+            except httpx.TransportError:
+                if cancellation_errors:
+                    raise cancellation_errors[0]
+                check()
+                raise
             except BaseException:
                 if cancellation_errors:
                     raise cancellation_errors[0]
