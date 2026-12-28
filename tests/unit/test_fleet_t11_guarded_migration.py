@@ -2,12 +2,14 @@
 import copy
 import hashlib
 import json
+import os
 from pathlib import Path
 import tempfile
 import unittest
 import re
 import sqlite3
 import threading
+import time
 from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch, MagicMock
 from contextlib import ExitStack
@@ -199,6 +201,83 @@ class MigrationPolicyTests(unittest.TestCase):
             self.assertEqual(sorted(results),['consumed','refused'])
             self.assertFalse((child/'receipt.ready').exists())
             self.assertTrue((child/'receipt.consumed').is_file())
+
+    def test_interrupted_consumption_after_marker_creation_remains_retryable_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root,run_id,nonce,expected,child=self._receipt_fixture(directory)
+            real_replace=os.replace
+            calls=[]
+            def replace(source,destination):
+                calls.append((Path(source).name,Path(destination).name))
+                if len(calls)==1:
+                    raise OSError('synthetic replace failure after marker')
+                return real_replace(source,destination)
+            with patch.object(guard,'require_private_run'), \
+                    patch.object(guard.os,'replace',side_effect=replace):
+                with self.assertRaisesRegex(guard.MigrationRefused,
+                        'consumption interrupted before ready replacement; retry is safe'):
+                    guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+                self.assertTrue((child/'receipt.ready').is_file())
+                self.assertFalse((child/'receipt.consumed').exists())
+                self.assertFalse((child/'receipt.pending').exists())
+                self.assertEqual(json.loads(
+                    guard.consume_receipt(root,run_id,nonce,expected,clock=1001) and
+                    (child/'receipt.consumed').read_text(encoding='utf8'))['run_id'],run_id)
+                self.assertFalse((child/'receipt.ready').exists())
+                self.assertTrue((child/'receipt.consumed').is_file())
+                with self.assertRaises(guard.MigrationRefused):
+                    guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+
+    def test_interrupted_consumption_refusal_then_retry_upgrades_exactly_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory); run_id='a'*32; nonce='b'*64
+            child=root/run_id; child.mkdir(); dump=b'fixed synthetic dump'
+            (child/'database.dump').write_bytes(dump)
+            identity={'system_identifier':'123','database':'mjobs_test','database_oid':42}
+            anchor={'id':'workspace','operation_mode':'PERSONAL','bound_at':'2026-10-17T00:00:00Z'}
+            required=guard.required_signature()
+            now=int(time.time())
+            receipt={'version':1,'run_id':run_id,'nonce_hash':hashlib.sha256(nonce.encode()).hexdigest(),
+                     'issued_at':now,'expires_at':now+900,'source_identity':identity,'source_heads':['old'],
+                     'target_head':'new','code_hash':guard.code_hash(),'schema_hash':guard.digest(required),
+                     'anchor':anchor,'dump_sha256':hashlib.sha256(dump).hexdigest(),'dump_size':len(dump),
+                     'archive_sha256':'e'*64,'project':'synthetic','postgres_container':'f'*64,
+                     'database_volume':'synthetic_database'}
+            (child/'receipt.ready').write_text(json.dumps(receipt))
+            real_replace=os.replace; calls=[]
+            def replace(source,destination):
+                calls.append(source)
+                if len(calls)==1:
+                    raise OSError('synthetic replace failure after marker')
+                return real_replace(source,destination)
+            config=MagicMock(); script=MagicMock(); script.get_heads.return_value=['new']
+            script.walk_revisions.return_value=[type('Revision',(),{'revision':'old'})()]
+            engine=MagicMock()
+            from sqlalchemy.dialects.postgresql import dialect
+            engine.connect.return_value.__enter__.return_value.dialect=dialect()
+            with patch.object(guard,'RUN_ROOT',root), \
+                    patch.object(guard,'require_private_run'), \
+                    patch.object(guard,'create_engine',return_value=engine), \
+                    patch.object(guard.ScriptDirectory,'from_config',return_value=script), \
+                    patch.object(guard,'current_heads',side_effect=[['old'],['old'],['new']]), \
+                    patch.object(guard,'workspace_anchor',return_value=anchor), \
+                    patch.object(guard,'database_identity',return_value=identity), \
+                    patch.object(guard,'observed_signature',return_value=required), \
+                    patch.object(guard.os,'replace',side_effect=replace), \
+                    patch.object(guard.time,'time',return_value=now+1), \
+                    patch.object(guard.command,'upgrade') as upgrade:
+                with self.assertRaisesRegex(guard.MigrationRefused,
+                        'consumption interrupted before ready replacement; retry is safe'):
+                    guard.migrate_guarded('synthetic-never-connected',config,
+                                          run_id=run_id,nonce=nonce)
+                self.assertEqual(upgrade.call_count,0)
+                self.assertTrue((child/'receipt.ready').exists())
+                self.assertFalse((child/'receipt.consumed').exists())
+                guard.migrate_guarded('synthetic-never-connected',config,
+                                      run_id=run_id,nonce=nonce)
+                self.assertEqual(upgrade.call_count,1)
+                self.assertTrue((child/'receipt.consumed').exists())
+                self.assertFalse((child/'receipt.ready').exists())
 
     def test_parent_permission_check_never_mutates_acl(self):
         with tempfile.TemporaryDirectory() as directory:

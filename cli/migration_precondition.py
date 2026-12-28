@@ -32,6 +32,10 @@ class MigrationRefused(ValueError):
     """Only fixed, nonsecret messages may cross the CLI boundary."""
 
 
+class _ReceiptInterruptedRefusal(MigrationRefused):
+    """Retryable refusal after marker creation but before ready replacement."""
+
+
 def digest(value):
     return hashlib.sha256(json.dumps(value, sort_keys=True, separators=(',', ':')).encode()).hexdigest()
 
@@ -400,15 +404,29 @@ def consume_receipt(root, run_id, nonce, expected, *, clock=None):
         dump=directory/'database.dump'
         if dump.stat().st_size!=receipt['dump_size'] or checksum(dump)!=receipt['dump_sha256']: raise ValueError()
         # Claim the one-use receipt exclusively before removing ready; concurrent
-        # Windows renames can otherwise both succeed. Never rearm on failure.
-        descriptor=os.open(consumed,os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os,'O_BINARY',0),0o600)
-        os.close(descriptor)
-        os.replace(ready,consumed)
+        # Windows renames can otherwise both succeed. If replacement fails before
+        # ready moves, remove only our empty marker so a safe retry can consume it.
+        claimed=False; replaced=False
+        try:
+            descriptor=os.open(consumed,os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os,'O_BINARY',0),0o600)
+            claimed=True
+            os.close(descriptor)
+            os.replace(ready,consumed)
+            replaced=True
+        except OSError:
+            if claimed and not replaced:
+                try: consumed.unlink()
+                except OSError: pass
+                raise _ReceiptInterruptedRefusal(
+                    'Migration authorization consumption interrupted before ready replacement; retry is safe') from None
+            raise
         if os.name=='posix':
             descriptor=os.open(directory,os.O_RDONLY | os.O_DIRECTORY)
             try: os.fsync(descriptor)
             finally: os.close(descriptor)
         return receipt
+    except _ReceiptInterruptedRefusal:
+        raise
     except (OSError, ValueError, KeyError, TypeError):
         raise MigrationRefused('Migration authorization missing, stale, consumed or invalid') from None
 

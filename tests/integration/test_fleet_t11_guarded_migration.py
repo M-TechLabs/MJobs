@@ -69,6 +69,9 @@ class GuardedEntryPointTests(unittest.TestCase):
                     side_effect=[identity,dict(identity,database_oid=99)]))
             else:
                 stack.enter_context(patch.object(guard,'database_identity',return_value=identity))
+            if failure=='interrupted_consume':
+                stack.enter_context(patch.object(guard.os,'replace',
+                    side_effect=OSError('synthetic replace failure after marker')))
             stack.enter_context(patch.object(guard,'observed_signature',return_value=observed))
             def upgrade(*args):
                 self.assertTrue((run/'receipt.consumed').exists())
@@ -82,7 +85,7 @@ class GuardedEntryPointTests(unittest.TestCase):
         return status,events,run
 
     def test_wrong_target_or_corrupt_backup_blocks_upgrade_and_preserves_credentials(self):
-        for failure in ('wrong_target','corrupt','withdrawn'):
+        for failure in ('wrong_target','corrupt','withdrawn','interrupted_consume'):
             with self.subTest(failure=failure),tempfile.TemporaryDirectory() as directory:
                 status,events,run=self.exercise(directory,failure=failure)
                 self.assertEqual(status,1); self.assertEqual(events,[])
@@ -90,6 +93,9 @@ class GuardedEntryPointTests(unittest.TestCase):
                 if failure=='withdrawn':
                     self.assertTrue((run/'receipt.pending').exists())
                     self.assertFalse((run/'receipt.consumed').exists())
+                if failure=='interrupted_consume':
+                    self.assertFalse((run/'receipt.consumed').exists())
+                    self.assertFalse((run/'receipt.pending').exists())
 
     def test_schema_workspace_or_restored_identity_validation_failure_never_provisions(self):
         for failure in ('schema','workspace','restored_identity'):
