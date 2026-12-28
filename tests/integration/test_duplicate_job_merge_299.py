@@ -6,7 +6,7 @@ from copy import deepcopy
 from pathlib import Path
 
 from fastapi.testclient import TestClient
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -20,6 +20,7 @@ from services.dedupe.reviews import (
 )
 from services.dedupe.route_trust import set_preferred_application_route
 from services.discovery.company_feed import import_company_feed_jobs
+from services.documents.errors import PreparationError
 from services.documents.generate import prepare
 from services.tracking.jobs import add_job_note, read_job_tracking, set_job_disposition
 from services.tracking.professional_contacts import (
@@ -387,6 +388,222 @@ class _DuplicateMergeFixture(unittest.TestCase):
         )
         self.assertEqual(self.store.count("applications"), 1)
 
+    def _conflicting_route_committed_merge_proof(self):
+        employer_job, aggregator_job = self._collect_duplicates()
+        with self.store.engine.begin() as connection:
+            connection.execute(m.routes.update().where(
+                m.routes.c.job_id == employer_job).values(
+                    id="route-employer",
+                    url="https://employer.example/apply/preferred",
+                ))
+            connection.execute(m.routes.update().where(
+                m.routes.c.job_id == aggregator_job).values(
+                    id="route-donor",
+                    provider="greenhouse",
+                    tenant="other",
+                    requisition="req-123",
+                    url="https://employer.example/jobs/123",
+                ))
+        set_preferred_application_route(
+            self.store, "fixture", "company", "route-employer", True,
+            "preferred-route-conflict-retained",
+        )
+        donor_application = prepare(
+            self.store, aggregator_job, "fixture", self.root,
+            route_mode="THIS_ROUTE", route_id="route-donor",
+        )
+        for expected, state, step in (
+            (["PREPARED"], "FILLING", "NAVIGATE"),
+            (["FILLING"], "READY_TO_SUBMIT", "VALIDATE"),
+            (["READY_TO_SUBMIT"], "SUBMITTING", None),
+            (["SUBMITTING"], "CONFIRMED", None),
+        ):
+            options = {}
+            if state == "CONFIRMED":
+                options["confirmation"] = {
+                    "application_id": donor_application,
+                    "reference_number": "MOCK-conflict-retained",
+                    "receipt": "MOCK-conflict-retained",
+                }
+            self.store.transition(
+                donor_application, expected, state, step, **options,
+            )
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == donor_application,
+            ).values(submitted_at="2026-12-28T13:00:00Z"))
+            posting_ids = sorted(row["id"] for row in connection.execute(
+                select(m.postings)).mappings())
+            posting_metadata = {
+                row["id"]: {key: value for key, value in dict(row).items()
+                            if key != "job_id"}
+                for row in connection.execute(select(m.postings)).mappings()
+            }
+            route_metadata = {
+                row["id"]: {key: value for key, value in dict(row).items()
+                            if key != "job_id"}
+                for row in connection.execute(select(m.routes)).mappings()
+            }
+            choice_rows = [dict(row) for row in connection.execute(select(
+                m.application_route_choices,
+            ).order_by(m.application_route_choices.c.id)).mappings()]
+        application_before = self.store.application(donor_application)
+        review = save_review_candidate(
+            self.store, aggregator_job, employer_job, 0.87, {"reason": "POSSIBLE"},
+        )
+        with TestClient(self._api()) as client:
+            response = client.put(
+                f"/duplicate-reviews/{review['id']}", json={"action": "MERGE"},
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            body = response.json()
+            self.assertEqual(body["state"], "MERGE_APPROVED")
+            self.assertEqual(body["merged_into_job_id"], employer_job)
+            self.assertEqual(body["merge"]["postings_moved"], 1)
+            self.assertEqual(body["merge"]["routes_moved"], 1)
+            self.assertEqual(body["merge"]["applications_moved"], 1)
+            self.assertEqual(body["merge"]["authority"], "VERIFIED_EMPLOYER")
+        self._reopen()
+
+        job = self.store.job(employer_job, "fixture")
+        resolution = job["attributes"]["source_resolution"]
+        self.assertEqual(resolution["authority"], "VERIFIED_EMPLOYER")
+        self.assertTrue(resolution["route_review_required"])
+        self.assertEqual(resolution["preserved_route_id"], "route-employer")
+        self.assertEqual(
+            resolution["preserved_route_url"],
+            "https://employer.example/apply/preferred",
+        )
+        self.assertEqual(
+            resolution["selected_application_url"],
+            "https://employer.example/jobs/123",
+        )
+        self.assertIn(resolution["selected_posting_id"], posting_ids)
+        self.assertEqual({posting["id"] for posting in job["postings"]},
+                         set(posting_ids))
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(func.count()).select_from(
+                m.postings)).scalar_one(), len(posting_ids))
+            self.assertEqual(
+                {row["id"]: {key: value for key, value in dict(row).items()
+                             if key != "job_id"}
+                 for row in connection.execute(select(m.postings)).mappings()},
+                posting_metadata,
+            )
+            self.assertEqual(
+                {row["id"]: {key: value for key, value in dict(row).items()
+                             if key != "job_id"}
+                 for row in connection.execute(select(m.routes)).mappings()},
+                route_metadata,
+            )
+            self.assertEqual(
+                {row["job_id"] for row in connection.execute(
+                    select(m.postings)).mappings()},
+                {employer_job},
+            )
+            self.assertEqual(
+                {row["job_id"] for row in connection.execute(
+                    select(m.routes)).mappings()},
+                {employer_job},
+            )
+            self.assertEqual([dict(row) for row in connection.execute(select(
+                m.application_route_choices,
+            ).order_by(m.application_route_choices.c.id)).mappings()], choice_rows)
+
+        with TestClient(self._api()) as client:
+            routes_response = client.get(
+                f"/jobs/{employer_job}/routes", params={"profile_id": "fixture"},
+            )
+            self.assertEqual(routes_response.status_code, 200, routes_response.text)
+            route_payload = routes_response.json()
+            refused = client.post("/applications", json={
+                "job_id": employer_job,
+                "profile_id": "fixture",
+                "request_id": "conflicting-route-default",
+                "expected_profile_version": self.store.profile("fixture")["version"],
+            })
+            self.assertEqual(refused.status_code, 409, refused.text)
+            self.assertEqual(refused.json()["detail"],
+                             "APPLICATION_SOURCE_ROUTE_REVIEW_REQUIRED")
+            self.assertEqual(self.store.count("worker_operations"), 0)
+        self.assertEqual(route_payload["distinct_count"], 1)
+        self.assertEqual(
+            route_payload["selected"][0]["preferred_route"]["id"],
+            "route-employer",
+        )
+        aliases = {
+            route["id"]: route
+            for option in route_payload["all_options"]
+            for route in option["aliases"]
+        }
+        self.assertEqual(set(aliases), {"route-employer", "route-donor"})
+        self.assertTrue(aliases["route-employer"]["preferred_by_profile"])
+        self.assertFalse(aliases["route-donor"]["preferred_by_profile"])
+        self.assertEqual(
+            aliases["route-employer"]["url"],
+            "https://employer.example/apply/preferred",
+        )
+        self.assertEqual(
+            aliases["route-donor"]["url"],
+            "https://employer.example/jobs/123",
+        )
+        self.assertEqual(
+            {row["posting_id"] for row in route_payload["source_records"]},
+            set(posting_ids),
+        )
+
+        application = self.store.application(donor_application)
+        self.assertEqual(application["id"], donor_application)
+        self.assertEqual(application["job_id"], employer_job)
+        self.assertEqual(application["route_id"], "route-donor")
+        self.assertEqual(application["state"], application_before["state"])
+        self.assertEqual(application["target"], application_before["target"])
+        self.assertEqual(
+            application["confirmation"], application_before["confirmation"],
+        )
+        self.assertEqual(
+            application["submitted_at"], application_before["submitted_at"],
+        )
+        self.assertEqual(self.store.count("applications"), 1)
+        with self.assertRaises(PreparationError) as locked:
+            prepare(
+                self.store, employer_job, "fixture", self.root,
+                route_mode="THIS_ROUTE", route_id="route-employer",
+            )
+        self.assertEqual(locked.exception.code, "DOCUMENT_HISTORY_LOCKED")
+
+        with TestClient(self._api()) as client:
+            replay = client.put(
+                f"/duplicate-reviews/{review['id']}", json={"action": "MERGE"},
+            )
+            self.assertEqual(replay.status_code, 200, replay.text)
+            self.assertEqual(replay.json()["state"], "MERGE_APPROVED")
+            self.assertEqual(replay.json()["merged_into_job_id"], employer_job)
+            replay_routes = client.get(
+                f"/jobs/{employer_job}/routes", params={"profile_id": "fixture"},
+            )
+            self.assertEqual(replay_routes.status_code, 200, replay_routes.text)
+            replay_payload = replay_routes.json()
+        self.assertEqual(replay_payload["distinct_count"], 1)
+        self.assertEqual(
+            replay_payload["selected"][0]["preferred_route"]["id"],
+            "route-employer",
+        )
+        self.assertEqual(
+            {row["posting_id"] for row in replay_payload["source_records"]},
+            set(posting_ids),
+        )
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+        self.assertEqual(self.store.count("job_postings"), 2)
+        self.assertEqual(self.store.count("application_routes"), 2)
+        self.assertEqual(self.store.count("applications"), 1)
+        with self.store.engine.connect() as connection:
+            self.assertEqual(connection.execute(select(func.count()).select_from(
+                m.audit).where(
+                    m.audit.c.entity_id == review["id"],
+                    m.audit.c.action == "DUPLICATE_REVIEW_MERGED",
+                )).scalar_one(), 1)
+
 
 class DuplicateJobMerge299Tests(_DuplicateMergeFixture):
     def test_merge_preserves_source_priority_routes_applications_and_durable_readback(self):
@@ -424,6 +641,9 @@ class DuplicateJobMerge299Tests(_DuplicateMergeFixture):
 
     def test_merge_preserves_preferred_route_and_posting_identity_after_replay(self):
         self._preferred_route_merge_proof()
+
+    def test_merge_preserves_pinned_target_and_postings_with_donor_committed_conflicting_route(self):
+        self._conflicting_route_committed_merge_proof()
 
     def test_merge_remaps_and_combines_related_review_pairs(self):
         employer_job, aggregator_job = self._collect_duplicates()
@@ -638,6 +858,9 @@ class DuplicateJobMerge299PostgresTests(_DuplicateMergeFixture):
 
     def test_postgres_merge_preserves_preferred_route_and_posting_identity_after_replay(self):
         self._preferred_route_merge_proof()
+
+    def test_postgres_merge_preserves_pinned_target_and_postings_with_donor_committed_conflicting_route(self):
+        self._conflicting_route_committed_merge_proof()
 
     def test_postgres_concurrent_merges_serialize_without_deadlock_or_duplicate_audit(self):
         import threading
