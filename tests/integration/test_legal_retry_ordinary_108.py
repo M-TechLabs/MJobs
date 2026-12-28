@@ -26,6 +26,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
+from services.applications import run_requests
 from tests.answer_review_fixtures import record_mock_slot_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
@@ -250,6 +251,173 @@ class OrdinaryLegalRetryTests(unittest.TestCase):
             store, origin, root, operation_id,
             value=None, expect_retry=True,
         )
+
+    def test_revoked_legal_value_reinstated_with_changed_receipt_allows_retry(self):
+        directory = tempfile.TemporaryDirectory(
+            prefix="mjobs-legal-retry-reinstated-receipt-",
+        )
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        store, origin, application_id, operation_id = self.seed(root)
+        before_profile = store.profile(PROFILE_ID)
+        before_answers = semantic_rows(before_profile["answers"], ANSWER_KEYS)
+        with TestClient(create_app(
+            store, origin, root, operation_mode="FIXTURE",
+        )) as client:
+            revoked = client.get(f"/profiles/{PROFILE_ID}").json()
+            revoked_payload = profile_payload(revoked)
+            revoked_payload["preferences"][FIELD] = ""
+            put = client.put("/profiles", json=revoked_payload)
+            self.assertEqual(put.status_code, 200, put.text)
+            refused = client.post(f"/operations/{operation_id}/retry")
+            self.assertEqual(refused.status_code, 409, refused.text)
+            self.assertFalse(
+                self.dead_letter_item(client, operation_id)["retryable"],
+            )
+            reinstated = client.get(f"/profiles/{PROFILE_ID}").json()
+            reinstated_payload = profile_payload(reinstated)
+            reinstated_payload["preferences"][FIELD] = EXPLICIT
+            reinstated_payload["facts"] = [
+                {
+                    **row,
+                    "source": "SYNTHETIC_REAPPROVED_FACT_SOURCE",
+                    "confidence": 95,
+                    "verified": True,
+                    "user_approved": True,
+                } if row["id"] == "python" else row
+                for row in reinstated_payload["facts"]
+            ]
+            put = client.put("/profiles", json=reinstated_payload)
+            self.assertEqual(put.status_code, 200, put.text)
+            self.assertNotIn(EXPLICIT, put.text)
+            item = self.dead_letter_item(client, operation_id)
+            self.assertTrue(item["retryable"], item)
+            self.assertNotIn("retry_blocked_reason", item)
+            retried = client.post(f"/operations/{operation_id}/retry")
+            self.assertEqual(retried.status_code, 202, retried.text)
+            self.assertEqual(retried.json()["state"], "QUEUED")
+            self.assertNotIn(EXPLICIT, retried.text)
+            self.assertNotIn("override", json.dumps(retried.json()).lower())
+            self.assertNotIn("manager", json.dumps(retried.json()).lower())
+            after_profile = client.get(f"/profiles/{PROFILE_ID}").json()
+            self.assertEqual(after_profile["preferences"][FIELD], EXPLICIT)
+            self.assertEqual(
+                semantic_rows(after_profile["answers"], ANSWER_KEYS),
+                before_answers,
+            )
+            facts = {row["fact_id"]: row for row in after_profile["facts"]}
+            self.assertEqual(facts["python"]["text"], "Python")
+            self.assertEqual(
+                facts["python"]["source"], "SYNTHETIC_REAPPROVED_FACT_SOURCE",
+            )
+            self.assertEqual(facts["python"]["confidence"], 95)
+            self.assertIs(facts["python"]["user_approved"], True)
+            self.assertEqual(facts["sql"]["source"], "fictional-test-profile")
+            operation = operation_row(store, operation_id)
+            self.assertEqual(operation["state"], "QUEUED")
+            self.assertEqual(operation["retry_count"], 1)
+            self.assertNotIn(EXPLICIT, str(audit_payloads(store)))
+        store.engine.dispose()
+        reopened = Store(f"sqlite:///{(root / 'retry.db').as_posix()}")
+        try:
+            self.assertEqual(reopened.application(application_id)["state"], "PREPARED")
+            self.assertEqual(
+                reopened.profile(PROFILE_ID)["preferences"][FIELD], EXPLICIT,
+            )
+            self.assertEqual(
+                semantic_rows(reopened.profile(PROFILE_ID)["answers"], ANSWER_KEYS),
+                before_answers,
+            )
+        finally:
+            reopened.engine.dispose()
+
+    def test_dead_letter_readback_rechecks_when_profile_version_advances(self):
+        for case, legal_value in (("revoked", ""), ("approved", EXPLICIT)):
+            with self.subTest(case=case):
+                directory = tempfile.TemporaryDirectory(
+                    prefix=f"mjobs-legal-retry-version-advance-{case}-",
+                )
+                self.addCleanup(directory.cleanup)
+                root = Path(directory.name)
+                store, origin, _application_id, operation_id = self.seed(root)
+                store_url = store.url
+                original_version = store.profile(PROFILE_ID)["version"]
+                original_legal_check = run_requests._legal_profile_changed
+                advanced = {"done": False}
+                new_version = "synthetic-version-advanced-during-readback-108"
+
+                def advance(connection, application, *args, **kwargs):
+                    result = original_legal_check(
+                        connection, application, *args, **kwargs,
+                    )
+                    if not advanced["done"]:
+                        advanced["done"] = True
+                        pinned = application["profile_version"]
+                        row = connection.execute(select(
+                            m.profile_versions.c.contact,
+                            m.profile_versions.c.answers,
+                        ).where(
+                            m.profile_versions.c.profile_id == PROFILE_ID,
+                            m.profile_versions.c.version == pinned,
+                        )).mappings().one()
+                        contact = deepcopy(dict(row["contact"]))
+                        contact["preferences"][FIELD] = legal_value
+                        connection.execute(update(m.profiles).where(
+                            m.profiles.c.id == PROFILE_ID,
+                        ).values(version=new_version))
+                        connection.execute(m.profile_versions.insert().values(
+                            id="advanced-profile-version-row",
+                            profile_id=PROFILE_ID,
+                            version=new_version,
+                            contact=contact,
+                            answers=list(row["answers"]),
+                        ))
+                        for fact in connection.execute(select(m.facts).where(
+                            m.facts.c.profile_id == PROFILE_ID,
+                            m.facts.c.version == pinned,
+                        )).mappings():
+                            data = dict(fact)
+                            data["id"] = f"advanced-{fact['id']}"
+                            data["version"] = new_version
+                            connection.execute(m.facts.insert().values(**data))
+                    return result
+
+                with patch.object(
+                    run_requests, "_legal_profile_changed", advance,
+                ):
+                    with TestClient(create_app(
+                        store, origin, root, operation_mode="FIXTURE",
+                    )) as client:
+                        item = self.dead_letter_item(client, operation_id)
+                self.assertTrue(advanced["done"])
+                if legal_value:
+                    self.assertTrue(item["retryable"], item)
+                    self.assertNotIn("retry_blocked_reason", item)
+                else:
+                    self.assertFalse(item["retryable"], item)
+                    self.assertEqual(
+                        item["retry_blocked_reason"],
+                        "APPLICATION_RUN_INPUT_CHANGED",
+                    )
+                store.engine.dispose()
+                reopened = Store(store_url)
+                try:
+                    self.assertEqual(
+                        reopened.profile(PROFILE_ID)["version"], original_version,
+                    )
+                    self.assertEqual(
+                        reopened.profile(PROFILE_ID)["preferences"][FIELD],
+                        EXPLICIT,
+                    )
+                    with TestClient(create_app(
+                        reopened, origin, root, operation_mode="FIXTURE",
+                    )) as client:
+                        stable = self.dead_letter_item(client, operation_id)
+                        self.assertTrue(stable["retryable"], stable)
+                        retried = client.post(f"/operations/{operation_id}/retry")
+                        self.assertEqual(retried.status_code, 202, retried.text)
+                finally:
+                    reopened.engine.dispose()
 
     def test_retry_admission_then_revoked_approved_fact_withholds_unsafe_write(self):
         directory = tempfile.TemporaryDirectory(

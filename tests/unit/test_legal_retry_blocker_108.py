@@ -14,12 +14,13 @@ MARKER = "SYNTHETIC_RETRY_LEGAL_VALUE_DO_NOT_ECHO"
 
 
 def _legacy_operation_connection(*, pinned, current, operation_params=None,
-                                 insert_versions=True):
+                                 insert_versions=True, fact_ids=None,
+                                 fact_rows=()):
     """Return a connection with one synthetic legacy APPLY_MOCK queue row."""
     engine = create_engine("sqlite://")
     for table in (
         m.profiles, m.profile_versions, m.routes, m.applications, m.attempts,
-        m.operations, m.application_automation_mode_changes,
+        m.operations, m.application_automation_mode_changes, m.facts,
     ):
         table.create(engine)
     connection = engine.connect()
@@ -43,8 +44,11 @@ def _legacy_operation_connection(*, pinned, current, operation_params=None,
     connection.execute(m.applications.insert().values(
         id="app-1", job_id="job-1", route_id="route-1", profile_id="synthetic",
         profile_version=pinned["version"], state="PREPARED", target="MOCK",
-        fact_ids=[], trace={}, document_version=1, created_at="2026-01-01T00:00:00Z",
+        fact_ids=fact_ids or [], trace={}, document_version=1,
+        created_at="2026-01-01T00:00:00Z",
     ))
+    for row in fact_rows:
+        connection.execute(m.facts.insert().values(**row))
     connection.execute(m.operations.insert().values(
         id="op-1", kind="APPLY_MOCK", entity_id="app-1",
         params=operation_params or {"submit": False},
@@ -54,10 +58,12 @@ def _legacy_operation_connection(*, pinned, current, operation_params=None,
     return engine, connection, transaction
 
 
-def _blocker(*, pinned, current, operation_params=None, insert_versions=True):
+def _blocker(*, pinned, current, operation_params=None, insert_versions=True,
+             fact_ids=None, fact_rows=()):
     engine, connection, transaction = _legacy_operation_connection(
         pinned=pinned, current=current, operation_params=operation_params,
-        insert_versions=insert_versions,
+        insert_versions=insert_versions, fact_ids=fact_ids,
+        fact_rows=fact_rows,
     )
     try:
         operation = dict(connection.execute(m.operations.select().where(
@@ -135,3 +141,28 @@ def test_contracted_run_missing_version_snapshot_blocks_retry():
         insert_versions=False,
     )
     assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_legacy_unbound_outbox_ignores_fact_receipt_changes_without_snapshot():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v2", "contact": {}},
+        operation_params={"request_id": "legacy-unbound-facts"},
+        insert_versions=False,
+        fact_ids=["python"],
+        fact_rows=(
+            {
+                "id": "pinned-python", "profile_id": "synthetic",
+                "version": "v1", "fact_id": "python", "kind": "skill",
+                "text": "Python", "source": "fictional-source",
+                "verified": True, "user_approved": True, "confidence": 100,
+            },
+            {
+                "id": "current-python", "profile_id": "synthetic",
+                "version": "v2", "fact_id": "python", "kind": "skill",
+                "text": "Python", "source": "changed-source",
+                "verified": True, "user_approved": False, "confidence": 90,
+            },
+        ),
+    )
+    assert blocker is None
