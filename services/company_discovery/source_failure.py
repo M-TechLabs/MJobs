@@ -523,12 +523,12 @@ def queue_broken_source_rediscovery(store, collector_id, profile_id, failure_kin
         return operation_id
 
 
-def _has_competing_running_rediscovery(connection, operation_id, company_id, source_id):
+def _has_competing_active_rediscovery(connection, operation_id, company_id, source_id):
     return connection.execute(select(m.operations.c.id).where(
         m.operations.c.id != operation_id,
         m.operations.c.kind == "COMPANY_DISCOVER",
         m.operations.c.entity_id == company_id,
-        m.operations.c.state == "RUNNING",
+        m.operations.c.state.in_(("QUEUED", "RUNNING")),
         m.operations.c.params["trigger_reason"].as_string() == "KNOWN_SOURCE_BROKEN",
         m.operations.c.params["source_broken_id"].as_string() == source_id,
     ).limit(1)).first() is not None
@@ -620,7 +620,7 @@ def _validate_authorization(connection, store, operation, *, lock=False):
             or not isinstance(bound["career_url"], str)
             or not bound["career_url"].startswith("https://")):
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
-    if _has_competing_running_rediscovery(
+    if _has_competing_active_rediscovery(
             connection, operation_id, bound["company_id"], bound["id"]):
         raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
     try:
@@ -812,7 +812,7 @@ class SourceBrokenEnrollmentGuard:
                     or (provider, tenant, _url(career_url, "CAREER_URL"), _url(endpoint, "ENDPOINT"))
                     != (receipt["provider"], receipt["tenant"], receipt["careers_url"], receipt["endpoint"])):
                 raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
-            if _has_competing_running_rediscovery(
+            if _has_competing_active_rediscovery(
                     connection, self.operation["id"], company_id, self.source_id):
                 raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
             if existing is None:
