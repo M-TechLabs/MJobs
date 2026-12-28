@@ -45,7 +45,7 @@ from services.discovery.sources.remoteok import RemoteOK
 from tests.integration.test_spine import PROFILE
 from unittest.mock import Mock, patch
 from workers import tasks as tasks_module
-from workers.operations import retry_dead_letter
+from workers.operations import OperationCancelled, request_cancel, retry_dead_letter
 
 POSTGRES_URL = os.environ.get("MJOBS_TEST_POSTGRES_URL")
 
@@ -444,6 +444,273 @@ def _matched_job_ids(store):
         return list(connection.execute(select(m.matches.c.job_id).where(
             m.matches.c.job_id != "preexisting-job",
         )).scalars())
+
+
+def _match_rows(store):
+    with store.engine.connect() as connection:
+        return [dict(row) for row in connection.execute(select(m.matches)).mappings()]
+
+
+def _consumed_events(store, operation_id):
+    with store.engine.connect() as connection:
+        return list(connection.execute(
+            select(m.audit.c.id).where(
+                m.audit.c.action == MATCH_HANDOFF_CONSUMED_ACTION,
+                m.audit.c.entity_id == operation_id,
+            )
+        ).scalars())
+
+
+def _paused_handoff_workspace(tmp_path, monkeypatch, *, tag):
+    _SeededHandoffAdapter.search_calls = 0
+    url = f"sqlite:///{(tmp_path / f'{tag}.sqlite').as_posix()}"
+    monkeypatch.setenv("MJOBS_DATABASE_URL", url)
+    monkeypatch.setenv("MJOBS_OPERATION_MODE", "FIXTURE")
+    monkeypatch.setenv("MJOBS_MOCK_ORIGIN", "http://127.0.0.1:1")
+    monkeypatch.setenv("MJOBS_OUTPUT_DIR", str(tmp_path / "outputs"))
+    registry = SourceAdapterRegistry((
+        ("fixture_handoff", _SeededHandoffAdapter),
+    ))
+    store, _source_id = _seed_workspace(url, registry)
+    tick = scheduler_tick(store, Mock())
+    operation_id = next(
+        row["operation_id"] for row in tick["saved_searches"]["scheduled"]
+        if row["search_profile_id"] == "handoff-search"
+    )
+    with store.engine.connect() as connection:
+        queued = dict(connection.execute(select(m.operations).where(
+            m.operations.c.id == operation_id,
+        )).mappings().one())
+    original_consume = tasks_module.consume_match_handoff
+    paused_once = {"done": False}
+
+    def pause_during_matching(store_arg, handoff_id, **kwargs):
+        if not paused_once["done"]:
+            paused_once["done"] = True
+            with store_arg.engine.begin() as connection:
+                connection.execute(update(m.search_profiles).where(
+                    m.search_profiles.c.id == "handoff-search",
+                ).values(enabled=False))
+        return original_consume(store_arg, handoff_id, **kwargs)
+
+    with patch.object(
+            tasks_module, "consume_match_handoff",
+            side_effect=pause_during_matching):
+        first = tasks_module.execute_operation(
+            operation_id, source_registry=registry,
+        )
+    assert first["status"] == "PAUSED", first
+    assert _SeededHandoffAdapter.search_calls == 1
+    handoff = find_operation_match_handoff(store, operation_id)
+    assert handoff is not None
+    assert handoff["state"] == "PENDING"
+    assert len(handoff["job_ids"]) == 2
+    return {
+        "store": store,
+        "url": url,
+        "registry": registry,
+        "operation_id": operation_id,
+        "queued": queued,
+        "handoff": handoff,
+        "expected_job_ids": handoff["job_ids"],
+    }
+
+
+def _edit_profile_after_handoff_pause(store, staged_version):
+    changed_profile = deepcopy(PROFILE)
+    changed_profile["name"] = "Edited Before Handoff Retry"
+    changed_profile.setdefault("preferences", {})["automation_switches"] = {
+        "discovery_enabled": True,
+        "company_discovery_enabled": True,
+        "ai_processing_enabled": False,
+        "document_generation_enabled": False,
+        "application_prep_enabled": False,
+        "auto_submit_enabled": False,
+    }
+    store.save_profile(changed_profile)
+    edited_version = store.profile("fixture")["version"]
+    assert edited_version != staged_version
+    with store.engine.begin() as connection:
+        connection.execute(update(m.search_profiles).where(
+            m.search_profiles.c.id == "handoff-search",
+        ).values(
+            enabled=True,
+            criteria={"include_titles": ["Sales"], "remote": "ANY"},
+        ))
+    return edited_version
+
+
+def test_cancelled_matching_commit_retry_after_profile_edit_has_no_duplicate_match(
+        tmp_path, monkeypatch):
+    case = _paused_handoff_workspace(tmp_path, monkeypatch, tag="cancel-ack")
+    store = case["store"]
+    handoff = case["handoff"]
+    staged_version = handoff["profile_version"]
+    expected_job_ids = case["expected_job_ids"]
+    store.engine.dispose()
+    reopened = Store(case["url"])
+    edited_version = _edit_profile_after_handoff_pause(reopened, staged_version)
+    original_recalculate = tasks_module.recalculate
+
+    def recalculate_then_cancel(store_arg, profile_id, *args, **kwargs):
+        result = original_recalculate(store_arg, profile_id, *args, **kwargs)
+        request_cancel(store_arg, case["operation_id"])
+        return result
+
+    with patch.object(
+            tasks_module, "recalculate", side_effect=recalculate_then_cancel):
+        cancelled = tasks_module.execute_operation(
+            case["operation_id"], source_registry=case["registry"],
+        )
+    assert cancelled["status"] == "CANCELLED", cancelled
+    assert _SeededHandoffAdapter.search_calls == 1
+    with reopened.engine.connect() as connection:
+        operation = dict(connection.execute(select(m.operations).where(
+            m.operations.c.id == case["operation_id"],
+        )).mappings().one())
+    assert operation["state"] == "CANCELLED"
+    assert operation["error"] == "CANCEL_REQUESTED"
+    assert operation["cancel_requested"] is True
+    assert read_match_handoff(reopened, handoff["handoff_id"])["state"] == (
+        "PENDING"
+    )
+    assert _consumed_events(reopened, case["operation_id"]) == []
+    rows = _match_rows(reopened)
+    assert len(rows) == len({row["id"] for row in rows})
+    assert len(rows) == len({
+        (row["job_id"], row["profile_version"]) for row in rows
+    })
+    candidate_rows = [
+        row for row in rows if row["job_id"] in set(expected_job_ids)
+    ]
+    assert len(candidate_rows) == len(expected_job_ids)
+    assert {row["job_id"] for row in candidate_rows} == set(expected_job_ids)
+    assert any(row["job_id"] == "preexisting-job" for row in rows)
+    for row in rows:
+        assert row["id"] == identity(
+            row["job_id"], "fixture", row["profile_version"],
+        )
+    for row in candidate_rows:
+        assert row["profile_version"] == staged_version
+        assert row["profile_version"] != edited_version
+    assert all(
+        row["profile_version"] != edited_version
+        for row in rows if row["job_id"] in set(expected_job_ids)
+    )
+    reopened.engine.dispose()
+
+    retried = Store(case["url"])
+    try:
+        result = consume_match_handoff(retried, handoff["handoff_id"])
+        assert result["state"] == "CONSUMED", result
+        assert result["replayed"] is False
+        assert result["profile_version"] == staged_version
+        assert result["matched_job_ids"] == expected_job_ids
+        retried_rows = _match_rows(retried)
+        assert sorted([row["id"] for row in retried_rows]) == sorted(
+            [row["id"] for row in rows],
+        )
+        retried_candidates = [
+            row for row in retried_rows if row["job_id"] in set(expected_job_ids)
+        ]
+        for row in retried_candidates:
+            assert row["profile_version"] == staged_version
+            assert row["profile_version"] != edited_version
+        assert len(_consumed_events(retried, case["operation_id"])) == 1
+    finally:
+        retried.engine.dispose()
+
+    final = Store(case["url"])
+    try:
+        with patch.object(
+                handoff_module, "_append_once",
+                side_effect=AssertionError("replay wrote a second event")):
+            replay = consume_match_handoff(final, handoff["handoff_id"])
+        assert replay["replayed"] is True
+        assert replay["matched_job_ids"] == expected_job_ids
+        assert sorted([row["id"] for row in _match_rows(final)]) == sorted(
+            [row["id"] for row in rows],
+        )
+        assert len(_consumed_events(final, case["operation_id"])) == 1
+    finally:
+        final.engine.dispose()
+
+
+def test_worker_retry_after_cancelled_consumption_and_profile_edit_completes_once(
+        tmp_path, monkeypatch):
+    case = _paused_handoff_workspace(
+        tmp_path, monkeypatch, tag="cancel-before-commit",
+    )
+    store = case["store"]
+    handoff = case["handoff"]
+    staged_version = handoff["profile_version"]
+    expected_job_ids = case["expected_job_ids"]
+    store.engine.dispose()
+    reopened = Store(case["url"])
+    edited_version = _edit_profile_after_handoff_pause(reopened, staged_version)
+
+    def cancelled_check():
+        raise OperationCancelled("Operation no longer authorized to continue")
+
+    with pytest.raises(OperationCancelled):
+        consume_match_handoff(
+            reopened, handoff["handoff_id"], check=cancelled_check,
+        )
+    assert read_match_handoff(reopened, handoff["handoff_id"])["state"] == (
+        "PENDING"
+    )
+    assert {row["job_id"] for row in _match_rows(reopened)} == {
+        "preexisting-job",
+    }
+    reopened.engine.dispose()
+
+    completed = tasks_module.execute_operation(
+        case["operation_id"], source_registry=case["registry"],
+    )
+    assert completed["status"] == "COMPLETED", completed
+    assert _SeededHandoffAdapter.search_calls == 1
+    final = Store(case["url"])
+    try:
+        consumed = read_match_handoff(final, handoff["handoff_id"])
+        assert consumed["state"] == "CONSUMED"
+        assert consumed["profile_version"] == staged_version
+        rows = _match_rows(final)
+        assert len(rows) == len({row["id"] for row in rows})
+        assert len(rows) == len({
+            (row["job_id"], row["profile_version"]) for row in rows
+        })
+        candidate_rows = [
+            row for row in rows if row["job_id"] in set(expected_job_ids)
+        ]
+        assert len(candidate_rows) == len(expected_job_ids)
+        assert {row["job_id"] for row in candidate_rows} == set(expected_job_ids)
+        assert any(row["job_id"] == "preexisting-job" for row in rows)
+        for row in rows:
+            assert row["id"] == identity(
+                row["job_id"], "fixture", row["profile_version"],
+            )
+        for row in candidate_rows:
+            assert row["profile_version"] == staged_version
+            assert row["profile_version"] != edited_version
+        assert len(_consumed_events(final, case["operation_id"])) == 1
+        with final.engine.connect() as connection:
+            history = [
+                dict(row) for row in connection.execute(
+                    select(m.audit.c.action, m.audit.c.payload).where(
+                        m.audit.c.action == "SEARCH_RUN_COMPLETED",
+                        m.audit.c.entity_id == "fixture",
+                    )
+                ).mappings()
+            ]
+        assert len(history) == 1
+        payload = history[0]["payload"]
+        assert payload["results"] == 4
+        assert payload["duplicates"] == 1
+        assert payload["new_jobs"] == 2
+        assert payload["filters"] == handoff["scoring_criteria"]
+        assert payload["status"] == "COMPLETED"
+    finally:
+        final.engine.dispose()
 
 
 ROOT = Path(__file__).resolve().parents[2]

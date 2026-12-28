@@ -367,7 +367,9 @@ def consume_match_handoff(store, handoff_id, *, check=None,
     Matching writes and the handoff acknowledgement are separate transactions.
     Replaying after the matching commit but before acknowledgement is safe
     because ``recalculate`` upserts each match and the acknowledgement event
-    has a deterministic ID.
+    has a deterministic ID. Cancellation or pause observed after matching
+    therefore leaves the handoff PENDING for an idempotent retry instead of
+    recording a consumed receipt for an unauthorized attempt.
     """
     handoff = read_match_handoff(store, handoff_id)
     if handoff is None:
@@ -384,6 +386,7 @@ def consume_match_handoff(store, handoff_id, *, check=None,
         raise ValueError("MATCH_HANDOFF_INVALID")
     if recalculate_fn is None:
         from services.discovery.matching import recalculate as recalculate_fn
+    check = check or (lambda: None)
 
     recalculate_fn(
         store, handoff["profile_id"],
@@ -392,6 +395,7 @@ def consume_match_handoff(store, handoff_id, *, check=None,
         scoring_criteria=handoff["scoring_criteria"],
         allow_source_less_discovery=allow_source_less_discovery,
     )
+    check()
     consumed_at = now()
     consumed_id = identity(
         "pipeline-match-handoff-consumed-v1", handoff["handoff_id"],

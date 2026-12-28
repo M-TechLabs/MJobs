@@ -19,6 +19,7 @@ from services.discovery.match_handoff import (
     stage_match_handoff,
 )
 from tests.integration.test_spine import PROFILE
+from workers.operations import OperationCancelled
 
 
 def _summary(**overrides):
@@ -210,6 +211,75 @@ class MatchHandoffTests(unittest.TestCase):
             )
         self.assertEqual(str(conflict.exception), "MATCH_HANDOFF_CONFLICT")
         ignored.assert_not_called()
+
+    def test_cancelled_consumption_retries_across_reopen_without_wrong_profile_or_duplicate(self):
+        staged = self._stage(operation_id="op-cancelled")
+        changed = deepcopy(PROFILE)
+        changed["name"] = "Edited Before Cancelled Retry"
+        self.store.save_profile(changed)
+        edited_version = self.store.profile("fixture")["version"]
+        self.assertNotEqual(edited_version, self.version)
+        original = matching.recalculate
+        armed = {"cancelled": False}
+
+        def recalculate_then_cancel(store, profile_id, **kwargs):
+            result = original(store, profile_id, **kwargs)
+            armed["cancelled"] = True
+            return result
+
+        def check():
+            if armed["cancelled"]:
+                raise OperationCancelled(
+                    "Operation no longer authorized to continue",
+                )
+
+        with self.assertRaises(OperationCancelled):
+            consume_match_handoff(
+                self.store, staged["handoff_id"], check=check,
+                recalculate_fn=recalculate_then_cancel,
+            )
+        self.assertEqual(
+            read_match_handoff(self.store, staged["handoff_id"])["state"],
+            "PENDING",
+        )
+        self.assertEqual(
+            self._events(MATCH_HANDOFF_CONSUMED_ACTION, "op-cancelled"), [],
+        )
+        with self.store.engine.connect() as connection:
+            rows = list(connection.execute(select(m.matches)).mappings())
+        self.assertEqual(len(rows), 2)
+        for row in rows:
+            self.assertEqual(row["profile_version"], self.version)
+            self.assertEqual(
+                row["id"], identity(row["job_id"], "fixture", self.version),
+            )
+            self.assertNotEqual(row["profile_version"], edited_version)
+
+        self.store.engine.dispose()
+        self.store = Store(self.url)
+        consumed = consume_match_handoff(self.store, staged["handoff_id"])
+        self.assertFalse(consumed["replayed"])
+        self.assertEqual(consumed["profile_version"], self.version)
+        with self.store.engine.connect() as connection:
+            retried = list(connection.execute(select(m.matches)).mappings())
+        self.assertEqual(
+            sorted(row["id"] for row in retried),
+            sorted(row["id"] for row in rows),
+        )
+        for row in retried:
+            self.assertEqual(row["profile_version"], self.version)
+            self.assertNotEqual(row["profile_version"], edited_version)
+        self.assertEqual(
+            len(self._events(MATCH_HANDOFF_CONSUMED_ACTION, "op-cancelled")), 1,
+        )
+        with patch.object(matching, "recalculate") as ignored:
+            replay = consume_match_handoff(self.store, staged["handoff_id"])
+        ignored.assert_not_called()
+        self.assertTrue(replay["replayed"])
+        self.assertEqual(len(self._matches()), 2)
+        self.assertEqual(
+            len(self._events(MATCH_HANDOFF_CONSUMED_ACTION, "op-cancelled")), 1,
+        )
 
     def test_validation_and_unknown_handoffs_fail_closed_without_echo(self):
         with self.assertRaises(ValueError) as bad_jobs:
