@@ -1136,6 +1136,12 @@ class ReviewedKnownSourceBrokenRecovery57Tests(unittest.TestCase):
                 m.operations.c.id == operation_id,
             )).mappings().one())
 
+    def _source_row(self, source_id):
+        with self.store.engine.connect() as connection:
+            return dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == source_id,
+            )).mappings().one())
+
     def _collector(self):
         with self.store.engine.connect() as connection:
             return dict(connection.execute(select(m.job_sources).where(
@@ -2164,6 +2170,169 @@ class ReviewedKnownSourceBrokenRecovery57Tests(unittest.TestCase):
         self.assertEqual(len(self._broken_operations()), 1)
         self.assertEqual(len(self._audits(
             "COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED")), 1)
+
+    def test_terminal_replay_then_fresh_receipt_creates_one_current_recovery(self):
+        from services.company_discovery.public_client import PublicCompanyClient
+        from services.company_discovery.requests import source_binding_digest
+        from services.company_discovery.source_failure import (
+            authorize_source_broken_rediscovery,
+            queue_broken_source_rediscovery,
+        )
+        from services.company_discovery.sources import upsert_company_job_source
+        from services.discovery.sources.greenhouse import Greenhouse
+        from workers.operations import claim, recover_expired
+        from workers.tasks import execute_operation
+        request, source = self._enroll()
+        self._fail_normal_queued_run()
+        first = self._broken_operations()[0]
+        first_id = first["id"]
+        first_fingerprint = first["params"]["source_broken_fingerprint"]
+        source_reference = dict(source["identity_authorization"])
+
+        # The reviewed source loses the single valid binding to a second source
+        # bound to the same collector.
+        second_source = upsert_company_job_source(
+            self.store,
+            company_id=source["company_id"],
+            provider=source["provider"],
+            tenant_identifier=source["tenant"],
+            career_url="https://employer.example/careers-other",
+            public_api_url=source["endpoint"],
+            collection_strategy="API",
+            confidence=0.99,
+            enabled=True,
+            discovered_automatically=True,
+        )
+        with self.store.engine.begin() as connection:
+            row = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == second_source["id"],
+            )).mappings().one())
+            reference = dict(source_reference)
+            reference["binding_sha256"] = source_binding_digest(row)
+            connection.execute(update(m.company_sources).where(
+                m.company_sources.c.id == second_source["id"],
+            ).values(
+                collector_source_id=self.collector_id,
+                identity_authorization=reference,
+            ))
+        self.assertIsNone(queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        ))
+        with patch.dict(os.environ, self.env), patch.object(
+            PublicCompanyClient, "_request_once",
+            side_effect=AssertionError("stale authority attempted egress"),
+        ), patch.object(
+            Greenhouse, "_get",
+            side_effect=AssertionError("stale authority contacted provider"),
+        ):
+            terminal = execute_operation(first_id)
+        self.assertEqual(terminal["status"], "BLOCKED", terminal)
+        self.assertEqual(terminal["error_category"], "DISCOVERY_AUTHORIZATION_CHANGED")
+        self.assertEqual(self._broken_operations()[0]["state"], "BLOCKED")
+
+        # The second source is disabled so the reviewed source regains the
+        # single valid binding under its prior receipt.
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_sources).where(
+                m.company_sources.c.id == second_source["id"],
+            ).values(collector_source_id=None, enabled=False))
+        self.assertIsNone(queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        ))
+        self.assertEqual(len(self._broken_operations()), 1)
+
+        # A fresh approved receipt for the same reviewed authority is issued
+        # after the terminal failure, before its ordinary replay.
+        with self.store.engine.begin() as connection:
+            original = dict(connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == request["id"],
+                m.audit.c.action == "COMPANY_DISCOVERY_REQUEST_AUTHORIZED",
+            ).order_by(m.audit.c.timestamp.desc()).limit(1)).mappings().one())
+            payload = dict(original["payload"])
+            connection.execute(m.audit.insert().values(
+                id=identity("fresh-approved-receipt", request["id"]),
+                entity_id=request["id"],
+                action="COMPANY_DISCOVERY_REQUEST_AUTHORIZED",
+                payload=payload,
+                timestamp=(datetime.now(timezone.utc) + timedelta(milliseconds=5)).isoformat(),
+            ))
+        self.assertEqual(
+            self._source_row(source["id"])["identity_authorization"], source_reference,
+        )
+        self._terminal_replay_forbidden(first_id)
+        second_id = queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        )
+        self.assertIsNotNone(second_id)
+        self.assertNotEqual(second_id, first_id)
+        operations = self._broken_operations()
+        self.assertEqual(len(operations), 2, operations)
+        second = next(row for row in operations if row["id"] == second_id)
+        self.assertEqual(second["state"], "QUEUED")
+        self.assertEqual(
+            second["params"]["source_broken_fingerprint"], first_fingerprint,
+        )
+        self.assertEqual(len(self._audits(
+            "COMPANY_SOURCE_BROKEN_REDISCOVERY_QUEUED")), 2)
+        # Later retries use the same operation identity.
+        self.assertIsNone(queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        ))
+        self.assertEqual(
+            sorted(row["id"] for row in self._broken_operations()),
+            sorted([first_id, second_id]),
+        )
+        authorization = authorize_source_broken_rediscovery(self.store, second)
+        self.assertEqual(authorization["authorization"], "USER_CONFIRMED_DOMAIN")
+        self.assertEqual(
+            authorization["source_authorization"],
+            {key: value for key, value in source_reference.items()
+             if key != "binding_sha256"},
+        )
+
+        claimed = claim(self.store, second_id)
+        self.assertEqual((claimed["state"], claimed["attempt_count"]), ("RUNNING", 1))
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == second_id,
+                m.operations.c.state == "RUNNING",
+            ).values(lease_expires_at=(
+                datetime.now(timezone.utc) - timedelta(seconds=1)
+            ).isoformat()))
+        self.assertEqual(recover_expired(self.store), 1)
+        with patch.dict(os.environ, self.env), \
+                patch.object(
+                    PublicCompanyClient, "_request_once",
+                    lambda client, url, deadline: self._page(client, url, deadline),
+                ), \
+                patch.object(
+                    Greenhouse, "_get",
+                    lambda adapter, suffix, params=None: self._board(adapter, suffix, params),
+                ):
+            completed = execute_operation(second_id)
+        self.assertEqual(completed["status"], "COMPLETED", completed)
+        operations = self._broken_operations()
+        self.assertEqual(
+            sorted((row["id"], row["state"]) for row in operations),
+            sorted([(first_id, "BLOCKED"), (second_id, "COMPLETED")]),
+        )
+        restored_source = self._source_row(source["id"])
+        self.assertEqual(restored_source["identity_authorization"], source_reference)
+        self.assertEqual(self._collector()["health_status"], "HEALTHY")
+        other = PROFILE.copy()
+        other["id"] = "fresh-receipt-other-profile"
+        self.store.save_profile(other)
+        owned = self._read_progress(second_id, "fixture")
+        self.assertEqual(owned.status_code, 200, owned.text)
+        self.assertEqual(owned.json()["state"], "COMPLETED")
+        foreign = self._read_progress(second_id, "fresh-receipt-other-profile")
+        self.assertEqual(foreign.status_code, 404, foreign.text)
+        stale_owned = self._read_progress(first_id, "fixture")
+        self.assertEqual(stale_owned.status_code, 200, stale_owned.text)
+        self.assertEqual(stale_owned.json()["state"], "BLOCKED")
+        stale_foreign = self._read_progress(first_id, "fresh-receipt-other-profile")
+        self.assertEqual(stale_foreign.status_code, 404, stale_foreign.text)
+        self._terminal_replay_forbidden(second_id)
 
 
 if __name__ == "__main__":
