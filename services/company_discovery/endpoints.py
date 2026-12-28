@@ -419,21 +419,37 @@ def parse_public_job_feed(body, strategy):
                 result[key] = value
             return result
 
+        def reject_constant(token):
+            raise ValueError("Non-finite JSON constant")
+
         try:
-            payload = json.loads(body, object_pairs_hook=unique_object)
+            payload = json.loads(
+                body,
+                object_pairs_hook=unique_object,
+                parse_constant=reject_constant,
+            )
         except (TypeError, ValueError) as error:
             raise ValueError("COMPANY_JOB_FEED_INVALID") from error
+        version = payload.get("version") if isinstance(payload, dict) else None
         if (not isinstance(payload, dict)
-                or not str(payload.get("version", "")).startswith("https://jsonfeed.org/version/")
+                or not isinstance(version, str)
+                or not version.startswith("https://jsonfeed.org/version/")
                 or not isinstance(payload.get("items"), list)):
             raise ValueError("COMPANY_JOB_FEED_INVALID")
         items = payload["items"]
         if len(items) > _MAX_JOBS:
             raise ValueError("COMPANY_JOB_FEED_JOB_LIMIT")
-        if any(not isinstance(item, dict) or not str(item.get("title") or "").strip()
-               or not str(item.get("url") or item.get("external_url") or "").strip()
-               for item in items):
-            raise ValueError("COMPANY_JOB_FEED_INVALID")
+        for item in items:
+            if not isinstance(item, dict):
+                raise ValueError("COMPANY_JOB_FEED_INVALID")
+            title = item.get("title")
+            destinations = (item.get("url"), item.get("external_url"))
+            if (not isinstance(title, str) or not title.strip()
+                    or any(value is not None and not isinstance(value, str)
+                           for value in destinations)
+                    or not any(isinstance(value, str) and value.strip()
+                               for value in destinations)):
+                raise ValueError("COMPANY_JOB_FEED_INVALID")
         return items
     if strategy != "RSS":
         raise ValueError("COMPANY_JOB_FEED_STRATEGY_INVALID")
@@ -448,11 +464,19 @@ def parse_public_job_feed(body, strategy):
     if len(items) > _MAX_JOBS:
         raise ValueError("COMPANY_JOB_FEED_JOB_LIMIT")
     normalized = []
+    atom_namespace = "{http://www.w3.org/2005/Atom}"
     for item in items:
         row = {}
         atom_alternates = set()
+        seen_unique_fields = set()
         for child in item:
-            key = child.tag.rsplit("}", 1)[-1].casefold()
+            raw_tag = child.tag
+            key = raw_tag.rsplit("}", 1)[-1].casefold()
+            if (root_name == "rss" and key == "link"
+                    and raw_tag.startswith(atom_namespace)):
+                # Atom self/metadata links nested under an RSS item are not
+                # the employer job destination.
+                continue
             if key == "link" and root_name == "feed":
                 # Atom entries can also advertise self/enclosure links. Their
                 # order must never decide the job destination.
@@ -467,8 +491,15 @@ def parse_public_job_feed(body, strategy):
                     if target:
                         atom_alternates.add(target)
             elif key == "link":
+                if key in seen_unique_fields:
+                    raise ValueError("COMPANY_JOB_FEED_INVALID")
+                seen_unique_fields.add(key)
                 row[key] = child.attrib.get("href") or child.text or ""
             else:
+                if key in {"title", "guid", "id"}:
+                    if key in seen_unique_fields:
+                        raise ValueError("COMPANY_JOB_FEED_INVALID")
+                    seen_unique_fields.add(key)
                 row[key] = child.text or ""
         if root_name == "feed":
             # Distinct alternate destinations are ambiguous; do not invent a
@@ -566,7 +597,11 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
         reasons.append("RESPONSE_MEDIA_TYPE_MISMATCH")
     if final_url is not None:
         final_origin = _canonical_origin(_origin(final_url))
-        if final_origin is None or (page_origin is not None and final_origin != page_origin):
+        canonical_final_url = (
+            _canonical_http_url(final_url) if isinstance(final_url, str) else None
+        )
+        if (final_origin is None or canonical_final_url is None
+                or (page_origin is not None and final_origin != page_origin)):
             reasons.append("RESPONSE_FINAL_URL_MISMATCH")
     observed_format = None
     try:

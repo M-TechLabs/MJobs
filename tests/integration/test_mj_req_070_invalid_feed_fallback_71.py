@@ -1,0 +1,252 @@
+"""MJ-REQ-070 (#71): invalid synthetic feeds fail closed and fall back cleanly.
+
+All pages, feeds, documentation and job records are synthetic. Normal
+(non-fixture) discovery uses one offline public client and a temporary SQLite
+store; no external site, browser, provider or worker process is contacted.
+"""
+from __future__ import annotations
+
+import json
+from types import SimpleNamespace
+
+import pytest
+from sqlalchemy import insert, select
+
+from packages.persistence import models as m
+from packages.persistence.store import identity
+from services.company_discovery.domains import record_company_domain
+from services.company_discovery.flywheel import discover_company_source
+from services.company_discovery.public_client import PublicFetchError
+from services.company_discovery.sources import list_company_source_view
+from tests.integration.test_mj_req_018_strategy_precedence import (
+    _OfflinePublicClient,
+    _fixture_store,
+    _forbid_browser,
+)
+from tests.integration.test_spine import PROFILE
+
+
+ORIGIN = "https://employer.example"
+HOMEPAGE = f"{ORIGIN}/"
+CAREERS = f"{ORIGIN}/careers"
+JSON_URL = f"{ORIGIN}/jobs.json"
+RSS_URL = f"{ORIGIN}/jobs.rss"
+ATOM_URL = f"{ORIGIN}/jobs.atom"
+DOCS_URL = "https://developers.greenhouse.io/job-board.html"
+
+INVALID_JSON_BODIES = {
+    "duplicate-keys": (
+        '{"version":"https://jsonfeed.org/version/1.1","items":['
+        '{"title":"Engineer","url":"https://employer.example/jobs/first",'
+        '"url":"https://employer.example/jobs/second"}]}'
+    ),
+    "non-string-title": json.dumps({
+        "version": "https://jsonfeed.org/version/1.1",
+        "items": [{
+            "title": 123,
+            "url": f"{ORIGIN}/jobs/numeric-title",
+        }],
+    }),
+}
+VALID_JSON_BODY = json.dumps({
+    "version": "https://jsonfeed.org/version/1.1",
+    "items": [{
+        "id": "json-1",
+        "title": "Platform Engineer",
+        "url": f"{ORIGIN}/jobs/json-1",
+        "content_text": "Build Python services.",
+    }],
+})
+VALID_ATOM_BODY = (
+    '<feed xmlns="http://www.w3.org/2005/Atom"><entry>'
+    "<id>atom-1</id><title>Platform Engineer</title>"
+    f'<link rel="alternate" href="{ORIGIN}/jobs/atom-1"/>'
+    "<summary>Build Python services.</summary>"
+    "</entry></feed>"
+)
+INVALID_ATOM_BODY = (
+    '<feed xmlns="http://www.w3.org/2005/Atom"><entry>'
+    "<title>Platform Engineer</title><title>Other Engineer</title>"
+    f'<link rel="alternate" href="{ORIGIN}/jobs/atom-1"/>'
+    "</entry></feed>"
+)
+def _verified_company_store(tmp_path, name):
+    store = _fixture_store(tmp_path, name, mode="PERSONAL")
+    company_id = identity("company", "employer-example")
+    with store.engine.begin() as connection:
+        connection.execute(insert(m.companies).values(
+            id=company_id,
+            name="Employer Example",
+            domain="employer.example",
+        ))
+    record_company_domain(
+        store,
+        company_id,
+        "employer.example",
+        "VERIFIED_EXISTING_DOMAIN",
+        ["synthetic:verified-domain"],
+    )
+    return store, company_id
+
+
+@pytest.mark.parametrize("invalid_body", INVALID_JSON_BODIES.values(),
+                         ids=INVALID_JSON_BODIES.keys())
+def test_invalid_documented_json_feed_falls_back_to_atom(
+    tmp_path, monkeypatch, invalid_body,
+):
+    _forbid_browser(monkeypatch)
+    documentation_fetches = []
+
+    def fetch_documentation(url, _check):
+        documentation_fetches.append(url)
+        return SimpleNamespace(
+            url=url,
+            text="<html>Employer public job endpoints</html>",
+        )
+
+    monkeypatch.setattr(
+        "services.company_discovery.flywheel._fetch_external_feed_documentation",
+        fetch_documentation,
+    )
+    pages = {
+        HOMEPAGE: '<a href="/careers">Careers</a>',
+        CAREERS: (
+            '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+            '<link rel="alternate" type="application/atom+xml" href="/jobs.atom">'
+            f'<link rel="documentation" href="{DOCS_URL}">'
+            "<h1>Employer Example Careers</h1>"
+        ),
+        JSON_URL: invalid_body,
+        ATOM_URL: VALID_ATOM_BODY,
+        f"{ORIGIN}/jobs/atom-1": "<h1>Platform Engineer</h1>",
+    }
+    client = _OfflinePublicClient(pages, media_types={
+        HOMEPAGE: "text/html; charset=utf-8",
+        CAREERS: "text/html; charset=utf-8",
+        JSON_URL: "application/feed+json",
+        ATOM_URL: "application/atom+xml",
+        f"{ORIGIN}/jobs/atom-1": "text/html; charset=utf-8",
+    })
+    store, company_id = _verified_company_store(tmp_path, "invalid-json-fallback.db")
+    try:
+        result = discover_company_source(
+            store,
+            {"company_name": "Employer Example", "company_website": HOMEPAGE},
+            client,
+            profile_id=PROFILE["id"],
+        )
+        assert result["provider"] == "rss"
+        assert result["endpoint"] == ATOM_URL
+        assert result["jobs_imported"] == 1
+        assert result["feed_errors"] == [{
+            "feed_index": 1,
+            "strategy": "PUBLIC_JSON",
+            "error_code": "SOURCE_UNAVAILABLE",
+        }]
+        assert client.requests[:3] == [HOMEPAGE, CAREERS, JSON_URL]
+        assert documentation_fetches == [DOCS_URL]
+        source, = list_company_source_view(
+            store, PROFILE["id"], company_id=company_id,
+        )
+        assert source["provider"] == "rss"
+        assert source["collection_strategy"] == "RSS"
+        assert source["jobs_found"] == 1
+        assert store.count("company_job_sources") == 1
+    finally:
+        store.engine.dispose()
+
+
+def test_invalid_atom_feed_falls_back_to_structured_json_without_documentation(
+    tmp_path, monkeypatch,
+):
+    _forbid_browser(monkeypatch)
+    pages = {
+        HOMEPAGE: '<a href="/careers">Careers</a>',
+        CAREERS: (
+            '<link rel="alternate" type="application/atom+xml" href="/jobs.atom">'
+            '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+            "<h1>Employer Example Careers</h1>"
+        ),
+        ATOM_URL: INVALID_ATOM_BODY,
+        JSON_URL: VALID_JSON_BODY,
+        f"{ORIGIN}/jobs/json-1": "<h1>Platform Engineer</h1>",
+    }
+    client = _OfflinePublicClient(pages, media_types={
+        HOMEPAGE: "text/html; charset=utf-8",
+        CAREERS: "text/html; charset=utf-8",
+        ATOM_URL: "application/atom+xml",
+        JSON_URL: "application/feed+json",
+        f"{ORIGIN}/jobs/json-1": "text/html; charset=utf-8",
+    })
+    store, company_id = _verified_company_store(tmp_path, "invalid-atom-fallback.db")
+    try:
+        result = discover_company_source(
+            store,
+            {"company_name": "Employer Example", "company_website": HOMEPAGE},
+            client,
+            profile_id=PROFILE["id"],
+        )
+        assert result["provider"] == "json_feed"
+        assert result["endpoint"] == JSON_URL
+        assert result["jobs_imported"] == 1
+        assert result["feed_errors"] == [{
+            "feed_index": 1,
+            "strategy": "RSS",
+            "error_code": "SOURCE_UNAVAILABLE",
+        }]
+        assert client.requests[:3] == [HOMEPAGE, CAREERS, ATOM_URL]
+        source, = list_company_source_view(
+            store, PROFILE["id"], company_id=company_id,
+        )
+        assert source["provider"] == "json_feed"
+        assert source["collection_strategy"] == "PUBLIC_JSON"
+        assert source["jobs_found"] == 1
+    finally:
+        store.engine.dispose()
+
+
+def test_invalid_rss_feed_only_is_refused_without_source_or_jobs(
+    tmp_path, monkeypatch,
+):
+    _forbid_browser(monkeypatch)
+    invalid_rss = (
+        "<rss><channel><item><title>A</title><title>B</title>"
+        f"<link>{ORIGIN}/jobs/rss-1</link>"
+        "</item></channel></rss>"
+    )
+    pages = {
+        HOMEPAGE: '<a href="/careers">Careers</a>',
+        CAREERS: (
+            '<link rel="alternate" type="application/rss+xml" href="/jobs.rss">'
+            "<h1>Employer Example Careers</h1>"
+        ),
+        RSS_URL: invalid_rss,
+    }
+    client = _OfflinePublicClient(pages, media_types={
+        HOMEPAGE: "text/html; charset=utf-8",
+        CAREERS: "text/html; charset=utf-8",
+        RSS_URL: "application/rss+xml",
+    })
+    store, company_id = _verified_company_store(tmp_path, "invalid-rss-only.db")
+    try:
+        with pytest.raises(PublicFetchError) as raised:
+            discover_company_source(
+                store,
+                {"company_name": "Employer Example", "company_website": HOMEPAGE},
+                client,
+                profile_id=PROFILE["id"],
+            )
+        assert raised.value.code == "COMPANY_ATS_REVIEW_REQUIRED"
+        assert store.count("company_job_sources") == 0
+        assert store.count("canonical_jobs") == 0
+        with store.engine.connect() as connection:
+            actions = list(connection.execute(select(m.audit.c.action).where(
+                m.audit.c.action.in_((
+                    "COMPANY_SOURCE_DISCOVERED",
+                    "COMPANY_SOURCE_ENROLLED",
+                )),
+            )).scalars())
+        assert actions == []
+        assert client.requests == [HOMEPAGE, CAREERS, RSS_URL]
+    finally:
+        store.engine.dispose()
