@@ -1,0 +1,336 @@
+"""User-approved canonical merge preserves source priority and application routes."""
+import tempfile
+import unittest
+from copy import deepcopy
+from pathlib import Path
+
+from fastapi.testclient import TestClient
+from sqlalchemy import func, select
+
+from apps.api.main import create_app
+from packages.persistence import models as m
+from packages.persistence.store import Store, identity, upsert
+from services.company_discovery.domains import record_company_domain
+from services.company_discovery.sources import upsert_company_job_source
+from services.dedupe.reviews import (
+    list_duplicate_reviews,
+    record_review_decision,
+    save_review_candidate,
+)
+from services.discovery.company_feed import import_company_feed_jobs
+from services.documents.generate import prepare
+from services.tracking.jobs import add_job_note, read_job_tracking, set_job_disposition
+from services.tracking.recently_viewed import list_recent_job_views, record_job_view
+from tests.integration.test_spine import PROFILE
+
+
+class DuplicateJobMerge299Tests(unittest.TestCase):
+    def setUp(self):
+        self.temp = tempfile.TemporaryDirectory(prefix="mjobs-duplicate-merge-")
+        self.root = Path(self.temp.name)
+        self.database_url = f"sqlite:///{(self.root / 'merge.db').as_posix()}"
+        self.store = Store(self.database_url)
+        self.store.migrate()
+        self.store.bind_workspace_mode("FIXTURE")
+        profile = deepcopy(PROFILE)
+        profile.update({
+            "id": "fixture",
+            "name": "Alex Merge",
+            "email": "merge@example.test",
+        })
+        self.store.save_profile(profile)
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "company", "name": "Synthetic Employer", "domain": "employer.example",
+            })
+        record_company_domain(
+            self.store, "company", "employer.example", "FIRST_PARTY_JOB_LINK",
+            ["Synthetic independent first-party evidence"],
+        )
+        self.employer = upsert_company_job_source(
+            self.store, company_id="company", provider="rss",
+            tenant_identifier="employer", career_url="https://employer.example/careers",
+            feed_url="https://employer.example/jobs.xml", collection_strategy="RSS",
+            discovered_automatically=True,
+        )
+        self.aggregator = upsert_company_job_source(
+            self.store, company_id="company", provider="rss",
+            tenant_identifier="aggregator", career_url="https://indeed.com/company",
+            feed_url="https://indeed.com/jobs.xml", collection_strategy="RSS",
+            discovered_automatically=True,
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(m.company_sources.update().where(
+                m.company_sources.c.id == self.aggregator["id"],
+            ).values(priority="USER_PINNED"))
+
+    def tearDown(self):
+        self.store.engine.dispose()
+        self.temp.cleanup()
+
+    def _collect_duplicates(self):
+        import_company_feed_jobs(
+            self.store, company_id="company", source_id=self.employer["id"],
+            provider="rss", tenant="employer", endpoint=self.employer["endpoint"],
+            strategy="RSS",
+            items=[{
+                "guid": "req-123",
+                "title": "Python Developer",
+                "description": "Build Python services. Salary $120,000 - $140,000 per year.",
+                "location": "Hybrid - Dallas, TX",
+                "link": "https://employer.example/jobs/123",
+            }],
+            profile_id="fixture", fetch_available=True,
+        )
+        import_company_feed_jobs(
+            self.store, company_id="company", source_id=self.aggregator["id"],
+            provider="rss", tenant="aggregator", endpoint=self.aggregator["endpoint"],
+            strategy="RSS",
+            items=[{
+                "guid": "listing-999",
+                "title": "Python Developer (Remote)",
+                "description": "Aggregator copy with extra details about Python systems.",
+                "location": "Remote - United States",
+                "link": "https://indeed.com/redirect/listing-999",
+            }],
+            profile_id="fixture", fetch_available=True,
+        )
+        employer_job = identity("company", "rss", "employer", "req-123")
+        aggregator_job = identity("company", "rss", "aggregator", "listing-999")
+        self.assertEqual(self.store.count("canonical_jobs"), 2)
+        return employer_job, aggregator_job
+
+    def _reopen(self):
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        self.store.bind_workspace_mode("FIXTURE")
+
+    def _api(self):
+        return create_app(
+            self.store, "http://127.0.0.1:8090", self.root,
+            "redis://127.0.0.1:1/0", operation_mode="FIXTURE",
+        )
+
+    def _contact_proposal(self, job_id, suffix):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.contact_proposals.insert().values(
+                id=f"proposal-{suffix}",
+                profile_id="fixture",
+                company_id="company",
+                company_purpose="Synthetic outreach purpose",
+                job_id=job_id,
+                job_role="Python Developer",
+                request_id=f"proposal-request-{suffix}",
+                evidence_json="{}",
+                proposal_json="{}",
+                disposition="AWAITING_USER_REVIEW",
+                expires_at="2030-01-01T00:00:00+00:00",
+                created_at="2026-12-28T00:00:00+00:00",
+                updated_at="2026-12-28T00:00:00+00:00",
+            ))
+
+    def test_merge_preserves_source_priority_routes_applications_and_durable_readback(self):
+        employer_job, aggregator_job = self._collect_duplicates()
+        set_job_disposition(
+            self.store, "fixture", employer_job, "SAVED", "merge-disposition-1",
+        )
+        add_job_note(
+            self.store, "fixture", employer_job, "Keep the employer note",
+            "merge-note-1",
+        )
+        application_id = prepare(self.store, aggregator_job, "fixture", self.root)
+        application_before = self.store.application(application_id)
+        application_url_before = next(
+            row["application_url"] for row in self.store.applications("fixture")
+            if row["id"] == application_id
+        )
+        aggregator_route_before = next(
+            row for row in self.store.job(aggregator_job, "fixture")["routes"]
+            if row["job_id"] == aggregator_job
+        )
+        first_view = record_job_view(self.store, "fixture", employer_job)
+        second_view = record_job_view(self.store, "fixture", aggregator_job)
+        expected_viewed_at = max(first_view["viewed_at"], second_view["viewed_at"])
+        with self.store.engine.connect() as connection:
+            posting_count_before = connection.execute(select(func.count()).select_from(
+                m.postings)).scalar_one()
+            candidate_count_before = connection.execute(select(func.count()).select_from(
+                m.posting_value_candidates)).scalar_one()
+            snapshot_count_before = connection.execute(select(func.count()).select_from(
+                m.posting_snapshots)).scalar_one()
+        review = save_review_candidate(
+            self.store, aggregator_job, employer_job, 0.87,
+            {"reason": "SAME_COMPANY_TITLE_LOCATION_HIGH_DESCRIPTION"},
+        )
+        with TestClient(self._api()) as client:
+            response = client.put(
+                f"/duplicate-reviews/{review['id']}", json={"action": "MERGE"},
+            )
+        self.assertEqual(response.status_code, 200, response.text)
+        body = response.json()
+        self.assertEqual(body["state"], "MERGE_APPROVED")
+        self.assertEqual(body["decision"], "MERGE")
+        self.assertEqual(body["merged_into_job_id"], employer_job)
+        self.assertEqual(body["merged_job_ids"], [employer_job, aggregator_job])
+        self.assertEqual(body["merge"]["postings_moved"], 1)
+        self.assertEqual(body["merge"]["routes_moved"], 1)
+        self.assertEqual(body["merge"]["applications_moved"], 1)
+        self.assertEqual(body["merge"]["authority"], "VERIFIED_EMPLOYER")
+        self.assertEqual(list_duplicate_reviews(self.store), [])
+
+        self._reopen()
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+        self.assertEqual(self.store.jobs("fixture")[0]["id"], employer_job)
+        job = self.store.job(employer_job, "fixture")
+        self.assertEqual(job["title"], "Python Developer")
+        self.assertEqual(job["location"], "Hybrid - Dallas, TX")
+        self.assertEqual({
+            posting["raw"]["guid"] for posting in job["postings"]
+        }, {"req-123", "listing-999"})
+        self.assertEqual({route["id"] for route in job["routes"]},
+                         {employer_job, aggregator_job})
+        resolution = job["attributes"]["source_resolution"]
+        self.assertEqual(resolution["authority"], "VERIFIED_EMPLOYER")
+        self.assertEqual(resolution["candidate_count"], candidate_count_before)
+        self.assertEqual(
+            resolution["field_provenance"]["title"]["source"], "employer.example",
+        )
+        self.assertEqual(job["application_url"], "https://employer.example/jobs/123")
+        self.assertEqual(job["match"]["profile_version"], self.store.profile("fixture")["version"])
+        self.assertIsNotNone(job["match"]["score"])
+        self.assertGreaterEqual(len(job["description_revisions"]), 2)
+        self.assertTrue(all(row["job_id"] == employer_job
+                            for row in job["description_revisions"]))
+
+        applications = self.store.applications("fixture")
+        self.assertEqual(len(applications), 1)
+        application = applications[0]
+        self.assertEqual(application["id"], application_id)
+        self.assertEqual(application["job_id"], employer_job)
+        self.assertEqual(application["route_id"], application_before["route_id"])
+        self.assertEqual(application["application_url"], application_url_before)
+        self.assertEqual(application["state"], application_before["state"])
+        self.assertEqual(aggregator_route_before["url"], application["application_url"])
+
+        tracking = read_job_tracking(self.store, "fixture", employer_job)
+        self.assertEqual(tracking["disposition"], "SAVED")
+        self.assertEqual([note["text"] for note in tracking["notes"]],
+                         ["Keep the employer note"])
+        views = list_recent_job_views(self.store, "fixture")
+        fixture_views = [row for row in views["items"] if row["job_id"] in {
+            employer_job, aggregator_job}]
+        self.assertEqual(len(fixture_views), 1)
+        self.assertEqual(fixture_views[0]["job_id"], employer_job)
+        self.assertEqual(fixture_views[0]["viewed_at"], expected_viewed_at)
+        with self.store.engine.connect() as connection:
+            priorities = dict(connection.execute(select(
+                m.company_sources.c.id, m.company_sources.c.priority,
+            )).all())
+            self.assertEqual(connection.execute(select(func.count()).select_from(
+                m.postings)).scalar_one(), posting_count_before)
+            self.assertEqual(connection.execute(select(func.count()).select_from(
+                m.posting_value_candidates)).scalar_one(), candidate_count_before)
+            self.assertEqual(connection.execute(select(func.count()).select_from(
+                m.posting_snapshots)).scalar_one(), snapshot_count_before)
+            review_audit = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == review["id"],
+                m.audit.c.action == "DUPLICATE_REVIEW_MERGED",
+            )).mappings().all()
+        self.assertEqual(priorities[self.aggregator["id"]], "USER_PINNED")
+        self.assertEqual(priorities[self.employer["id"]], "NORMAL")
+        self.assertEqual(len(review_audit), 1)
+
+        with TestClient(self._api()) as client:
+            replay = client.put(
+                f"/duplicate-reviews/{review['id']}", json={"action": "MERGE"},
+            )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json()["state"], "MERGE_APPROVED")
+        self.assertEqual(replay.json()["merged_into_job_id"], employer_job)
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+        self.assertEqual(self.store.count("job_postings"), 2)
+
+    def test_merge_refuses_cross_company_and_conflicting_user_state_without_mutation(self):
+        employer_job, aggregator_job = self._collect_duplicates()
+        with self.store.engine.begin() as connection:
+            upsert(connection, m.companies, {
+                "id": "other-company", "name": "Other Synthetic Employer", "domain": "",
+            })
+            upsert(connection, m.jobs, {
+                "id": "other-job", "company_id": "other-company", "requisition": "OTHER",
+                "title": "Other Role", "description": "Other description", "skills": [],
+                "location": "Dallas, TX", "remote_type": "ONSITE", "attributes": {},
+            })
+        cross_company = save_review_candidate(
+            self.store, employer_job, "other-job", 0.87, {"reason": "POSSIBLE"},
+        )
+        with self.assertRaisesRegex(ValueError, "^DUPLICATE_MERGE_COMPANY_MISMATCH$"):
+            record_review_decision(self.store, cross_company["id"], "MERGE")
+        self.assertEqual(self.store.count("canonical_jobs"), 3)
+        self.assertEqual(
+            list_duplicate_reviews(self.store, "DUPLICATE_REVIEW_REQUIRED")[0]["id"],
+            cross_company["id"],
+        )
+        with TestClient(self._api()) as client:
+            rejected = client.put(
+                f"/duplicate-reviews/{cross_company['id']}", json={"action": "MERGE"},
+            )
+        self.assertEqual(rejected.status_code, 409)
+        self.assertIn("DUPLICATE_MERGE_COMPANY_MISMATCH", rejected.text)
+        self.assertEqual(self.store.count("canonical_jobs"), 3)
+
+        # Both duplicate jobs now own user tracking state: fail closed, keep both.
+        set_job_disposition(
+            self.store, "fixture", employer_job, "SAVED", "conflict-employer-1",
+        )
+        set_job_disposition(
+            self.store, "fixture", aggregator_job, "SAVED", "conflict-aggregator-1",
+        )
+        same_company = save_review_candidate(
+            self.store, employer_job, aggregator_job, 0.87, {"reason": "POSSIBLE"},
+        )
+        with self.assertRaisesRegex(ValueError, "^DUPLICATE_MERGE_USER_DATA_CONFLICT$"):
+            record_review_decision(self.store, same_company["id"], "MERGE")
+        self.assertEqual(self.store.count("canonical_jobs"), 3)
+        self.assertEqual(self.store.count("job_postings"), 2)
+        self.assertEqual(
+            read_job_tracking(self.store, "fixture", employer_job)["disposition"], "SAVED",
+        )
+        self.assertEqual(
+            read_job_tracking(self.store, "fixture", aggregator_job)["disposition"], "SAVED",
+        )
+
+    def test_merge_keeps_pinned_artifact_owner_as_survivor(self):
+        employer_job, aggregator_job = self._collect_duplicates()
+        self._contact_proposal(aggregator_job, "one")
+        review = save_review_candidate(
+            self.store, employer_job, aggregator_job, 0.87, {"reason": "POSSIBLE"},
+        )
+        approved = record_review_decision(self.store, review["id"], "MERGE")
+        self.assertEqual(approved["merged_into_job_id"], aggregator_job)
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+        self.assertEqual(self.store.count("job_postings"), 2)
+        with self.store.engine.connect() as connection:
+            proposal = connection.execute(select(m.contact_proposals).where(
+                m.contact_proposals.c.id == "proposal-one")).mappings().one()
+        self.assertEqual(proposal["job_id"], aggregator_job)
+
+    def test_merge_refuses_when_both_jobs_own_immutable_artifacts(self):
+        employer_job, aggregator_job = self._collect_duplicates()
+        self._contact_proposal(employer_job, "one")
+        self._contact_proposal(aggregator_job, "two")
+        review = save_review_candidate(
+            self.store, employer_job, aggregator_job, 0.87, {"reason": "POSSIBLE"},
+        )
+        with self.assertRaisesRegex(ValueError, "^DUPLICATE_MERGE_USER_DATA_CONFLICT$"):
+            record_review_decision(self.store, review["id"], "MERGE")
+        self.assertEqual(self.store.count("canonical_jobs"), 2)
+        self.assertEqual(self.store.count("contact_proposals"), 2)
+        self.assertEqual(
+            list_duplicate_reviews(self.store, "DUPLICATE_REVIEW_REQUIRED")[0]["id"],
+            review["id"],
+        )
+
+
+if __name__ == "__main__":
+    unittest.main()

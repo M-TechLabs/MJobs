@@ -3,6 +3,7 @@ import unittest
 from pathlib import Path
 
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -417,7 +418,7 @@ class DedupeReviewTests(unittest.TestCase):
         self.store.engine.dispose()
         self.temp.cleanup()
 
-    def test_review_decisions_persist_without_destructive_merge(self):
+    def test_merge_decision_aggregates_jobs_and_persists_audit_readback(self):
         review = save_review_candidate(
             self.store, "job-b", "job-a", 0.87,
             {"reason": "SAME_COMPANY_TITLE_LOCATION_HIGH_DESCRIPTION"},
@@ -426,11 +427,37 @@ class DedupeReviewTests(unittest.TestCase):
         self.assertEqual((review["left_job_id"], review["right_job_id"]), ("job-a", "job-b"))
         approved = record_review_decision(self.store, review["id"], "MERGE")
         self.assertEqual(approved["state"], "MERGE_APPROVED")
-        self.assertEqual(self.store.count("canonical_jobs"), 2)
+        self.assertEqual(approved["merged_into_job_id"], "job-a")
+        self.assertEqual(approved["merged_job_ids"], ["job-a", "job-b"])
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+        self.assertEqual(self.store.count("dedupe_reviews"), 0)
+        replay = record_review_decision(self.store, review["id"], "MERGE")
+        self.assertEqual(replay["state"], "MERGE_APPROVED")
+        self.assertEqual(replay["merged_into_job_id"], "job-a")
+        self.assertEqual(self.store.count("canonical_jobs"), 1)
+        with self.store.engine.connect() as connection:
+            audit_actions = {
+                row.action for row in connection.execute(select(m.audit).where(
+                    m.audit.c.entity_id == review["id"])).mappings()
+            }
+            merged_jobs = connection.execute(select(m.audit).where(
+                m.audit.c.entity_id == "job-a",
+                m.audit.c.action == "DUPLICATE_JOBS_MERGED",
+            )).mappings().all()
+        self.assertIn("DUPLICATE_REVIEW_DECIDED", audit_actions)
+        self.assertIn("DUPLICATE_REVIEW_MERGED", audit_actions)
+        self.assertEqual(len(merged_jobs), 1)
 
+    def test_keep_separate_decision_persists_without_merge(self):
+        review = save_review_candidate(
+            self.store, "job-b", "job-a", 0.87,
+            {"reason": "SAME_COMPANY_TITLE_LOCATION_HIGH_DESCRIPTION"},
+        )
         kept = record_review_decision(self.store, review["id"], "KEEP_SEPARATE")
         self.assertEqual(kept["state"], "KEEP_SEPARATE")
         self.assertEqual(self.store.count("canonical_jobs"), 2)
+        self.assertEqual(list_duplicate_reviews(self.store, "KEEP_SEPARATE")[0]["id"],
+                         review["id"])
 
     def test_never_merge_is_sticky_when_candidate_is_seen_again(self):
         review = save_review_candidate(self.store, "job-a", "job-b", 0.87, {"v": 1})
