@@ -333,7 +333,14 @@ def _public_preparation_priority(value):
 
 
 def _public_collection_contract(value):
-    return _public_mapping(value, _PUBLIC_COLLECTION_CONTRACT_KEYS)
+    if not isinstance(value, dict):
+        return _DROP
+    # Tail values and field names are caller supplied and can contain PII.
+    # Only the bounded count has a safe, independently verifiable type.
+    count = value.get("expected_count")
+    if type(count) is int and 0 <= count <= 100_000:
+        return {"expected_count": count}
+    return {}
 
 
 def _public_browser_admission_binding(value):
