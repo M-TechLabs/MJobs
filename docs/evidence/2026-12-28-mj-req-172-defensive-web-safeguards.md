@@ -24,11 +24,11 @@
   overlap with any changed path on this branch. No force-push or history
   rewrite was used.
 - Candidate code head tested:
-  `9aa6e5f6b8d7668b841747624bed921187db19ca` (tree
-  `58201859361d0674c6dc79ff4b7aa363e6ba86fb`), followed only by this
-  docs-only evidence record. Earlier candidate heads `9763a2a0f...` and
-  `77614746c...` remain preserved in history. The final published head is
-  recorded in the PR description.
+  `135d305e725728fb4b01f8643ba3875c6f031689` (tree
+  `5e857b0039a9e4199bf5fff41ac2a3cc9e528505`), followed only by this
+  docs-only evidence record. Earlier candidate heads `9763a2a0f...`,
+  `77614746c...`, and `9aa6e5f6b...` remain preserved in history. The final
+  published head is recorded in the PR description.
 - Preserved prior work: the old `finishline-173-preview-followthrough`
   worktree (whose base-child commit `47fa8c361` is adopted unchanged),
   `dsh-harden-evidence-link-173`, `paced-0728-retry-173-source`,
@@ -182,6 +182,35 @@ free and 90% committed boundaries preserved).
   browser GUI, real data, or nested worker was used. Changed paths have no
   overlap with open PRs.
 
+## Continuation visible-rendering sanitization (exact code head `135d305e7`)
+
+- `135d305e7` — `fix(discovery): omit closed disclosure content from posting
+  text (Refs #173)`: `structured_text` now decomposes non-rendered `head`/`title`
+  metadata and closed `dialog` elements, keeps only the first direct `summary`
+  of closed `details` while discarding its hidden body, and treats inline
+  `content-visibility:hidden` as hidden; open `dialog`/`details` content and
+  visible summaries remain readable. This closed the visible-description
+  selection gap where a first TestedRecruits description cell containing only a
+  closed dialog/details body or `content-visibility:hidden` text produced
+  non-empty sanitized text and prevented selecting a later visible cell.
+- New synthetic regressions failed before the fix (structured text returned the
+  closed dialog, closed details body, `content-visibility:hidden`, and head
+  title sentinels; TestedRecruits selected the hidden first cell instead of the
+  visible second cell) and passed after it. Exact-head focused and affected
+  group on `135d305e725728fb4b01f8643ba3875c6f031689`: `738 passed, 337 subtests
+  passed in 27.92s`. Lock-matched focused web Vitest: `7 files passed (7)`,
+  `79 tests passed (79)` including the mounted inert posting-quote fixture.
+  Inert mounted browser readback
+  `tests/browser/test_third_party_job_description_rendering_173.py`:
+  `1 passed in 9.55s` (headless Chromium, synthetic local fixture). Protected
+  `prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0505-173-finish
+  -ExpectedHead 135d305e725728fb4b01f8643ba3875c6f031689` exited 0
+  (`No broken requirements found.`); `commit_provenance --commit
+  135d305e725728fb4b01f8643ba3875c6f031689` PASS; `git diff --check` clean.
+  Free physical memory was 21.51–22.89 GiB and committed memory 75–79% during
+  the runs; no full suite, Docker/WSL, live probe, exploit, browser GUI, real
+  data, or nested worker was used.
+
 ## Remaining blocked / owner-controlled evidence (NOT_RUN)
 
 - Deployed-host authentication and authorization: complete Cloudflare Access
@@ -195,11 +224,12 @@ free and 90% committed boundaries preserved).
   lifetime) and JavaScript invisibility of the Cloudflare Access cookie, plus
   deployed-host browser confirmation.
 - Hosted `CI / required`, PR CI secret scan, and independent non-author review
-  on the final published head remain pending and must be confirmed on that
-  exact head; the branch is updated with an ordinary non-force push only.
-  Hosted `CI / required` and the scoped fast jobs passed on the prior head
-  `9503fe7377b0d86650bd745d7958d65ff89a4080`; because code changed after that
-  head, a separate non-author exact GO is required on the new head. Full
+  on the final published head (the docs-only commit following code head
+  `135d305e725728fb4b01f8643ba3875c6f031689`) must be confirmed on that exact
+  head; the branch is updated with an ordinary non-force push only. Hosted
+  `CI / required` and the scoped fast jobs passed on the earlier head
+  `2fb45cd17ffaa6f4e669f1091f623ede6c08b576`; because code changed after that
+  head, a separate non-author exact GO is required on the new final head. Full
   suites, PostgreSQL/Redis/Docker/Compose fixtures, and any separately
   requested pinned-Docker gitleaks diagnostic scan are NOT_RUN.
 - Canonical `CAPABILITY_MATRIX.json`, index/dashboard, issue #173 state,
