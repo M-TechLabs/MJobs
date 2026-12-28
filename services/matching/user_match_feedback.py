@@ -8,6 +8,7 @@ preferences, in-place match scores, eligibility, or application state.
 from __future__ import annotations
 
 from collections.abc import Mapping
+from datetime import datetime, timezone
 
 from sqlalchemy import select
 from sqlalchemy.dialects.postgresql import insert as postgres_insert
@@ -99,6 +100,30 @@ def _append_once(connection, values: dict) -> None:
     return result.rowcount == 1
 
 
+def _history_timestamp(value) -> datetime | None:
+    """Parse a stored ISO timestamp for truthful chronological ordering."""
+    if not isinstance(value, str) or not value:
+        return None
+    normalized = value[:-1] + "+00:00" if value.endswith("Z") else value
+    try:
+        parsed = datetime.fromisoformat(normalized)
+    except ValueError:
+        return None
+    if parsed.tzinfo is None or parsed.utcoffset() is None:
+        return None
+    return parsed.astimezone(timezone.utc)
+
+
+def _history_order(item: Mapping) -> tuple:
+    """Order by parsed instant then stable event ID, never raw timestamp text."""
+    created_at = item.get("created_at")
+    parsed = _history_timestamp(created_at)
+    timestamp = created_at if isinstance(created_at, str) else ""
+    if parsed is None:
+        return (0, datetime.min.replace(tzinfo=timezone.utc), timestamp, item["id"])
+    return (1, parsed, "", item["id"])
+
+
 def record_feedback(store, profile_id, job_id, category, request_id) -> dict:
     """Append feedback once and return its stable, non-mutating proposal.
 
@@ -185,6 +210,8 @@ def list_feedback(store, profile_id: str, job_id: str) -> dict:
 
     Stored learning events stay readable after the target job is disabled or
     removed, while an unknown profile/job pair still raises :class:`LookupError`.
+    History is ordered by parsed instant and stable event ID so legacy timestamp
+    formats cannot reorder the recorded source history or change its latest item.
     """
     profile_id = _required_identifier(profile_id, "profile_id")
     job_id = _required_identifier(job_id, "job_id")
@@ -210,6 +237,7 @@ def list_feedback(store, profile_id: str, job_id: str) -> dict:
         if category not in FEEDBACK_CATEGORIES:
             continue
         items.append({"id": row["id"], "category": category, "created_at": row["timestamp"]})
+    items.sort(key=_history_order)
     if not job_exists and not items:
         raise LookupError("Feedback profile or job not found")
     return {"profile_id": profile_id, "job_id": job_id, "items": items,
@@ -409,6 +437,7 @@ def list_feedback_preferences_on(connection, profile_id: str) -> dict:
             "direction": direction,
             "created_at": row["timestamp"],
         })
+    items.sort(key=_history_order)
     by_dimension = {}
     for item in items:
         by_dimension[item["dimension"]] = item
