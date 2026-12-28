@@ -1,0 +1,95 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-294",
+  "issue": 295,
+  "recorded_at_utc": "2026-12-27T20:09:24Z",
+  "result": "PARTIAL",
+  "scope": "Local receipt-integrity slice for MJ-REQ-294 / issue #295: reject ambiguous duplicate JSON keys in fixture receipt snapshots and prove refusal through the normal verify/restore callers. Resumes the unreviewed candidate commit f013804b536600c2931b2e814237dd1df2984fe6 and extends its disjoint synthetic tests. Canonical acceptance, actual restore, infrastructure and production remain untouched.",
+  "base_revision": "a1540692692110865be4ed6ee2099ddd7c89461b",
+  "resumed_candidate_commit": "f013804b536600c2931b2e814237dd1df2984fe6",
+  "changed_files": [
+    {
+      "path": "cli/local_backup.py",
+      "change": "modified",
+      "sha256": "3e87bfa7dfe99541721b94cdf7e9cfaa549d06e47f65bddd2738f0a9222e11da"
+    },
+    {
+      "path": "tests/unit/test_backup_receipt_duplicate_keys_295.py",
+      "change": "added",
+      "sha256": "c2c17972404d275a94103484f9b66e3f778126a7414b45ba68ac1df0fcbb1cbc"
+    }
+  ],
+  "criteria": [
+    {
+      "id": "duplicate-key-refusal",
+      "criterion": "A fixture receipt snapshot with duplicate identity or field JSON keys is refused with the fixed receipt-snapshot error even when its manifest checksum matches the tampered bytes.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_receipt_duplicate_keys_295.py::test_duplicate_receipt_keys_are_refused_even_with_matching_checksum[identity]",
+        "tests/unit/test_backup_receipt_duplicate_keys_295.py::test_duplicate_receipt_keys_are_refused_even_with_matching_checksum[field]"
+      ],
+      "detail": "local_backup._read_receipts parses with an object_pairs_hook that rejects any repeated JSON key; local_backup.verify_backup raises BackupError('Fixture receipt snapshot is invalid')."
+    },
+    {
+      "id": "normal-verify-caller",
+      "criterion": "The normal public caller python -m cli.local_backup verify exits 2, writes no stdout, returns the fixed refusal on stderr and does not echo receipt values from the archive.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_receipt_duplicate_keys_295.py::test_verify_cli_refuses_duplicate_receipt_keys_without_echoing_private_data"
+      ],
+      "detail": "Subprocess CLI run on a synthetic archive asserts exit code 2, empty stdout, exact 'Backup refused: Fixture receipt snapshot is invalid' stderr, and absence of the fictional receipt identity/text."
+    },
+    {
+      "id": "normal-restore-caller-before-runtime",
+      "criterion": "The normal restore caller refuses duplicate-key receipts before any configuration, Docker, Compose, SQL or readiness runtime boundary.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_receipt_duplicate_keys_295.py::test_restore_refuses_duplicate_receipts_before_any_runtime_boundary"
+      ],
+      "detail": "local_backup.restore_backup raises the receipt-snapshot BackupError while every mocked runtime boundary remains uncalled."
+    },
+    {
+      "id": "existing-backup-receipt-regressions",
+      "criterion": "Existing synthetic fixture receipt capture/verify/restore, local backup CLI and backup acceptance safety tests still pass on the changed tree.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_receipt_duplicate_keys_295.py",
+        "tests/unit/test_backup_fixture_receipts.py",
+        "tests/unit/test_local_backup.py",
+        "tests/unit/test_backup_acceptance.py"
+      ],
+      "detail": "36 passed, 9 subtests passed in 5.88s."
+    }
+  ],
+  "commands": [
+    {
+      "phase": "red-before-fix",
+      "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_backup_receipt_duplicate_keys_295.py",
+      "exit_code": 1,
+      "summary": "4 failed in 2.58s",
+      "observation": "Before the verifier change, verify_backup accepted duplicate-key archives with a matching checksum; the verify CLI returned 0 with 'Backup verified: 5 files; mode FIXTURE' and restore reached the _config boundary."
+    },
+    {
+      "phase": "green-after-fix",
+      "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_backup_receipt_duplicate_keys_295.py tests/unit/test_backup_fixture_receipts.py tests/unit/test_local_backup.py tests/unit/test_backup_acceptance.py",
+      "exit_code": 0,
+      "summary": "36 passed, 9 subtests passed in 5.88s"
+    },
+    {
+      "phase": "diff-check",
+      "command": "git diff --check",
+      "exit_code": 0,
+      "summary": "PASS"
+    }
+  ],
+  "not_run": [
+    "Actual restore, Docker/Compose, PostgreSQL/Redis, browser, hosted CI, real providers, infrastructure, production deployment and external submission were not run.",
+    "Full unit, integration and browser suites were not run; only targeted synthetic tests were executed.",
+    "Canonical capability/requirement matrices, the MJ-REQ-294 deliverable manifest and issue #295 acceptance were not changed."
+  ],
+  "limitations": [
+    "The duplicate-key refusal covers FIXTURE schema-3 receipt snapshots parsed by cli.local_backup._read_receipts; manifest and configuration JSON parsing are separate and unchanged.",
+    "Runtime boundaries are mocked; this does not prove native container behavior or a real restore.",
+    "MJ-REQ-294 / issue #295 stays open and PARTIAL because the other required deliverables, exact-head hosted checks and independent review remain outstanding."
+  ]
+}
