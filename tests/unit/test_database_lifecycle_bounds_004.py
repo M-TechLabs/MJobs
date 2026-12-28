@@ -9,6 +9,7 @@ from pathlib import Path
 from unittest import mock
 
 from sqlalchemy import text
+from sqlalchemy.exc import NoResultFound
 
 from packages.persistence import bounds as bounds_module
 from packages.persistence.bounds import DatabaseOperationTimeout
@@ -139,6 +140,123 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
     def _assert_bounded(self, started, limit=1.5):
         elapsed = time.monotonic() - started
         self.assertLess(elapsed, limit, f"operation blocked for {elapsed:.3f}s")
+
+    def _count_bounded_dispatches(self):
+        pool = self.store.database_bounds._pool_worker
+        original_run = pool.run
+        calls = []
+
+        def counted(fn, timeout, **kwargs):
+            calls.append(timeout)
+            return original_run(fn, timeout, **kwargs)
+
+        patcher = mock.patch.object(pool, "run", side_effect=counted)
+        patcher.start()
+        self.addCleanup(patcher.stop)
+        return calls
+
+    def test_store_profile_uses_one_bounded_dispatch_for_its_lifecycle_work(self):
+        self.store.migrate()
+        calls = self._count_bounded_dispatches()
+        with self.assertRaises(NoResultFound):
+            self.store.profile("missing-profile")
+        self.assertEqual(
+            len(calls), 1,
+            "owned store profile lifecycle work must share one bounded dispatch",
+        )
+
+    def test_bounded_scope_shares_one_deadline_and_fails_closed(self):
+        self.store.migrate()
+        calls = self._count_bounded_dispatches()
+
+        def work():
+            with self.store.engine.begin() as connection:
+                first = connection.execute(text("select 1")).scalar_one()
+                second = connection.execute(text("select 2")).scalar_one()
+            return first + second
+
+        self.assertEqual(self.store.run_bounded(work), 3)
+        self.assertEqual(
+            len(calls), 1,
+            "scoped database work must use one bounded dispatch for all nested lifecycle calls",
+        )
+
+        def nested():
+            with self.store.engine.connect() as connection:
+                return connection.execute(text("select 4")).scalar_one()
+
+        calls.clear()
+        self.assertEqual(self.store.run_bounded(lambda: self.store.run_bounded(nested)), 4)
+        self.assertEqual(len(calls), 1)
+
+        self._timeout_patch("DATABASE_NETWORK_TIMEOUT_SECONDS", .1)
+        self.control.close_event.clear()
+        entered, release = self.control.stall("fetchone")
+        self.addCleanup(release.set)
+
+        def stalled():
+            with self.store.engine.connect() as connection:
+                return connection.execute(text("select 1")).scalar_one()
+
+        started = time.monotonic()
+        with self.assertRaises(DatabaseOperationTimeout) as caught:
+            self.store.run_bounded(stalled)
+        self._assert_bounded(started, .5)
+        self.assertEqual(caught.exception.code, "DATABASE_NETWORK_TIMEOUT")
+        self.assertTrue(entered.wait(2), "scoped fetch stall was not entered")
+        self.control.unstall("fetchone")
+        release.set()
+        self.assertTrue(
+            self.control.close_event.wait(2),
+            "late scoped connection was not closed after timeout",
+        )
+        with self.store.engine.connect() as fresh:
+            self.assertEqual(fresh.execute(text("select 1")).scalar_one(), 1)
+
+    def test_bounded_scope_commit_stall_fails_closed_and_pool_recovers(self):
+        self.store.migrate()
+        self._timeout_patch("DATABASE_NETWORK_TIMEOUT_SECONDS", .1)
+        self.control.close_event.clear()
+        entered, release = self.control.stall("commit")
+        self.addCleanup(release.set)
+
+        def commit_work():
+            with self.store.engine.begin() as connection:
+                connection.execute(text("select 1")).scalar_one()
+
+        started = time.monotonic()
+        with self.assertRaises(DatabaseOperationTimeout) as caught:
+            self.store.run_bounded(commit_work)
+        self._assert_bounded(started, .5)
+        self.assertEqual(caught.exception.code, "DATABASE_NETWORK_TIMEOUT")
+        self.assertTrue(entered.wait(2), "scoped commit stall was not entered")
+        self.control.unstall("commit")
+        release.set()
+        self.assertTrue(
+            self.control.close_event.wait(2),
+            "late scoped commit connection was not closed",
+        )
+        with self.store.engine.begin() as fresh:
+            self.assertEqual(fresh.execute(text("select 1")).scalar_one(), 1)
+
+    def test_control_read_uses_one_bounded_dispatch(self):
+        from datetime import UTC, datetime, timedelta
+        from packages.persistence import models as m
+        from packages.persistence.store import now
+
+        self.store.migrate()
+        with self.store.engine.begin() as connection:
+            connection.execute(m.operations.insert().values(
+                id="owned-control", kind="DISCOVER", entity_id="synthetic", params={},
+                state="RUNNING", attempt_count=1, updated_at=now(),
+                lease_expires_at=(datetime.now(UTC) + timedelta(minutes=5)).isoformat(),
+            ))
+        calls = self._count_bounded_dispatches()
+        check_cancelled(self.store, "owned-control", 1)
+        self.assertEqual(
+            len(calls), 1,
+            "control read lifecycle work must share one bounded dispatch",
+        )
 
     def test_connect_and_dns_stall_is_bounded_and_late_connection_is_closed(self):
         self._timeout_patch("DATABASE_CONNECT_TIMEOUT_SECONDS", 0.3)

@@ -84,10 +84,12 @@ class BoundedCallPool:
         self._idle = 0
         self._workers = 0
 
-    def run(self, fn, timeout, *, on_late=None, run_if_abandoned=False):
+    def run(self, fn, timeout, *, on_late=None, on_timeout=None, run_if_abandoned=False):
         """Use run_if_abandoned only for mandatory cleanup of owned resources."""
         if not callable(fn):
             raise TypeError("Bounded call target must be callable")
+        if on_timeout is not None and not callable(on_timeout):
+            raise TypeError("Bounded timeout callback must be callable")
         if (isinstance(timeout, bool) or not isinstance(timeout, (int, float))
                 or not math.isfinite(timeout) or timeout < 0):
             raise ValueError("Bounded call timeout must be finite and non-negative")
@@ -105,11 +107,19 @@ class BoundedCallPool:
                 )
                 worker.start()
             self._condition.notify()
+        timed_out = False
         if not job.done.wait(timeout):
             with job.lock:
                 if not job.done.is_set():
                     job.abandoned = True
-                    raise BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
+                    timed_out = True
+        if timed_out:
+            if on_timeout is not None:
+                try:
+                    on_timeout()
+                except BaseException:
+                    pass
+            raise BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
         if job.error is not None:
             raise job.error
         return job.result
