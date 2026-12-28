@@ -1,9 +1,67 @@
 # Acceptance evidence: #465 / MJ-REF-054 Application Kit
 
-## Current canonical candidate update (2026-12-28)
+## 2026-12-28 manifest-version concurrency continuation (current record)
 
-This section supersedes the 2026-12-27 remote-state notes below as the current
-candidate record. Canonical ready PR #2350 carries exact tested source
+This section supersedes the prior candidate sections below as the current
+candidate record while preserving their tested revisions and history. Canonical
+ready PR #2350 now carries exact tested source revision
+`1ca4dfd7289ca5d9df19a746275d573195ce0107` (tree
+`7fcb6a336e86f0923c5d93ba84737acda540830b`) on `MulattoTech/sweep-1255-465`,
+following prior head `ff399ed9810706407a3f63b923c58b65fe88a903`. Live main
+`fd49c00a234553d2323cedbd53c5517cadf2f7a0` merged cleanly in projection tree
+`3f6ba5f7763d85ee0e92c5f86a7c44cd566b64f8`.
+
+This kit-local continuation advances the reviewed-answer/reviewed-manifest
+ownership gap when a saved versioned manifest is reopened:
+
+- Reviewed-answer preparation against an existing saved manifest now names
+  `expected_manifest_version` (optional strict positive integer API field,
+  legacy requests remain accepted). The service checks it early (before
+  missing-document generation or answer export) and again inside the locked
+  manifest-persistence transaction before idempotent reuse or insertion; stale
+  or invalid revisions refuse with `409 APPLICATION_KIT_MANIFEST_CHANGED` and
+  append no manifest version.
+- The kit-local reviewed-answer editor sends the manifest version it read back
+  and treats `APPLICATION_KIT_MANIFEST_CHANGED` together with
+  `APPLICATION_KIT_INPUTS_CHANGED` as a stale-input refusal: stale review is
+  cleared while operator question/answer text is retained for deliberate
+  re-review.
+- New reopened-manifest regressions cover stale concurrent prepare refusal and
+  exact retry, a concurrent prepare/export race between export and manifest
+  persistence (refused, operator export text remains readable and unbound), a
+  competing manifest append before persistence under lock (refused, no new
+  version), strict invalid version values with no writes, component refusal
+  and retained operator text, and a mounted browser concurrency case on a
+  reopened versioned manifest.
+
+Exact-head commands and results on
+`1ca4dfd7289ca5d9df19a746275d573195ce0107`:
+
+| Command | Result |
+| --- | --- |
+| Lock-matched Python preflight (`prepare-worker-python.ps1`, exact expected head) | PASS: isolated Python 3.12.10, `pip check` clean |
+| Focused kit pytest (11 files, including new manifest-version regressions) | 61 passed in 103.96s (3 new Python regressions failed before the fix) |
+| Targeted web Vitest (5 kit files + `application-answer-matching-root-retry.test.tsx`) | 6 files / 65 tests passed in 37.61s (new web regression failed before the fix) |
+| `npm --prefix apps/web run build` | PASS in 1.58s; typecheck + Vite; `dist/assets/index-CnFFkk7O.js` 1,842.16 kB; existing chunk advisory only |
+| Affected state-machine/preview regression | 37 passed, 620 subtests passed in 14.36s |
+| Mounted headless Chromium under named slot lease (9 tests: manifest, downloads, download failures, prepare recovery, readback recovery, durable reopen, reviewed answers including reopened concurrent prepare refusal/retained operator text) | 9 passed in 75.97s; slot-1 claimed at 2026-12-28T13:22:16Z and released with exit 0; loopback-only synthetic SQLite; screenshot dir unset; no containers/Redis/live provider |
+| Guarded disposable PostgreSQL 17 (`python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_kit_manifest_postgres_465.py`) | 4 passed, 6 subtests passed in 12.14s; fixture `mjobs-fixture-ea36622a4968`, container `93910a3adf3e86a98b912d441091bf5a6c3ec94fc72a2912159ceed577cfc77d`, image `sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f` on `127.0.0.1:50539`; disposed; guard audit exit 0 and empty |
+| Catalogue, progress validate, progress_dashboard check, `git diff --check`, `commit_provenance --commit 1ca4dfd7` | PASS / PASS / CURRENT / PASS / PASS (6 source files) |
+
+Details and receipts: `docs/evidence/2026-12-28-mj-ref-054-manifest-version-conflict.json`.
+Held PRs #2299, #2269, #2019 and #2205 remain untouched at their observed
+heads; the PR #2205 answer-approval ordering boundary was preserved and no
+shared endpoint, supporting-document, source graph or unrelated inherited path
+was changed. Hosted CI / PR secret scan, fresh independent non-author exact GO,
+audit-go/queue/auto-merge and issue #465 closure remain Lead/owner gates;
+external submission stays OFF and full/Redis/RQ/live-provider checks remain
+NOT_RUN. The prior 2026-12-28 reviewed-answer ownership and 2026-12-27
+chronology sections below remain as superseded historical candidate records.
+
+## Prior canonical candidate update (2026-12-28, superseded as current record)
+
+This section records the prior continuation and supersedes the 2026-12-27
+remote-state notes below. Canonical ready PR #2350 carried exact tested source
 revision `85204f3c16d180de19d7310add36a40a5035d569` (tree
 `089bca9a1f2647ed281f351ab9b7470770c32937`) on `MulattoTech/sweep-1255-465`.
 It preserves the verified #2323 fold and `expected_profile_version` binding
