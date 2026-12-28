@@ -3,18 +3,18 @@
   "evidence_id": "MJ-REQ-290-PHASE-READBACK-20261227",
   "requirement": "MJ-REQ-290",
   "issue": 291,
-  "recorded_at_utc": "2026-12-28T11:32:00Z",
+  "recorded_at_utc": "2026-12-28T11:35:00Z",
   "branch": "MulattoTech/dsh-0505-2304-finish",
-  "base_commit": "ee6fd76687c5b58dd9d7fa43997b03cb347e7d23",
-  "base_tree": "232dd325e4f9f78031bffdf33d8f2dab6af08dd9",
+  "base_commit": "ee82d909dd401461d08ee5173650bce8aa9a0123",
+  "base_tree": "f44ab3c8fb3afee5aeaf09d87edd5e233a6152ec",
   "prior_readback_base_commit": "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
-  "protected_main_merged": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+  "protected_main_merged": "c556cfebc14ad62e61aab27ef839063f17a1f5f4",
   "assigned_candidate_commit": "37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e",
   "environment": {
-    "checked_at_utc": "2026-12-28T11:32:00Z",
+    "checked_at_utc": "2026-12-28T11:35:00Z",
     "os": "Microsoft Windows NT 10.0.26300.0",
-    "free_physical_gib": 18.95,
-    "committed_percent": 65.94,
+    "free_physical_gib": 22.29,
+    "committed_percent": 62.92,
     "python": "Python 3.12.10",
     "git_status_clean_at_baseline": true
   },
@@ -58,7 +58,7 @@
     "status": "PASS",
     "valid": true,
     "complete": false,
-    "validated_base_commit": "ee6fd76687c5b58dd9d7fa43997b03cb347e7d23",
+    "validated_base_commit": "ee82d909dd401461d08ee5173650bce8aa9a0123",
     "receipt_binding": {
       "path": "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
       "sha256": "e97c60e10171101780cfc44db39318cea5038ac9a6874eb7c5c5029070f1402f",
@@ -116,18 +116,18 @@
       },
       {
         "command": "python -m tools.verification.implementation_phase_readback --check",
-        "result": "PASS (23 phases, 144 criteria; PASS=20 PARTIAL=94 NOT_RUN=3 BLOCKED=27); 198 exact evidence bindings validated with no stale or unbound evidence; protected receipt byte-bound; --require-complete exits 2 (tested_source_commit ee6fd76687c5b58dd9d7fa43997b03cb347e7d23, lock-matched pinned venv Python 3.12.10)"
+        "result": "PASS (23 phases, 144 criteria; PASS=20 PARTIAL=94 NOT_RUN=3 BLOCKED=27); 198 exact evidence bindings validated with no stale or unbound evidence; protected receipt byte-bound; --require-complete exits 2 (tested_source_commit ee82d909dd401461d08ee5173650bce8aa9a0123, lock-matched pinned venv Python 3.12.10)"
       },
       {
         "command": "python -m unittest tests.unit.test_implementation_phase_readback",
-        "result": "14 tests passed; normal-caller CLI fixtures, protected receipt binding, exact file/directory evidence bindings, refusal of stale/unbound/orphan/duplicate/malformed bindings and checked-in ledger/document match (tested_source_commit ee6fd76687c5b58dd9d7fa43997b03cb347e7d23, lock-matched pinned venv Python 3.12.10)"
+        "result": "14 tests passed; normal-caller CLI fixtures, protected receipt binding, exact file/directory evidence bindings, refusal of stale/unbound/orphan/duplicate/malformed bindings and checked-in ledger/document match (tested_source_commit ee82d909dd401461d08ee5173650bce8aa9a0123, lock-matched pinned venv Python 3.12.10)"
       },
       {
         "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; git diff --check",
-        "result": "PASS/CURRENT on final docs child of ee6fd76687c5b58dd9d7fa43997b03cb347e7d23; no canonical matrices changed"
+        "result": "PASS/CURRENT on final docs child of ee82d909dd401461d08ee5173650bce8aa9a0123; no canonical matrices changed"
       }
     ],
-    "note": "Readback validation passes while complete=false: issue #291 stays open with open dependencies #172, #110, #156 and #173 and non-PASS criteria. Phase C Redis/task system, Phase R history/audit/confirmation and Phase V worker checks cite the local failure/restart witness with LOCAL_EXECUTED verification while remaining PARTIAL; Phase T stays BLOCKED by #156 with RECORDED_EVIDENCE. Earlier pytest/readback rows above were executed on the prior readback source a44ab5900514ccad77196e82bd3a6e1f18da3ab9; the appended rows were executed on ee6fd76687c5b58dd9d7fa43997b03cb347e7d23 or its docs child.",
+    "note": "Readback validation passes while complete=false: issue #291 stays open with open dependencies #172, #110, #156 and #173 and non-PASS criteria. Phase C Redis/task system, Phase R history/audit/confirmation and Phase V worker checks cite the local failure/restart witness with LOCAL_EXECUTED verification while remaining PARTIAL; Phase T stays BLOCKED by #156 with RECORDED_EVIDENCE. Earlier pytest/readback rows above were executed on the prior readback source a44ab5900514ccad77196e82bd3a6e1f18da3ab9; the appended rows were executed on ee82d909dd401461d08ee5173650bce8aa9a0123 or its docs child.",
     "evidence_binding_rejection": {
       "consumer": "tools/verification/implementation_phase_readback.py",
       "schema": "ledger.evidence_bindings is a required list of {path, sha256}; every cited phase evidence path must have exactly one binding and no binding may be uncited",
@@ -173,7 +173,7 @@
     "This evidence record and the generated readback document are read-only planning artifacts, not canonical acceptance or closure authorization.",
     "The readback records open dependencies #172, #110, #156 and #173 from issue #291 reopen readback and leaves issue #291 open.",
     "A third distinct mounted-API normal caller failure/restart witness (tests/integration/test_phase_t_failure_restart_291.py) forces a confirmation-receipt outage after explicit mock submission, reads back durable DEAD_LETTERED/SUBMISSION_UNCONFIRMED with blocked blind retry, restarts the mounted API/store and reconciles CONFIRMED once through the public confirmation-check route without relaunching headless Chromium or submitting twice; no real submission occurred.",
-    "The local phase evidence consumer now requires exact SHA-256 bindings for every cited evidence file or directory and rejects stale, unbound, orphan, duplicate or malformed evidence bindings; this is a read-only local proof on code source ee6fd76687c5b58dd9d7fa43997b03cb347e7d23 merged with protected main c90cb6d0a014fa2e704ddd369671bdc349fe8265 and preserves candidate 37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e and issue #291 open."
+    "The local phase evidence consumer now requires exact SHA-256 bindings for every cited evidence file or directory and rejects stale, unbound, orphan, duplicate or malformed evidence bindings; this is a read-only local proof on code source ee82d909dd401461d08ee5173650bce8aa9a0123 merged with protected main c556cfebc14ad62e61aab27ef839063f17a1f5f4 and preserves candidate 37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e and issue #291 open."
   ],
   "readback_runbook": "docs/runbooks/IMPLEMENTATION_PHASE_READBACK.md",
   "protected_receipt_reconciliation": {
@@ -188,7 +188,7 @@
     "receipt_bytes": 19410,
     "note": "Exact #2304 receipt bytes preserved without editing the receipt, canonical matrices or other workers' planning entries; protected main advanced to 7a3cfb810dfa60e2c7328bed4dca2db243757e76 through disjoint PR #2347 and was merged normally at 3825bc29516c61b5e464e14c824119de1064f843 before the failure/restart witness. Readback ledger byte-binds the receipt and cites the new failure/restart witness on Phase C/R/T/V criteria.",
     "previous_reconciled_commit": "dd62407c809f4a5686095e4af8c1376df56a76b9",
-    "current_protected_main_merged": "7a3cfb810dfa60e2c7328bed4dca2db243757e76",
+    "current_protected_main_merged": "c556cfebc14ad62e61aab27ef839063f17a1f5f4",
     "merge_commit": "3825bc29516c61b5e464e14c824119de1064f843",
     "public_api_proof_commit": "3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
     "public_api_proof_test": "tests/integration/test_phase_t_mock_application_confirmation_291.py",
@@ -200,11 +200,11 @@
     "prior_merge_commit": "650d44ed64b2c9659655ea170ca4cf41d3a0e5cc",
     "failure_restart_witness_commit": "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
     "failure_restart_witness_test": "tests/integration/test_phase_t_failure_restart_291.py",
-    "evidence_binding_code_commit": "ee6fd76687c5b58dd9d7fa43997b03cb347e7d23",
-    "current_protected_main_merged": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+    "evidence_binding_code_commit": "ee82d909dd401461d08ee5173650bce8aa9a0123",
     "normal_merge_commits": [
       "6355195ac640311e945254902104a6116a2fc180",
-      "f099ef3842777c4cdef491849e289b0e9bb39bd8"
+      "f099ef3842777c4cdef491849e289b0e9bb39bd8",
+      "ee82d909dd401461d08ee5173650bce8aa9a0123"
     ]
   }
 }

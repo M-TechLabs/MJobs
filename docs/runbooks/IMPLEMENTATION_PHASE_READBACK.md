@@ -73,7 +73,7 @@ reordered or invented criteria fail closed.
   any criterion is partial, else `NOT_RUN` if any criterion was not run, else
   `PASS`.
 
-## Current readback (2026-12-28, source `ee6fd76687c5b58dd9d7fa43997b03cb347e7d23`)
+## Current readback (2026-12-28, source `ee82d909dd401461d08ee5173650bce8aa9a0123`)
 
 The ledger records 23 phases and 144 criteria: 20 PASS (baseline inspection,
 architecture documentation and bounded audit items executed in the readback),
@@ -82,8 +82,10 @@ architecture documentation and bounded audit items executed in the readback),
 Named open dependencies are #172 (persistent browser profiles), #110 (AI and
 document/answer consumer wiring and inference), #156 (continuous pipeline and
 mock end-to-end flow) and #173 (remote authentication/authorization, edge TLS
-and session-cookie evidence). The readback source merges protected main
-`c90cb6d0a014fa2e704ddd369671bdc349fe8265` at `6355195ac640311e945254902104a6116a2fc180`
+and session-cookie evidence). The readback source merges current protected main
+`c556cfebc14ad62e61aab27ef839063f17a1f5f4` at
+`ee82d909dd401461d08ee5173650bce8aa9a0123`, earlier protected main
+`c90cb6d0a014fa2e704ddd369671bdc349fe8265` at `6355195ac640311e945254902104a6116a2fc180`,
 and the preserved readback branch `6ac64e792efe79848913384fd3997393f76d3250` at
 `f099ef3842777c4cdef491849e289b0e9bb39bd8`, preserving candidate
 `37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e` and the prior local history

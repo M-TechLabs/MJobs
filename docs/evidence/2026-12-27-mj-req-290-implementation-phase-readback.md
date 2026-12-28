@@ -2,11 +2,11 @@
 
 - Claim scope: `IMPLEMENTATION_PHASE_READBACK_NOT_CANONICAL_ACCEPTANCE`
 - Requirement / issue: `MJ-REQ-290` / #291 (stays open)
-- Tested source commit: `ee6fd76687c5b58dd9d7fa43997b03cb347e7d23`
-- Tested source tree: `232dd325e4f9f78031bffdf33d8f2dab6af08dd9`
-- Recorded at (UTC): `2026-12-28T11:32:00Z`
+- Tested source commit: `ee82d909dd401461d08ee5173650bce8aa9a0123`
+- Tested source tree: `f44ab3c8fb3afee5aeaf09d87edd5e233a6152ec`
+- Recorded at (UTC): `2026-12-28T11:35:00Z`
 - Specification: `docs/spec/areas/delivery_control.md`
-- Environment: Microsoft Windows NT 10.0.26300.0; free physical 18.95 GiB; committed 65.94% at `2026-12-28T11:32:00Z`
+- Environment: Microsoft Windows NT 10.0.26300.0; free physical 22.29 GiB; committed 62.92% at `2026-12-28T11:35:00Z`
 
 > Readback only: this is not canonical acceptance, independent review, closure authorization, merge approval or publication. Canonical planning matrices are not modified. PASS requires a locally executed check on the readback source; recorded or source-only evidence cannot be PASS.
 
@@ -48,9 +48,9 @@
 | `git diff --check` | PASS (no output, exit 0) |
 | `python -m tools.verification.commit_provenance --commit a44ab5900514ccad77196e82bd3a6e1f18da3ab9` | PASS: provenance complete for 1 source files |
 | `bounded final-audit scan over 1045 tracked source files` | fresh scan on readback source: 1045 source files; 0 TODO, 0 FIXME, 0 debug calls; 9 NotImplementedError matches (5 raise sites in tools/dev/local_ci.py); 249 bare pass lines/125 files; 102 placeholder-token matches/47 files; 6 secret-regex matches/1 file reviewed as browser-companion UI field token labels (no credential literal); 640 generic exception-clause matches/206 files under broad pattern, not rewritten |
-| `python -m tools.verification.implementation_phase_readback --check` | PASS (23 phases, 144 criteria; PASS=20 PARTIAL=94 NOT_RUN=3 BLOCKED=27); 198 exact evidence bindings validated with no stale or unbound evidence; protected receipt byte-bound; --require-complete exits 2 (tested_source_commit ee6fd76687c5b58dd9d7fa43997b03cb347e7d23, lock-matched pinned venv Python 3.12.10) |
-| `python -m unittest tests.unit.test_implementation_phase_readback` | 14 tests passed; normal-caller CLI fixtures, protected receipt binding, exact file/directory evidence bindings, refusal of stale/unbound/orphan/duplicate/malformed bindings and checked-in ledger/document match (tested_source_commit ee6fd76687c5b58dd9d7fa43997b03cb347e7d23, lock-matched pinned venv Python 3.12.10) |
-| `python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; git diff --check` | PASS/CURRENT on final docs child of ee6fd76687c5b58dd9d7fa43997b03cb347e7d23; no canonical matrices changed |
+| `python -m tools.verification.implementation_phase_readback --check` | PASS (23 phases, 144 criteria; PASS=20 PARTIAL=94 NOT_RUN=3 BLOCKED=27); 198 exact evidence bindings validated with no stale or unbound evidence; protected receipt byte-bound; --require-complete exits 2 (tested_source_commit ee82d909dd401461d08ee5173650bce8aa9a0123, lock-matched pinned venv Python 3.12.10) |
+| `python -m unittest tests.unit.test_implementation_phase_readback` | 14 tests passed; normal-caller CLI fixtures, protected receipt binding, exact file/directory evidence bindings, refusal of stale/unbound/orphan/duplicate/malformed bindings and checked-in ledger/document match (tested_source_commit ee82d909dd401461d08ee5173650bce8aa9a0123, lock-matched pinned venv Python 3.12.10) |
+| `python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; git diff --check` | PASS/CURRENT on final docs child of ee82d909dd401461d08ee5173650bce8aa9a0123; no canonical matrices changed |
 
 ## Phases
 

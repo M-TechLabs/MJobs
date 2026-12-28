@@ -3,14 +3,14 @@
   "requirement_id": "MJ-REQ-290",
   "issue": 291,
   "claim_scope": "IMPLEMENTATION_PHASE_READBACK_NOT_CANONICAL_ACCEPTANCE",
-  "recorded_at_utc": "2026-12-28T11:32:00Z",
-  "tested_source_commit": "ee6fd76687c5b58dd9d7fa43997b03cb347e7d23",
-  "tested_source_tree": "232dd325e4f9f78031bffdf33d8f2dab6af08dd9",
+  "recorded_at_utc": "2026-12-28T11:35:00Z",
+  "tested_source_commit": "ee82d909dd401461d08ee5173650bce8aa9a0123",
+  "tested_source_tree": "f44ab3c8fb3afee5aeaf09d87edd5e233a6152ec",
   "specification": "docs/spec/areas/delivery_control.md",
   "environment": {
-    "checked_at_utc": "2026-12-28T11:32:00Z",
-    "free_physical_gib": 18.95,
-    "committed_percent": 65.94,
+    "checked_at_utc": "2026-12-28T11:35:00Z",
+    "free_physical_gib": 22.29,
+    "committed_percent": 62.92,
     "os": "Microsoft Windows NT 10.0.26300.0"
   },
   "open_dependencies": [
@@ -101,15 +101,15 @@
     },
     {
       "command": "python -m tools.verification.implementation_phase_readback --check",
-      "result": "PASS (23 phases, 144 criteria; PASS=20 PARTIAL=94 NOT_RUN=3 BLOCKED=27); 198 exact evidence bindings validated with no stale or unbound evidence; protected receipt byte-bound; --require-complete exits 2 (tested_source_commit ee6fd76687c5b58dd9d7fa43997b03cb347e7d23, lock-matched pinned venv Python 3.12.10)"
+      "result": "PASS (23 phases, 144 criteria; PASS=20 PARTIAL=94 NOT_RUN=3 BLOCKED=27); 198 exact evidence bindings validated with no stale or unbound evidence; protected receipt byte-bound; --require-complete exits 2 (tested_source_commit ee82d909dd401461d08ee5173650bce8aa9a0123, lock-matched pinned venv Python 3.12.10)"
     },
     {
       "command": "python -m unittest tests.unit.test_implementation_phase_readback",
-      "result": "14 tests passed; normal-caller CLI fixtures, protected receipt binding, exact file/directory evidence bindings, refusal of stale/unbound/orphan/duplicate/malformed bindings and checked-in ledger/document match (tested_source_commit ee6fd76687c5b58dd9d7fa43997b03cb347e7d23, lock-matched pinned venv Python 3.12.10)"
+      "result": "14 tests passed; normal-caller CLI fixtures, protected receipt binding, exact file/directory evidence bindings, refusal of stale/unbound/orphan/duplicate/malformed bindings and checked-in ledger/document match (tested_source_commit ee82d909dd401461d08ee5173650bce8aa9a0123, lock-matched pinned venv Python 3.12.10)"
     },
     {
       "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; git diff --check",
-      "result": "PASS/CURRENT on final docs child of ee6fd76687c5b58dd9d7fa43997b03cb347e7d23; no canonical matrices changed"
+      "result": "PASS/CURRENT on final docs child of ee82d909dd401461d08ee5173650bce8aa9a0123; no canonical matrices changed"
     }
   ],
   "evidence_bindings": [
@@ -279,7 +279,7 @@
     },
     {
       "path": "docs/evidence/2026-12-27-mj-req-290-phase-readback-evidence.json",
-      "sha256": "cbd1cc95cc95d060c014f2d816ef4210d24561549715ff2a1dd31483d67ab702"
+      "sha256": "ac329970152e794d6b400648bdbc6d9483b34b3907c2b0a8472a48b5aab3b6ef"
     },
     {
       "path": "docs/security/web_request_boundary.md",
@@ -875,7 +875,7 @@
     },
     {
       "path": "tests/unit",
-      "sha256": "44c5ad0a90cee88b6c6587e921dcb03c028aefdd82a6524050db533a3527728f"
+      "sha256": "279d6c5e063665c8def29df6da92a1e539e434f79ed8b812b05fe38f141ede03"
     },
     {
       "path": "tests/unit/test_application_adapter_contract.py",

@@ -4,11 +4,11 @@
   "objective": "Advance issue #291 protected phase acceptance by making the local phase evidence consumer reject stale or unbound evidence while preserving PR #2304 candidate 37b3c3a9 (Refs #291, stays open)",
   "owner": "DeepSeek Harness (task_45718ffd1a37)",
   "branch": "MulattoTech/dsh-0505-2304-finish",
-  "head_sha": "ee6fd76687c5b58dd9d7fa43997b03cb347e7d23",
-  "base_sha": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
-  "head_sha_note": "head_sha is the tested code commit with tree 232dd325e4f9f78031bffdf33d8f2dab6af08dd9; the ledger, evidence, runbook, generated readback and this handoff are in its docs child. Normal merges 6355195ac640311e945254902104a6116a2fc180 (protected main c90cb6d0 into candidate 37b3c3a9) and f099ef3842777c4cdef491849e289b0e9bb39bd8 (preserved readback branch 6ac64e792) keep candidate 37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e and remote draft #2304 unchanged.",
+  "head_sha": "ee82d909dd401461d08ee5173650bce8aa9a0123",
+  "base_sha": "c556cfebc14ad62e61aab27ef839063f17a1f5f4",
+  "head_sha_note": "head_sha is the tested code commit with tree f44ab3c8fb3afee5aeaf09d87edd5e233a6152ec; it merges current protected main c556cfebc14ad62e61aab27ef839063f17a1f5f4 at ee82d909dd401461d08ee5173650bce8aa9a0123. Normal merges 6355195ac640311e945254902104a6116a2fc180 (c90cb6d0 into candidate 37b3c3a9), f099ef3842777c4cdef491849e289b0e9bb39bd8 (preserved readback branch 6ac64e792) and ee82d909dd401461d08ee5173650bce8aa9a0123 (current protected main c556cfeb) preserve candidate 37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e, protected receipt bytes and issue #291 open; the ledger, evidence, runbook, generated readback and this handoff are in the docs child.",
   "routing_state": "PARTIALLY_BLOCKED",
-  "next_action": "After baseline recovery gate opens, publish the docs child by ordinary non-force update of existing PR #2304 (or lead-selected canonical PR) with exact-head evidence, PR CI secret scan, fresh hosted CI / required and a new non-author review of the edited candidate bytes; #291 stays BLOCKED by #172/#110/#156/#173 and is not closable. While the gate is open, no push, PR/body mutation, ready mark, queue, audit or hosted trigger is performed.",
+  "next_action": "Baseline recovery released ordinary publication; publish this docs child by ordinary non-force update of existing PR #2304 with exact-head evidence in the PR description, PR CI secret scan and fresh hosted CI / required, then request a new non-author review GO on the edited published head; #291 stays OPEN/PARTIAL blocked by #172/#110/#156/#173 and is not closable.",
   "created_at": "2026-12-28T00:37:56.446971+00:00",
   "requirements": [
     "MJ-REQ-290"
@@ -39,7 +39,7 @@
       "result": "PASS"
     },
     {
-      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m unittest tests.unit.test_implementation_phase_readback on evidence-binding candidate (code commit ee6fd76687c5b58dd9d7fa43997b03cb347e7d23 with docs child): 14 tests OK (stale/unbound/orphan/duplicate/malformed binding refusal, protected receipt binding, checked-in ledger/document match)",
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m unittest tests.unit.test_implementation_phase_readback on evidence-binding candidate (code commit ee82d909dd401461d08ee5173650bce8aa9a0123 with docs child): 14 tests OK (stale/unbound/orphan/duplicate/malformed binding refusal, protected receipt binding, checked-in ledger/document match)",
       "result": "PASS"
     },
     {
@@ -57,7 +57,7 @@
   ],
   "blockers": [
     "Issue #291 remains OPEN/PARTIAL: 94 criteria PARTIAL, 3 NOT_RUN, 27 BLOCKED; named open dependencies #172, #110, #156 and #173. Phase C Redis/task system, Phase R history/audit/confirmation and Phase V worker checks cite the local failure/restart witness as LOCAL_EXECUTED while remaining PARTIAL; Phase T stays BLOCKED by #156 with recorded evidence.",
-    "Publication separately gated by Runner Stuff baseline recovery (ORCA_WSL_HOSTS_GATE_STATE open): branch unpublished; depends on a non-force update of existing PR #2304, fresh exact-head independent non-author review GO (DeepSeek Flash High comment-only), PR CI secret-scan or approved fresh-clone one-use pinned Gitleaks scan, hosted CI / required and live capacity; remote draft #2304 at 37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e is preserved unchanged while the gate is open."
+    "Publication uses ordinary non-force update of existing PR #2304 (no competing PR); remaining gates are fresh exact-head independent non-author review GO (DeepSeek Flash High comment-only) because candidate bytes were edited, PR CI secret-scan or approved fresh-clone one-use pinned Gitleaks scan on the published head, hosted CI / required and lead queue handling; issue #291 remains OPEN/PARTIAL and remote draft #2304 at 37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e is preserved as the ancestor before this candidate."
   ],
   "transfer_history": [
     {
