@@ -7,10 +7,12 @@ from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.ats_detection.detector import detect_ats
 from services.company_discovery.ats_migration import (
     approve_ats_migration,
     evaluate_preserved_ats_enrollment,
     list_pending_ats_migration_proposals,
+    propose_ats_migration_from_detection,
 )
 from services.discovery.sources.lever import Lever
 from workers.operations import claim, recover_expired
@@ -446,6 +448,111 @@ class PreservedAtsEnrollmentHook78Tests(unittest.TestCase):
         self.store.engine.dispose()
         self.store = Store(self.store.url)
         self.assertEqual(self._history_rows(self.store), history)
+
+    def test_detection_boundary_refuses_ambiguous_workday_and_replays_review_after_reopen(self):
+        history = self._history_rows(self.store)
+        mixed_html = (
+            '<div data-ats-provider="greenhouse"></div>' + LEVER_CAREERS_HTML
+        )
+        ambiguous = detect_ats(self.bound["career_url"], mixed_html)
+        self.assertEqual(ambiguous.status, "AMBIGUOUS")
+        with self.assertRaisesRegex(ValueError, "ATS_MIGRATION_AMBIGUOUS"):
+            propose_ats_migration_from_detection(
+                self.store,
+                previous_source_id=self.bound["id"],
+                detected=ambiguous,
+                career_url=self.bound["career_url"],
+                html=mixed_html,
+                operation_id="projected-operation",
+            )
+        workday = detect_ats(self.bound["career_url"], WORKDAY_CAREERS_HTML)
+        self.assertEqual(workday.status, "MATCH")
+        self.assertEqual(workday.provider, "workday")
+        with patch(
+            "services.company_discovery.ats_migration.source_adapter",
+            side_effect=AssertionError("Workday must not read a provider"),
+        ):
+            with self.assertRaisesRegex(
+                ValueError, "ATS_MIGRATION_PROVIDER_UNSUPPORTED"
+            ):
+                propose_ats_migration_from_detection(
+                    self.store,
+                    previous_source_id=self.bound["id"],
+                    detected=workday,
+                    career_url=self.bound["career_url"],
+                    html=WORKDAY_CAREERS_HTML,
+                    operation_id="projected-operation",
+                )
+        self._assert_untouched(self.bound["id"], history)
+
+        operation_id, _attempt = self._claim_rediscovery()
+        history = self._history_rows(self.store)
+        lever = detect_ats(self.bound["career_url"], LEVER_CAREERS_HTML)
+        self.assertEqual(lever.status, "MATCH")
+        self.assertEqual(lever.provider, "lever")
+        with patch.object(
+            Lever,
+            "_get",
+            lambda adapter, suffix, params=None: list(LEVER_JOBS),
+        ):
+            first = propose_ats_migration_from_detection(
+                self.store,
+                previous_source_id=self.bound["id"],
+                detected=lever,
+                career_url=self.bound["career_url"],
+                html=LEVER_CAREERS_HTML,
+                operation_id=operation_id,
+                detected_evidence=["ATS_PAGE_EVIDENCE"],
+            )
+            self.assertEqual(first["outcome"], "REVIEW_REQUIRED")
+            self.assertFalse(first["replay"])
+            self.store.engine.dispose()
+            self.store = Store(self.store.url)
+            replay = propose_ats_migration_from_detection(
+                self.store,
+                previous_source_id=self.bound["id"],
+                detected=lever,
+                career_url=self.bound["career_url"],
+                html=LEVER_CAREERS_HTML,
+                operation_id=operation_id,
+                detected_evidence=["ATS_PAGE_EVIDENCE"],
+            )
+        self.assertEqual(replay["outcome"], "REVIEW_REQUIRED")
+        self.assertTrue(replay["replay"])
+        self.assertEqual(replay["proposal_id"], first["proposal_id"])
+        self.assertEqual(
+            len(self._pending_reviews(self.store, self.bound["id"])), 1
+        )
+        self.assertEqual(self._history_rows(self.store), history)
+        with self.store.engine.connect() as connection:
+            source = dict(
+                connection.execute(
+                    select(m.company_sources).where(
+                        m.company_sources.c.id == self.bound["id"]
+                    )
+                ).mappings().one()
+            )
+        self.assertTrue(source["enabled"])
+
+    def test_detection_boundary_same_target_returns_same_target_without_provider_call(self):
+        history = self._history_rows(self.store)
+        detected = detect_ats(self.bound["career_url"], self.markup)
+        self.assertEqual((detected.status, detected.provider), ("MATCH", "greenhouse"))
+        with patch(
+            "services.company_discovery.ats_migration.source_adapter",
+            side_effect=AssertionError("same-target boundary must not validate"),
+        ) as adapter:
+            outcome = propose_ats_migration_from_detection(
+                self.store,
+                previous_source_id=self.bound["id"],
+                detected=detected,
+                career_url=self.bound["career_url"],
+                html=self.markup,
+                operation_id=None,
+            )
+        self.assertEqual(outcome["outcome"], "SAME_TARGET")
+        adapter.assert_not_called()
+        self._assert_untouched(self.bound["id"], history)
 
 
 if __name__ == "__main__":

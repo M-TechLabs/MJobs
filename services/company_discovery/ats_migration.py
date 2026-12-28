@@ -678,6 +678,80 @@ def evaluate_preserved_ats_enrollment(
     }
 
 
+def propose_ats_migration_from_detection(
+    store,
+    *,
+    previous_source_id,
+    detected,
+    career_url,
+    html,
+    operation_id=None,
+    check=None,
+    detected_evidence=(),
+):
+    """Owner-scoped normal caller boundary from a detection result to review.
+
+    Ambiguous, unsupported, missing or invalid detections raise before any
+    source mutation. A supported unambiguous provider routes to the preserved
+    enrollment evaluator, which records durable review for a changed identity
+    or returns SAME_TARGET for ordinary enrollment.
+    """
+    if not isinstance(store, Store):
+        raise ValueError("ATS_MIGRATION_STORE_REQUIRED")
+    if not isinstance(previous_source_id, str) or not previous_source_id:
+        raise ValueError("ATS_MIGRATION_SOURCE_INVALID")
+    with store.engine.connect() as connection:
+        previous_row = connection.execute(
+            select(m.company_sources).where(
+                m.company_sources.c.id == previous_source_id
+            )
+        ).mappings().one_or_none()
+    if previous_row is None:
+        raise ValueError("COMPANY_SOURCE_NOT_FOUND")
+    previous = dict(previous_row)
+    classification = classify_ats_migration_detection(detected, previous)
+    outcome = classification["outcome"]
+    if outcome == "AMBIGUOUS":
+        raise ValueError("ATS_MIGRATION_AMBIGUOUS")
+    if outcome == "UNSUPPORTED_REVIEW_ONLY":
+        raise ValueError("ATS_MIGRATION_PROVIDER_UNSUPPORTED")
+    if outcome == "NO_MATCH":
+        raise ValueError("ATS_MIGRATION_NO_MATCH")
+    if outcome == "PREVIOUS_SOURCE_INVALID":
+        raise ValueError("ATS_MIGRATION_SOURCE_UNSUPPORTED")
+    provider = classification["provider"]
+    contract = public_ats_provider_contract(provider)
+    if contract is None:
+        raise ValueError("ATS_MIGRATION_PROVIDER_UNSUPPORTED")
+    try:
+        normalized_career = _url(str(career_url), "CAREER_URL")
+    except (TypeError, ValueError):
+        raise ValueError("ATS_MIGRATION_CAREER_URL_INVALID") from None
+    try:
+        tenants = contract.tenant_candidates(normalized_career, str(html or ""))
+    except ValueError:
+        raise ValueError("ATS_MIGRATION_TENANT_AMBIGUOUS") from None
+    if len(tenants) != 1:
+        raise ValueError("ATS_MIGRATION_TENANT_AMBIGUOUS")
+    tenant = tenants[0]
+    try:
+        endpoint = contract.build_endpoint(tenant, DEFAULT_SOURCE_ADAPTER_REGISTRY)
+    except (TypeError, ValueError):
+        raise ValueError("ATS_MIGRATION_CONFIGURATION_INVALID") from None
+    return evaluate_preserved_ats_enrollment(
+        store,
+        previous_source_id=previous_source_id,
+        provider=provider,
+        tenant=tenant,
+        endpoint=endpoint,
+        career_url=career_url,
+        html=html,
+        operation_id=operation_id,
+        check=check,
+        detected_evidence=detected_evidence,
+    )
+
+
 def approve_ats_migration(
     store,
     proposal_id,
