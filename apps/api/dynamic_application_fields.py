@@ -5,6 +5,7 @@ import hashlib
 import json
 import re
 from collections.abc import Mapping
+from datetime import datetime, timezone
 
 from fastapi import APIRouter, HTTPException
 from sqlalchemy import func, select
@@ -35,6 +36,9 @@ _BLOCKED_PREFLIGHT_REASONS = (
     "UNSUPPORTED_ATS",
     "ANSWER_POLICY_UNAVAILABLE",
     "STALE_PREFLIGHT",
+)
+_SUPPORTING_SELECTION_ACTIONS = (
+    "APPLICATION_SUPPORTING_DOCUMENTS_SELECTED",
 )
 
 
@@ -324,7 +328,9 @@ def _repeatable_groups(fields: list[dict]) -> list[dict] | None:
 def _field_fingerprint(profile_id: str, application_id: str,
                        application: Mapping, report_snapshot: Mapping,
                        fields: list[dict], optional_sections: list[dict],
-                       repeatable_groups: list[dict]) -> str:
+                       repeatable_groups: list[dict], *,
+                       form_revision=None,
+                       supporting_context: Mapping | None = None) -> str:
     content = {
         "schema_version": 1,
         "profile_id": profile_id,
@@ -333,6 +339,10 @@ def _field_fingerprint(profile_id: str, application_id: str,
         "document_version": application.get("document_version"),
         "route_id": application.get("route_id"),
         "source_fingerprint": report_snapshot.get("metadata_fingerprint"),
+        "form_revision": form_revision,
+        "supporting_documents": (
+            dict(supporting_context) if isinstance(supporting_context, Mapping) else None
+        ),
         "fields": fields,
         "optional_sections": optional_sections,
         "repeatable_groups": repeatable_groups,
@@ -340,6 +350,170 @@ def _field_fingerprint(profile_id: str, application_id: str,
     encoded = json.dumps(content, sort_keys=True, ensure_ascii=False,
                          separators=(",", ":"), allow_nan=False).encode("utf-8")
     return hashlib.sha256(encoded).hexdigest()
+
+
+def _parse_timestamp(value) -> datetime | None:
+    if not isinstance(value, str) or not value.strip():
+        return None
+    try:
+        parsed = datetime.fromisoformat(value.strip().replace("Z", "+00:00"))
+    except ValueError:
+        return None
+    if parsed.tzinfo is None:
+        parsed = parsed.replace(tzinfo=timezone.utc)
+    return parsed.astimezone(timezone.utc)
+
+
+def _supporting_context(store, profile_id: str, application_id: str,
+                        report: Mapping | None, *,
+                        reference_timestamp=None) -> tuple[dict | None, str | None]:
+    """Validate selected supporting revisions against the preflight receipt."""
+    from services.applications.supporting_documents import list_selection
+
+    try:
+        selection = list_selection(store, profile_id, application_id)
+    except Exception:
+        return None, "DYNAMIC_FIELDS_STALE"
+    if not isinstance(selection, Mapping):
+        return None, "DYNAMIC_FIELDS_STALE"
+    selected_ids = selection.get("selected_revision_ids")
+    unavailable_ids = selection.get("unavailable_revision_ids")
+    available = selection.get("available")
+    if (not isinstance(selected_ids, list) or not isinstance(unavailable_ids, list)
+            or not isinstance(available, list)
+            or any(not isinstance(value, str) or not _IDENTIFIER.fullmatch(value)
+                   for value in (*selected_ids, *unavailable_ids))
+            or len(set(selected_ids)) != len(selected_ids)
+            or len(set(unavailable_ids)) != len(unavailable_ids)
+            or not set(unavailable_ids).issubset(selected_ids)):
+        return None, "DYNAMIC_FIELDS_STALE"
+    by_id = {}
+    for row in available:
+        if (not isinstance(row, Mapping)
+                or not isinstance(row.get("revision_id"), str)
+                or not _IDENTIFIER.fullmatch(row["revision_id"])
+                or row["revision_id"] in by_id):
+            continue
+        by_id[row["revision_id"]] = {
+            key: row.get(key) for key in (
+                "revision_id", "document_kind", "label", "version",
+                "filename", "format", "size_bytes",
+            )
+        }
+    selected_rows = []
+    for revision_id in sorted(selected_ids):
+        row = by_id.get(revision_id)
+        if row is None:
+            if revision_id not in unavailable_ids:
+                return None, "DYNAMIC_FIELDS_STALE"
+            selected_rows.append({"revision_id": revision_id, "unavailable": True})
+        else:
+            selected_rows.append({**row, "unavailable": False})
+    context = {
+        "selected_revision_ids": sorted(selected_ids),
+        "unavailable_revision_ids": sorted(unavailable_ids),
+        "selected": selected_rows,
+    }
+    if unavailable_ids:
+        return context, "DYNAMIC_FIELDS_STALE"
+
+    with store.engine.connect() as connection:
+        selection_event = connection.execute(select(
+            m.audit.c.timestamp,
+        ).where(
+            m.audit.c.entity_id == application_id,
+            m.audit.c.action.in_(_SUPPORTING_SELECTION_ACTIONS),
+        ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).first()
+        preflight_row = None
+        if reference_timestamp is not None:
+            preflight_row = (reference_timestamp,)
+        elif isinstance(report, Mapping):
+            event_id = report.get("event_id")
+            if isinstance(event_id, str):
+                preflight_row = connection.execute(select(
+                    m.audit.c.timestamp,
+                ).where(m.audit.c.id == event_id)).first()
+    if selection_event is not None:
+        selection_at = _parse_timestamp(selection_event[0])
+        preflight_at = (_parse_timestamp(preflight_row[0])
+                        if preflight_row is not None else None)
+        if selection_at is None or preflight_at is None or selection_at > preflight_at:
+            return context, "DYNAMIC_FIELDS_STALE"
+    return context, None
+
+
+def _validated_dynamic_snapshot(report: Mapping) -> tuple[dict | None, bool]:
+    """Validate the persisted dynamic-form snapshot when one is present."""
+    metadata_fingerprint = report.get("metadata_fingerprint")
+    fields_fingerprint = report.get("dynamic_fields_fingerprint")
+    if (fields_fingerprint is not None
+            and (not isinstance(fields_fingerprint, str)
+                 or fields_fingerprint != metadata_fingerprint)):
+        return None, False
+    snapshot = report.get("dynamic_form_metadata")
+    if snapshot is None:
+        return None, True
+    if not isinstance(snapshot, Mapping):
+        return None, False
+    if (type(snapshot.get("schema_version")) is not int
+            or snapshot["schema_version"] != 1
+            or not isinstance(metadata_fingerprint, str)
+            or not _FINGERPRINT.fullmatch(metadata_fingerprint)
+            or snapshot.get("fingerprint") != metadata_fingerprint):
+        return None, False
+    digest = snapshot.get("snapshot_fingerprint")
+    if not isinstance(digest, str) or not _FINGERPRINT.fullmatch(digest):
+        return None, False
+    canonical = {key: value for key, value in snapshot.items()
+                 if key != "snapshot_fingerprint"}
+    try:
+        encoded = json.dumps(canonical, sort_keys=True, ensure_ascii=False,
+                             separators=(",", ":"), allow_nan=False).encode("utf-8")
+    except (TypeError, ValueError, RecursionError, UnicodeError):
+        return None, False
+    if hashlib.sha256(encoded).hexdigest() != digest:
+        return None, False
+    scope = snapshot.get("scope")
+    if (not isinstance(scope, Mapping)
+            or set(scope) != {"provider", "tenant", "requisition", "revision"}
+            or any(scope.get(key) != report.get(key)
+                   for key in ("provider", "tenant", "requisition"))
+            or type(scope.get("revision")) is not int
+            or scope["revision"] < 1
+            or any(not isinstance(scope.get(key), str)
+                   or not _IDENTIFIER.fullmatch(scope[key])
+                   for key in ("provider", "tenant", "requisition"))):
+        return None, False
+    fields = snapshot.get("fields")
+    if (not isinstance(fields, list) or not fields or len(fields) > _MAX_FIELDS
+            or any(not isinstance(field, Mapping) for field in fields)):
+        return None, False
+    if "dynamic_fields" in report and report["dynamic_fields"] != fields:
+        return None, False
+    mappings = report.get("mappings")
+    if isinstance(mappings, list):
+        expected = {
+            "metadata_provider": scope["provider"],
+            "metadata_tenant": scope["tenant"],
+            "metadata_requisition": scope["requisition"],
+            "metadata_revision": scope["revision"],
+        }
+        for row in mappings:
+            if not isinstance(row, Mapping):
+                continue
+            for key, value in expected.items():
+                if key in row and row[key] != value:
+                    return None, False
+    snapshot_sections = snapshot.get("optional_sections")
+    if (not isinstance(snapshot_sections, list)
+            or len(snapshot_sections) > _MAX_SECTIONS):
+        return None, False
+    if "optional_sections" in report and report["optional_sections"] != [
+            {"id": section.get("section_id"), "field_ids": section.get("field_ids")}
+            if isinstance(section, Mapping) else section
+            for section in snapshot_sections]:
+        return None, False
+    return dict(snapshot), True
 
 
 def _latest_workday_dynamic_review(store, profile_id: str, application_id: str,
@@ -382,10 +556,22 @@ def _latest_workday_dynamic_review(store, profile_id: str, application_id: str,
         except FormReviewError:
             raise HTTPException(409, {"code": "DYNAMIC_FIELDS_STALE"}) from None
         analysis = receipt.get("analysis") if receipt is not None else None
+        receipt_timestamp = connection.execute(select(
+            m.audit.c.timestamp,
+        ).where(
+            m.audit.c.entity_id == application_id,
+            m.audit.c.action == _FORM_REVIEW_KIND,
+            m.audit.c.payload["operation_id"].as_string() == operation["id"],
+        ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
+    _supporting, supporting_problem = _supporting_context(
+        store, profile_id, application_id, None,
+        reference_timestamp=receipt_timestamp,
+    )
     return {
         "state": operation["state"],
         "analysis": analysis,
         "input_current": params.get("input_fingerprint") == current_input_fingerprint,
+        "supporting_problem": supporting_problem,
     }
 
 
@@ -456,6 +642,8 @@ def create_dynamic_application_fields_router(store) -> APIRouter:
                 store, profile_id, application_id, application)
             if not current["input_current"]:
                 raise HTTPException(409, {"code": "DYNAMIC_FIELDS_STALE"})
+            if current.get("supporting_problem") is not None:
+                raise HTTPException(409, {"code": "DYNAMIC_FIELDS_STALE"})
             if current["state"] != "COMPLETED" or not isinstance(current["analysis"], Mapping):
                 if expected_fingerprint is not None:
                     raise HTTPException(409, {"code": "DYNAMIC_FIELDS_STALE"})
@@ -515,6 +703,11 @@ def create_dynamic_application_fields_router(store) -> APIRouter:
         # current public result.
         if report.get("is_current") is not True:
             raise HTTPException(409, {"code": "DYNAMIC_FIELDS_STALE"})
+        supporting_context, supporting_problem = _supporting_context(
+            store, profile_id, application_id, report,
+        )
+        if supporting_problem is not None:
+            raise HTTPException(409, {"code": "DYNAMIC_FIELDS_STALE"})
         if report.get("reason") in _BLOCKED_PREFLIGHT_REASONS:
             return {
                 "profile_id": profile_id,
@@ -535,7 +728,8 @@ def create_dynamic_application_fields_router(store) -> APIRouter:
             raise HTTPException(409, {"code": "DYNAMIC_FIELDS_STALE"})
         fields = _fields(report)
         result = report.get("result")
-        if (fields is None
+        snapshot_metadata, snapshot_valid = _validated_dynamic_snapshot(report)
+        if (not snapshot_valid or fields is None
                 or not isinstance(result, str)
                 or result not in {"PASS", "FAIL", "UNKNOWN"}):
             return {
@@ -557,7 +751,13 @@ def create_dynamic_application_fields_router(store) -> APIRouter:
             }
         current_fingerprint = _field_fingerprint(
             profile_id, application_id, application, snapshot, fields,
-            optional_sections, repeatable_groups)
+            optional_sections, repeatable_groups,
+            form_revision=(
+                snapshot_metadata["scope"]["revision"]
+                if snapshot_metadata is not None else None
+            ),
+            supporting_context=supporting_context,
+        )
         if expected_fingerprint is not None and expected_fingerprint != current_fingerprint:
             raise HTTPException(409, {"code": "DYNAMIC_FIELDS_STALE"})
         body = {
