@@ -2,7 +2,6 @@ from datetime import datetime, timedelta, timezone
 from pathlib import Path
 import tempfile
 import unittest
-from unittest.mock import patch
 
 from fastapi import FastAPI
 from fastapi.testclient import TestClient
@@ -396,6 +395,7 @@ class AnalyticsReportTests(unittest.TestCase):
         )
 
         job_ids = {f"large-window-job-{index:05d}" for index in range(33_000)}
+        job_ids.add("job-1")
         with self.store.engine.connect() as connection:
             source_expression, valid_source = _global_source_expression(connection)
             rows, total_sources, attributed_jobs = _bounded_source_attribution(
@@ -406,22 +406,15 @@ class AnalyticsReportTests(unittest.TestCase):
                 job_ids=job_ids,
                 application_job_ids=set(),
             )
-        self.assertEqual(rows, [])
-        self.assertEqual(total_sources, 0)
-        self.assertEqual(attributed_jobs, 0)
-
-    def test_report_source_attribution_chunking_preserves_exact_results(self):
-        normal = self.client.get("/profiles/profile-a/analytics", params={"days": 30})
-        self.assertEqual(normal.status_code, 200, normal.text)
-        with patch("services.analytics.report._ATTRIBUTION_JOB_BATCH_ROWS", 1):
-            chunked = self.client.get("/profiles/profile-a/analytics", params={"days": 30})
-        self.assertEqual(chunked.status_code, 200, chunked.text)
-        chunked_report = chunked.json()
-        normal_report = normal.json()
-        for report in (chunked_report, normal_report):
-            report.pop("window_start", None)
-            report.pop("window_end", None)
-        self.assertEqual(chunked_report, normal_report)
+        self.assertEqual(rows, [{
+            "source_id": "source-a",
+            "source": "greenhouse · Example Board",
+            "jobs": 1,
+            "jobs_with_applications": 0,
+            "application_rate": 0.0,
+        }])
+        self.assertEqual(total_sources, 1)
+        self.assertEqual(attributed_jobs, 1)
 
     def test_report_bounds_source_attribution_rows_for_adversarial_source_cardinality(self):
         timestamp = (self.now - timedelta(days=3)).isoformat()
