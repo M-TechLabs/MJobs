@@ -2776,6 +2776,173 @@ class ReviewedKnownSourceBrokenRecovery57Tests(unittest.TestCase):
         self.assertEqual(owned.status_code, 200, owned.text)
         self.assertEqual(owned.json()["state"], "BLOCKED")
 
+    def test_queued_competing_recovery_binding_loss_finishes_fresh_after_stale_lease_refusal(self):
+        from services.company_discovery.public_client import PublicCompanyClient
+        from services.company_discovery.source_failure import (
+            SourceBrokenAuthorizationError,
+            authorize_source_broken_rediscovery,
+            queue_broken_source_rediscovery,
+        )
+        from services.discovery.sources.greenhouse import Greenhouse
+        from workers.operations import claim, recover_expired
+        from workers.tasks import execute_operation
+        request, source = self._enroll()
+        self._restore_reviewed_confirmation_with_new_receipt(
+            request["id"], source["id"],
+        )
+        self._rebind_reviewed_source(
+            source["id"], "https://employer.example/careers-next",
+        )
+        self._fail_normal_queued_run()
+        recovered_id = self._broken_operations()[0]["id"]
+        claimed = claim(self.store, recovered_id)
+        self.assertEqual((claimed["state"], claimed["attempt_count"]), ("RUNNING", 1))
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == recovered_id,
+            ).values(lease_expires_at=(
+                datetime.now(timezone.utc) - timedelta(seconds=1)
+            ).isoformat()))
+        self.assertEqual(recover_expired(self.store), 1)
+        recovered = self._operation(recovered_id)
+        self.assertEqual(
+            (recovered["state"], recovered["error"],
+             recovered["attempt_count"], recovered["retry_count"]),
+            ("QUEUED", "LEASE_EXPIRED", 1, 1),
+        )
+        competing_id = "competing-binding-loss-57"
+        with self.store.engine.begin() as connection:
+            competing = dict(recovered)
+            competing.update({
+                "id": competing_id,
+                "state": "QUEUED",
+                "error": None,
+                "attempt_count": 0,
+                "retry_count": 0,
+                "lease_expires_at": None,
+                "completed_at": None,
+            })
+            connection.execute(m.operations.insert().values(**competing))
+        # Fresh approval changes the single reviewed binding again; both the
+        # recovered lease and the queued competitor still carry the old one.
+        self._restore_reviewed_confirmation_with_new_receipt(
+            request["id"], source["id"],
+        )
+        rebound = self._rebind_reviewed_source(
+            source["id"], "https://employer.example/careers-other",
+        )
+        self.store.engine.dispose()
+        reopened = Store(self.store.url)
+        self.addCleanup(reopened.engine.dispose)
+        self.store = reopened
+        # The recovered lease still carries the old authority and loses its
+        # binding to the new approval; it must refuse typed while still queued.
+        with self.assertRaisesRegex(
+                SourceBrokenAuthorizationError, "DISCOVERY_AUTHORIZATION_CHANGED"):
+            authorize_source_broken_rediscovery(
+                self.store, self._operation(recovered_id),
+            )
+
+        fresh_id = queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        )
+        self.assertIsNotNone(fresh_id)
+        self.assertNotIn(fresh_id, {recovered_id, competing_id})
+        self.assertIsNone(queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        ))
+        operations = {
+            row["id"]: row for row in self._broken_operations()
+        }
+        self.assertEqual(operations[competing_id]["state"], "QUEUED")
+        self.assertEqual(operations[fresh_id]["state"], "QUEUED")
+        self.assertEqual(operations[fresh_id]["params"]["candidate"]["company_website"],
+                         "https://employer.example/careers-other")
+        authorization = authorize_source_broken_rediscovery(
+            self.store, operations[fresh_id],
+        )
+        self.assertEqual(authorization["authorization"], "USER_CONFIRMED_DOMAIN")
+        self.assertEqual(
+            authorization["source_authorization"],
+            {key: value for key, value in rebound["identity_authorization"].items()
+             if key != "binding_sha256"},
+        )
+
+        def page(client, url, deadline):
+            if url.endswith("/careers-other"):
+                return httpx.Response(
+                    200,
+                    text='<a href="https://job-boards.greenhouse.io/reviewed">Open jobs</a>',
+                    request=httpx.Request("GET", url),
+                )
+            return self._page(client, url, deadline)
+
+        with patch.dict(os.environ, self.env), \
+                patch.object(PublicCompanyClient, "_request_once", page), \
+                patch.object(
+                    Greenhouse, "_get",
+                    lambda adapter, suffix, params=None: self._board(adapter, suffix, params),
+                ):
+            completed = execute_operation(fresh_id)
+        self.assertEqual(completed["status"], "COMPLETED", completed)
+        self.assertEqual(
+            self._source_row(source["id"])["identity_authorization"],
+            rebound["identity_authorization"],
+        )
+        self.assertEqual(self._source_row(source["id"])["career_url"],
+                         "https://employer.example/careers-other")
+        self.assertEqual(self._collector()["health_status"], "HEALTHY")
+        self.assertIsNone(queue_broken_source_rediscovery(
+            self.store, self.collector_id, "fixture", "STRUCTURAL",
+        ))
+        self._terminal_replay_forbidden(fresh_id)
+
+        forbidden = []
+
+        def forbid(*args, **kwargs):
+            forbidden.append("egress")
+            raise AssertionError("stale authority attempted egress")
+
+        with patch.dict(os.environ, self.env), \
+                patch.object(PublicCompanyClient, "_request_once", side_effect=forbid), \
+                patch.object(Greenhouse, "_get", side_effect=forbid):
+            stale = execute_operation(recovered_id)
+            stale_competing = execute_operation(competing_id)
+        self.assertEqual(stale["status"], "BLOCKED", stale)
+        self.assertEqual(stale["error_category"], "DISCOVERY_AUTHORIZATION_CHANGED")
+        self.assertEqual(stale_competing["status"], "BLOCKED", stale_competing)
+        self.assertEqual(stale_competing["error_category"],
+                         "DISCOVERY_AUTHORIZATION_CHANGED")
+        self.assertEqual(forbidden, [])
+        blocked_stale = self._operation(recovered_id)
+        self.assertEqual(blocked_stale["state"], "BLOCKED")
+        self.assertEqual(blocked_stale["error"], "DISCOVERY_AUTHORIZATION_CHANGED")
+        self.assertEqual(blocked_stale["attempt_count"], 2)
+        self.assertEqual(blocked_stale["retry_count"], 1)
+        blocked_competitor = self._operation(competing_id)
+        self.assertEqual(blocked_competitor["state"], "BLOCKED")
+        self.assertEqual(blocked_competitor["error"],
+                         "DISCOVERY_AUTHORIZATION_CHANGED")
+        for operation_id in (recovered_id, competing_id):
+            with self.assertRaisesRegex(
+                    SourceBrokenAuthorizationError, "DISCOVERY_AUTHORIZATION_CHANGED"):
+                authorize_source_broken_rediscovery(
+                    self.store, self._operation(operation_id),
+                )
+            self._terminal_replay_forbidden(operation_id)
+        self.assertEqual(self._operation(recovered_id)["state"], "BLOCKED")
+        other = PROFILE.copy()
+        other["id"] = "binding-loss-other-profile"
+        self.store.save_profile(other)
+        for operation_id, expected_state in (
+                (recovered_id, "BLOCKED"), (fresh_id, "COMPLETED"),
+                (competing_id, "BLOCKED")):
+            owned = self._read_progress(operation_id, "fixture")
+            self.assertEqual(owned.status_code, 200, owned.text)
+            self.assertEqual(owned.json()["state"], expected_state)
+            foreign = self._read_progress(operation_id, "binding-loss-other-profile")
+            self.assertEqual(foreign.status_code, 404, foreign.text)
+
 
 if __name__ == "__main__":
     unittest.main()
