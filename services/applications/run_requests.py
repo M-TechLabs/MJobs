@@ -295,8 +295,24 @@ def validate_run_operation(store, operation):
         _validate_inputs(connection, operation, application)
 
 
+def _authoritative_operation(connection, operation):
+    """Read persisted params when a caller passes a safe public projection."""
+    try:
+        operation_id = operation["id"]
+    except (KeyError, TypeError):
+        operation_id = None
+    if isinstance(operation_id, str) and operation_id:
+        row = connection.execute(select(m.operations).where(
+            m.operations.c.id == operation_id,
+        )).mappings().one_or_none()
+        if row is not None:
+            return dict(row)
+    return operation
+
+
 def application_retry_blocker(connection, operation, *, lock=True):
     """Shared manual-retry/recovery/read-model policy; never close a live attempt."""
+    operation = _authoritative_operation(connection, operation)
     query = select(m.applications).where(m.applications.c.id == operation["entity_id"])
     application = connection.execute(query.with_for_update() if lock else query).mappings().one_or_none()
     if application is None:
