@@ -1,0 +1,30 @@
+{
+  "schema_version": 1,
+  "task_id": "task_586f5f5703f7",
+  "objective": "Remediate reviewer NO-GO msg_b5cdfb8d1bf6 on exact 1ed0c4c674db5068773cbf9e5f52edacc6f6d30f: keep RQ SIGALRM out of pool workers, leave unrelated signals untouched, prove exact mask preservation and actual fork/timeout behavior, preserve original/raw witness, and prepare gated PR eligibility",
+  "owner": "DeepSeek Harness deepseek-account/deepseek-flash",
+  "branch": "local/pr2257-shard6-fix-v2",
+  "head_sha": "cec4cd6a7350b3876bb56f73dea535d4de07339b",
+  "tested_code_tree": "d9d69de59493983ae08636f16678c13936fcde17",
+  "parent_preserved_original": "1ed0c4c674db5068773cbf9e5f52edacc6f6d30f",
+  "routing_state": "VERIFY_GATED",
+  "next_action": "Fresh independent non-author review on final exact local head (docs evidence/handoff commit on top of tested code head cec4cd6a); one-use exact-head pinned Gitleaks scan only via approved route on a fresh temporary clone; keep hosted runs and remote head untouched until separate publication gate.",
+  "created_at": "2026-12-28T00:44:00Z",
+  "requirements": ["MJ-REQ-004 (#5, stays open; Refs-only)"],
+  "tests": [
+    {
+      "command": "lock-matched pinned Python 3.12.10 (60/60 requirements pins, pytest 9.0.3, SQLAlchemy 2.1.1, rq 2.12.0, pip check clean): pytest -q tests/unit/test_worker_fork_database_serialization.py tests/unit/test_database_lifecycle_bounds_004.py",
+      "result": "PASS: 19 passed, 3 POSIX-only skipped on Windows, 15 subtests"
+    },
+    {
+      "command": "one focused local_ci direct-dind Linux/Redis run (token 6e28a2933fa7, isolated temp clone at cec4cd6a, focused selection incl. target RQ test and diagnostic exact-mask/broad-control/fork probe)",
+      "result": "PASS exit 0 in 185.9s: 25 passed, 19 subtests; JUnit 44 cases incl. subtests, 0 failures/errors/skips; exact-owned containers/network removed; guard audit 0 rows"
+    }
+  ],
+  "blockers": [
+    "Fresh independent review on final exact local head is required to clear reviewer NO-GO msg_b5cdfb8d1bf6.",
+    "Exact-head one-use pinned Gitleaks scan not run (no grant/fresh clone scan in this task).",
+    "Publication separately gated; remote head 59901750 and failed hosted heads untouched."
+  ],
+  "evidence": "docs/evidence/2026-12-28-mj-req-004-rq-sigalrm-pool-remediation.json"
+}
