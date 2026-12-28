@@ -252,6 +252,44 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
             "\ue000mj173pre0\ue001 and \ue000mj173pre1\ue001\n  first  \n  second  ",
         )
 
+    def test_structured_text_omits_clipped_words_inside_preformatted_content(self):
+        result = structured_text(
+            "<pre>  visible <span style='visibility:hidden'>"
+            "<span style='visibility:visible'>shown</span> hidden</span>  "
+            "<span style='clip: rect(0, 0, 0, 0)'>clipped rect sentinel</span>tail  </pre>"
+            "<p>Normal <span style='clip-path: inset(50%)'>clipped path sentinel</span> "
+            "<span style='clip: rect(1px, 1px, 1px, 1px)'>clipped pixel sentinel</span>"
+            "text.</p>"
+        )
+
+        self.assertEqual(result, "  visible shown  tail  \nNormal text.")
+        for sentinel in (
+            "hidden",
+            "clipped rect sentinel",
+            "clipped path sentinel",
+            "clipped pixel sentinel",
+        ):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_omits_clipped_overflow_and_circle_words(self):
+        result = structured_text(
+            "<div>Before "
+            "<span style='height: 0; overflow: hidden'>overflow clipped sentinel</span> "
+            "<span style='clip-path: inset(0 50% 0 50%)'>inset edge sentinel</span> "
+            "<span style='clip-path: circle(0)'>circle clipped sentinel</span> "
+            "<span style='max-width: 0; overflow-x: hidden'>width clipped sentinel</span>"
+            "After</div>"
+        )
+
+        self.assertEqual(result, "Before After")
+        for sentinel in (
+            "overflow clipped sentinel",
+            "inset edge sentinel",
+            "circle clipped sentinel",
+            "width clipped sentinel",
+        ):
+            self.assertNotIn(sentinel, result)
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"

@@ -16,6 +16,12 @@ _CSS_IMPORTANT = re.compile(r"!\s*important\s*$", re.I)
 _SOURCE_WHITESPACE = re.compile(r"\s+")
 _PREFORMATTED_TAGS = {"pre", "textarea"}
 _PREFORMATTED_WHITE_SPACE = {"pre", "pre-wrap", "break-spaces"}
+_CLIP_RECT = re.compile(r"^rect\(\s*(.*?)\s*\)$", re.I | re.S)
+_CLIP_INSET = re.compile(r"^inset\(\s*(.*?)\s*\)$", re.I | re.S)
+_CLIP_CIRCLE = re.compile(r"^circle\(\s*([^)]*?)\s*\)$", re.I | re.S)
+_CLIP_ELLIPSE = re.compile(r"^ellipse\(\s*([^)]*?)\s*\)$", re.I | re.S)
+_CSS_LENGTH = re.compile(r"^([+-]?(?:\d+(?:\.\d*)?|\.\d+))([a-z%]*)$", re.I)
+_ZERO_LENGTH = re.compile(r"^[+-]?(?:0+(?:\.0*)?|\.0+)(?:[a-z%]+)?$", re.I)
 _BLOCK_TAGS = {
     "address", "article", "aside", "blockquote", "dd", "details", "div",
     "dl", "dt", "fieldset", "figcaption", "figure", "footer", "form",
@@ -95,12 +101,120 @@ def _style_effects(style):
         return True, None
     if declarations.get("content-visibility", "") == "hidden":
         return True, None
+    if _clip_rect_is_hidden(declarations.get("clip", "")):
+        return True, None
+    if _clip_path_is_hidden(declarations.get("clip-path", "")):
+        return True, None
+    if _overflow_clip_is_hidden(declarations):
+        return True, None
     visibility = declarations.get("visibility", "")
     if visibility in {"hidden", "collapse"}:
         return False, False
     if visibility in {"visible", "initial"}:
         return False, True
     return False, None
+
+
+def _css_length(value):
+    match = _CSS_LENGTH.fullmatch(value.strip())
+    if match is None:
+        return None
+    return float(match.group(1)), match.group(2).casefold()
+
+
+def _length_span_empty(start, end):
+    if end[0] > start[0]:
+        return False
+    return end[0] <= 0 or end[1] == start[1]
+
+
+def _clip_rect_is_hidden(value):
+    match = _CLIP_RECT.fullmatch(value.strip())
+    if match is None:
+        return False
+    parts = [part for part in re.split(r"[,\s]+", match.group(1).strip()) if part]
+    if len(parts) != 4:
+        return False
+    lengths = [_css_length(part) for part in parts]
+    if any(length is None for length in lengths):
+        return False
+    top, right, bottom, left = lengths
+    return _length_span_empty(left, right) or _length_span_empty(top, bottom)
+
+
+def _clip_inset_is_hidden(value):
+    match = _CLIP_INSET.fullmatch(value.strip())
+    if match is None:
+        return False
+    body = re.split(r"\bround\b", match.group(1), maxsplit=1, flags=re.I)[0]
+    tokens = body.split()
+    if not tokens:
+        return False
+    values = []
+    for token in tokens:
+        if token.endswith("%"):
+            try:
+                values.append(float(token[:-1]))
+            except ValueError:
+                return False
+        elif _ZERO_LENGTH.fullmatch(token):
+            values.append(0.0)
+        else:
+            return False
+    if len(values) == 1:
+        top = right = bottom = left = values[0]
+    elif len(values) == 2:
+        top = bottom = values[0]
+        right = left = values[1]
+    elif len(values) == 3:
+        top = values[0]
+        right = left = values[1]
+        bottom = values[2]
+    elif len(values) == 4:
+        top, right, bottom, left = values
+    else:
+        return False
+    return top + bottom >= 100 or left + right >= 100
+
+
+def _clip_circle_is_hidden(value):
+    match = _CLIP_CIRCLE.fullmatch(value.strip())
+    if match is None:
+        return False
+    body = re.split(r"\bat\b", match.group(1), maxsplit=1, flags=re.I)[0].strip()
+    tokens = body.split()
+    return bool(tokens and _ZERO_LENGTH.fullmatch(tokens[0]))
+
+
+def _clip_ellipse_is_hidden(value):
+    match = _CLIP_ELLIPSE.fullmatch(value.strip())
+    if match is None:
+        return False
+    body = re.split(r"\bat\b", match.group(1), maxsplit=1, flags=re.I)[0].strip()
+    tokens = body.split()
+    return len(tokens) >= 2 and any(
+        _ZERO_LENGTH.fullmatch(token) for token in tokens[:2]
+    )
+
+
+def _clip_path_is_hidden(value):
+    return (
+        _clip_inset_is_hidden(value)
+        or _clip_circle_is_hidden(value)
+        or _clip_ellipse_is_hidden(value)
+    )
+
+
+def _overflow_clip_is_hidden(declarations):
+    overflow_tokens = []
+    for name in ("overflow", "overflow-x", "overflow-y"):
+        overflow_tokens.extend(declarations.get(name, "").split())
+    if not any(token in {"hidden", "clip"} for token in overflow_tokens):
+        return False
+    return any(
+        _ZERO_LENGTH.fullmatch(declarations.get(name, ""))
+        for name in ("width", "height", "max-width", "max-height")
+    )
 
 
 def _is_preformatted(element):

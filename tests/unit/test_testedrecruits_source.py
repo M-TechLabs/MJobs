@@ -258,6 +258,28 @@ def test_listing_description_preserves_visible_sibling_spacing_under_hidden_ance
         assert 'hidden sibling sentinel' not in value
 
 
+def test_listing_description_omits_clipped_words_and_preserves_visible_text():
+    description = (
+        '<p>Visible role '
+        '<span style="clip-path: inset(50%)">clipped listing sentinel</span> '
+        '<span style="height:0; overflow:hidden">overflow listing sentinel</span>'
+        'duty.</p>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible role duty.'
+        assert 'clipped listing sentinel' not in value
+        assert 'overflow listing sentinel' not in value
+
+
 def test_listing_description_skips_closed_container_cell_for_later_visible_cell():
     body = (
         '<!doctype html><html><head><title>Acme Company Jobs &amp; Careers</title></head>'
