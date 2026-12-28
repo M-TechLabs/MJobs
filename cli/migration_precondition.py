@@ -368,15 +368,28 @@ def require_private_archive(path):
 def require_private_run(directory):
     if os.name!='posix' or os.geteuid()!=10001:
         raise MigrationRefused('Migration receipt requires the protected Linux runtime')
-    for node, mode in ((directory,0o700),(directory/'database.dump',0o600),(directory/'receipt.ready',0o600)):
+    for node, mode in ((directory,0o700),(directory/'database.dump',0o600)):
         info=node.lstat()
         if _link(node) or info.st_uid!=10001 or stat.S_IMODE(info.st_mode)!=mode:
             raise MigrationRefused('Unsafe migration receipt ownership')
         if (node==directory and not stat.S_ISDIR(info.st_mode)) or (node!=directory and not stat.S_ISREG(info.st_mode)):
             raise MigrationRefused('Unsafe migration receipt node')
-    if (directory/'receipt.pending').exists() or (directory/'receipt.pending').is_symlink():
-        raise MigrationRefused(
-            'Migration authorization receipt is in pending (withdrawn) state; operator inspection required')
+    for name in ('receipt.ready','receipt.pending','receipt.consumed'):
+        node=directory/name
+        if not (node.is_symlink() or node.exists()): continue
+        try: info=node.lstat()
+        except OSError: raise MigrationRefused('Unsafe migration receipt ownership') from None
+        if name=='receipt.consumed':
+            # consume_receipt reports non-regular markers; never trust a regular
+            # consumed marker whose ownership or mode changed.
+            if stat.S_ISREG(info.st_mode) and not _link(node):
+                if info.st_uid!=10001 or stat.S_IMODE(info.st_mode)!=0o600:
+                    raise MigrationRefused('Unsafe migration receipt ownership')
+            continue
+        if _link(node) or info.st_uid!=10001 or stat.S_IMODE(info.st_mode)!=0o600:
+            raise MigrationRefused('Unsafe migration receipt ownership')
+        if not stat.S_ISREG(info.st_mode):
+            raise MigrationRefused('Unsafe migration receipt node')
     if any(_link(p) for p in directory.parents): raise MigrationRefused('Unsafe migration root')
 
 

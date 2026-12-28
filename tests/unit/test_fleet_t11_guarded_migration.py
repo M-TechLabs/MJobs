@@ -4,6 +4,7 @@ import hashlib
 import json
 import os
 from pathlib import Path
+import stat
 import tempfile
 import unittest
 import re
@@ -152,6 +153,141 @@ class MigrationPolicyTests(unittest.TestCase):
                      postgres_container='f'*64,database_volume='synthetic_database')
         (child/'receipt.ready').write_text(json.dumps(receipt))
         return root,run_id,nonce,expected,child
+
+    def _protected_runtime(self, bad_consumed_uid=None, bad_consumed_perm=None):
+        real_lstat=Path.lstat
+        def owned_lstat(path):
+            info=real_lstat(path)
+            if stat.S_ISLNK(info.st_mode):
+                return info
+            if stat.S_ISDIR(info.st_mode):
+                mode=stat.S_IFDIR | 0o700
+            else:
+                mode=stat.S_IFREG | 0o600
+            uid=10001
+            if path.name=='receipt.consumed':
+                if bad_consumed_uid is not None:
+                    uid=bad_consumed_uid
+                if bad_consumed_perm is not None:
+                    mode=stat.S_IFREG | bad_consumed_perm
+            return os.stat_result((mode, info.st_ino, info.st_dev, info.st_nlink, uid, 10001,
+                                   info.st_size, info.st_atime, info.st_mtime, info.st_ctime))
+        stack=ExitStack()
+        stack.enter_context(patch.object(guard.os,'name','posix'))
+        stack.enter_context(patch.object(guard.os,'geteuid',lambda: 10001, create=True))
+        stack.enter_context(patch.object(Path,'lstat',owned_lstat))
+        return stack
+
+    def test_protected_runtime_reports_exact_value_free_marker_state_on_retry(self):
+        cases=(
+            ('already_consumed','Migration authorization receipt is already consumed; operator inspection required'),
+            ('interrupted_without_ready','Migration authorization interrupted marker remains without ready receipt; operator inspection required'),
+            ('interrupted_with_ready','Migration authorization interrupted marker remains with ready receipt preserved; operator inspection required'),
+            ('pending_without_ready','Migration authorization receipt is in pending (withdrawn) state; operator inspection required'),
+            ('pending_and_consumed','Migration authorization receipt markers are ambiguous; operator inspection required'),
+            ('nonregular_consumed','Migration authorization consumed marker is not a regular file; operator inspection required'),
+        )
+        for state,message in cases:
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as directory:
+                root,run_id,nonce,expected,child=self._receipt_fixture(directory)
+                if state=='already_consumed':
+                    (child/'receipt.ready').rename(child/'receipt.consumed')
+                elif state=='interrupted_without_ready':
+                    (child/'receipt.ready').unlink(); (child/'receipt.consumed').write_bytes(b'')
+                elif state=='interrupted_with_ready':
+                    (child/'receipt.consumed').write_bytes(b'')
+                elif state=='pending_without_ready':
+                    (child/'receipt.ready').unlink(); (child/'receipt.pending').write_text('{}')
+                elif state=='pending_and_consumed':
+                    (child/'receipt.pending').write_text('{}'); (child/'receipt.consumed').write_text('{}')
+                elif state=='nonregular_consumed':
+                    (child/'receipt.consumed').mkdir()
+                before={p.name:(p.read_bytes() if p.is_file() else None) for p in child.iterdir()}
+                with self._protected_runtime():
+                    with self.assertRaises(guard.MigrationRefused) as caught:
+                        guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+                self.assertEqual(str(caught.exception),message)
+                for value in (run_id,nonce,str(root),'synthetic',expected['code_hash'],expected['schema_hash']):
+                    self.assertNotIn(value,str(caught.exception))
+                after={p.name:(p.read_bytes() if p.is_file() else None) for p in child.iterdir()}
+                self.assertEqual(after,before)
+
+    def test_protected_runtime_refuses_changed_consumed_marker_ownership_without_values(self):
+        cases=(('already_consumed',{'bad_consumed_uid':0}),
+               ('already_consumed',{'bad_consumed_perm':0o666}),
+               ('interrupted_with_ready',{'bad_consumed_uid':0}),
+               ('interrupted_with_ready',{'bad_consumed_perm':0o666}))
+        for state,kwargs in cases:
+            with self.subTest(state=state,kwargs=kwargs), tempfile.TemporaryDirectory() as directory:
+                root,run_id,nonce,expected,child=self._receipt_fixture(directory)
+                if state=='already_consumed':
+                    (child/'receipt.ready').rename(child/'receipt.consumed')
+                else:
+                    (child/'receipt.consumed').write_bytes(b'')
+                before=(child/'receipt.consumed').read_bytes()
+                with self._protected_runtime(**kwargs):
+                    with self.assertRaises(guard.MigrationRefused) as caught:
+                        guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+                self.assertEqual(str(caught.exception),'Unsafe migration receipt ownership')
+                self.assertNotIn(run_id,str(caught.exception))
+                self.assertEqual((child/'receipt.consumed').read_bytes(),before)
+                self.assertTrue((child/'receipt.ready').exists() if state=='interrupted_with_ready'
+                                else not (child/'receipt.ready').exists())
+
+    def test_retry_after_consumed_or_interrupted_marker_never_upgrades_or_rewrites_archive(self):
+        cases=(
+            ('already_consumed','Migration authorization receipt is already consumed; operator inspection required'),
+            ('interrupted_without_ready','Migration authorization interrupted marker remains without ready receipt; operator inspection required'),
+            ('ambiguous','Migration authorization receipt markers are ambiguous; operator inspection required'),
+        )
+        for state,message in cases:
+            with self.subTest(state=state), tempfile.TemporaryDirectory() as directory:
+                root=Path(directory); run_id='a'*32; nonce='b'*64
+                child=root/run_id; child.mkdir(); dump=b'fixed synthetic dump'
+                (child/'database.dump').write_bytes(dump)
+                archive=root/'prior-valid-archive'; archive.write_bytes(b'preserved prior archive bytes')
+                identity={'system_identifier':'123','database':'mjobs_test','database_oid':42}
+                anchor={'id':'workspace','operation_mode':'PERSONAL','bound_at':'2026-10-17T00:00:00Z'}
+                now=int(time.time())
+                receipt={'version':1,'run_id':run_id,'nonce_hash':hashlib.sha256(nonce.encode()).hexdigest(),
+                         'issued_at':now,'expires_at':now+900,'source_identity':identity,'source_heads':['old'],
+                         'target_head':'new','code_hash':guard.code_hash(),
+                         'schema_hash':guard.digest(guard.required_signature()),
+                         'anchor':anchor,'dump_sha256':hashlib.sha256(dump).hexdigest(),'dump_size':len(dump),
+                         'archive_sha256':'e'*64,'project':'synthetic','postgres_container':'f'*64,
+                         'database_volume':'synthetic_database'}
+                (child/'receipt.ready').write_text(json.dumps(receipt))
+                if state=='already_consumed':
+                    (child/'receipt.ready').rename(child/'receipt.consumed')
+                elif state=='interrupted_without_ready':
+                    (child/'receipt.ready').unlink(); (child/'receipt.consumed').write_bytes(b'')
+                else:
+                    (child/'receipt.pending').write_text('{}')
+                    (child/'receipt.consumed').write_text('{}')
+                before={p.name:(p.read_bytes() if p.is_file() else None) for p in child.iterdir()}
+                config=MagicMock(); script=MagicMock(); script.get_heads.return_value=['new']
+                script.walk_revisions.return_value=[type('Revision',(),{'revision':'old'})()]
+                engine=MagicMock()
+                from sqlalchemy.dialects.postgresql import dialect
+                engine.connect.return_value.__enter__.return_value.dialect=dialect()
+                with self._protected_runtime(), \
+                        patch.object(guard,'RUN_ROOT',root), \
+                        patch.object(guard,'create_engine',return_value=engine), \
+                        patch.object(guard.ScriptDirectory,'from_config',return_value=script), \
+                        patch.object(guard,'current_heads',return_value=['old']), \
+                        patch.object(guard,'workspace_anchor',return_value=anchor), \
+                        patch.object(guard,'database_identity',return_value=identity), \
+                        patch.object(guard.command,'upgrade') as upgrade:
+                    with self.assertRaises(guard.MigrationRefused) as caught:
+                        guard.migrate_guarded('synthetic-never-connected',config,
+                                              run_id=run_id,nonce=nonce)
+                    self.assertEqual(str(caught.exception),message)
+                self.assertNotIn(run_id,str(caught.exception))
+                self.assertNotIn(nonce,str(caught.exception))
+                self.assertEqual(upgrade.call_count,0)
+                self.assertEqual(archive.read_bytes(),b'preserved prior archive bytes')
+                after={p.name:(p.read_bytes() if p.is_file() else None) for p in child.iterdir()}
+                self.assertEqual(after,before)
 
     def test_withdrawn_pending_receipt_state_blocks_consumption(self):
         with tempfile.TemporaryDirectory() as directory:
