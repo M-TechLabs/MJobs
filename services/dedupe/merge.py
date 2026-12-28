@@ -480,6 +480,7 @@ def restore_merge_route_review(connection, payload):
                     m.routes.c.id != route_id,
                 )).mappings()
                 if (row["provider"], row["tenant"]) != preserved_identity
+                and row.get("url") != preserved_url
             }
             superseded = bool(preferred & competing)
     attributes = connection.execute(select(m.jobs.c.attributes).where(
