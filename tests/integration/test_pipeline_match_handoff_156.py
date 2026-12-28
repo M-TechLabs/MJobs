@@ -6,6 +6,13 @@ OFF.
 """
 from contextlib import ExitStack
 from copy import deepcopy
+import contextlib
+import json
+import os
+from pathlib import Path
+import socket
+import subprocess
+import sys
 
 from sqlalchemy import select, update
 
@@ -420,3 +427,220 @@ def _matched_job_ids(store):
         return list(connection.execute(select(m.matches.c.job_id).where(
             m.matches.c.job_id != "preexisting-job",
         )).scalars())
+
+
+ROOT = Path(__file__).resolve().parents[2]
+
+
+def _process_worker(mode, operation_id):
+    """Execute one handoff attempt inside a fresh Python process."""
+    connect = socket.socket.connect
+
+    def loopback_only(sock, address):
+        assert address[0] == "127.0.0.1", "non-loopback connection forbidden"
+        return connect(sock, address)
+
+    guards = (
+        patch("socket.socket.connect", loopback_only),
+        patch("socket.getaddrinfo", side_effect=AssertionError("network forbidden")),
+    )
+    registry = SourceAdapterRegistry((("fixture_handoff", _SeededHandoffAdapter),))
+    with ExitStack() as stack:
+        for guard in guards:
+            stack.enter_context(guard)
+        if mode == "execute-pause":
+            original_consume = tasks_module.consume_match_handoff
+            paused_once = {"done": False}
+
+            def pause_during_matching(store_arg, handoff_id, **kwargs):
+                if not paused_once["done"]:
+                    paused_once["done"] = True
+                    with store_arg.engine.begin() as connection:
+                        connection.execute(update(m.search_profiles).where(
+                            m.search_profiles.c.id == "handoff-search",
+                        ).values(enabled=False))
+                return original_consume(store_arg, handoff_id, **kwargs)
+
+            stack.enter_context(patch.object(
+                tasks_module, "consume_match_handoff",
+                side_effect=pause_during_matching,
+            ))
+        elif mode != "execute-resume":
+            raise ValueError("unsupported process worker mode")
+        result = tasks_module.execute_operation(
+            operation_id, source_registry=registry,
+        )
+    print("RESULT=" + json.dumps({
+        "result": result,
+        "search_calls": _SeededHandoffAdapter.search_calls,
+    }))
+
+
+def test_paused_handoff_resumes_in_fresh_process_without_recollection(
+        tmp_path, monkeypatch):
+    _SeededHandoffAdapter.search_calls = 0
+    url = f"sqlite:///{(tmp_path / 'handoff-process.sqlite').as_posix()}"
+    root = tmp_path
+    monkeypatch.setenv("MJOBS_DATABASE_URL", url)
+    monkeypatch.setenv("MJOBS_OPERATION_MODE", "FIXTURE")
+    monkeypatch.setenv("MJOBS_MOCK_ORIGIN", "http://127.0.0.1:1")
+    monkeypatch.setenv("MJOBS_OUTPUT_DIR", str(root / "outputs"))
+    registry = SourceAdapterRegistry((
+        ("fixture_handoff", _SeededHandoffAdapter),
+    ))
+    store, _source_id = _seed_workspace(url, registry)
+    try:
+        tick = scheduler_tick(store, Mock())
+        operation_id = next(
+            row["operation_id"] for row in tick["saved_searches"]["scheduled"]
+            if row["search_profile_id"] == "handoff-search"
+        )
+        with store.engine.connect() as connection:
+            queued = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+    finally:
+        store.engine.dispose()
+
+    env = {
+        **os.environ,
+        "MJOBS_DATABASE_URL": url,
+        "MJOBS_OPERATION_MODE": "FIXTURE",
+        "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+        "MJOBS_OUTPUT_DIR": str(root / "outputs"),
+        "PYTHONUTF8": "1",
+    }
+
+    def run(mode):
+        child = subprocess.run(
+            [sys.executable, "-m",
+             "tests.integration.test_pipeline_match_handoff_156",
+             mode, operation_id],
+            cwd=ROOT, env=env, capture_output=True, text=True, timeout=90,
+            creationflags=getattr(subprocess, "CREATE_NO_WINDOW", 0),
+        )
+        assert child.returncode == 0, child.stdout + child.stderr
+        lines = [
+            line.removeprefix("RESULT=") for line in child.stdout.splitlines()
+            if line.startswith("RESULT=")
+        ]
+        assert len(lines) == 1, child.stdout
+        return json.loads(lines[0])
+
+    paused = run("execute-pause")
+    assert paused["result"]["status"] == "PAUSED", paused
+    assert paused["result"]["error_category"] == "SAVED_SEARCH_PAUSED", paused
+    assert paused["search_calls"] == 1, paused
+
+    store = Store(url)
+    try:
+        with store.engine.connect() as connection:
+            paused_operation = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+            jobs = {
+                row["title"]: row["id"]
+                for row in connection.execute(select(
+                    m.jobs.c.id, m.jobs.c.title,
+                )).mappings()
+            }
+            new_matches = list(connection.execute(select(m.matches.c.job_id).where(
+                m.matches.c.job_id != "preexisting-job",
+            )).scalars())
+            preexisting = dict(connection.execute(select(m.matches).where(
+                m.matches.c.job_id == "preexisting-job",
+            )).mappings().one())
+        assert paused_operation["state"] == "QUEUED"
+        assert paused_operation["error"] == "SAVED_SEARCH_PAUSED"
+        assert paused_operation["attempt_count"] == 1
+        assert paused_operation["completed_at"] is None
+        expected_job_ids = sorted((
+            jobs["Synthetic Systems Engineer"],
+            jobs["Synthetic Data Engineer"],
+        ))
+        sales_job_id = jobs["Synthetic Sales Representative"]
+        handoff = find_operation_match_handoff(store, operation_id)
+        assert handoff is not None
+        assert handoff["state"] == "PENDING"
+        assert handoff["job_ids"] == expected_job_ids
+        assert new_matches == []
+        assert preexisting["score"] == 73.0
+        assert preexisting["components"] == {"origin": "prior-match"}
+        assert preexisting["missing"] == ["preserve this history"]
+    finally:
+        store.engine.dispose()
+
+    store = Store(url)
+    try:
+        with store.engine.begin() as connection:
+            connection.execute(update(m.search_profiles).where(
+                m.search_profiles.c.id == "handoff-search",
+            ).values(
+                enabled=True,
+                criteria={"include_titles": ["Sales"], "remote": "ANY"},
+            ))
+    finally:
+        store.engine.dispose()
+
+    resumed = run("execute-resume")
+    assert resumed["result"]["status"] == "COMPLETED", resumed
+    assert resumed["search_calls"] == 0, resumed
+
+    store = Store(url)
+    try:
+        consumed = read_match_handoff(store, handoff["handoff_id"])
+        assert consumed["state"] == "CONSUMED"
+        assert consumed["job_ids"] == expected_job_ids
+        assert consumed["scoring_criteria"]["include_titles"] == ["Engineer"]
+        with store.engine.connect() as connection:
+            completed = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+            matches = {
+                row["job_id"]: dict(row)
+                for row in connection.execute(select(m.matches)).mappings()
+            }
+            consumed_events = list(connection.execute(
+                select(m.audit.c.id).where(
+                    m.audit.c.action == MATCH_HANDOFF_CONSUMED_ACTION,
+                    m.audit.c.entity_id == operation_id,
+                )
+            ).scalars())
+            history = [
+                dict(row) for row in connection.execute(
+                    select(m.audit.c.action, m.audit.c.payload).where(
+                        m.audit.c.action == "SEARCH_RUN_COMPLETED",
+                        m.audit.c.entity_id == "fixture",
+                    )
+                ).mappings()
+            ]
+        assert completed["state"] == "COMPLETED"
+        assert completed["attempt_count"] == 2
+        assert completed["error"] is None
+        assert completed["params"] == queued["params"]
+        assert set(expected_job_ids) <= set(matches)
+        assert sales_job_id not in matches
+        assert matches["preexisting-job"]["score"] == 73.0
+        assert matches["preexisting-job"]["components"] == {
+            "origin": "prior-match",
+        }
+        assert consumed_events == [
+            identity(
+                "pipeline-match-handoff-consumed-v1",
+                handoff["handoff_id"],
+            ),
+        ]
+        assert len(history) == 1
+        payload = history[0]["payload"]
+        assert payload["results"] == 4
+        assert payload["duplicates"] == 1
+        assert payload["new_jobs"] == 2
+        assert payload["status"] == "COMPLETED"
+    finally:
+        store.engine.dispose()
+
+
+if __name__ == "__main__":
+    if len(sys.argv) != 3:
+        raise SystemExit("usage: test_pipeline_match_handoff_156 MODE OPERATION_ID")
+    _process_worker(sys.argv[1], sys.argv[2])
