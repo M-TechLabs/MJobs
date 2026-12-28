@@ -1001,14 +1001,37 @@ def _white_space_mode(element, inherited):
     return "pre" if element.name in _PREFORMATTED_TAGS else inherited
 
 
+_PUA_MARKER_START = 0xE000
+_PUA_MARKER_END = 0xF900
+
+
 def _placeholder_marker(*texts):
     used = set()
     for text in texts:
         used.update(text)
-    for code_point in range(0xE000, 0xF900):
+    for code_point in range(_PUA_MARKER_START, _PUA_MARKER_END):
         candidate = chr(code_point)
         if candidate not in used:
             return candidate
+    # Every single private-use character is present. Select a two-character
+    # private-use marker absent from both inputs in one linear pass rather than
+    # growing a fallback prefix with repeated full-input scans.
+    observed_pairs = set()
+    for text in texts:
+        for index in range(len(text) - 1):
+            first = text[index]
+            second = text[index + 1]
+            if (
+                "\ue000" <= first <= "\uf8ff"
+                and "\ue000" <= second <= "\uf8ff"
+            ):
+                observed_pairs.add((ord(first) << 16) | ord(second))
+    for first_code in range(_PUA_MARKER_START, _PUA_MARKER_END):
+        first = chr(first_code)
+        prefix = first_code << 16
+        for second_code in range(_PUA_MARKER_START, _PUA_MARKER_END):
+            if (prefix | second_code) not in observed_pairs:
+                return first + chr(second_code)
     return None
 
 
@@ -1076,28 +1099,44 @@ def structured_text(value):
                 else:
                     child.decompose()
 
-    def prune_hidden_visibility(element, inherited_visible):
-        visible = visibility_overrides.get(id(element), inherited_visible)
-        has_visible_child = False
-        hidden_whitespace = []
-        for child in list(element.children):
-            if isinstance(child, Comment):
-                child.extract()
-            elif isinstance(child, NavigableString):
-                if not visible:
-                    if child.strip():
+    def prune_hidden_visibility(root, inherited_visible):
+        results = {}
+        pending = {}
+        stack = [(root, inherited_visible, False)]
+        while stack:
+            element, inherited, visited = stack.pop()
+            if not visited:
+                visible = visibility_overrides.get(id(element), inherited)
+                hidden_whitespace = []
+                tag_children = []
+                for child in list(element.children):
+                    if isinstance(child, Comment):
                         child.extract()
+                    elif isinstance(child, NavigableString):
+                        if not visible:
+                            if child.strip():
+                                child.extract()
+                            else:
+                                hidden_whitespace.append(child)
+                    elif isinstance(child, Tag):
+                        tag_children.append(child)
+                pending[id(element)] = (visible, hidden_whitespace, tag_children)
+                stack.append((element, visible, True))
+                for child in reversed(tag_children):
+                    stack.append((child, visible, False))
+            else:
+                visible, hidden_whitespace, tag_children = pending.pop(id(element))
+                has_visible_child = False
+                for child in tag_children:
+                    if results.pop(id(child), False):
+                        has_visible_child = True
                     else:
-                        hidden_whitespace.append(child)
-            elif isinstance(child, Tag):
-                if prune_hidden_visibility(child, visible):
-                    has_visible_child = True
-                else:
-                    child.decompose()
-        if not visible and not has_visible_child:
-            for child in hidden_whitespace:
-                child.extract()
-        return visible or has_visible_child
+                        child.decompose()
+                if not visible and not has_visible_child:
+                    for child in hidden_whitespace:
+                        child.extract()
+                results[id(element)] = visible or has_visible_child
+        return results.get(id(root), False)
 
     for child in list(parsed.children):
         if isinstance(child, Comment):
@@ -1107,19 +1146,22 @@ def structured_text(value):
 
     white_space_modes = {}
 
-    def resolve_white_space(element, inherited):
+    white_space_stack = [
+        (child, "normal")
+        for child in reversed(list(parsed.children))
+        if isinstance(child, Tag)
+    ]
+    while white_space_stack:
+        element, inherited = white_space_stack.pop()
         mode = _white_space_mode(element, inherited)
         white_space_modes[id(element)] = mode
-        for child in element.children:
+        for child in reversed(list(element.children)):
             if isinstance(child, Tag):
-                resolve_white_space(child, mode)
+                white_space_stack.append((child, mode))
 
-    for child in parsed.children:
-        if isinstance(child, Tag):
-            resolve_white_space(child, "normal")
-
-    def collapse_source_whitespace(element):
-        mode = white_space_modes.get(id(element), "normal")
+    collapse_stack = [(parsed, "normal")]
+    while collapse_stack:
+        element, mode = collapse_stack.pop()
         for child in list(element.children):
             if isinstance(child, Comment):
                 continue
@@ -1138,9 +1180,9 @@ def structured_text(value):
                 if collapsed != text:
                     child.replace_with(NavigableString(collapsed))
             elif isinstance(child, Tag):
-                collapse_source_whitespace(child)
-
-    collapse_source_whitespace(parsed)
+                collapse_stack.append(
+                    (child, white_space_modes.get(id(child), "normal"))
+                )
 
     for element in list(parsed.find_all("br")):
         element.replace_with(NavigableString("\n"))
@@ -1156,9 +1198,8 @@ def structured_text(value):
     source_text = parsed.get_text("", strip=False)
     marker = _placeholder_marker(value, source_text)
     if marker is None:
-        placeholder_prefix = "\ue000mj173pre"
-        while placeholder_prefix in value or placeholder_prefix in source_text:
-            placeholder_prefix += "x"
+        # Unreachable under the bounded input size; fail closed without scanning.
+        return ""
     placeholders = {}
     for element in list(parsed.find_all(True)):
         mode = white_space_modes.get(id(element))
@@ -1170,10 +1211,7 @@ def structured_text(value):
             continue
         captured = captured.replace("\r\n", "\n").replace("\r", "\n")
         index = len(placeholders)
-        if marker is not None:
-            token = f"{marker}{index}{marker}"
-        else:
-            token = f"{placeholder_prefix}{index}\ue001"
+        token = f"{marker}{index}{marker}"
         placeholders[token] = captured
         for child in list(element.children):
             if isinstance(child, Tag):

@@ -1,4 +1,5 @@
 """Public posting descriptions retain structure needed by downstream evidence."""
+import time
 import unittest
 
 from services.discovery.sources.greenhouse import Greenhouse
@@ -251,6 +252,42 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
             result,
             "\ue000mj173pre0\ue001 and \ue000mj173pre1\ue001\n  first  \n  second  ",
         )
+
+    def test_structured_text_bounds_placeholder_fallback_on_private_use_input(self):
+        private_use = "".join(chr(code_point) for code_point in range(0xE000, 0xF900))
+        payload = (
+            private_use
+            + "\ue000mj173pre"
+            + "x" * 100_000
+            + " literal \ue000mj173pre0\ue001 "
+            + "<pre>  preformatted  </pre>"
+        )
+
+        started = time.perf_counter()
+        result = structured_text(payload)
+        elapsed = time.perf_counter() - started
+
+        self.assertLess(elapsed, 2.0)
+        self.assertEqual(
+            result,
+            private_use
+            + "\ue000mj173pre"
+            + "x" * 100_000
+            + " literal \ue000mj173pre0\ue001\n  preformatted  ",
+        )
+
+    def test_structured_text_handles_deeply_nested_markup_without_recursion_error(self):
+        depth = 2_000
+        result = structured_text(
+            "<div>" * depth
+            + "<span style='visibility:hidden'>"
+            "<span style='visibility:visible'>Deep visible duty</span>"
+            " deep hidden sentinel</span>"
+            + "</div>" * depth
+        )
+
+        self.assertEqual(result, "Deep visible duty")
+        self.assertNotIn("deep hidden sentinel", result)
 
     def test_structured_text_omits_clipped_words_inside_preformatted_content(self):
         result = structured_text(
