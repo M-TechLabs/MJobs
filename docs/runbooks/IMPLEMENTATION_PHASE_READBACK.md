@@ -76,7 +76,7 @@ reordered or invented criteria fail closed.
   any criterion is partial, else `NOT_RUN` if any criterion was not run, else
   `PASS`.
 
-## Current readback (2026-12-28, source `ee82d909dd401461d08ee5173650bce8aa9a0123`)
+## Current readback (2026-12-28, source `5fb0f2f62c50e9de579cb932380f618f8868f5e6`)
 
 The ledger records 23 phases and 144 criteria: 20 PASS (baseline inspection,
 architecture documentation and bounded audit items executed in the readback),
@@ -85,7 +85,10 @@ architecture documentation and bounded audit items executed in the readback),
 Named open dependencies are #172 (persistent browser profiles), #110 (AI and
 document/answer consumer wiring and inference), #156 (continuous pipeline and
 mock end-to-end flow) and #173 (remote authentication/authorization, edge TLS
-and session-cookie evidence). The readback source merges current protected main
+and session-cookie evidence). The readback source merges current live protected
+main `76efdef452c344ddf3639c8a9ee02c313f5008f4` at
+`5fb0f2f62c50e9de579cb932380f618f8868f5e6` (tree
+`6334eb967981cd0183c92a3ff6410a8dc63c25bb`), earlier protected main
 `c556cfebc14ad62e61aab27ef839063f17a1f5f4` at
 `ee82d909dd401461d08ee5173650bce8aa9a0123`, earlier protected main
 `c90cb6d0a014fa2e704ddd369671bdc349fe8265` at `6355195ac640311e945254902104a6116a2fc180`,
@@ -96,7 +99,7 @@ and the preserved readback branch `6ac64e792efe79848913384fd3997393f76d3250` at
 merge `3825bc29516c61b5e464e14c824119de1064f843` and exact
 `dd62407c809f4a5686095e4af8c1376df56a76b9`). The local evidence consumer now
 binds all 198 cited evidence files/directories by exact SHA-256 and rejects stale
-or unbound evidence; the 14 normal-caller readback unit tests cover valid
+or unbound evidence; the 20 normal-caller readback unit tests cover valid
 fixtures, protected receipt binding, stale/unbound/orphan/duplicate/malformed
 evidence refusal and checked-in ledger/document equality. Phase T and V
 criteria cite and byte-bind the #2304 protected merge-group receipt for exact run
@@ -136,7 +139,13 @@ Markdown only when the underlying evidence changes, then re-run the normal-calle
 tests and the repository read-only validators.
 
 The 198 evidence bindings use checkout-independent canonical bytes and were
-refreshed on current live main `8cdb6f40857610f7ea06def7b647aec585210f02`
-merged at `7696fe3e863ea19541dda18ca6e1c750605051a5`; all prior #2304 candidate
-bytes are preserved except the named canonical-binding, ledger and documentation
-fixes.
+refreshed after the freshness review NO-GO at
+`0db81e11bcb6c5cd986c533b89c09442990b9160` on live protected main
+`76efdef452c344ddf3639c8a9ee02c313f5008f4` merged at
+`5fb0f2f62c50e9de579cb932380f618f8868f5e6`: the seven bindings changed by that
+merge (`apps/api/main.py`, `apps/web/src`,
+`services/discovery/search_semantics.py`, `services/documents`, `tests/browser`,
+`tests/integration`, `tests/unit`) plus the refreshed supporting evidence document
+were rebound without changing the phase-gate validator or weakening tests. All
+prior #2304 candidate bytes are preserved except the named canonical-binding,
+ledger and documentation fixes.

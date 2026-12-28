@@ -761,11 +761,11 @@ class PhaseReadbackCliTests(unittest.TestCase):
         self.assertEqual(report["summary"]["criterion_count"], 144)
         self.assertEqual(
             report["tested_source_commit"],
-            "ee82d909dd401461d08ee5173650bce8aa9a0123",
+            "5fb0f2f62c50e9de579cb932380f618f8868f5e6",
         )
         self.assertEqual(
             report["tested_source_tree"],
-            "f44ab3c8fb3afee5aeaf09d87edd5e233a6152ec",
+            "6334eb967981cd0183c92a3ff6410a8dc63c25bb",
         )
         self.assertEqual(
             sorted(dep["issue"] for dep in report["open_dependencies"]),

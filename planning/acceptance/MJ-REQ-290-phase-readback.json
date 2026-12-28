@@ -3,14 +3,14 @@
   "requirement_id": "MJ-REQ-290",
   "issue": 291,
   "claim_scope": "IMPLEMENTATION_PHASE_READBACK_NOT_CANONICAL_ACCEPTANCE",
-  "recorded_at_utc": "2026-12-28T11:35:00Z",
-  "tested_source_commit": "ee82d909dd401461d08ee5173650bce8aa9a0123",
-  "tested_source_tree": "f44ab3c8fb3afee5aeaf09d87edd5e233a6152ec",
+  "recorded_at_utc": "2026-12-28T22:01:24Z",
+  "tested_source_commit": "5fb0f2f62c50e9de579cb932380f618f8868f5e6",
+  "tested_source_tree": "6334eb967981cd0183c92a3ff6410a8dc63c25bb",
   "specification": "docs/spec/areas/delivery_control.md",
   "environment": {
-    "checked_at_utc": "2026-12-28T11:35:00Z",
-    "free_physical_gib": 22.29,
-    "committed_percent": 62.92,
+    "checked_at_utc": "2026-12-28T22:01:24Z",
+    "free_physical_gib": 18.09,
+    "committed_percent": 71.35,
     "os": "Microsoft Windows NT 10.0.26300.0"
   },
   "open_dependencies": [
@@ -110,6 +110,30 @@
     {
       "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; git diff --check",
       "result": "PASS/CURRENT on final docs child of ee82d909dd401461d08ee5173650bce8aa9a0123; no canonical matrices changed"
+    },
+    {
+      "command": "python -B -m pytest -q -p no:cacheprovider tests/unit/test_implementation_phase_readback.py",
+      "result": "20 passed, 90 subtests passed in 14.37s on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 (tree 6334eb967981cd0183c92a3ff6410a8dc63c25bb) plus docs/ledger refresh; lock-matched pinned venv Python 3.12.10; checked-in ledger/document equality, exact file/directory bindings and stale binding refusal pass"
+    },
+    {
+      "command": "python -B -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_public_api_readback_291.py",
+      "result": "1 passed in 5.57s on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 plus docs/ledger refresh; lock-matched pinned venv Python 3.12.10; lightweight mounted FastAPI TestClient fixture, no browser, Docker or network"
+    },
+    {
+      "command": "python -B -m pytest -q -p no:cacheprovider tests/unit/test_p0_evidence_secret_fingerprints.py",
+      "result": "5 passed in 0.22s on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 plus docs/ledger refresh; lock-matched pinned venv Python 3.12.10"
+    },
+    {
+      "command": "python -B -m pytest -q -p no:cacheprovider tests/unit/test_cheap_prefilter.py tests/unit/test_document_language_379.py tests/unit/test_multilingual_unicode_379.py",
+      "result": "21 passed, 29 subtests passed in 2.33s on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 plus docs/ledger refresh; lock-matched pinned venv Python 3.12.10; targeted unit coverage for merged main changes"
+    },
+    {
+      "command": "python -B -m tools.verification.implementation_phase_readback --check",
+      "result": "PASS (23 phases, 144 criteria; PASS=20 PARTIAL=94 NOT_RUN=3 BLOCKED=27); 198 exact evidence bindings validated with no stale or unbound evidence; protected receipt byte-bound; --require-complete exits 2 (merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 tree 6334eb967981cd0183c92a3ff6410a8dc63c25bb plus docs/ledger refresh, lock-matched pinned venv Python 3.12.10)"
+    },
+    {
+      "command": "python -B -m tools.verification.catalogue; python -B -m tools.verification.progress validate; python -B -m tools.verification.progress_dashboard --check; python -B -m tools.ci.check_repository; git diff --check",
+      "result": "PASS/CURRENT on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 plus docs/ledger refresh; no canonical matrices changed"
     }
   ],
   "evidence_bindings": [
@@ -139,7 +163,7 @@
     },
     {
       "path": "apps/api/main.py",
-      "sha256": "2088a2bb6923cbbeccece84657b2d331eb59ee325b94a67c085848728577275d"
+      "sha256": "1635db6d7b0e85d0f468d0037facc7d6c1dfa21951d001e437eec57cd2d18db6"
     },
     {
       "path": "apps/api/runtime_routes.py",
@@ -151,7 +175,7 @@
     },
     {
       "path": "apps/web/src",
-      "sha256": "8bbbb7a3b77d13b1556914167a8a0c82a9a69212f002699a91733f1e71e3fe29"
+      "sha256": "72e57b71cc3f18162030c133e149d36768fff8e3f99dbb57aa3c9d911b4f3b88"
     },
     {
       "path": "apps/web/src/activity-ledger.tsx",
@@ -279,7 +303,7 @@
     },
     {
       "path": "docs/evidence/2026-12-27-mj-req-290-phase-readback-evidence.json",
-      "sha256": "cb81f092489831787c7c9ee24f75b6b1275d2a078b75681b8801acf4851ec4e6"
+      "sha256": "c187005c0e09ae8075468c44d245cf27d816d44a28cd1968bb7aa78d25a0ebd9"
     },
     {
       "path": "docs/security/web_request_boundary.md",
@@ -687,7 +711,7 @@
     },
     {
       "path": "services/discovery/search_semantics.py",
-      "sha256": "c3d2f477d0b5c6e63a7995534728fe9247ad58b793e582609cf9cf5befe3c513"
+      "sha256": "a8ce17bc5f2a962da5609382cefd76a491f28e96fe1b1546192d838ab6c6bef9"
     },
     {
       "path": "services/discovery/skill_taxonomy.py",
@@ -719,7 +743,7 @@
     },
     {
       "path": "services/documents",
-      "sha256": "e3b2d3fbe4b5624ce95427ab10ae2b8e29366e33ff7dc7459b321fc9151eddd5"
+      "sha256": "9a72f37a31b6f4e89a147ecf7567bc77a2dbfa226c990533ce2c15cf859881fb"
     },
     {
       "path": "services/documents/ai_cover_letter.py",
@@ -855,11 +879,11 @@
     },
     {
       "path": "tests/browser",
-      "sha256": "fa7b755f1dfc5d1b8e421628ef79f18a72ae79432fd8a8ae8265fdfe949c1a71"
+      "sha256": "000e54c30fcbd6a73439a76fc4fb4f1e78296d527ba18f30cce1e09f110ca92d"
     },
     {
       "path": "tests/integration",
-      "sha256": "e6b6ddc2aae6b52c97f26bc2e22343c4c170ec58465944eb2f0d6da15b0a1fb9"
+      "sha256": "8f928506a404acb03026b8de84b91022b0eb4a99652ae7f893743f8c47461f65"
     },
     {
       "path": "tests/integration/test_phase_t_failure_restart_291.py",
@@ -875,7 +899,7 @@
     },
     {
       "path": "tests/unit",
-      "sha256": "02d8a265c679fafead5b475a3e1bcbc18acca3fba6e0f1bc4f8f996454d59fbc"
+      "sha256": "44cf4715fed72ca70201f4fab2e9752527411b2c2928146e73e4d77c73b66c01"
     },
     {
       "path": "tests/unit/test_application_adapter_contract.py",

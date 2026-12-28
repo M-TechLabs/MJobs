@@ -2,11 +2,11 @@
 
 - Claim scope: `IMPLEMENTATION_PHASE_READBACK_NOT_CANONICAL_ACCEPTANCE`
 - Requirement / issue: `MJ-REQ-290` / #291 (stays open)
-- Tested source commit: `ee82d909dd401461d08ee5173650bce8aa9a0123`
-- Tested source tree: `f44ab3c8fb3afee5aeaf09d87edd5e233a6152ec`
-- Recorded at (UTC): `2026-12-28T11:35:00Z`
+- Tested source commit: `5fb0f2f62c50e9de579cb932380f618f8868f5e6`
+- Tested source tree: `6334eb967981cd0183c92a3ff6410a8dc63c25bb`
+- Recorded at (UTC): `2026-12-28T22:01:24Z`
 - Specification: `docs/spec/areas/delivery_control.md`
-- Environment: Microsoft Windows NT 10.0.26300.0; free physical 22.29 GiB; committed 62.92% at `2026-12-28T11:35:00Z`
+- Environment: Microsoft Windows NT 10.0.26300.0; free physical 18.09 GiB; committed 71.35% at `2026-12-28T22:01:24Z`
 
 > Readback only: this is not canonical acceptance, independent review, closure authorization, merge approval or publication. Canonical planning matrices are not modified. PASS requires a locally executed check on the readback source; recorded or source-only evidence cannot be PASS.
 
@@ -51,6 +51,12 @@
 | `python -m tools.verification.implementation_phase_readback --check` | PASS (23 phases, 144 criteria; PASS=20 PARTIAL=94 NOT_RUN=3 BLOCKED=27); 198 exact evidence bindings validated with no stale or unbound evidence; protected receipt byte-bound; --require-complete exits 2 (tested_source_commit ee82d909dd401461d08ee5173650bce8aa9a0123, lock-matched pinned venv Python 3.12.10) |
 | `python -m unittest tests.unit.test_implementation_phase_readback` | 14 tests passed; normal-caller CLI fixtures, protected receipt binding, exact file/directory evidence bindings, refusal of stale/unbound/orphan/duplicate/malformed bindings and checked-in ledger/document match (tested_source_commit ee82d909dd401461d08ee5173650bce8aa9a0123, lock-matched pinned venv Python 3.12.10) |
 | `python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; python -m tools.ci.check_repository; git diff --check` | PASS/CURRENT on final docs child of ee82d909dd401461d08ee5173650bce8aa9a0123; no canonical matrices changed |
+| `python -B -m pytest -q -p no:cacheprovider tests/unit/test_implementation_phase_readback.py` | 20 passed, 90 subtests passed in 14.37s on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 (tree 6334eb967981cd0183c92a3ff6410a8dc63c25bb) plus docs/ledger refresh; lock-matched pinned venv Python 3.12.10; checked-in ledger/document equality, exact file/directory bindings and stale binding refusal pass |
+| `python -B -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_public_api_readback_291.py` | 1 passed in 5.57s on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 plus docs/ledger refresh; lock-matched pinned venv Python 3.12.10; lightweight mounted FastAPI TestClient fixture, no browser, Docker or network |
+| `python -B -m pytest -q -p no:cacheprovider tests/unit/test_p0_evidence_secret_fingerprints.py` | 5 passed in 0.22s on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 plus docs/ledger refresh; lock-matched pinned venv Python 3.12.10 |
+| `python -B -m pytest -q -p no:cacheprovider tests/unit/test_cheap_prefilter.py tests/unit/test_document_language_379.py tests/unit/test_multilingual_unicode_379.py` | 21 passed, 29 subtests passed in 2.33s on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 plus docs/ledger refresh; lock-matched pinned venv Python 3.12.10; targeted unit coverage for merged main changes |
+| `python -B -m tools.verification.implementation_phase_readback --check` | PASS (23 phases, 144 criteria; PASS=20 PARTIAL=94 NOT_RUN=3 BLOCKED=27); 198 exact evidence bindings validated with no stale or unbound evidence; protected receipt byte-bound; --require-complete exits 2 (merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 tree 6334eb967981cd0183c92a3ff6410a8dc63c25bb plus docs/ledger refresh, lock-matched pinned venv Python 3.12.10) |
+| `python -B -m tools.verification.catalogue; python -B -m tools.verification.progress validate; python -B -m tools.verification.progress_dashboard --check; python -B -m tools.ci.check_repository; git diff --check` | PASS/CURRENT on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 plus docs/ledger refresh; no canonical matrices changed |
 
 ## Phases
 

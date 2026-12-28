@@ -2,13 +2,13 @@
   "schema_version": 1,
   "task_id": "MJ-REQ-290",
   "objective": "Advance issue #291 protected phase acceptance by making the local phase evidence consumer reject stale or unbound evidence while preserving PR #2304 candidate 37b3c3a9 (Refs #291, stays open)",
-  "owner": "DeepSeek Harness (task_45718ffd1a37)",
-  "branch": "MulattoTech/dsh-0505-2304-finish",
-  "head_sha": "ee82d909dd401461d08ee5173650bce8aa9a0123",
-  "base_sha": "c556cfebc14ad62e61aab27ef839063f17a1f5f4",
-  "head_sha_note": "head_sha is the tested code commit with tree f44ab3c8fb3afee5aeaf09d87edd5e233a6152ec; it merges current protected main c556cfebc14ad62e61aab27ef839063f17a1f5f4 at ee82d909dd401461d08ee5173650bce8aa9a0123. Normal merges 6355195ac640311e945254902104a6116a2fc180 (c90cb6d0 into candidate 37b3c3a9), f099ef3842777c4cdef491849e289b0e9bb39bd8 (preserved readback branch 6ac64e792) and ee82d909dd401461d08ee5173650bce8aa9a0123 (current protected main c556cfeb) preserve candidate 37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e, protected receipt bytes and issue #291 open; the ledger, evidence, runbook, generated readback and this handoff are in the docs child.",
+  "owner": "DeepSeek Harness (task_ce6e5f993361)",
+  "branch": "MulattoTech/mjobs-291-protected-phase-gates",
+  "head_sha": "5fb0f2f62c50e9de579cb932380f618f8868f5e6",
+  "base_sha": "76efdef452c344ddf3639c8a9ee02c313f5008f4",
+  "head_sha_note": "head_sha is the tested code commit with tree 6334eb967981cd0183c92a3ff6410a8dc63c25bb; it merges current live protected main 76efdef452c344ddf3639c8a9ee02c313f5008f4 at 5fb0f2f62c50e9de579cb932380f618f8868f5e6 after the freshness review NO-GO at 0db81e11bcb6c5cd986c533b89c09442990b9160. Earlier normal merges 6355195ac640311e945254902104a6116a2fc180, f099ef3842777c4cdef491849e289b0e9bb39bd8 and ee82d909dd401461d08ee5173650bce8aa9a0123 preserve candidate 37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e, protected receipt bytes and issue #291 open; the ledger, evidence, runbook, regenerated readback and this handoff are in the docs child.",
   "routing_state": "PARTIALLY_BLOCKED",
-  "next_action": "Baseline recovery released ordinary publication; publish this docs child by ordinary non-force update of existing PR #2304 with exact-head evidence in the PR description, PR CI secret scan and fresh hosted CI / required, then request a new non-author review GO on the edited published head; #291 stays OPEN/PARTIAL blocked by #172/#110/#156/#173 and is not closable.",
+  "next_action": "Publish this merged main and refreshed docs/ledger child by ordinary non-force update of existing PR #2304 with exact-head evidence in the PR description, then wait for fresh hosted CI / required including the PR secret-scan job and request a new independent non-author review GO on the edited published head; #291 stays OPEN/PARTIAL blocked by #172/#110/#156/#173 and is not closable.",
   "created_at": "2026-12-28T00:37:56.446971+00:00",
   "requirements": [
     "MJ-REQ-290"
@@ -47,6 +47,18 @@
       "result": "PASS"
     },
     {
+      "command": "lock-matched H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/mjobs-291-protected-phase-gates -ExpectedHead 5fb0f2f62c50e9de579cb932380f618f8868f5e6; python -B -m pytest -q -p no:cacheprovider tests/unit/test_implementation_phase_readback.py on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 (tree 6334eb967981cd0183c92a3ff6410a8dc63c25bb) plus docs/ledger refresh: 20 passed, 90 subtests passed in 14.37s",
+      "result": "PASS"
+    },
+    {
+      "command": "lock-matched python -B -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_public_api_readback_291.py on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 plus docs/ledger refresh: 1 passed in 5.57s; targeted unit evidence/merged-main tests 26 passed, 29 subtests passed",
+      "result": "PASS"
+    },
+    {
+      "command": "lock-matched python -B -m tools.verification.implementation_phase_readback --check on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 plus docs/ledger refresh: PASS (23 phases, 144 criteria; 20 PASS/94 PARTIAL/3 NOT_RUN/27 BLOCKED); 198 exact SHA-256 bindings validated; --require-complete exit 2; catalogue/progress validate/progress_dashboard --check/check_repository/git diff --check PASS/CURRENT",
+      "result": "PASS"
+    },
+    {
       "command": "Full unit/integration/browser suite, Docker/Compose deployment validation, live public-source sweep, Gitleaks scan, hosted CI / required and independent non-author review",
       "result": "NOT_RUN"
     },
@@ -57,7 +69,7 @@
   ],
   "blockers": [
     "Issue #291 remains OPEN/PARTIAL: 94 criteria PARTIAL, 3 NOT_RUN, 27 BLOCKED; named open dependencies #172, #110, #156 and #173. Phase C Redis/task system, Phase R history/audit/confirmation and Phase V worker checks cite the local failure/restart witness as LOCAL_EXECUTED while remaining PARTIAL; Phase T stays BLOCKED by #156 with recorded evidence.",
-    "Publication uses ordinary non-force update of existing PR #2304 (no competing PR); remaining gates are fresh exact-head independent non-author review GO (DeepSeek Flash High comment-only) because candidate bytes were edited, PR CI secret-scan or approved fresh-clone one-use pinned Gitleaks scan on the published head, hosted CI / required and lead queue handling; issue #291 remains OPEN/PARTIAL and remote draft #2304 at 37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e is preserved as the ancestor before this candidate."
+    "Publication uses ordinary non-force update of existing PR #2304 (no competing PR); remaining gates are fresh exact-head independent non-author review GO (DeepSeek Flash High comment-only) because PR head changed from 0db81e11bcb6c5cd986c533b89c09442990b9160 to the merged/refreshed docs child, hosted CI / required including the PR secret-scan job on that exact head, and lead queue handling; issue #291 remains OPEN/PARTIAL and candidate 37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e is preserved in ancestry."
   ],
   "transfer_history": [
     {
@@ -77,6 +89,12 @@
       "to_owner": "DeepSeek Harness (task_45718ffd1a37)",
       "reason": "Finishline ownership task_45718ffd1a37 implementing exact file/directory evidence bindings with falsifiable stale/unbound refusal in the local phase readback consumer, preserving candidate 37b3c3a9, protected receipt bytes, canonical matrices and remote PR #2304 while the baseline recovery gate remains open.",
       "transferred_at": "2026-12-28T11:32:00+00:00"
+    },
+    {
+      "from_owner": "DeepSeek Harness (task_45718ffd1a37)",
+      "to_owner": "DeepSeek Harness (task_ce6e5f993361)",
+      "reason": "Freshness-review NO-GO repair task_ce6e5f993361 merging live protected main 76efdef452 non-force into PR #2304 branch at 5fb0f2f62, refreshing stale evidence bindings/ledger/evidence documents without weakening tests, and publishing to the same PR branch.",
+      "transferred_at": "2026-12-28T21:57:52+00:00"
     }
   ]
 }
