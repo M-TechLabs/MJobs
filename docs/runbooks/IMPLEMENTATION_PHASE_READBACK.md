@@ -62,8 +62,10 @@ reordered or invented criteria fail closed.
   canonical bytes: text files have CRLF normalized to LF so a Windows
   `core.autocrlf` checkout and a Linux CI checkout validate the same ledger,
   while files containing NUL bytes are hashed byte-for-byte. A directory binding
-  is the SHA-256 of the sorted relative-path NUL per-file canonical SHA-256
-  newline manifest, excluding transient hidden and cache entries. The local
+  is the SHA-256 of the deterministic directory-walk manifest (each directory's
+  own sorted filenames first, then subdirectories in sorted name order
+  recursively, as relative-path NUL per-file canonical SHA-256 newline
+  entries), excluding transient hidden and cache entries. The local
   evidence consumer rejects stale, unbound, orphan, duplicate or malformed
   evidence before deriving any disposition.
 - Optional `protected_receipts` entries bind a receipt by exact SHA-256,
@@ -80,12 +82,14 @@ reordered or invented criteria fail closed.
 
 The ledger records 23 phases and 144 criteria: 20 PASS (baseline inspection,
 architecture documentation and bounded audit items executed in the readback),
-94 PARTIAL, 3 NOT_RUN and 27 BLOCKED. Phase dispositions are 2 PASS, 13 PARTIAL,
-1 NOT_RUN (live-only Phase U) and 7 BLOCKED (phases C, F, K, L, M, N and T).
-Named open dependencies are #172 (persistent browser profiles), #110 (AI and
-document/answer consumer wiring and inference), #156 (continuous pipeline and
-mock end-to-end flow) and #173 (remote authentication/authorization, edge TLS
-and session-cookie evidence). The readback source merges current live protected
+104 PARTIAL, 3 NOT_RUN and 17 BLOCKED. Phase dispositions are 2 PASS, 15 PARTIAL,
+1 NOT_RUN (live-only Phase U) and 5 BLOCKED (phases C, K, L, M and N).
+Named dependencies are OPEN issues #172 (persistent browser profiles), #110 (AI
+and document/answer consumer wiring and inference) and #173 (remote
+authentication/authorization, edge TLS and session-cookie evidence), plus #156
+which is live CLOSED/completed (2026-12-28T20:16:49Z on protected main
+`467b6131b74d1247d3c0bea6b0b9deae3541d88e`) and recorded as CLOSED with its
+completion evidence not rerun on this readback source. The readback source merges current live protected
 main `76efdef452c344ddf3639c8a9ee02c313f5008f4` at
 `5fb0f2f62c50e9de579cb932380f618f8868f5e6` (tree
 `6334eb967981cd0183c92a3ff6410a8dc63c25bb`), earlier protected main
@@ -103,9 +107,12 @@ or unbound evidence; the 20 normal-caller readback unit tests cover valid
 fixtures, protected receipt binding, stale/unbound/orphan/duplicate/malformed
 evidence refusal and checked-in ledger/document equality. Phase T and V
 criteria cite and byte-bind the #2304 protected merge-group receipt for exact run
-51942623519/job 160596524556 on `03f41d965`/tree `4ecdc90d`; Phase T remains
-BLOCKED by #156 and Phase V remains PARTIAL because local exact-readback-source
-deployment gates and installed/production/live observations are still unproven.
+51942623519/job 160596524556 on `03f41d965`/tree `4ecdc90d`; Phase F `scheduler`
+and all nine Phase T criteria were re-derived to PARTIAL with recorded evidence
+(no `blocked_by`) after #156 closed, because the #156 closure checks were not
+rerun on this readback source and live-only sustained operation remains NOT_RUN.
+Phase V remains PARTIAL because local exact-readback-source deployment gates and
+installed/production/live observations are still unproven.
 A focused local fixture slice (`tests/integration/test_e2e_acceptance_workflow_slice.py`,
 4 passed) exercised discovery, company/ATS discovery, enumeration, dedupe,
 scoring and document preparation on this source. A separate mounted-API normal
@@ -127,8 +134,8 @@ blind retry, restarted the mounted API/store, and reconciled CONFIRMED once
 through the public confirmation-check route without relaunching headless
 Chromium or submitting twice. Phase C `Redis/task system`, Phase R `history`/
 `audit`/`confirmation` and Phase V `worker checks` record that local witness as
-`LOCAL_EXECUTED` while remaining PARTIAL; Phase T stays BLOCKED with recorded
-evidence. None of these local proofs completes Phase T or replaces the
+`LOCAL_EXECUTED` while remaining PARTIAL; Phase T stays PARTIAL with recorded
+evidence after #156 closure. None of these local proofs completes Phase T or replaces the
 Compose/production/live gates. The Phase W manual mock-data/dead-code reviews
 remain NOT_RUN and historical passes stay attributed to their recorded
 revisions, not this readback source.
@@ -149,3 +156,14 @@ merge (`apps/api/main.py`, `apps/web/src`,
 were rebound without changing the phase-gate validator or weakening tests. All
 prior #2304 candidate bytes are preserved except the named canonical-binding,
 ledger and documentation fixes.
+
+After the freshness review NO-GO comment `8166032978` at
+`e7191d913522ddc08a44dea5b959841aa503bb46`, live issue #156 state was refreshed
+(CLOSED/completed) and the affected Phase F `scheduler` and nine Phase T criteria
+were re-derived from BLOCKED to PARTIAL with recorded evidence, regenerating the
+ledger, supporting evidence document and this runbook; the supporting evidence
+document binding was refreshed to the edited canonical bytes. The exact-head
+hosted CI failure on `e7191d913` (run `52395161321`, job `162069481278`) was
+diagnosed as an inherited 5-second DB-bound timeout flake under CI load (17
+`DatabaseOperationTimeout: DATABASE_NETWORK_TIMEOUT` failures and one wrapped 503)
+in unchanged existing tests, not PR-caused; no product bounds were weakened.

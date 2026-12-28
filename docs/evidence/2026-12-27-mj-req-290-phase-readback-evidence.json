@@ -3,7 +3,7 @@
   "evidence_id": "MJ-REQ-290-PHASE-READBACK-20261227",
   "requirement": "MJ-REQ-290",
   "issue": 291,
-  "recorded_at_utc": "2026-12-28T22:01:24Z",
+  "recorded_at_utc": "2026-12-28T22:25:03Z",
   "branch": "MulattoTech/mjobs-291-protected-phase-gates",
   "base_commit": "5fb0f2f62c50e9de579cb932380f618f8868f5e6",
   "base_tree": "6334eb967981cd0183c92a3ff6410a8dc63c25bb",
@@ -11,10 +11,10 @@
   "protected_main_merged": "76efdef452c344ddf3639c8a9ee02c313f5008f4",
   "assigned_candidate_commit": "37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e",
   "environment": {
-    "checked_at_utc": "2026-12-28T22:01:24Z",
+    "checked_at_utc": "2026-12-28T22:25:03Z",
     "os": "Microsoft Windows NT 10.0.26300.0",
-    "free_physical_gib": 18.09,
-    "committed_percent": 71.35,
+    "free_physical_gib": 13.0,
+    "committed_percent": 79.0,
     "python": "Python 3.12.10",
     "git_status_clean_at_baseline": true
   },
@@ -71,7 +71,7 @@
       "result": "included in 7 passed in 27.07s on tested_source_commit a44ab5900514ccad77196e82bd3a6e1f18da3ab9; standalone earlier 1 passed in 5.33s on 3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
       "tested_source_commit": "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
       "scope": "Phase T mock discovery, company and ATS discovery/enrollment, employer enumeration, deduplication, scoring, document preparation and docx-txt readback with external_submission_enabled false",
-      "limits": "No browser form fill/submit/confirmation, no Compose/Docker, no live provider or external submission, no sustained continuous operation; Phase T remains BLOCKED by #156."
+      "limits": "Live dependency #156 is CLOSED/completed (2026-12-28T20:16:49Z on protected main 467b6131b74d1247d3c0bea6b0b9deae3541d88e); its continuous-pipeline closure checks were not rerun on this readback source, so Phase T criteria remain PARTIAL with recorded evidence. No browser form fill/submit/confirmation, no Compose/Docker, no live provider or external submission, no live sustained continuous operation."
     },
     "commands": [
       {
@@ -149,9 +149,33 @@
       {
         "command": "python -B -m tools.verification.catalogue; python -B -m tools.verification.progress validate; python -B -m tools.verification.progress_dashboard --check; python -B -m tools.ci.check_repository; git diff --check",
         "result": "PASS/CURRENT on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 plus docs/ledger refresh; no canonical matrices changed"
+      },
+      {
+        "command": "python -B -m tools.verification.implementation_phase_readback --check",
+        "result": "PASS (23 phases, 144 criteria; PASS=20 PARTIAL=104 NOT_RUN=3 BLOCKED=17); 198 exact evidence bindings validated with no stale or unbound evidence; protected receipt byte-bound; --require-complete exits 2 (merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 tree 6334eb967981cd0183c92a3ff6410a8dc63c25bb plus docs/ledger refresh; #156 refreshed live CLOSED/completed 2026-12-28T20:16:49Z on protected main 467b6131b; lock-matched pinned venv Python 3.12.10)"
+      },
+      {
+        "command": "python -B -m pytest -q -p no:cacheprovider tests/unit/test_implementation_phase_readback.py",
+        "result": "20 passed, 90 subtests passed in 21.46s on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 (tree 6334eb967981cd0183c92a3ff6410a8dc63c25bb) plus docs/ledger refresh; lock-matched pinned venv Python 3.12.10; closed-#156 dependency assertions, counts and checked-in ledger/document equality pass"
+      },
+      {
+        "command": "python -B -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_public_api_readback_291.py",
+        "result": "1 passed in 7.61s on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 plus docs/ledger refresh; lock-matched pinned venv Python 3.12.10; lightweight mounted FastAPI TestClient fixture, no browser, Docker or network"
+      },
+      {
+        "command": "python -B -m pytest -q -p no:cacheprovider tests/unit/test_p0_evidence_secret_fingerprints.py tests/unit/test_cheap_prefilter.py tests/unit/test_document_language_379.py tests/unit/test_multilingual_unicode_379.py",
+        "result": "26 passed, 29 subtests passed in 2.86s on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 plus docs/ledger refresh; lock-matched pinned venv Python 3.12.10; targeted evidence and merged-main unit coverage"
+      },
+      {
+        "command": "python -B -m pytest -q -p no:cacheprovider tests/unit/test_application_rehearsal_controls_fleet_t16_b.py tests/unit/test_mj_req_017_future_admission.py tests/unit/test_lever_staging_lifecycle.py tests/unit/test_fleet_t12_certificate_db_failures.py tests/unit/test_fleet_t11_outbox.py tests/unit/test_browser_tree_certificate.py tests/unit/test_public_ats_endpoint_collectors_71.py tests/unit/test_fleet_t16_controls.py",
+        "result": "131 passed, 52 subtests passed in 91.58s on PR #2304 branch plus docs/ledger refresh; lock-matched pinned venv Python 3.12.10; all eight unit files that failed on hosted CI run 52395161321 at e7191d913 pass locally without product bounds changes"
+      },
+      {
+        "command": "python -B -m tools.verification.catalogue; python -B -m tools.verification.progress validate; python -B -m tools.verification.progress_dashboard --check; python -B -m tools.ci.check_repository; git diff --check",
+        "result": "PASS/CURRENT on merged source 5fb0f2f62c50e9de579cb932380f618f8868f5e6 plus docs/ledger refresh; no canonical matrices changed"
       }
     ],
-    "note": "Readback validation passes while complete=false: issue #291 stays open with open dependencies #172, #110, #156 and #173 and non-PASS criteria. Phase C Redis/task system, Phase R history/audit/confirmation and Phase V worker checks cite the local failure/restart witness with LOCAL_EXECUTED verification while remaining PARTIAL; Phase T stays BLOCKED by #156 with RECORDED_EVIDENCE. Earlier pytest/readback rows above were executed on the prior readback sources a44ab5900514ccad77196e82bd3a6e1f18da3ab9 and ee82d909dd401461d08ee5173650bce8aa9a0123 or their docs children; the latest rows are executed on 5fb0f2f62c50e9de579cb932380f618f8868f5e6 or its docs child.",
+    "note": "Readback validation passes while complete=false: issue #291 stays open with OPEN dependencies #172, #110 and #173, live CLOSED/completed dependency #156 (2026-12-28T20:16:49Z on protected main 467b6131b74d1247d3c0bea6b0b9deae3541d88e) and non-PASS criteria (PASS=20 PARTIAL=104 NOT_RUN=3 BLOCKED=17). Phase C Redis/task system, Phase R history/audit/confirmation and Phase V worker checks cite the local failure/restart witness with LOCAL_EXECUTED verification while remaining PARTIAL; Phase F scheduler and all nine Phase T criteria were re-derived from BLOCKED by #156 to PARTIAL with RECORDED_EVIDENCE after #156 closed, without falsifying bindings or rerunning the closure checks on this readback source. Earlier pytest/readback rows above were executed on the prior readback sources a44ab5900514ccad77196e82bd3a6e1f18da3ab9 and ee82d909dd401461d08ee5173650bce8aa9a0123 or their docs children; the latest rows are executed on 5fb0f2f62c50e9de579cb932380f618f8868f5e6 or its docs child.",
     "evidence_binding_rejection": {
       "consumer": "tools/verification/implementation_phase_readback.py",
       "schema": "ledger.evidence_bindings is a required list of {path, sha256}; every cited phase evidence path must have exactly one binding and no binding may be uncited",
@@ -177,7 +201,7 @@
       "tested_source_commit": "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
       "lock_environment": "lock-matched pinned venv Python 3.12.10 from requirements.txt",
       "scope": "Phase T application and confirmation: per-application answer review gate blocks an unreviewed saved-answer dry run with zero mock review/submit POSTs, then explicit reviews allow a mock submission with one review and one submit, CONFIRMED readback with submission_count 1, idempotent operation retry and external_submission_enabled false",
-      "limits": "Headless Chromium was used only against the owned loopback fixture server; no Docker/Compose, external provider, live account or real employer submission. Phase T remains BLOCKED by #156 for continuous pipeline and sustained/live operation."
+      "limits": "Headless Chromium was used only against the owned loopback fixture server; no Docker/Compose, external provider, live account or real employer submission. Live dependency #156 is CLOSED/completed (2026-12-28T20:16:49Z on protected main 467b6131b); its continuous-pipeline closure checks were not rerun on this readback source, so Phase T criteria remain PARTIAL with recorded evidence and sustained live operation remains NOT_RUN."
     },
     "local_phase_t_failure_restart_proof": {
       "test": "tests/integration/test_phase_t_failure_restart_291.py",
@@ -187,7 +211,7 @@
       "tested_source_commit": "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
       "lock_environment": "lock-matched pinned venv Python 3.12.10 from requirements.txt",
       "scope": "Phase T failure/restart: mounted public API mock discovery, company/ATS discovery and enrollment, preparation, explicit answer review and submission with a forced loopback confirmation-receipt outage; durable DEAD_LETTERED/SUBMISSION_UNCONFIRMED readback, blocked blind retry, API/store restart and single CONFIRMED reconciliation through the public confirmation-check route with no browser relaunch or second submit",
-      "limits": "Loopback fixture/outage proxy, fresh temporary SQLite and headless local Chromium only; no Docker/Compose, external provider, live account or real employer submission. Phase T remains BLOCKED by #156 for continuous pipeline and sustained/live operation."
+      "limits": "Loopback fixture/outage proxy, fresh temporary SQLite and headless local Chromium only; no Docker/Compose, external provider, live account or real employer submission. Live dependency #156 is CLOSED/completed (2026-12-28T20:16:49Z on protected main 467b6131b); its continuous-pipeline closure checks were not rerun on this readback source, so Phase T criteria remain PARTIAL with recorded evidence and sustained live operation remains NOT_RUN."
     }
   },
   "no_real_application_submitted": true,
@@ -195,11 +219,14 @@
   "canonical_matrix_untouched": true,
   "notes": [
     "This evidence record and the generated readback document are read-only planning artifacts, not canonical acceptance or closure authorization.",
-    "The readback records open dependencies #172, #110, #156 and #173 from issue #291 reopen readback and leaves issue #291 open.",
+    "The readback records OPEN dependencies #172, #110 and #173, and live CLOSED/completed dependency #156 (closed 2026-12-28T20:16:49Z on protected main 467b6131b74d1247d3c0bea6b0b9deae3541d88e with per-criterion completion evidence; not rerun on this readback source), leaving issue #291 open and PARTIAL.",
     "A third distinct mounted-API normal caller failure/restart witness (tests/integration/test_phase_t_failure_restart_291.py) forces a confirmation-receipt outage after explicit mock submission, reads back durable DEAD_LETTERED/SUBMISSION_UNCONFIRMED with blocked blind retry, restarts the mounted API/store and reconciles CONFIRMED once through the public confirmation-check route without relaunching headless Chromium or submitting twice; no real submission occurred.",
     "The local phase evidence consumer now requires exact SHA-256 bindings for every cited evidence file or directory and rejects stale, unbound, orphan, duplicate or malformed evidence bindings; this is a read-only local proof on code source ee82d909dd401461d08ee5173650bce8aa9a0123 merged with protected main c556cfebc14ad62e61aab27ef839063f17a1f5f4 and preserves candidate 37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e and issue #291 open.",
     "Evidence bindings hash checkout-independent canonical bytes (text CRLF normalized to LF; NUL-containing binary raw) so Windows autocrlf checkouts and Linux CI validate the same ledger; all 198 bindings were refreshed on current live main 8cdb6f40857610f7ea06def7b647aec585210f02 merged at 7696fe3e863ea19541dda18ca6e1c750605051a5, preserving prior #2304 candidate bytes except the named canonical-binding, ledger and documentation fixes.",
-    "After the freshness review NO-GO at 0db81e11bcb6c5cd986c533b89c09442990b9160, current live protected main 76efdef452c344ddf3639c8a9ee02c313f5008f4 was merged non-force at 5fb0f2f62c50e9de579cb932380f618f8868f5e6 (tree 6334eb967981cd0183c92a3ff6410a8dc63c25bb) with no conflicts; the seven stale evidence bindings (apps/api/main.py, apps/web/src, services/discovery/search_semantics.py, services/documents, tests/browser, tests/integration, tests/unit) plus the updated evidence document and tests/unit directory bindings were refreshed to merged content without weakening validation. Issue #291 stays OPEN/PARTIAL."
+    "After the freshness review NO-GO at 0db81e11bcb6c5cd986c533b89c09442990b9160, current live protected main 76efdef452c344ddf3639c8a9ee02c313f5008f4 was merged non-force at 5fb0f2f62c50e9de579cb932380f618f8868f5e6 (tree 6334eb967981cd0183c92a3ff6410a8dc63c25bb) with no conflicts; the seven stale evidence bindings (apps/api/main.py, apps/web/src, services/discovery/search_semantics.py, services/documents, tests/browser, tests/integration, tests/unit) plus the updated evidence document and tests/unit directory bindings were refreshed to merged content without weakening validation. Issue #291 stays OPEN/PARTIAL.",
+    "After independent non-author exact-head review NO-GO comment 8166032978 at e7191d913522ddc08a44dea5b959841aa503bb46, live #156 state was refreshed to CLOSED/completed and the affected Phase F scheduler plus all nine Phase T criteria were re-derived from BLOCKED to PARTIAL/RECORDED_EVIDENCE with blocked_by removed; the ledger, supporting evidence document and runbook were regenerated consistently without changing the validator logic or weakening any binding or test assertion. Issue #291 stays OPEN/PARTIAL.",
+    "Exact-head hosted CI run 52395161321 on e7191d913522ddc08a44dea5b959841aa503bb46 failed job 162069481278 (Python / unit and integrity; 18 failed, 13688 passed, 138 skipped, 2 xfailed, 13886 subtests passed in 508.10s): 17 existing DB-backed unit failures were packages.persistence.bounds.DatabaseOperationTimeout: DATABASE_NETWORK_TIMEOUT at timeout=5.0 (packages/persistence/bounds.py:388/:434) during SQLite Store.migrate/commit under pytest -n 6, and one 503 CONTROLLED_DRY_RUN_UNAVAILABLE from the catch-all API handler around the same store flow. All 8 affected unit test files and packages/persistence/bounds.py are byte-identical to live main 76efdef452 and absent from this PR's changed files; the same 5-second DB-bound failure class occurred on unrelated merge-group run 52386028529 (PR #2348) at 21:45:37/45. This is diagnosed as an inherited 5s DB-bound CI-load flake, not PR-#2304-caused; no product bounds were weakened and no workaround was added; the new PR head retriggers CI naturally.",
+    "Minor review clarifications: the stale current_protected_main_merged key in protected_receipt_reconciliation was renamed evidence_binding_protected_main_merged to keep its historical value, the runbook directory-manifest description now matches the deterministic directory-walk implementation, and this refreshed evidence document is rebound by exact canonical SHA-256."
   ],
   "readback_runbook": "docs/runbooks/IMPLEMENTATION_PHASE_READBACK.md",
   "protected_receipt_reconciliation": {
@@ -214,7 +241,6 @@
     "receipt_bytes": 19410,
     "note": "Exact #2304 receipt bytes preserved without editing the receipt, canonical matrices or other workers' planning entries; protected main advanced to 7a3cfb810dfa60e2c7328bed4dca2db243757e76 through disjoint PR #2347 and was merged normally at 3825bc29516c61b5e464e14c824119de1064f843 before the failure/restart witness. Readback ledger byte-binds the receipt and cites the new failure/restart witness on Phase C/R/T/V criteria.",
     "previous_reconciled_commit": "dd62407c809f4a5686095e4af8c1376df56a76b9",
-    "current_protected_main_merged": "c556cfebc14ad62e61aab27ef839063f17a1f5f4",
     "merge_commit": "3825bc29516c61b5e464e14c824119de1064f843",
     "public_api_proof_commit": "3ca47ca0d1876f6243f9da14781a2a0ac93c83f1",
     "public_api_proof_test": "tests/integration/test_phase_t_mock_application_confirmation_291.py",
@@ -238,6 +264,18 @@
     "merge_repair_prior_head": "0db81e11bcb6c5cd986c533b89c09442990b9160",
     "merge_repair_commit": "5fb0f2f62c50e9de579cb932380f618f8868f5e6",
     "merge_repair_tree": "6334eb967981cd0183c92a3ff6410a8dc63c25bb",
-    "current_live_main_merged": "76efdef452c344ddf3639c8a9ee02c313f5008f4"
+    "current_live_main_merged": "76efdef452c344ddf3639c8a9ee02c313f5008f4",
+    "evidence_binding_protected_main_merged": "c556cfebc14ad62e61aab27ef839063f17a1f5f4",
+    "freshness_review_no_go_comment": 8166032978,
+    "freshness_review_no_go_head": "e7191d913522ddc08a44dea5b959841aa503bb46",
+    "live_issue_156_refresh": {
+      "issue": 156,
+      "state": "CLOSED",
+      "state_reason": "COMPLETED",
+      "closed_at": "2026-12-28T20:16:49Z",
+      "completion_main": "467b6131b74d1247d3c0bea6b0b9deae3541d88e",
+      "ledger_state": "CLOSED",
+      "derived_changes": "Phase F scheduler and all 9 Phase T criteria re-derived from BLOCKED to PARTIAL/RECORDED_EVIDENCE; blocked_by removed"
+    }
   }
 }

@@ -754,6 +754,9 @@ class PhaseReadbackCliTests(unittest.TestCase):
         self.assertEqual(check.returncode, 0, check.stdout + check.stderr)
         self.assertIn("Phase readback validation: PASS", check.stdout)
         self.assertIn("23 phases, 144 criteria", check.stdout)
+        self.assertIn(
+            "PASS=20 PARTIAL=104 NOT_RUN=3 BLOCKED=17", check.stdout
+        )
         report = json.loads(self.run_cli("--format", "json").stdout)
         self.assertTrue(report["valid"])
         self.assertFalse(report["complete"])
@@ -767,10 +770,13 @@ class PhaseReadbackCliTests(unittest.TestCase):
             report["tested_source_tree"],
             "6334eb967981cd0183c92a3ff6410a8dc63c25bb",
         )
-        self.assertEqual(
-            sorted(dep["issue"] for dep in report["open_dependencies"]),
-            [110, 156, 172, 173],
-        )
+        dependencies = {
+            dep["issue"]: dep for dep in report["open_dependencies"]
+        }
+        self.assertEqual(sorted(dependencies), [110, 156, 172, 173])
+        self.assertEqual(dependencies[156]["state"], "CLOSED")
+        for issue in (110, 172, 173):
+            self.assertEqual(dependencies[issue]["state"], "OPEN")
         for phase in report["phases"]:
             for item in phase["items"]:
                 if item["status"] == "PASS":
@@ -794,11 +800,21 @@ class PhaseReadbackCliTests(unittest.TestCase):
                     )
                     self.assertIn("03f41d965", item["gap"])
         for phase in report["phases"]:
-            if phase["letter"] == "T":
+            if phase["letter"] == "F":
                 for item in phase["items"]:
-                    self.assertEqual(item["status"], "BLOCKED")
+                    if item["criterion"] == "scheduler":
+                        self.assertEqual(item["status"], "PARTIAL")
+                        self.assertEqual(item["verification"], "RECORDED_EVIDENCE")
+                        self.assertNotIn("blocked_by", item)
+                        self.assertIn("#156 is CLOSED/completed", item["gap"])
+                        self.assertIn("467b6131b", item["gap"])
+        for phase in report["phases"]:
+            if phase["letter"] == "T":
+                self.assertEqual(phase["disposition"], "PARTIAL")
+                for item in phase["items"]:
+                    self.assertEqual(item["status"], "PARTIAL")
                     self.assertEqual(item["verification"], "RECORDED_EVIDENCE")
-                    self.assertEqual(item["blocked_by"], [156])
+                    self.assertNotIn("blocked_by", item)
                     self.assertIn(
                         "tests/integration/test_phase_t_public_api_readback_291.py",
                         item["evidence"],
@@ -813,6 +829,8 @@ class PhaseReadbackCliTests(unittest.TestCase):
                     )
                     self.assertIn("headless Chromium", item["gap"])
                     self.assertIn("confirmation-receipt outage", item["gap"])
+                    self.assertIn("#156 is CLOSED/completed", item["gap"])
+                    self.assertIn("467b6131b", item["gap"])
         executed_partial = {
             ("C", "Redis/task system"),
             ("R", "history"),
