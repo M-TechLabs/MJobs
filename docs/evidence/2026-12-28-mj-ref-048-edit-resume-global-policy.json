@@ -47,6 +47,46 @@
     "issue_acceptance": "PARTIAL",
     "reason": "The reference acceptance prerequisites above are not all PASS; this slice does not change their criteria or acceptance records."
   },
+  "live_issue_closure_reconciliation": {
+    "reconciled_at_utc": "2026-12-28T04:08:19Z",
+    "protected_main": "4960db5af3a96e05ad9aab973146ac9ed4994458",
+    "closed_issue_125": {
+      "requirement": "MJ-REQ-124",
+      "state": "CLOSED",
+      "merged_prs_on_protected_main": [
+        {"number": 1993, "merge_commit": "f1da0ee5b86d097783a34726be4634e499258bd1"},
+        {"number": 2039, "merge_commit": "186489747308bb8e2e6162975685804a51e2e96a"}
+      ],
+      "closing_scope": "The issue comment says its first-run defaults and explicit-enablement criteria passed, and explicitly says the broader canonical MJ-REQ-124 acceptance remains PARTIAL.",
+      "satisfies_mj_ref_048_prerequisite": false
+    },
+    "closed_issue_151": {
+      "requirement": "MJ-REQ-150",
+      "state": "CLOSED",
+      "merged_prs_on_protected_main": [
+        {"number": 2238, "merge_commit": "db234fbbe19f14575f0f0a992c598088c47ee01e"},
+        {"number": 2261, "merge_commit": "48e11cefaeb967b45c19ceccd7bb814ccba52901"},
+        {"number": 2278, "merge_commit": "02cfbbf46e6c8a5c927a4c238925e55d6155051b"}
+      ],
+      "closing_scope": "The issue comment closes the owner-approved 1.0 refusal scope and does not claim a positive auto-submit path; canonical MJ-REQ-150 remains NOT_RUN.",
+      "satisfies_mj_ref_048_prerequisite": false
+    },
+    "open_issue_156": {
+      "requirement": "MJ-REQ-155",
+      "state": "OPEN",
+      "canonical_status": "PARTIAL",
+      "source_paths_changed": false
+    },
+    "closure_blockers": [
+      "MJ-REQ-124 PARTIAL",
+      "MJ-REQ-150 NOT_RUN",
+      "MJ-REQ-155 PARTIAL; issue #156 remains open and its existing owner retains source paths",
+      "MJ-PR-034 INTEGRATED_PARTIAL",
+      "MJ-PR-041 QUEUED",
+      "MJ-PR-043 QUEUED",
+      "MJ-PR-075 QUEUED"
+    ]
+  },
   "external_gates": {
     "exact_head_review": "NOT_RUN",
     "one_use_scan": "NOT_RUN",
