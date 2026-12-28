@@ -948,8 +948,7 @@ def execute_operation(operation_id, *, registry_module=None,
                         # A profile or company pause must roll back the matches and
                         # audit together. Once commit succeeds, later pause changes
                         # govern future work.
-                        recalculate(store, operation["entity_id"], check=check_rescore,
-                                    before_commit=check_rescore)
+                        recalculate(store, operation["entity_id"], check=check_rescore)
                     else:
                         recalculate(store, operation["entity_id"], check=check)
                 else:

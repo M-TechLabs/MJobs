@@ -368,6 +368,27 @@ class DiscoveryRescoreMidrunPause154Tests(unittest.TestCase):
         self.assertEqual(self.run_worker(operation_id)["status"], "COMPLETED")
         self.assertEqual(len(self.audits("fixture", "MATCHES_RECALCULATED")), 1)
 
+    def test_auto_rescore_keeps_existing_check_only_recalculate_contract(self):
+        self.capture("strict-contract-job")
+        operation_id = self.queue_matches("strict-contract")["operation_id"]
+        original_recalculate = worker_tasks.recalculate
+        calls = []
+
+        def strict_recalculate(store, profile_id, *, check):
+            calls.append(profile_id)
+            self.put_switches(discovery_enabled=False)
+            return original_recalculate(store, profile_id, check=check)
+
+        with patch("workers.tasks.recalculate", side_effect=strict_recalculate):
+            result = self.run_worker(operation_id)
+
+        self.assertEqual(calls, ["fixture"])
+        self.assertEqual(result["status"], "PAUSED", result)
+        self.assertEqual(result["error_category"], "AUTOMATION_DISCOVERY_DISABLED")
+        self.assertEqual(self.audits("fixture", "MATCHES_RECALCULATED"), [])
+        self.put_switches(discovery_enabled=True)
+        self.assertEqual(self.run_worker(operation_id)["status"], "COMPLETED")
+
     def test_admitted_source_discovery_keeps_its_existing_runtime_policy(self):
         source_id = configure_source(self.store, "synthetic-source", poll_interval=300, jitter_seconds=0)
         operation_id = enqueue_operation(self.store, "DISCOVER", "fixture", {"source_id": source_id})
