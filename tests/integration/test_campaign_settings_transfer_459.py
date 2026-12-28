@@ -911,6 +911,58 @@ class CampaignSettingsTransferTests(unittest.TestCase):
             list_search_history(self.target, "fixture")["runs"], [],
         )
 
+    def test_reimport_after_delete_does_not_resurrect_tombstoned_search_id(self):
+        target_source_id = configure_source(
+            self.target, "campaign-transfer-source",
+            poll_interval=300, jitter_seconds=0,
+        )
+        self.assertEqual(target_source_id, self.source_id)
+        target_client = self.client(self.target)
+        create_payload = {
+            "id": "deleted-alpha-459",
+            "profile_id": "fixture",
+            "name": "Campaign Alpha 459",
+            "enabled": True,
+            "include_titles": ["Systems Engineer"],
+            "remote": "ANY",
+            "employment_types": [],
+            "source_ids": [self.source_id],
+            "scheduler": {"enabled": True, "interval_seconds": 1800},
+            "campaign_configuration": CAMPAIGN_SETTINGS,
+        }
+        created = target_client.put("/search-profiles", json=create_payload)
+        self.assertEqual(created.status_code, 200, created.text)
+        payload = deepcopy(export_settings(self.target, "fixture"))
+        imported = target_client.post(
+            "/profiles/fixture/settings/import", json=payload,
+        )
+        self.assertEqual(imported.status_code, 200, imported.text)
+
+        deleted = target_client.delete(
+            "/search-profiles/deleted-alpha-459",
+            params={"profile_id": "fixture"},
+        )
+        self.assertEqual(deleted.status_code, 200, deleted.text)
+        self.assertTrue(deleted.json()["deleted"])
+        self.assertEqual(list_search_profiles(self.target, "fixture"), [])
+
+        reimported = target_client.post(
+            "/profiles/fixture/settings/import", json=payload,
+        )
+        self.assertEqual(reimported.status_code, 200, reimported.text)
+        restored, = list_search_profiles(self.target, "fixture")
+        self.assertEqual(restored["name"], "Campaign Alpha 459")
+        self.assertNotEqual(restored["id"], "deleted-alpha-459")
+
+        updated = target_client.put("/search-profiles", json={
+            **create_payload,
+            "id": restored["id"],
+            "include_titles": ["Reliability Engineer"],
+        })
+        self.assertEqual(updated.status_code, 200, updated.text)
+        saved = get_search_profile(self.target, restored["id"])
+        self.assertEqual(saved["criteria"]["include_titles"], ["Reliability Engineer"])
+
 
 if __name__ == "__main__":
     unittest.main()

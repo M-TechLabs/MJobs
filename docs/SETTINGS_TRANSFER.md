@@ -49,6 +49,9 @@ durable import and run-history identities for that name are reused instead of
 creating a new saved-search identity or borrowing the renamed campaign's
 pinned runs. Restored campaigns therefore keep version lineage readable after
 reopen while other profiles and previous pinned snapshots stay isolated.
+Saved-search identities that were deleted are never reused: a deletion
+tombstone excludes that ID from historical recovery, and the restored search
+receives a fresh editable identity instead.
 
 
 Deployment environment controls such as notification enablement and the default

@@ -451,6 +451,7 @@ def import_settings(store, profile_id, payload):
                 identifier for identifiers in candidates.values() for identifier in identifiers
             }
             foreign_ids = set()
+            tombstoned_ids = set()
             if candidate_ids:
                 foreign_ids = {
                     identifier for identifier, owner in connection.execute(
@@ -459,10 +460,20 @@ def import_settings(store, profile_id, payload):
                         )
                     ) if owner != profile_id
                 }
+                # Never resurrect a deleted saved-search identity: deleting a
+                # profile writes a deletion tombstone and the saved-search API
+                # refuses any later reuse of that ID.
+                tombstoned_ids = set(connection.execute(
+                    select(m.audit.c.entity_id).where(
+                        m.audit.c.entity_id.in_(candidate_ids),
+                        m.audit.c.action == "SEARCH_PROFILE_DELETION_REQUESTED",
+                    )
+                ).scalars())
             existing_by_id = {row["id"]: row for row in existing_searches}
             for row in unresolved:
                 for identifier in candidates.get(row["name"], []):
-                    if identifier in assigned_ids or identifier in foreign_ids:
+                    if (identifier in assigned_ids or identifier in foreign_ids
+                            or identifier in tombstoned_ids):
                         continue
                     row["id"] = identifier
                     if identifier in existing_by_id:
