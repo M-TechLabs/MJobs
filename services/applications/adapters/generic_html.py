@@ -11,7 +11,11 @@ from collections.abc import Mapping
 from html.parser import HTMLParser
 from urllib.parse import urlsplit, urlunsplit
 
-from services.applications.form_analysis import analyze_controls
+from services.applications.form_analysis import (
+    MAX_METADATA_LENGTH,
+    MAX_OPTIONS,
+    analyze_controls,
+)
 from services.applications.form_html_context import (
     FormDisabledTracker,
     StaticFormContext,
@@ -114,7 +118,7 @@ class GenericHTMLApplicationAdapter:
         """Extract only bounded generic control metadata from supplied HTML.
 
         Values, checked state, option text and arbitrary page text are never
-        retained.  A generic form has no trusted question semantics, so its
+        returned. A generic form has no trusted question semantics, so its
         caller must keep every recognized field in human review.
         """
         controls, required, failure, ambiguous_indices = _extract_control_metadata(html)
@@ -226,6 +230,8 @@ class _GenericControlParser(HTMLParser):
         self._fostered_form_open = False
         self._disabled_tracker = FormDisabledTracker()
         self._context = StaticFormContext()
+        self._select_control = None
+        self._option_parts = None
 
     def _control_association(self, tag, values):
         if tag not in {"input", "select", "textarea"}:
@@ -277,6 +283,8 @@ class _GenericControlParser(HTMLParser):
         self._disabled_tracker.start_tag(tag, values)
         if tag in _RAW_TEXT_ELEMENTS:
             self.raw_text_tag = tag
+        if tag == "option":
+            self._option_parts = [] if self._select_control is not None else None
         if tag == "table":
             self._table_depth += 1
         if tag == "form":
@@ -385,6 +393,8 @@ class _GenericControlParser(HTMLParser):
                 self._implicit_label_control = index
         self.controls.append(control)
         self.required.append("required" in values)
+        if tag == "select":
+            self._select_control = control
         self._context.start_tag(tag, values, control=control)
 
     def handle_startendtag(self, tag, attrs):
@@ -401,6 +411,8 @@ class _GenericControlParser(HTMLParser):
         tag = tag.casefold()
         if self.raw_text_tag is not None:
             if tag == self.raw_text_tag:
+                if tag == "option":
+                    self._finish_option()
                 self.raw_text_tag = None
                 self._disabled_tracker.end_tag(tag)
                 if self.form_open:
@@ -459,8 +471,27 @@ class _GenericControlParser(HTMLParser):
             if self.form_open:
                 self._context.end_tag(tag)
             return
+        if tag == "select":
+            self._select_control = None
         if self.form_open:
             self._context.end_tag(tag)
+
+    def _finish_option(self):
+        parts = self._option_parts
+        self._option_parts = None
+        if parts is None or self._select_control is None:
+            return
+        text = " ".join("".join(parts).split())
+        if not text:
+            return
+        if len(text) > MAX_METADATA_LENGTH:
+            self.malformed = True
+            return
+        options = self._select_control.setdefault("options", [])
+        if len(options) >= MAX_OPTIONS:
+            self.malformed = True
+            return
+        options.append(text)
 
     def handle_data(self, data):
         # Text is used transiently only for sensitivity classification. It is
@@ -472,6 +503,12 @@ class _GenericControlParser(HTMLParser):
         if (self.raw_text_tag is None and self._label_parts is not None
                 and isinstance(data, str)):
             self._label_parts.append(data)
+        if (self.raw_text_tag == "option" and self._option_parts is not None
+                and isinstance(data, str)):
+            if sum(map(len, self._option_parts)) <= MAX_METADATA_LENGTH:
+                self._option_parts.append(data)
+            else:
+                self.malformed = True
 
 
 def _extract_control_metadata(html):
@@ -500,7 +537,8 @@ def _extract_control_metadata(html):
         return [], [], "HTML_PARSE_FAILED", set()
     if (parser.malformed or parser.form_count != 1 or parser.form_open
             or not parser.form_closed or parser._label_parts is not None
-            or parser.raw_text_tag is not None):
+            or parser.raw_text_tag is not None
+            or parser._option_parts is not None):
         return [], [], "FORM_STRUCTURE_UNSUPPORTED", set()
     if parser.form_id is not None:
         form_occurrences = parser.id_occurrences.get(parser.form_id, [])

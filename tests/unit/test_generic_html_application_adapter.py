@@ -778,6 +778,48 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
         )
         self.assertNotIn("Social Security number", json.dumps(report))
 
+    def test_static_select_options_drive_review_without_echo(self):
+        sensitive = self.adapter.analyze_form(
+            '<form><select id="q1" name="q1">'
+            '<option value="private-g">Gender</option>'
+            '<option value="private-o">Other</option></select></form>'
+        )
+        self.assertEqual(sensitive["status"], "REVIEW_REQUIRED")
+        self.assertEqual(sensitive["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(sensitive["fields"][0]["review_reason"], "SENSITIVE_FIELD")
+        serialized = json.dumps(sensitive)
+        for marker in ("Gender", "Other", "private-g", "private-o"):
+            self.assertNotIn(marker, serialized)
+
+        alias = self.adapter.analyze_form(
+            '<form><select id="q1" name="q1">'
+            '<option>Desired salary</option></select></form>'
+        )
+        self.assertEqual(alias["fields"][0]["review_reason"], "SENSITIVE_FIELD")
+        self.assertNotIn("Desired salary", json.dumps(alias))
+
+        benign = self.adapter.analyze_form(
+            '<form><select id="country" name="country">'
+            '<option>United States</option><option>Canada</option>'
+            '</select></form>'
+        )
+        self.assertEqual(benign["status"], "REVIEW_REQUIRED")
+        self.assertEqual(benign["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(benign["fields"][0]["review_reason"], "UNKNOWN_QUESTION")
+        self.assertNotIn("Canada", json.dumps(benign))
+
+    def test_duplicate_names_across_input_types_fail_closed_in_static_html(self):
+        report = self.adapter.analyze_form(
+            '<form><input id="a" name="contact" type="text">'
+            '<input id="b" name="contact" type="email"></form>'
+        )
+        self.assertEqual(report["status"], "UNKNOWN")
+        self.assertEqual(report["reason"], "AMBIGUOUS_CONTROL_IDENTITY")
+        self.assertEqual(
+            [field["review_reason"] for field in report["fields"]],
+            ["AMBIGUOUS_FIELD", "AMBIGUOUS_FIELD"],
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

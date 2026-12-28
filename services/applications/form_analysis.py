@@ -368,6 +368,11 @@ def _merged_sensitivity(field: dict, semantic):
     base = {key: value for key, value in field.items()
             if key not in _CONTEXT_SENSITIVITY_KEYS}
     base_sensitivity, _base_semantic = _legacy_sensitivity(base)
+    if metadata_contains_sensitive_taxonomy_alias(base):
+        # Camel/acronym identifier spellings (for example "authorizedToWork" or
+        # "desiredSalary") can match a sensitive taxonomy alias without matching
+        # the bounded context regex. Keep the classification monotonic.
+        base_sensitivity = _combine_sensitivity(base_sensitivity, "SENSITIVE")
     context = {"input_type": field.get("input_type")}
     context.update({key: field.get(key) for key in _CONTEXT_SENSITIVITY_KEYS
                     if field.get(key) is not None})
@@ -461,7 +466,7 @@ def analyze_controls(controls) -> dict:
         if field["id"]:
             ids.setdefault(field["id"].casefold(), []).append(field)
         if field["name"]:
-            names.setdefault((field["name"].casefold(), field["input_type"] or ""), []).append(field)
+            names.setdefault(field["name"].casefold(), []).append(field)
         if not field["id"] and not field["name"] and len(field["labels"]) == 1:
             bare_labels.setdefault(field["labels"][0].casefold(), []).append(field)
     ambiguous = False
@@ -471,11 +476,18 @@ def analyze_controls(controls) -> dict:
                 ambiguous = True
                 for field in rows:
                     field["ambiguous"] = True
-    for (_, input_type), rows in names.items():
-        if len(rows) > 1 and input_type not in {"radio", "checkbox"}:
-            ambiguous = True
-            for field in rows:
-                field["ambiguous"] = True
+    for rows in names.values():
+        if len(rows) <= 1:
+            continue
+        # HTML input types are ASCII case-insensitive. Only a homogeneous
+        # radio or checkbox group may legitimately repeat a field name;
+        # duplicate names across differing input types remain ambiguous.
+        input_types = {(field["input_type"] or "").casefold() for field in rows}
+        if len(input_types) == 1 and input_types <= {"radio", "checkbox"}:
+            continue
+        ambiguous = True
+        for field in rows:
+            field["ambiguous"] = True
     for field in fields:
         if field["ambiguous"]:
             field["offline_eligible"] = False
