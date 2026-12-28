@@ -258,6 +258,73 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
             "control read lifecycle work must share one bounded dispatch",
         )
 
+    def test_scope_timeout_does_not_condemn_connection_owned_by_another_caller(self):
+        self.store.migrate()
+        with self.store.engine.begin() as connection:
+            connection.exec_driver_sql("create table scope_owned_guard (x integer)")
+        with self.store.engine.connect() as warm:
+            pooled_raw = warm.connection.driver_connection
+            self.assertEqual(warm.execute(text("select 1")).scalar_one(), 1)
+
+        released, hold, timed_out = threading.Event(), threading.Event(), threading.Event()
+        outcome = []
+
+        def owner_work():
+            with self.store.engine.connect() as connection:
+                connection.execute(text("select 1")).scalar_one()
+            released.set()
+            hold.wait(5)
+
+        def scope_caller():
+            try:
+                self.store.run_bounded(owner_work, timeout=1.0)
+                outcome.append("RETURNED")
+            except DatabaseOperationTimeout as error:
+                outcome.append(error.code)
+            finally:
+                timed_out.set()
+
+        thread = threading.Thread(
+            target=scope_caller, name="owned-scope-timeout", daemon=True,
+        )
+        self.addCleanup(hold.set)
+        self.addCleanup(thread.join, 5)
+        thread.start()
+        self.assertTrue(released.wait(3), "scope did not release its connection")
+        try:
+            with self.store.engine.connect() as connection:
+                self.assertIs(
+                    connection.connection.driver_connection, pooled_raw,
+                    "fixture must lend the returned scope connection to a new owner",
+                )
+                connection.execute(text("insert into scope_owned_guard values (7)"))
+                self.assertTrue(timed_out.wait(3), "scope timeout was not observed")
+                self.assertEqual(len(outcome), 1)
+                self.assertTrue(str(outcome[0]).startswith("DATABASE_"), outcome)
+                # The new owner's transaction must remain authoritative even
+                # though the old scope timed out while it held this connection.
+                connection.commit()
+                self.assertEqual(
+                    connection.execute(text("select count(*) from scope_owned_guard")).scalar_one(),
+                    1,
+                )
+        finally:
+            hold.set()
+            thread.join(5)
+        self.assertFalse(thread.is_alive())
+        cleanup_deadline = time.monotonic() + 2
+        while (self.store.database_bounds._is_abandoned(pooled_raw)
+               and time.monotonic() < cleanup_deadline):
+            time.sleep(.01)
+        self.assertFalse(self.store.database_bounds._is_abandoned(pooled_raw))
+        with self.store.engine.connect() as fresh:
+            self.assertEqual(
+                fresh.execute(text("select count(*) from scope_owned_guard")).scalar_one(),
+                1,
+                "a scope timeout silently discarded another owner's committed write",
+            )
+        self.assertEqual(self.store.engine.pool.checkedout(), 0)
+
     def test_connect_and_dns_stall_is_bounded_and_late_connection_is_closed(self):
         self._timeout_patch("DATABASE_CONNECT_TIMEOUT_SECONDS", 0.3)
         entered, release = self.control.stall("connect")

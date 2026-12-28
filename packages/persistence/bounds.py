@@ -24,6 +24,7 @@ import math
 import threading
 import time
 
+from sqlalchemy import event
 from sqlalchemy.pool import QueuePool, SingletonThreadPool
 from sqlalchemy.pool.base import _ConnectionRecord
 
@@ -58,10 +59,11 @@ class _DatabaseScope:
     """One bounded dispatch owns all nested lifecycle work for a store block."""
 
     __slots__ = (
-        "deadline", "abandoned", "active_code", "active_raw", "active_owner", "raws",
+        "lock", "deadline", "abandoned", "active_code", "active_raw", "active_owner", "raws",
     )
 
     def __init__(self, deadline):
+        self.lock = threading.Lock()
         self.deadline = deadline
         self.abandoned = False
         self.active_code = None
@@ -69,9 +71,13 @@ class _DatabaseScope:
         self.active_owner = None
         self.raws = []
 
-    def track(self, raw):
+    def track_locked(self, raw):
         if raw is not None and not any(item is raw for item in self.raws):
             self.raws.append(raw)
+
+    def track(self, raw):
+        with self.lock:
+            self.track_locked(raw)
 
 
 _POOL_CLASSES = {}
@@ -221,9 +227,23 @@ class DatabaseBounds:
         self._install_dialect_methods()
         self._install_execution_context()
         engine._mjobs_database_bounds = self
+        event.listen(engine, "checkin", self._forget_scoped_checkin)
 
     def _active_scope(self):
         return getattr(self._worker_state, "scope", None)
+
+    def _forget_scoped_checkin(self, dbapi_connection, _connection_record):
+        # A connection returned to the pool is no longer owned by the scope
+        # that checked it out.  Later abandonment must never condemn or close
+        # a connection now held by another caller.
+        scope = self._active_scope()
+        if scope is None or dbapi_connection is None:
+            return
+        raw = _raw_connection(dbapi_connection)
+        with scope.lock:
+            if scope.abandoned or self._is_abandoned(raw):
+                return
+            scope.raws = [item for item in scope.raws if item is not raw]
 
     def run_bounded(self, fn, *, timeout=None):
         """Run store-owned database work through one bounded worker dispatch.
@@ -279,23 +299,30 @@ class DatabaseBounds:
             return result
 
         def abort_scope():
-            scope.abandoned = True
-            raw = scope.active_raw
-            owner = scope.active_owner
-            if raw is not None:
-                self._abandon(raw)
+            with scope.lock:
+                scope.abandoned = True
+                raw = scope.active_raw
+                owner = scope.active_owner
+                tracked = list(scope.raws)
+                if raw is not None:
+                    self._abandon(raw)
+                for item in tracked:
+                    self._abandon(item)
             if owner is not None:
                 self._detach_without_blocking_close(owner)
-            for tracked in list(scope.raws):
-                self._abandon(tracked)
 
         def late_cleanup(_result, _failure):
-            for tracked in list(scope.raws):
-                if self._is_abandoned(tracked):
-                    self._late_close(tracked)
+            with scope.lock:
+                abandoned = scope.abandoned
+                tracked = list(scope.raws)
+                if not abandoned:
+                    scope.raws = []
+            for item in tracked:
+                if abandoned or self._is_abandoned(item):
+                    self._late_close(item)
                 else:
                     try:
-                        tracked.close()
+                        item.close()
                     except BaseException:
                         pass
 
@@ -514,22 +541,26 @@ class DatabaseBounds:
         if scope is not None:
             cleanup = (silent or scope_cleanup
                        or code in {"DATABASE_RESET_TIMEOUT", "DATABASE_FINALIZE_TIMEOUT"})
-            if scope.abandoned:
-                if cleanup:
-                    return None
-                raise DatabaseOperationTimeout(scope.active_code or code)
-            if time.monotonic() >= scope.deadline and not cleanup:
-                raise DatabaseOperationTimeout(scope.active_code or code)
-            scope.active_code = code
-            scope.active_raw = raw
-            scope.active_owner = owner
-            scope.track(raw)
+            with scope.lock:
+                if scope.abandoned:
+                    if cleanup:
+                        return None
+                    raise DatabaseOperationTimeout(scope.active_code or code)
+                if time.monotonic() >= scope.deadline and not cleanup:
+                    raise DatabaseOperationTimeout(scope.active_code or code)
+                scope.active_code = code
+                scope.active_raw = raw
+                scope.active_owner = owner
+                scope.track_locked(raw)
             try:
                 result = invoke()
             finally:
-                scope.active_raw = None
-                scope.active_owner = None
-            if scope.abandoned:
+                with scope.lock:
+                    scope.active_raw = None
+                    scope.active_owner = None
+            with scope.lock:
+                abandoned = scope.abandoned
+            if abandoned:
                 if cleanup:
                     return None
                 raise DatabaseOperationTimeout(scope.active_code or code)
