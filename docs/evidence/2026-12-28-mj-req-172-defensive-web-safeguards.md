@@ -14,6 +14,15 @@
   fixture-guard commits (`tests/unit/test_dev_fixture_guard.py`,
   `tools/dev_fixture_guard.py`). The assigned base is an ancestor of both this
   candidate and the observed main.
+- Continuation verification: the assigned protected main object
+  `c12568c809948de3e22c791e58b0e5cd004dda6f` was present and became the
+  observed live main before continuation edits. Before publication, live
+  `origin/main` had advanced to `8cdb6f40857610f7ea06def7b647aec585210f02`
+  (four unrelated issue #136 commits: two evidence docs, one browser test, and
+  one unit test), and `git merge-tree --write-tree HEAD origin/main` produced
+  clean tree `903ace095cd734bda723343033d69552383d6ab8` with exit 0 and no
+  overlap with any changed path on this branch. No force-push or history
+  rewrite was used.
 - Candidate code head tested:
   `9763a2a0fdfe503a281387fb20076ead95ef9d70` (tree
   `3be59abdc2fb0f1157b090a9b2b6009d8dc61cf7`), followed only by this
@@ -58,8 +67,35 @@
    preview links must match the selected profile, job, preview, and
    `resume.pdf` path before review or generation is offered; otherwise the link
    is marked unavailable and generation stays disabled.
+8. `77614746c` — `fix(discovery): sanitize TestedRecruits listing text with
+   shared structured_text`: TestedRecruits pre-flattened listing descriptions
+   with a duplicate `_plain_text` helper that removed only
+   `script`/`style`/`noscript`/`template`, so active `iframe`/`object` fallback
+   text and `hidden`/`style="display:none"` content survived into both the raw
+   item and the normalized posting text. `_plain_text` now delegates to the
+   shared `structured_text` sanitizer while preserving its space-collapsed
+   style. A synthetic regression first failed with the iframe fallback sentinel
+   present in the raw and normalized description, then passed after the fix.
 
 ## Focused lock-matched validation (exact code candidate `9763a2a0f`)
+
+Continuation validation at exact code head
+`77614746c76268c44a1055db4188016424ec3792` (then followed only by this
+docs-only evidence update): the new TestedRecruits regression failed before
+the fix (`iframe fallback sentinel` present in both raw and normalized
+description) and passed after the fix; the combined TestedRecruits unit,
+TestedRecruits integration, focused #173 description and structured-text group
+passed `85 passed, 9 subtests passed`; an exact-head rerun of TestedRecruits
+unit/integration plus `test_job_description_active_embeds_173.py` passed
+`69 passed`; the focused #173 group passed `29 passed, 9 subtests passed`;
+the boundary group passed `147 passed, 122 subtests passed`; mounted
+`tests/browser/test_third_party_job_description_rendering_173.py` passed
+`1 passed`; lock-matched Vitest passed `7 files, 79 tests`; the protected
+`prepare-worker-python.ps1 -ExpectedHead 77614746c76268c44a1055db4188016424ec3792`
+check exited 0 with `No broken requirements found.`; `git diff --check` was
+clean; and `python -m tools.verification.commit_provenance --commit
+77614746c76268c44a1055db4188016424ec3792` returned PASS. Memory before runs
+remained above 8 GiB free physical and below 90% committed.
 
 Runs were headless, offline, synthetic, and sequential; no browser GUI/dialog,
 WSL, Docker, live-network probe, exploit, or full suite was used. Free physical
@@ -130,10 +166,11 @@ free and 90% committed boundaries preserved).
 - Deployed session-cookie attributes (`Secure`, `HttpOnly`, `SameSite`, `Path`,
   lifetime) and JavaScript invisibility of the Cloudflare Access cookie, plus
   deployed-host browser confirmation.
-- Hosted `CI / required`, PR CI secret scan, independent non-author review, and
-  publication remain pending; full suites, PostgreSQL/Redis/Docker/Compose
-  fixtures, and any separately requested pinned-Docker gitleaks diagnostic scan
-  are NOT_RUN.
+- Hosted `CI / required`, PR CI secret scan, and independent non-author review
+  on the final published head remain pending and must be confirmed on that
+  exact head; the branch was updated with an ordinary non-force push only.
+  Full suites, PostgreSQL/Redis/Docker/Compose fixtures, and any separately
+  requested pinned-Docker gitleaks diagnostic scan are NOT_RUN.
 - Canonical `CAPABILITY_MATRIX.json`, index/dashboard, issue #173 state,
   Project status, ready/queue/merge actions, and external submission remain
   unchanged. `MJ-REQ-172` stays `PARTIAL` until the owner supplies live-edge
