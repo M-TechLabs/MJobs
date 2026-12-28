@@ -62,7 +62,11 @@ class GuardedEntryPointTests(unittest.TestCase):
             stack.enter_context(patch.object(guard.ScriptDirectory,'from_config',return_value=script))
             stack.enter_context(patch.object(guard,'current_heads',side_effect=[['old'],['new']]))
             stack.enter_context(patch.object(guard,'workspace_anchor',side_effect=[anchor,after_anchor]))
-            stack.enter_context(patch.object(guard,'database_identity',return_value=identity))
+            if failure=='restored_identity':
+                stack.enter_context(patch.object(guard,'database_identity',
+                    side_effect=[identity,dict(identity,database_oid=99)]))
+            else:
+                stack.enter_context(patch.object(guard,'database_identity',return_value=identity))
             stack.enter_context(patch.object(guard,'observed_signature',return_value=observed))
             def upgrade(*args):
                 self.assertTrue((run/'receipt.consumed').exists())
@@ -82,8 +86,8 @@ class GuardedEntryPointTests(unittest.TestCase):
                 self.assertEqual(status,1); self.assertEqual(events,[])
                 self.assertTrue((run/'receipt.ready').exists())
 
-    def test_schema_or_workspace_validation_failure_never_provisions(self):
-        for failure in ('schema','workspace'):
+    def test_schema_workspace_or_restored_identity_validation_failure_never_provisions(self):
+        for failure in ('schema','workspace','restored_identity'):
             with self.subTest(failure=failure),tempfile.TemporaryDirectory() as directory:
                 status,events,run=self.exercise(directory,failure=failure)
                 self.assertEqual(status,1); self.assertEqual(events,['upgrade'])

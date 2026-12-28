@@ -50,6 +50,8 @@ class MigrationPolicyTests(unittest.TestCase):
                     patch.object(guard,'create_engine',return_value=engine), \
                     patch.object(guard,'current_heads',return_value=source), \
                     patch.object(guard,'workspace_anchor',return_value=None), \
+                    patch.object(guard,'database_identity',return_value={
+                        'system_identifier':'123','database':'mjobs_test','database_oid':42}), \
                     patch.object(guard,'fresh_empty',return_value=True), \
                     patch.object(guard,'validate_database') as validate, \
                     patch.object(guard.command,'upgrade') as upgrade:
@@ -267,13 +269,49 @@ class MigrationPolicyTests(unittest.TestCase):
         self.assertEqual(consumers,{'postgres','migrate'})
         self.assertNotIn('docker.sock',(root/'compose.yml').read_text())
 
+    def test_restored_identity_mismatch_after_upgrade_is_refused(self):
+        config=MagicMock(); script=MagicMock(); script.get_heads.return_value=['new']
+        script.walk_revisions.return_value=[type('Revision',(),{'revision':'old'})()]
+        engine=MagicMock()
+        from sqlalchemy.dialects.postgresql import dialect
+        engine.connect.return_value.__enter__.return_value.dialect=dialect()
+        source_identity={'system_identifier':'123','database':'mjobs_test','database_oid':42}
+        restored_identity=dict(source_identity,database_oid=99)
+        anchor={'id':'workspace','operation_mode':'PERSONAL','bound_at':'2026-10-17T00:00:00Z'}
+        with patch.object(guard.ScriptDirectory,'from_config',return_value=script), \
+                patch.object(guard,'create_engine',return_value=engine), \
+                patch.object(guard,'current_heads',side_effect=[['old'],['new']]), \
+                patch.object(guard,'workspace_anchor',return_value=anchor), \
+                patch.object(guard,'database_identity',side_effect=[source_identity,restored_identity]), \
+                patch.object(guard,'observed_signature',return_value=guard.required_signature()), \
+                patch.object(guard,'consume_receipt',return_value={}) as consume, \
+                patch.object(guard.command,'upgrade') as upgrade:
+            with self.assertRaisesRegex(guard.MigrationRefused,'Database identity changed'):
+                guard.migrate_guarded('synthetic-never-connected',config,
+                                      run_id='a'*32,nonce='b'*64)
+            consume.assert_called_once()
+            upgrade.assert_called_once()
+
+    def test_postvalidation_refuses_restored_database_identity_mismatch(self):
+        connection=MagicMock(); expected=guard.required_signature()
+        from sqlalchemy.dialects.postgresql import dialect
+        connection.dialect=dialect()
+        source_identity={'system_identifier':'123','database':'mjobs_test','database_oid':42}
+        restored_identity=dict(source_identity,database_oid=99)
+        with patch.object(guard,'current_heads',return_value=['target']), \
+                patch.object(guard,'database_identity',return_value=restored_identity), \
+                patch.object(guard,'observed_signature',return_value=expected), \
+                self.assertRaisesRegex(guard.MigrationRefused,'Database identity changed'):
+            guard.validate_database(connection,'target',None,
+                                    expected_identity=source_identity)
+
 
 class OfflineSequenceTests(unittest.TestCase):
     """Real host driver ordering; existing backup archive verifier, no Docker calls."""
-    def exercise(self, root, *, failure=None):
+    def exercise(self, root, *, failure=None, archive_name='archive'):
         from cli import guarded_migration as host
         from tests.unit.test_local_backup import LocalBackupTests
-        events=[]; archive=root/'archive'; source={'identity':{'database':'mjobs_test','database_oid':42,
+        events=[]; archive=root/archive_name; source={'identity':{'database':'mjobs_test','database_oid':42,
             'system_identifier':'123'},'heads':['old'],
             'anchor':{'id':'workspace','operation_mode':'PERSONAL','bound_at':'2026-10-17T00:00:00Z'}}
         pg={'container':'f'*64,'image':'sha256:'+'a'*64,
@@ -287,6 +325,10 @@ class OfflineSequenceTests(unittest.TestCase):
             if failure=='wrong_project': manifest['source_project']='different'
             (destination/'manifest.json').write_text(json.dumps(manifest))
             return manifest
+        def backup_run(*args,**kwargs):
+            if (failure=='staging' and args and args[0][:2]==['docker','cp']):
+                raise host.backup.BackupError('synthetic staging copy failure')
+            return b''
         def execute(*args,**kwargs):
             action=kwargs['action']; events.append(action)
             if 'version' in args: return b'pg_dump (PostgreSQL) 17.6\n'
@@ -312,12 +354,15 @@ class OfflineSequenceTests(unittest.TestCase):
                     (host,'_state',lambda *a,**k:copy.deepcopy(source)),
                     (host,'_exec',execute),(host.backup,'_config',lambda:{}),
                     (host.backup,'_service_states',lambda *a:dict(states)),
-                    (host.backup,'create_backup',create),(host.backup,'_run',lambda *a,**k:b''),
+                    (host.backup,'create_backup',create),(host.backup,'_run',backup_run),
                     (host.backup,'_compose',launch)):
                 stack.enter_context(patch.object(owner,name,value))
             stack.enter_context(patch.object(host.ScriptDirectory,'from_config',return_value=script))
+            if failure=='copy':
+                stack.enter_context(patch.object(host.shutil,'copyfile',
+                                                 side_effect=OSError('synthetic copy failure')))
             if failure:
-                with self.assertRaises((host.guard.MigrationRefused,host.backup.BackupError)):
+                with self.assertRaises((host.guard.MigrationRefused,host.backup.BackupError,OSError)):
                     host.run('synthetic',archive)
             else: self.assertEqual(host.run('synthetic',archive),archive)
         return events,archive
@@ -328,6 +373,19 @@ class OfflineSequenceTests(unittest.TestCase):
                 events,archive=self.exercise(Path(directory),failure=failure)
                 self.assertNotIn('launch',events)
                 if failure!='backup': self.assertTrue((archive/'database.dump').is_file())
+
+    def test_copy_failure_preserves_archive_and_retry_launches_once(self):
+        for failure in ('copy','staging'):
+            with self.subTest(failure=failure),tempfile.TemporaryDirectory() as directory:
+                root=Path(directory)
+                events,archive=self.exercise(root,failure=failure)
+                self.assertNotIn('launch',events)
+                self.assertNotIn('Publish one-use migration authorization',events)
+                self.assertTrue((archive/'database.dump').is_file())
+                retry_events,retry_archive=self.exercise(root,archive_name='retry-archive')
+                self.assertEqual(retry_events.count('launch'),1)
+                self.assertTrue(retry_archive.is_dir())
+                self.assertEqual(list(root.glob('.migration-snapshot-*')),[])
 
     def test_backup_native_verification_publish_then_launch_and_archive_retained(self):
         with tempfile.TemporaryDirectory() as directory:

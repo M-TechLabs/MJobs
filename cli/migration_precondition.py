@@ -242,11 +242,13 @@ def observed_signature(connection, required):
     return result
 
 
-def validate_database(connection, target, anchor):
+def validate_database(connection, target, anchor, *, expected_identity=None):
     connection.exec_driver_sql('SET TRANSACTION READ ONLY')
     connection.execute(text("SET LOCAL statement_timeout='15s'"))
     connection.execute(text("SET LOCAL lock_timeout='3s'"))
     if current_heads(connection) != [target]: raise MigrationRefused('Migration target not reached')
+    if expected_identity is not None and database_identity(connection) != expected_identity:
+        raise MigrationRefused('Database identity changed')
     required = required_signature()
     validate_signature(required, observed_signature(connection, required))
     if workspace_anchor(connection) != anchor: raise MigrationRefused('Workspace identity changed')
@@ -417,15 +419,19 @@ def migrate_guarded(admin_url, config, *, run_id=None, nonce=None):
             if source and (len(source)!=1 or script.get_revision(source[0]) is None
                            or source[0] not in {r.revision for r in script.walk_revisions()}):
                 raise MigrationRefused('Unknown migration source')
+            expected_identity=None
             if run_id is not None:
-                expected={'source_identity':database_identity(lock),'source_heads':source,'target_head':target,
+                expected_identity=database_identity(lock)
+                expected={'source_identity':expected_identity,'source_heads':source,'target_head':target,
                           'code_hash':code_hash(),'schema_hash':digest(required_signature()),'anchor':anchor}
                 consume_receipt(RUN_ROOT,run_id,nonce,expected)
             elif source!=[target] and (source or not fresh_empty(lock)):
                 raise MigrationRefused('Use the offline guarded migration command for this database')
+            if expected_identity is None:
+                expected_identity=database_identity(lock)
             lock.commit()
             if source!=[target]: command.upgrade(config,'head')
             with engine.connect() as check:
-                validate_database(check,target,anchor)
+                validate_database(check,target,anchor,expected_identity=expected_identity)
     finally:
         engine.dispose()
