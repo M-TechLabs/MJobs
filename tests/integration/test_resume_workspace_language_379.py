@@ -6,6 +6,7 @@ import os
 import tempfile
 import unittest
 from pathlib import Path
+import unicodedata
 
 from docx import Document
 from docx.oxml.ns import qn
@@ -382,6 +383,118 @@ class ResumeWorkspaceDocumentLanguageTests(ResumeWorkspaceLanguageFixture):
         self.assertEqual(revision["document_language"], "es")
         self.assertNotIn("source_language", revision)
         self.assert_document_language(self.client, revision["version"], "es")
+
+    def test_mixed_normalization_source_text_and_explicit_tags_survive_export_reopen(self):
+        mixed_name = "Ana " + unicodedata.normalize("NFD", "Íñiguez")
+        mixed_fact = (
+            "Administraci" + unicodedata.normalize("NFD", "ón")
+            + " de sistemas Linux; " + unicodedata.normalize("NFD", "Ñandú")
+            + " y " + unicodedata.normalize("NFC", "Compañía")
+        )
+        self.assertFalse(unicodedata.is_normalized("NFC", mixed_fact))
+        self.assertFalse(unicodedata.is_normalized("NFD", mixed_fact))
+        profile = self.store.profile("fixture")
+        profile["name"] = mixed_name
+        profile["facts"] = [
+            {
+                "id": fact["fact_id"],
+                "kind": fact["kind"],
+                "text": mixed_fact if fact["fact_id"] == "fact-es" else fact["text"],
+                "source": fact["source"],
+                "verified": fact["verified"],
+                "user_approved": fact["user_approved"],
+                "confidence": fact["confidence"],
+            }
+            for fact in profile["facts"]
+        ]
+        self.store.save_profile(profile)
+        self.profile = self.store.profile("fixture")
+
+        preview = self.client.post(
+            self.path + "/preview",
+            json=self.preview_body(source_language="es-MX", document_language="es"),
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        preview_data = preview.json()
+        self.assertIn(mixed_fact, preview_data["rendered_text"])
+        self.assertIn(mixed_name, preview_data["rendered_text"])
+        self.assertNotIn(
+            unicodedata.normalize("NFC", mixed_fact), preview_data["rendered_text"],
+        )
+        self.assertEqual(preview_data["source_language"], "es-mx")
+        self.assertEqual(preview_data["document_language"], "es")
+        self.assertEqual(preview_data["source_refs"]["language"], {
+            "source_language": "es-mx", "document_language": "es",
+        })
+        saved = self.client.put(
+            self.path,
+            json=self.save_body(
+                preview_data, "mixed-normalization-save",
+                source_language="es-MX", document_language="es",
+            ),
+        )
+        self.assertEqual(saved.status_code, 200, saved.text)
+        revision = saved.json()["workspace_revision"]
+        version = revision["version"]
+        expected = revision["rendered_text"]
+        self.assertIn(mixed_fact, expected)
+        self.assertIn(mixed_name, expected)
+        before = {}
+        for file_format in ("txt", "docx", "pdf"):
+            downloaded = self.client.get(f"{self.path}/versions/{version}/{file_format}")
+            self.assertEqual(downloaded.status_code, 200, downloaded.text)
+            before[file_format] = downloaded.content
+        self.assertEqual(before["txt"].decode("utf-8"), expected)
+        document = Document(io.BytesIO(before["docx"]))
+        self.assertEqual(
+            [paragraph.text for paragraph in document.paragraphs], expected.splitlines(),
+        )
+        for paragraph in document.paragraphs:
+            for run in paragraph.runs:
+                language = run._element.rPr.find(qn("w:lang"))
+                self.assertIsNotNone(language)
+                self.assertEqual(language.get(qn("w:val")), "es")
+        reader = PdfReader(io.BytesIO(before["pdf"]))
+        self.assertEqual(str(reader.trailer["/Root"]["/Lang"]), "es")
+        pdf_text = " ".join(page.extract_text() or "" for page in reader.pages)
+        self.assertEqual(pdf_text.split(), expected.split())
+
+        reopened_store = Store(self.store.url)
+        self.addCleanup(reopened_store.engine.dispose)
+        reopened_app = FastAPI()
+        reopened_app.include_router(create_resume_workspace_editor_router(reopened_store))
+        reopened_client = TestClient(reopened_app)
+        self.addCleanup(reopened_client.close)
+        history = reopened_client.get(self.path)
+        self.assertEqual(history.status_code, 200, history.text)
+        current = history.json()["current"]
+        self.assertEqual(current["version"], version)
+        self.assertEqual(current["source_language"], "es-mx")
+        self.assertEqual(current["document_language"], "es")
+        self.assertEqual(current["rendered_text"], expected)
+        self.assertIn(mixed_fact, current["rendered_text"])
+        self.assertIn(mixed_name, current["rendered_text"])
+        txt = reopened_client.get(f"{self.path}/versions/{version}/txt")
+        self.assertEqual(txt.status_code, 200, txt.text)
+        self.assertEqual(txt.content, before["txt"])
+        self.assertEqual(txt.content.decode("utf-8"), expected)
+        docx = reopened_client.get(f"{self.path}/versions/{version}/docx")
+        self.assertEqual(docx.status_code, 200, docx.text)
+        document = Document(io.BytesIO(docx.content))
+        self.assertEqual(
+            [paragraph.text for paragraph in document.paragraphs], expected.splitlines(),
+        )
+        for paragraph in document.paragraphs:
+            for run in paragraph.runs:
+                language = run._element.rPr.find(qn("w:lang"))
+                self.assertIsNotNone(language)
+                self.assertEqual(language.get(qn("w:val")), "es")
+        pdf = reopened_client.get(f"{self.path}/versions/{version}/pdf")
+        self.assertEqual(pdf.status_code, 200, pdf.text)
+        reader = PdfReader(io.BytesIO(pdf.content))
+        self.assertEqual(str(reader.trailer["/Root"]["/Lang"]), "es")
+        pdf_text = " ".join(page.extract_text() or "" for page in reader.pages)
+        self.assertEqual(pdf_text.split(), expected.split())
 
     def test_changed_removed_and_added_language_with_same_request_id_conflict(self):
         spanish_preview = self.client.post(

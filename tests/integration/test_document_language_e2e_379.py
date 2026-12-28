@@ -3,6 +3,7 @@ from copy import deepcopy
 import hashlib
 import os
 import tempfile
+import unicodedata
 import unittest
 from io import BytesIO
 from pathlib import Path
@@ -291,6 +292,110 @@ class DocumentLanguageEndToEndTests(unittest.TestCase):
         self.assertEqual(resume_after["id"], resume_before["id"])
         self.assertEqual(resume_after["generation_context"], resume_before["generation_context"])
         self.assert_spanish_artifacts([resume_after], client=reopened_client)
+
+    def test_mixed_normalization_source_text_and_explicit_tags_survive_export_reopen(self):
+        mixed_name = "Ana " + unicodedata.normalize("NFD", "Íñiguez")
+        mixed_fact = (
+            "Python; Administraci" + unicodedata.normalize("NFD", "ón")
+            + " de sistemas Linux; " + unicodedata.normalize("NFD", "Ñandú")
+            + " y " + unicodedata.normalize("NFC", "Compañía")
+        )
+        self.assertFalse(unicodedata.is_normalized("NFC", mixed_fact))
+        self.assertFalse(unicodedata.is_normalized("NFD", mixed_fact))
+        profile = deepcopy(PROFILE)
+        profile["name"] = mixed_name
+        profile["facts"][0] = {**profile["facts"][0], "text": mixed_fact}
+        self.store.save_profile(profile)
+
+        response = self.prepare_request(
+            "mixed-normalization-reopen-export",
+            source_language="es-MX", document_language="es",
+        )
+        self.assertEqual(response.status_code, 202, response.text)
+        result = execute_operation(response.json()["operation_id"])
+        self.assertEqual(result["status"], "COMPLETED", result)
+        before = self.documents()
+        self.assertEqual({row["kind"] for row in before}, {"resume", "cover-letter"})
+        outputs_before = {}
+        for row in before:
+            with self.subTest(kind=row["kind"]):
+                context = row["generation_context"]
+                self.assertEqual(context["source_language"], "es-mx")
+                self.assertEqual(context["document_language"], "es")
+                self.assertIn(mixed_fact, row["preview_text"])
+                self.assertIn(mixed_name, row["preview_text"])
+                for file_format in ("txt", "docx", "pdf"):
+                    downloaded = self.client.get(
+                        f"/profiles/fixture/documents/{row['id']}/{file_format}",
+                    )
+                    self.assertEqual(downloaded.status_code, 200, downloaded.text)
+                    outputs_before[(row["id"], file_format)] = downloaded.content
+                    self.assertEqual(
+                        hashlib.sha256(downloaded.content).hexdigest(),
+                        row["sha256"][file_format],
+                    )
+                text = outputs_before[(row["id"], "txt")].decode("utf-8")
+                self.assertIn(mixed_fact, text)
+                self.assertIn(mixed_name, text)
+                self.assertNotIn(unicodedata.normalize("NFC", mixed_fact), text)
+                docx = Document(BytesIO(outputs_before[(row["id"], "docx")]))
+                docx_text = "\n".join(paragraph.text for paragraph in docx.paragraphs)
+                self.assertEqual(text.rstrip("\n"), docx_text)
+                self.assertIn(mixed_fact, docx_text)
+                self.assertIn(mixed_name, docx_text)
+                for paragraph in docx.paragraphs:
+                    for run in paragraph.runs:
+                        language = run._element.rPr.find(qn("w:lang"))
+                        self.assertIsNotNone(language)
+                        self.assertEqual(language.get(qn("w:val")), "es")
+                pdf = PdfReader(BytesIO(outputs_before[(row["id"], "pdf")]))
+                self.assertEqual(str(pdf.trailer["/Root"]["/Lang"]), "es")
+                pdf_text = " ".join(page.extract_text() or "" for page in pdf.pages)
+                self.assertEqual(text.split(), pdf_text.split())
+
+        reopened_store = Store(self.store.url)
+        self.addCleanup(reopened_store.engine.dispose)
+        reopened_client = TestClient(create_app(
+            reopened_store, self.origin, self.root, operation_mode="FIXTURE",
+        ))
+        self.addCleanup(reopened_client.close)
+        reopened = reopened_client.get(
+            f"/profiles/fixture/applications/{self.application_id}/documents",
+        )
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        reopened_rows = reopened.json()["documents"]
+        self.assertEqual(
+            [(row["id"], row["kind"], row["version"], row["sha256"]) for row in reopened_rows],
+            [(row["id"], row["kind"], row["version"], row["sha256"]) for row in before],
+        )
+        for row in reopened_rows:
+            with self.subTest(reopened_kind=row["kind"]):
+                context = row["generation_context"]
+                self.assertEqual(context["source_language"], "es-mx")
+                self.assertEqual(context["document_language"], "es")
+                self.assertIn(mixed_fact, row["preview_text"])
+                self.assertIn(mixed_name, row["preview_text"])
+                for file_format in ("txt", "docx", "pdf"):
+                    downloaded = reopened_client.get(
+                        f"/profiles/fixture/documents/{row['id']}/{file_format}",
+                    )
+                    self.assertEqual(downloaded.status_code, 200, downloaded.text)
+                    self.assertEqual(
+                        downloaded.content,
+                        outputs_before[(row["id"], file_format)],
+                    )
+                text = outputs_before[(row["id"], "txt")].decode("utf-8")
+                self.assertIn(mixed_fact, text)
+                self.assertIn(mixed_name, text)
+                docx = Document(BytesIO(outputs_before[(row["id"], "docx")]))
+                self.assertIn(
+                    mixed_fact,
+                    "\n".join(paragraph.text for paragraph in docx.paragraphs),
+                )
+                pdf = PdfReader(BytesIO(outputs_before[(row["id"], "pdf")]))
+                self.assertEqual(str(pdf.trailer["/Root"]["/Lang"]), "es")
+                pdf_text = " ".join(page.extract_text() or "" for page in pdf.pages)
+                self.assertEqual(text.split(), pdf_text.split())
 
 
 if __name__ == "__main__":
