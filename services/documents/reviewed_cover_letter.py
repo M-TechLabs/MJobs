@@ -548,6 +548,7 @@ def materialize_reviewed_preview(
         "length": preview["length"],
         "source_fact_fingerprints": source_fact_fingerprints,
         "company_claims": preview.get("company_claims", []),
+        "provenance_schema": 1,
     }
     if preferred_fact_ids is not None:
         context["ai_selected_fact_ids"] = list(preferred_fact_ids)
@@ -702,10 +703,31 @@ def materialize_reviewed_preview(
                 if len(existing) != 1 or existing[0]["id"] != document_id:
                     raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_VERSION_CONFLICT")
                 saved = dict(existing[0])
-                saved_context = saved.get("generation_context") or {}
-                if (saved_context.get("approval_request_id") != request_id
+                saved_context = saved.get("generation_context")
+                if (not isinstance(saved_context, dict)
+                        or saved_context.get("review_status") != "APPROVED"
+                        or saved_context.get("approval_request_id") != request_id
                         or saved_context.get("reviewed_preview_sha256") != preview_sha256):
                     raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_VERSION_CONFLICT")
+                try:
+                    saved_fingerprints = expected_source_fact_fingerprints(
+                        profile, saved.get("fact_ids"),
+                    )
+                except ValueError:
+                    raise ReviewedCoverLetterError(
+                        "COVER_LETTER_REVIEW_CONTENT_CHANGED",
+                    ) from None
+                saved_claims = saved_letter_claim_sources({
+                    **saved, "profile_id": application["profile_id"],
+                })
+                if (saved_context.get("provenance_schema") != 1
+                        or saved_context.get("source_fact_fingerprints")
+                        != saved_fingerprints
+                        or saved_claims is None
+                        or saved_context.get("company_claims") != saved_claims):
+                    raise ReviewedCoverLetterError(
+                        "COVER_LETTER_REVIEW_CONTENT_CHANGED",
+                    )
                 _validate_saved_artifacts(output_dir, application_id, saved)
                 _safe_rmtree(staging, boundary_root=application_root)
                 return _result(saved, replayed=True)
@@ -765,8 +787,15 @@ def resolve_reviewed_cover_letter(
     if len(rows) != 1 or rows[0]["id"] != document_id:
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_SELECTION_INVALID")
     row = dict(rows[0])
-    context = row.get("generation_context") or {}
-    if (context.get("review_status") != "APPROVED"
+    raw_context = row.get("generation_context")
+    if raw_context is None:
+        context = {}
+    elif isinstance(raw_context, dict):
+        context = raw_context
+    else:
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_SELECTION_STALE")
+    if (context.get("provenance_schema") != 1
+            or context.get("review_status") != "APPROVED"
             or context.get("base_document_version") != application["document_version"]
             or context.get("profile_id") != application["profile_id"]
             or context.get("profile_version") != profile["version"]

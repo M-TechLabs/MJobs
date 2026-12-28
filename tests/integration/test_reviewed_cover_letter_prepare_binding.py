@@ -42,6 +42,7 @@ from services.documents.cover_letter_preview import (
     cover_letter_preview_fingerprint,
 )
 from services.documents.generate import prepare
+from services.documents.history import application_documents
 from services.documents.reviewed_cover_letter import materialize_reviewed_preview
 from tests.integration.test_spine import PROFILE
 
@@ -995,6 +996,93 @@ class ReviewedCoverLetterPrepareBindingTests(unittest.TestCase):
             self.store.application(self.application_id)["document_version"],
             base["document_version"],
         )
+
+    def test_reviewed_provenance_survives_reopen_and_refuses_malformed_context(self):
+        self._attach_generated_reviewed_context()
+        approved, base, profile = self._approve(
+            request_id="reviewed-cover-letter-reopen", style="warm",
+        )
+        self.assertEqual(approved.status_code, 201, approved.text)
+        reviewed = approved.json()
+        with self.store.engine.connect() as connection:
+            saved = dict(connection.execute(select(m.documents).where(
+                m.documents.c.id == reviewed["document_id"],
+            )).mappings().one())
+        original_context = deepcopy(saved["generation_context"])
+        self.assertEqual(original_context["provenance_schema"], 1)
+        self.assertTrue(original_context["company_claims"])
+        before_text = next(
+            row for row in application_documents(
+                self.store, self.application_id, self.output,
+            )
+            if row["id"] == reviewed["document_id"]
+        )["preview_text"]
+
+        url = str(self.store.engine.url)
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(url)
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.output,
+            operation_mode="FIXTURE",
+        ))
+        reopened = {
+            row["id"]: row for row in application_documents(
+                self.store, self.application_id, self.output,
+            )
+        }
+        letter = reopened[reviewed["document_id"]]
+        self.assertIsNone(letter["preview_error"])
+        self.assertEqual(letter["preview_text"], before_text)
+        self.assertEqual(
+            letter["company_claims"], original_context["company_claims"],
+        )
+        self.assertEqual(
+            letter["generation_context"]["source_fact_fingerprints"],
+            original_context["source_fact_fingerprints"],
+        )
+        self.assertEqual(
+            letter["generation_context"]["company_claims"],
+            original_context["company_claims"],
+        )
+
+        malformed_contexts = [
+            ("context-string", "malformed"),
+            ("job-snapshot-string", {
+                **original_context, "job_snapshot": "malformed",
+            }),
+            ("company-claims-string", {
+                **original_context, "company_claims": "malformed",
+            }),
+            ("provenance-schema-missing", {
+                key: value for key, value in original_context.items()
+                if key != "provenance_schema"
+            }),
+        ]
+        for label, context in malformed_contexts:
+            with self.subTest(case=label):
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.documents).where(
+                        m.documents.c.id == saved["id"],
+                    ).values(generation_context=context))
+                refused = self._reprepare(reviewed, base, profile)
+                self.assertEqual(refused.status_code, 422, refused.text)
+                self.assertEqual(
+                    refused.json()["detail"]["code"],
+                    "COVER_LETTER_REVIEW_SELECTION_STALE",
+                )
+                self.assertEqual(
+                    self.store.application(self.application_id)["document_version"],
+                    base["document_version"],
+                )
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.documents).where(
+                m.documents.c.id == saved["id"],
+            ).values(generation_context=original_context))
+        promoted = self._reprepare(reviewed, base, profile)
+        self.assertEqual(promoted.status_code, 200, promoted.text)
+        self.assertEqual(promoted.json()["document_version"], reviewed["version"])
 
     def test_approval_replay_is_idempotent_but_competing_request_conflicts(self):
         approved, base, _profile = self._approve()

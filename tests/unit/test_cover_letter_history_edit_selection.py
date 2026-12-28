@@ -320,6 +320,76 @@ class CoverLetterHistoryEditSelectionTests(unittest.TestCase):
         self.assertIsNone(edited["preview_text"])
         self.assertIsNotNone(edited["preview_error"])
 
+    def test_malformed_saved_reviewed_provenance_shapes_fail_history_readback(self):
+        body = self._preview_body(length="very short")
+        preview_response = self.client.post(
+            f"/profiles/fixture/jobs/{self.job['id']}/cover-letter-preview",
+            json=body,
+        )
+        self.assertEqual(
+            preview_response.status_code, 200, preview_response.text,
+        )
+        edited_text = preview_response.json()["preview_text"] + "\n\nPython"
+        approval = self._review(
+            edited_text=edited_text, body=body,
+            request_id="history-edit-malformed-provenance",
+        )
+        self.assertEqual(approval.status_code, 201, approval.text)
+        with self.store.engine.connect() as connection:
+            saved = dict(connection.execute(select(m.documents).where(
+                m.documents.c.id == approval.json()["document_id"],
+            )).mappings().one())
+        original_context = deepcopy(saved["generation_context"])
+        cases = [
+            ("context-string", "malformed"),
+            ("context-list", []),
+            ("job-snapshot-string", {**original_context, "job_snapshot": "malformed"}),
+            ("job-snapshot-null", {**original_context, "job_snapshot": None}),
+            ("job-snapshot-list", {**original_context, "job_snapshot": []}),
+            ("job-snapshot-missing", {
+                key: value for key, value in original_context.items()
+                if key != "job_snapshot"
+            }),
+            ("story-refs-string", {**original_context, "story_refs": "malformed"}),
+            ("fingerprints-string", {
+                **original_context, "source_fact_fingerprints": "malformed",
+            }),
+            ("fingerprints-missing", {
+                key: value for key, value in original_context.items()
+                if key != "source_fact_fingerprints"
+            }),
+            ("company-claims-string", {
+                **original_context, "company_claims": "malformed",
+            }),
+            ("company-claims-missing", {
+                key: value for key, value in original_context.items()
+                if key != "company_claims"
+            }),
+            ("provenance-schema-missing", {
+                key: value for key, value in original_context.items()
+                if key != "provenance_schema"
+            }),
+            ("provenance-schema-wrong", {
+                **original_context, "provenance_schema": 2,
+            }),
+        ]
+        for label, context in cases:
+            with self.subTest(case=label):
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.documents).where(
+                        m.documents.c.id == saved["id"],
+                    ).values(generation_context=context))
+                documents = application_documents(
+                    self.store, self.application_id, self.output,
+                )
+                edited = self._letter(documents, 2)
+                self.assertIsNone(edited["preview_text"])
+                self.assertIsNotNone(edited["preview_error"])
+                download = self.client.get(
+                    f"/profiles/fixture/documents/{saved['id']}/txt",
+                )
+                self.assertEqual(download.status_code, 409, download.text)
+
 
 if __name__ == "__main__":
     unittest.main()
