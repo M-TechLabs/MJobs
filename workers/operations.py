@@ -18,6 +18,9 @@ from services.automation.queue_pause import (
     typed_route_profile_is_stale,
 )
 from packages.domain.operation_types import validate_operation_type
+from packages.domain.operation_errors import (
+    OPERATION_ERROR_CATEGORIES, operation_error_category,
+)
 from packages.persistence import models as m
 from packages.persistence.store import now, identity
 from services.audit_history import record_application_preparation_event
@@ -64,6 +67,16 @@ CATEGORIES = tuple(CATEGORY_LIMITS)
 MAX_ATTEMPTS = 3
 INLINE_KINDS = ("AI_EVALUATE", "RESUME_EXTRACT", "UPLOADED_RESUME_COMPARE", "MANUAL_AUTH")
 NON_RETRYABLE_KINDS = frozenset({"BROWSER_COLLECTION_DIAGNOSTIC"})
+
+
+def _saved_error_category(row):
+    """Retain a previously saved canonical failure category for Activity readback."""
+    metadata = row["recovery_metadata"] if row is not None else None
+    if isinstance(metadata, dict):
+        category = metadata.get("error_category")
+        if type(category) is str and category in OPERATION_ERROR_CATEGORIES:
+            return category
+    return operation_error_category(row["error"] if row is not None else None)
 
 
 class _CancellationCommit:
@@ -917,6 +930,9 @@ def retry_dead_letter(store, operation_id):
                   "current_step": "RETRYING", "completed_at": None,
                   "retry_count": row["retry_count"] + 1,
                   "recovery_metadata": {"action": "RETRY"}}
+        saved_category = _saved_error_category(row)
+        if saved_category is not None:
+            values["recovery_metadata"]["error_category"] = saved_category
         changed = connection.execute(update(m.operations).where(
             m.operations.c.id == operation_id,
             m.operations.c.state == "DEAD_LETTERED").values(**values))
@@ -945,6 +961,9 @@ def discard_dead_letter(store, operation_id):
                   "lease_expires_at": None, "updated_at": timestamp,
                   "completed_at": timestamp, "current_step": "FINALIZING",
                   "recovery_metadata": {"action": "MANUAL_REVIEW"}}
+        saved_category = _saved_error_category(row)
+        if saved_category is not None:
+            values["recovery_metadata"]["error_category"] = saved_category
         changed = connection.execute(update(m.operations).where(
             m.operations.c.id == operation_id,
             m.operations.c.state == "DEAD_LETTERED").values(**values))
@@ -1016,6 +1035,9 @@ def recover_expired(store):
                 'next_attempt_at': None,
                 'recovery_metadata': {'action': 'NONE' if state == 'COMPLETED'
                     else 'RESUME' if state == 'QUEUED' else 'MANUAL_REVIEW'}}
+            saved_category = _saved_error_category(row)
+            if saved_category is not None and state not in {'COMPLETED', 'CANCELLED'}:
+                values['recovery_metadata']['error_category'] = saved_category
             if state == 'DEAD_LETTERED':
                 values['dead_lettered_at'] = timestamp
             if state == 'COMPLETED':
@@ -1119,6 +1141,10 @@ def recover_expired(store):
                               retry_count=row['retry_count'] + 1)
             if result_saved:
                 values.update(cancel_requested=False, recovery_metadata={"action": "NONE"})
+            saved_category = _saved_error_category(row)
+            if saved_category is not None and state not in {"COMPLETED", "CANCELLED"}:
+                values["recovery_metadata"] = {
+                    **values["recovery_metadata"], "error_category": saved_category}
             if state in {"COMPLETED", "CANCELLED", "FAILED", "BLOCKED", "DEAD_LETTERED"}:
                 values["completed_at"] = timestamp
                 if state == "COMPLETED":
