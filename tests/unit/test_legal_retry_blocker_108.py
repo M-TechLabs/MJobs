@@ -286,3 +286,60 @@ def test_same_version_duplicate_current_fact_identifier_blocks_retry():
         ),
     )
     assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_intermediate_fork_resolved_to_one_current_source_blocks_retry():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "intermediate-fork-resolved"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(
+                id="row-v2-legacy", version="v2", fact_id="row-v1-python",
+            ),
+            _fact_row(id="row-v2-logical", version="v2", fact_id="python"),
+            _fact_row(id="row-v3-python", version="v3", fact_id="python"),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_intermediate_fork_with_withdrawn_branch_blocks_retry():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "intermediate-fork-withdrawn"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(
+                id="row-v2-legacy", version="v2", fact_id="row-v1-python",
+            ),
+            _fact_row(id="row-v2-logical", version="v2", fact_id="python"),
+            _fact_row(id="row-v3-python", version="v3", fact_id="python"),
+            _fact_row(
+                id="row-v3-legacy", version="v3", fact_id="row-v2-legacy",
+                user_approved=False,
+            ),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_intermediate_fork_all_approved_distinct_candidates_keeps_retryable():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v2", "contact": {}},
+        operation_params={"request_id": "intermediate-fork-idempotent"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(id="row-v2-python", version="v2", fact_id="python"),
+            _fact_row(
+                id="row-v2-legacy", version="v2", fact_id="row-v1-python",
+            ),
+        ),
+    )
+    assert blocker is None
