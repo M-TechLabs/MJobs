@@ -19,6 +19,7 @@ export type OperationProgressRecord = {
   next_attempt_at?: string | null;
   retry_count?: number | null;
   recovery_summary?: string | null;
+  error_category?: string | null;
   preparation_priority?: { tier: number; effective_tier: number; queue_priority: string;
     enqueued_at: string; aging_interval_seconds: number; basis: string;
     timestamp_source?: string; timestamp_kind?: string; timestamp_state?: string } | null;
@@ -74,6 +75,24 @@ const RECOVERY_SUMMARIES: Record<string, string> = {
   RESUMED_AFTER_RESTART: 'The operation resumed after an interruption.',
   RETRY_BLOCKED: 'Retry is blocked pending review.',
   SAFE_TO_RETRY: 'A safe retry is available.',
+};
+
+const ERROR_SUMMARIES: Record<string, string> = {
+  NETWORK_ERROR: 'The network connection failed.',
+  RATE_LIMITED: 'The source rate limit was reached.',
+  SOURCE_CHANGED: 'The source changed.',
+  SOURCE_BLOCKED: 'The source blocked the request.',
+  AUTH_REQUIRED: 'Sign-in is required.',
+  CAPTCHA_REQUIRED: 'A CAPTCHA requires your attention.',
+  ATS_UNSUPPORTED: 'The application system is not supported.',
+  FORM_CHANGED: 'The application form changed.',
+  FIELD_UNKNOWN: 'An application field needs review.',
+  UPLOAD_FAILED: 'A document upload failed.',
+  VALIDATION_FAILED: 'Validation failed.',
+  JOB_CLOSED: 'The job is closed.',
+  SUBMISSION_UNCONFIRMED: 'Submission could not be confirmed.',
+  AI_ERROR: 'The AI operation failed.',
+  DOCUMENT_ERROR: 'Document preparation failed.',
 };
 
 const SAFE_STEPS: Record<string, string> = {
@@ -260,6 +279,9 @@ function OperationCard({ operation, jobLabels, profileId, diagnosticRequest }: {
     && TERMINAL_COLLECTION_STATES.has(stateCode)
     ? collectionBudget(operation.collection_budget) : null;
   const needsAttention = state.tone === 'attention';
+  const category = operation.error_category;
+  const errorSummary = typeof category === 'string' && Object.hasOwn(ERROR_SUMMARIES, category)
+    ? ERROR_SUMMARIES[category] : null;
 
   return <article className="activity-operation-card" aria-label={`${operationTypeLabel(operation.operation_type)} operation`}>
     <div className="activity-operation-card-head">
@@ -278,6 +300,7 @@ function OperationCard({ operation, jobLabels, profileId, diagnosticRequest }: {
     </div>
 
     {needsAttention && <p role="alert" className="error-text">This operation needs attention. Review the recovery summary before taking action.</p>}
+    {needsAttention && errorSummary && <p><strong>Reason:</strong> {errorSummary}</p>}
     {stateCode === 'RECOVERED' && <p role="status">The saved operation state was recovered.</p>}
 
     <p>Current step: <strong>{operationStepLabel(operation.current_step)}</strong></p>
