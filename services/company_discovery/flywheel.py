@@ -363,7 +363,7 @@ def _search_provenance(candidate, provider, selected, rejected, attempted=False)
 
 def _recover_saved_strategy_decision(
     store, *, previous_decision, operation_id, preserve_source_id,
-    monitored_operation,
+    monitored_operation, profile_id=None, profile_version=None,
 ):
     """Recover a prior source selection from existing persisted metadata."""
     if previous_decision is not None:
@@ -421,36 +421,47 @@ def _recover_saved_strategy_decision(
 
         def approved_successor(source_id, company_id):
             current_id = source_id
+            current = load_source(current_id)
             seen = {source_id}
-            for _ in range(5):
+            for depth in range(6):
                 rows = connection.execute(select(m.audit.c.payload).where(
                     m.audit.c.entity_id == current_id,
                     m.audit.c.action == "COMPANY_SOURCE_MIGRATION_APPROVED",
                 ).order_by(
                     m.audit.c.timestamp.desc(), m.audit.c.id.desc(),
                 )).mappings().all()
-                successor, successor_id = None, None
+                if not rows:
+                    if current_id == source_id:
+                        return None, "none"
+                    if current is not None and current["enabled"]:
+                        return current, "approved"
+                    return None, "invalid"
+                if depth == 5:
+                    return None, "invalid"
+                successor_id = None
                 for row in rows:
                     payload = row["payload"]
                     if not isinstance(payload, dict):
                         continue
+                    if payload.get("company_source_id") not in (None, current_id):
+                        continue
                     replacement_id = payload.get("replacement_source_id")
                     if (not isinstance(replacement_id, str) or not replacement_id
-                            or replacement_id in seen
-                            or payload.get("company_source_id") not in (None, current_id)):
+                            or replacement_id in seen):
+                        if isinstance(replacement_id, str) and replacement_id in seen:
+                            return None, "invalid"
                         continue
-                    candidate = load_source(replacement_id)
-                    if (candidate is None or candidate["company_id"] != company_id):
-                        continue
-                    successor, successor_id = candidate, replacement_id
+                    successor_id = replacement_id
                     break
-                if successor is None:
-                    return None, None
+                if successor_id is None:
+                    return None, "invalid"
+                successor = load_source(successor_id)
+                if (successor is not None
+                        and successor["company_id"] != company_id):
+                    return None, "invalid"
                 seen.add(successor_id)
-                if successor["enabled"]:
-                    return successor, successor_id
-                current_id = successor_id
-            return None, None
+                current, current_id = successor, successor_id
+            return None, "invalid"
 
         contexts = []
 
@@ -491,7 +502,9 @@ def _recover_saved_strategy_decision(
                 return
             if source is not None and metadata is not None:
                 if metadata_matches(metadata, source):
-                    successor, _ = approved_successor(source_id, expected_company)
+                    successor, approval = approved_successor(source_id, expected_company)
+                    if approval == "invalid":
+                        return
                     if successor is not None:
                         decision = saved_decision_from_source_metadata(
                             successor, confirmed_source=successor,
@@ -513,7 +526,9 @@ def _recover_saved_strategy_decision(
                             source=source,
                         ))
                     return
-                successor, _ = approved_successor(source_id, expected_company)
+                successor, approval = approved_successor(source_id, expected_company)
+                if approval == "invalid":
+                    return
                 if (successor is not None
                         and metadata_matches(metadata, successor)):
                     decision = saved_decision_from_source_metadata(
@@ -526,7 +541,9 @@ def _recover_saved_strategy_decision(
                         ))
                 return
             if source is not None:
-                successor, _ = approved_successor(source_id, expected_company)
+                successor, approval = approved_successor(source_id, expected_company)
+                if approval == "invalid":
+                    return
                 if successor is not None:
                     decision = saved_decision_from_source_metadata(
                         successor, confirmed_source=successor,
@@ -548,7 +565,9 @@ def _recover_saved_strategy_decision(
                         source=source,
                     ))
                 return
-            successor, _ = approved_successor(source_id, expected_company)
+            successor, approval = approved_successor(source_id, expected_company)
+            if approval == "invalid":
+                return
             if successor is not None:
                 decision = saved_decision_from_source_metadata(
                     successor, confirmed_source=successor,
@@ -579,11 +598,29 @@ def _recover_saved_strategy_decision(
                 monitoring_snapshot = stored_snapshot
 
         request_id = params.get("discovery_request_id")
+        scope_profile_id = (
+            profile_id if isinstance(profile_id, str) and profile_id else None
+        )
+        if scope_profile_id is None:
+            candidate_profile_id = params.get("profile_id")
+            if isinstance(candidate_profile_id, str) and candidate_profile_id:
+                scope_profile_id = candidate_profile_id
+        scope_profile_version = (
+            profile_version
+            if isinstance(profile_version, str) and profile_version else None
+        )
+        if scope_profile_version is None:
+            candidate_profile_version = params.get("profile_version")
+            if (isinstance(candidate_profile_version, str)
+                    and candidate_profile_version):
+                scope_profile_version = candidate_profile_version
         if isinstance(request_id, str) and request_id:
             request = connection.execute(select(
                 m.company_discovery_requests.c.company_id,
                 m.company_discovery_requests.c.company_source_id,
                 m.company_discovery_requests.c.source_snapshot,
+                m.company_discovery_requests.c.profile_id,
+                m.company_discovery_requests.c.profile_version,
             ).where(
                 m.company_discovery_requests.c.id == request_id,
             )).mappings().one_or_none()
@@ -593,11 +630,19 @@ def _recover_saved_strategy_decision(
                     request_company_id if isinstance(request_company_id, str)
                     and request_company_id else None
                 )
-                consider(
-                    "request", request["company_source_id"],
-                    request["source_snapshot"],
-                    request_company_id=request_company_id,
+                profile_allowed = (
+                    request["profile_id"] == scope_profile_id
+                    and (
+                        scope_profile_version is None
+                        or request["profile_version"] == scope_profile_version
+                    )
                 )
+                if profile_allowed:
+                    consider(
+                        "request", request["company_source_id"],
+                        request["source_snapshot"],
+                        request_company_id=request_company_id,
+                    )
 
         if monitoring_id:
             consider("monitoring", monitoring_id, monitoring_snapshot)
@@ -704,6 +749,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
         store, previous_decision=previous_decision, operation_id=operation_id,
         preserve_source_id=preserve_source_id,
         monitored_operation=monitored_operation,
+        profile_id=profile_id, profile_version=profile_version,
     )
     initial_authorization = check()
     acquired_page = None
