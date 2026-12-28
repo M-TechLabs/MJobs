@@ -201,16 +201,28 @@ def run(project, archive):
         guard.require_private_archive(archive)
         if verified_archive()['files']['database.dump']!=expected_dump:
             raise guard.MigrationRefused('Backup changed before migration launch')
-        execute('mv','-T','--',destination+'/receipt.pending',destination+'/receipt.ready',
-              action='Publish one-use migration authorization')
-        with tempfile.TemporaryFile(mode='w+b',dir=snapshot) as request:
-            request.write(json.dumps({'nonce':nonce}).encode()); request.seek(0)
-            # Last ownership check applies to the actual launch as well as support execs.
-            if inspect_service(project,'migrate',environment)!=migration:
-                raise guard.MigrationRefused('Migration service changed before launch')
-            backup._compose(project,'run','--rm','--no-deps','--pull','never','-T','migrate',
-                            'python','-m','cli.provision_database','--migration-run',run_id,
-                            environment=environment,stdin=request,timeout=600,action='Run guarded database migration')
+        published=False; launched=False
+        try:
+            execute('mv','-T','--',destination+'/receipt.pending',destination+'/receipt.ready',
+                  action='Publish one-use migration authorization')
+            published=True
+            with tempfile.TemporaryFile(mode='w+b',dir=snapshot) as request:
+                request.write(json.dumps({'nonce':nonce}).encode()); request.seek(0)
+                # Last ownership check applies to the actual launch as well as support execs.
+                if inspect_service(project,'migrate',environment)!=migration:
+                    raise guard.MigrationRefused('Migration service changed before launch')
+                launched=True
+                backup._compose(project,'run','--rm','--no-deps','--pull','never','-T','migrate',
+                                'python','-m','cli.provision_database','--migration-run',run_id,
+                                environment=environment,stdin=request,timeout=600,action='Run guarded database migration')
+        except Exception:
+            if published and not launched:
+                try:
+                    execute('mv','-T','--',destination+'/receipt.ready',destination+'/receipt.pending',
+                          action='Withdraw unpublished migration authorization')
+                except Exception:
+                    pass
+            raise
     return archive
 
 

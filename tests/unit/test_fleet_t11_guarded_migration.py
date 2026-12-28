@@ -308,7 +308,7 @@ class MigrationPolicyTests(unittest.TestCase):
 
 class OfflineSequenceTests(unittest.TestCase):
     """Real host driver ordering; existing backup archive verifier, no Docker calls."""
-    def exercise(self, root, *, failure=None, archive_name='archive'):
+    def exercise(self, root, *, failure=None, archive_name='archive', capture_error=False):
         from cli import guarded_migration as host
         from tests.unit.test_local_backup import LocalBackupTests
         events=[]; archive=root/archive_name; source={'identity':{'database':'mjobs_test','database_oid':42,
@@ -345,12 +345,19 @@ class OfflineSequenceTests(unittest.TestCase):
             self.assertEqual(set(json.loads(kwargs['stdin'].read())),{'nonce'})
             return b''
         states={name:'exited' for name in host.backup.WRITERS}; states['postgres']='running'
+        migrate_calls=[0]
+        def inspect(project,service,environment):
+            if service=='postgres': return pg
+            migrate_calls[0]+=1
+            if failure=='migration_identity' and migrate_calls[0]>=3:
+                return dict(migration,container='d'*64)
+            return migration
         script=MagicMock(); script.get_heads.return_value=['new']
         script.walk_revisions.return_value=[type('Revision',(),{'revision':'old'})()]
         with ExitStack() as stack:
             for owner,name,value in ((host.guard,'require_private_parent',MagicMock()),
                     (host.guard,'require_private_archive',MagicMock()),(host.guard,'code_hash',lambda:'c'*64),
-                    (host,'inspect_service',lambda p,s,e:pg if s=='postgres' else migration),
+                    (host,'inspect_service',inspect),
                     (host,'_state',lambda *a,**k:copy.deepcopy(source)),
                     (host,'_exec',execute),(host.backup,'_config',lambda:{}),
                     (host.backup,'_service_states',lambda *a:dict(states)),
@@ -362,10 +369,13 @@ class OfflineSequenceTests(unittest.TestCase):
                 stack.enter_context(patch.object(host.shutil,'copyfile',
                                                  side_effect=OSError('synthetic copy failure')))
             if failure:
-                with self.assertRaises((host.guard.MigrationRefused,host.backup.BackupError,OSError)):
+                with self.assertRaises((host.guard.MigrationRefused,host.backup.BackupError,OSError)) as caught:
                     host.run('synthetic',archive)
-            else: self.assertEqual(host.run('synthetic',archive),archive)
-        return events,archive
+                error=caught.exception
+            else:
+                error=None
+                self.assertEqual(host.run('synthetic',archive),archive)
+        return (events,archive,error) if capture_error else (events,archive)
 
     def test_missing_failed_or_wrong_source_backup_never_launches_migration(self):
         for failure in ('backup','list','wrong_project'):
@@ -386,6 +396,41 @@ class OfflineSequenceTests(unittest.TestCase):
                 self.assertEqual(retry_events.count('launch'),1)
                 self.assertTrue(retry_archive.is_dir())
                 self.assertEqual(list(root.glob('.migration-snapshot-*')),[])
+
+    def test_identity_refusal_after_publish_withdraws_authorization_and_preserves_archive(self):
+        from cli import guarded_migration as host
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            events,archive,error=self.exercise(root,failure='migration_identity',capture_error=True)
+            self.assertIsInstance(error,host.guard.MigrationRefused)
+            self.assertIn('Migration service changed before launch',str(error))
+            self.assertNotIn('launch',events)
+            self.assertIn('Publish one-use migration authorization',events)
+            self.assertIn('Withdraw unpublished migration authorization',events)
+            before={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in archive.rglob('*') if path.is_file()}
+            retry_events,retry_archive=self.exercise(root,archive_name='retry-archive')
+            after={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                   for path in archive.rglob('*') if path.is_file()}
+            self.assertEqual(before,after)
+            self.assertEqual(retry_events.count('launch'),1)
+            self.assertTrue(retry_archive.is_dir())
+
+    def test_existing_valid_archive_is_preserved_atomically_before_backup_or_launch(self):
+        from cli import guarded_migration as host
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            self.exercise(root)
+            archive=root/'archive'
+            before={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in archive.rglob('*') if path.is_file()}
+            events,_,error=self.exercise(root,failure='occupied',capture_error=True)
+            self.assertIsInstance(error,host.guard.MigrationRefused)
+            self.assertIn('Choose a new backup destination',str(error))
+            self.assertEqual(events,[])
+            after={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                   for path in archive.rglob('*') if path.is_file()}
+            self.assertEqual(before,after)
 
     def test_backup_native_verification_publish_then_launch_and_archive_retained(self):
         with tempfile.TemporaryDirectory() as directory:
