@@ -3905,6 +3905,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         from services.applications.attempt_history import AttemptConflict
         from services.applications.automation_mode_gate import automation_mode_blocker
         from services.applications.run_requests import (
+            current_input_snapshot,
             intervention_run_blocker,
             queue_mock_run,
             reject_ashby_mock_submit,
@@ -3929,6 +3930,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     require_application_unpaused(
                         connection, profile_id, application_id, lock=True,
                     )
+                    current_input_snapshot(connection, application, submit=value.submit)
                     blocker = automation_mode_blocker(
                         connection, application_id, submit=value.submit)
                     if blocker:
@@ -3945,6 +3947,8 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     return queued("APPLY_MOCK", application_id,
                                   {"submit": value.submit}, connection=connection)
             except RehearsalStoreError as error:
+                raise HTTPException(409, {"code": error.code}) from None
+            except AttemptConflict as error:
                 raise HTTPException(409, {"code": error.code}) from None
         operation_id = identity(
             "application-run-request-v1", profile_id, application_id, value.request_id,

@@ -19,7 +19,6 @@ from services.documents.answers import match_answer_question
 
 
 _AUDIT_ACTION = "APPLICATION_FORM_REVIEW"
-_DOC_SELECTION_ACTION = "APPLICATION_SUPPORTING_DOCUMENTS_SELECTED"
 _SAFE_ID = re.compile(r"[A-Za-z0-9_][A-Za-z0-9_.:\-\[\]]{0,99}\Z")
 _SAFE_CODE = re.compile(r"[A-Z][A-Z0-9_]{0,63}\Z")
 _SAFE_TYPES = frozenset({
@@ -271,6 +270,8 @@ def _approved_answer(profile, key):
 
 def _documents(store, application, profile_version, *, _controlled_fixture=False):
     """Return generated artifact metadata only; never expose stored paths."""
+    from services.applications.supporting_documents import selection_snapshot
+
     with store.engine.connect() as connection:
         latest_by_kind = {}
         for kind in ("resume", "cover-letter"):
@@ -285,31 +286,23 @@ def _documents(store, application, profile_version, *, _controlled_fixture=False
                 .limit(1)).mappings().one_or_none()
             if (row is not None and isinstance(row["files"], Mapping) and row["files"]):
                 latest_by_kind[kind] = dict(row)
-        selected_events = connection.execute(select(m.audit.c.payload).where(
-            m.audit.c.entity_id == application["application_id"],
-            m.audit.c.action == ("APPLICATION_FIXTURE_SUPPORTING_DOCUMENTS_SELECTED"
-                                 if _controlled_fixture else _DOC_SELECTION_ACTION),
-        ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc())
-            .limit(1)).mappings().one_or_none()
-        selected_payload = selected_events["payload"] if selected_events else None
+        selection, items = selection_snapshot(
+            connection, application["profile_id"], application["application_id"],
+            _controlled_fixture=_controlled_fixture,
+        )
     selected = []
-    if (isinstance(selected_payload, Mapping)
-            and selected_payload.get("profile_id") == application.get("profile_id")
-            and selected_payload.get("application_id") == application["application_id"]):
-        items = selected_payload.get("items", [])
-        if isinstance(items, list):
-            for item in items[:100]:
-                if isinstance(item, Mapping):
-                    revision_id = item.get("revision_id")
-                    if isinstance(revision_id, str) and _SAFE_ID.fullmatch(revision_id):
-                        digest = item.get("sha256")
-                        selected.append({
-                            "revision_id": revision_id,
-                            "document_kind": item.get("document_kind"),
-                            "sha256": digest if isinstance(digest, str)
-                            and re.fullmatch(r"[a-f0-9]{64}", digest) else None,
-                        })
-    return latest_by_kind, selected
+    for item in items[:100]:
+        if isinstance(item, Mapping):
+            revision_id = item.get("revision_id")
+            if isinstance(revision_id, str) and _SAFE_ID.fullmatch(revision_id):
+                digest = item.get("sha256")
+                selected.append({
+                    "revision_id": revision_id,
+                    "document_kind": item.get("document_kind"),
+                    "sha256": digest if isinstance(digest, str)
+                    and re.fullmatch(r"[a-f0-9]{64}", digest) else None,
+                })
+    return latest_by_kind, selected, tuple(selection["unavailable_revision_ids"])
 
 
 def _safe_field_label(field):
@@ -366,7 +359,9 @@ def build_rehearsal(store, profile_id, application_id, *, _controlled=None) -> d
         blockers.append(analysis["reason"] or "FORM_ANALYSIS_UNKNOWN")
     elif not analysis["fields"]:
         blockers.append("FORM_HAS_NO_REVIEWABLE_FIELDS")
-    docs, selected = _documents(store, application, profile["version"], _controlled_fixture=_controlled is not None)
+    docs, selected, unavailable = _documents(
+        store, application, profile["version"], _controlled_fixture=_controlled is not None,
+    )
     preview_fields = []
     for field in analysis["fields"]:
         key = field["name"] or field["id"] or "unidentified_field"
@@ -409,6 +404,8 @@ def build_rehearsal(store, profile_id, application_id, *, _controlled=None) -> d
             if field["required"]:
                 blockers.append("REQUIRED_FIELD_UNRESOLVED")
 
+    if unavailable:
+        blockers.append("SUPPORTING_DOCUMENT_UNAVAILABLE")
     blockers = list(dict.fromkeys(blockers))
     fingerprint = _fingerprint(profile["version"], application, analysis, docs, selected)
     if _controlled is not None:

@@ -106,7 +106,8 @@ def preview(store, profile_id, application_id):
     if not source_decision.allowed:
         result["ready"] = False
         result["blockers"].append(source_decision.reasons[0])
-    if selection["unavailable_revision_ids"]:
+    if (selection["unavailable_revision_ids"]
+            and "SUPPORTING_DOCUMENT_UNAVAILABLE" not in result["blockers"]):
         result["ready"] = False
         result["blockers"].append("SUPPORTING_DOCUMENT_UNAVAILABLE")
     return {**result, "context": CONTEXT, "provider": route["provider"],

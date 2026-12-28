@@ -50,6 +50,22 @@ def _selection_view(connection, profile_id: str, application_id: str, *, _contro
     return _selection_state(profile_id, application_id, application, revisions, archived, event)
 
 
+def selection_snapshot(connection, profile_id: str, application_id: str, *,
+                       _controlled_fixture=False) -> tuple[dict, list[dict]]:
+    """Return canonical selection state plus selected item metadata.
+
+    Uses the same highest-sequence selection event and scope check as file
+    readback so previews and receipts cannot observe a superseded selection.
+    """
+    application = _application(connection, profile_id, application_id)
+    revisions, archived = _revisions(connection, profile_id)
+    events = _selection_events(connection, application_id, _controlled_fixture=_controlled_fixture)
+    event = _latest(events)
+    selected = _ensure_selection_scope(event, profile_id, application_id, application)
+    state = _selection_state(profile_id, application_id, application, revisions, archived, event)
+    return state, selected
+
+
 def _selection_state(profile_id: str, application_id: str, application: dict,
                      revisions: list[dict], archived: set[str], event: dict | None) -> dict:
     selected = _selection_items(event)

@@ -216,7 +216,11 @@ def _validate_inputs(connection, operation, application):
         m.routes.c.id == application["route_id"])).mappings().one()
     _reject_ashby_submit(route, params.get("submit", False))
     if "run_contract_version" not in params:
-        return  # Legacy requests remain readable; they have no frozen queue snapshot.
+        # Legacy requests remain readable and keep their original outbox
+        # identity, but file-upload admission still fails closed if a current
+        # supporting-document selection is archived, revoked or scope-drifted.
+        current_input_snapshot(connection, application, submit=params.get("submit", False))
+        return
     if type(params["run_contract_version"]) is not int or params["run_contract_version"] != 1:
         raise AttemptConflict("APPLICATION_RUN_CONTRACT_UNSUPPORTED")
     if (type(params.get("submit")) is not bool
