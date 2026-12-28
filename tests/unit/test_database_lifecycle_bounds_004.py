@@ -103,6 +103,18 @@ class _Control:
         return ControlledConnection
 
 
+class _OwnedLatch:
+    """Deterministic test-owned gate for one coordinated lifecycle step."""
+
+    def __init__(self):
+        self.entered = threading.Event()
+        self.release = threading.Event()
+
+    def wait(self, timeout=5):
+        self.entered.set()
+        return self.release.wait(timeout)
+
+
 class DatabaseLifecycleBoundsTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix="mjobs-db-bounds-")
@@ -324,6 +336,113 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
                 "a scope timeout silently discarded another owner's committed write",
             )
         self.assertEqual(self.store.engine.pool.checkedout(), 0)
+
+    def test_timed_out_connection_creation_is_not_transferred_to_a_second_bounded_caller(self):
+        self.store.migrate()
+        with self.store.engine.begin() as connection:
+            connection.exec_driver_sql("create table scope_owned_guard (x integer)")
+        self.store.engine.dispose()
+        close_entered, close_release = self.control.stall("close")
+        self.addCleanup(close_release.set)
+        raw_connection = bounds_module._raw_connection
+        raw_latch = _OwnedLatch()
+        latched = []
+        self.addCleanup(raw_latch.release.set)
+
+        def latched_raw_connection(connection):
+            if not latched and isinstance(connection, sqlite3.Connection):
+                latched.append(connection)
+                if not raw_latch.wait(5):
+                    raise RuntimeError("raw-connection ownership latch was not released")
+            return raw_connection(connection)
+
+        raw_patcher = mock.patch.object(
+            bounds_module, "_raw_connection", side_effect=latched_raw_connection,
+        )
+        raw_patcher.start()
+        self.addCleanup(raw_patcher.stop)
+        a_timed_out = threading.Event()
+        a_outcome = []
+
+        def a_work():
+            with self.store.engine.connect():
+                return 1
+
+        def a_caller():
+            try:
+                self.store.run_bounded(a_work, timeout=1.0)
+                a_outcome.append("RETURNED")
+            except DatabaseOperationTimeout as error:
+                a_outcome.append(error.code)
+            finally:
+                a_timed_out.set()
+
+        thread_a = threading.Thread(target=a_caller, name="owned-scope-a", daemon=True)
+        self.addCleanup(lambda: thread_a.ident is not None and thread_a.join(5))
+        b_ready, b_release = threading.Event(), threading.Event()
+        self.addCleanup(b_release.set)
+        b_outcome = []
+
+        def b_work():
+            with self.store.engine.connect() as connection:
+                connection.execute(text("insert into scope_owned_guard values (9)"))
+                b_ready.set()
+                if not b_release.wait(5):
+                    raise RuntimeError("second bounded caller latch was not released")
+                connection.commit()
+                return connection.execute(text("select count(*) from scope_owned_guard")).scalar_one()
+
+        def b_caller():
+            try:
+                b_outcome.append(("OK", self.store.run_bounded(b_work, timeout=2.0)))
+            except BaseException as error:
+                b_outcome.append(("ERROR", type(error).__name__, str(error)[:160]))
+
+        thread_b = threading.Thread(target=b_caller, name="owned-scope-b", daemon=True)
+        self.addCleanup(lambda: thread_b.ident is not None and thread_b.join(5))
+        thread_a.start()
+        self.assertTrue(
+            raw_latch.entered.wait(3),
+            "scope did not reach connection ownership registration",
+        )
+        self.assertTrue(
+            a_timed_out.wait(3),
+            "first bounded caller did not time out while ownership registration was latched",
+        )
+        self.assertEqual(len(a_outcome), 1)
+        self.assertTrue(str(a_outcome[0]).startswith("DATABASE_"), a_outcome)
+        raw_latch.release.set()
+        self.assertTrue(
+            close_entered.wait(3),
+            "stale cleanup did not attempt to close the timed-out connection",
+        )
+        thread_b.start()
+        self.assertTrue(
+            b_ready.wait(3),
+            "second bounded caller did not acquire a usable SQLite connection",
+        )
+        # Stale cleanup completes while the independent bounded owner holds the connection.
+        self.control.close_event.clear()
+        close_release.set()
+        self.control.unstall("close")
+        self.assertTrue(
+            self.control.close_event.wait(3),
+            "stale cleanup close did not finish",
+        )
+        b_release.set()
+        thread_b.join(5)
+        self.assertFalse(thread_b.is_alive())
+        self.assertEqual(b_outcome, [("OK", 1)], b_outcome)
+
+        def retry_readback():
+            with self.store.engine.connect() as connection:
+                return connection.execute(
+                    text("select count(*) from scope_owned_guard"),
+                ).scalar_one()
+
+        self.assertEqual(self.store.run_bounded(retry_readback, timeout=2.0), 1)
+        self.assertEqual(self.store.engine.pool.checkedout(), 0)
+        self.assertEqual(len(self.store.database_bounds._abandoned), 0)
 
     def test_connect_and_dns_stall_is_bounded_and_late_connection_is_closed(self):
         self._timeout_patch("DATABASE_CONNECT_TIMEOUT_SECONDS", 0.3)

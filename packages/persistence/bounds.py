@@ -77,7 +77,8 @@ class _DatabaseScope:
 
     def track(self, raw):
         with self.lock:
-            self.track_locked(raw)
+            if not self.abandoned:
+                self.track_locked(raw)
 
 
 _POOL_CLASSES = {}
@@ -386,21 +387,25 @@ class DatabaseBounds:
 
         scope = self._active_scope()
         if scope is not None:
-            if scope.abandoned:
-                raise DatabaseOperationTimeout(scope.active_code or "DATABASE_CONNECT_TIMEOUT")
-            if time.monotonic() >= scope.deadline:
-                raise DatabaseOperationTimeout(scope.active_code or "DATABASE_CONNECT_TIMEOUT")
-            scope.active_code = "DATABASE_CONNECT_TIMEOUT"
-            scope.active_raw = None
-            scope.active_owner = None
+            with scope.lock:
+                if scope.abandoned:
+                    raise DatabaseOperationTimeout(scope.active_code or "DATABASE_CONNECT_TIMEOUT")
+                if time.monotonic() >= scope.deadline:
+                    raise DatabaseOperationTimeout(scope.active_code or "DATABASE_CONNECT_TIMEOUT")
+                scope.active_code = "DATABASE_CONNECT_TIMEOUT"
+                scope.active_raw = None
+                scope.active_owner = None
             record = create()
-            if scope.abandoned or time.monotonic() >= scope.deadline:
+            raw = _raw_connection(getattr(record, "dbapi_connection", None))
+            with scope.lock:
+                abandoned = scope.abandoned or time.monotonic() >= scope.deadline
+                if not abandoned:
+                    scope.track_locked(raw)
+            if abandoned:
                 discard(record, None)
                 raise DatabaseOperationTimeout(
                     scope.active_code or "DATABASE_CONNECT_TIMEOUT",
                 ) from None
-            raw = _raw_connection(getattr(record, "dbapi_connection", None))
-            scope.track(raw)
             return record
         try:
             return self._pool_worker.run(
@@ -434,13 +439,21 @@ class DatabaseBounds:
 
             scope = bounds._active_scope()
             if scope is not None:
-                if scope.abandoned or time.monotonic() >= scope.deadline:
-                    raise DatabaseOperationTimeout(
-                        scope.active_code or "DATABASE_CONNECT_TIMEOUT",
-                    )
-                scope.active_code = "DATABASE_CONNECT_TIMEOUT"
+                with scope.lock:
+                    if scope.abandoned or time.monotonic() >= scope.deadline:
+                        raise DatabaseOperationTimeout(
+                            scope.active_code or "DATABASE_CONNECT_TIMEOUT",
+                        )
+                    scope.active_code = "DATABASE_CONNECT_TIMEOUT"
+                    scope.active_raw = None
+                    scope.active_owner = None
                 connection = connect_once()
-                if scope.abandoned or time.monotonic() >= scope.deadline:
+                raw = _raw_connection(connection)
+                with scope.lock:
+                    abandoned = scope.abandoned or time.monotonic() >= scope.deadline
+                    if not abandoned:
+                        scope.track_locked(raw)
+                if abandoned:
                     try:
                         connection.close()
                     except BaseException:
@@ -448,7 +461,6 @@ class DatabaseBounds:
                     raise DatabaseOperationTimeout(
                         scope.active_code or "DATABASE_CONNECT_TIMEOUT",
                     ) from None
-                scope.track(_raw_connection(connection))
                 return connection
 
             def close_late_connection(connection, _failure):
