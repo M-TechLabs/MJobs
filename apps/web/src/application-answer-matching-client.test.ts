@@ -51,6 +51,33 @@ describe('application answer matching API client',()=>{
     await expect(matchApplicationAnswers(scope,()=>scope)).resolves.toEqual({scope,...apiResponse,candidates:[]});
   });
 
+  it('parses confidence tiers and the review-only generated factual suggestion',async()=>{
+    const payload={
+      ...apiResponse,
+      answer_confidence:{tier:'STRONG_SEMANTIC',score:0.95,reason:'CURATED_PARAPHRASE'},
+      generated_factual:{
+        text:'I use Terraform for deployments.',
+        fact_ids:['fact-terraform'],
+        source:'Generated from approved profile facts',
+        review_required:true,
+        approved:false,
+        generated:true,
+        answer_confidence:{tier:'GENERATED_FACTUAL',score:0.85,reason:'VERBATIM_APPROVED_FACTS'},
+      },
+    };
+    vi.stubGlobal('fetch',vi.fn<typeof fetch>().mockResolvedValue(Response.json(payload)));
+
+    const result=await matchApplicationAnswers(scope,()=>scope);
+
+    expect(result).toEqual({scope,...payload});
+    expect(selectApplicationAnswerSuggestion(
+      result.candidates[2],result.scope,scope,{tierThresholds:{STRONG_SEMANTIC:0.99}},
+    )).toEqual({ok:false,reason:'BELOW_THRESHOLD'});
+    expect(selectApplicationAnswerSuggestion(
+      result.candidates[2],result.scope,scope,{tierThresholds:{STRONG_SEMANTIC:0.95}},
+    )).toMatchObject({ok:true});
+  });
+
   it('rejects response profile, application, or question bindings that differ from the request',async()=>{
     const fetchMock=vi.fn<typeof fetch>();
     vi.stubGlobal('fetch',fetchMock);

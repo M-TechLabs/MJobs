@@ -13,6 +13,12 @@ from services.answers.explicit_value_policy import recognize_explicit_question
 from services.career_profile.story_bank import StoryBankError, list_stories
 from services.documents.ai_free_form_answer import draft_free_form_answer
 from services.documents import answers as answer_service
+from services.documents.answer_confidence import (
+    confidence_allowed,
+    saved_match_confidence,
+    unknown_confidence,
+)
+from services.documents.generated_answers import propose_generated_factual_answer
 from services.documents.tailor import target_fingerprint
 
 
@@ -56,6 +62,9 @@ def _candidate_matches(question, profile_answers, policy):
         )
         if match is None:
             continue
+        tier = saved_match_confidence(match)
+        if not confidence_allowed(tier, policy):
+            continue
         candidates.append({
             "answer_id": answer_id,
             "question": saved_question,
@@ -67,6 +76,9 @@ def _candidate_matches(question, profile_answers, policy):
             "method": match["method"],
             "score": match["score"],
             "explanation": _EXPLANATIONS[match["method"]],
+            "confidence_tier": tier["tier"],
+            "confidence_tier_score": tier["score"],
+            "confidence_reason": tier["reason"],
         })
     candidates.sort(key=lambda candidate: (-candidate["score"], candidate["answer_id"]))
     return candidates[:_MAX_CANDIDATES]
@@ -370,11 +382,27 @@ def create_application_answer_matching_router(
                 409, {"code": "ANSWER_MATCH_CONTEXT_STALE"},
             )
 
+        if candidates:
+            answer_confidence = {
+                "tier": candidates[0]["confidence_tier"],
+                "score": candidates[0]["confidence_tier_score"],
+                "reason": candidates[0]["confidence_reason"],
+            }
+        else:
+            answer_confidence = unknown_confidence(
+                answer_review["reason"] or "NO_ELIGIBLE_SAVED_ANSWER",
+            )
+        generated_factual = propose_generated_factual_answer(
+            question, profile.get("facts", []), policy,
+        )
+
         result = {
             "profile_id": profile_id,
             "application_id": application_id,
             "question": question,
             "candidates": candidates,
+            "answer_confidence": answer_confidence,
+            "generated_factual": generated_factual,
             "review_gate": {
                 "review_required": answer_review["review_required"],
                 "reason": answer_review["reason"],
@@ -386,5 +414,93 @@ def create_application_answer_matching_router(
             result["ai_draft_status"] = ai_draft_status
             result["ai_draft"] = ai_draft
         return result
+
+    @router.post(
+        "/profiles/{profile_id}/applications/{application_id}"
+        "/answers/generate-factual",
+    )
+    def generate_factual_answer(profile_id: str, application_id: str,
+                                payload: object = Body(...)):
+        if (not isinstance(payload, dict)
+                or "question" not in payload
+                or set(payload) not in (
+                    {"question"}, {"question", "fact_ids"},
+                    {"question", "field_type"},
+                    {"question", "fact_ids", "field_type"},
+                )
+                or not isinstance(payload.get("question"), str)
+                or not payload["question"].strip()
+                or len(payload["question"]) > 2000):
+            raise HTTPException(422, {"code": "ANSWER_GENERATION_INVALID_REQUEST"})
+        field_type = payload.get("field_type")
+        if ("field_type" in payload
+                and (not isinstance(field_type, str) or not field_type.strip()
+                     or len(field_type) > 80)):
+            raise HTTPException(422, {"code": "ANSWER_GENERATION_INVALID_REQUEST"})
+        fact_ids = payload.get("fact_ids")
+        if "fact_ids" in payload:
+            if (not isinstance(fact_ids, list) or not fact_ids or len(fact_ids) > 20
+                    or any(not isinstance(fact_id, str) or not fact_id.strip()
+                           or len(fact_id) > 128 for fact_id in fact_ids)
+                    or len(set(fact_ids)) != len(fact_ids)):
+                raise HTTPException(422, {"code": "ANSWER_GENERATION_INVALID_REQUEST"})
+        question = payload["question"].strip()
+        explicit_question = recognize_explicit_question(question)
+        if is_review_sensitive_question(question) and explicit_question is None:
+            raise HTTPException(422, {
+                "code": "ANSWER_GENERATION_SENSITIVE_QUESTION",
+                "review_gate": {"review_required": True, "reason": "SENSITIVE_QUESTION"},
+            })
+        try:
+            profile = store.profile(profile_id)
+        except NoResultFound:
+            raise HTTPException(
+                404, {"code": "ANSWER_MATCH_PROFILE_NOT_FOUND"},
+            ) from None
+        try:
+            application = store.application(application_id)
+        except NoResultFound:
+            raise HTTPException(
+                404, {"code": "ANSWER_MATCH_APPLICATION_NOT_FOUND"},
+            ) from None
+        if application["profile_id"] != profile_id:
+            raise HTTPException(
+                404, {"code": "ANSWER_MATCH_APPLICATION_NOT_FOUND"},
+            )
+        job = _application_job(store, profile_id, application)
+        job_fingerprint = target_fingerprint(job)
+        policy = answer_service.get_answer_confidence_policy(store, profile_id)
+        proposal = propose_generated_factual_answer(
+            question, profile.get("facts", []), policy, fact_ids=fact_ids,
+            field_type=field_type,
+        )
+        try:
+            current_profile = store.profile(profile_id)
+            current_application = store.application(application_id)
+            current_job = _application_job(store, profile_id, current_application)
+        except NoResultFound:
+            raise HTTPException(
+                409, {"code": "ANSWER_MATCH_CONTEXT_STALE"},
+            ) from None
+        if (current_application.get("profile_id") != profile_id
+                or current_application.get("job_id") != job["id"]
+                or current_profile.get("version") != profile.get("version")
+                or target_fingerprint(current_job) != job_fingerprint):
+            raise HTTPException(
+                409, {"code": "ANSWER_MATCH_CONTEXT_STALE"},
+            )
+        return {
+            "profile_id": profile_id,
+            "application_id": application_id,
+            "question": question,
+            "generated_answer": proposal,
+            "answer_confidence": proposal["answer_confidence"],
+            "review_gate": {
+                "review_required": True,
+                "reason": (proposal["answer_confidence"]["reason"]
+                           if not proposal["generated"] else "REVIEW_REQUIRED"),
+            },
+            "external_submission": "OFF",
+        }
 
     return router

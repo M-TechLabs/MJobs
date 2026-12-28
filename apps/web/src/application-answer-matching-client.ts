@@ -1,5 +1,12 @@
 import { isRequestTimeout, withRequestDeadline } from './api';
-import {isSensitiveAnswerQuestion} from './answer-matching';
+import {
+  answerConfidenceAllowed,
+  savedAnswerConfidence,
+  type AnswerConfidence,
+  type AnswerConfidenceTier,
+  type AnswerTierThresholds,
+  isSensitiveAnswerQuestion,
+} from './answer-matching';
 import {isSensitiveSavedAnswerQuestion} from './saved-answer-question-policy';
 
 export type ApplicationAnswerMatchMethod='EXACT_NORMALIZATION'|'FUZZY'|'CURATED_SEMANTIC';
@@ -17,6 +24,19 @@ export type ApplicationAnswerMatchCandidate={
   method:ApplicationAnswerMatchMethod;
   score:number;
   explanation:string;
+  confidence_tier?:AnswerConfidenceTier;
+  confidence_tier_score?:number;
+  confidence_reason?:string;
+};
+
+export type ApplicationGeneratedFactualAnswer={
+  text:string|null;
+  fact_ids:string[];
+  source:string|null;
+  review_required:true;
+  approved:false;
+  generated:boolean;
+  answer_confidence:AnswerConfidence;
 };
 
 export type ApplicationAnswerStoryFactProvenance={fact_id:string;fingerprint:string};
@@ -40,6 +60,8 @@ export type ApplicationAnswerMatchResponse={
   application_id:string;
   question:string;
   candidates:ApplicationAnswerMatchCandidate[];
+  answer_confidence?:AnswerConfidence;
+  generated_factual?:ApplicationGeneratedFactualAnswer;
   /** Optional only for existing view fixtures; the network client requires this field. */
   story_references?:ApplicationAnswerStoryReference[];
   ai_draft_status?:ApplicationAnswerAiDraftStatus;
@@ -84,7 +106,7 @@ export type ApplicationAnswerSelectionResult=
   | {ok:true;draft:ApplicationAnswerSuggestionDraft}
   | {ok:false;reason:'STALE_SCOPE'|'SENSITIVE_QUESTION'|'BELOW_THRESHOLD'|'INVALID_CANDIDATE'};
 
-export type ApplicationAnswerSelectionThresholds={minimumConfidence?:number;minimumMatchScore?:number};
+export type ApplicationAnswerSelectionThresholds={minimumConfidence?:number;minimumMatchScore?:number;tierThresholds?:Partial<AnswerTierThresholds>};
 
 export type AnswerMatchClientErrorCode=
   'INVALID_REQUEST'|'NETWORK_ERROR'|'REQUEST_FAILED'|'INVALID_RESPONSE'|'STALE_SCOPE'|'SENSITIVE_QUESTION';
@@ -102,6 +124,7 @@ export const isRetryableAnswerMatchError=(error:unknown):boolean=>
 
 const maxCandidates=3;
 const methods=new Set<ApplicationAnswerMatchMethod>(['EXACT_NORMALIZATION','FUZZY','CURATED_SEMANTIC']);
+const tiers=new Set<AnswerConfidenceTier>(['EXACT_APPROVED','NORMALIZED_APPROVED','STRONG_SEMANTIC','FUZZY_APPROVED','GENERATED_FACTUAL','UNKNOWN']);
 const invalidResponse=()=>new AnswerMatchClientError('INVALID_RESPONSE','The answer suggestion service returned an invalid response.');
 const staleScope=()=>new AnswerMatchClientError('STALE_SCOPE','This suggestion request belongs to an earlier application question.');
 const sameScope=(left:ApplicationAnswerMatchScope,right:ApplicationAnswerMatchScope)=>
@@ -112,11 +135,32 @@ const isText=(value:unknown):value is string=>typeof value==='string'&&value.tri
 
 const isCandidate=(value:unknown):value is ApplicationAnswerMatchCandidate=>{
   if(!isRecord(value))return false;
-  return isText(value.answer_id)&&typeof value.method==='string'&&methods.has(value.method as ApplicationAnswerMatchMethod)&&
+  const validTierFields=(!('confidence_tier' in value)||(typeof value.confidence_tier==='string'&&tiers.has(value.confidence_tier as AnswerConfidenceTier)))&&
+    (!('confidence_tier_score' in value)||(typeof value.confidence_tier_score==='number'&&Number.isFinite(value.confidence_tier_score)&&value.confidence_tier_score>=0&&value.confidence_tier_score<=1))&&
+    (!('confidence_reason' in value)||isText(value.confidence_reason));
+  return validTierFields&&isText(value.answer_id)&&typeof value.method==='string'&&methods.has(value.method as ApplicationAnswerMatchMethod)&&
     typeof value.score==='number'&&Number.isFinite(value.score)&&value.score>=0&&value.score<=1&&
     isText(value.question)&&isText(value.text)&&isText(value.source)&&isText(value.explanation)&&
     typeof value.confidence==='number'&&Number.isFinite(value.confidence)&&value.confidence>=0&&value.confidence<=100&&
     typeof value.verified==='boolean'&&typeof value.user_approved==='boolean';
+};
+
+const isAnswerConfidence=(value:unknown):value is AnswerConfidence=>{
+  if(!isRecord(value))return false;
+  return typeof value.tier==='string'&&tiers.has(value.tier as AnswerConfidenceTier)&&
+    typeof value.score==='number'&&Number.isFinite(value.score)&&value.score>=0&&value.score<=1&&
+    isText(value.reason);
+};
+
+const isGeneratedFactual=(value:unknown):value is ApplicationGeneratedFactualAnswer=>{
+  if(!isRecord(value))return false;
+  const text=value.text;
+  const source=value.source;
+  return (text===null||(typeof text==='string'&&text.trim().length>0&&text.length<=4000))&&
+    Array.isArray(value.fact_ids)&&value.fact_ids.length<=20&&value.fact_ids.every(isText)&&
+    new Set(value.fact_ids).size===value.fact_ids.length&&
+    (source===null||isText(source))&&value.review_required===true&&value.approved===false&&
+    typeof value.generated==='boolean'&&isAnswerConfidence(value.answer_confidence);
 };
 
 const isAiDraftStatus=(value:unknown):value is ApplicationAnswerAiDraftStatus=>
@@ -217,6 +261,15 @@ async function requestAnswerMatch(
     if(!Array.isArray(payload.candidates)||payload.candidates.length>maxCandidates||!payload.candidates.every(isCandidate))
       throw invalidResponse();
     if(!isStoryReferenceList(payload.story_references))throw invalidResponse();
+    let confidence:Pick<ApplicationAnswerMatchResponse,'answer_confidence'|'generated_factual'>={};
+    if('answer_confidence' in payload) {
+      if(!isAnswerConfidence(payload.answer_confidence))throw invalidResponse();
+      confidence={answer_confidence:payload.answer_confidence};
+    }
+    if('generated_factual' in payload) {
+      if(!isGeneratedFactual(payload.generated_factual))throw invalidResponse();
+      confidence={...confidence,generated_factual:payload.generated_factual};
+    }
     const hasAiFields='ai_draft_status' in payload||'ai_draft' in payload;
     let ai:Pick<ApplicationAnswerMatchResponse,'ai_draft_status'|'ai_draft'>={};
     if(options.expectAiDraft&&!hasAiFields)throw invalidResponse();
@@ -239,6 +292,7 @@ async function requestAnswerMatch(
       question:payload.question,
       candidates:payload.candidates.filter(candidate=>!isSensitiveSavedAnswerQuestion(candidate.question)),
       story_references:payload.story_references,
+      ...confidence,
       ...ai,
     };
   }, fetcher);
@@ -279,7 +333,8 @@ export function selectApplicationAnswerSuggestion(
   const minimumMatchScore=Math.max(0.75,thresholds.minimumMatchScore??0.75);
   if(!Number.isFinite(minimumConfidence)||minimumConfidence>100||
      !Number.isFinite(minimumMatchScore)||minimumMatchScore>1||
-     !candidate.verified||!candidate.user_approved||candidate.confidence<minimumConfidence||candidate.score<minimumMatchScore)
+     !candidate.verified||!candidate.user_approved||candidate.confidence<minimumConfidence||candidate.score<minimumMatchScore||
+     !answerConfidenceAllowed(savedAnswerConfidence({method:candidate.method,score:candidate.score}),{tier_thresholds:thresholds.tierThresholds}))
     return {ok:false,reason:'BELOW_THRESHOLD'};
 
   return {ok:true,draft:{

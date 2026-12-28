@@ -381,10 +381,32 @@ class AICostPolicyInput(BaseModel):
         return self
 
 
+class AnswerConfidenceTierThresholdsInput(BaseModel):
+    model_config = ConfigDict(strict=True, extra="forbid")
+    EXACT_APPROVED: float = Field(default=1.0, ge=0, le=1)
+    NORMALIZED_APPROVED: float = Field(default=0.99, ge=0, le=1)
+    STRONG_SEMANTIC: float = Field(default=0.95, ge=0, le=1)
+    FUZZY_APPROVED: float = Field(default=0.75, ge=0, le=1)
+    GENERATED_FACTUAL: float = Field(default=0.85, ge=0, le=1)
+    UNKNOWN: float = Field(default=0.30, ge=0, le=1)
+
+    @model_validator(mode="before")
+    @classmethod
+    def complete_mapping(cls, value):
+        if isinstance(value, dict) and value and set(value) != {
+            "EXACT_APPROVED", "NORMALIZED_APPROVED", "STRONG_SEMANTIC",
+            "FUZZY_APPROVED", "GENERATED_FACTUAL", "UNKNOWN",
+        }:
+            raise ValueError("ANSWER_CONFIDENCE_POLICY_INVALID")
+        return value
+
+
 class AnswerConfidencePolicyInput(BaseModel):
     model_config = ConfigDict(strict=True, extra="forbid")
     minimum_saved_answer_confidence: int = Field(ge=80, le=100)
     minimum_question_match_confidence: float = Field(ge=0.75, le=1)
+    tier_thresholds: AnswerConfidenceTierThresholdsInput = Field(
+        default_factory=AnswerConfidenceTierThresholdsInput)
 
 
 class ApplicationAnswerReviewInput(BaseModel):

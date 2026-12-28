@@ -1,11 +1,43 @@
 import {describe,expect,it} from 'vitest';
-import {isSensitiveAnswerQuestion,matchAnswerQuestion,suggestAnswers} from './answer-matching';
+import {answerConfidenceAllowed,isSensitiveAnswerQuestion,matchAnswerQuestion,savedAnswerConfidence,suggestAnswers} from './answer-matching';
 import legalQuestionSensitivity from '../../../tests/fixtures/legal_question_sensitivity.json';
 
 describe('application answer question matching',()=>{
   it('normalizes punctuation and case without upgrading the match method',()=>{
     expect(matchAnswerQuestion('How many years of experience?','HOW MANY YEARS OF EXPERIENCE!'))
+      .toEqual({method:'EXACT_NORMALIZATION',score:0.99});
+    expect(matchAnswerQuestion('How many years of experience?','How many years of experience?'))
       .toEqual({method:'EXACT_NORMALIZATION',score:1});
+  });
+
+  it('names confidence tiers and enforces configurable per-tier thresholds',()=>{
+    expect(savedAnswerConfidence(matchAnswerQuestion('Which tools?','Which tools?')))
+      .toEqual({tier:'EXACT_APPROVED',score:1,reason:'IDENTICAL_QUESTION'});
+    expect(savedAnswerConfidence(matchAnswerQuestion('Which tools?','WHICH TOOLS?')))
+      .toEqual({tier:'NORMALIZED_APPROVED',score:0.99,reason:'CASE_SPACING_OR_PUNCTUATION_VARIANT'});
+    expect(savedAnswerConfidence(matchAnswerQuestion(
+      'What coding languages have you worked with?','Which programming languages have you used?')))
+      .toEqual({tier:'STRONG_SEMANTIC',score:0.95,reason:'CURATED_PARAPHRASE'});
+    expect(savedAnswerConfidence(matchAnswerQuestion(
+      'How many years of professional experience have you had?',
+      'How many years of professional experience have you had, please?')))
+      .toEqual({tier:'FUZZY_APPROVED',score:0.9,reason:'HIGH_WORDING_OVERLAP'});
+    expect(savedAnswerConfidence(null))
+      .toEqual({tier:'UNKNOWN',score:0.30,reason:'NO_MATCH_EVIDENCE'});
+    const variantBank=[{
+      id:'variant',question:'WHICH TOOLS?',text:'Synthetic answer',
+      source:'Synthetic profile',confidence:95,verified:true,user_approved:true,
+    }];
+    expect(suggestAnswers('Which tools?',variantBank,{
+      minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.75,
+    }).map(item=>item.answer.id)).toEqual(['variant']);
+    expect(suggestAnswers('Which tools?',variantBank,{
+      minimum_saved_answer_confidence:80,minimum_question_match_confidence:0.75,
+      tier_thresholds:{EXACT_APPROVED:1,NORMALIZED_APPROVED:1,STRONG_SEMANTIC:0.95,FUZZY_APPROVED:0.75,GENERATED_FACTUAL:0.85,UNKNOWN:0},
+    })).toEqual([]);
+    expect(answerConfidenceAllowed({tier:'UNKNOWN',score:0.30,reason:'NO_MATCH_EVIDENCE'},{
+      tier_thresholds:{UNKNOWN:0},
+    })).toBe(false);
   });
 
   it('keeps symbol-bearing and non-ASCII subjects apart in every matching tier',()=>{
