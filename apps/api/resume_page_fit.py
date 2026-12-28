@@ -122,6 +122,25 @@ def _page_fit_payload(result) -> dict:
     return payload
 
 
+def _preview_language_metadata(result) -> dict[str, str]:
+    """Read explicit valid preview language tags from current or legacy shapes."""
+    if not isinstance(result, dict):
+        return {}
+    from services.documents.language import stored_language_tag
+    sources = [result]
+    nested = result.get("generation_context")
+    if isinstance(nested, dict):
+        sources.append(nested)
+    metadata = {}
+    for key in ("source_language", "document_language"):
+        for source in sources:
+            value = stored_language_tag(source.get(key))
+            if value is not None:
+                metadata[key] = value
+                break
+    return metadata
+
+
 def _load_profile(store, profile_id):
     try:
         return store.profile(profile_id)
@@ -278,6 +297,7 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
             raise HTTPException(409, {"code": "RESUME_PAGE_FIT_PREVIEW_STALE"})
 
         preview_id = secrets.token_urlsafe(32)
+        language_metadata = _preview_language_metadata(result)
         record = {
             "profile_id": profile_id,
             "job_id": job_id,
@@ -287,6 +307,7 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
             "state": "READY",
             "page_fit": page_fit,
             "runner_result": result,
+            "language_metadata": language_metadata,
         }
         with lock:
             now = clock()
@@ -307,10 +328,7 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
         measured_unmet = (page_fit["measurement_available"] and
                           page_fit["page_count"] is not None and
                           page_fit["page_count"] > page_fit["page_target"])
-        generation_context = {"page_fit": page_fit}
-        for language_key in ("source_language", "document_language"):
-            if isinstance(result.get(language_key), str):
-                generation_context[language_key] = result[language_key]
+        generation_context = {"page_fit": page_fit, **language_metadata}
         return {
             "profile_id": profile_id,
             "job_id": job_id,
@@ -334,8 +352,11 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
         if path is None or not path.is_file():
             raise HTTPException(404, {"code": "RESUME_PAGE_FIT_PREVIEW_FILE_NOT_FOUND"})
         from services.documents.language import stored_generation_document_language
+        language_metadata = record.get("language_metadata")
+        if not isinstance(language_metadata, dict):
+            language_metadata = _preview_language_metadata(record.get("runner_result"))
         language = stored_generation_document_language(
-            record.get("runner_result"),
+            language_metadata,
         )
         headers = {"Content-Language": language} if language is not None else {}
         return FileResponse(
@@ -365,12 +386,18 @@ def create_resume_page_fit_router(store, output_dir: str | Path, *,
                 raise HTTPException(409, {"code": "RESUME_PAGE_FIT_PREVIEW_ALREADY_CONSUMED"})
             current["state"] = "GENERATING"
         try:
+            language_metadata = record.get("language_metadata")
+            if not isinstance(language_metadata, dict):
+                language_metadata = _preview_language_metadata(record.get("runner_result"))
+            preview_payload = {
+                **record["runner_result"],
+                "page_fit": record["page_fit"],
+                "profile_version": record["profile_version"],
+                "job_fingerprint": record["job_fingerprint"],
+                **language_metadata,
+            }
             generated = generate_runner(
-                store, profile_id, job_id, output_dir,
-                {**record["runner_result"],
-                 "page_fit": record["page_fit"],
-                 "profile_version": record["profile_version"],
-                 "job_fingerprint": record["job_fingerprint"]},
+                store, profile_id, job_id, output_dir, preview_payload,
             )
         except LookupError:
             discard_record(preview_id, record)

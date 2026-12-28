@@ -1109,7 +1109,118 @@ class DocumentLanguageExportContractTests(unittest.TestCase):
                 )
                 self.assertEqual(
                     payload["generation_context"].get("document_language"),
-                    language.get("document_language"),
+                    None if expected_header is None else expected_header,
+                )
+
+    def test_page_fit_legacy_nested_preview_language_survives_regeneration(self):
+        preview_root = self.root / ".page-fit-previews"
+        preview_root.mkdir()
+        preview_context = {
+            "source_language": "ES-mx",
+            "document_language": "ES",
+        }
+        calls = []
+        generated_payloads = []
+
+        def preview_runner(store, profile_id, job_id, output_dir, target_pdf_pages):
+            calls.append((profile_id, job_id, target_pdf_pages))
+            preview_root.mkdir(parents=True, exist_ok=True)
+            path = preview_root / f"legacy-preview-{len(calls)}.pdf"
+            path.write_bytes(b"%PDF-1.7\nlegacy nested preview")
+            return {
+                "profile_version": store.profile(profile_id)["version"],
+                "job_fingerprint": "f" * 64,
+                "preview_pdf_path": str(path),
+                "generation_context": {
+                    "page_fit": {
+                        "page_target": target_pdf_pages,
+                        "page_count": target_pdf_pages,
+                        "attempts": 1,
+                        "measurement_available": True,
+                        "target_met": True,
+                        "reason": None,
+                        "omitted_facts": [],
+                    },
+                    **preview_context,
+                },
+            }
+
+        def generate_runner(store, profile_id, job_id, output_dir, preview):
+            generated_payloads.append(preview)
+            return {"application_id": "prepared-app", "submit": False}
+
+        app = FastAPI()
+        app.include_router(create_resume_page_fit_router(
+            self.store, self.root,
+            preview_runner=preview_runner,
+            generate_runner=generate_runner,
+        ))
+        url = (
+            f"/profiles/fixture/jobs/{self.job['id']}/resume-page-fit-previews"
+        )
+        with TestClient(app) as client:
+            valid = client.post(url, json={"target_pdf_pages": 1})
+            self.assertEqual(valid.status_code, 200, valid.text)
+            valid_payload = valid.json()
+            self.assertEqual(
+                valid_payload["generation_context"]["source_language"], "es-mx",
+            )
+            self.assertEqual(
+                valid_payload["generation_context"]["document_language"], "es",
+            )
+            first = client.get(valid_payload["preview_pdf_url"])
+            self.assertEqual(first.status_code, 200, first.text)
+            self.assertEqual(first.headers.get("content-language"), "es")
+            second = client.get(valid_payload["preview_pdf_url"])
+            self.assertEqual(second.status_code, 200, second.text)
+            self.assertEqual(second.headers.get("content-language"), "es")
+            self.assertEqual(second.content, first.content)
+            generated = client.post(
+                f"{url}/{valid_payload['preview_id']}/generate",
+                json={"reviewed": True},
+            )
+            self.assertEqual(generated.status_code, 200, generated.text)
+            self.assertEqual(
+                generated_payloads[-1].get("source_language"), "es-mx",
+            )
+            self.assertEqual(
+                generated_payloads[-1].get("document_language"), "es",
+            )
+
+            for malformed, expected_source, expected_document in (
+                ({"source_language": "es-mx", "document_language": "es_ES"}, "es-mx", None),
+                ({"source_language": "es-mx"}, "es-mx", None),
+                ({"source_language": "es-mx", "document_language": "a" * 65}, "es-mx", None),
+                ({"source_language": "English", "document_language": 7}, None, None),
+            ):
+                preview_context.clear()
+                preview_context.update(malformed)
+                response = client.post(url, json={"target_pdf_pages": 1})
+                self.assertEqual(response.status_code, 200, response.text)
+                payload = response.json()
+                self.assertEqual(
+                    payload["generation_context"].get("source_language"),
+                    expected_source,
+                )
+                self.assertEqual(
+                    payload["generation_context"].get("document_language"),
+                    expected_document,
+                )
+                download = client.get(payload["preview_pdf_url"])
+                self.assertEqual(download.status_code, 200, download.text)
+                self.assertIsNone(download.headers.get("content-language"))
+                generated = client.post(
+                    f"{url}/{payload['preview_id']}/generate",
+                    json={"reviewed": True},
+                )
+                self.assertEqual(generated.status_code, 200, generated.text)
+                self.assertEqual(
+                    generated_payloads[-1].get("source_language"),
+                    expected_source,
+                )
+                self.assertEqual(
+                    generated_payloads[-1].get("document_language"),
+                    expected_document,
                 )
 
 

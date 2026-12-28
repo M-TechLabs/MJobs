@@ -239,6 +239,82 @@ class DocumentLanguageEndToEndTests(unittest.TestCase):
             pdf_text.replace(" ", "").replace("\n", ""),
         )
 
+    def test_page_fit_preview_redownload_and_regenerate_keep_selected_language(self):
+        mixed_name = "Ana " + unicodedata.normalize("NFD", "Íñiguez")
+        mixed_fact = (
+            "Python; Administraci" + unicodedata.normalize("NFD", "ón")
+            + " de sistemas Linux; " + unicodedata.normalize("NFD", "Ñandú")
+            + " y " + unicodedata.normalize("NFC", "Compañía")
+        )
+        profile = deepcopy(PROFILE)
+        profile["name"] = mixed_name
+        profile["facts"][0] = {**profile["facts"][0], "text": mixed_fact}
+        self.store.save_profile(profile)
+        url = f"/profiles/fixture/jobs/{self.job_id}/resume-page-fit-previews"
+
+        spanish = self.client.post(url, json={
+            "target_pdf_pages": 1,
+            "source_language": "es-MX",
+            "document_language": "es",
+        })
+        self.assertEqual(spanish.status_code, 200, spanish.text)
+        spanish_preview = spanish.json()
+        first_pdf = self.client.get(spanish_preview["preview_pdf_url"])
+        self.assertEqual(first_pdf.status_code, 200, first_pdf.text)
+        self.assertEqual(first_pdf.headers.get("content-language"), "es")
+
+        french = self.client.post(url, json={
+            "target_pdf_pages": 1,
+            "source_language": "fr",
+            "document_language": "fr",
+        })
+        self.assertEqual(french.status_code, 200, french.text)
+        french_preview = french.json()
+        french_pdf = self.client.get(french_preview["preview_pdf_url"])
+        self.assertEqual(french_pdf.status_code, 200, french_pdf.text)
+        self.assertEqual(french_pdf.headers.get("content-language"), "fr")
+
+        redownload = self.client.get(spanish_preview["preview_pdf_url"])
+        self.assertEqual(redownload.status_code, 200, redownload.text)
+        self.assertEqual(redownload.headers.get("content-language"), "es")
+        self.assertEqual(redownload.content, first_pdf.content)
+        reader = PdfReader(BytesIO(redownload.content))
+        self.assertEqual(str(reader.trailer["/Root"]["/Lang"]), "es")
+        pdf_tokens = " ".join(
+            page.extract_text() or "" for page in reader.pages
+        ).split()
+        for token in mixed_name.split() + mixed_fact.split():
+            self.assertIn(token, pdf_tokens)
+
+        generated = self.client.post(
+            f"{url}/{spanish_preview['preview_id']}/generate",
+            json={"reviewed": True},
+        )
+        self.assertEqual(generated.status_code, 200, generated.text)
+        payload = generated.json()
+        self.assertEqual(payload["source_language"], "es-mx")
+        self.assertEqual(payload["document_language"], "es")
+        docs = self.documents()
+        current_version = max(row["version"] for row in docs)
+        current = [row for row in docs if row["version"] == current_version]
+        self.assertEqual({row["kind"] for row in current}, {"resume", "cover-letter"})
+        for row in current:
+            for file_format in ("txt", "docx", "pdf"):
+                download = self.client.get(
+                    f"/profiles/fixture/documents/{row['id']}/{file_format}",
+                )
+                self.assertEqual(download.status_code, 200, download.text)
+                self.assertEqual(download.headers.get("content-language"), "es")
+            self.assertIn(
+                mixed_fact,
+                self.client.get(
+                    f"/profiles/fixture/documents/{row['id']}/txt",
+                ).text,
+            )
+        french_again = self.client.get(french_preview["preview_pdf_url"])
+        self.assertEqual(french_again.status_code, 200, french_again.text)
+        self.assertEqual(french_again.headers.get("content-language"), "fr")
+
     def test_omitted_document_language_falls_back_and_invalid_tags_are_rejected(self):
         response = self.prepare_request(
             "spanish-fallback-path", source_language="es-MX",

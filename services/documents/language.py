@@ -34,12 +34,17 @@ def document_language_metadata(
     return {field: value.lower() for field, value in values.items()}
 
 
-def stored_document_language(value: object) -> str | None:
-    """Read one explicit stored document language tag without inference or translation."""
+def stored_language_tag(value: object) -> str | None:
+    """Read one explicit valid stored language tag without inference or translation."""
     try:
         return document_language_metadata(value, value)["document_language"]
     except ValueError:
         return None
+
+
+def stored_document_language(value: object) -> str | None:
+    """Read one explicit stored document language tag without inference or translation."""
+    return stored_language_tag(value)
 
 
 def stored_generation_document_language(generation_context: object) -> str | None:
