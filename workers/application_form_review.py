@@ -5,7 +5,7 @@ from datetime import datetime, timezone
 import re
 from collections.abc import Mapping
 
-from sqlalchemy import select
+from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import now
@@ -43,6 +43,12 @@ from workers.operations import (
 
 _KIND = "APPLICATION_FORM_REVIEW"
 _AUDIT_ACTION = "APPLICATION_FORM_REVIEW"
+# The committed receipt is valid work even before the worker records its
+# terminal transition. Persist a monotonic checkpoint in that same
+# transaction so an interrupted or reopened worker surfaces saved progress
+# without duplicating the receipt or resuming the completed analysis.
+_RECEIPT_CHECKPOINT_STEP = "FINALIZING"
+_RECEIPT_CHECKPOINT_PROGRESS = 95
 _MAX_HTML_BYTES = 2 * 1024 * 1024
 # Static HTML review observes form metadata only. Module defaults stay None
 # (unobserved / fail-closed); callers supply a trusted rendered observer via
@@ -499,7 +505,7 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None,
         if connection.dialect.name == "sqlite":
             connection.exec_driver_sql("BEGIN IMMEDIATE")
         _lock_review_identity(connection, application_id)
-        _validate_claimed(connection, operation)
+        claimed = _validate_claimed(connection, operation)
         replay = _existing_result(
             connection, application_id, operation_id,
             params["request_id"], params["input_fingerprint"],
@@ -511,6 +517,22 @@ def handle_form_review(store, operation, *, fetch_html, check, registry=None,
         )
         _validate_application(connection, operation, params, registry=registry)
         store._audit(connection, application_id, _AUDIT_ACTION, payload)
+        # Checkpoint the saved receipt before execute_operation's terminal
+        # transition. The operation row is already validated and locked; keep
+        # the write monotonic and fenced to the same running attempt.
+        connection.execute(update(m.operations).where(
+            m.operations.c.id == operation_id,
+            m.operations.c.kind == _KIND,
+            m.operations.c.entity_id == application_id,
+            m.operations.c.state == "RUNNING",
+            m.operations.c.cancel_requested.is_(False),
+            m.operations.c.attempt_count == claimed["attempt_count"],
+            m.operations.c.progress <= _RECEIPT_CHECKPOINT_PROGRESS,
+        ).values(
+            current_step=_RECEIPT_CHECKPOINT_STEP,
+            progress=_RECEIPT_CHECKPOINT_PROGRESS,
+            updated_at=now(),
+        ))
     return {"operation_id": operation_id, "status": analysis["status"],
             "analysis": analysis, "source_precedence": source_precedence,
             "ocr": ocr}
