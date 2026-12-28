@@ -23,6 +23,8 @@ def test_failed_category_survives_reopen():
         store.save_profile(dict(PROFILE))
         operation = enqueue_operation(store, "DISCOVER", "fixture", {"query": "PRIVATE_SENTINEL"})
         record_operation_progress(store, operation, current_step="FETCHING_POSTINGS", progress=10,
+                                  state="RUNNING")
+        record_operation_progress(store, operation, current_step="FETCHING_POSTINGS", progress=10,
                                   state="FAILED", error="NETWORK_ERROR")
         store.engine.dispose()
         reopened = Store(f"sqlite:///{database.as_posix()}")
@@ -31,6 +33,8 @@ def test_failed_category_survives_reopen():
                 with harness._mounted_browser(origin) as mounted:
                     page = mounted.page
                     page.goto(origin, wait_until="domcontentloaded")
+                    page.evaluate("localStorage.setItem('mjobs-profile', 'fixture')")
+                    page.reload(wait_until="domcontentloaded")
                     expect(page.get_by_label("Active profile", exact=True)).to_have_value("fixture")
                     navigate_to_tab(page, "Activity")
                     panel = page.get_by_role("region", name="Saved operation progress", exact=True)
