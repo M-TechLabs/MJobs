@@ -451,6 +451,24 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
     # current profile. Missing historical snapshots must fail closed.
     document_catalogs = {profile["version"]: catalog}
     generation_failures = dict(generation_failures or {})
+    # Archived artifact names only become clean missing entries when no active
+    # binding or recorded failure already explains that artifact name.
+    for name in sorted(archived_document_names):
+        if name not in generation_failures:
+            generation_failures[name] = _DOCUMENT_ARCHIVED_ERROR
+    # The latest saved TXT belongs to an earlier attempt if this attempt's
+    # answer export failed. Its own persisted manifest and document remain
+    # available in history without being bound into the new manifest.
+    if answer_export is not None:
+        if "draft_answers" in generation_failures:
+            answer_export = None
+        else:
+            export_sha = _digest_map(answer_export["sha256"], _ANSWER_SHA_FORMATS)
+            if export_sha is None or set(export_sha) != {"txt"}:
+                generation_failures["draft_answers"] = "ANSWER_EXPORT_DIGEST_INVALID"
+                answer_export = None
+    elif archived_answer_export and "draft_answers" not in generation_failures:
+        generation_failures["draft_answers"] = _DOCUMENT_ARCHIVED_ERROR
     for document in active_documents:
         name = _DOCUMENT_KINDS[document["kind"]]
         context = document["generation_context"]
@@ -484,25 +502,12 @@ def _build_manifest_on_connection(store, connection, profile_id: str,
                 {"fact_id": fact_id,
                  "fingerprint": source_catalog.get(fact_id, {}).get(
                      "fingerprint", "" if fact_id in catalog else "absent")}
-                for fact_id in (document["fact_ids"] or []) if isinstance(fact_id, str)
-            ],
-        }
-    for name in sorted(archived_document_names):
-        if name not in artifacts and name not in generation_failures:
-            generation_failures[name] = _DOCUMENT_ARCHIVED_ERROR
-    # The latest saved TXT belongs to an earlier attempt if this attempt's
-    # answer export failed. Its own persisted manifest and document remain
-    # available in history without being bound into the new manifest.
-    if answer_export is not None and "draft_answers" not in generation_failures:
-        export_sha = _digest_map(answer_export["sha256"], _ANSWER_SHA_FORMATS)
-        if export_sha is None or set(export_sha) != {"txt"}:
-            generation_failures["draft_answers"] = "ANSWER_EXPORT_DIGEST_INVALID"
-        else:
-            artifacts["draft_answers"] = _draft_answers_artifact(
-                answer_export, profile_id=profile_id,
-                job_id=application["job_id"])
-    elif archived_answer_export and "draft_answers" not in generation_failures:
-        generation_failures["draft_answers"] = _DOCUMENT_ARCHIVED_ERROR
+                 for fact_id in (document["fact_ids"] or []) if isinstance(fact_id, str)
+             ],
+         }
+    if answer_export is not None:
+        artifacts["draft_answers"] = _draft_answers_artifact(
+            answer_export, profile_id=profile_id, job_id=application["job_id"])
     follow_up = _follow_up_artifact(
         store, profile_id, application, job, profile_version=profile["version"],
         job_fingerprint=job_fingerprint, catalog=catalog)

@@ -5,11 +5,11 @@
   "owner": "DeepSeek Flash Orca worker (dispatch ctx_a9aad576ac2d)",
   "branch": "MulattoTech/sweep-1255-465",
   "head_sha": "e6eaea9d34b1578fff4cef68789e51dbb98e8b5a",
-  "published_head_at_handoff": "Correction commit on top of c5cf6234797265c14ff25e0cf1bd2aaf3cdae406; exact correction commit head is reported in PR #2350 body and worker_done because a commit cannot contain its own SHA.",
+  "published_head_at_handoff": "Disjoint-reshape commit on top of 6b3bfbaea9dfb09ee7a32cc1c4cadfdc3bc649c6; exact reshape commit head/tree are reported in PR #2350 body and worker_done because a commit cannot contain its own SHA.",
   "routing_state": "WAITING_ON_LEAD_GATES",
-  "next_action": "Publish the correction commit by ordinary non-force fast-forward to existing PR #2350 branch MulattoTech/sweep-1255-465 and update the PR body to Refs #465 with the exact correction head, canonical promotion reversion, #2205 held-path serialization record and remaining gates. Lead/integration owner serialization with PR #2205 owner, hosted CI / required on the exact head, fresh independent non-author review GO, audit-go/queue/auto-merge, merge and issue #465 closure remain Lead/owner gates.",
+  "next_action": "Publish the #2205 disjoint-reshape commit by ordinary non-force fast-forward to existing PR #2350 branch MulattoTech/sweep-1255-465 and update the PR body to Refs #465 with the exact reshape head/tree and fresh merge projections against live main and held #2205 head. Lead/integration owner and PR #2205 owner confirmation/clearance of the reshaped disjoint candidate, hosted CI / required on the exact head, fresh independent non-author review GO, audit-go/queue/auto-merge, merge and issue #465 closure remain Lead/owner gates.",
   "created_at": "2026-12-27T23:07:59Z",
-  "updated_at": "2026-12-28T19:38:00Z",
+  "updated_at": "2026-12-28T19:47:22Z",
   "requirements": [
     "MJ-REF-054"
   ],
@@ -169,10 +169,10 @@
         "held_head": "8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5",
         "path": "services/applications/kit_manifest.py",
         "owner": "@MulattoTech (PR #2205 author; no assignee; held draft)",
-        "status": "unresolved hold overlap; cannot be removed without losing required #465 draft-answer gating behavior",
-        "other_pr_change": "PR #2205 adds profile: dict to _draft_answers_artifact and passes profile=profile at its call site for one-time owner-answer approval/ordering behavior; this PR changes the same call site and surrounding gating for valid answer-export digest checks, excluded archived/failed draft answers and active selected replacement documents.",
+        "status": "reshaped to textually disjoint candidate; #2205 head/path untouched; Lead/#2205 owner confirmation/clearance still required",
+        "other_pr_change": "PR #2205 adds profile: dict to _draft_answers_artifact and passes profile=profile at its call site for one-time owner-answer approval/ordering behavior; this PR leaves that three-line call site and the _draft_answers_artifact signature unchanged and keeps its archive-aware digest/failure gating before the active-document loop.",
         "ordering_boundary": "No #2205 answer-approval/reuse ordering behavior or other #2205 path changed by this branch; #2205 branch and head remain untouched.",
-        "clearance_serialization_needed": "Lead/integration owner and PR #2205 owner must serialize merge order. Whichever PR lands second must rebase preserving both #2205's profile=profile argument/signature change and this PR's archive-aware digest call-site gating, then rerun #2205 owner-approval ordering tests and #465 kit tests. No #2205 clearance is claimed."
+        "clearance_serialization_needed": "Reshape verified conflict-free with #2205 head 8d18b4ea via 3-way merge (git merge-file exit 0, merged file compiles with profile=profile call site/signature plus #465 gating). No #2205 clearance is claimed by this worker: Lead/integration owner and PR #2205 owner (@MulattoTech) confirm/clear the disjoint candidate; merge order no longer requires dropping either side's behavior and whichever PR lands second preserves both."
       },
       "pr_2019": {
         "held_head": "8b0b21aa00017b79a66465cfc29b7d2a3b32c442",
@@ -200,17 +200,51 @@
     "serialization_rule": "Integration owner records formal MJ-REF-054 PASS/closure in canonical acceptance records after merge; this PR retains only non-canonical evidence and handoff."
   },
   "remaining_gates": [
-    "Lead/integration owner serialization or clearance with PR #2205 owner for services/applications/kit_manifest.py held-path overlap; whichever PR lands second rebases preserving #2205 profile= call site/signature and #465 archive-aware digest gating, then reruns #2205 ordering tests and #465 kit tests.",
-    "Hosted CI / required green on the exact correction head; inherited shared teardown test failure remains until GO-ready PR #2376 lands or otherwise clears on exact head; shared test not edited and CI not manually rerun.",
-    "Fresh independent non-author exact GO on the exact correction head; earlier GO/review does not cover changed bytes.",
+    "Lead/integration owner and PR #2205 owner (@MulattoTech) confirmation/clearance of the reshaped textually disjoint candidate in services/applications/kit_manifest.py; #2205 head/other paths untouched and no #2205 clearance claimed; 3-way merge with #2205 head 8d18b4ea is conflict-free preserving both sides' behavior.",
+    "Hosted CI / required green on the exact reshape head; inherited shared teardown test failure remains until GO-ready PR #2376 lands or otherwise clears on exact head; shared test not edited and CI not manually rerun.",
+    "Fresh independent non-author exact GO on the exact reshape head; earlier GO/review does not cover changed bytes.",
     "audit-go label, queue/auto-merge, merge and issue #465 closure decision remain with Lead/integration owner; PR body uses Refs #465 only.",
     "Full local suites, Redis/RQ runtime, live provider/ATS/deployment checks are NOT_RUN; real external application submission remains OFF."
   ],
   "blockers": [
-    "PR #2205 held-path overlap in services/applications/kit_manifest.py requires Lead/integration owner serialization/clearance with PR #2205 owner; no clearance claimed.",
-    "Hosted CI / required on the exact correction head is not claimed green; inherited #004 teardown failure is fixed in unmerged PR #2376 and the shared test was not edited.",
-    "Fresh independent non-author exact-head review GO is required on the exact correction head."
+    "PR #2205 held-path confirmation/clearance in services/applications/kit_manifest.py remains with Lead/integration owner and PR #2205 owner (@MulattoTech); the reshape removes the textual overlap and preserves both sides conflict-free, but no clearance is claimed by this worker.",
+    "Hosted CI / required on the exact reshape head is not claimed green; inherited #004 teardown failure is fixed in unmerged PR #2376 and the shared test was not edited.",
+    "Fresh independent non-author exact-head review GO is required on the exact reshape head."
   ],
+  "disjoint_reshape_2026_12_28": {
+    "prior_head": "6b3bfbaea9dfb09ee7a32cc1c4cadfdc3bc649c6",
+    "live_protected_main_observed": "69c77d8ec97c736602d3627be81e2d79c5c04e57",
+    "held_pr_2205_head": "8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5",
+    "held_pr_2205_merge_base": "02cfbbf46e6c8a5c927a4c238925e55d6155051b",
+    "runtime_source_change": "Only services/applications/kit_manifest.py runtime source changed versus prior head 6b3bfbaea: _build_manifest_on_connection now leaves the three-line draft-answers call site byte-identical to main and the _draft_answers_artifact signature unchanged; archived-name marking and answer-export digest/failure gating were moved before the active-document loop with equivalent manifest/failure results.",
+    "overlap_resolution": "Prior head conflicted only at the draft-answers call site in services/applications/kit_manifest.py versus held #2205. Reshaped worktree file merged cleanly with #2205 file via git merge-file -p (base 02cfbbf, exit 0, no conflict markers); merged file py_compile exit 0 with #2205 profile=profile call site/signature and #465 gating preserved. Fresh commit-level merge projections against live main and #2205 head are reported in PR #2350 body after publish.",
+    "tests": [
+      {
+        "command": "focused Application Kit unit pytest (10 changed unit files)",
+        "result": "71 passed in 94.28s"
+      },
+      {
+        "command": "affected state-machine/preview regression",
+        "result": "37 passed, 620 subtests passed in 14.07s"
+      },
+      {
+        "command": "git merge-file -p vs held #2205 file + py_compile merged",
+        "result": "merge-file exit 0 clean; py_compile exit 0"
+      },
+      {
+        "command": "git diff --check",
+        "result": "PASS"
+      },
+      {
+        "command": "web Vitest/build, mounted Chromium, guarded PostgreSQL fixture, full local suites, Redis/RQ, live provider/ATS/deployment",
+        "result": "NOT_RUN on reshape head (no web source changed; heavy fixtures not rerun under lease/RAM rules; prior tree 02ad5a016393ca4027dcb899969ca8e85e118c0c evidence not restated as reshape-head evidence)"
+      }
+    ],
+    "evidence": [
+      "docs/evidence/2026-12-27-mj-ref-054-application-kit-acceptance.md",
+      "docs/evidence/2026-12-28-mj-ref-054-2205-disjoint-reshape.json"
+    ]
+  },
   "no_go_correction_2026_12_28": {
     "review_comment_url": "https://github.com/M-TechLabs/MJobs/pull/2350#issuecomment-8161799284",
     "prior_no_go_head": "c5cf6234797265c14ff25e0cf1bd2aaf3cdae406",

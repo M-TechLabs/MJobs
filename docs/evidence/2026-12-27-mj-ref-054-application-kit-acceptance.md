@@ -1,6 +1,44 @@
 # Acceptance evidence: #465 / MJ-REF-054 Application Kit
 
-## 2026-12-28 independent review NO-GO correction (current record)
+## 2026-12-28 held-path disjoint reshape for PR #2205 (current record)
+
+Following the NO-GO correction, the remaining held overlap with PR #2205
+(OPEN draft, owner `@MulattoTech`, head
+`8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5`, merge-base
+`02cfbbf46e6c8a5c927a4c238925e55d6155051b`) in
+`services/applications/kit_manifest.py` was reshaped into a textually
+disjoint candidate without modifying #2205. The three-line
+`_draft_answers_artifact` call site in `_build_manifest_on_connection` is
+restored byte-identical to main (the lines #2205 edits to pass
+`profile=profile`) and the `_draft_answers_artifact` signature is unchanged;
+archive-name marking and answer-export digest/failure gating moved before the
+active-document loop with equivalent manifest/failure results. A 3-way merge
+of the reshaped file with #2205's file (base `02cfbbf`) exited 0 with no
+conflict, and the merged file compiles with #2205's `profile=` call
+site/signature plus #465 gating preserved.
+
+Reshape worktree verification (exact reshape commit head/tree and merge
+projections against live main
+`69c77d8ec97c736602d3627be81e2d79c5c04e57` and #2205 head are reported in the
+PR #2350 body because a commit cannot contain its own SHA):
+
+| Command | Result |
+| --- | --- |
+| Focused Application Kit unit pytest (10 changed unit files) | 71 passed in 94.28s |
+| Affected state-machine/preview regression | 37 passed, 620 subtests passed in 14.07s |
+| 3-way file merge vs held #2205 file (`git merge-file -p`) + `py_compile` merged | exit 0 clean / py_compile exit 0 |
+| `git diff --check` | PASS |
+| Web Vitest/build, mounted Chromium, PostgreSQL fixture | NOT_RUN on reshape head: no web source changed; heavy fixtures not rerun under lease/RAM rules; prior tree `02ad5a016393ca4027dcb899969ca8e85e118c0c` evidence is not restated as reshape-head evidence |
+
+In-repo record: [disjoint reshape evidence](2026-12-28-mj-ref-054-2205-disjoint-reshape.json).
+Named holds #2299, #2269, #2019, #2205 and parked #2249 remain at observed
+heads; held paths `apps/web/src/main.tsx` and
+`services/applications/mock_adapter.py` are unchanged; external submission
+remains OFF. #2205 clearance/confirmation, hosted `CI / required` on the exact
+reshape head, fresh independent non-author GO, audit-go/queue/auto-merge,
+merge and #465 closure remain Lead/owner gates.
+
+## 2026-12-28 independent review NO-GO correction (prior record)
 
 Independent non-author exact-head review comment
 https://github.com/M-TechLabs/MJobs/pull/2350#issuecomment-8161799284 returned
