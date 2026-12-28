@@ -50,6 +50,17 @@ EXIT_INTERRUPTED = 130
 STATUS_VALUES = ("PASS", "FAIL", "NOT_RUN", "BLOCKED")
 DOCUMENT_VALUES = ("verification", "operation", "error")
 EXECUTION_MODES = ("CONNECTED", "DRY_RUN")
+CONNECTED_CHECKS = (
+    "adapter registry", "mock global source", "mock company discovery", "ATS detector",
+    "Scoring functional",
+    "Document engine healthy", "Browser worker healthy", "Dry-run mode functional",
+    "mock application fill", "mock upload", "mock confirmation",
+    "duplicate-submission protection", "durable readback",
+)
+DRY_RUN_CHECKS = tuple(name for name in CONNECTED_CHECKS if name not in {
+    "mock confirmation", "duplicate-submission protection",
+})
+EXECUTION_CHECKS = {"CONNECTED": CONNECTED_CHECKS, "DRY_RUN": DRY_RUN_CHECKS}
 READINESS_SCOPE = "observed API runtime readiness"
 OPERATION_SCOPE = "one profile-owned durable operation"
 
@@ -227,6 +238,18 @@ def operation_exit_code(state):
     if state in TERMINAL_OPERATION_STATES:
         return EXIT_FAILURE
     return EXIT_OPERATION_IN_PROGRESS
+
+
+def execution_checks_for(mode):
+    """Return the exact check inventory for one execution mode."""
+    if not isinstance(mode, str) or mode not in EXECUTION_CHECKS:
+        raise ValueError("unsupported verification execution mode")
+    return EXECUTION_CHECKS[mode]
+
+
+def valid_evidence_reason(value):
+    """Return whether one evidence reason is a meaningful non-empty string."""
+    return isinstance(value, str) and bool(value.strip())
 
 
 def operation_document(*, profile_id, api_origin, observed_at, operation):
@@ -527,7 +550,15 @@ def validate_execution_report(report):
             raise ValueError("full execution report has an unstable status")
         if report["exit_code"] not in {EXIT_SUCCESS, EXIT_FAILURE, EXIT_REFUSED}:
             raise ValueError("full execution report has an unstable exit code")
-        _validate_execution_body(report["functional"])
+        body = _validate_execution_body(report["functional"])
+        if report["status"] == "PASS":
+            if report["exit_code"] != EXIT_SUCCESS:
+                raise ValueError("full execution report PASS requires exit code 0")
+            if any(row["status"] != "PASS" for row in body["checks"].values()):
+                raise ValueError("full execution report PASS requires all functional checks PASS")
+            cleanup = body.get("cleanup")
+            if not isinstance(cleanup, dict) or cleanup.get("status") != "PASS":
+                raise ValueError("full execution report PASS requires proven cleanup")
         return report
     if version != EXECUTION_REPORT_SCHEMA_VERSION:
         raise ValueError("unsupported execution report version")
@@ -538,7 +569,8 @@ def validate_execution_report(report):
 def _validate_execution_body(report):
     if not isinstance(report, dict):
         raise ValueError("execution report body must be an object")
-    if report.get("execution_mode") not in EXECUTION_MODES:
+    mode = report.get("execution_mode")
+    if mode not in EXECUTION_MODES:
         raise ValueError("execution report has an unstable execution mode")
     if report.get("external_submission_enabled") is not False:
         raise ValueError("execution report must not enable external submission")
@@ -551,12 +583,25 @@ def _validate_execution_body(report):
     if not _HEX_DIGEST.fullmatch(str(report.get("source_sha256", ""))):
         raise ValueError("execution report must state a full input digest")
     checks = report.get("checks")
-    if not isinstance(checks, dict) or not checks:
-        raise ValueError("execution report must contain executed checks")
+    if not isinstance(checks, dict) or set(checks) != set(execution_checks_for(mode)):
+        raise ValueError("execution report has an unstable check inventory")
     for name, row in checks.items():
         if not isinstance(name, str) or not name:
             raise ValueError("execution report has an unstable check name")
-        if not isinstance(row, dict) or row.get("status") not in STATUS_VALUES:
+        if (not isinstance(row, dict) or not isinstance(row.get("status"), str)
+                or row["status"] not in STATUS_VALUES):
             raise ValueError("execution report has an unstable check status")
-        if not isinstance(row.get("reason"), str) or not row["reason"]:
+        if not valid_evidence_reason(row.get("reason")):
             raise ValueError("execution report has an unstable check reason")
+    if "cleanup" in report:
+        cleanup = report["cleanup"]
+        if not isinstance(cleanup, dict):
+            raise ValueError("execution report has an unstable cleanup shape")
+        status = cleanup.get("status")
+        if not isinstance(status, str) or status not in STATUS_VALUES:
+            raise ValueError("execution report has an unstable cleanup status")
+        if not valid_evidence_reason(cleanup.get("reason")):
+            raise ValueError("execution report has an unstable cleanup reason")
+        if status == "NOT_RUN" and all(row["status"] == "PASS" for row in checks.values()):
+            raise ValueError("execution report has incomplete cleanup evidence")
+    return report

@@ -213,23 +213,28 @@ def run_full(base_url, *, fixture=False, timeout=5.0, connected_timeout=120):
     # The child's own before/after hash only covers functional execution.
     # Bind it to the clean source around both live probes too: edits reverted
     # during the final probe must not qualify a different tested input tree.
-    source_matches = source_before == source_after == (
+    source_matches = isinstance(functional, dict) and source_before == source_after == (
         functional.get("revision"), functional.get("source_sha256"))
+    functional_revision = functional.get("revision") if isinstance(functional, dict) else None
     deployment = after.get("deployment")
-    identity_matches = (deployment is not None and before.get("deployment") == deployment
-                        and deployment["commit"] == functional.get("revision")
+    identity_matches = (isinstance(deployment, dict) and before.get("deployment") == deployment
+                        and deployment.get("commit") == functional_revision
                         and source_matches and clean)
     functional_status = exit_status(functional)
-    cleanup_evidence = functional.get("cleanup")
-    cleanup_passed = isinstance(cleanup_evidence, dict) and cleanup_evidence.get("status") == "PASS"
-    passed = (before["ready"] and after["ready"] and identity_matches
+    connected_functional = (isinstance(functional, dict)
+                            and functional.get("execution_mode") == "CONNECTED")
+    cleanup_evidence = functional.get("cleanup") if isinstance(functional, dict) else None
+    cleanup_passed = (isinstance(cleanup_evidence, dict)
+                      and cleanup_evidence.get("status") == "PASS"
+                      and contract.valid_evidence_reason(cleanup_evidence.get("reason")))
+    passed = (before["ready"] and after["ready"] and identity_matches and connected_functional
               and functional_status == 0 and cleanup_passed)
     return {
         "schema_version": 1, "mode": "FULL", "started_at": started,
         "finished_at": datetime.now(timezone.utc).isoformat(),
         "status": "PASS" if passed else "FAIL",
-        "exit_code": 0 if passed else (2 if functional_status == 2 and before["ready"]
-            and after["ready"] and identity_matches and cleanup_passed else 1),
+        "exit_code": 0 if passed else (2 if connected_functional and functional_status == 2
+            and before["ready"] and after["ready"] and identity_matches and cleanup_passed else 1),
         "runtime_before": before, "runtime_after": after, "functional": functional,
         "revision_identity": {
             "status": "PASS" if identity_matches else "FAIL", "working_tree_clean": clean,
@@ -243,10 +248,21 @@ def run_full(base_url, *, fixture=False, timeout=5.0, connected_timeout=120):
 
 
 def print_functional(result):
-    print(f"Invocation: {result['invocation_id']} Revision: {result['revision']} Inputs: {result['source_sha256']}")
-    print(f"Execution: {result['execution_mode']}")
-    for name, row in result["checks"].items():
-        print(f"[{row['status']}] {name}: {row['reason']}")
+    result = result if isinstance(result, dict) else {}
+    print(f"Invocation: {result.get('invocation_id', '')} Revision: {result.get('revision', '')} "
+          f"Inputs: {result.get('source_sha256', '')}")
+    print(f"Execution: {result.get('execution_mode', '')}")
+    checks = result.get("checks")
+    if not isinstance(checks, dict):
+        print("[FAIL] Checks: malformed check evidence")
+    else:
+        for name, row in checks.items():
+            if (not isinstance(row, dict) or not isinstance(row.get("status"), str)
+                    or row["status"] not in contract.STATUS_VALUES
+                    or not contract.valid_evidence_reason(row.get("reason"))):
+                print(f"[FAIL] {name}: malformed check evidence")
+            else:
+                print(f"[{row['status']}] {name}: {row['reason']}")
     cleanup = result.get("cleanup")
     if "cleanup" in result:
         if not isinstance(cleanup, dict):
@@ -254,8 +270,8 @@ def print_functional(result):
         else:
             status = cleanup.get("status")
             reason = cleanup.get("reason")
-            if (not isinstance(status, str) or status not in {"PASS", "FAIL", "BLOCKED", "NOT_RUN"}
-                    or not isinstance(reason, str) or not reason):
+            if (not isinstance(status, str) or status not in contract.STATUS_VALUES
+                    or not contract.valid_evidence_reason(reason)):
                 cleanup = {"status": "BLOCKED", "reason": "malformed cleanup evidence"}
     else:
         cleanup = {"status": "NOT_RUN", "reason": "no owned execution admitted"}

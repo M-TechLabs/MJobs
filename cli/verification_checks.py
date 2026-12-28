@@ -19,28 +19,17 @@ import sys
 import tempfile
 from uuid import uuid4
 
+from cli import contract
 from cli.verification_process import CleanupError, ContainmentUnavailable, OwnedProcess
 
 
 ROOT = Path(__file__).resolve().parents[1]
-CHECKS = (
-    "adapter registry", "mock global source", "mock company discovery", "ATS detector",
-    "Scoring functional",
-    "Document engine healthy", "Browser worker healthy", "Dry-run mode functional",
-    "mock application fill", "mock upload", "mock confirmation",
-    "duplicate-submission protection", "durable readback",
-)
-DRY_RUN_CHECKS = tuple(name for name in CHECKS if name not in {
-    "mock confirmation", "duplicate-submission protection",
-})
+CHECKS = contract.CONNECTED_CHECKS
+DRY_RUN_CHECKS = contract.DRY_RUN_CHECKS
 
 
 def checks_for(mode):
-    if mode == "CONNECTED":
-        return CHECKS
-    if mode == "DRY_RUN":
-        return DRY_RUN_CHECKS
-    raise ValueError("unsupported verification execution mode")
+    return contract.execution_checks_for(mode)
 
 
 def validate_connected_timeout(value):
@@ -98,8 +87,9 @@ def validate_report(report, expected, *, pid):
     if not isinstance(checks, dict) or set(checks) != set(checks_for(expected["execution_mode"])):
         raise ValueError("invalid connected check set")
     for row in checks.values():
-        if (not isinstance(row, dict) or row.get("status") not in {"PASS", "FAIL", "NOT_RUN", "BLOCKED"}
-                or not isinstance(row.get("reason"), str) or not row["reason"]):
+        if (not isinstance(row, dict) or not isinstance(row.get("status"), str)
+                or row["status"] not in contract.STATUS_VALUES
+                or not contract.valid_evidence_reason(row.get("reason"))):
             raise ValueError("invalid connected check result")
     finished = datetime.fromisoformat(report["finished_at"])
     started = datetime.fromisoformat(expected["started_at"])
@@ -265,20 +255,26 @@ def exit_status(report):
         checks = report["checks"]
         if not isinstance(checks, dict) or set(checks) != set(checks_for(report["execution_mode"])):
             return 1
-        statuses = {row["status"] for row in checks.values()}
+        statuses = set()
+        for row in checks.values():
+            if not isinstance(row, dict):
+                return 1
+            status = row.get("status")
+            if not isinstance(status, str) or status not in contract.STATUS_VALUES:
+                return 1
+            if not contract.valid_evidence_reason(row.get("reason")):
+                return 1
+            statuses.add(status)
     except (KeyError, TypeError, ValueError):
-        return 1
-    if not statuses <= {"PASS", "FAIL", "BLOCKED", "NOT_RUN"}:
         return 1
     if "cleanup" in report:
         cleanup = report["cleanup"]
         if not isinstance(cleanup, dict):
             return 1
         status = cleanup.get("status")
-        reason = cleanup.get("reason")
-        if not isinstance(status, str) or status not in {"PASS", "FAIL", "BLOCKED", "NOT_RUN"}:
+        if not isinstance(status, str) or status not in contract.STATUS_VALUES:
             return 1
-        if not isinstance(reason, str) or not reason:
+        if not contract.valid_evidence_reason(cleanup.get("reason")):
             return 1
         if status in {"FAIL", "BLOCKED"}:
             return 1

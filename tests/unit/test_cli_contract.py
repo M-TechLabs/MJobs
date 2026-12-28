@@ -9,7 +9,7 @@ import pytest
 
 from cli import contract
 from cli import verify_readiness as cli
-from cli.verification_checks import new_report
+from cli.verification_checks import checks_for, new_report
 
 ROOT = Path(__file__).resolve().parents[2]
 SCHEMA_PATH = ROOT / "docs" / "reference" / "CLI_MACHINE_CONTRACT.schema.json"
@@ -249,9 +249,31 @@ def test_help_still_exits_zero(capsys):
 
 # --- execution report invariants -------------------------------------------
 
+def _completed_report(mode="CONNECTED"):
+    report = new_report("synthetic-invocation", REVISION, DIGEST, mode=mode)
+    for row in report["checks"].values():
+        row.update(status="PASS", reason="synthetic")
+    report["cleanup"] = {"status": "PASS", "reason": "synthetic"}
+    return report
+
+
 @pytest.mark.parametrize("mode", ["CONNECTED", "DRY_RUN"])
 def test_execution_report_invariants_accept_current_reports(mode):
     report = new_report("synthetic-invocation", REVISION, DIGEST, mode=mode)
+    assert contract.validate_execution_report(report) == report
+
+
+@pytest.mark.parametrize("cleanup", [
+    {"status": "PASS", "reason": "synthetic"},
+    {"status": "FAIL", "reason": "synthetic"},
+    {"status": "BLOCKED", "reason": "synthetic"},
+    {"status": "NOT_RUN", "reason": "synthetic"},
+])
+def test_execution_report_invariants_accept_cleanup_evidence_shape(cleanup):
+    report = _completed_report()
+    report["cleanup"] = cleanup
+    if cleanup["status"] == "NOT_RUN":
+        next(iter(report["checks"].values()))["status"] = "NOT_RUN"
     assert contract.validate_execution_report(report) == report
 
 
@@ -265,6 +287,11 @@ def test_execution_report_invariants_accept_current_reports(mode):
     lambda r: r.update(checks={}),
     lambda r: next(iter(r["checks"].values())).update(status="OK"),
     lambda r: next(iter(r["checks"].values())).update(reason=""),
+    lambda r: next(iter(r["checks"].values())).update(reason="   "),
+    lambda r: next(iter(r["checks"].values())).pop("reason"),
+    lambda r: r["checks"].pop(checks_for(r["execution_mode"])[0]),
+    lambda r: r["checks"].update(unexpected={"status": "PASS", "reason": "synthetic"}),
+    lambda r: r.update(execution_mode="DRY_RUN"),
     lambda r: r.update(schema_version=3),
 ])
 def test_execution_report_invariants_reject_unstable_reports(mutate):
@@ -274,8 +301,27 @@ def test_execution_report_invariants_reject_unstable_reports(mutate):
         contract.validate_execution_report(report)
 
 
+@pytest.mark.parametrize("cleanup", [
+    "PASS", None, [], {"status": "PASS"}, {"status": "PASS", "reason": ""},
+    {"status": "PASS", "reason": "   "}, {"status": "PASS", "reason": ["synthetic"]},
+    {"status": "UNKNOWN", "reason": "synthetic"}, {"reason": "synthetic"},
+])
+def test_execution_report_invariants_reject_malformed_cleanup_evidence(cleanup):
+    report = _completed_report()
+    report["cleanup"] = cleanup
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
+def test_execution_report_invariants_reject_not_run_cleanup_with_all_pass_checks():
+    report = _completed_report()
+    report["cleanup"] = {"status": "NOT_RUN", "reason": "synthetic"}
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
 def test_full_execution_report_invariants_accept_and_reject():
-    functional = new_report("synthetic-invocation", REVISION, DIGEST)
+    functional = _completed_report()
     full = {
         "schema_version": 1, "mode": "FULL", "started_at": "2026-12-14T00:00:00+00:00",
         "finished_at": "2026-12-14T00:00:01+00:00", "status": "PASS", "exit_code": 0,
@@ -283,11 +329,33 @@ def test_full_execution_report_invariants_accept_and_reject():
         "revision_identity": {},
     }
     assert contract.validate_execution_report(full) == full
-    for change in ({"status": "PARTIAL"}, {"exit_code": 7}, {"functional": None},
-                   {"status": None}):
+    failed = dict(full, status="FAIL", exit_code=1,
+                  functional=dict(functional, cleanup={"status": "BLOCKED", "reason": "synthetic"}))
+    assert contract.validate_execution_report(failed) == failed
+
+    for change in (
+        {"status": "PARTIAL"}, {"exit_code": 7}, {"functional": None},
+        {"status": None}, {"status": "PASS", "exit_code": 1},
+        {"status": "PASS", "exit_code": 2},
+    ):
         mutated = dict(full, **change)
         with pytest.raises(ValueError):
             contract.validate_execution_report(mutated)
+    for functional_change in (
+        {"cleanup": "PASS"},
+        {"cleanup": {"status": "PASS"}},
+        {"cleanup": {"status": "BLOCKED", "reason": "synthetic"}},
+        {"cleanup": {"status": "NOT_RUN", "reason": "synthetic"}},
+        {"cleanup": {"status": "PASS", "reason": "   "}},
+    ):
+        mutated = dict(full, functional=dict(functional, **functional_change))
+        with pytest.raises(ValueError):
+            contract.validate_execution_report(mutated)
+    failed_check = _completed_report()
+    next(iter(failed_check["checks"].values()))["status"] = "FAIL"
+    mutated = dict(full, functional=failed_check)
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(mutated)
 
 
 def test_no_document_claims_resumption_or_submission():

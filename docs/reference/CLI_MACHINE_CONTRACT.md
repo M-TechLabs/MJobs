@@ -223,8 +223,13 @@ pins the invariants an agent may rely on:
 * `external_submission_enabled` is always `false`.
 * `scope`, `invocation_id`, a full 40-hex `revision`, and a full 64-hex
   `source_sha256` are present.
-* every check row has a stable `status` from the fixed vocabulary and a
-  non-empty `reason`.
+* `checks` matches the exact fixed inventory for the declared `execution_mode`;
+  every check row has a stable `status` from the fixed vocabulary and a
+  non-empty, non-whitespace `reason`.
+* when present, `cleanup` is an object with a stable `status` and a non-empty,
+  non-whitespace `reason`; `NOT_RUN` cleanup cannot accompany all-`PASS` checks.
+* a `FULL` report with `status: PASS` has `exit_code: 0`, every functional check
+  `PASS`, and proven `cleanup` status `PASS`.
 
 ## Resumption
 
