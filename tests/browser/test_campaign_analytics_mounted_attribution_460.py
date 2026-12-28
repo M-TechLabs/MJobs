@@ -179,7 +179,8 @@ class CampaignAnalyticsMountedAttribution460BrowserTests(unittest.TestCase):
                     expect(feed_b_rows.filter(has_text="2026-10-10:")).to_contain_text(
                         "responses: 1; interviews: 0; offers: 0")
                     expect(feed_b_rows.filter(has_text="2026-10-11:")).to_contain_text(
-                        "rejections: 1; responses: 0")
+                        "responses: 0; interviews: 0; offers: 0; rejections: 1; "
+                        "withdrawals: 0.")
 
                     unknown_source = region.locator("article.fact").filter(
                         has_text="Source: UNKNOWN")
