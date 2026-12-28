@@ -2,10 +2,12 @@
 import unittest
 from unittest.mock import patch
 
+from fastapi.testclient import TestClient
 from sqlalchemy import delete, select
 
+from apps.api.main import create_app
 from packages.persistence import models as m
-from packages.persistence.store import identity, upsert
+from packages.persistence.store import Store, identity, upsert
 from services.dedupe.routes import canonical_destination_key
 from tests.integration.all_sources_fixture_147 import (
     COMPANY_ID,
@@ -410,8 +412,8 @@ class AllSourcesAdmission147Tests(AllSourcesFixture147):
         self.assertEqual(completed["status"], "COMPLETED", completed)
         return data["application_id"]
 
-    def _channel_rows(self, application_id):
-        with self.store.engine.connect() as connection:
+    def _channel_rows(self, application_id, store=None):
+        with (store or self.store).engine.connect() as connection:
             application = dict(connection.execute(
                 select(m.applications).where(
                     m.applications.c.id == application_id,
@@ -551,6 +553,267 @@ class AllSourcesAdmission147Tests(AllSourcesFixture147):
             self.assertEqual(settings.status_code, 200, settings.text)
             self.assertIs(settings.json()["external_submission_enabled"], False)
             self.assertEqual(blocked, [])
+
+    def _replace_routes_with_employer_aliases(self, routes, postings):
+        self.remove_routes(
+            ROUTE_GH, ROUTE_GH_ALIAS, ROUTE_GH_DICE, ROUTE_GH_HIRING,
+            ROUTE_LEVER, ROUTE_UNPROVEN,
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(delete(m.postings))
+            for route_id, requisition, url in routes:
+                upsert(connection, m.routes, {
+                    "id": route_id,
+                    "job_id": self.job_id,
+                    "company_id": COMPANY_ID,
+                    "provider": "employer",
+                    "tenant": "",
+                    "requisition": requisition,
+                    "url": url,
+                })
+            for posting_id, source, url in postings:
+                upsert(connection, m.postings, {
+                    "id": posting_id,
+                    "job_id": self.job_id,
+                    "source": source,
+                    "source_job_id": f"{source}-424242",
+                    "source_url": f"https://{source}.example.invalid/424242",
+                    "application_url": url,
+                    "raw": {"source": source, "synthetic": True},
+                    "fetched_at": "2026-12-20T12:00:00Z",
+                })
+
+    def test_employer_alias_canonical_identity_is_retained_across_retry_and_reopen(self):
+        canonical_url = "https://careers.acme.test/jobs/424242"
+        self._replace_routes_with_employer_aliases(
+            (
+                ("route-employer-a", "opaque-employer-a", canonical_url),
+                (
+                    "route-employer-b",
+                    "opaque-employer-b",
+                    "https://Careers.Acme.Test/jobs//424242/?utm_source=dice",
+                ),
+            ),
+            (("listing-employer", "company-page", canonical_url),),
+        )
+        payload = {
+            "profile_id": "fixture",
+            "job_id": self.job_id,
+            "request_id": "employer-alias-retry-reopen-1",
+            "expected_profile_version": self.profile_version,
+            "route_mode": "ALL_DISTINCT",
+        }
+        with (
+            block_outside_network() as blocked,
+            patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("All Sources admission must not submit"),
+            ) as apply_mock,
+            self.client() as client,
+        ):
+            routes_response = client.get(
+                f"/jobs/{self.job_id}/routes",
+                params={"profile_id": "fixture"},
+            )
+            self.assertEqual(
+                routes_response.status_code, 200, routes_response.text,
+            )
+            routes_body = routes_response.json()
+            self.assertEqual(routes_body["distinct_count"], 1)
+            option = routes_body["all_options"][0]
+            canonical_key = canonical_destination_key(option["preferred_route"])
+            self.assertEqual(option["underlying_key"], canonical_key)
+            self.assertEqual(
+                routes_body["destination_explanation"]["destinations"][0][
+                    "destination_key"
+                ],
+                canonical_key,
+            )
+            admitted = client.post("/applications", json=payload)
+            self.assertEqual(admitted.status_code, 202, admitted.text)
+            data = admitted.json()
+            completed = execute_operation(data["operation_id"])
+            self.assertEqual(completed["status"], "COMPLETED", completed)
+            self.assertFalse(apply_mock.called)
+            readback = client.get(
+                f"/profiles/fixture/applications/{data['application_id']}",
+            )
+            self.assertEqual(readback.status_code, 200, readback.text)
+            application = readback.json()
+            self.assertEqual(
+                [choice["underlying_key"] for choice in application["route_choices"]],
+                [canonical_key],
+            )
+            self.assertEqual(
+                application["route_explanation"]["primary_destination_key"],
+                canonical_key,
+            )
+            self.assertIs(
+                application["route_explanation"]["selected_route_known"], True,
+            )
+            before = self._channel_rows(data["application_id"])
+            self.assertEqual(blocked, [])
+
+        self.store.engine.dispose()
+        reopened = Store(self.url)
+        self.addCleanup(reopened.engine.dispose)
+        with (
+            block_outside_network() as blocked,
+            patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("All Sources admission must not submit"),
+            ) as apply_mock,
+            TestClient(create_app(
+                reopened, self.origin, self.root, operation_mode="FIXTURE",
+            )) as client,
+        ):
+            replay = client.post("/applications", json=payload)
+            self.assertEqual(replay.status_code, 202, replay.text)
+            self.assertEqual(replay.json()["operation_id"], data["operation_id"])
+            self.assertEqual(replay.json()["state"], "COMPLETED")
+            retried = client.post("/applications", json={
+                **payload, "request_id": "employer-alias-retry-reopen-2",
+            })
+            self.assertEqual(retried.status_code, 202, retried.text)
+            self.assertEqual(
+                retried.json()["application_channel_mode"], "SAME_CHANNEL",
+            )
+            self.assertEqual(
+                retried.json()["application_id"], data["application_id"],
+            )
+            completed = execute_operation(retried.json()["operation_id"])
+            self.assertEqual(completed["status"], "COMPLETED", completed)
+            self.assertFalse(apply_mock.called)
+            self.assertEqual(
+                self._channel_rows(data["application_id"], store=reopened),
+                before,
+            )
+            readback = client.get(
+                f"/profiles/fixture/applications/{data['application_id']}",
+            )
+            self.assertEqual(readback.status_code, 200, readback.text)
+            application = readback.json()
+            self.assertEqual(
+                [choice["underlying_key"] for choice in application["route_choices"]],
+                [canonical_key],
+            )
+            self.assertEqual(
+                application["route_explanation"]["primary_destination_key"],
+                canonical_key,
+            )
+            self.assertEqual(
+                application["route_explanation"]["route_choice_count"], 1,
+            )
+            self.assertEqual(blocked, [])
+        self.assertEqual(reopened.count("applications"), 1)
+        self.assertEqual(reopened.count("application_route_choices"), 1)
+
+    def test_employer_alias_added_after_reopen_retains_canonical_route_choice(self):
+        canonical_url = "https://careers.acme.test/jobs/424242"
+        self._replace_routes_with_employer_aliases(
+            (("route-employer-a", "opaque-employer-a", canonical_url),),
+            (("listing-employer", "company-page", canonical_url),),
+        )
+        payload = {
+            "profile_id": "fixture",
+            "job_id": self.job_id,
+            "request_id": "employer-alias-added-retry-reopen-1",
+            "expected_profile_version": self.profile_version,
+            "route_mode": "ALL_DISTINCT",
+        }
+        with (
+            block_outside_network() as blocked,
+            patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("All Sources admission must not submit"),
+            ) as apply_mock,
+            self.client() as client,
+        ):
+            routes_response = client.get(
+                f"/jobs/{self.job_id}/routes",
+                params={"profile_id": "fixture"},
+            )
+            self.assertEqual(
+                routes_response.status_code, 200, routes_response.text,
+            )
+            option = routes_response.json()["all_options"][0]
+            canonical_key = canonical_destination_key(option["preferred_route"])
+            self.assertEqual(option["underlying_key"], canonical_key)
+            admitted = client.post("/applications", json=payload)
+            self.assertEqual(admitted.status_code, 202, admitted.text)
+            data = admitted.json()
+            completed = execute_operation(data["operation_id"])
+            self.assertEqual(completed["status"], "COMPLETED", completed)
+            self.assertFalse(apply_mock.called)
+            before = self._channel_rows(data["application_id"])
+            self.assertEqual(
+                [choice["underlying_key"] for choice in before[1]],
+                [canonical_key],
+            )
+            self.assertEqual(blocked, [])
+
+        self.store.engine.dispose()
+        reopened = Store(self.url)
+        self.addCleanup(reopened.engine.dispose)
+        with reopened.engine.begin() as connection:
+            upsert(connection, m.routes, {
+                "id": "route-employer-b",
+                "job_id": self.job_id,
+                "company_id": COMPANY_ID,
+                "provider": "employer",
+                "tenant": "",
+                "requisition": "opaque-employer-b",
+                "url": "https://Careers.Acme.Test/jobs//424242/?utm_source=dice",
+            })
+        with (
+            block_outside_network() as blocked,
+            patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("All Sources admission must not submit"),
+            ) as apply_mock,
+            TestClient(create_app(
+                reopened, self.origin, self.root, operation_mode="FIXTURE",
+            )) as client,
+        ):
+            routes_response = client.get(
+                f"/jobs/{self.job_id}/routes",
+                params={"profile_id": "fixture"},
+            )
+            self.assertEqual(
+                routes_response.status_code, 200, routes_response.text,
+            )
+            routes_body = routes_response.json()
+            self.assertEqual(routes_body["distinct_count"], 1)
+            self.assertEqual(
+                routes_body["all_options"][0]["underlying_key"], canonical_key,
+            )
+            retried = client.post("/applications", json={
+                **payload, "request_id": "employer-alias-added-retry-reopen-2",
+            })
+            self.assertEqual(retried.status_code, 202, retried.text)
+            self.assertEqual(
+                retried.json()["application_channel_mode"], "SAME_CHANNEL",
+            )
+            completed = execute_operation(retried.json()["operation_id"])
+            self.assertEqual(completed["status"], "COMPLETED", completed)
+            self.assertFalse(apply_mock.called)
+            self.assertEqual(
+                self._channel_rows(data["application_id"], store=reopened),
+                before,
+            )
+            readback = client.get(
+                f"/profiles/fixture/applications/{data['application_id']}",
+            )
+            self.assertEqual(readback.status_code, 200, readback.text)
+            explanation = readback.json()["route_explanation"]
+            self.assertEqual(explanation["route_choice_count"], 1)
+            self.assertEqual(
+                explanation["primary_destination_key"], canonical_key,
+            )
+            self.assertIs(explanation["selected_route_known"], True)
+            self.assertEqual(blocked, [])
+        self.assertEqual(reopened.count("applications"), 1)
+        self.assertEqual(reopened.count("application_route_choices"), 1)
 
 
 if __name__ == "__main__":

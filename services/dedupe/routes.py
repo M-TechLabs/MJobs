@@ -150,14 +150,13 @@ def distinct_route_options(routes):
         )
         preferred = max(group, key=lambda row: (
             rank[row["authority"]], bool(row.get("preferred_by_profile")), str(row.get("id"))))
-        if len(underlying_keys) == 1 and (has_unverified or not ats_keys):
+        if (str(preferred.get("authority") or "").upper() == "VERIFIED_EMPLOYER"
+                and route_channel_proof(preferred) is not None):
+            key = canonical_destination_key(preferred)
+        elif len(underlying_keys) == 1 and (has_unverified or not ats_keys):
             key = next(iter(underlying_keys))
         elif ats_keys:
             key = ats_keys[0]
-        elif any(
-                str(row.get("authority") or "").upper() == "VERIFIED_EMPLOYER"
-                for row in group):
-            key = canonical_destination_key(preferred)
         else:
             key = min(underlying_keys)
         result.append({
