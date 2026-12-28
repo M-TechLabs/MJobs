@@ -23,6 +23,7 @@ type Selection = {
 type Props = {
   profileId: string;
   applicationId: string;
+  jobId?: string;
   disabled?: boolean;
 };
 
@@ -30,7 +31,7 @@ function endpoint(profileId: string, applicationId: string) {
   return `/profiles/${encodeURIComponent(profileId)}/applications/${encodeURIComponent(applicationId)}/supporting-documents`;
 }
 
-export function ApplicationSupportingDocuments({profileId, applicationId, disabled = false}: Props) {
+export function ApplicationSupportingDocuments({profileId, applicationId, jobId, disabled = false}: Props) {
   const [selection, setSelection] = useState<Selection|null>(null);
   const [selectedIds, setSelectedIds] = useState<string[]>([]);
   const [loading, setLoading] = useState(true);
@@ -40,7 +41,7 @@ export function ApplicationSupportingDocuments({profileId, applicationId, disabl
   const [notice, setNotice] = useState('');
   const request = useRef<{key:string;id:string}|null>(null);
   const activeLoad = useRef<{scope:string;token:symbol}|null>(null);
-  const scope = `${profileId}:${applicationId}`;
+  const scope = `${profileId}:${applicationId}:${jobId??''}`;
 
   async function load(isRetry = false) {
     if (activeLoad.current?.scope === scope) return;
@@ -53,7 +54,11 @@ export function ApplicationSupportingDocuments({profileId, applicationId, disabl
     try {
       const result = await api<Selection>(endpoint(profileId, applicationId));
       if (!isActive()) return;
-      if (result.profile_id !== profileId || result.application_id !== applicationId) {
+      if (result.profile_id !== profileId
+          || result.application_id !== applicationId
+          || typeof result.job_id !== 'string'
+          || !result.job_id.trim()
+          || (jobId && result.job_id !== jobId)) {
         throw new Error('Application document selection scope did not match.');
       }
       setSelection(result);
@@ -107,6 +112,8 @@ export function ApplicationSupportingDocuments({profileId, applicationId, disabl
         body: JSON.stringify({revision_ids: selectedIds, request_id: request.current.id}),
       });
       if (result.profile_id !== profileId || result.application_id !== applicationId
+          || result.job_id !== selection.job_id
+          || (jobId && result.job_id !== jobId)
           || result.selected_revision_ids.length !== selectedIds.length
           || result.selected_revision_ids.some((id, index) => id !== selectedIds[index])) {
         throw new Error('Saved supporting document selection did not match this application.');

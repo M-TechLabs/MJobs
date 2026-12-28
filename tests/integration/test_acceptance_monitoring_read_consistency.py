@@ -47,18 +47,25 @@ class MonitoringReadConsistencyTests(unittest.TestCase):
                 context = dict(source_id=source['id'], source_version=expected['source_version'],
                     profile_version=expected['profile_version'])
                 path = '/profiles/fixture/company-sources/' + source['id'] + '/fixture-monitoring'
+                operation_path = path + '/operations/' + identifier
                 reads, commit_boundary = [], []
                 with TestClient(create_app(store, origin, Path(directory), operation_mode='FIXTURE')) as api:
+                    queued = api.get(operation_path)
+                    self.assertEqual(queued.status_code, 200)
+                    self.assertEqual(queued.json()['state'], 'QUEUED')
+                    self.assertEqual(queued.headers['Cache-Control'], 'no-store')
+                    self.assertEqual(api.get(operation_path.replace('/fixture/', '/other/', 1)).status_code, 409)
+                    self.assertEqual(api.get(path + '/operations/unknown').status_code, 409)
                     original = monitor.refresh_fixture_source
                     def receipt_then_finalize(*args, **kwargs):
                         result = original(*args, **kwargs)
                         # Import/receipt transaction commits before the worker's terminal transaction.
                         receipt = api.get(path).json()
-                        operation = api.get('/operations/' + identifier).json()
+                        operation = api.get(operation_path).json()
                         commit_boundary.append((receipt['status'], receipt['completed_operation_id'], operation['state']))
                         return result
                     def request(method, request_path, **kwargs):
-                        if request_path == '/operations/' + identifier and not commit_boundary:
+                        if request_path == operation_path and not commit_boundary:
                             with patch.dict(os.environ, dict(MJOBS_OPERATION_MODE='FIXTURE', MJOBS_DATABASE_URL=url,
                                     MJOBS_MOCK_ORIGIN=origin, MJOBS_OUTPUT_DIR=directory)), \
                                     patch.object(monitor, 'refresh_fixture_source', receipt_then_finalize):
@@ -75,10 +82,56 @@ class MonitoringReadConsistencyTests(unittest.TestCase):
                             Path(directory)/'unused.json', 'test', request=request,
                             monotonic=lambda: seconds[0], sleep=advance, scheduler_tick_seconds=5) as session:
                         row, operation = acceptance._wait_refresh(session, context, expected, None)
-                    self.assertEqual(reads[:2], [(path, 'SCHEDULED'), ('/operations/'+identifier, 'COMPLETED')])
+                    self.assertEqual(reads[:2], [(path, 'SCHEDULED'), (operation_path, 'COMPLETED')])
                     self.assertEqual(commit_boundary, [('HEALTHY', identifier, 'RUNNING')])
                     self.assertEqual(row['completed_operation_id'], operation['id'])
                     self.assertEqual(operation['attempt_count'], 1)
                     self.assertEqual(monitor.schedule_fixture_sources(store, origin)['scheduled'], [])
+                    fixture_only = {'fixture_monitoring', 'fixture_source_id', 'fixture_origin',
+                                    'source_version', 'predecessor_operation_id'}
+                    public_detail = api.get('/operations/' + identifier).json()
+                    public_list = api.get('/operations', params={'profile_id': 'fixture'}).json()
+                    self.assertEqual(next(row for row in public_list['operations'] if row['id'] == identifier),
+                        public_detail)
+                    self.assertTrue(fixture_only <= operation['params'].keys())
+                    self.assertFalse(fixture_only & public_detail['params'].keys())
+                    with store.engine.connect() as connection:
+                        receipt = connection.execute(select(m.audit.c.payload).where(
+                            m.audit.c.action == monitor.RECEIPT)).scalar_one()
+                    for response in (api.get(operation_path), api.get('/operations/' + identifier)):
+                        self.assertEqual(response.status_code, 200)
+                        self.assertNotIn('params_sha256', response.json())
+                        self.assertNotIn(receipt['params_sha256'], response.text)
+
+                    sentinel = 'SYNTHETIC_PRIVATE_MONITOR_VALUE'
+                    with store.engine.begin() as connection:
+                        connection.execute(update(m.operations).where(m.operations.c.id == identifier).values(
+                            params={**operation['params'], 'private_token': sentinel}))
+                        connection.execute(m.operations.insert().values(
+                            id='unbound-operation', kind='COMPANY_DISCOVER', entity_id='different-source',
+                            params={**operation['params'], 'private_token': sentinel}, state='QUEUED',
+                            updated_at=operation['completed_at']))
+                    refused = api.get(operation_path)
+                    self.assertEqual(refused.status_code, 409)
+                    self.assertNotIn(sentinel, refused.text)
+                    self.assertNotIn(sentinel, api.get('/operations/' + identifier).text)
+                    self.assertEqual(api.get(path + '/operations/unbound-operation').status_code, 409)
+                    history = api.get(path + '/operations')
+                    self.assertEqual(history.status_code, 200)
+                    self.assertNotIn(sentinel, history.text)
+                    self.assertIs(history.json()['truncated'], False)
+                    self.assertCountEqual(history.json()['operation_ids'], [identifier, 'unbound-operation'])
+
+                personal_store = Store('sqlite:///' + (Path(directory) / 'personal.db').as_posix())
+                try:
+                    personal_store.migrate()
+                    with TestClient(create_app(personal_store, origin, Path(directory),
+                            operation_mode='PERSONAL')) as api:
+                        for request_path in (operation_path, path + '/operations'):
+                            response = api.get(request_path)
+                            self.assertEqual(response.status_code, 409)
+                            self.assertEqual(response.json()['detail'], 'FIXTURE_MONITOR_WORKSPACE_REQUIRED')
+                finally:
+                    personal_store.engine.dispose()
             finally:
                 store.engine.dispose()

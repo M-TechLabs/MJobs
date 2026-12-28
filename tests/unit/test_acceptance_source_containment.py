@@ -957,15 +957,16 @@ class OwnedSnapshotReconciliationTests(_PublicSourceFixture, unittest.TestCase):
             self.snapshot()
 
     def test_frozen_primary_allows_only_the_read_back_stripe_child(self):
-        from cli.acceptance_native_employer import COMPANY_ID, canonical_digest
+        from cli.acceptance_native_employer import COMPANY_ID
 
         parent = deepcopy(self.api.operations[0])
         parent["state"] = "COMPLETED"
+        params = {"discovery_request_revision": 2, "discovery_request_id": "stripe-request"}
         native = {"id": "e" * 64, "kind": "COMPANY_DISCOVER", "entity_id": COMPANY_ID,
                   "state": "RUNNING", "attempt_count": 1, "retry_count": 0, "cancel_requested": False,
-                  "params": {"discovery_request_revision": 2, "discovery_request_id": "stripe-request"}}
+                  "params": dict(params), "public_params_sha256": digest(params)}
         binding = {"state": "BOUND", "operation_id": native["id"],
-                   "params_sha256": canonical_digest(native["params"])}
+                   "public_params": dict(params)}
         self.owner._child_frozen = {"children": [], "enrolled_sources": []}
         self.owner._native_employer_collection = {"operation_id": "stripe-collection"}
         inventory = [parent, native]

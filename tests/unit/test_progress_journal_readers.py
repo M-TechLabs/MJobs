@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 import json
+import os
 import subprocess
 import sys
 import time
@@ -39,10 +40,11 @@ sys.argv = ["progress", *sys.argv[2:]]
 raise SystemExit(progress.main())
 """
 PAUSED_READER = """
-import json, sys, time
+import os, sys, time
 from pathlib import Path
 from tools.verification import progress
 state, ready, release = map(Path, sys.argv[1:4])
+interrupt = sys.argv[4:] == ["--interrupt"]
 read = Path.read_text
 paused = False
 def pause(path, *args, **kwargs):
@@ -56,9 +58,12 @@ def pause(path, *args, **kwargs):
             if time.monotonic() >= deadline:
                 raise TimeoutError("Owned reader barrier expired")
             time.sleep(.01)
+        if interrupt:
+            os._exit(73)
     return text
 Path.read_text = pause
-print(json.dumps(progress.resume_snapshot(state.parent.parent)))
+sys.argv = ["progress", "resume"]
+raise SystemExit(progress.main())
 """
 
 
@@ -146,6 +151,34 @@ class ProgressJournalReaderTests(unittest.TestCase):
         self.assertEqual(json.loads(out)["latest_milestone"], self.fixture.entry)
         self.fixture.record(self.publisher.entry("B"))
         self.publisher.assert_history(["CHECKPOINT-1", "B"])
+
+    def test_fresh_process_resumes_after_interrupted_reader_holding_lock(self):
+        ready, release = self.root / "reader-ready", self.root / "reader-release"
+        lock = self.state.parent / concurrency.LOCK_NAME
+        lock_before = lock.stat()
+        journals_before = self.state.read_bytes(), self.output.read_bytes()
+        next_entry = self.publisher.entry("B")
+
+        reader = self.start_reader(PAUSED_READER, ready, self.state, ready, release,
+                                   "--interrupt")
+        try:
+            self.publisher.assert_busy_without_writes("record", next_entry)
+        finally:
+            release.write_text("interrupt", encoding="utf-8")
+        out, err = reader.communicate(timeout=8)
+        self.assertEqual(reader.returncode, 73, out + err)
+        self.assertEqual((out, err), ("", ""))
+        self.assertTrue(os.path.samestat(lock_before, lock.stat()))
+        self.assertEqual((self.state.read_bytes(), self.output.read_bytes()), journals_before)
+
+        resumed = self.fixture.cli("resume")
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        self.assertEqual(json.loads(resumed.stdout)["latest_milestone"], self.fixture.entry)
+        self.assertEqual((self.state.read_bytes(), self.output.read_bytes()), journals_before)
+
+        self.fixture.record(next_entry)
+        self.publisher.assert_history(["CHECKPOINT-1", "B"])
+        self.assertTrue(os.path.samestat(lock_before, lock.stat()))
 
     def test_output_only_recovery_does_not_require_or_create_a_planning_directory(self):
         self.state.unlink()

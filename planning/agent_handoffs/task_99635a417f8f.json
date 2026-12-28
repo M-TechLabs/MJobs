@@ -1,0 +1,41 @@
+{
+  "schema_version": 1,
+  "task_id": "task_99635a417f8f",
+  "objective": "Independently verify source 501d58c9 and evidence 617ddba8 on current protected main and carry the distinct source HTTP late/early raw-transport behavior through exact tests, commit and handoff under Refs #5 (MJ-REQ-004), leaving #2340 pipeline and #2257 paths untouched.",
+  "owner": "DeepSeek Harness (deepseek-account/deepseek-flash)",
+  "branch": "MulattoTech/sweep-1250-5",
+  "head_sha": "d33d49a900e960f2eb145e6c2d4d28f0ce406869",
+  "routing_state": "VERIFY",
+  "next_action": "Review and publish commit d33d49a90 (with evidence/handoff follow-up) on the current protected-main lineage only after authorized hosted CI/secret scan and independent non-author review; MJ-REQ-004 stays PARTIAL, #2340 pipeline late-close watcher remains read-only and #2257 remains held.",
+  "created_at": "2026-12-27T19:27:22.410038Z",
+  "requirements": [
+    "MJ-REQ-004"
+  ],
+  "tests": [
+    {
+      "command": "Python 3.12.10 pinned environment check via H:/DEV/MJobs/.venv/Scripts/python.exe with process-local PYTHONPATH from cached pypdf 7.2.0 wheel body: 48 requirements, 0 mismatches, pypdf 7.2.0",
+      "result": "PASS"
+    },
+    {
+      "command": "Merged current main 42c76c42f + source 501d58c97 + evidence 617ddba89 (7307051cd): prior focused 93-test source HTTP/Greenhouse/Lever command -> 93 passed, 7 subtests passed in 7.79s",
+      "result": "PASS"
+    },
+    {
+      "command": "Pre-fix red baseline tests/unit/test_source_http_late_transport_004.py on merged tree -> 3 failed, 11 passed in 2.31s (early raw ConnectError identity, early raw ConnectTimeout absolute-deadline identity, native Greenhouse early ConnectError health)",
+      "result": "FAIL"
+    },
+    {
+      "command": "Post-fix exact commit d33d49a90 focused source HTTP/Greenhouse/Lever suite (expanded 14-test late transport file plus source client, admission bounds, shared adapter policy, cancellation cleanup, rate gate, Greenhouse rate admission and 11 integration timeout/cancellation/loopback cases) -> 118 passed, 39 subtests passed in 7.34s",
+      "result": "PASS"
+    },
+    {
+      "command": "git diff --check origin/main..HEAD; commit_provenance --commit d33d49a90 and 7307051cd",
+      "result": "PASS"
+    },
+    {
+      "command": "Hosted CI, secret scan/Gitleaks (NO SCAN GRANT), real transport, native PostgreSQL/Redis/Docker/browser, independent non-author review, publication and merge",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": []
+}
