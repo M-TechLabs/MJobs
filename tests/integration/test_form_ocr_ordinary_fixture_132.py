@@ -485,6 +485,102 @@ class OrdinaryOcrFixtureCallerTests(unittest.TestCase):
         self.assertEqual(payload["analysis"]["fields"][0]["name"], "email")
         self.assertEqual(self.store.count("application_attempts"), 0)
 
+    def test_reopened_retained_ocr_receipt_is_stale_when_authorized_input_changes(
+            self):
+        image = custom_rendered_form(width=320, height=180)
+        header = "\t".join(form_ocr._TSV_HEADER)
+        tsv = (
+            header + "\n"
+            "5\t1\t1\t1\t1\t1\t0\t0\t1\t1\t96\tSynthetic\n"
+            "5\t1\t1\t1\t1\t2\t0\t0\t1\t1\t95\tapplicant@example.invalid\n"
+        )
+
+        def tool(executable, args, timeout, check=None):
+            Path(args[1] + ".tsv").write_text(tsv, encoding="utf-8")
+
+        observer = self._observer(self._absent_observation(image))
+        request_id = "fixture-ocr-reopen-input"
+        operation_id = self._queue(request_id)
+        result = self._execute(operation_id, html=CANVAS_HTML, observer=observer, patches=[
+            patch("workers.application_form_review._TRUSTED_SERVER_OCR_CAPABILITY", True),
+            patch("services.applications.form_ocr.RESOURCE_LIMITS_AVAILABLE", True),
+            patch("services.applications.form_ocr.shutil.which",
+                  side_effect=lambda name: "/fake/" + name),
+            patch("services.applications.form_ocr._run_tool", side_effect=tool),
+        ])
+        self.assertEqual(result["status"], "COMPLETED", result)
+        exact_path = f"{self.path}/{request_id}"
+        original = self.client.get(exact_path)
+        self.assertEqual(original.status_code, 200, original.text)
+        original_payload = original.json()
+        self.assertEqual(original_payload["state"], "COMPLETED")
+        self.assertEqual(original_payload["source_precedence"], "OCR_FALLBACK_ELIGIBLE")
+        self.assertEqual(original_payload["ocr"]["reason"], "OCR_TEXT_REVIEW_REQUIRED")
+        self.assertTrue(original_payload["ocr"]["invoked"])
+        self.assertTrue(original_payload["ocr"]["redacted"])
+        self.assertNotIn("applicant@example.invalid", original.text)
+
+        reopened, client = self._reopen()
+        try:
+            profile = reopened.profile("fixture")
+            previous_version = profile["version"]
+            profile["name"] = "Changed Synthetic Applicant"
+            current_version = reopened.save_profile(
+                profile, expected_version=previous_version,
+            )
+            self.assertNotEqual(current_version, previous_version)
+
+            latest = client.get(self.path + "/latest")
+            self.assertEqual(latest.status_code, 200, latest.text)
+            self.assertEqual(latest.json(), {
+                "request_id": None,
+                "state": "UNKNOWN",
+                "error_code": None,
+                "analysis": None,
+                "source_precedence": None,
+                "ocr": None,
+            })
+            for response in (latest,):
+                self.assertNotIn("applicant@example.invalid", response.text)
+                self.assertNotIn("Synthetic [REDACTED]", response.text)
+                self.assertNotIn("OCR_TEXT_REVIEW_REQUIRED", response.text)
+
+            historical = client.get(exact_path)
+            self.assertEqual(historical.status_code, 200, historical.text)
+            self.assertEqual(historical.json(), original_payload)
+            self.assertNotIn("applicant@example.invalid", historical.text)
+            self.assertEqual(historical.json()["ocr"]["lines"], [
+                {"text": "Synthetic [REDACTED]", "confidence": 95},
+            ])
+
+            conflict = client.post(self.path, json={"request_id": request_id})
+            self.assertEqual(conflict.status_code, 409, conflict.text)
+            self.assertEqual(
+                conflict.json()["detail"]["code"],
+                "FORM_REVIEW_IDEMPOTENCY_CONFLICT",
+            )
+            fresh = client.post(
+                self.path, json={"request_id": request_id + "-fresh"},
+            )
+            self.assertEqual(fresh.status_code, 202, fresh.text)
+            queued = client.get(self.path + "/latest")
+            self.assertEqual(queued.status_code, 200, queued.text)
+            self.assertEqual(queued.json(), {
+                "request_id": request_id + "-fresh",
+                "state": "QUEUED",
+                "error_code": None,
+                "analysis": None,
+                "source_precedence": None,
+                "ocr": None,
+            })
+            self.assertNotIn("applicant@example.invalid", queued.text)
+            self.assertNotIn("Synthetic [REDACTED]", queued.text)
+            self.assertEqual(len(self._application_audit_events(reopened)), 1)
+            self.assertEqual(reopened.count("application_attempts"), 0)
+        finally:
+            client.close()
+            reopened.engine.dispose()
+
     def test_operation_cancel_during_ocr_stops_without_audit_persistence(self):
         image = custom_rendered_form(width=320, height=180)
         header = "\t".join(form_ocr._TSV_HEADER)

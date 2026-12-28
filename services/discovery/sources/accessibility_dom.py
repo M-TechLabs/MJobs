@@ -60,6 +60,43 @@ _IDENTIFIER_LABELS = frozenset({
 _LOCATION_LABELS = frozenset({
     "location", "job location", "work location",
 })
+_OCR_PROVENANCE_KEYS = frozenset({
+    "engine", "input_sha256", "confidence_min", "confidence_mean", "line_count",
+})
+_OCR_ENGINE = "tesseract"
+_OCR_SHA256 = re.compile(r"[a-f0-9]{64}\Z")
+_OCR_MIN_CONFIDENCE = 70
+_OCR_MAX_LINES = 80
+
+
+def _validated_ocr_provenance(value):
+    """Validate and copy value-free local OCR provenance before exposing it."""
+    if type(value) is not dict or set(value) != _OCR_PROVENANCE_KEYS:
+        raise SourceError("SOURCE_PAYLOAD_INVALID")
+    engine = value["engine"]
+    digest = value["input_sha256"]
+    confidence_min = value["confidence_min"]
+    confidence_mean = value["confidence_mean"]
+    line_count = value["line_count"]
+    if (engine != _OCR_ENGINE or type(digest) is not str
+            or not _OCR_SHA256.fullmatch(digest)):
+        raise SourceError("SOURCE_PAYLOAD_INVALID")
+    if (type(confidence_min) is not int or type(confidence_mean) is not int
+            or not 0 <= confidence_min <= 100
+            or not 0 <= confidence_mean <= 100
+            or confidence_min < _OCR_MIN_CONFIDENCE
+            or confidence_mean < confidence_min):
+        raise SourceError("SOURCE_PAYLOAD_INVALID")
+    if (type(line_count) is not int
+            or not 1 <= line_count <= _OCR_MAX_LINES):
+        raise SourceError("SOURCE_PAYLOAD_INVALID")
+    return {
+        "engine": engine,
+        "input_sha256": digest,
+        "confidence_min": confidence_min,
+        "confidence_mean": confidence_mean,
+        "line_count": line_count,
+    }
 
 
 def _roles(node) -> frozenset[str]:
@@ -363,6 +400,7 @@ class AccessibilityDomCollection(BrowserCollection):
                 "confidence_mean": result.get("confidence_mean"),
                 "line_count": result.get("line_count"),
             }
+            provenance = _validated_ocr_provenance(provenance)
             try:
                 return _accessibility_dom_postings(
                     content,
@@ -375,3 +413,12 @@ class AccessibilityDomCollection(BrowserCollection):
                 # One bounded OCR invocation per page; never cascade into a
                 # second image or use the first card's text for another job.
                 raise SourceError("SOURCE_PAYLOAD_INVALID") from None
+
+    def normalize(self, raw: dict) -> dict:
+        """Persist validated value-free OCR provenance with its normalized job."""
+        normalized = super().normalize(raw)
+        if type(raw) is dict and "ocr_provenance" in raw:
+            normalized["attributes"]["ocr_provenance"] = _validated_ocr_provenance(
+                raw["ocr_provenance"]
+            )
+        return normalized
