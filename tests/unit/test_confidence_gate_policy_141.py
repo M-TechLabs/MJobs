@@ -863,6 +863,144 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             self.store.application(self.application_id)["state"], "SUBMITTING",
         )
 
+    def test_refreshed_dynamic_metadata_with_old_approval_refuses_admission(self):
+        import hashlib
+        import json as json_module
+
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        original = copy.deepcopy(row["payload"])
+        payload = copy.deepcopy(original)
+        for item in payload["mappings"]:
+            item.update({
+                "metadata_provider": payload.get("provider"),
+                "metadata_tenant": payload.get("tenant"),
+                "metadata_requisition": payload.get("requisition"),
+                "metadata_revision": 1,
+            })
+        payload["mappings"].append({
+            "question_id": "optional-details",
+            "question": "Optional details",
+            "fact_ids": [],
+            "answer_ids": [],
+            "profile_paths": [],
+            "document_kinds": [],
+            "application_context": [],
+            "metadata_provider": payload.get("provider"),
+            "metadata_tenant": payload.get("tenant"),
+            "metadata_requisition": payload.get("requisition"),
+            "metadata_revision": 1,
+        })
+        optional_ids = {"optional_note", "region", "optional-details"}
+        dynamic_fields = []
+        for item in payload["mappings"]:
+            required = item["question_id"] not in optional_ids
+            dynamic_fields.append({
+                "field_id": item["question_id"],
+                "question_id": item["question_id"],
+                "label": item["question"],
+                "required": required,
+                "optional": not required,
+                "type": "text",
+                "type_explicit": True,
+                "visible": True,
+                "conditional": False,
+                "depends_on": None,
+                "options": [],
+                "repeatable": False,
+                "optional_sections": [],
+                "supported": True,
+                "sensitivity": "STANDARD",
+                "ambiguous": False,
+                "manual_review_required": False,
+            })
+        payload["dynamic_fields"] = copy.deepcopy(dynamic_fields)
+        payload["dynamic_fields_fingerprint"] = payload.get("metadata_fingerprint")
+        payload["optional_sections"] = []
+        payload["dynamic_form_metadata"] = {
+            "schema_version": 1,
+            "fingerprint": payload.get("metadata_fingerprint"),
+            "scope": {
+                "provider": payload.get("provider"),
+                "tenant": payload.get("tenant"),
+                "requisition": payload.get("requisition"),
+                "revision": 1,
+            },
+            "fields": copy.deepcopy(dynamic_fields),
+            "optional_sections": [],
+            "repeatable_groups": [],
+            "dependent_choices": [],
+        }
+
+        def sign(candidate):
+            snapshot = candidate["dynamic_form_metadata"]
+            snapshot.pop("snapshot_fingerprint", None)
+            snapshot["snapshot_fingerprint"] = hashlib.sha256(
+                json_module.dumps(
+                    snapshot, sort_keys=True, ensure_ascii=False,
+                    separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8"),
+            ).hexdigest()
+
+        sign(payload)
+        candidates = []
+
+        required_refresh = copy.deepcopy(payload)
+        for fields in (
+            required_refresh["dynamic_fields"],
+            required_refresh["dynamic_form_metadata"]["fields"],
+        ):
+            fields[-1].update({"required": True, "optional": False})
+        sign(required_refresh)
+        candidates.append(("required-boundary-refresh", required_refresh))
+
+        fingerprint_refresh = copy.deepcopy(payload)
+        fingerprint_refresh["dynamic_fields_fingerprint"] = "f" * 64
+        fingerprint_refresh["dynamic_form_metadata"]["fingerprint"] = "f" * 64
+        sign(fingerprint_refresh)
+        candidates.append(("metadata-fingerprint-refresh", fingerprint_refresh))
+
+        stale_sections = copy.deepcopy(payload)
+        stale_sections["optional_sections"] = [{
+            "id": "details", "field_ids": ["optional-details"],
+        }]
+        candidates.append(("stale-optional-sections", stale_sections))
+
+        unsiged_refresh = copy.deepcopy(payload)
+        for fields in (
+            unsiged_refresh["dynamic_fields"],
+            unsiged_refresh["dynamic_form_metadata"]["fields"],
+        ):
+            fields[-1]["label"] = "Refreshed label"
+        candidates.append(("refreshed-with-stale-digest", unsiged_refresh))
+
+        approval_fingerprint_changed = copy.deepcopy(payload)
+        approval_fingerprint_changed["metadata_fingerprint"] = "f" * 64
+        candidates.append((
+            "changed-preflight-approval-fingerprint",
+            approval_fingerprint_changed,
+        ))
+
+        missing_companion = copy.deepcopy(payload)
+        missing_companion.pop("dynamic_fields_fingerprint")
+        candidates.append(("missing-companion", missing_companion))
+
+        for label, candidate in candidates:
+            with self.subTest(label=label):
+                self._rewrite_audit(row, candidate)
+                decision = self._admit()
+                self._assert_no_submission_claim(decision)
+                self.assertEqual(
+                    decision.reasons,
+                    ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",),
+                )
+
+        self._rewrite_audit(row, payload)
+        decision = self._admit()
+        self.assertTrue(decision.allowed, decision.reasons)
+        self.assertEqual(
+            self.store.application(self.application_id)["state"], "SUBMITTING",
+        )
+
     def test_malformed_document_generation_context_refuses_admission(self):
         for context in ("not-a-dict", ["x"], []):
             with self.subTest(context=context):
@@ -1154,8 +1292,12 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                 }))
 
     def test_preflight_dynamic_rows_bind_current_metadata_without_rejecting_extras(self):
+        import hashlib
+        import json as json_module
+
         row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
         payload = copy.deepcopy(row["payload"])
+        self.assertTrue(preflight_questions_resolved(payload))
         for item in payload["mappings"]:
             item.update({
                 "metadata_provider": payload.get("provider"),
@@ -1177,12 +1319,32 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             "metadata_revision": 1,
         })
         self.assertTrue(preflight_questions_resolved(payload))
-        dynamic_fields = [{
-            "field_id": item["question_id"],
-            "question_id": item["question_id"],
-            "label": item["question"],
-        } for item in payload["mappings"]]
+        optional_ids = {"optional_note", "region", "optional-details"}
+        dynamic_fields = []
+        for item in payload["mappings"]:
+            required = item["question_id"] not in optional_ids
+            dynamic_fields.append({
+                "field_id": item["question_id"],
+                "question_id": item["question_id"],
+                "label": item["question"],
+                "required": required,
+                "optional": not required,
+                "type": "text",
+                "type_explicit": True,
+                "visible": True,
+                "conditional": False,
+                "depends_on": None,
+                "options": [],
+                "repeatable": False,
+                "optional_sections": [],
+                "supported": True,
+                "sensitivity": "STANDARD",
+                "ambiguous": False,
+                "manual_review_required": False,
+            })
         payload["dynamic_fields"] = copy.deepcopy(dynamic_fields)
+        payload["dynamic_fields_fingerprint"] = payload.get("metadata_fingerprint")
+        payload["optional_sections"] = []
         payload["dynamic_form_metadata"] = {
             "schema_version": 1,
             "fingerprint": payload.get("metadata_fingerprint"),
@@ -1193,8 +1355,65 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                 "revision": 1,
             },
             "fields": copy.deepcopy(dynamic_fields),
+            "optional_sections": [],
+            "repeatable_groups": [],
+            "dependent_choices": [],
         }
+
+        def sign(candidate):
+            snapshot = candidate["dynamic_form_metadata"]
+            snapshot.pop("snapshot_fingerprint", None)
+            snapshot["snapshot_fingerprint"] = hashlib.sha256(
+                json_module.dumps(
+                    snapshot, sort_keys=True, ensure_ascii=False,
+                    separators=(",", ":"), allow_nan=False,
+                ).encode("utf-8"),
+            ).hexdigest()
+
+        sign(payload)
         self.assertTrue(preflight_questions_resolved(payload))
+
+        def refresh_required(candidate):
+            for fields in (
+                candidate["dynamic_fields"],
+                candidate["dynamic_form_metadata"]["fields"],
+            ):
+                fields[-1].update({"required": True, "optional": False})
+            sign(candidate)
+
+        def change_scope(candidate):
+            candidate["dynamic_form_metadata"]["scope"]["tenant"] = "other"
+            sign(candidate)
+
+        def refresh_fingerprint(candidate):
+            new_fingerprint = "f" * 64
+            candidate["dynamic_fields_fingerprint"] = new_fingerprint
+            candidate["dynamic_form_metadata"]["fingerprint"] = new_fingerprint
+            sign(candidate)
+
+        def drop_metadata_field(candidate):
+            candidate["dynamic_form_metadata"]["fields"] = (
+                candidate["dynamic_form_metadata"]["fields"][:-1]
+            )
+            sign(candidate)
+
+        def stale_sections(candidate):
+            candidate["optional_sections"] = [{
+                "id": "details", "field_ids": ["optional-details"],
+            }]
+
+        def flip_canonical_required(candidate):
+            for fields in (
+                candidate["dynamic_fields"],
+                candidate["dynamic_form_metadata"]["fields"],
+            ):
+                target = next(
+                    field for field in fields
+                    if field["field_id"] == "optional_note"
+                )
+                target.update({"required": True, "optional": False})
+            sign(candidate)
+
         malformed = (
             lambda candidate: candidate["mappings"][-1].update(
                 {"question": "Changed dynamic label"}),
@@ -1202,15 +1421,38 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
             lambda candidate: candidate["dynamic_fields"][-1].update(
                 {"label": "Changed dynamic label"}),
             lambda candidate: candidate["dynamic_fields"].pop(),
-            lambda candidate: candidate["dynamic_form_metadata"]["scope"].update(
-                {"tenant": "other"}),
-            lambda candidate: candidate["dynamic_form_metadata"].update({
-                "fields": candidate["dynamic_form_metadata"]["fields"][:-1],
-            }),
+            change_scope,
+            drop_metadata_field,
             lambda candidate: candidate["mappings"][-1].update(
                 {"metadata_revision": 2}),
-            lambda candidate: candidate["mappings"][-1].pop("question_id") or
-            candidate["mappings"][-1].update({"field_id": "other-detail"}),
+            lambda candidate: (
+                candidate["mappings"][-1].pop("question_id"),
+                candidate["mappings"][-1].update({"field_id": "other-detail"}),
+            ),
+            refresh_required,
+            flip_canonical_required,
+            refresh_fingerprint,
+            lambda candidate: candidate.update({
+                "metadata_fingerprint": "f" * 64,
+            }),
+            lambda candidate: candidate.update({
+                "dynamic_fields_fingerprint": "e" * 64,
+            }),
+            lambda candidate: candidate.pop("dynamic_fields_fingerprint"),
+            lambda candidate: candidate.pop("dynamic_fields"),
+            stale_sections,
+            lambda candidate: (
+                candidate["dynamic_form_metadata"]["fields"][-1].update({
+                    "type": "number",
+                }),
+                candidate["dynamic_fields"][-1].update({"type": "number"}),
+            ),
+            lambda candidate: (
+                candidate["dynamic_form_metadata"].update({
+                    "schema_version": 2,
+                }),
+                sign(candidate),
+            ),
         )
         for mutate in malformed:
             candidate = copy.deepcopy(payload)

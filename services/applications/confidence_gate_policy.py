@@ -18,6 +18,8 @@ writes, submits, or enables external or automatic final submission.
 
 from __future__ import annotations
 
+import hashlib
+import json
 import math
 import re
 from collections.abc import Mapping
@@ -397,36 +399,96 @@ def _preflight_mapping_rows_valid(preflight: Mapping) -> bool:
     return True
 
 
+def _dynamic_snapshot_integrity_valid(
+        preflight: Mapping, metadata: Mapping) -> bool:
+    """Bind the reviewed dynamic snapshot to the exact preflight approval."""
+    if (type(metadata.get("schema_version")) is not int
+            or metadata.get("schema_version") != 1):
+        return False
+    metadata_fingerprint = preflight.get("metadata_fingerprint")
+    if (not isinstance(metadata_fingerprint, str)
+            or not _FINGERPRINT.fullmatch(metadata_fingerprint)
+            or metadata.get("fingerprint") != metadata_fingerprint):
+        return False
+    snapshot_digest = metadata.get("snapshot_fingerprint")
+    if (not isinstance(snapshot_digest, str)
+            or not _FINGERPRINT.fullmatch(snapshot_digest)):
+        return False
+    canonical = {
+        key: value for key, value in metadata.items()
+        if key != "snapshot_fingerprint"
+    }
+    try:
+        encoded = json.dumps(
+            canonical, sort_keys=True, ensure_ascii=False,
+            separators=(",", ":"), allow_nan=False,
+        ).encode("utf-8")
+    except (TypeError, ValueError, RecursionError, UnicodeError):
+        return False
+    return hashlib.sha256(encoded).hexdigest() == snapshot_digest
+
+
 def _preflight_dynamic_row_binding_valid(
         preflight: Mapping, mapping_ids: set[str]) -> bool:
     """Keep reviewed dynamic rows and their stored metadata non-contradictory."""
-    has_dynamic_fields = "dynamic_fields" in preflight
-    metadata = preflight.get("dynamic_form_metadata")
-    if not has_dynamic_fields and metadata is None:
+    dynamic_keys = {
+        "dynamic_fields", "dynamic_fields_fingerprint", "dynamic_form_metadata",
+    }
+    if not dynamic_keys & set(preflight):
         return True
-    field_rows = None
-    if metadata is not None:
-        if not isinstance(metadata, Mapping):
+    if not dynamic_keys <= set(preflight):
+        return False
+    metadata = preflight.get("dynamic_form_metadata")
+    dynamic_fields = preflight.get("dynamic_fields")
+    if (not isinstance(metadata, Mapping)
+            or not isinstance(dynamic_fields, list) or not dynamic_fields):
+        return False
+    if not _dynamic_snapshot_integrity_valid(preflight, metadata):
+        return False
+    if preflight.get("dynamic_fields_fingerprint") != metadata.get("fingerprint"):
+        return False
+    scope = metadata.get("scope")
+    if (not isinstance(scope, Mapping)
+            or scope.get("provider") != preflight.get("provider")
+            or scope.get("tenant") != preflight.get("tenant")
+            or scope.get("requisition") != preflight.get("requisition")
+            or type(scope.get("revision")) is not int
+            or scope.get("revision") < 1):
+        return False
+    field_rows = metadata.get("fields")
+    if not isinstance(field_rows, list) or not field_rows:
+        return False
+    if field_rows != dynamic_fields:
+        return False
+    if "optional_sections" in preflight:
+        sections = metadata.get("optional_sections")
+        if not isinstance(sections, list):
             return False
-        scope = metadata.get("scope")
-        if (not isinstance(scope, Mapping)
-                or scope.get("provider") != preflight.get("provider")
-                or scope.get("tenant") != preflight.get("tenant")
-                or scope.get("requisition") != preflight.get("requisition")
-                or type(scope.get("revision")) is not int
-                or scope.get("revision") < 1):
+        derived_sections = []
+        for section in sections:
+            if (not isinstance(section, Mapping)
+                    or not isinstance(section.get("section_id"), str)
+                    or not section.get("section_id")
+                    or not isinstance(section.get("field_ids"), list)
+                    or any(not isinstance(item, str) or not item
+                           for item in section.get("field_ids"))):
+                return False
+            derived_sections.append({
+                "id": section["section_id"],
+                "field_ids": section["field_ids"],
+            })
+        if preflight.get("optional_sections") != derived_sections:
             return False
-        field_rows = metadata.get("fields")
-        if not isinstance(field_rows, list) or not field_rows:
-            return False
-    if has_dynamic_fields:
-        dynamic_fields = preflight.get("dynamic_fields")
-        if not isinstance(dynamic_fields, list) or not dynamic_fields:
-            return False
-        if field_rows is not None and field_rows != dynamic_fields:
-            return False
-        field_rows = dynamic_fields
     field_labels = {}
+    mapping_by_id = {}
+    for row in preflight.get("mappings", []):
+        identifier = (
+            row.get("question_id")
+            if row.get("question_id") is not None
+            else row.get("field_id")
+        )
+        mapping_by_id[identifier] = row
+    expected_questions, _, _ = _ordinary_mock_confidence_contract()
     for field in field_rows:
         if not isinstance(field, Mapping):
             return False
@@ -440,18 +502,34 @@ def _preflight_dynamic_row_binding_valid(
         label = field.get("label")
         if not isinstance(label, str) or not label.strip():
             return False
-        field_labels[field_id] = label
+        required = field.get("required")
+        optional = field.get("optional")
+        if "required" in field and type(required) is not bool:
+            return False
+        if "optional" in field and type(optional) is not bool:
+            return False
+        if (type(required) is bool and type(optional) is bool
+                and optional != (not required)):
+            return False
+        if (field_id in expected_questions and type(required) is bool
+                and required != (field_id not in {"optional_note", "region"})):
+            return False
+        row = mapping_by_id.get(field_id)
+        if row is None:
+            return False
+        mapping_label = row.get("question") if "question" in row else row.get("label")
+        field_label = field.get("label")
+        if (field_label != mapping_label
+                and field_label != "Sensitive or ambiguous question requires manual review"):
+            return False
+        if required is True:
+            if not any(
+                row.get(key, []) for key in _MAPPING_REQUIREMENT_KEYS
+            ):
+                return False
+        field_labels[field_id] = field_label
     if set(field_labels) != mapping_ids:
         return False
-    for row in preflight.get("mappings", []):
-        identifier = (
-            row.get("question_id")
-            if row.get("question_id") is not None
-            else row.get("field_id")
-        )
-        label = row.get("question") if "question" in row else row.get("label")
-        if field_labels.get(identifier) != label:
-            return False
     return True
 
 
@@ -533,6 +611,19 @@ def preflight_questions_resolved(preflight: object) -> bool:
     review = preflight["answer_review"]
     if not isinstance(review, list):
         return False
+    mapping_ids = set()
+    if isinstance(preflight.get("mappings"), list) and preflight["mappings"]:
+        for row in preflight["mappings"]:
+            if not isinstance(row, Mapping):
+                return False
+            identifier = (
+                row.get("question_id")
+                if row.get("question_id") is not None
+                else row.get("field_id")
+            )
+            if not isinstance(identifier, str) or not identifier:
+                return False
+            mapping_ids.add(identifier)
     seen = set()
     for row in review:
         if not isinstance(row, Mapping) or set(row) != _ANSWER_REVIEW_KEYS:
@@ -542,6 +633,8 @@ def preflight_questions_resolved(preflight: object) -> bool:
         if (not isinstance(question_id, str)
                 or not _REVIEW_IDENTIFIER.fullmatch(question_id)
                 or question_id in seen):
+            return False
+        if mapping_ids and question_id not in mapping_ids:
             return False
         if not isinstance(fingerprint, str) or not _FINGERPRINT.fullmatch(fingerprint):
             return False
