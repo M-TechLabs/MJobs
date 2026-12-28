@@ -532,6 +532,7 @@ class Store:
 
     def save_ai_task_settings(self, profile_id, selections):
         """Persist a validated task-keyed mapping atomically for one profile."""
+        from services.ai.tasks import AI_TASKS
         self.profile(profile_id)
         if not isinstance(selections, dict):
             raise ValueError("AI_TASK_CONFIG_INVALID")
@@ -557,7 +558,14 @@ class Store:
             }
             changed = False
             for task, selection in selections.items():
-                if (not isinstance(task, str) or not isinstance(selection, dict)
+                if not isinstance(task, str):
+                    raise ValueError("AI_TASK_CONFIG_INVALID")
+                if task not in AI_TASKS:
+                    # Archived legacy rows are retain-only; stale replay of
+                    # their keys must not rewrite stored old settings or
+                    # displace current task selections.
+                    continue
+                if (not isinstance(selection, dict)
                         or set(selection) != {"provider", "model"}):
                     raise ValueError("AI_TASK_CONFIG_INVALID")
                 effective_current = current.get(

@@ -563,3 +563,177 @@ def test_scoring_reassignment_next_to_other_tasks_persists_across_api_and_worker
                    for selection in other_settings.json()["tasks"].values())
     finally:
         case.doCleanups()
+
+
+def test_active_and_archived_rows_protect_current_assignment_and_retry_snapshot():
+    case = durable.DurableAIEvaluationTests(methodName="runTest")
+    case.setUp()
+    requests = []
+    attempts = {"count": 0}
+    configurations = []
+
+    def respond(request):
+        requests.append(json.loads(request.content))
+        return httpx.Response(200, json={"choices": [{"message": {"content": json.dumps({
+            "category": "REVIEW",
+            "rationale": "Synthetic archived-row retry result.",
+            "job_evidence": [],
+        })}}]})
+
+    provider = OpenAICompatibleProvider(client_factory=lambda **options: httpx.Client(
+        transport=httpx.MockTransport(respond), **options))
+
+    class Router:
+        def __init__(self, configuration):
+            configurations.append(configuration.to_dict())
+            self.router = AITaskRouter(configuration, provider_factory=lambda _name: provider)
+
+        def generate_structured(self, **kwargs):
+            attempts["count"] += 1
+            if attempts["count"] == 1:
+                raise AIProviderNotSentError("AI_PROVIDER_CONCURRENCY_LIMIT")
+            return self.router.generate_structured(**kwargs)
+
+    def reopen():
+        case.client.close()
+        case.store.engine.dispose()
+        case.store = Store(case.url)
+        case.addCleanup(case.store.engine.dispose)
+        case.client = case.new_client()
+
+    def archived_rows():
+        with case.store.engine.connect() as connection:
+            return {
+                row["task"]: dict(row)
+                for row in connection.execute(
+                    select(models.ai_task_settings).where(
+                        models.ai_task_settings.c.profile_id == "fixture",
+                        models.ai_task_settings.c.task.in_(
+                            ("job_match", "Job_Scoring"),
+                        ),
+                    )
+                ).mappings()
+            }
+
+    try:
+        case.router = Router
+        archived = {
+            "job_match": {
+                "id": "archived-legacy-scoring-row-110",
+                "task": "job_match",
+                "provider": "openai-compatible",
+                "model": "synthetic-archived-legacy-scoring",
+                "updated_at": "2025-01-01T00:00:00+00:00",
+            },
+            "Job_Scoring": {
+                "id": "archived-case-conflict-row-110",
+                "task": "Job_Scoring",
+                "provider": "openai-compatible",
+                "model": "synthetic-archived-case-scoring",
+                "updated_at": "2025-02-01T00:00:00+00:00",
+            },
+        }
+        with case.store.engine.begin() as connection:
+            for expected in archived.values():
+                connection.execute(models.ai_task_settings.insert().values(
+                    profile_id="fixture", **expected,
+                ))
+        before_archived = archived_rows()
+        for task, expected in archived.items():
+            row = before_archived[task]
+            assert row["id"] == expected["id"]
+            assert row["provider"] == expected["provider"]
+            assert row["model"] == expected["model"]
+            assert row["updated_at"] == expected["updated_at"]
+
+        admitted_scoring = {
+            "provider": "openai-compatible",
+            "model": "synthetic-admitted-scoring",
+        }
+        admitted_tasks = {
+            task: {
+                "provider": "openai-compatible",
+                "model": f"synthetic-admitted-{task.replace('_', '-')}",
+            }
+            for task in AI_TASKS
+        }
+        admitted_tasks["job_scoring"] = admitted_scoring
+        saved = case.client.put(
+            "/profiles/fixture/ai-task-settings", json={"tasks": admitted_tasks},
+        )
+        assert saved.status_code == 200, saved.text
+        assert saved.json()["tasks"] == admitted_tasks
+        assert "job_match" not in saved.json()["tasks"]
+        assert "Job_Scoring" not in saved.json()["tasks"]
+
+        # Replaying archived legacy keys must neither overwrite the current
+        # scoring assignment nor mutate the stored archived rows.
+        replayed = case.store.save_ai_task_settings("fixture", {
+            "job_match": {"provider": "disabled", "model": None},
+            "Job_Scoring": {"provider": "disabled", "model": None},
+        })
+        assert replayed == admitted_tasks
+        assert archived_rows() == before_archived
+        assert case.client.get(
+            "/profiles/fixture/ai-task-settings",
+        ).json()["tasks"] == admitted_tasks
+
+        admitted = case.client.post(
+            "/profiles/fixture/ai-cost-plan/evaluate/queued",
+            json={"request_id": "scoring-archived-retry-110-0001"},
+        )
+        assert admitted.status_code == 202, admitted.text
+        operation_id = admitted.json()["operation_id"]
+        first = case.run_worker(operation_id)
+        assert first["status"] == "QUEUED", first
+        assert first["error_category"] == "AI_PROVIDER_NOT_SENT_RETRYABLE"
+        assert requests == []
+
+        reassigned_tasks = {
+            **admitted_tasks,
+            "job_scoring": {
+                "provider": "openai-compatible",
+                "model": "synthetic-reassigned-scoring",
+            },
+        }
+        reassigned = case.client.put(
+            "/profiles/fixture/ai-task-settings",
+            json={"tasks": reassigned_tasks},
+        )
+        assert reassigned.status_code == 200, reassigned.text
+        assert reassigned.json()["tasks"] == reassigned_tasks
+        assert archived_rows() == before_archived
+        with case.store.engine.begin() as connection:
+            connection.execute(update(models.operations).where(
+                models.operations.c.id == operation_id,
+            ).values(next_attempt_at="2000-01-01T00:00:00+00:00"))
+        reopen()
+
+        second = case.run_worker(operation_id)
+        assert second["status"] == "COMPLETED", second
+        assert attempts["count"] == 2
+        assert len(requests) == 1
+        assert requests[0]["model"] == admitted_scoring["model"]
+        assert configurations[-1] == admitted_tasks
+        with case.store.engine.connect() as connection:
+            batch = connection.execute(
+                select(models.ai_evaluation_batches).where(
+                    models.ai_evaluation_batches.c.id == operation_id,
+                )
+            ).mappings().one()
+        assert batch["snapshot"]["configuration"] == admitted_tasks
+        assert archived_rows() == before_archived
+
+        reopen()
+        current = case.client.get("/profiles/fixture/ai-task-settings")
+        assert current.status_code == 200, current.text
+        assert current.json()["tasks"] == reassigned_tasks
+        assert case.store.ai_task_settings("fixture") == reassigned_tasks
+        history = case.client.get("/profiles/fixture/ai-cost-plan/evaluations")
+        assert history.status_code == 200, history.text
+        run = history.json()["runs"][0]
+        assert run["run_id"] == operation_id
+        assert run["task_model"] == admitted_scoring["model"]
+        assert archived_rows() == before_archived
+    finally:
+        case.doCleanups()
