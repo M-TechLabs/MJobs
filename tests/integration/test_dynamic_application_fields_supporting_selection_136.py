@@ -234,6 +234,43 @@ class DynamicFieldsSupportingSelection136Tests(unittest.TestCase):
             )
         return latest_preflight(self.store, self.application_id)
 
+    def _legacy_document_context_report(self, *, name_target="name"):
+        application = self.store.application(self.application_id)
+
+        def row(field_id, question, targets):
+            return {
+                "field_id": field_id,
+                "question": question,
+                "type": "text",
+                "required": True,
+                "visible": True,
+                "depends_on": None,
+                "options": [],
+                "repeatable": False,
+                "type_explicit": True,
+                "sensitivity": "STANDARD",
+                "ambiguous": False,
+                "supported": True,
+                "manual_review_required": False,
+                **targets,
+            }
+
+        return {
+            "result": "PASS",
+            "reason": None,
+            "observed_at": "2026-10-09T00:00:00Z",
+            "profile_version": application["profile_version"],
+            "document_version": application["document_version"],
+            "route_id": application["route_id"],
+            "metadata_fingerprint": "b" * 64,
+            "mappings": [
+                row("name", "Name", {"profile_paths": [name_target]}),
+                row("resume", "Resume", {"document_kinds": ["resume"]}),
+                row("application-id", "Application ID",
+                    {"application_context": ["application_id"]}),
+            ],
+        }
+
     def _progress(self):
         application = self.store.application(self.application_id)
         documents = application_documents(
@@ -930,6 +967,208 @@ class DynamicFieldsSupportingSelection136Tests(unittest.TestCase):
         )
         self.assertEqual(
             reopened.json()["fields"][0]["id"], "name",
+        )
+
+    def test_refreshed_legacy_targets_and_required_document_context_restore_across_reopen(self):
+        support = self._upload_support("document-context")
+        self.assertEqual(self._select_support(
+            [support["revision_id"]], "support-document-context",
+        ).status_code, 200)
+        first_preflight = self._persist_legacy_report(
+            self._legacy_document_context_report(name_target="name"),
+        )
+        before = self._progress()
+        first_ready = self.client.get(self.fields_url)
+        self.assertEqual(first_ready.status_code, 200, first_ready.text)
+        self.assertNotEqual(first_ready.json().get("status"), "REVIEW_REQUIRED")
+        first_fingerprint = first_ready.json()["fingerprint"]
+        with self.store.engine.connect() as connection:
+            resume = dict(connection.execute(select(m.documents).where(
+                m.documents.c.application_id == self.application_id,
+                m.documents.c.kind == "resume",
+                m.documents.c.version == self.store.application(
+                    self.application_id)["document_version"],
+            )).mappings().one())
+
+        self._reopen()
+        second_preflight = self._persist_legacy_report(
+            self._legacy_document_context_report(name_target="email"),
+        )
+        self.assertNotEqual(
+            second_preflight["event_id"], first_preflight["event_id"],
+        )
+        stale_before_unavailable = self.client.get(
+            self.fields_url,
+            params={"expected_fingerprint": first_fingerprint},
+        )
+        self.assertEqual(
+            stale_before_unavailable.status_code, 409,
+            stale_before_unavailable.text,
+        )
+        refreshed = self.client.get(self.fields_url)
+        self.assertEqual(refreshed.status_code, 200, refreshed.text)
+        refreshed_fingerprint = refreshed.json()["fingerprint"]
+        self.assertNotEqual(refreshed_fingerprint, first_fingerprint)
+
+        empty = {
+            "profile_id": "fixture",
+            "application_id": self.application_id,
+            "fingerprint": None,
+            "status": "REVIEW_REQUIRED",
+            "fields": [],
+        }
+        archive_url = (
+            f"/profiles/fixture/document-library/{resume['id']}/archive"
+        )
+        restore_url = (
+            f"/profiles/fixture/document-library/{resume['id']}/restore"
+        )
+        archived = self.client.post(
+            archive_url,
+            headers={"Idempotency-Key": "archive-required-resume-context"},
+        )
+        self.assertEqual(archived.status_code, 200, archived.text)
+        self.assertTrue(archived.json()["archived"])
+        for params in ({}, {"expected_fingerprint": refreshed_fingerprint},
+                       {"expected_fingerprint": first_fingerprint}):
+            with self.subTest(phase="archived", params=params):
+                refused = self.client.get(self.fields_url, params=params)
+                self.assertEqual(refused.status_code, 200, refused.text)
+                self.assertEqual(refused.json(), empty)
+                self.assertNotIn("Resume", refused.text)
+                self.assertNotIn("Application ID", refused.text)
+
+        self._reopen()
+        self.assertEqual(self.client.get(self.fields_url).json(), empty)
+        restored = self.client.post(
+            restore_url,
+            headers={"Idempotency-Key": "restore-required-resume-context"},
+        )
+        self.assertEqual(restored.status_code, 200, restored.text)
+        self.assertFalse(restored.json()["archived"])
+        self.assertEqual(
+            self.client.get(
+                self.fields_url,
+                params={"expected_fingerprint": first_fingerprint},
+            ).status_code,
+            409,
+        )
+        after_restore = self.client.get(
+            self.fields_url,
+            params={"expected_fingerprint": refreshed_fingerprint},
+        )
+        self.assertEqual(after_restore.status_code, 200, after_restore.text)
+        self.assertEqual(
+            after_restore.json()["fingerprint"], refreshed_fingerprint,
+        )
+
+        # The selected supporting-document context is a second temporarily
+        # unavailable authority that must fail visibly and recover on restore.
+        archived_support = self.client.post(
+            f"/profiles/fixture/document-library/{support['revision_id']}/archive",
+            headers={"Idempotency-Key": "archive-required-support-context"},
+        )
+        self.assertEqual(archived_support.status_code, 200, archived_support.text)
+        for params in ({}, {"expected_fingerprint": refreshed_fingerprint}):
+            with self.subTest(phase="support_archived", params=params):
+                refused = self.client.get(self.fields_url, params=params)
+                self.assertEqual(refused.status_code, 409, refused.text)
+                self.assertEqual(
+                    refused.json()["detail"]["code"], "DYNAMIC_FIELDS_STALE",
+                )
+        self._reopen()
+        still_stale = self.client.get(self.fields_url)
+        self.assertEqual(still_stale.status_code, 409, still_stale.text)
+        restored_support = self.client.post(
+            f"/profiles/fixture/document-library/{support['revision_id']}/restore",
+            headers={"Idempotency-Key": "restore-required-support-context"},
+        )
+        self.assertEqual(
+            restored_support.status_code, 200, restored_support.text,
+        )
+        self.assertEqual(
+            self.client.get(
+                self.fields_url,
+                params={"expected_fingerprint": first_fingerprint},
+            ).status_code,
+            409,
+        )
+        recovered = self.client.get(
+            self.fields_url,
+            params={"expected_fingerprint": refreshed_fingerprint},
+        )
+        self.assertEqual(recovered.status_code, 200, recovered.text)
+        self.assertEqual(
+            recovered.json()["fingerprint"], refreshed_fingerprint,
+        )
+
+        # A real allowed automation-switch edit keeps the same profile version
+        # and the same refreshed fingerprint across reopen.
+        switches_read = self.client.get(
+            "/profiles/fixture/automation-switches",
+        )
+        self.assertEqual(switches_read.status_code, 200, switches_read.text)
+        switches_payload = switches_read.json()
+        switches = deepcopy(switches_payload["switches"])
+        switches["discovery_enabled"] = not switches.get("discovery_enabled", True)
+        switches_saved = self.client.put(
+            "/profiles/fixture/automation-switches",
+            json={
+                "expected_version": switches_payload["version"],
+                "switches": switches,
+            },
+        )
+        self.assertEqual(switches_saved.status_code, 200, switches_saved.text)
+        self.assertEqual(
+            self.store.profile("fixture")["version"],
+            before["application"]["profile_version"],
+        )
+        self._reopen()
+        switches_after = self.client.get(
+            "/profiles/fixture/automation-switches",
+        )
+        self.assertEqual(switches_after.status_code, 200, switches_after.text)
+        self.assertEqual(
+            switches_after.json()["switches"]["discovery_enabled"],
+            switches["discovery_enabled"],
+        )
+        valid_after_switches = self.client.get(
+            self.fields_url,
+            params={"expected_fingerprint": refreshed_fingerprint},
+        )
+        self.assertEqual(
+            valid_after_switches.status_code, 200, valid_after_switches.text,
+        )
+        self.assertEqual(
+            valid_after_switches.json()["fingerprint"],
+            refreshed_fingerprint,
+        )
+        self.assertEqual(
+            self.client.get(
+                self.fields_url,
+                params={"expected_fingerprint": first_fingerprint},
+            ).status_code,
+            409,
+        )
+        self.assertEqual(
+            self.client.get(self.support_url).json()["selected_revision_ids"],
+            [support["revision_id"]],
+        )
+
+        after = self._progress()
+        self.assertEqual(after["application"], before["application"])
+        self.assertEqual(after["documents"], before["documents"])
+        self.assertEqual(after["attempts"], 0)
+        self.assertEqual(after["operations"], 0)
+        self.assertEqual(
+            [row["id"] for row in after["preflights"]],
+            [row["id"] for row in before["preflights"]] + [
+                second_preflight["event_id"],
+            ],
+        )
+        self.assertEqual(
+            after["preflights"][0]["payload"],
+            before["preflights"][0]["payload"],
         )
 
 

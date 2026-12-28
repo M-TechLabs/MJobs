@@ -652,7 +652,19 @@ def _approved_records(rows) -> dict[str, dict]:
 
 def _current_document_records(store, application: Mapping) -> dict[str, list[dict]]:
     by_kind: dict[str, list[dict]] = {}
+    from services.documents.archive_store import latest_archive_events
+
     with store.engine.connect() as connection:
+        archive_events = latest_archive_events(
+            None,
+            profile_id=application.get("profile_id"),
+            application_id=application.get("id"),
+            connection=connection,
+        )
+        archived_ids = {
+            event["document_id"] for event in archive_events
+            if event["action"] == "DOCUMENT_ARCHIVED"
+        }
         rows = connection.execute(select(
             m.documents.c.id,
             m.documents.c.kind,
@@ -666,7 +678,7 @@ def _current_document_records(store, application: Mapping) -> dict[str, list[dic
         )).mappings()
         for row in rows:
             kind = row["kind"]
-            if not isinstance(kind, str):
+            if not isinstance(kind, str) or row["id"] in archived_ids:
                 continue
             sha256 = row["sha256"] if isinstance(row["sha256"], Mapping) else {}
             fact_ids = row["fact_ids"] if isinstance(row["fact_ids"], list) else []
