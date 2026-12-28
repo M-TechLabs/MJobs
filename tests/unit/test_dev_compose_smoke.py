@@ -752,11 +752,12 @@ class ComposeSmokeSafetyTests(unittest.TestCase):
                  "--evidence", str(evidence)],
                 fake, watchdog, patch_restart=False,
             )
+            final_exists = evidence.exists()
         finally:
             evidence.unlink(missing_ok=True)
         self.assertEqual(code, smoke.EXIT_FAILED)
         self.assertNotIn("Compose smoke PASS", stdout)
-        self.assertFalse(evidence.exists())
+        self.assertFalse(final_exists)
         self.assertTrue(watchdog.terminated)
         commands = [command for command, _ in fake.calls]
         self.assertTrue(any(command[0] == "docker" and "down" in command
@@ -776,16 +777,17 @@ class ComposeSmokeSafetyTests(unittest.TestCase):
                  "--evidence", str(evidence)],
                 fake, watchdog,
             )
+            final_exists = evidence.exists()
+            partial_files = list(
+                evidence.parent.glob(evidence.name + ".partial-*")
+            )
         finally:
             evidence.unlink(missing_ok=True)
         self.assertEqual(code, smoke.EXIT_FAILED)
         self.assertNotIn("Compose smoke PASS", stdout)
         self.assertIn("worker runtime identity unchanged", stderr)
-        self.assertFalse(evidence.exists())
-        self.assertFalse(any(
-            path.name.startswith(evidence.name + ".partial-")
-            for path in evidence.parent.glob(evidence.name + ".partial-*")
-        ))
+        self.assertFalse(final_exists)
+        self.assertEqual(partial_files, [])
         self.assertTrue(watchdog.terminated)
         commands = [command for command, _ in fake.calls]
         self.assertTrue(any("down" in command for command in commands))
@@ -803,12 +805,13 @@ class ComposeSmokeSafetyTests(unittest.TestCase):
                  "--evidence", str(evidence)],
                 fake, watchdog,
             )
+            final_exists = evidence.exists()
         finally:
             evidence.unlink(missing_ok=True)
         self.assertEqual(code, smoke.EXIT_FAILED)
         self.assertNotIn("Compose smoke PASS", stdout)
         self.assertIn("mock health unhealthy", stderr)
-        self.assertFalse(evidence.exists())
+        self.assertFalse(final_exists)
         self.assertTrue(watchdog.terminated)
         commands = [command for command, _ in fake.calls]
         self.assertTrue(any("down" in command for command in commands))
@@ -826,12 +829,13 @@ class ComposeSmokeSafetyTests(unittest.TestCase):
                  "--evidence", str(evidence)],
                 fake, watchdog,
             )
+            final_exists = evidence.exists()
         finally:
             evidence.unlink(missing_ok=True)
         self.assertEqual(code, smoke.EXIT_FAILED)
         self.assertNotIn("Compose smoke PASS", stdout)
         self.assertIn("document-worker state exited", stderr)
-        self.assertFalse(evidence.exists())
+        self.assertFalse(final_exists)
         self.assertTrue(watchdog.terminated)
 
     def test_interrupted_restart_does_not_publish_pre_restart_evidence(self):
@@ -847,16 +851,17 @@ class ComposeSmokeSafetyTests(unittest.TestCase):
                  "--evidence", str(evidence)],
                 fake, watchdog, patch_restart=False,
             )
+            final_exists = evidence.exists()
+            partial_files = list(
+                evidence.parent.glob(evidence.name + ".partial-*")
+            )
         finally:
             evidence.unlink(missing_ok=True)
         self.assertEqual(code, 130)
         self.assertNotIn("Compose smoke PASS", stdout)
         self.assertIn("Interrupted", stderr)
-        self.assertFalse(evidence.exists())
-        self.assertFalse(any(
-            path.name.startswith(evidence.name + ".partial-")
-            for path in evidence.parent.glob(evidence.name + ".partial-*")
-        ))
+        self.assertFalse(final_exists)
+        self.assertEqual(partial_files, [])
         self.assertTrue(watchdog.terminated)
         commands = [command for command, _ in fake.calls]
         self.assertTrue(any("down" in command for command in commands))
