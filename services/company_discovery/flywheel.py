@@ -375,15 +375,9 @@ def _recover_saved_strategy_decision(
     if (lookup_operation_id is None and preserve_source_id is None
             and monitored_operation is None):
         return None
-    source_id = (
-        preserve_source_id
-        if isinstance(preserve_source_id, str) and preserve_source_id else None
-    )
-    source_metadata = None
-    confirmed_source = None
-    operation_entity_id = None
     with store.engine.connect() as connection:
         params = {}
+        operation_entity_id = None
         if isinstance(lookup_operation_id, str) and lookup_operation_id:
             operation_row = connection.execute(select(
                 m.operations.c.entity_id, m.operations.c.params,
@@ -393,28 +387,26 @@ def _recover_saved_strategy_decision(
                 operation_entity_id = operation_row["entity_id"]
                 if isinstance(operation_row["params"], dict):
                     params = operation_row["params"]
-        snapshot = params.get("monitoring_snapshot")
-        if isinstance(snapshot, dict):
-            source_metadata = snapshot
-        if source_id is None:
-            for key in ("monitoring_source_id", "source_broken_id"):
-                value = params.get(key)
-                if isinstance(value, str) and value:
-                    source_id = value
-                    break
-        if source_id is None and isinstance(params.get("discovery_request_id"), str):
-            request = connection.execute(select(
-                m.company_discovery_requests.c.company_source_id,
-                m.company_discovery_requests.c.source_snapshot,
-            ).where(
-                m.company_discovery_requests.c.id == params["discovery_request_id"],
-            )).mappings().one_or_none()
-            if request is not None:
-                if isinstance(request["source_snapshot"], dict):
-                    source_metadata = request["source_snapshot"]
-                source_id = request["company_source_id"]
-        if source_id is not None:
-            source = connection.execute(select(
+        identity_fields = (
+            "company_id", "provider", "tenant", "endpoint", "career_url",
+            "collection_strategy", "collector_source_id",
+        )
+
+        def metadata_matches(metadata, source):
+            if not isinstance(metadata, dict) or not isinstance(source, dict):
+                return False
+            if "company_id" not in metadata or "company_id" not in source:
+                return False
+            return all(
+                key not in metadata or key not in source
+                or metadata[key] == source[key]
+                for key in identity_fields
+            )
+
+        def load_source(source_id):
+            if not isinstance(source_id, str) or not source_id:
+                return None
+            row = connection.execute(select(
                 m.company_sources.c.id,
                 m.company_sources.c.company_id,
                 m.company_sources.c.provider,
@@ -423,21 +415,243 @@ def _recover_saved_strategy_decision(
                 m.company_sources.c.career_url,
                 m.company_sources.c.collection_strategy,
                 m.company_sources.c.collector_source_id,
+                m.company_sources.c.enabled,
             ).where(m.company_sources.c.id == source_id)).mappings().one_or_none()
+            return dict(row) if row is not None else None
+
+        def approved_successor(source_id, company_id):
+            current_id = source_id
+            seen = {source_id}
+            for _ in range(5):
+                rows = connection.execute(select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == current_id,
+                    m.audit.c.action == "COMPANY_SOURCE_MIGRATION_APPROVED",
+                ).order_by(
+                    m.audit.c.timestamp.desc(), m.audit.c.id.desc(),
+                )).mappings().all()
+                successor, successor_id = None, None
+                for row in rows:
+                    payload = row["payload"]
+                    if not isinstance(payload, dict):
+                        continue
+                    replacement_id = payload.get("replacement_source_id")
+                    if (not isinstance(replacement_id, str) or not replacement_id
+                            or replacement_id in seen
+                            or payload.get("company_source_id") not in (None, current_id)):
+                        continue
+                    candidate = load_source(replacement_id)
+                    if (candidate is None or candidate["company_id"] != company_id):
+                        continue
+                    successor, successor_id = candidate, replacement_id
+                    break
+                if successor is None:
+                    return None, None
+                seen.add(successor_id)
+                if successor["enabled"]:
+                    return successor, successor_id
+                current_id = successor_id
+            return None, None
+
+        contexts = []
+
+        def consider(kind, source_id, metadata, request_company_id=None):
+            if not isinstance(source_id, str) or not source_id:
+                return
+            source = load_source(source_id)
             if source is not None:
-                confirmed_source = dict(source)
                 if (operation_entity_id is not None
-                        and confirmed_source["company_id"] != operation_entity_id):
-                    return None
-                if source_metadata is None:
-                    source_metadata = confirmed_source
-    if source_id is not None and confirmed_source is None:
+                        and source["company_id"] != operation_entity_id):
+                    return
+                if (request_company_id is not None
+                        and source["company_id"] != request_company_id):
+                    return
+            elif (operation_entity_id is not None and request_company_id is not None
+                    and operation_entity_id != request_company_id):
+                return
+            if metadata is not None:
+                if not isinstance(metadata, dict):
+                    return
+                metadata_company = metadata.get("company_id")
+                if not isinstance(metadata_company, str) or not metadata_company:
+                    return
+                if (operation_entity_id is not None
+                        and metadata_company != operation_entity_id):
+                    return
+                if (request_company_id is not None
+                        and metadata_company != request_company_id):
+                    return
+                if source is not None and metadata_company != source["company_id"]:
+                    return
+            expected_company = (
+                source["company_id"] if source is not None else
+                (request_company_id if isinstance(request_company_id, str)
+                 and request_company_id else operation_entity_id)
+            )
+            if not isinstance(expected_company, str) or not expected_company:
+                return
+            if source is not None and metadata is not None:
+                if metadata_matches(metadata, source):
+                    successor, _ = approved_successor(source_id, expected_company)
+                    if successor is not None:
+                        decision = saved_decision_from_source_metadata(
+                            successor, confirmed_source=successor,
+                        )
+                        if decision is not None:
+                            contexts.append(dict(
+                                kind=kind, approved=True, decision=decision,
+                                source=successor,
+                            ))
+                        return
+                    if not source["enabled"]:
+                        return
+                    decision = saved_decision_from_source_metadata(
+                        metadata, confirmed_source=source,
+                    )
+                    if decision is not None:
+                        contexts.append(dict(
+                            kind=kind, approved=False, decision=decision,
+                            source=source,
+                        ))
+                    return
+                successor, _ = approved_successor(source_id, expected_company)
+                if (successor is not None
+                        and metadata_matches(metadata, successor)):
+                    decision = saved_decision_from_source_metadata(
+                        metadata, confirmed_source=successor,
+                    )
+                    if decision is not None:
+                        contexts.append(dict(
+                            kind=kind, approved=True, decision=decision,
+                            source=successor,
+                        ))
+                return
+            if source is not None:
+                successor, _ = approved_successor(source_id, expected_company)
+                if successor is not None:
+                    decision = saved_decision_from_source_metadata(
+                        successor, confirmed_source=successor,
+                    )
+                    if decision is not None:
+                        contexts.append(dict(
+                            kind=kind, approved=True, decision=decision,
+                            source=successor,
+                        ))
+                    return
+                if not source["enabled"]:
+                    return
+                decision = saved_decision_from_source_metadata(
+                    source, confirmed_source=source,
+                )
+                if decision is not None:
+                    contexts.append(dict(
+                        kind=kind, approved=False, decision=decision,
+                        source=source,
+                    ))
+                return
+            successor, _ = approved_successor(source_id, expected_company)
+            if successor is not None:
+                decision = saved_decision_from_source_metadata(
+                    successor, confirmed_source=successor,
+                )
+                if decision is not None:
+                    contexts.append(dict(
+                        kind=kind, approved=True, decision=decision,
+                        source=successor,
+                    ))
+
+        monitoring_id = params.get("monitoring_source_id")
+        monitoring_id = monitoring_id if isinstance(monitoring_id, str) and monitoring_id else None
+        broken_id = params.get("source_broken_id")
+        broken_id = broken_id if isinstance(broken_id, str) and broken_id else None
+        preserve_id = (
+            preserve_source_id
+            if isinstance(preserve_source_id, str) and preserve_source_id else None
+        )
+        monitoring_snapshot = params.get("monitoring_snapshot")
+        monitoring_snapshot = monitoring_snapshot if isinstance(monitoring_snapshot, dict) else None
+        if monitoring_snapshot is None and monitoring_id:
+            stored_snapshot = connection.execute(select(
+                m.company_source_monitoring.c.source_snapshot,
+            ).where(
+                m.company_source_monitoring.c.source_id == monitoring_id,
+            )).scalar_one_or_none()
+            if isinstance(stored_snapshot, dict):
+                monitoring_snapshot = stored_snapshot
+
+        request_id = params.get("discovery_request_id")
+        if isinstance(request_id, str) and request_id:
+            request = connection.execute(select(
+                m.company_discovery_requests.c.company_id,
+                m.company_discovery_requests.c.company_source_id,
+                m.company_discovery_requests.c.source_snapshot,
+            ).where(
+                m.company_discovery_requests.c.id == request_id,
+            )).mappings().one_or_none()
+            if request is not None:
+                request_company_id = request["company_id"]
+                request_company_id = (
+                    request_company_id if isinstance(request_company_id, str)
+                    and request_company_id else None
+                )
+                consider(
+                    "request", request["company_source_id"],
+                    request["source_snapshot"],
+                    request_company_id=request_company_id,
+                )
+
+        if monitoring_id:
+            consider("monitoring", monitoring_id, monitoring_snapshot)
+        elif preserve_id:
+            consider("preserve", preserve_id, monitoring_snapshot)
+        elif broken_id:
+            consider("source_broken", broken_id, monitoring_snapshot)
+        elif monitoring_snapshot is not None and operation_entity_id is not None:
+            candidates = connection.execute(select(
+                m.company_sources.c.id,
+                m.company_sources.c.company_id,
+                m.company_sources.c.provider,
+                m.company_sources.c.tenant,
+                m.company_sources.c.endpoint,
+                m.company_sources.c.career_url,
+                m.company_sources.c.collection_strategy,
+                m.company_sources.c.collector_source_id,
+                m.company_sources.c.enabled,
+            ).where(
+                m.company_sources.c.company_id == operation_entity_id,
+                m.company_sources.c.enabled.is_(True),
+            )).mappings().all()
+            matches = [
+                dict(row) for row in candidates
+                if metadata_matches(monitoring_snapshot, dict(row))
+            ]
+            if len(matches) == 1:
+                consider("monitoring", matches[0]["id"], monitoring_snapshot)
+        if preserve_id and preserve_id != monitoring_id:
+            consider("preserve", preserve_id, None)
+        if broken_id and broken_id not in {monitoring_id, preserve_id}:
+            consider("source_broken", broken_id, None)
+
+    if not contexts:
         return None
-    if source_metadata is None:
-        return None
-    return saved_decision_from_source_metadata(
-        source_metadata, confirmed_source=confirmed_source,
-    )
+
+    def context_rank(context):
+        decision = context["decision"]
+        selected = decision.get("selected") or {}
+        strategy = selected.get("strategy")
+        browser = strategy in {"BROWSER", "ACCESSIBILITY"}
+        order = selected.get("precedence_order")
+        kind_rank = {
+            "request": 0, "monitoring": 1, "preserve": 2, "source_broken": 3,
+        }.get(context["kind"], 4)
+        return (
+            0 if context["approved"] else 1,
+            1 if browser else 0,
+            kind_rank,
+            order if isinstance(order, int) else 99,
+            context["source"].get("id") or "",
+        )
+
+    return min(contexts, key=context_rank)["decision"]
 
 
 def discover_company_source(store, candidate, client, check=None, search_provider=None,
