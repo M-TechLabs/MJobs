@@ -2978,6 +2978,156 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         )
         self.assertEqual(self._read_state(), before_read)
 
+    def test_document_blocker_uses_blocking_document_timestamp_not_newer_valid_document(self):
+        self._add_match_event_job(
+            "job-doc-exact", "Exact Document Role",
+            matched_at="2026-12-14T15:00:00+00:00",
+        )
+        self._create_application("profile-a", "job-doc-exact", "application-doc-exact")
+        version = self.store.profile("profile-a")["version"]
+        with self.store.engine.begin() as connection:
+            connection.execute(m.applications.update().where(
+                m.applications.c.id == "application-doc-exact",
+            ).values(document_version=2))
+            upsert(connection, m.documents, {
+                "id": "document-doc-exact-resume-1",
+                "application_id": "application-doc-exact", "kind": "resume",
+                "version": 1, "profile_version": version,
+                "files": {}, "fact_ids": [], "sha256": {},
+                "template": "verified-facts-v1",
+                "created_at": "2026-12-14T15:30:00+00:00",
+                "generation_model": None,
+                "generation_context": {},
+            })
+            upsert(connection, m.documents, {
+                "id": "document-doc-exact-resume-2",
+                "application_id": "application-doc-exact", "kind": "resume",
+                "version": 2, "profile_version": version,
+                "files": {}, "fact_ids": [], "sha256": {},
+                "template": "verified-facts-v1",
+                "created_at": "2026-12-14T16:00:00+00:00",
+                "generation_model": None,
+                "generation_context": {},
+            })
+            upsert(connection, m.documents, {
+                "id": "document-doc-exact-cover-2",
+                "application_id": "application-doc-exact", "kind": "cover-letter",
+                "version": 2, "profile_version": version,
+                "files": {}, "fact_ids": [], "sha256": {},
+                "template": "verified-facts-v1",
+                "created_at": "2026-12-14T18:30:00+00:00",
+                "generation_model": None,
+                "generation_context": {"claim_validation": {
+                    "strategy": "DETERMINISTIC_EXACT_FACT_PRESERVATION",
+                    "claims": [{"fact_id": "python", "decision": "PRESERVED_EXACT"}],
+                }},
+            })
+        before_read = self._read_state()
+        response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        items = {item["job_id"]: item for item in response.json()["items"]}
+        self.assertEqual(items["job-doc-exact"]["kind"], "ATTENTION")
+        self.assertEqual(
+            items["job-doc-exact"]["event_at"], "2026-12-14T16:00:00+00:00",
+        )
+        self.assertEqual(
+            items["job-doc-exact"]["match_rationale"], ["Exact Document Role"],
+        )
+        self.assertEqual(self._read_state(), before_read)
+
+    def test_terminal_review_survives_newer_document_version_and_alias_repair(self):
+        from services.audit_history import record_job_merged
+
+        self._add_match_event_job(
+            "job-doc-reopen", "Reopen Document Role",
+            matched_at="2026-12-14T15:00:00+00:00",
+        )
+        self._create_application(
+            "profile-a", "job-doc-reopen", "application-doc-reopen",
+        )
+        self._persist_document(
+            "application-doc-reopen", created_at="2026-12-14T16:00:00+00:00",
+        )
+        initial = self._get("profile-a")
+        self.assertEqual(initial.status_code, 200, initial.text)
+        initial_items = {
+            item["job_id"]: item for item in initial.json()["items"]
+        }
+        self.assertEqual(initial_items["job-doc-reopen"]["kind"], "ATTENTION")
+        self.assertEqual(
+            initial_items["job-doc-reopen"]["match_rationale"],
+            ["Reopen Document Role"],
+        )
+        version = self.store.profile("profile-a")["version"]
+        reviewed = self._decision(
+            "profile-a", status="REVIEWED", request_id="doc-review-1",
+            profile_version=version, job_id="job-doc-reopen",
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        events = self._decision_event_state()
+        self.assertEqual(len(events), 1)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.applications.update().where(
+                m.applications.c.id == "application-doc-reopen",
+            ).values(document_version=2))
+            upsert(connection, m.documents, {
+                "id": "document-doc-reopen-resume-2",
+                "application_id": "application-doc-reopen", "kind": "resume",
+                "version": 2, "profile_version": version,
+                "files": {}, "fact_ids": [], "sha256": {},
+                "template": "verified-facts-v1",
+                "created_at": "2026-12-14T18:00:00+00:00",
+                "generation_model": None,
+                "generation_context": {},
+            })
+            connection.execute(m.postings.insert(), {
+                "id": "reopen-doc-alias-posting", "job_id": "job-doc-reopen",
+                "source": "Fixture Board Alias",
+                "source_job_id": "reopen-doc-source-alias",
+                "source_url": "https://jobs.example.invalid/reopen-doc-alias",
+                "application_url": "https://jobs.example.invalid/reopen-doc-alias",
+                "raw": {"posted_at": "2026-12-14"},
+                "fetched_at": "2026-12-14T16:30:00+00:00",
+            })
+            record_job_merged(
+                connection, "profile-a", "job-doc-reopen",
+                "reopen-doc-alias-posting",
+            )
+
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: NOW,
+        ))
+        self.client = TestClient(app)
+        after_reopen = self._get("profile-a")
+        self.assertEqual(after_reopen.status_code, 200, after_reopen.text)
+        self.assertNotIn(
+            "job-doc-reopen",
+            {item["job_id"] for item in after_reopen.json()["items"]},
+        )
+        replay = self._decision(
+            "profile-a", status="REVIEWED", request_id="doc-review-1",
+            profile_version=version, job_id="job-doc-reopen",
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), reviewed.json())
+        conflict = self._decision(
+            "profile-a", status="SNOOZED", request_id="doc-review-1",
+            profile_version=version, job_id="job-doc-reopen",
+            snooze_until="2026-12-15T06:00:00Z",
+        )
+        self.assertEqual(conflict.status_code, 409, conflict.text)
+        new_request = self._decision(
+            "profile-a", status="REVIEWED", request_id="doc-review-2",
+            profile_version=version, job_id="job-doc-reopen",
+        )
+        self.assertEqual(new_request.status_code, 404, new_request.text)
+        self.assertEqual(self._decision_event_state(), events)
+
 
 if __name__ == "__main__":
     unittest.main()

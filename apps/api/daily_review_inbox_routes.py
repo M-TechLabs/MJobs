@@ -107,6 +107,29 @@ def _trimmed_text_list(value) -> list[str]:
     ]
 
 
+def _valid_document_claim_validation(value) -> bool:
+    if not isinstance(value, dict):
+        return False
+    strategy = value.get("strategy")
+    if not isinstance(strategy, str) or not strategy.strip():
+        return False
+    claims = value.get("claims")
+    return isinstance(claims, list) and bool(claims) and all(
+        isinstance(row, dict) for row in claims)
+
+
+def _document_has_validation_problem(document: dict, stored_facts: set[str]) -> bool:
+    context = document.get("generation_context")
+    claim = context.get("claim_validation") if isinstance(context, dict) else None
+    if not _valid_document_claim_validation(claim):
+        return True
+    fact_ids = document.get("fact_ids")
+    return isinstance(fact_ids, list) and any(
+        isinstance(fact_id, str) and fact_id not in stored_facts
+        for fact_id in fact_ids
+    )
+
+
 def _current_match_groups(store, profile_id: str, profile_version: str,
                           job_ids: list[str]) -> dict[str, list[dict]]:
     """Read all current match rows grouped by canonical job id."""
@@ -393,6 +416,8 @@ def _current_application_attention_times(store, profile_id: str, profile_version
 
         document_rows = connection.execute(select(
             m.documents.c.application_id,
+            m.documents.c.fact_ids,
+            m.documents.c.generation_context,
             m.documents.c.created_at,
         ).select_from(m.documents.join(
             applications, applications.c.id == m.documents.c.application_id,
@@ -401,13 +426,38 @@ def _current_application_attention_times(store, profile_id: str, profile_version
             m.documents.c.version == applications.c.document_version,
             m.documents.c.profile_version == profile_version,
         )).mappings().all()
+        needed_fact_ids = sorted({
+            fact_id
+            for document in document_rows
+            if isinstance(document["fact_ids"], list)
+            for fact_id in document["fact_ids"]
+            if isinstance(fact_id, str)
+        })
+        stored_facts: set[str] = set()
+        for start in range(0, len(needed_fact_ids), 400):
+            stored_facts.update(connection.execute(select(m.facts.c.fact_id).where(
+                m.facts.c.profile_id == profile_id,
+                m.facts.c.version == profile_version,
+                m.facts.c.fact_id.in_(needed_fact_ids[start:start + 400]),
+            )).scalars())
     current_document_applications = {row["application_id"] for row in document_rows}
     document_times: dict[str, datetime] = {}
+    fallback_document_times: dict[str, datetime] = {}
     for document in document_rows:
         occurred = _event_time(document["created_at"])
-        if occurred and (document["application_id"] not in document_times
-                         or occurred > document_times[document["application_id"]]):
-            document_times[document["application_id"]] = occurred
+        if occurred:
+            application_id = document["application_id"]
+            previous = fallback_document_times.get(application_id)
+            if previous is None or occurred > previous:
+                fallback_document_times[application_id] = occurred
+            if _document_has_validation_problem(document, stored_facts):
+                previous = document_times.get(application_id)
+                if previous is None or occurred > previous:
+                    document_times[application_id] = occurred
+    for application_id, occurred in fallback_document_times.items():
+        # Preserve attention if a future validation rule flags a document
+        # without matching one of the current problem shapes.
+        document_times.setdefault(application_id, occurred)
 
     result: dict[str, datetime] = {}
     for row in active:
