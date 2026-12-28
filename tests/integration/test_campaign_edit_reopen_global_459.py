@@ -1,8 +1,9 @@
 """#459 edit, reopen, resume and restrictive global-policy lineage proof."""
-from datetime import datetime, timezone
+from datetime import UTC, datetime
+from unittest.mock import patch
 
-from sqlalchemy import select
 from fastapi.testclient import TestClient
+from sqlalchemy import select
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -108,7 +109,7 @@ def test_edited_campaign_resumes_once_from_snapshot_under_stricter_global_limit(
         profile_version = store.profile("fixture")["version"]
         result = schedule_due_search_profiles(
             store,
-            datetime(2030, 1, 1, tzinfo=timezone.utc),
+            datetime(2030, 1, 1, tzinfo=UTC),
             global_limits={"daily": 1},
         )
         assert len(result["scheduled"]) == 1, result
@@ -155,5 +156,48 @@ def test_edited_campaign_resumes_once_from_snapshot_under_stricter_global_limit(
             assert params["profile_version"] == profile_version
             assert params["campaign_snapshot"] == operation["params"]["campaign_snapshot"]
             assert params["campaign_snapshot"]["criteria"]["campaign_configuration"]["configuration_version"] == edited_config["configuration_version"]
+            paused = client.put("/search-profiles", json={
+                "id": "a-edited-campaign", "profile_id": "fixture",
+                "name": "Later campaign", "enabled": False,
+            })
+            assert paused.status_code == 200, paused.text
+        store.engine.dispose()
+        store = Store(url)
+        app = create_app(store, "http://127.0.0.1:1", tmp_path,
+                         "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
+        with TestClient(app) as client:
+            resumed = client.put("/search-profiles", json={
+                "id": "a-edited-campaign", "profile_id": "fixture",
+                "name": "Later campaign", "enabled": True,
+            })
+            assert resumed.status_code == 200, resumed.text
+        again = schedule_due_search_profiles(
+            store, datetime(2030, 1, 1, tzinfo=UTC), global_limits={"daily": 1},
+        )
+        assert again["scheduled"] == []
+        assert store.count("worker_operations") == 1
+        from workers.tasks import execute_operation
+        environment = {"MJOBS_DATABASE_URL": url, "MJOBS_OPERATION_MODE": "FIXTURE",
+                       "MJOBS_OUTPUT_DIR": str(tmp_path), "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1"}
+        with patch.dict("os.environ", environment), patch("workers.tasks.collect_source") as collect:
+            result = execute_operation(operation["id"])
+        assert result["status"] == "BLOCKED"
+        assert result["error_category"] == "DISCOVER_CAMPAIGN_SNAPSHOT_INVALID"
+        collect.assert_not_called()
+        assert store.count("worker_operations") == 1
+        assert store.count("applications") == 0
+        store.engine.dispose()
+        store = Store(url)
+        app = create_app(store, "http://127.0.0.1:1", tmp_path,
+                         "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
+        with TestClient(app) as client:
+            failed = client.get(f"/operations/{operation['id']}")
+            assert failed.status_code == 200, failed.text
+            assert failed.json()["state"] == "BLOCKED"
+            assert failed.json()["params"]["campaign_snapshot"] == operation["params"]["campaign_snapshot"]
+        assert schedule_due_search_profiles(
+            store, datetime(2030, 1, 1, tzinfo=UTC), global_limits={"daily": 1},
+        )["scheduled"] == []
+        assert store.count("worker_operations") == 1
     finally:
         store.engine.dispose()
