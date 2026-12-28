@@ -1317,6 +1317,76 @@ class LearnedProductOutcomeReadbackTests(unittest.TestCase):
             reopened_client.close()
             reopened_store.engine.dispose()
 
+    def test_compact_offset_order_stays_shared_between_sqlite_activity_and_feedback(self):
+        job_id = self.job["id"]
+        snapshot = {"subject": "Compact Restored Role", "company": "Compact Restored Co"}
+        with self.store.engine.begin() as connection:
+            connection.execute(delete(m.audit).where(
+                m.audit.c.entity_id.in_(["fixture", "other"])))
+            connection.execute(update(m.jobs).where(
+                m.jobs.c.id == job_id).values(title=snapshot["subject"]))
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == self.job["company_id"]).values(
+                name=snapshot["company"]))
+            for event_id, timestamp, category in (
+                ("compact-hour", "2026-12-28T15:00:00+02", "BAD_COMPANY"),
+                ("compact-hhmmss", "2026-12-28T15:15:15+023015", "WRONG_LOCATION"),
+                ("compact-hhmm", "2026-12-28T15:10:00+0230", "BAD_SALARY"),
+                ("compact-no-colon", "2026-12-28T12:30:00+0000", "GOOD_MATCH"),
+                ("empty-legacy", "", "NOT_INTERESTED"),
+                ("malformed-legacy", "not-a-time", "BAD_MATCH"),
+            ):
+                connection.execute(m.audit.insert().values(
+                    id=event_id, entity_id="fixture", action="MATCH_FEEDBACK",
+                    payload={
+                        "job_id": job_id, "category": category,
+                        "request_id": f"sqlite-compact-{event_id}",
+                        "subject_snapshot": snapshot,
+                    },
+                    timestamp=timestamp,
+                ))
+            connection.execute(update(m.jobs).where(
+                m.jobs.c.id == job_id).values(title="Renamed Compact Role"))
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == self.job["company_id"]).values(
+                name="Renamed Compact Co"))
+        expected_desc = [
+            "compact-hour",
+            "compact-hhmmss",
+            "compact-hhmm",
+            "compact-no-colon",
+            "malformed-legacy",
+            "empty-legacy",
+        ]
+        expected_asc = list(reversed(expected_desc))
+        bounded = self.client.get(
+            "/profiles/fixture/audit-history", params={"limit": 2})
+        self.assertEqual(bounded.status_code, 200, bounded.text)
+        self.assertEqual(
+            [item["id"] for item in bounded.json()["events"]], expected_desc[:2])
+        full = self.client.get(
+            "/profiles/fixture/audit-history", params={"limit": 50})
+        self.assertEqual(full.status_code, 200, full.text)
+        events = full.json()["events"]
+        self.assertEqual([item["id"] for item in events], expected_desc)
+        self.assertEqual(
+            {(item["subject"], item["company"]) for item in events},
+            {(snapshot["subject"], snapshot["company"])})
+        self.assertEqual(
+            {item["id"]: item["timestamp"] for item in events},
+            {"compact-hour": "2026-12-28T15:00:00+02",
+             "compact-hhmmss": "2026-12-28T15:15:15+023015",
+             "compact-hhmm": "2026-12-28T15:10:00+0230",
+             "compact-no-colon": "2026-12-28T12:30:00+0000",
+             "malformed-legacy": "not-a-time",
+             "empty-legacy": ""})
+        feedback = self.client.get(
+            f"/profiles/fixture/jobs/{job_id}/match-feedback")
+        self.assertEqual(feedback.status_code, 200, feedback.text)
+        self.assertEqual(
+            [item["id"] for item in feedback.json()["items"]], expected_asc)
+        self.assertEqual(feedback.json()["latest"]["id"], "compact-hour")
+
 
 @unittest.skipUnless(os.environ.get("MJOBS_TEST_POSTGRES_URL"),
                      "Requires isolated disposable PostgreSQL")
@@ -1529,6 +1599,207 @@ class LearnedProductOutcomePostgresTests(unittest.TestCase):
             self.client.get(
                 "/profiles/fixture/audit-history", params={"limit": 50}
             ).json(), full_activity.json())
+
+    def test_multiple_bounded_pages_keep_compact_offset_order_and_skip_foreign_application_context(self):
+        job_id = self.job["id"]
+        snapshot = self.snapshot
+        with self.store.engine.begin() as connection:
+            route_id = connection.execute(select(m.routes.c.id).where(
+                m.routes.c.job_id == job_id)).scalar_one()
+            fixture_version = connection.execute(select(m.profiles.c.version).where(
+                m.profiles.c.id == "fixture")).scalar_one()
+            connection.execute(m.applications.insert().values(
+                id="owned-application", job_id=job_id, route_id=route_id,
+                profile_id="fixture", profile_version=fixture_version,
+                state="PREPARED", target="MOCK", fact_ids=[], trace=[],
+                document_version=1, created_at="2026-12-30T00:00:00+00:00"))
+        earlier_timestamp = "2026-12-28T11:00:00+0000"
+        with patch("services.matching.user_match_feedback.now",
+                   return_value=earlier_timestamp):
+            earlier_feedback = record_feedback(
+                self.store, "fixture", job_id, "GOOD_MATCH",
+                "pg-multipage-earlier-feedback")
+            earlier_preference = apply_feedback_preference(
+                self.store, "fixture", earlier_feedback["feedback"]["id"],
+                "overall", "increase", "pg-multipage-earlier-preference")
+        with self.store.engine.begin() as connection:
+            for event_id, timestamp, category in (
+                ("compact-hour", "2026-12-28T15:00:00+02", "BAD_COMPANY"),
+                ("compact-hhmmss", "2026-12-28T15:15:15+023015", "WRONG_LOCATION"),
+                ("compact-hhmm", "2026-12-28T15:10:00+0230", "BAD_SALARY"),
+                ("compact-no-colon", "2026-12-28T12:30:00+0000", "GOOD_MATCH"),
+                ("precise-offset", "2026-12-28T14:20:00.123456+02:00", "TOO_SENIOR"),
+                ("empty-legacy", "", "NOT_INTERESTED"),
+                ("malformed-legacy", "not-a-time", "WRONG_TECHNOLOGY"),
+            ):
+                connection.execute(m.audit.insert().values(
+                    id=event_id, entity_id="fixture", action="MATCH_FEEDBACK",
+                    payload={
+                        "job_id": job_id, "category": category,
+                        "request_id": f"pg-multipage-{event_id}",
+                        "subject_snapshot": snapshot,
+                    },
+                    timestamp=timestamp,
+                ))
+            connection.execute(m.audit.insert().values(
+                id="owned-application-event", entity_id="owned-application",
+                action="APPLICATION_SUBMITTED",
+                payload={
+                    "application_context": {
+                        "profile_id": "fixture",
+                        "application_id": "owned-application",
+                        "target": "MOCK",
+                    },
+                    "subject_snapshot": snapshot,
+                },
+                timestamp="2026-12-28T12:10:00+0000",
+            ))
+            for index in range(1, 9):
+                connection.execute(m.audit.insert().values(
+                    id=f"foreign-owner-newest-{index}",
+                    entity_id="foreign-application",
+                    action="APPLICATION_SUBMITTED",
+                    payload={
+                        "application_context": {
+                            "profile_id": "fixture",
+                            "application_id": "foreign-application",
+                            "target": "MOCK",
+                        },
+                        "subject_snapshot": snapshot,
+                    },
+                    timestamp=f"2027-01-01T00:00:0{index}+00:00",
+                ))
+            connection.execute(m.audit.insert().values(
+                id="other-profile-newest", entity_id="other",
+                action="MATCH_FEEDBACK",
+                payload={
+                    "job_id": job_id, "category": "BAD_SALARY",
+                    "request_id": "pg-multipage-other-request",
+                    "subject_snapshot": snapshot,
+                },
+                timestamp="2027-02-01T00:00:00+00:00",
+            ))
+            connection.execute(update(m.jobs).where(
+                m.jobs.c.id == job_id).values(title="Renamed Pg Multi Role"))
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == self.job["company_id"]).values(
+                name="Renamed Pg Multi Co"))
+        earlier_pair = sorted([
+            earlier_feedback["feedback"]["id"],
+            earlier_preference["preference"]["id"],
+        ], reverse=True)
+        expected_ids = [
+            "compact-hour",
+            "compact-hhmmss",
+            "compact-hhmm",
+            "compact-no-colon",
+            "precise-offset",
+            "owned-application-event",
+            *earlier_pair,
+            "malformed-legacy",
+            "empty-legacy",
+        ]
+        expected_feedback_ascending = [
+            "empty-legacy",
+            "malformed-legacy",
+            earlier_feedback["feedback"]["id"],
+            "precise-offset",
+            "compact-no-colon",
+            "compact-hhmm",
+            "compact-hhmmss",
+            "compact-hour",
+        ]
+        for limit in (2, 6):
+            with self.subTest(limit=limit):
+                bounded = self.client.get(
+                    "/profiles/fixture/audit-history", params={"limit": limit})
+                self.assertEqual(bounded.status_code, 200, bounded.text)
+                self.assertEqual(
+                    [item["id"] for item in bounded.json()["events"]],
+                    expected_ids[:limit])
+        full_activity = self.client.get(
+            "/profiles/fixture/audit-history", params={"limit": 50})
+        self.assertEqual(full_activity.status_code, 200, full_activity.text)
+        full_events = full_activity.json()["events"]
+        self.assertEqual([item["id"] for item in full_events], expected_ids)
+        self.assertEqual(
+            {item["id"]: item["timestamp"] for item in full_events
+             if item["id"] in {
+                 "compact-hour", "compact-hhmmss", "compact-hhmm",
+                 "compact-no-colon", "precise-offset", "owned-application-event",
+                 "empty-legacy", "malformed-legacy"}},
+            {"compact-hour": "2026-12-28T15:00:00+02",
+             "compact-hhmmss": "2026-12-28T15:15:15+023015",
+             "compact-hhmm": "2026-12-28T15:10:00+0230",
+             "compact-no-colon": "2026-12-28T12:30:00+0000",
+             "precise-offset": "2026-12-28T14:20:00.123456+02:00",
+             "owned-application-event": "2026-12-28T12:10:00+0000",
+             "empty-legacy": "",
+             "malformed-legacy": "not-a-time"})
+        self.assertEqual(
+            {(item["subject"], item["company"]) for item in full_events},
+            {(snapshot["subject"], snapshot["company"])})
+        full_ids = [item["id"] for item in full_events]
+        self.assertNotIn("other-profile-newest", full_ids)
+        self.assertFalse(any(item_id.startswith("foreign-owner-newest-")
+                             for item_id in full_ids))
+        self.assertEqual(
+            [item["id"] for item in full_events
+             if item["type"] == "MATCH_FEEDBACK"],
+            list(reversed(expected_feedback_ascending)))
+        feedback_history = self.client.get(
+            f"/profiles/fixture/jobs/{job_id}/match-feedback")
+        self.assertEqual(feedback_history.status_code, 200, feedback_history.text)
+        self.assertEqual(
+            [item["id"] for item in feedback_history.json()["items"]],
+            expected_feedback_ascending)
+        self.assertEqual(
+            feedback_history.json()["latest"]["id"], "compact-hour")
+        other_activity = self.client.get(
+            "/profiles/other/audit-history", params={"limit": 1})
+        self.assertEqual(
+            [item["id"] for item in other_activity.json()["events"]],
+            ["other-profile-newest"])
+        with self.store.engine.connect() as connection:
+            audit_rows_before = [dict(row) for row in connection.execute(
+                select(m.audit).order_by(m.audit.c.id)).mappings()]
+        replay_feedback = self.client.post(
+            f"/profiles/fixture/jobs/{job_id}/match-feedback",
+            json={"category": "GOOD_MATCH",
+                  "request_id": "pg-multipage-earlier-feedback"})
+        self.assertEqual(replay_feedback.status_code, 200, replay_feedback.text)
+        self.assertTrue(replay_feedback.json()["replayed"])
+        self.assertEqual(
+            replay_feedback.json()["feedback"]["id"],
+            earlier_feedback["feedback"]["id"])
+        self.assertEqual(
+            replay_feedback.json()["feedback"]["created_at"], earlier_timestamp)
+        replay_preference = self.client.post(
+            "/profiles/fixture/match-preferences", json={
+                "feedback_id": earlier_feedback["feedback"]["id"],
+                "dimension": "overall", "direction": "increase",
+                "request_id": "pg-multipage-earlier-preference",
+            })
+        self.assertEqual(replay_preference.status_code, 200,
+                         replay_preference.text)
+        self.assertTrue(replay_preference.json()["replayed"])
+        self.assertEqual(
+            replay_preference.json()["preference"],
+            earlier_preference["preference"])
+        self.assertEqual(
+            replay_preference.json()["preference"]["created_at"], earlier_timestamp)
+        with self.store.engine.connect() as connection:
+            audit_rows_after = [dict(row) for row in connection.execute(
+                select(m.audit).order_by(m.audit.c.id)).mappings()]
+        self.assertEqual(audit_rows_after, audit_rows_before)
+        self.assertEqual(
+            self.client.get(
+                "/profiles/fixture/audit-history", params={"limit": 50}
+            ).json(), full_activity.json())
+        self.assertEqual(
+            self.client.get(
+                f"/profiles/fixture/jobs/{job_id}/match-feedback"
+            ).json(), feedback_history.json())
 
 
 if __name__ == "__main__":

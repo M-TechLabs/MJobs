@@ -62,11 +62,25 @@ def _history_key_expression(connection):
             _HISTORY_SQL_FUNCTION, 1, _history_epoch_microseconds, deterministic=True)
         return getattr(func, _HISTORY_SQL_FUNCTION)(timestamp)
     if connection.dialect.name == "postgresql":
+        normalized = case(
+            (timestamp.op("~")(r"[+-][0-9]{6}$"),
+             func.regexp_replace(
+                 timestamp, r"([+-][0-9]{2})([0-9]{2})([0-9]{2})$",
+                 r"\1:\2:\3")),
+            (timestamp.op("~")(r"[+-][0-9]{4}$"),
+             func.regexp_replace(
+                 timestamp, r"([+-][0-9]{2})([0-9]{2})$",
+                 r"\1:\2")),
+            else_=timestamp,
+        )
         valid = and_(
             timestamp.op("~")(_HISTORY_TZ_SUFFIX),
-            func.pg_input_is_valid(timestamp, literal("timestamptz")),
+            func.pg_input_is_valid(normalized, literal("timestamptz")),
         )
-        return case((valid, cast(timestamp, TIMESTAMP(timezone=True))), else_=None)
+        return case(
+            (valid, cast(normalized, TIMESTAMP(timezone=True))),
+            else_=None,
+        )
     raise ValueError("Unsupported persistence backend")
 
 
