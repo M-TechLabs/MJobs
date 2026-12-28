@@ -53,22 +53,33 @@ Options:
    per-service CPU caps. The runner uses the dedicated local image tag
    `mjobs-local:dev-compose-smoke` rather than any live `mjobs-micro` image tag.
 5. Runs `python -m cli.mock_e2e --api http://127.0.0.1:<port> --evidence
-   <path>` against the stack, then requires a freshly written bounded JSON
-   evidence file reporting `PASS`, one matching fictional mock confirmation,
-   two generated document manifests, safe identifiers, and external submission
-   disabled. Missing, stale, oversized, malformed or contradictory evidence
-   fails the smoke even when the entrypoint exited zero.
+   <staging-path>` against the stack, then requires a freshly written bounded
+   JSON evidence file reporting `PASS`, one matching fictional mock
+   confirmation, two generated document manifests, safe identifiers, and
+   external submission disabled. Missing, stale, oversized, malformed or
+   contradictory evidence fails the smoke even when the entrypoint exited zero.
+   The pre-restart evidence is staged beside the destination and published
+   atomically to the requested path only after every restart check succeeds; a
+   failed or interrupted run leaves no pre-restart `PASS` evidence at the
+   destination and removes its staging file.
 6. Restarts the disposable fixture's stateful services (`postgres`, `redis`,
    `mock`, `api`, `scheduler`, `worker`, `source-worker`,
-   `company-discovery-worker`, `ai-worker`, `document-worker`), waits for the
-   restarted API's `/readiness` status `ready`, then reads the persisted flow
-   back through the public loopback API only: profile and canonical job count,
-   `CONFIRMED` application with the same confirmation receipt, completed
-   operation, persisted document identities/versions/digests, the duplicate
-   `mock-run` request reusing the completed operation with submission count
-   still one, and a read-only `confirmation-check` proving the restarted mock
-   service still serves the persisted receipt. The verified result is recorded
-   as `restart_readback` in the evidence JSON.
+   `company-discovery-worker`, `ai-worker`, `document-worker`). Before restart
+   it records each service's container id, PID, state, health and start time;
+   after restart it requires every one of those containers to be running and
+   healthy with a changed runtime identity, so a stale pre-restart browser
+   worker or mock observation cannot satisfy the restart proof. It then
+   requires the restarted API's `/readiness` response to report `ready` with
+   positive `configuration`, `database`, `schema`, `queue`, `worker`,
+   `scheduler` and `mock` checks plus every required worker queue, and reads
+   the persisted flow back through the public loopback API only: profile and
+   canonical job count, `CONFIRMED` application with the same confirmation
+   receipt, completed operation, persisted document identities/versions/digests,
+   the duplicate `mock-run` request reusing the completed operation with
+   submission count still one, and a read-only `confirmation-check` proving the
+   restarted mock service still serves the persisted receipt. The verified
+   result is recorded as `restart_readback` (including `service_runtime` and
+   `readiness` check state) in the evidence JSON.
 7. Verifies ownership labels and runs `docker compose ... --project-name
    <project> ... down --remove-orphans --volumes` for that one project in a
    `finally` block. Cleanup is skipped if ownership is ambiguous and reports
@@ -109,8 +120,11 @@ cleanup failure reports `3`).
 - The stack is synthetic and loopback-only; external submission stays off and
   no live provider websites are contacted. Do not use this for persistent user
   data or real applications.
-- The disposable overlay disables container restarts and caps combined CPU
-  usage, so it is not suitable for restart-recovery validation; follow
+- The disposable overlay disables automatic container restarts (`restart:
+  "no"`) and caps combined CPU usage. The smoke proves one explicit
+  `docker compose restart` with fresh healthy runtime identities for the
+  restarted services; it is not a crash/restart-policy or sustained
+  outage-recovery proof. Follow
   [`EPHEMERAL_FIXTURES.md`](../runbooks/EPHEMERAL_FIXTURES.md) for those
   boundaries and for auditing or sweeping expired fixtures (`python -m
   tools.dev_fixture_guard audit` / `sweep --apply`).
@@ -130,7 +144,9 @@ reserved port refusal, Docker-unavailable refusal, existing-project refusal,
 cleanup on success and failure, ownership-mismatch fail-closed behavior,
 allowlisted project/volume scoping, secret redaction, missing/stale/invalid
 evidence refusal, the explicit restart command, restart/readback failure
-cleanup, and restart readback acceptance/rejection against a synthetic
-persisted mock flow. When local Docker is unavailable, the actual
+cleanup, stale pre-restart browser-worker or mock observations and partial
+restarts failing closed, interrupted runs not publishing pre-restart evidence,
+restart readiness validation and restart readback acceptance/rejection against
+a synthetic persisted mock flow. When local Docker is unavailable, the actual
 containerized smoke is reported as **NOT_RUN**; only the mocked safety-rail and
 readback-contract tests pass.

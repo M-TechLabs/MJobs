@@ -9,7 +9,7 @@ import shutil
 import subprocess
 import sys
 import unittest
-from contextlib import redirect_stderr, redirect_stdout
+from contextlib import ExitStack, redirect_stderr, redirect_stdout
 from pathlib import Path
 from unittest.mock import patch
 
@@ -34,7 +34,9 @@ class FakeSubprocess:
     def __init__(self, *, docker_fail=False, existing=False, e2e_returncode=0,
                  cleanup_token=None, up_returncode=0, inject_secret=False,
                  interrupt_on_e2e=False, write_evidence=True,
-                 evidence_payload=None, restart_returncode=0):
+                 evidence_payload=None, restart_returncode=0,
+                 stale_restart_services=(), unhealthy_restart_services=(),
+                 stopped_restart_services=(), interrupt_on_restart=False):
         self.calls = []
         self.docker_fail = docker_fail
         self.existing = existing
@@ -46,12 +48,46 @@ class FakeSubprocess:
         self.write_evidence = write_evidence
         self.evidence_payload = evidence_payload
         self.restart_returncode = restart_returncode
+        self.stale_restart_services = set(stale_restart_services)
+        self.unhealthy_restart_services = set(unhealthy_restart_services)
+        self.stopped_restart_services = set(stopped_restart_services)
+        self.interrupt_on_restart = interrupt_on_restart
+        self.restart_generation = 0
+        self.runtime_ids = {
+            service: f"{index + 1:012x}"
+            for index, service in enumerate(smoke.RESTART_SERVICES)
+        }
         self.up_done = False
         self.up_succeeded = False
         self.up_env = None
 
     def completed(self, command, returncode=0, stdout="", stderr=""):
         return subprocess.CompletedProcess(command, returncode, stdout, stderr)
+
+    def runtime_line(self, container_id):
+        service = next(
+            (name for name, value in self.runtime_ids.items() if value == container_id),
+            None,
+        )
+        if service is None:
+            raise AssertionError(f"unexpected runtime container id: {container_id}")
+        assert self.up_env is not None
+        project = self.up_env["COMPOSE_PROJECT_NAME"]
+        index = list(smoke.RESTART_SERVICES).index(service) + 1
+        stale = self.restart_generation == 0 or service in self.stale_restart_services
+        base_pid = 1000 if stale else 2000
+        base_second = 0 if stale else 10
+        state = "running"
+        health = "healthy"
+        pid = base_pid + index
+        if service in self.stopped_restart_services:
+            state, health, pid = "exited", "", 0
+        elif service in self.unhealthy_restart_services:
+            health = "unhealthy"
+        started_at = f"2026-12-28T00:00:{base_second + index:02d}.000000000Z"
+        return (
+            f"{project}|{service}|{container_id}|{pid}|{state}|{health}|{started_at}"
+        )
 
     def __call__(self, command, **kwargs):
         command = list(command)
@@ -70,7 +106,24 @@ class FakeSubprocess:
                 if not self.up_succeeded:
                     return self.completed(command, 0, "")
                 return self.completed(command, 0, "smoke-cid\n")
+            if args[:1] == ["compose"] and "ps" in args and "--all" in args:
+                if not self.up_done or not self.up_succeeded:
+                    return self.completed(command, 0, "")
+                ids = "\n".join(
+                    self.runtime_ids[service] for service in smoke.RESTART_SERVICES
+                ) + "\n"
+                return self.completed(command, 0, ids)
             if args[:1] == ["inspect"]:
+                format_index = args.index("--format") + 1
+                template = args[format_index]
+                if "State.Pid" in template:
+                    return self.completed(
+                        command, 0,
+                        "\n".join(
+                            self.runtime_line(container_id)
+                            for container_id in args[format_index + 1:]
+                        ) + "\n",
+                    )
                 if not self.up_done:
                     return self.completed(
                         command, 0, json.dumps({"com.docker.compose.service": "api"}) + "\n"
@@ -93,8 +146,11 @@ class FakeSubprocess:
                 self.up_succeeded = self.up_returncode == 0
                 return self.completed(command, self.up_returncode, "", "boom")
             if args[:1] == ["compose"] and "restart" in args:
+                if self.interrupt_on_restart:
+                    raise KeyboardInterrupt
                 if self.restart_returncode:
                     return self.completed(command, self.restart_returncode, "", "restart failed")
+                self.restart_generation += 1
                 return self.completed(command, 0, "")
             if args[:1] == ["compose"] and "down" in args:
                 return self.completed(command, 0, "")
@@ -186,8 +242,14 @@ class ComposeSmokeSafetyTests(unittest.TestCase):
     def invoke(self, argv, fake, watchdog=None, patch_watchdog=True, patch_restart=True):
         stdout, stderr = io.StringIO(), io.StringIO()
         watchdog = watchdog or FakeWatchdog()
-        with patch("subprocess.run", side_effect=fake), \
-                redirect_stdout(stdout), redirect_stderr(stderr):
+        with ExitStack() as stack:
+            stack.enter_context(patch("subprocess.run", side_effect=fake))
+            for name in ("RESTART_RUNTIME_TIMEOUT_SECONDS",
+                         "RESTART_RUNTIME_POLL_SECONDS"):
+                if hasattr(smoke, name):
+                    stack.enter_context(patch.object(smoke, name, 0))
+            stack.enter_context(redirect_stdout(stdout))
+            stack.enter_context(redirect_stderr(stderr))
             if patch_watchdog:
                 with patch.object(smoke, "_spawn_watchdog", return_value=watchdog) as spawn:
                     if patch_restart and hasattr(smoke, "verify_restart_readback"):
@@ -340,10 +402,14 @@ class ComposeSmokeSafetyTests(unittest.TestCase):
 
         e2e = next(command for command in commands if command[0] != "docker")
         self.assertEqual(
-            e2e,
+            e2e[:6],
             [smoke.sys.executable, "-m", "cli.mock_e2e", "--api",
-             f"http://127.0.0.1:{port}", "--evidence", str(evidence)],
+             f"http://127.0.0.1:{port}", "--evidence"],
         )
+        staged = Path(e2e[6])
+        self.assertEqual(staged.parent, evidence.parent)
+        self.assertNotEqual(staged, evidence)
+        self.assertTrue(staged.name.startswith(evidence.name + ".partial-"))
 
         down = next(command for command in commands if "down" in command)
         self.assertEqual(down[0], "docker")
@@ -614,9 +680,21 @@ class ComposeSmokeSafetyTests(unittest.TestCase):
         evidence = smoke.ROOT / "outputs" / "test-tmp" / (
             f"compose-smoke-restart-{secrets.token_hex(4)}.json"
         )
+        ready_payload = {
+            "status": "ready", "db_backend": "postgresql",
+            "checks": {
+                "configuration": True, "database": True, "schema": True,
+                "queue": True, "worker": True, "scheduler": True, "mock": True,
+                "workers": {
+                    "mjobs-ai": True, "mjobs-application": True,
+                    "mjobs-company-discovery": True, "mjobs-discovery": True,
+                    "mjobs-document": True,
+                },
+            },
+        }
         try:
             with patch.object(smoke, "wait_for_restart_ready",
-                              return_value={"status": "ready"}) as wait_ready, \
+                              return_value=ready_payload) as wait_ready, \
                     patch.object(smoke, "verify_restart_readback",
                                  return_value={"result": "PASS", "state": "CONFIRMED",
                                                "provider_receipt_verified": True}) as readback:
@@ -644,6 +722,19 @@ class ComposeSmokeSafetyTests(unittest.TestCase):
             written = json.loads(evidence.read_text(encoding="utf-8"))
             self.assertEqual(written["restart_readback"]["result"], "PASS")
             self.assertEqual(written["restart_readback"]["state"], "CONFIRMED")
+            self.assertEqual(
+                written["restart_readback"]["readiness"]["checks"],
+                ready_payload["checks"],
+            )
+            for service in ("worker", "mock"):
+                self.assertTrue(
+                    written["restart_readback"]["service_runtime"][service]
+                    ["runtime_identity_changed"]
+                )
+                self.assertEqual(
+                    written["restart_readback"]["service_runtime"][service]["health"],
+                    "healthy",
+                )
             self.assertIn("Restart readback PASS", stdout)
         finally:
             evidence.unlink(missing_ok=True)
@@ -665,11 +756,110 @@ class ComposeSmokeSafetyTests(unittest.TestCase):
             evidence.unlink(missing_ok=True)
         self.assertEqual(code, smoke.EXIT_FAILED)
         self.assertNotIn("Compose smoke PASS", stdout)
+        self.assertFalse(evidence.exists())
         self.assertTrue(watchdog.terminated)
         commands = [command for command, _ in fake.calls]
         self.assertTrue(any(command[0] == "docker" and "down" in command
                             for command in commands))
         self.assertIn("restart", stderr.lower())
+
+    def test_stale_pre_restart_browser_worker_observation_fails_smoke(self):
+        fake = FakeSubprocess(stale_restart_services=("worker",))
+        watchdog = FakeWatchdog()
+        evidence = smoke.ROOT / "outputs" / "test-tmp" / (
+            f"compose-smoke-stale-worker-{secrets.token_hex(4)}.json"
+        )
+        try:
+            code, stdout, stderr, _spawn, _ = self.invoke(
+                ["--yes", "--project-name", self.PROJECT,
+                 "--port", str(smoke.choose_free_port()),
+                 "--evidence", str(evidence)],
+                fake, watchdog,
+            )
+        finally:
+            evidence.unlink(missing_ok=True)
+        self.assertEqual(code, smoke.EXIT_FAILED)
+        self.assertNotIn("Compose smoke PASS", stdout)
+        self.assertIn("worker runtime identity unchanged", stderr)
+        self.assertFalse(evidence.exists())
+        self.assertFalse(any(
+            path.name.startswith(evidence.name + ".partial-")
+            for path in evidence.parent.glob(evidence.name + ".partial-*")
+        ))
+        self.assertTrue(watchdog.terminated)
+        commands = [command for command, _ in fake.calls]
+        self.assertTrue(any("down" in command for command in commands))
+
+    def test_unhealthy_restarted_mock_observation_fails_smoke(self):
+        fake = FakeSubprocess(unhealthy_restart_services=("mock",))
+        watchdog = FakeWatchdog()
+        evidence = smoke.ROOT / "outputs" / "test-tmp" / (
+            f"compose-smoke-unhealthy-mock-{secrets.token_hex(4)}.json"
+        )
+        try:
+            code, stdout, stderr, _spawn, _ = self.invoke(
+                ["--yes", "--project-name", self.PROJECT,
+                 "--port", str(smoke.choose_free_port()),
+                 "--evidence", str(evidence)],
+                fake, watchdog,
+            )
+        finally:
+            evidence.unlink(missing_ok=True)
+        self.assertEqual(code, smoke.EXIT_FAILED)
+        self.assertNotIn("Compose smoke PASS", stdout)
+        self.assertIn("mock health unhealthy", stderr)
+        self.assertFalse(evidence.exists())
+        self.assertTrue(watchdog.terminated)
+        commands = [command for command, _ in fake.calls]
+        self.assertTrue(any("down" in command for command in commands))
+
+    def test_partially_stopped_restart_fails_closed(self):
+        fake = FakeSubprocess(stopped_restart_services=("document-worker",))
+        watchdog = FakeWatchdog()
+        evidence = smoke.ROOT / "outputs" / "test-tmp" / (
+            f"compose-smoke-partial-{secrets.token_hex(4)}.json"
+        )
+        try:
+            code, stdout, stderr, _spawn, _ = self.invoke(
+                ["--yes", "--project-name", self.PROJECT,
+                 "--port", str(smoke.choose_free_port()),
+                 "--evidence", str(evidence)],
+                fake, watchdog,
+            )
+        finally:
+            evidence.unlink(missing_ok=True)
+        self.assertEqual(code, smoke.EXIT_FAILED)
+        self.assertNotIn("Compose smoke PASS", stdout)
+        self.assertIn("document-worker state exited", stderr)
+        self.assertFalse(evidence.exists())
+        self.assertTrue(watchdog.terminated)
+
+    def test_interrupted_restart_does_not_publish_pre_restart_evidence(self):
+        fake = FakeSubprocess(interrupt_on_restart=True)
+        watchdog = FakeWatchdog()
+        evidence = smoke.ROOT / "outputs" / "test-tmp" / (
+            f"compose-smoke-interrupted-restart-{secrets.token_hex(4)}.json"
+        )
+        try:
+            code, stdout, stderr, _spawn, _ = self.invoke(
+                ["--yes", "--project-name", self.PROJECT,
+                 "--port", str(smoke.choose_free_port()),
+                 "--evidence", str(evidence)],
+                fake, watchdog, patch_restart=False,
+            )
+        finally:
+            evidence.unlink(missing_ok=True)
+        self.assertEqual(code, 130)
+        self.assertNotIn("Compose smoke PASS", stdout)
+        self.assertIn("Interrupted", stderr)
+        self.assertFalse(evidence.exists())
+        self.assertFalse(any(
+            path.name.startswith(evidence.name + ".partial-")
+            for path in evidence.parent.glob(evidence.name + ".partial-*")
+        ))
+        self.assertTrue(watchdog.terminated)
+        commands = [command for command, _ in fake.calls]
+        self.assertTrue(any("down" in command for command in commands))
 
     def test_readback_failure_fails_smoke_and_cleans_up(self):
         fake = FakeSubprocess()
@@ -855,6 +1045,43 @@ class ComposeSmokeReadbackTests(unittest.TestCase):
                         request, evidence,
                         request_id="compose-smoke-readback-0123abcd",
                     )
+
+    def test_restart_readiness_requires_browser_worker_scheduler_and_mock_checks(self):
+        ready = {
+            "status": "ready",
+            "db_backend": "postgresql",
+            "checks": {
+                "configuration": True, "database": True, "schema": True,
+                "queue": True, "worker": True, "scheduler": True, "mock": True,
+                "workers": {
+                    "mjobs-ai": True, "mjobs-application": True,
+                    "mjobs-company-discovery": True, "mjobs-discovery": True,
+                    "mjobs-document": True,
+                },
+            },
+        }
+        self.assertIs(smoke.validate_restart_readiness(ready), ready)
+        cases = {
+            "wrong status": lambda row: row.update(status="degraded"),
+            "missing checks": lambda row: row.pop("checks"),
+            "worker false": lambda row: row["checks"].update(worker=False),
+            "mock false": lambda row: row["checks"].update(mock=False),
+            "scheduler false": lambda row: row["checks"].update(scheduler=False),
+            "browser worker queue stale": lambda row: row["checks"]["workers"].update(
+                {"mjobs-application": False}
+            ),
+            "missing required queue": lambda row: row["checks"]["workers"].pop(
+                "mjobs-document"
+            ),
+            "empty workers": lambda row: row["checks"].update(workers={}),
+            "missing schema": lambda row: row["checks"].pop("schema"),
+        }
+        for name, mutate in cases.items():
+            with self.subTest(name=name):
+                payload = json.loads(json.dumps(ready))
+                mutate(payload)
+                with self.assertRaises(smoke.SmokeFailure):
+                    smoke.validate_restart_readiness(payload)
 
 
 if __name__ == "__main__":

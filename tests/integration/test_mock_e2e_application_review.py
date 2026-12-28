@@ -1,4 +1,5 @@
 """cli.mock_e2e reviews its saved answers for the application before it submits."""
+import json
 import os
 import tempfile
 import threading
@@ -17,6 +18,8 @@ from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.applications.answer_review_gate import ACTION
+from services.applications.browser_profile_metadata import read_browser_profile_metadata
+from services.applications.browser_profiles import browser_profile_path
 from tools.dev import compose_smoke
 from workers.tasks import execute_operation
 
@@ -24,7 +27,11 @@ from workers.tasks import execute_operation
 class MockE2EApplicationReviewTests(unittest.TestCase):
     def setUp(self):
         self.root = Path(self.enterContext(tempfile.TemporaryDirectory(prefix="mjobs-mock-e2e-")))
-        self.fixture = self.enterContext(fixture_server())
+        self.receipt_file = self.root / "receipts.json"
+        self.mock = None
+        self.mock_port = None
+        self.start_mock()
+        self.addCleanup(self.stop_mock)
         self.database_url = f"sqlite:///{(self.root / 'e2e.db').as_posix()}"
         self.store = None
         self.stack = None
@@ -34,9 +41,25 @@ class MockE2EApplicationReviewTests(unittest.TestCase):
             "MJOBS_OPERATION_MODE": "FIXTURE",
             "MJOBS_OUTPUT_DIR": str(self.root),
             "MJOBS_MOCK_ORIGIN": self.fixture,
+            "MJOBS_BROWSER_PROFILE": "default",
         }))
         self.start_stack(fresh=True)
         self.addCleanup(self.stop_stack)
+
+    def start_mock(self, *, port=None):
+        if self.mock is not None:
+            raise AssertionError("Owned fixture mock is already running")
+        context = fixture_server(receipt_file=self.receipt_file, port=port)
+        origin = context.__enter__()
+        self.mock = context
+        self.fixture = origin
+        self.mock_port = int(origin.rsplit(":", 1)[1])
+
+    def stop_mock(self):
+        context = getattr(self, "mock", None)
+        self.mock = None
+        if context is not None:
+            context.__exit__(None, None, None)
 
     def dispose_store(self):
         store = getattr(self, "store", None)
@@ -126,8 +149,36 @@ class MockE2EApplicationReviewTests(unittest.TestCase):
     def test_confirmed_mock_flow_reads_back_after_application_restart(self):
         evidence = mock_e2e.run(self.origin)
         self.assertEqual(evidence["result"], "PASS")
+        self.assertTrue(self.receipt_file.is_file())
+        receipts = json.loads(self.receipt_file.read_text(encoding="utf-8"))
+        self.assertEqual(
+            receipts[evidence["application_id"]]["submission_count"], 1,
+        )
+        application_root = self.root / evidence["application_id"]
+        profile = browser_profile_path(application_root, initialize=False)
+        self.assertEqual(profile, application_root / "browser-profile")
+        browser_metadata = read_browser_profile_metadata(
+            application_root, profile, provider="mock-ats", site=self.fixture,
+        )
+        self.assertIsNotNone(browser_metadata)
+        self.assertEqual(browser_metadata["status"], "AUTHENTICATION_UNKNOWN")
         self.stop_stack()
+        mock_port = self.mock_port
+        self.stop_mock()
+        # Replace the mock server runtime identity on the same origin with only
+        # its persisted receipt file; a stale pre-restart mock process cannot
+        # satisfy confirmation-check.
+        self.start_mock(port=mock_port)
         self.start_stack()
+        self.assertEqual(
+            read_browser_profile_metadata(
+                application_root, browser_profile_path(
+                    application_root, initialize=False
+                ),
+                provider="mock-ats", site=self.fixture,
+            ),
+            browser_metadata,
+        )
         with compose_smoke.fixture_http(self.port) as request:
             readback = compose_smoke.verify_restart_readback(
                 request, evidence, request_id="local-restart-readback-0001",
