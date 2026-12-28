@@ -758,7 +758,8 @@ def _candidate_jobs(connection, candidate_job_ids):
 
 
 def recalculate(store, profile_id, profile_version=None, check=None, *, candidate_job_ids=None,
-                scoring_criteria=None, allow_source_less_discovery=True):
+                scoring_criteria=None, allow_source_less_discovery=True,
+                scoring_lineage=None):
     check = check or (lambda: None)
     candidate_job_ids = _normalize_candidate_job_ids(candidate_job_ids)
     with store.engine.begin() as connection:
@@ -822,4 +823,13 @@ def recalculate(store, profile_id, profile_version=None, check=None, *, candidat
                 job_ids.append(job['id'])
         record_discovery_requests(connection, job_ids, profile,
             allow_source_less=allow_source_less_discovery)
-        store._audit(connection, profile_id, "MATCHES_RECALCULATED", {"profile_version": profile["version"]})
+        audit_payload = {"profile_version": profile["version"]}
+        if scoring_lineage is not None:
+            lineage = (
+                scoring_lineage(connection)
+                if callable(scoring_lineage) else scoring_lineage
+            )
+            if not isinstance(lineage, dict):
+                raise ValueError("MATCH_SCORING_LINEAGE_INVALID")
+            audit_payload["match_handoff"] = lineage
+        store._audit(connection, profile_id, "MATCHES_RECALCULATED", audit_payload)

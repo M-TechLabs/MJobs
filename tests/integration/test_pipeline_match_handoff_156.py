@@ -1358,6 +1358,210 @@ def test_stale_scoring_audit_without_attempt_lineage_does_not_reuse_matches(
     reopened.engine.dispose()
 
 
+def test_non_handoff_scoring_in_interrupted_window_does_not_reuse_matches(
+        tmp_path, monkeypatch):
+    case = _paused_handoff_workspace(
+        tmp_path, monkeypatch, tag="non-handoff-window-provenance",
+    )
+    store = case["store"]
+    handoff = case["handoff"]
+    staged_version = handoff["profile_version"]
+    expected_job_ids = case["expected_job_ids"]
+    store.engine.dispose()
+    reopened = Store(case["url"])
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.search_profiles).where(
+            m.search_profiles.c.id == "handoff-search",
+        ).values(enabled=True))
+    claimed = claim(reopened, case["operation_id"])
+    assert claimed is not None and claimed["state"] == "RUNNING"
+    assert claimed["attempt_count"] == 2
+
+    def stop_before_scoring(*_args, **_kwargs):
+        raise RuntimeError("synthetic stop before matching commit")
+
+    with pytest.raises(RuntimeError):
+        consume_match_handoff(
+            reopened, handoff["handoff_id"],
+            operation_attempt=claimed["attempt_count"],
+            recalculate_fn=stop_before_scoring,
+        )
+    assert read_match_handoff(reopened, handoff["handoff_id"])["state"] == (
+        "PENDING"
+    )
+    with reopened.engine.connect() as connection:
+        assert len(list(connection.execute(select(m.audit.c.id).where(
+            m.audit.c.action == handoff_module.MATCH_HANDOFF_STARTED_ACTION,
+            m.audit.c.entity_id == case["operation_id"],
+        )).scalars())) == 1
+        assert list(connection.execute(select(m.audit.c.id).where(
+            m.audit.c.action == "MATCHES_RECALCULATED",
+            m.audit.c.entity_id == "fixture",
+        )).scalars()) == []
+
+    # An unrelated non-handoff recalculation runs in the window after the
+    # interrupted attempt wrote STARTED, with the same profile/version and
+    # candidates but different scoring criteria.
+    tasks_module.recalculate(
+        reopened, "fixture", profile_version=staged_version,
+        candidate_job_ids=expected_job_ids,
+        scoring_criteria={
+            "include_titles": ["Sales"],
+            "remote": "ANY",
+            "role_scoring_profile": {
+                "id": "unrelated-window-profile",
+                "version": "synthetic-v1",
+                "schema_version": 1,
+                "role_family": "Systems",
+                "weights": {"skills": 100},
+                "thresholds": {},
+            },
+        },
+        allow_source_less_discovery=False,
+    )
+    unrelated_rows = {
+        row["job_id"]: row for row in _match_rows(reopened)
+        if row["job_id"] in set(expected_job_ids)
+    }
+    assert set(unrelated_rows) == set(expected_job_ids)
+
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.operations).where(
+            m.operations.c.id == case["operation_id"],
+        ).values(lease_expires_at="2000-01-01T00:00:00+00:00"))
+    assert recover_expired(reopened) == 1
+    replacement = claim(reopened, case["operation_id"])
+    assert replacement is not None and replacement["state"] == "RUNNING"
+    assert replacement["attempt_count"] == 3
+    calls = []
+
+    def tracking_recalculate(store_arg, profile_id, *args, **kwargs):
+        calls.append(list(kwargs.get("candidate_job_ids") or []))
+        return tasks_module.recalculate(store_arg, profile_id, *args, **kwargs)
+
+    result = consume_match_handoff(
+        reopened, handoff["handoff_id"],
+        operation_attempt=replacement["attempt_count"],
+        recalculate_fn=tracking_recalculate,
+    )
+    assert result["state"] == "CONSUMED"
+    assert calls == [list(expected_job_ids)]
+    rows = {
+        row["job_id"]: row for row in _match_rows(reopened)
+        if row["job_id"] in set(expected_job_ids)
+    }
+    assert set(rows) == set(expected_job_ids)
+    assert any(
+        (
+            rows[job_id]["score"] != unrelated_rows[job_id]["score"]
+            or rows[job_id]["components"]
+            != unrelated_rows[job_id]["components"]
+        )
+        for job_id in expected_job_ids
+    )
+    assert len(_consumed_events(reopened, case["operation_id"])) == 1
+    reopened.engine.dispose()
+
+
+def test_non_handoff_scoring_after_completed_commit_does_not_reuse_matches(
+        tmp_path, monkeypatch):
+    case = _paused_handoff_workspace(
+        tmp_path, monkeypatch, tag="non-handoff-after-commit",
+    )
+    store = case["store"]
+    handoff = case["handoff"]
+    staged_version = handoff["profile_version"]
+    expected_job_ids = case["expected_job_ids"]
+    store.engine.dispose()
+    reopened = Store(case["url"])
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.search_profiles).where(
+            m.search_profiles.c.id == "handoff-search",
+        ).values(enabled=True))
+    claimed = claim(reopened, case["operation_id"])
+    assert claimed is not None and claimed["state"] == "RUNNING"
+    assert claimed["attempt_count"] == 2
+    original_append = handoff_module._append_once
+
+    def stop_before_marker(
+            connection, event_id, entity_id, action, payload, timestamp=None):
+        if action == handoff_module.MATCH_HANDOFF_MATCHED_ACTION:
+            raise RuntimeError("synthetic stop before completed marker")
+        return original_append(
+            connection, event_id, entity_id, action, payload, timestamp,
+        )
+
+    with patch.object(
+            handoff_module, "_append_once",
+            side_effect=stop_before_marker), pytest.raises(RuntimeError):
+        consume_match_handoff(
+            reopened, handoff["handoff_id"],
+            operation_attempt=claimed["attempt_count"],
+        )
+    staged_rows = {
+        row["job_id"]: row for row in _match_rows(reopened)
+        if row["job_id"] in set(expected_job_ids)
+    }
+    assert set(staged_rows) == set(expected_job_ids)
+    tasks_module.recalculate(
+        reopened, "fixture", profile_version=staged_version,
+        candidate_job_ids=expected_job_ids,
+        scoring_criteria={
+            "include_titles": ["Sales"],
+            "remote": "ANY",
+            "role_scoring_profile": {
+                "id": "unrelated-after-commit-profile",
+                "version": "synthetic-v1",
+                "schema_version": 1,
+                "role_family": "Systems",
+                "weights": {"skills": 100},
+                "thresholds": {},
+            },
+        },
+        allow_source_less_discovery=False,
+    )
+    foreign_rows = {
+        row["job_id"]: row for row in _match_rows(reopened)
+        if row["job_id"] in set(expected_job_ids)
+    }
+    assert any(
+        foreign_rows[job_id]["score"] != staged_rows[job_id]["score"]
+        or foreign_rows[job_id]["components"]
+        != staged_rows[job_id]["components"]
+        for job_id in expected_job_ids
+    )
+    with reopened.engine.begin() as connection:
+        connection.execute(update(m.operations).where(
+            m.operations.c.id == case["operation_id"],
+        ).values(lease_expires_at="2000-01-01T00:00:00+00:00"))
+    assert recover_expired(reopened) == 1
+    replacement = claim(reopened, case["operation_id"])
+    assert replacement is not None and replacement["state"] == "RUNNING"
+    assert replacement["attempt_count"] == 3
+    calls = []
+
+    def tracking_recalculate(store_arg, profile_id, *args, **kwargs):
+        calls.append(list(kwargs.get("candidate_job_ids") or []))
+        return tasks_module.recalculate(store_arg, profile_id, *args, **kwargs)
+
+    result = consume_match_handoff(
+        reopened, handoff["handoff_id"],
+        operation_attempt=replacement["attempt_count"],
+        recalculate_fn=tracking_recalculate,
+    )
+    assert result["state"] == "CONSUMED"
+    assert calls == [list(expected_job_ids)]
+    rows = {
+        row["job_id"]: row for row in _match_rows(reopened)
+        if row["job_id"] in set(expected_job_ids)
+    }
+    for job_id in expected_job_ids:
+        assert rows[job_id]["score"] == staged_rows[job_id]["score"]
+        assert rows[job_id]["components"] == staged_rows[job_id]["components"]
+    assert len(_consumed_events(reopened, case["operation_id"])) == 1
+    reopened.engine.dispose()
+
+
 def _stage_later_unrelated_handoff(store, handoff, staged_version, job_id):
     with store.engine.begin() as connection:
         return stage_match_handoff(
