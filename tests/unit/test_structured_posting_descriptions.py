@@ -60,6 +60,20 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
 
         self.assertEqual(result, "Visible duty")
 
+    def test_structured_text_omits_commented_and_collapsed_hidden_content(self):
+        result = structured_text(
+            "<p>Visible duty</p>"
+            "<div style='display:/*comment*/none'>"
+            "<p>Commented display sentinel</p></div>"
+            "<div style='/*comment*/visibility : hidden !important'>"
+            "<p>Commented visibility sentinel</p></div>"
+            "<table><tr style='visibility:collapse'>"
+            "<td>Collapsed row sentinel</td></tr>"
+            "<tr><td>Visible row</td></tr></table>"
+        )
+
+        self.assertEqual(result, "Visible duty\nVisible row")
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"

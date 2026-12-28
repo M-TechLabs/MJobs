@@ -180,6 +180,31 @@ def test_listing_description_drops_active_embed_fallback_and_hidden_text():
             assert markup not in value
 
 
+def test_listing_description_uses_visible_cell_when_first_cell_is_hidden_or_active():
+    body = (
+        '<!doctype html><html><head><title>Acme Company Jobs &amp; Careers</title></head>'
+        '<body><p>Current Job Postings: 1</p><table><tr>'
+        '<td class="job-title"><a href="https://app.testedrecruits.com/posting/101">'
+        'Remote Office Assistant</a></td>'
+        '<td class="job-description">'
+        '<span style="display:none">hidden first cell sentinel</span>'
+        '<iframe src="https://fixture.invalid/">iframe first cell sentinel</iframe></td>'
+        '<td class="job-description"><p>Visible second cell duties.</p></td>'
+        '<td class="job-apply-btn"><a href="https://app.testedrecruits.com/posting/101">'
+        'Apply</a></td></tr></table></body></html>'
+    ).encode()
+    adapter, _ = adapter_for(body)
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible second cell duties.'
+        assert 'hidden first cell sentinel' not in value
+        assert 'iframe first cell sentinel' not in value
+
+
 def test_injected_transport_routes_through_shared_bounded_http_client(monkeypatch):
     """Reproduce the direct seam through a mock endpoint and shared client."""
     created = []

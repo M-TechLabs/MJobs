@@ -6,8 +6,9 @@ from bs4 import BeautifulSoup
 from bs4.element import NavigableString
 
 
+_CSS_COMMENT = re.compile(r"/\*.*?(?:\*/|\Z)", re.S)
 _HIDDEN_STYLE = re.compile(
-    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*hidden)"
+    r"(?:^|;)\s*(?:display\s*:\s*none|visibility\s*:\s*(?:hidden|collapse))"
     r"\s*(?:!\s*important\s*)?(?:;|$)",
     re.I,
 )
@@ -41,6 +42,8 @@ def structured_text(value):
             continue
         aria_hidden = element.get("aria-hidden")
         style = element.get("style")
+        if isinstance(style, str):
+            style = _CSS_COMMENT.sub("", style)
         if element.has_attr("hidden") or (
             isinstance(aria_hidden, str) and aria_hidden.strip().casefold() == "true"
         ) or (isinstance(style, str) and _HIDDEN_STYLE.search(style)):

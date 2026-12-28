@@ -238,8 +238,12 @@ class TestedRecruits:
                 continue
             title_link = title_cell.find("a", href=True)
             descriptions = row.select("td.job-description")
-            description = next((str(cell) for cell in descriptions
-                                if cell.get_text(" ", strip=True)), "")
+            description = ""
+            for cell in descriptions:
+                candidate = _plain_text(str(cell), 50_000)
+                if candidate:
+                    description = candidate
+                    break
             if title_link is None:
                 malformed = True
                 continue
@@ -259,7 +263,7 @@ class TestedRecruits:
             rows.append({
                 "id": posting_id,
                 "title": job_title,
-                "description": _plain_text(description, 50_000),
+                "description": description,
                 "company_name": company_name,
                 "posting_url": f"{HOST}/posting/{posting_id}",
             })
