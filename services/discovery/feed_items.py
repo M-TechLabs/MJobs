@@ -2,24 +2,54 @@
 from dataclasses import dataclass
 import hashlib
 import json
+import re
 from urllib.parse import urljoin, urlsplit
 
 from services.discovery.sources.greenhouse import plain_text
 
 
+_PERCENT_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
+
+
+def _has_invalid_percent_escape(value):
+    index = 0
+    while index < len(value):
+        if value[index] == "%":
+            if _PERCENT_ESCAPE.match(value, index) is None:
+                return True
+            index += 3
+            continue
+        index += 1
+    return False
+
+
+def _valid_destination_text(value):
+    return not any(
+        char.isspace() or ord(char) < 32 or ord(char) == 127
+        or 0xD800 <= ord(char) <= 0xDFFF
+        for char in value
+    ) and not _has_invalid_percent_escape(value)
+
+
 def _application_url(item, strategy, endpoint):
     value = item.get('url') or item.get('external_url') if strategy == 'PUBLIC_JSON' else item.get('link')
     value = str(value or '').strip()
-    if not value:
+    if not value or not _valid_destination_text(value):
         return None
-    target = urljoin(endpoint, value)
+    try:
+        target = urljoin(endpoint, value)
+    except (TypeError, ValueError):
+        return None
+    if not _valid_destination_text(target):
+        return None
     try:
         parsed = urlsplit(target)
         if (parsed.scheme.casefold() not in {'http', 'https'} or not parsed.hostname
-                or parsed.username is not None or parsed.password is not None):
+                or parsed.username is not None or parsed.password is not None
+                or '\\' in parsed.netloc):
             return None
         parsed.port
-    except ValueError:
+    except (TypeError, ValueError):
         return None
     return target if len(target) <= 2000 else None
 

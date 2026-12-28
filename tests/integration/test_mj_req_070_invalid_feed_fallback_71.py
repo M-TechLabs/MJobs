@@ -264,3 +264,71 @@ def test_invalid_rss_feed_only_is_refused_without_source_or_jobs(
         assert client.requests == [HOMEPAGE, CAREERS, RSS_URL]
     finally:
         store.engine.dispose()
+
+
+def test_malformed_feed_item_destination_is_skipped_without_failing_import(
+    tmp_path, monkeypatch,
+):
+    _forbid_browser(monkeypatch)
+    feed_body = json.dumps({
+        "version": "https://jsonfeed.org/version/1.1",
+        "items": [
+            {
+                "id": "broken-ipv6",
+                "title": "Broken Destination",
+                "url": "http://[::1",
+            },
+            {
+                "id": "broken-percent",
+                "title": "Broken Percent",
+                "url": f"{ORIGIN}/jobs/%GG",
+            },
+            {
+                "id": "json-1",
+                "title": "Platform Engineer",
+                "url": f"{ORIGIN}/jobs/json-1",
+                "content_text": "Build Python services.",
+            },
+        ],
+    })
+    pages = {
+        HOMEPAGE: '<a href="/careers">Careers</a>',
+        CAREERS: (
+            '<link rel="alternate" type="application/feed+json" href="/jobs.json">'
+            "<h1>Employer Example Careers</h1>"
+        ),
+        JSON_URL: feed_body,
+        f"{ORIGIN}/jobs/json-1": "<h1>Platform Engineer</h1>",
+    }
+    client = _OfflinePublicClient(pages, media_types={
+        HOMEPAGE: "text/html; charset=utf-8",
+        CAREERS: "text/html; charset=utf-8",
+        JSON_URL: "application/feed+json",
+        f"{ORIGIN}/jobs/json-1": "text/html; charset=utf-8",
+    })
+    store, company_id = _verified_company_store(
+        tmp_path, "malformed-item-destination.db",
+    )
+    try:
+        result = discover_company_source(
+            store,
+            {"company_name": "Employer Example", "company_website": HOMEPAGE},
+            client,
+            profile_id=PROFILE["id"],
+        )
+        assert result["provider"] == "json_feed"
+        assert result["endpoint"] == JSON_URL
+        assert result["jobs_enumerated"] == 3
+        assert result["jobs_imported"] == 1
+        source, = list_company_source_view(
+            store, PROFILE["id"], company_id=company_id,
+        )
+        assert source["jobs_found"] == 1
+        with store.engine.connect() as connection:
+            routes = list(connection.execute(select(m.routes.c.url)).scalars())
+            raw_rows = list(connection.execute(select(m.postings.c.raw)).scalars())
+        assert routes == [f"{ORIGIN}/jobs/json-1"]
+        assert all("http://[::1" not in str(raw) for raw in raw_rows)
+        assert all("%GG" not in str(raw) for raw in raw_rows)
+    finally:
+        store.engine.dispose()
