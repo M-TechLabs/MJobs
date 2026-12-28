@@ -5,10 +5,11 @@
   "owner": "DeepSeek Flash Orca worker (dispatch ctx_a9aad576ac2d)",
   "branch": "MulattoTech/sweep-1255-465",
   "head_sha": "e6eaea9d34b1578fff4cef68789e51dbb98e8b5a",
-  "routing_state": "READY_FOR_REVIEW",
-  "next_action": "Publish the tested source commit e6eaea9d34b1578fff4cef68789e51dbb98e8b5a plus this kit-specific evidence/handoff commit by normal non-force fast-forward to existing PR #2350 branch MulattoTech/sweep-1255-465 under current publication capacity, and update the PR body to the exact published head with Refs #465 only. Hosted CI / PR CI secret scan and CI / required on the published head, fresh independent non-author exact GO, audit-go/queue/auto-merge and issue #465 closure remain Lead/owner gates.",
+  "published_head_at_handoff": "Correction commit on top of c5cf6234797265c14ff25e0cf1bd2aaf3cdae406; exact correction commit head is reported in PR #2350 body and worker_done because a commit cannot contain its own SHA.",
+  "routing_state": "WAITING_ON_LEAD_GATES",
+  "next_action": "Publish the correction commit by ordinary non-force fast-forward to existing PR #2350 branch MulattoTech/sweep-1255-465 and update the PR body to Refs #465 with the exact correction head, canonical promotion reversion, #2205 held-path serialization record and remaining gates. Lead/integration owner serialization with PR #2205 owner, hosted CI / required on the exact head, fresh independent non-author review GO, audit-go/queue/auto-merge, merge and issue #465 closure remain Lead/owner gates.",
   "created_at": "2026-12-27T23:07:59Z",
-  "updated_at": "2026-12-28T17:34:17Z",
+  "updated_at": "2026-12-28T19:38:00Z",
   "requirements": [
     "MJ-REF-054"
   ],
@@ -33,11 +34,11 @@
     "number": 2350,
     "state_before_update": "OPEN",
     "is_draft_before_update": false,
-    "head_before_update": "1a2bfef6d78b92d4a009c11146ee5c9e54d66f85",
+    "head_before_update": "c5cf6234797265c14ff25e0cf1bd2aaf3cdae406",
     "branch": "MulattoTech/sweep-1255-465",
     "closing_line": "Refs #465",
     "closing_issues_references": [],
-    "publication_note": "Normal non-force fast-forward from 1a2bfef6d78b92d4a009c11146ee5c9e54d66f85 through tested source e6eaea9d34b1578fff4cef68789e51dbb98e8b5a and this docs/evidence commit; final published head is recorded in the PR body and worker_done."
+    "publication_note": "Correction commit is a normal non-force fast-forward on top of c5cf6234797265c14ff25e0cf1bd2aaf3cdae406. The PR body uses Refs #465 only (no Closes/Fixes/Resolves) and records the exact published head after push."
   },
   "current_candidate_2026_12_28": {
     "scope": "Kit-local service/465 test paths only: services/applications/kit_manifest.py, tests/unit/test_application_kit_binding_integrity_465.py, tests/integration/test_application_kit_manifest_postgres_465.py, plus kit-specific evidence/handoff.",
@@ -156,36 +157,105 @@
     ],
     "excluded_paths_touched": [],
     "apps_web_main_tsx_unchanged": true,
+    "services_applications_mock_adapter_py_unchanged": true,
     "named_holds_preserved": [
       2299,
       2269,
       2019,
       2205
     ],
-    "pr_2205_ordering_boundary": "Held PR #2205 and all #2205 paths were left untouched; kit_manifest changes only kit-local archive-aware artifact selection/readback and stale-request reuse.",
+    "held_path_overlaps": {
+      "pr_2205": {
+        "held_head": "8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5",
+        "path": "services/applications/kit_manifest.py",
+        "owner": "@MulattoTech (PR #2205 author; no assignee; held draft)",
+        "status": "unresolved hold overlap; cannot be removed without losing required #465 draft-answer gating behavior",
+        "other_pr_change": "PR #2205 adds profile: dict to _draft_answers_artifact and passes profile=profile at its call site for one-time owner-answer approval/ordering behavior; this PR changes the same call site and surrounding gating for valid answer-export digest checks, excluded archived/failed draft answers and active selected replacement documents.",
+        "ordering_boundary": "No #2205 answer-approval/reuse ordering behavior or other #2205 path changed by this branch; #2205 branch and head remain untouched.",
+        "clearance_serialization_needed": "Lead/integration owner and PR #2205 owner must serialize merge order. Whichever PR lands second must rebase preserving both #2205's profile=profile argument/signature change and this PR's archive-aware digest call-site gating, then rerun #2205 owner-approval ordering tests and #465 kit tests. No #2205 clearance is claimed."
+      },
+      "pr_2019": {
+        "held_head": "8b0b21aa00017b79a66465cfc29b7d2a3b32c442",
+        "path": "planning/SESSION_HANDOFF.md",
+        "status": "overlap removed by restoring file to live main"
+      },
+      "parked_pr_2249": {
+        "held_head": "9ff4a3e6d71f9d22612b3728e95aaf7aae266d16",
+        "path": "planning/REFERENCE_GAP_MATRIX.json",
+        "status": "overlap removed by restoring file to live main"
+      }
+    },
+    "named_holds_zero_overlap": [
+      2299,
+      2269,
+      2376
+    ],
     "parked_preserved": [
       2249
     ]
   },
   "matrix_overlap": {
     "file": "planning/REFERENCE_GAP_MATRIX.json",
-    "other_pr": 2344,
-    "other_entry": "MJ-REF-050",
-    "local_entry": "MJ-REF-054",
-    "serialization_rule": "Preserve PR #2344 MJ-REF-050 result/evidence/note and local MJ-REF-054 result/evidence/note when serializing shared matrix changes; result totals are unchanged by the MJ-REF-054 note/evidence update."
+    "status": "reverted to live protected main 69c77d8ec97c736602d3627be81e2d79c5c04e57; no canonical matrix/index/card/dashboard promotion remains in PR #2350",
+    "serialization_rule": "Integration owner records formal MJ-REF-054 PASS/closure in canonical acceptance records after merge; this PR retains only non-canonical evidence and handoff."
   },
   "remaining_gates": [
-    "Normal non-force push to existing PR #2350 branch under current publication capacity and PR body update to exact published head with Refs #465; PR remains ready, no closing keyword.",
-    "Hosted PR CI secret scan and CI / required on the exact published head.",
-    "Fresh independent non-author exact GO on the exact published head; earlier GO does not cover changed candidate bytes.",
-    "audit-go label/queue/auto-merge and issue #465 closure decision remain with Lead/owner.",
+    "Lead/integration owner serialization or clearance with PR #2205 owner for services/applications/kit_manifest.py held-path overlap; whichever PR lands second rebases preserving #2205 profile= call site/signature and #465 archive-aware digest gating, then reruns #2205 ordering tests and #465 kit tests.",
+    "Hosted CI / required green on the exact correction head; inherited shared teardown test failure remains until GO-ready PR #2376 lands or otherwise clears on exact head; shared test not edited and CI not manually rerun.",
+    "Fresh independent non-author exact GO on the exact correction head; earlier GO/review does not cover changed bytes.",
+    "audit-go label, queue/auto-merge, merge and issue #465 closure decision remain with Lead/integration owner; PR body uses Refs #465 only.",
     "Full local suites, Redis/RQ runtime, live provider/ATS/deployment checks are NOT_RUN; real external application submission remains OFF."
   ],
   "blockers": [
-    "Hosted PR CI secret scan and CI / required on the published exact head are not claimed by the worker.",
-    "Fresh independent non-author exact-head review GO is required because candidate bytes changed.",
-    "PR #2344 also edits planning/REFERENCE_GAP_MATRIX.json MJ-REF-050; serialization must preserve both entries."
+    "PR #2205 held-path overlap in services/applications/kit_manifest.py requires Lead/integration owner serialization/clearance with PR #2205 owner; no clearance claimed.",
+    "Hosted CI / required on the exact correction head is not claimed green; inherited #004 teardown failure is fixed in unmerged PR #2376 and the shared test was not edited.",
+    "Fresh independent non-author exact-head review GO is required on the exact correction head."
   ],
+  "no_go_correction_2026_12_28": {
+    "review_comment_url": "https://github.com/M-TechLabs/MJobs/pull/2350#issuecomment-8161799284",
+    "prior_no_go_head": "c5cf6234797265c14ff25e0cf1bd2aaf3cdae406",
+    "live_protected_main_observed": "69c77d8ec97c736602d3627be81e2d79c5c04e57",
+    "prior_head_merge_projection_tree": "23135051481814255ce56e525f70ff55c476bf9e",
+    "runtime_test_source_commit": "e6eaea9d34b1578fff4cef68789e51dbb98e8b5a",
+    "runtime_test_source_tree": "02ad5a016393ca4027dcb899969ca8e85e118c0c",
+    "changes": [
+      "Reverted planning/REFERENCE_GAP_MATRIX.json, planning/REQUIREMENT_INDEX.json, docs/PROGRESS_CARD.json and docs/PROGRESS_DASHBOARD.md to live protected main; no canonical acceptance/dashboard promotion remains.",
+      "Reverted planning/SESSION_HANDOFF.md to live main, removing held #2019 overlap; restoring REFERENCE_GAP_MATRIX removed parked #2249 overlap.",
+      "Recorded unresolved #2205 held-path overlap in services/applications/kit_manifest.py with held head, path, owner, behavior and required Lead/#2205-owner serialization/clearance; no #2205 code or head touched.",
+      "Updated PR body to Refs #465 only, with exact evidence and remaining gates; no Closes/Fixes/Resolves keyword.",
+      "Preserved runtime/test source bytes and all non-canonical evidence/handoff; added docs/evidence/2026-12-28-mj-ref-054-no-go-correction.json."
+    ],
+    "tests": [
+      {
+        "command": "focused Application Kit unit pytest (10 changed unit files)",
+        "result": "71 passed in 92.60s"
+      },
+      {
+        "command": "targeted web Vitest (5 kit files + application-answer-matching-root-retry.test.tsx)",
+        "result": "6 files / 69 tests passed in 37.93s"
+      },
+      {
+        "command": "npm --prefix apps/web run build",
+        "result": "PASS in 406 ms; index-CDm9mMr0.js sha256 01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f; index-CQcYaQye.css sha256 ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d"
+      },
+      {
+        "command": "affected state-machine/preview regression",
+        "result": "37 passed, 620 subtests passed in 11.95s"
+      },
+      {
+        "command": "catalogue/progress validate/progress_dashboard check/git diff check",
+        "result": "PASS / PASS / CURRENT / PASS"
+      },
+      {
+        "command": "prior source-bound heavy evidence on byte-identical runtime/test tree 02ad5a016393ca4027dcb899969ca8e85e118c0c",
+        "result": "Mounted headless Chromium 12 passed in 110.57s; guarded disposable PostgreSQL 17 9 passed / 6 subtests in 22.46s; NOT_RUN on docs-only correction under heavy-fixture lease rules"
+      }
+    ],
+    "evidence": [
+      "docs/evidence/2026-12-27-mj-ref-054-application-kit-acceptance.md",
+      "docs/evidence/2026-12-28-mj-ref-054-no-go-correction.json"
+    ]
+  },
   "prior_archive_withdrawal_2026_12_28": {
     "scope": "Kit-local service/465 test paths only: services/applications/kit_manifest.py, tests/unit/test_application_kit_binding_integrity_465.py, tests/integration/test_application_kit_manifest_postgres_465.py, plus kit-specific evidence/handoff.",
     "changes": [

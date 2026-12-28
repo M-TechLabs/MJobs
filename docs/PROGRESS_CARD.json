@@ -10,11 +10,11 @@
     "as_of": "2026-12-25T22:26:00Z"
   },
   "reference": {
-    "pass": 42,
-    "partial": 13,
+    "pass": 41,
+    "partial": 14,
     "not_run": 4,
     "total": 59,
-    "accepted_percent": 71.2,
+    "accepted_percent": 69.5,
     "as_of": "2026-12-25T16:43:23Z"
   },
   "milestone": "20261223-mj-req-234-rate-gate-slice",

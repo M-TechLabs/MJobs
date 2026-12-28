@@ -1,5 +1,96 @@
 # Acceptance evidence: #465 / MJ-REF-054 Application Kit
 
+## 2026-12-28 independent review NO-GO correction (current record)
+
+Independent non-author exact-head review comment
+https://github.com/M-TechLabs/MJobs/pull/2350#issuecomment-8161799284 returned
+comment-only NO-GO on exact head
+`c5cf6234797265c14ff25e0cf1bd2aaf3cdae406` against live protected main
+`69c77d8ec97c736602d3627be81e2d79c5c04e57` (merge-base
+`c90cb6d0a014fa2e704ddd369671bdc349fe8265`, clean merge projection tree
+`23135051481814255ce56e525f70ff55c476bf9e`). No blocking code defect was
+found; the review required policy/ownership/governance corrections. This
+correction changes no runtime, test, lockfile or dependency bytes: the
+runtime/test source tree remains
+`e6eaea9d34b1578fff4cef68789e51dbb98e8b5a` (tree
+`02ad5a016393ca4027dcb899969ca8e85e118c0c`), carried by prior head
+`c5cf6234797265c14ff25e0cf1bd2aaf3cdae406` (tree
+`050bfea1b3ed3879216279da1b64dc56682e857b`).
+
+Corrections recorded in the follow-up commit on PR #2350:
+
+- **Closure keyword:** PR body uses `Refs #465` only, never
+  `Closes`/`Fixes`/`Resolves`; issue closure remains an integration-owner
+  action after merge with complete acceptance evidence.
+- **Canonical acceptance/dashboard promotion reverted:** restored
+  `planning/REFERENCE_GAP_MATRIX.json`, `planning/REQUIREMENT_INDEX.json`,
+  `docs/PROGRESS_CARD.json` and `docs/PROGRESS_DASHBOARD.md` to live protected
+  main `69c77d8ec97c736602d3627be81e2d79c5c04e57`. `MJ-REF-054` remains
+  `PARTIAL` in the canonical matrix and the dashboard remains at main's
+  `41 PASS / 14 PARTIAL / 69.5%`; this PR no longer promotes canonical
+  acceptance. Non-canonical evidence records and the agent handoff are
+  retained. The integration owner records formal PASS/closure after merge.
+- **Held #2019 overlap removed:** restored `planning/SESSION_HANDOFF.md` to
+  live main; held PR #2019 (draft, head
+  `8b0b21aa00017b79a66465cfc29b7d2a3b32c442`) is unchanged.
+- **Parked #2249 overlap removed:** restoring
+  `planning/REFERENCE_GAP_MATRIX.json` removes the shared-file overlap with
+  parked PR #2249 (draft, head `9ff4a3e6d71f9d22612b3728e95aaf7aae266d16`);
+  its head is unchanged.
+- **Held #2205 overlap recorded (cannot be removed without losing #465
+  behavior):** PR #2205 (OPEN draft, author/owner `@MulattoTech`, no assignee,
+  head `8d18b4eaaa23acbc98fa8ecb4b057b2bbfe457e5`, merge-base
+  `02cfbbf46e6c8a5c927a4c238925e55d6155051b`) overlaps
+  `services/applications/kit_manifest.py`. #2205 adds a `profile: dict`
+  parameter to `_draft_answers_artifact` and passes `profile=profile` at its
+  call site for one-time owner-answer approval/ordering behavior; this PR
+  changes the same call site and surrounding `_build_manifest_on_connection`
+  gating for valid answer-export digest checks, excluded archived/failed
+  draft answers and active selected replacement documents. Removing this
+  overlap would drop required #465 preparation/lineage behavior. This branch
+  leaves #2205's head and other paths untouched and preserves its
+  answer-approval/reuse ordering boundary, but the same-file overlap requires
+  **clearance/serialization by Lead/integration owner and PR #2205 owner**:
+  whichever PR lands second must rebase preserving both #2205's
+  `profile=profile` call site/signature change and this PR's archive-aware
+  digest call-site gating, then rerun the #2205 owner-approval ordering tests
+  and #465 kit tests. No #2205 clearance is claimed; #2350 is not mergeable
+  until this hold is serialized or cleared.
+- **Other holds:** #2299 (`05117977e308b805777bc0f51481da30f3c80196`), #2269
+  (`a22be4973abbcaa424adfd6c38a4ade6c6cfe6077`) and #2376
+  (`4e5420e5eb5047b8003e2409d9c612761d212c41`) have zero file overlap and
+  unchanged heads; held paths `apps/web/src/main.tsx` and
+  `services/applications/mock_adapter.py` are unchanged; external submission
+  remains OFF.
+- **Inherited CI failure:** on prior head `c5cf62347`, hosted `CI / required`
+  was red solely on inherited shared teardown test
+  `tests/unit/test_database_lifecycle_bounds_004.py::DatabaseLifecycleBoundsTests::test_control_read_connect_timeout_fails_closed_as_unavailable`
+  (`OSError: [Errno 39] Directory not empty: '/tmp/mjobs-db-bounds-jeokjwmv'`),
+  with the shared fix in GO-ready PR #2376 (head
+  `4e5420e5eb5047b8003e2409d9c612761d212c41`, not merged). The shared test
+  was not edited; new-head hosted CI must be observed fresh and is not
+  described as green.
+
+Verification of the correction worktree (runtime/test tree
+`02ad5a016393ca4027dcb899969ca8e85e118c0c`, identical to reviewed
+`e6eaea9d34b1578fff4cef68789e51dbb98e8b5a`):
+
+| Command | Result |
+| --- | --- |
+| Focused Application Kit unit pytest (10 changed unit files) | 71 passed in 92.60s |
+| Targeted web Vitest (5 kit files + `application-answer-matching-root-retry.test.tsx`) | 6 files / 69 tests passed in 37.93s |
+| `npm --prefix apps/web run build` | PASS in 406 ms; `index-CDm9mMr0.js` 1,845,655 bytes sha256 `01cf3cc14cc84dc1fc523f94043d561d7849beb1f8db8dd22728ac2f928d449f`; `index-CQcYaQye.css` 266,940 bytes sha256 `ac7f668ee718dd5816121ec7ff5da3b444bfe8fe3755d71acfab21a56e5b232d` |
+| Affected state-machine/preview regression | 37 passed, 620 subtests passed in 11.95s |
+| `catalogue`, `progress validate`, `progress_dashboard --check`, `git diff --check` | PASS / PASS / CURRENT / PASS |
+| Merge projection against live main `69c77d8ec97c736602d3627be81e2d79c5c04e57` | Rechecked after the correction commit; exact head/tree reported in PR #2350 body |
+
+Prior source-bound heavy evidence on byte-identical runtime/test source
+`e6eaea9d34b1578fff4cef68789e51dbb98e8b5a` remains valid and was not rerun
+under heavy-fixture lease rules for this documentation-only correction:
+mounted headless Chromium 12 passed in 110.57s and guarded disposable
+PostgreSQL 17 9 passed / 6 subtests in 22.46s. Details in
+`docs/evidence/2026-12-28-mj-ref-054-no-go-correction.json`.
+
 ## 2026-12-28 active replacement document selection during archive withdrawal (current record)
 
 This section supersedes the prior candidate sections below as the current
