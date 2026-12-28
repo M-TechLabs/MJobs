@@ -323,6 +323,28 @@ def test_listing_description_honors_css_cascade_precedence():
         assert 'hidden reset sentinel' not in value
 
 
+def test_listing_description_resolves_inherited_overflow_and_reset_styles():
+    description = (
+        '<div style="overflow:hidden"><span style="overflow:inherit; height:0">'
+        'hidden inherited overflow</span></div>'
+        '<p style="display:block; all:initial">Visible reset role duty.</p>'
+        '<span style="visibility:hidden">hidden '
+        '<span style="all:initial">Visible reset child.</span></span>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible reset role duty. Visible reset child.'
+        assert 'hidden inherited overflow' not in value
+
+
 def test_listing_description_skips_closed_container_cell_for_later_visible_cell():
     body = (
         '<!doctype html><html><head><title>Acme Company Jobs &amp; Careers</title></head>'

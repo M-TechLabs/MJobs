@@ -384,6 +384,36 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         self.assertNotIn("Hidden x overflow", result)
         self.assertNotIn("Hidden all then none", result)
 
+    def test_structured_text_resolves_inherited_overflow_and_box_dimensions(self):
+        result = structured_text(
+            "<div style='overflow:hidden'>"
+            "<span style='overflow:inherit; height:0'>Hidden inherited overflow</span>"
+            "</div>"
+            "<div style='overflow-x:hidden'>"
+            "<span style='overflow-x:inherit; width:0'>Hidden inherited overflow x</span>"
+            "</div>"
+            "<div style='width:0'>"
+            "<span style='width:inherit; height:10px; overflow:hidden'>"
+            "Hidden inherited width</span>"
+            "</div>"
+            "<div style='overflow:hidden'>"
+            "<span style='overflow:inherit; height:10px'>Visible inherited overflow tall</span>"
+            "</div>"
+            "<div style='overflow:hidden'>"
+            "<span style='all:inherit; height:0'>Hidden all inherit overflow</span>"
+            "</div>"
+            "<p>Visible tail</p>"
+        )
+
+        self.assertEqual(result, "Visible inherited overflow tall\nVisible tail")
+        for sentinel in (
+            "Hidden inherited overflow",
+            "Hidden inherited overflow x",
+            "Hidden inherited width",
+            "Hidden all inherit overflow",
+        ):
+            self.assertNotIn(sentinel, result)
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"

@@ -40,7 +40,6 @@ _STYLE_INITIAL = {
     "content-visibility": "visible",
     "clip": "auto",
     "clip-path": "none",
-    "-webkit-clip-path": "none",
     "overflow-x": "visible",
     "overflow-y": "visible",
     "visibility": "visible",
@@ -199,6 +198,8 @@ def _cascade_states(style):
         states[property_name] = (important, order, value)
 
     for order, (property_name, value, important) in enumerate(_style_entries(style)):
+        if property_name == "-webkit-clip-path":
+            property_name = "clip-path"
         if property_name == "all":
             if value not in _CSS_WIDE_KEYWORDS:
                 continue
@@ -231,7 +232,7 @@ def _cascade_states(style):
                 assign("overflow-y", tokens[1], important, order)
         elif property_name in {
             "overflow-x", "overflow-y", "display", "content-visibility",
-            "clip", "clip-path", "-webkit-clip-path", "visibility",
+            "clip", "clip-path", "visibility",
             "width", "height", "max-width", "max-height",
         }:
             assign(property_name, value, important, order)
@@ -240,30 +241,68 @@ def _cascade_states(style):
     }
 
 
-def _style_effects(style):
-    """Return whether an inline style hard-hides content and any visibility override."""
-    if not isinstance(style, str):
-        return False, None
-    declarations = _cascade_states(style)
-    if declarations.get("display", "") == "none":
-        return True, None
-    if declarations.get("content-visibility", "") == "hidden":
-        return True, None
+def _resolved_style(declared, parent_styles):
+    """Resolve inline styles with parent values for inherited CSS-wide keywords."""
+    resolved = {}
+    for name, initial in _STYLE_INITIAL.items():
+        parent_value = parent_styles.get(name, initial) if parent_styles else initial
+        raw = declared.get(name)
+        if name == "visibility":
+            if raw in {"hidden", "visible", "collapse"}:
+                value = raw
+            elif raw == "initial":
+                value = "visible"
+            else:
+                value = parent_value
+        elif name in {"overflow-x", "overflow-y"}:
+            if raw in _OVERFLOW_VALUES:
+                value = raw
+            elif raw == "inherit":
+                value = parent_value
+            else:
+                value = initial
+        elif name in {"width", "height", "max-width", "max-height"}:
+            if raw == "inherit":
+                value = parent_value
+            elif raw is None or raw in _CSS_WIDE_KEYWORDS:
+                value = initial
+            else:
+                value = raw
+        elif name in _INHERITED_STYLE_PROPERTIES:
+            if raw in {"inherit", "unset", "revert", "revert-layer"} or raw is None:
+                value = parent_value
+            elif raw == "initial":
+                value = initial
+            else:
+                value = raw
+        else:
+            if raw is None:
+                value = initial
+            elif raw == "inherit":
+                value = parent_value
+            elif raw in _CSS_WIDE_KEYWORDS:
+                value = initial
+            else:
+                value = raw
+        resolved[name] = value
+    return resolved
+
+
+def _style_effects(style, parent_styles=None):
+    declared = _cascade_states(style) if isinstance(style, str) else {}
+    declarations = _resolved_style(declared, parent_styles or {})
+    if declarations.get("display") == "none":
+        return True, None, declarations
+    if declarations.get("content-visibility") == "hidden":
+        return True, None, declarations
     if _clip_rect_is_hidden(declarations.get("clip", "")):
-        return True, None
-    clip_path = declarations.get("clip-path")
-    if clip_path is None:
-        clip_path = declarations.get("-webkit-clip-path", "")
-    if _clip_path_is_hidden(clip_path):
-        return True, None
+        return True, None, declarations
+    if _clip_path_is_hidden(declarations.get("clip-path", "")):
+        return True, None, declarations
     if _overflow_clip_is_hidden(declarations):
-        return True, None
-    visibility = declarations.get("visibility", "")
-    if visibility in {"hidden", "collapse"}:
-        return False, False
-    if visibility in {"visible", "initial"}:
-        return False, True
-    return False, None
+        return True, None, declarations
+    visibility = declarations.get("visibility", "visible")
+    return False, visibility == "visible", declarations
 
 
 def _css_length(value):
@@ -454,17 +493,22 @@ def structured_text(value):
     for element in list(parsed.find_all("title")):
         if element.parent is not None:
             element.decompose()
+    computed_styles = {}
     visibility_overrides = {}
     for element in list(parsed.find_all(True)):
         if element.parent is None:
             continue
         aria_hidden = element.get("aria-hidden")
-        style_hidden, visibility = _style_effects(element.get("style"))
+        parent_styles = computed_styles.get(id(element.parent), {})
+        style_hidden, visibility, computed = _style_effects(
+            element.get("style"), parent_styles,
+        )
         if element.has_attr("hidden") or (
             isinstance(aria_hidden, str) and aria_hidden.strip().casefold() == "true"
         ) or style_hidden:
             element.decompose()
             continue
+        computed_styles[id(element)] = computed
         if visibility is not None:
             visibility_overrides[id(element)] = visibility
         if element.name == "dialog" and not element.has_attr("open"):
