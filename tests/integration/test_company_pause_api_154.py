@@ -6,6 +6,7 @@ provider requests are made.
 from __future__ import annotations
 
 from copy import deepcopy
+from datetime import datetime, timezone
 import os
 from pathlib import Path
 import tempfile
@@ -27,6 +28,7 @@ from services.discovery.pause import (
     paused_company_ids,
 )
 from services.discovery.sources.collect import configure_source
+from services.tracking.job_tasks import create_job_task, queue_due_job_task_reminders
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
 
@@ -110,6 +112,66 @@ class CompanyPauseApi154Tests(unittest.TestCase):
             return int(connection.execute(
                 select(func.count()).select_from(table)
             ).scalar_one())
+
+    def test_paused_company_retains_manual_capture_and_due_reminder(self):
+        payload = {
+            "request_id": "company-pause-manual-154",
+            "profile_id": "fixture",
+            "title": "Synthetic analyst",
+            "company": "Manual Control Company",
+            "description": "Synthetic Python role",
+            "reference_url": "https://example.test/jobs/manual-154",
+        }
+        captured = self.client.post("/jobs/manual", json=payload)
+        self.assertEqual(captured.status_code, 201, captured.text)
+        job = captured.json()["job"]
+        with self.store.engine.begin() as connection:
+            company_id = connection.execute(select(m.jobs.c.company_id).where(
+                m.jobs.c.id == job["id"],
+            )).scalar_one()
+            record_company_discovered(connection, "fixture", company_id)
+
+        task = create_job_task(self.store, "fixture", job["id"], "Review deadline",
+                               "2026-10-01T16:55", "UTC", "company-pause-task")
+        paused = self.client.put(self._path(company_id=company_id), json={
+            "paused": True, "expected_revision": 0,
+        })
+        self.assertEqual(paused.status_code, 200, paused.text)
+        self.assertTrue(paused.json()["paused"])
+
+        replay = self.client.post("/jobs/manual", json=payload)
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertFalse(replay.json()["created"])
+        self.assertEqual(replay.json()["job"]["id"], job["id"])
+        self.assertEqual(replay.json()["job"]["match"], job["match"])
+        fetched = self.client.get(f"/jobs/{job['id']}", params={"profile_id": "fixture"})
+        self.assertEqual(fetched.status_code, 200, fetched.text)
+        self.assertEqual(fetched.json()["match"], job["match"])
+
+        now = datetime(2026, 10, 1, 17, tzinfo=timezone.utc)
+        reminders = queue_due_job_task_reminders(self.store, "fixture", at=now)
+        self.assertEqual([row["task_id"] for row in reminders], [task["id"]])
+        self.assertEqual(queue_due_job_task_reminders(self.store, "fixture", at=now), reminders)
+        visible = self.client.get("/profiles/fixture/task-reminders")
+        self.assertEqual(visible.status_code, 200, visible.text)
+        self.assertEqual([row["reminder_id"] for row in visible.json()],
+                         [reminders[0]["reminder_id"]])
+
+        reopened = Store(self.url)
+        try:
+            with reopened.engine.connect() as connection:
+                self.assertTrue(is_company_paused(connection, company_id))
+            reopened_client = self._new_client(reopened)
+            try:
+                readback = reopened_client.get(f"/jobs/{job['id']}", params={"profile_id": "fixture"})
+                self.assertEqual(readback.status_code, 200, readback.text)
+                self.assertEqual(readback.json()["match"], job["match"])
+                self.assertEqual(reopened_client.get("/profiles/fixture/task-reminders").json(),
+                                 visible.json())
+            finally:
+                reopened_client.close()
+        finally:
+            reopened.engine.dispose()
 
     def test_pause_and_resume_persist_readback_and_fail_closed(self):
         initial = self.client.get(self._path())
