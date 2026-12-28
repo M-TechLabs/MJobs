@@ -360,7 +360,8 @@ def find_operation_match_handoff(store, operation_id):
 
 def consume_match_handoff(store, handoff_id, *, check=None,
                           profile_version=None,
-                          allow_source_less_discovery=False):
+                          allow_source_less_discovery=False,
+                          recalculate_fn=None):
     """Score the staged deduplicated candidates and acknowledge the handoff.
 
     Matching writes and the handoff acknowledgement are separate transactions.
@@ -375,9 +376,10 @@ def consume_match_handoff(store, handoff_id, *, check=None,
         return _consumed_result(handoff, replayed=True)
     if handoff["state"] != MATCH_HANDOFF_PENDING:
         raise ValueError("MATCH_HANDOFF_INVALID")
-    from services.discovery.matching import recalculate
+    if recalculate_fn is None:
+        from services.discovery.matching import recalculate as recalculate_fn
 
-    recalculate(
+    recalculate_fn(
         store, handoff["profile_id"], profile_version=profile_version,
         check=check, candidate_job_ids=list(handoff["job_ids"]),
         scoring_criteria=handoff["scoring_criteria"],

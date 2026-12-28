@@ -998,6 +998,7 @@ def execute_operation(operation_id, *, registry_module=None,
                                 check=check,
                                 profile_version=params.get("profile_version"),
                                 allow_source_less_discovery=False,
+                                recalculate_fn=recalculate,
                             )
                         else:
                             candidate_job_ids = _saved_search_candidate_job_ids(

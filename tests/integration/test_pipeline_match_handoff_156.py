@@ -265,7 +265,13 @@ def test_scheduled_handoff_survives_pause_and_reopen_without_recollection(
             with reopened.engine.begin() as connection:
                 connection.execute(update(m.search_profiles).where(
                     m.search_profiles.c.id == "handoff-search",
-                ).values(enabled=True))
+                ).values(
+                    enabled=True,
+                    criteria={
+                        "include_titles": ["Sales"],
+                        "remote": "ANY",
+                    },
+                ))
 
             second = tasks_module.execute_operation(
                 operation_id, source_registry=registry,
@@ -277,6 +283,9 @@ def test_scheduled_handoff_survives_pause_and_reopen_without_recollection(
             assert consumed["state"] == "CONSUMED"
             assert isinstance(consumed["consumed_at"], str)
             assert consumed["job_ids"] == expected_job_ids
+            assert consumed["scoring_criteria"]["include_titles"] == [
+                "Engineer",
+            ]
             replay = consume_match_handoff(reopened, handoff["handoff_id"])
             assert replay["state"] == "CONSUMED"
             assert replay["replayed"] is True
