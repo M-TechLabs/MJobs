@@ -395,6 +395,74 @@ def _reconcile_reviews(connection, keep, drop):
         connection.execute(insert(m.dedupe_reviews).values(**row))
 
 
+def restore_merge_route_review(connection, payload):
+    """Restore a preserved route-review instruction when a merge is replayed.
+
+    Later source updates can withdraw or reclassify a preserved route. Replay
+    must keep the exact prior review instruction while applications pinned to
+    that route still exist; it never changes application targets or outcomes.
+    """
+    merge_result = payload.get("merge") if isinstance(payload, dict) else None
+    instruction = (
+        merge_result.get("route_review")
+        if isinstance(merge_result, dict) else None
+    )
+    if (not isinstance(instruction, dict)
+            or instruction.get("route_review_required") is not True):
+        return False
+    kept = payload.get("kept_job_id")
+    route_id = instruction.get("preserved_route_id")
+    if not isinstance(kept, str) or not isinstance(route_id, str):
+        return False
+    company_id = connection.execute(select(m.jobs.c.company_id).where(
+        m.jobs.c.id == kept)).scalar_one_or_none()
+    if not isinstance(company_id, str):
+        return False
+    from services.dedupe.ingestion_identity import lock_company_ingestion
+    lock_company_ingestion(connection, [company_id])
+    route = connection.execute(select(m.routes).where(
+        m.routes.c.id == route_id,
+        m.routes.c.job_id == kept,
+    )).mappings().one_or_none()
+    if route is None:
+        return False
+    pinned = connection.execute(select(m.applications.c.id).where(
+        m.applications.c.route_id == route_id,
+        m.applications.c.job_id == kept,
+    ).limit(1)).first()
+    if pinned is None:
+        pinned = connection.execute(select(m.application_route_choices.c.id).where(
+            m.application_route_choices.c.route_id == route_id,
+        ).limit(1)).first()
+    if pinned is None:
+        return False
+    attributes = connection.execute(select(m.jobs.c.attributes).where(
+        m.jobs.c.id == kept).with_for_update()).scalar_one_or_none()
+    if not isinstance(attributes, dict):
+        attributes = {}
+    resolution = attributes.get("source_resolution")
+    if not isinstance(resolution, dict):
+        resolution = {}
+    preserved_url = instruction.get("preserved_route_url")
+    if not isinstance(preserved_url, str) or not preserved_url:
+        preserved_url = route.get("url")
+    if not isinstance(preserved_url, str) or not preserved_url:
+        return False
+    desired = {
+        "route_review_required": True,
+        "preserved_route_id": route_id,
+        "preserved_route_url": preserved_url,
+    }
+    if all(resolution.get(key) == value for key, value in desired.items()):
+        return False
+    connection.execute(update(m.jobs).where(m.jobs.c.id == kept).values(
+        attributes={**attributes, "source_resolution": {
+            **resolution, **desired,
+        }},
+    ))
+    return True
+
+
 def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
     """Aggregate two duplicate canonical jobs into one durable survivor.
 
@@ -532,12 +600,20 @@ def merge_canonical_jobs(store, connection, left_job_id, right_job_id, *, at):
                               profile_version=profile["version"])
         for posting_id in moved_postings:
             record_job_merged(connection, profile_id, keep, posting_id)
-    return {
+    resolution = (job.get("attributes") or {}).get("source_resolution") or {}
+    result = {
         "kept_job_id": keep,
         "merged_job_id": drop,
         "postings_moved": len(moved_postings),
         "routes_moved": int(moved_routes),
         "applications_moved": int(moved_applications),
-        "authority": (job.get("attributes", {}).get("source_resolution") or {}).get(
-            "authority", "UNKNOWN"),
+        "authority": resolution.get("authority", "UNKNOWN"),
     }
+    if (isinstance(resolution, dict)
+            and resolution.get("route_review_required") is True):
+        result["route_review"] = {
+            "route_review_required": True,
+            "preserved_route_id": resolution.get("preserved_route_id"),
+            "preserved_route_url": resolution.get("preserved_route_url"),
+        }
+    return result

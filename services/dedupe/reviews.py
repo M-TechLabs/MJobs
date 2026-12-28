@@ -5,7 +5,7 @@ from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import identity, now, upsert
-from services.dedupe.merge import merge_canonical_jobs
+from services.dedupe.merge import merge_canonical_jobs, restore_merge_route_review
 
 ACTIONS = {"MERGE", "KEEP_SEPARATE", "NEVER_MERGE"}
 _MERGE_AUDIT = "DUPLICATE_REVIEW_MERGED"
@@ -100,6 +100,7 @@ def _merge_audit_reply(connection, review_id):
         m.audit.c.action == _MERGE_AUDIT,
     ).order_by(m.audit.c.timestamp.desc(), m.audit.c.id.desc()).limit(1)).scalar_one_or_none()
     if prior is not None:
+        restore_merge_route_review(connection, prior)
         return _merge_reply(prior)
     from sqlalchemy.exc import NoResultFound
     raise NoResultFound("Duplicate review not found")
