@@ -366,6 +366,69 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
         self.assertEqual(report["fields"][0]["review_reason"], "SENSITIVE_FIELD")
         self.assertNotIn("Social Security number", json.dumps(report))
 
+    def test_repeated_controls_raw_text_and_self_closing_forms_stay_scoped(self):
+        multiple_forms = (
+            '<form id="source"><input id="dup" name="source" type="text"></form>'
+            '<form id="application"><label for="dup">Social Security number</label>'
+            '<input id="dup" name="applicant" type="text"></form>'
+        )
+        self.assertEqual(
+            self.adapter.analyze_form(multiple_forms),
+            {"status": "UNKNOWN", "reason": "FORM_STRUCTURE_UNSUPPORTED", "fields": []},
+        )
+
+        textarea_raw = (
+            '<form><textarea id="notes" name="notes">'
+            'literal <form><input id="dup" name="phantom"></form>'
+            '<label for="dup">Social Security number</label>'
+            '<input id="dup" name="phantom_two"></textarea>'
+            '<label for="dup">Social Security number</label>'
+            '<input id="dup" name="applicant" type="text"></form>'
+        )
+        report = self.adapter.analyze_form(textarea_raw)
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(report["fields"], [
+            {"id": "notes", "name": "notes", "type": "textarea",
+             "required": False, "review_reason": "UNKNOWN_QUESTION"},
+            {"id": "dup", "name": "applicant", "type": "text",
+             "required": False, "review_reason": "SENSITIVE_FIELD"},
+        ])
+        self.assertNotIn("Social Security number", json.dumps(report))
+
+        option_raw = (
+            '<form><select id="country" name="country"><option value="x">'
+            '<form><input id="dup" name="phantom"></form>Canada</option></select>'
+            '<label for="dup">Social Security number</label>'
+            '<input id="dup" name="applicant" type="text"></form>'
+        )
+        report = self.adapter.analyze_form(option_raw)
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(report["fields"], [
+            {"id": "country", "name": "country", "type": "select",
+             "required": False, "review_reason": "UNKNOWN_QUESTION"},
+            {"id": "dup", "name": "applicant", "type": "text",
+             "required": False, "review_reason": "SENSITIVE_FIELD"},
+        ])
+        self.assertNotIn("Social Security number", json.dumps(report))
+
+        self_closing_form = (
+            '<form/><label for="dup">Social Security number</label>'
+            '<input id="dup" name="applicant" type="text"></form>'
+        )
+        self.assertEqual(
+            self.adapter.analyze_form(self_closing_form),
+            {
+                "status": "REVIEW_REQUIRED",
+                "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+                "fields": [{
+                    "id": "dup", "name": "applicant", "type": "text",
+                    "required": False, "review_reason": "SENSITIVE_FIELD",
+                }],
+            },
+        )
+
 
 if __name__ == "__main__":
     unittest.main()

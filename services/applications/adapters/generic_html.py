@@ -247,9 +247,9 @@ class _GenericControlParser(HTMLParser):
         if tag in _RAW_TEXT_ELEMENTS:
             self.raw_text_tag = tag
         if tag == "form":
+            self.form_count += 1
             if self.form_open or self.form_count > 1:
                 self.malformed = True
-            self.form_count += 1
             self.form_open = True
             self.form_closed = False
             self._record_id(values, "other", in_form=True)

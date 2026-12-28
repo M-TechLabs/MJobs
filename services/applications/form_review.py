@@ -15,6 +15,7 @@ from services.applications.form_html_context import StaticFormContext
 
 
 MAX_FORM_HTML_BYTES = 2 * 1024 * 1024
+_RAW_TEXT_ELEMENTS = frozenset({"option", "script", "style", "textarea"})
 _CHALLENGE_MARKERS = (
     "captcha", "recaptcha", "hcaptcha", "turnstile", "challenge", "cloudflare",
     "cf-chl-", "datadome", "perimeterx", "arkose", "funcaptcha", "geetest", "bot-check",
@@ -43,6 +44,7 @@ class _FormMetadataParser(HTMLParser):
         self.unresolved_label = False
         self._option = None
         self._select = None
+        self._raw_text_tag = None
         self._context = StaticFormContext()
 
     def _challenge(self, value):
@@ -68,11 +70,15 @@ class _FormMetadataParser(HTMLParser):
 
     def handle_starttag(self, tag, attrs):
         tag = tag.casefold()
+        if self._raw_text_tag is not None:
+            return
         values = self._attrs(attrs)
         if values is None:
             self.invalid = True
             return
         self._challenge(" ".join((*values.keys(), *values.values())))
+        if tag in _RAW_TEXT_ELEMENTS:
+            self._raw_text_tag = tag
         if tag == "form":
             self.form_count += 1
             self._active_form = self.form_count == 1
@@ -166,10 +172,16 @@ class _FormMetadataParser(HTMLParser):
 
     def handle_startendtag(self, tag, attrs):
         self.handle_starttag(tag, attrs)
-        self.handle_endtag(tag)
 
     def handle_data(self, data):
         self._challenge(data)
+        if self._raw_text_tag is not None:
+            if self._raw_text_tag == "option" and self._option is not None:
+                if sum(map(len, self._option["parts"])) <= MAX_METADATA_LENGTH:
+                    self._option["parts"].append(data)
+                else:
+                    self.invalid = True
+            return
         if self._active_form:
             self._context.data(data)
         for label in self._labels:
@@ -177,14 +189,30 @@ class _FormMetadataParser(HTMLParser):
                 label["parts"].append(data)
             else:
                 self.invalid = True
-        if self._option is not None:
-            if sum(map(len, self._option["parts"])) <= MAX_METADATA_LENGTH:
-                self._option["parts"].append(data)
-            else:
+
+    def _finish_option(self):
+        if self._option is None:
+            return
+        text = " ".join(" ".join(self._option["parts"]).split())
+        if text and self._select is not None:
+            options = self._select.setdefault("options", [])
+            if len(options) >= MAX_OPTIONS + 1:
                 self.invalid = True
+            else:
+                options.append(text)
+        self._option = None
 
     def handle_endtag(self, tag):
         tag = tag.casefold()
+        if self._raw_text_tag is not None:
+            if tag == self._raw_text_tag:
+                closing = self._raw_text_tag
+                self._raw_text_tag = None
+                if closing == "option":
+                    self._finish_option()
+                if self._active_form:
+                    self._context.end_tag(tag)
+            return
         if tag == "label" and self._labels:
             label = self._labels.pop()
             text = " ".join(" ".join(label["parts"]).split())
@@ -205,14 +233,7 @@ class _FormMetadataParser(HTMLParser):
                              and not label["saw_tracked"]))):
                 self.unresolved_label = True
         if tag == "option" and self._option is not None:
-            text = " ".join(" ".join(self._option["parts"]).split())
-            if text and self._select is not None:
-                options = self._select.setdefault("options", [])
-                if len(options) >= MAX_OPTIONS + 1:
-                    self.invalid = True
-                else:
-                    options.append(text)
-            self._option = None
+            self._finish_option()
         if tag == "select":
             self._select = None
         if tag == "form":
@@ -224,7 +245,8 @@ class _FormMetadataParser(HTMLParser):
             self._context.end_tag(tag)
 
     def finish(self):
-        if self._labels or self._option is not None or self.invalid:
+        if (self._labels or self._option is not None or self.invalid
+                or self._raw_text_tag is not None):
             return {"status": "UNKNOWN", "reason": "INVALID_FORM_METADATA", "fields": []}
         if self.form_count == 0:
             return {"status": "UNKNOWN", "reason": "NO_FORM", "fields": []}
