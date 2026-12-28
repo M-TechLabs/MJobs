@@ -2032,6 +2032,128 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(self._decision_event_state(), events)
         self._assert_no_application_or_operation_side_effect()
 
+    def test_terminal_review_survives_job_merge_and_alias_change_before_next_day_retry(self):
+        from services.audit_history import record_job_merged
+
+        current_time = [datetime(2026, 12, 14, 19, 0, tzinfo=timezone.utc)]
+        self.client.close()
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: current_time[0],
+        ))
+        self.client = TestClient(app)
+        version = self._get("profile-a").json()["profile_version"]
+        reviewed = self._decision(
+            "profile-a", status="REVIEWED", request_id="merge-review-1",
+            profile_version=version,
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        decision_events = self._decision_event_state()
+        self.assertEqual(len(decision_events), 1)
+        self._add_material_revision_pair(
+            "job-1", prev_recorded_at="2026-12-14T11:00:00+00:00",
+            curr_recorded_at="2026-12-15T08:00:00+00:00", seed="a",
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(m.postings.insert(), {
+                "id": "merged-posting-a", "job_id": "job-1",
+                "source": "Merged Board Alias", "source_job_id": "merged-source-a",
+                "source_url": "https://jobs.example.invalid/merged-a",
+                "application_url": "https://jobs.example.invalid/merged-a",
+                "raw": {"posted_at": "2026-12-15"},
+                "fetched_at": "2026-12-15T09:00:00Z",
+            })
+            connection.execute(m.postings.update().where(
+                m.postings.c.id == "posting-1",
+            ).values(
+                source="Fixture Board Alias",
+                source_job_id="source-job-1-alias",
+                source_url="https://jobs.example.invalid/job-1-alias",
+            ))
+            record_job_merged(connection, "profile-a", "job-1", "merged-posting-a")
+
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        reopened_app = FastAPI()
+        reopened_app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: current_time[0],
+        ))
+        self.client = TestClient(reopened_app)
+        current_time[0] = datetime(2026, 12, 15, 12, 0, 0, tzinfo=timezone.utc)
+
+        next_day = self.client.get("/profiles/profile-a/daily-review-inbox", params={
+            "day": "2026-12-15", "timezone": ZONE, "limit": 25,
+        })
+        self.assertEqual(next_day.status_code, 200, next_day.text)
+        self.assertEqual(next_day.json()["cutoff_start"], "2026-12-15T06:00:00+00:00")
+        self.assertEqual(next_day.json()["cutoff_end"], "2026-12-15T12:00:00+00:00")
+        self.assertEqual(next_day.json()["items"], [])
+        replay_day = self._get("profile-a")
+        self.assertEqual(replay_day.status_code, 200, replay_day.text)
+        self.assertEqual(replay_day.json()["items"], [])
+        replay = self._decision(
+            "profile-a", status="REVIEWED", request_id="merge-review-1",
+            profile_version=version,
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), reviewed.json())
+        refused = self._decision(
+            "profile-a", status="REVIEWED", request_id="merge-new-decision",
+            profile_version=version,
+        )
+        self.assertEqual(refused.status_code, 404, refused.text)
+        self.assertEqual(refused.json()["detail"]["code"], "DAILY_REVIEW_JOB_NOT_SELECTED")
+        self.assertEqual(self._decision_event_state(), decision_events)
+        with self.store.engine.connect() as connection:
+            postings = [dict(row) for row in connection.execute(
+                select(m.postings).where(m.postings.c.job_id == "job-1")
+                .order_by(m.postings.c.id),
+            ).mappings()]
+            merged_events = [dict(row) for row in connection.execute(
+                select(m.audit).where(m.audit.c.action == "JOB_MERGED"),
+            ).mappings()]
+        self.assertEqual(
+            [(row["id"], row["source"], row["source_job_id"]) for row in postings],
+            [
+                ("merged-posting-a", "Merged Board Alias", "merged-source-a"),
+                ("posting-1", "Fixture Board Alias", "source-job-1-alias"),
+            ],
+        )
+        self.assertEqual(len(merged_events), 1)
+        self.assertEqual(merged_events[0]["payload"]["job_id"], "job-1")
+        self._assert_no_application_or_operation_side_effect()
+
+    def test_rationale_and_unknowns_skip_blank_or_unusable_values(self):
+        job_id = "blank-evidence"
+        self._add_match_event_job(
+            job_id, "Blank Evidence Role", matched_at="2026-12-14T15:30:00+00:00",
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.update().where(
+                m.matches.c.job_id == job_id,
+                m.matches.c.profile_id == "profile-a",
+            ).values(
+                missing=["salary not provided", "   ", "", 7],
+                components={"matched": [
+                    "   ", "  Python matches approved evidence  ", "", 5,
+                ]},
+            ))
+
+        before_read = self._read_state()
+        response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        items = {item["job_id"]: item for item in response.json()["items"]}
+        self.assertEqual(
+            items[job_id]["match_rationale"], ["Python matches approved evidence"],
+        )
+        self.assertEqual(items[job_id]["unknowns"], [
+            "salary not provided",
+            "Source posting evidence is unavailable.",
+        ])
+        self.assertEqual(self._read_state(), before_read)
+        self._assert_no_application_or_operation_side_effect()
+
 
 if __name__ == "__main__":
     unittest.main()

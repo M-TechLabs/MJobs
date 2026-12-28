@@ -398,10 +398,17 @@ def _candidate_rows(store, profile_id: str, *, day: date, timezone_name: str,
         components = row.get("match_components")
         components = components if isinstance(components, dict) else {}
         rationale = components.get("matched")
-        if not isinstance(rationale, list):
-            rationale = []
+        rationale = (
+            [value.strip() for value in rationale
+             if isinstance(value, str) and value.strip()]
+            if isinstance(rationale, list) else []
+        )
         missing = row.get("missing")
-        unknowns = [value for value in missing if isinstance(value, str)] if isinstance(missing, list) else []
+        unknowns = (
+            [value.strip() for value in missing
+             if isinstance(value, str) and value.strip()]
+            if isinstance(missing, list) else []
+        )
         if not evidence:
             unknowns.append("Source posting evidence is unavailable.")
         elif any(not item.get("posted_at") for item in evidence):
@@ -410,7 +417,7 @@ def _candidate_rows(store, profile_id: str, *, day: date, timezone_name: str,
             "id": job_id,
             "title": row.get("title") or "",
             "company": row.get("company") or "",
-            "match_rationale": [value for value in rationale if isinstance(value, str)],
+            "match_rationale": rationale,
             "source_evidence": evidence,
             "unknowns": unknowns,
             "first_matched_at": None,
