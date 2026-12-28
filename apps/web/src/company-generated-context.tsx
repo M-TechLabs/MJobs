@@ -317,10 +317,10 @@ const ERROR_MESSAGES: Record<string, string> = {
     'The revision review state changed. Reload before reviewing again.',
 };
 
-function errorMessage(reason: unknown, operation?: 'restore'): string {
+function errorMessage(reason: unknown, operation?: 'review' | 'restore'): string {
   const code = isRecord(reason) && typeof reason.code === 'string'
     ? reason.code : '';
-  if (operation === 'restore' && code === 'COMPANY_CONTEXT_SUMMARY_INVALID') {
+  if (operation && code === 'COMPANY_CONTEXT_SUMMARY_INVALID') {
     return 'The saved summary no longer matches the verified company name or a verified alias.';
   }
   if (code && ERROR_MESSAGES[code]) return ERROR_MESSAGES[code];
@@ -506,7 +506,9 @@ export function GeneratedCompanyContextPanel({
         item.id === updated.id ? updated : item));
       setAcknowledged(items => ({...items, [revision.id]: false}));
     } catch (reason) {
-      if (sequence.current === expected) setError(errorMessage(reason));
+      if (sequence.current === expected) {
+        setError(errorMessage(reason, approved ? 'review' : undefined));
+      }
     } finally {
       if (sequence.current === expected) setReviewing('');
     }

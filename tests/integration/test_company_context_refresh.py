@@ -1501,6 +1501,62 @@ class CompanyContextRefreshTests(unittest.TestCase):
             )
         self.assertEqual([row["id"] for row in self._revision_rows()], original_ids)
 
+    def test_review_refuses_pending_revision_after_company_rename(self):
+        first = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=0,
+            request_id="review-rename-one",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(), client=self._client(),
+        )
+        accepted = refresh.review_generated_company_context(
+            self.store, first["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=True,
+            content_sha256=first["content_sha256"],
+        )
+        self.assertTrue(accepted["user_approved"])
+        pending = refresh.refresh_company_context(
+            self.store, self.source["id"], profile_id="fixture",
+            expected_profile_version=self.profile_version, expected_revision=1,
+            request_id="review-rename-two",
+            source_url="https://careers.acme.example/about",
+            summarize=self._summarize(
+                summary="Acme expands regional infrastructure.",
+                excerpt_text="Acme expands regional infrastructure",
+            ),
+            client=self._client("Acme expands regional infrastructure."),
+        )
+        self.assertEqual(pending["review_state"], "PENDING")
+        baseline = self._revision_rows()
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == "acme",
+            ).values(name="Globex Holdings"))
+        history = refresh.list_generated_company_contexts(
+            self.store, self.source["id"], profile_id="fixture",
+        )
+        pending_row = next(row for row in history if row["id"] == pending["id"])
+        self.assertFalse(pending_row["company_name_bound"])
+        self.assertFalse(pending_row["user_approved"])
+        with self.assertRaisesRegex(
+                ValueError, "COMPANY_CONTEXT_SUMMARY_INVALID"):
+            refresh.review_generated_company_context(
+                self.store, pending["id"], profile_id="fixture",
+                company_source_id=self.source["id"], approved=True,
+                content_sha256=pending["content_sha256"],
+            )
+        self.assertEqual(self._revision_rows(), baseline)
+
+        rejected = refresh.review_generated_company_context(
+            self.store, pending["id"], profile_id="fixture",
+            company_source_id=self.source["id"], approved=False,
+            content_sha256=pending["content_sha256"],
+        )
+        self.assertEqual(rejected["review_state"], "REJECTED")
+        self.assertFalse(rejected["user_approved"])
+        self.assertFalse(rejected["company_name_bound"])
+
 
 class CompanyContextRefreshMigrationTests(unittest.TestCase):
     def _config(self, url):

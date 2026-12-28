@@ -490,6 +490,49 @@ describe('generated company context Company Sources panel', () => {
     expect((button('Restore revision 1 as new proposal') as HTMLButtonElement).disabled).toBe(true);
   });
 
+  it('explains an approval refusal when the verified company name changes after readback', async () => {
+    const basePath = '/profiles/profile-1/company-sources/source-1/generated-contexts';
+    const pending = {...revisionTwoPending, profile_version: mountedVersion};
+    let revisions = [pending, revisionOne];
+    apiMock.mockImplementation(async (path: string, init?: RequestInit) => {
+      if (path === '/profiles/profile-1') return {id: 'profile-1', version: mountedVersion};
+      if (path === `${basePath}?profile_version=${mountedVersion}`) {
+        return listResponse('profile-1', 'source-1', mountedVersion, revisions);
+      }
+      if (path === `${basePath}/generated-2/review` && init?.method === 'POST') {
+        revisions = [{...pending, company_name_bound: false, user_approved: false}, revisionOne];
+        throw apiError('COMPANY_CONTEXT_SUMMARY_INVALID');
+      }
+      throw new Error(`Unexpected request ${path}`);
+    });
+    await renderPanel();
+    await flush();
+
+    const pendingRow = container.querySelector('[data-generated-revision="2"]') as HTMLElement;
+    const checkbox = getByRole(pendingRow, 'checkbox') as HTMLInputElement;
+    expect(checkbox.disabled).toBe(false);
+    await act(async () => { fireEvent.click(checkbox); });
+    const approve = getByRole(pendingRow, 'button', {
+      name: 'Approve generated context',
+    }) as HTMLButtonElement;
+    expect(approve.disabled).toBe(false);
+    await act(async () => { fireEvent.click(approve); });
+    await flush();
+    expect(getByRole(container, 'alert').textContent)
+      .toContain('The saved summary no longer matches the verified company name or a verified alias.');
+    expect(pendingRow.textContent).not.toContain('Reviewed and approved.');
+    expect(pendingRow.textContent).toContain('PENDING REVIEW');
+    expect(apiMock.mock.calls.filter(([, init]) => init?.method === 'POST').map(([path]) => path))
+      .toEqual([`${basePath}/generated-2/review`]);
+
+    await act(async () => { fireEvent.click(button('Reload generated context')); });
+    await flush();
+    expect(container.textContent).toContain('Company name not current');
+    expect((getByRole(container, 'button', {
+      name: 'Approve generated context',
+    }) as HTMLButtonElement).disabled).toBe(true);
+  });
+
   it.each([
     ['AI_PROVIDER_DISABLED', 'Company summarization is disabled for this profile.'],
     ['AI_STRUCTURED_OUTPUT_UNSUPPORTED', 'does not support structured company summaries'],

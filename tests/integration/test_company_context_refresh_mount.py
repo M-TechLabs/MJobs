@@ -1336,6 +1336,49 @@ class CompanyContextRefreshMountTests(unittest.TestCase):
         self.assertEqual([row["id"] for row in self._revision_rows()], original_ids)
         self.assertEqual(len(self.clients), client_count)
 
+    def test_review_route_refuses_pending_revision_after_company_rename(self):
+        pending = self._seed_revision(
+            request_id="mount-review-binding-seed", approved=False,
+        )
+        client = self._open_app(client_factory=self._client_factory)
+        original_rows = self._revision_rows()
+        client_count = len(self.clients)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == "acme",
+            ).values(name="Globex Holdings"))
+        history = self._list_request(
+            client, "fixture", self.source["id"],
+            profile_version=self.profile_version,
+        )
+        self.assertEqual(history.status_code, 200, history.text)
+        history_row = history.json()["revisions"][0]
+        self.assertFalse(history_row["company_name_bound"])
+        self.assertFalse(history_row["user_approved"])
+        reviewed = self._review_request(
+            client, "fixture", self.source["id"], pending["id"],
+            profile_version=self.profile_version, approved=True,
+            content_sha256=pending["content_sha256"],
+        )
+        self.assertEqual(reviewed.status_code, 409, reviewed.text)
+        self.assertEqual(
+            reviewed.json()["detail"]["code"],
+            "COMPANY_CONTEXT_SUMMARY_INVALID",
+        )
+        self.assertEqual(self._revision_rows(), original_rows)
+        self.assertEqual(len(self.clients), client_count)
+
+        rejected = self._review_request(
+            client, "fixture", self.source["id"], pending["id"],
+            profile_version=self.profile_version, approved=False,
+            content_sha256=pending["content_sha256"],
+        )
+        self.assertEqual(rejected.status_code, 200, rejected.text)
+        self.assertEqual(rejected.json()["review_state"], "REJECTED")
+        self.assertFalse(rejected.json()["user_approved"])
+        self.assertFalse(rejected.json()["company_name_bound"])
+
 
 if __name__ == "__main__":
     unittest.main()
