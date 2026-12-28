@@ -12,11 +12,15 @@ import copy
 import tempfile
 import unittest
 from pathlib import Path
+from unittest.mock import patch
 
 from sqlalchemy import func, select, update
 
 from packages.domain.safety import Policy
 from packages.persistence import models as m
+from packages.persistence.application_automation_modes import (
+    set_application_automation_mode,
+)
 from packages.persistence.store import Store
 from services.applications import auto_submit_facts
 from services.applications.confidence_gate_policy import (
@@ -28,6 +32,9 @@ from services.applications.submission_admission import authorize_submission
 from services.documents.validation import VALIDATOR
 from tests.integration.mock_admission_review_fixture import (
     prepare_mock_admission_review,
+)
+from tests.integration.test_source_policy_gate_consumers_126 import (
+    _RealAdmissionFixture,
 )
 from tests.integration.test_spine import PROFILE
 
@@ -472,6 +479,268 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                     profile_version="v1",
                     documents=bound_documents,
                 ))
+
+
+_SOURCE_POLICY_ALLOWED = {
+    "automation_switches": {"auto_submit_enabled": True},
+    "source_submission_policy": {
+        "sources": {"greenhouse": {"autofill": True, "autosubmit": True}},
+        "unknown": {"autofill": True, "autosubmit": False},
+    },
+}
+_SOURCE_POLICY_REVOKED = {
+    "automation_switches": {"auto_submit_enabled": True},
+    "source_submission_policy": {
+        "sources": {"greenhouse": {"autofill": True, "autosubmit": False}},
+        "unknown": {"autofill": True, "autosubmit": False},
+    },
+}
+
+
+class SavedSourcePolicyAndUserRuleAdmissionTests(unittest.TestCase):
+    """Fail-closed synthetic admission after preflight and saved preference changes."""
+
+    def _submitting_count(self, store, application_id):
+        with store.engine.connect() as connection:
+            return connection.execute(
+                select(func.count()).select_from(m.audit).where(
+                    m.audit.c.entity_id == application_id,
+                    m.audit.c.action == "SUBMITTING",
+                )
+            ).scalar_one()
+
+    def _real_fixture(self, preferences):
+        return _RealAdmissionFixture(
+            self, copy.deepcopy(preferences), provider="greenhouse",
+        )
+
+    def _save_preferences(self, fixture, preferences):
+        return fixture.store.save_profile({
+            **PROFILE,
+            "preferences": copy.deepcopy(preferences),
+        })
+
+    def test_saved_source_policy_revocation_after_preflight_refuses_admission(self):
+        fixture = self._real_fixture(_SOURCE_POLICY_ALLOWED)
+        with fixture.store.engine.connect() as connection:
+            preflight = connection.execute(
+                select(m.audit.c.payload).where(
+                    m.audit.c.entity_id == fixture.application_id,
+                    m.audit.c.action == "APPLICATION_QUESTION_PREFLIGHT",
+                )
+            ).scalar_one()
+        self.assertEqual(preflight["result"], "PASS")
+        version = self._save_preferences(fixture, _SOURCE_POLICY_REVOKED)
+        self.assertNotEqual(version, fixture.application["profile_version"])
+
+        decision = fixture.authorize()
+
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.reasons, ("SOURCE_AUTOSUBMIT_DISABLED",))
+        self.assertEqual(fixture.application_state(), "READY_TO_SUBMIT")
+        self.assertEqual(fixture.consumption_count(), 0)
+        self.assertEqual(
+            self._submitting_count(fixture.store, fixture.application_id), 0,
+        )
+        fixture.route_probe.assert_not_called()
+
+    def test_saved_in_place_switch_revocation_after_preflight_refuses_admission(self):
+        fixture = self._real_fixture(_SOURCE_POLICY_ALLOWED)
+        version = self._save_preferences(fixture, {
+            **_SOURCE_POLICY_ALLOWED,
+            "automation_switches": {"auto_submit_enabled": False},
+        })
+        self.assertEqual(version, fixture.application["profile_version"])
+
+        decision = fixture.authorize()
+
+        self.assertFalse(decision.allowed)
+        self.assertEqual(decision.reasons, ("AUTOMATION_AUTO_SUBMIT_DISABLED",))
+        self.assertEqual(fixture.application_state(), "READY_TO_SUBMIT")
+        self.assertEqual(fixture.consumption_count(), 0)
+        self.assertEqual(
+            self._submitting_count(fixture.store, fixture.application_id), 0,
+        )
+        fixture.route_probe.assert_not_called()
+
+    def test_saved_user_rule_denial_after_preflight_refuses_admission(self):
+        fixture = self._real_fixture(_SOURCE_POLICY_ALLOWED)
+        version = self._save_preferences(fixture, {
+            **_SOURCE_POLICY_ALLOWED,
+            "application_rules": {
+                "enabled": True,
+                "rules": [{
+                    "id": "never", "field": "match_score", "op": "gte",
+                    "value": 101,
+                }],
+            },
+        })
+        self.assertNotEqual(version, fixture.application["profile_version"])
+
+        decision = fixture.authorize()
+
+        self.assertFalse(decision.allowed)
+        self.assertEqual(
+            decision.reasons[0], "APPLICATION_RULES_DENIED",
+        )
+        self.assertEqual(fixture.application_state(), "READY_TO_SUBMIT")
+        self.assertEqual(fixture.consumption_count(), 0)
+        self.assertEqual(
+            self._submitting_count(fixture.store, fixture.application_id), 0,
+        )
+        fixture.route_probe.assert_not_called()
+
+    def test_saved_user_rule_denial_refuses_saved_auto_submit_mode(self):
+        fixture = self._real_fixture(_SOURCE_POLICY_ALLOWED)
+        self._save_preferences(fixture, {
+            **_SOURCE_POLICY_ALLOWED,
+            "application_rules": {
+                "enabled": True,
+                "rules": [{
+                    "id": "never", "field": "match_score", "op": "gte",
+                    "value": 101,
+                }],
+            },
+        })
+        with patch(
+            "packages.persistence.application_automation_modes."
+            "configured_submission_policy",
+            return_value=fixture.policy,
+        ):
+            set_application_automation_mode(
+                fixture.store, "fixture", fixture.application_id,
+                mode="AUTO_SUBMIT", expected_revision=0,
+                request_id="confidence-auto-submit-rule",
+            )
+        good_facts = {
+            "match_score": 92.0,
+            "application_adapter_confidence": 96,
+            "required_questions_resolved": True,
+            "sensitive_review_required": False,
+            "captcha": False,
+            "duplicate_application": False,
+            "source_autosubmit_enabled": True,
+        }
+        with patch.object(
+            auto_submit_facts, "build_auto_submit_facts",
+            return_value=(good_facts, {
+                name: "SYNTHETIC_TEST_EVIDENCE" for name in good_facts
+            }),
+        ):
+            decision = fixture.authorize()
+
+        self.assertFalse(decision.allowed)
+        self.assertEqual(
+            decision.reasons[0], "APPLICATION_RULES_DENIED",
+        )
+        self.assertEqual(fixture.application_state(), "READY_TO_SUBMIT")
+        self.assertEqual(fixture.consumption_count(), 0)
+        self.assertEqual(
+            self._submitting_count(fixture.store, fixture.application_id), 0,
+        )
+        fixture.route_probe.assert_not_called()
+
+    def test_saved_source_policy_and_user_rule_permit_after_preflight(self):
+        for label, initial, changed in (
+            (
+                "source-policy",
+                _SOURCE_POLICY_REVOKED,
+                _SOURCE_POLICY_ALLOWED,
+            ),
+            (
+                "user-rule",
+                {
+                    **_SOURCE_POLICY_ALLOWED,
+                    "application_rules": {
+                        "enabled": True,
+                        "rules": [{
+                            "id": "never", "field": "match_score",
+                            "op": "gte", "value": 101,
+                        }],
+                    },
+                },
+                {
+                    **_SOURCE_POLICY_ALLOWED,
+                    "application_rules": {
+                        "enabled": True,
+                        "rules": [{
+                            "id": "ok", "field": "match_score",
+                            "op": "gte", "value": 0,
+                        }],
+                    },
+                },
+            ),
+        ):
+            with self.subTest(case=label):
+                fixture = self._real_fixture(initial)
+                self._save_preferences(fixture, changed)
+                decision = fixture.authorize()
+                self.assertTrue(decision.allowed, decision.reasons)
+                self.assertEqual(fixture.application_state(), "SUBMITTING")
+                self.assertEqual(fixture.consumption_count(), 1)
+                fixture.route_probe.assert_not_called()
+
+    def test_auto_submit_facts_reflect_saved_source_policy_change_after_preflight(self):
+        fixture = self._real_fixture(_SOURCE_POLICY_ALLOWED)
+        with fixture.store.engine.connect() as connection:
+            facts, basis = auto_submit_facts.build_auto_submit_facts(
+                connection, fixture.application,
+                external_submissions_enabled=True,
+            )
+        self.assertIs(facts["source_autosubmit_enabled"], True)
+        self.assertEqual(
+            basis["source_autosubmit_enabled"], "SOURCE_AUTOSUBMIT_AUTHORIZED",
+        )
+
+        version = self._save_preferences(fixture, _SOURCE_POLICY_REVOKED)
+        with fixture.store.engine.connect() as connection:
+            stale_facts, stale_basis = auto_submit_facts.build_auto_submit_facts(
+                connection, fixture.application,
+                external_submissions_enabled=True,
+            )
+        self.assertIsNone(stale_facts["source_autosubmit_enabled"])
+        self.assertEqual(
+            stale_basis["source_autosubmit_enabled"], "STALE_PROFILE_VERSION",
+        )
+        self.assertIsNone(stale_facts["match_score"])
+        self.assertIsNone(stale_facts["required_questions_resolved"])
+
+        with fixture.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == fixture.application_id,
+            ).values(profile_version=version))
+        updated = fixture.store.application(fixture.application_id)
+        with fixture.store.engine.connect() as connection:
+            current_facts, current_basis = auto_submit_facts.build_auto_submit_facts(
+                connection, updated,
+                external_submissions_enabled=True,
+            )
+        self.assertIs(current_facts["source_autosubmit_enabled"], False)
+        self.assertEqual(
+            current_basis["source_autosubmit_enabled"],
+            "SOURCE_AUTOSUBMIT_DISABLED",
+        )
+        self.assertIsNone(current_facts["required_questions_resolved"])
+
+        switch_version = self._save_preferences(fixture, {
+            **_SOURCE_POLICY_ALLOWED,
+            "automation_switches": {"auto_submit_enabled": False},
+        })
+        with fixture.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == fixture.application_id,
+            ).values(profile_version=switch_version))
+        switch_updated = fixture.store.application(fixture.application_id)
+        with fixture.store.engine.connect() as connection:
+            switch_facts, switch_basis = auto_submit_facts.build_auto_submit_facts(
+                connection, switch_updated,
+                external_submissions_enabled=True,
+            )
+        self.assertIs(switch_facts["source_autosubmit_enabled"], False)
+        self.assertEqual(
+            switch_basis["source_autosubmit_enabled"],
+            "SOURCE_AUTOSUBMIT_NOT_AUTHORIZED",
+        )
 
 
 if __name__ == "__main__":
