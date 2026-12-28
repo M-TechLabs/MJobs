@@ -30,6 +30,7 @@ from packages.domain.profile import (
 )
 from packages.domain.operation_mode import WorkspaceModeError, parse_operation_mode
 from packages.persistence import models as m
+from packages.persistence.bounds import bounded_pool_class, install_database_bounds
 from services.normalization.jobs import canonical_job_view, raw_posting_view
 from services.discovery.search_semantics import EMPLOYMENT_TYPES, effective_job_timestamp
 from services.discovery.skill_taxonomy import skill_label
@@ -78,11 +79,19 @@ class Store:
         options = {"connect_args": {"check_same_thread": False, "timeout": 15}} if sqlite else {"connect_args": {"connect_timeout": 10}}
         # Bound capacity waiting at construction, without mutating a shared pool
         # around individual reads. Preserve the dialect's memory-pool identity.
-        # This does not bound connection creation, pre-ping or rollback/reset.
         pool_class = database_url.get_dialect().get_pool_class(database_url)
         if issubclass(pool_class, QueuePool):
             options["pool_timeout"] = 1
-        self.engine = create_engine(url, poolclass=pool_class, pool_pre_ping=True, hide_parameters=True, **options)
+        self.engine = create_engine(
+            url,
+            poolclass=bounded_pool_class(pool_class),
+            pool_pre_ping=True,
+            hide_parameters=True,
+            **options,
+        )
+        # Bound connection creation (connect/DNS/network), pre-ping, reset,
+        # recovery and finalization; see packages.persistence.bounds.
+        self.database_bounds = install_database_bounds(self.engine)
         if sqlite:
             @event.listens_for(self.engine, "connect")
             def foreign_keys(dbapi_connection, _):
