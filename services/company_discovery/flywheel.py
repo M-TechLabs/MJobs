@@ -58,6 +58,7 @@ _MAX_LINKED_CAREER_PAGES = 5
 # machine_readable_job_endpoints exposes at most one reviewed external
 # documentation URL per page; verify it at most once per discovery operation.
 _MAX_FEED_DOCUMENTATION_FETCHES = 1
+_MAX_APPROVED_REPLACEMENT_LINKS = 256
 _DISCOVERY_ENDPOINT_BINDING_ACTION = "COMPANY_SOURCE_ENDPOINT_BOUND"
 _MONITORED_FEED_TYPES = {
     "RSS": {"application/rss+xml", "application/atom+xml"},
@@ -459,7 +460,7 @@ def _recover_saved_strategy_decision(
                             and current["company_id"] == company_id):
                         return current, "approved"
                     return None, "invalid"
-                if depth >= 5:
+                if depth >= _MAX_APPROVED_REPLACEMENT_LINKS:
                     return None, "invalid"
                 applicable = False
                 for row in rows:
