@@ -343,3 +343,108 @@ def test_intermediate_fork_all_approved_distinct_candidates_keeps_retryable():
         ),
     )
     assert blocker is None
+
+
+def test_linear_restore_explicit_logical_approval_with_conflicting_alias_allows_retry():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "linear-restore-conflicting-alias"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(
+                id="row-v2-legacy", version="v2", fact_id="row-v1-python",
+            ),
+            _fact_row(id="row-v3-logical", version="v3", fact_id="python"),
+            _fact_row(
+                id="row-v3-alias", version="v3", fact_id="row-v1-python",
+                user_approved=False,
+            ),
+        ),
+    )
+    assert blocker is None
+
+
+def test_conflicting_approved_alias_with_different_text_blocks_retry():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "linear-restore-conflicting-value"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(
+                id="row-v2-legacy", version="v2", fact_id="row-v1-python",
+            ),
+            _fact_row(id="row-v3-logical", version="v3", fact_id="python"),
+            _fact_row(
+                id="row-v3-alias", version="v3", fact_id="row-v1-python",
+                text="Python-Other",
+            ),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_unapproved_explicit_logical_with_approved_alias_blocks_retry():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "linear-restore-unapproved-logical"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(
+                id="row-v2-legacy", version="v2", fact_id="row-v1-python",
+            ),
+            _fact_row(
+                id="row-v3-logical", version="v3", fact_id="python",
+                user_approved=False,
+            ),
+            _fact_row(
+                id="row-v3-alias", version="v3", fact_id="row-v1-python",
+            ),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_unapproved_legacy_continuation_blocks_retry():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "linear-restore-unapproved-legacy"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(
+                id="row-v2-legacy", version="v2", fact_id="row-v1-python",
+            ),
+            _fact_row(
+                id="row-v3-legacy", version="v3", fact_id="row-v2-legacy",
+                user_approved=False,
+            ),
+        ),
+    )
+    assert blocker == "APPLICATION_RUN_INPUT_CHANGED"
+
+
+def test_explicit_logical_and_approved_alias_same_value_keeps_retryable():
+    blocker = _blocker(
+        pinned={"version": "v1", "contact": {}},
+        current={"version": "v3", "contact": {}},
+        operation_params={"request_id": "linear-restore-approved-alias"},
+        fact_ids=["python"],
+        fact_rows=(
+            _fact_row(id="row-v1-python", version="v1", fact_id="python"),
+            _fact_row(
+                id="row-v2-legacy", version="v2", fact_id="row-v1-python",
+            ),
+            _fact_row(id="row-v3-logical", version="v3", fact_id="python"),
+            _fact_row(
+                id="row-v3-alias", version="v3", fact_id="row-v1-python",
+            ),
+        ),
+    )
+    assert blocker is None
