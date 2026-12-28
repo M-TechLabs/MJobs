@@ -106,6 +106,20 @@ class CampaignAnalyticsMountedAttribution460BrowserTests(unittest.TestCase):
                     expect(feed_a_card).to_contain_text(
                         "response not comparable (1 response from an application "
                         "created outside this window)")
+                    feed_a_daily = feed_a_card.get_by_role(
+                        "region", name="Daily campaign event totals")
+                    expect(feed_a_daily).to_be_visible()
+                    expect(feed_a_daily.locator("li.campaign-daily-row")).to_have_count(1)
+                    expect(feed_a_daily).to_contain_text(
+                        "2026-10-08: 1 runs; 1 counted; 4 jobs")
+                    feed_a_daily.get_by_text(
+                        "Search run records", exact=True).click()
+                    feed_a_runs = feed_a_daily.get_by_role(
+                        "list", name="Search runs")
+                    expect(feed_a_runs.get_by_role("listitem")).to_have_count(1)
+                    expect(feed_a_runs).to_contain_text("completed")
+                    expect(feed_a_runs).to_contain_text("4 new jobs")
+                    expect(feed_a_runs).to_contain_text("Run m460-run-a-1")
                     expect(feed_a_card.locator(
                         "[data-stage='responses']")).to_have_attribute("data-count", "2")
                     expect(feed_a_card.locator(
@@ -137,6 +151,17 @@ class CampaignAnalyticsMountedAttribution460BrowserTests(unittest.TestCase):
                         "Application · m460-app-ambiguous · job m460-job-app-ambig · AMBIGUOUS")
                     expect(unattributed.filter(has_text="Source: feed-b")).to_contain_text(
                         "Application · m460-app-invalid · job m460-job-app-invalid · INVALID")
+
+                    feed_b_card = region.locator("article.fact").filter(
+                        has=page.get_by_role(
+                            "heading", name="Campaign A revised", exact=True),
+                        has_text="Source: feed-b")
+                    expect(feed_b_card).to_have_count(1)
+                    feed_b_daily = feed_b_card.get_by_role(
+                        "region", name="Daily campaign event totals")
+                    expect(feed_b_daily.locator("li.campaign-daily-row")).to_have_count(1)
+                    expect(feed_b_daily).to_contain_text(
+                        "2026-10-09: 1 runs; 1 counted; 2 jobs")
 
                     unknown_source = region.locator("article.fact").filter(
                         has_text="Source: UNKNOWN")

@@ -684,6 +684,46 @@ class CampaignMountedAttribution460Tests(unittest.TestCase):
             body,
         )
 
+    def test_mounted_attribution_persists_and_reads_back_after_store_reopen(self):
+        params = {"start_at": WINDOW_START, "end_at": WINDOW_END}
+        expected = self._report(params=params)
+        group = next(
+            group for group in expected["campaigns"]
+            if (group["campaign_id"], group["source"]) == ("campaign-a", "feed-a")
+        )
+        raw_event_ids = [
+            record["event_id"]
+            for record in (
+                group["drilldown"]["responses"]
+                + group["drilldown"]["interviews"]
+                + group["drilldown"]["outcomes"]["offers"]
+            )
+        ]
+        self.assertEqual(len(raw_event_ids), 4)
+
+        reopened = Store(self.store.url)
+        self.addCleanup(reopened.engine.dispose)
+        with reopened.engine.connect() as connection:
+            stored_event_ids = {
+                row[0] for row in connection.execute(
+                    select(m.audit.c.id).where(
+                        m.audit.c.action == "APPLICATION_PIPELINE_STATUS",
+                        m.audit.c.id.in_(raw_event_ids),
+                    )
+                )
+            }
+        self.assertEqual(stored_event_ids, set(raw_event_ids))
+
+        with TestClient(create_app(
+            reopened, "http://127.0.0.1:1", self.root,
+            operation_mode="FIXTURE",
+        )) as client:
+            response = client.get(
+                "/profiles/fixture/campaign-analytics", params=params,
+            )
+            self.assertEqual(response.status_code, 200, response.text)
+            self.assertEqual(response.json(), expected)
+
     def test_mounted_window_filters_stages_without_inventing_cohorts(self):
         narrow = self._report(params={
             "start_at": "2026-10-10T08:55:00Z",
