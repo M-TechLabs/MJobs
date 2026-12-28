@@ -223,12 +223,14 @@ class DatabaseBounds:
         self._pool_worker = _DATABASE_POOL
         self._lock = threading.Lock()
         self._abandoned = {}
+        self._scope_owners = {}
         self._worker_state = threading.local()
         self._install_creator()
         self._install_dialect_methods()
         self._install_execution_context()
         engine._mjobs_database_bounds = self
         event.listen(engine, "checkin", self._forget_scoped_checkin)
+        event.listen(engine, "handle_error", self._handle_bounded_error)
 
     def _active_scope(self):
         return getattr(self._worker_state, "scope", None)
@@ -245,6 +247,7 @@ class DatabaseBounds:
             if scope.abandoned or self._is_abandoned(raw):
                 return
             scope.raws = [item for item in scope.raws if item is not raw]
+            self._release_scope_owner(raw, scope)
 
     def run_bounded(self, fn, *, timeout=None):
         """Run store-owned database work through one bounded worker dispatch.
@@ -295,6 +298,12 @@ class DatabaseBounds:
                 self._worker_state.scope = None
                 if worker_thread is not caller_thread:
                     worker_thread.name = previous_name
+                with scope.lock:
+                    tracked = [] if scope.abandoned else list(scope.raws)
+                    if not scope.abandoned:
+                        scope.raws = []
+                for item in tracked:
+                    self._release_scope_owner(item, scope)
             if scope.abandoned or time.monotonic() >= scope.deadline:
                 raise DatabaseOperationTimeout(scope.active_code or "DATABASE_NETWORK_TIMEOUT")
             return result
@@ -319,13 +328,16 @@ class DatabaseBounds:
                 if not abandoned:
                     scope.raws = []
             for item in tracked:
-                if abandoned or self._is_abandoned(item):
-                    self._late_close(item)
-                else:
-                    try:
-                        item.close()
-                    except BaseException:
-                        pass
+                try:
+                    if abandoned or self._is_abandoned(item):
+                        self._late_close(item)
+                    else:
+                        try:
+                            item.close()
+                        except BaseException:
+                            pass
+                finally:
+                    self._release_scope_owner(item, scope)
 
         timed_out = False
 
@@ -349,6 +361,46 @@ class DatabaseBounds:
             ) from None
 
     # -- abandoned connection ownership -----------------------------------
+    def _register_scope_owner(self, raw, scope):
+        if raw is None:
+            return
+        with self._lock:
+            self._scope_owners[id(raw)] = (raw, scope)
+
+    def _release_scope_owner(self, raw, scope):
+        if raw is None:
+            return
+        with self._lock:
+            entry = self._scope_owners.get(id(raw))
+            if entry is not None and entry[1] is scope:
+                self._scope_owners.pop(id(raw), None)
+
+    def _scope_owner(self, raw):
+        if raw is None:
+            return None
+        with self._lock:
+            entry = self._scope_owners.get(id(raw))
+            return None if entry is None else entry[1]
+
+    def _handle_bounded_error(self, context):
+        # SQLAlchemy treats TimeoutError (and asyncio.TimeoutError, which is
+        # the built-in in Python 3.11+) as an exit exception and invalidates
+        # the connection. A borrowed connection owned by another active scope
+        # must survive an inner timeout; the owning scope releases it.
+        if not isinstance(context.original_exception, DatabaseOperationTimeout):
+            return
+        connection = getattr(context, "connection", None)
+        if connection is None:
+            return
+        try:
+            raw = connection.connection.dbapi_connection
+        except Exception:
+            return
+        owner = self._scope_owner(raw)
+        if owner is not None and owner is not self._active_scope():
+            context.is_disconnect = False
+            context.invalidate_pool_on_disconnect = False
+
     def _abandon(self, raw):
         if raw is None:
             return
@@ -413,6 +465,7 @@ class DatabaseBounds:
                 abandoned = scope.abandoned or time.monotonic() >= scope.deadline
                 if not abandoned:
                     scope.track_locked(raw)
+                    self._register_scope_owner(raw, scope)
             if abandoned:
                 discard(record, None)
                 raise DatabaseOperationTimeout(
@@ -474,6 +527,7 @@ class DatabaseBounds:
                     abandoned = scope.abandoned or time.monotonic() >= scope.deadline
                     if not abandoned:
                         scope.track_locked(raw)
+                        self._register_scope_owner(raw, scope)
                 if abandoned:
                     try:
                         connection.close()
@@ -591,15 +645,20 @@ class DatabaseBounds:
                 if time.monotonic() >= scope.deadline and not cleanup:
                     raise DatabaseOperationTimeout(scope.active_code or code)
                 scope.active_code = code
-                scope.active_raw = raw
-                scope.active_owner = owner
-                scope.track_locked(raw)
+                owner_scope = self._scope_owner(raw)
+                borrowed = owner_scope is not None and owner_scope is not scope
+                if not borrowed:
+                    scope.active_raw = raw
+                    scope.active_owner = owner
+                    scope.track_locked(raw)
+                    self._register_scope_owner(raw, scope)
             try:
                 result = invoke()
             finally:
-                with scope.lock:
-                    scope.active_raw = None
-                    scope.active_owner = None
+                if not borrowed:
+                    with scope.lock:
+                        scope.active_raw = None
+                        scope.active_owner = None
             with scope.lock:
                 abandoned = scope.abandoned
             if abandoned:
@@ -611,6 +670,7 @@ class DatabaseBounds:
             return result
 
         detached = threading.Event()
+        borrowed = self._scope_owner(raw) is not None
         timed_out = False
 
         def mark_timeout():
@@ -621,6 +681,8 @@ class DatabaseBounds:
             # The driver may return between expiry and invalidate(). Never
             # release the marker before the caller has relinquished ownership.
             detached.wait()
+            if borrowed:
+                return
             if silent and failure is None:
                 self._release_abandoned(raw)  # close already completed
             else:
@@ -633,12 +695,15 @@ class DatabaseBounds:
         except BoundedCallTimeout:
             if not timed_out:
                 raise
-            try:
-                self._abandon(raw)
-                if owner is not None:
-                    self._detach_without_blocking_close(owner)
-            finally:
+            if borrowed:
                 detached.set()
+            else:
+                try:
+                    self._abandon(raw)
+                    if owner is not None:
+                        self._detach_without_blocking_close(owner)
+                finally:
+                    detached.set()
             if not silent:
                 raise DatabaseOperationTimeout(code) from None
 

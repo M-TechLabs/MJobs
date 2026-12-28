@@ -526,6 +526,117 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
             )
         self.assertTrue(inner_resources and inner_resources[0].closed)
 
+    def test_inner_bounded_timeout_on_existing_scoped_connection_releases_only_its_work(self):
+        self.store.migrate()
+        with self.store.engine.begin() as connection:
+            connection.exec_driver_sql("create table nested_rows (x integer)")
+            connection.exec_driver_sql("insert into nested_rows values (1), (2), (3)")
+        close_count_before = self.control.close_count
+        inner_timeout = threading.Event()
+        inner_finished = threading.Event()
+        inner_outcome = []
+        inner_errors = []
+        outer_values = []
+
+        def outer_work():
+            with self.store.engine.connect() as outer_conn:
+                before = outer_conn.execute(text("select sum(x) from nested_rows")).scalar_one()
+                outer_values.append(("before", before))
+                entered, release = self.control.stall("fetchone")
+                thread = None
+                try:
+                    def inner_work():
+                        try:
+                            return outer_conn.execute(
+                                text("select sum(x) from nested_rows"),
+                            ).scalar_one()
+                        except BaseException as error:
+                            inner_errors.append(error)
+                            raise
+                        finally:
+                            inner_finished.set()
+
+                    def inner_caller():
+                        try:
+                            inner_outcome.append((
+                                "OK", self.store.run_bounded(inner_work, timeout=.15),
+                            ))
+                        except BaseException as error:
+                            inner_outcome.append((
+                                "ERROR", type(error).__name__, getattr(error, "code", None),
+                            ))
+                        finally:
+                            inner_timeout.set()
+
+                    thread = threading.Thread(
+                        target=inner_caller, name="owned-nested-scoped-inner", daemon=True,
+                    )
+                    thread.start()
+                    self.assertTrue(
+                        entered.wait(3),
+                        "inner bounded call did not reach the existing scoped connection fetch",
+                    )
+                    self.assertTrue(inner_timeout.wait(3), "inner bounded call did not time out")
+                    outer_values.append(("recorded_while_inner_pending", before))
+                    self.control.unstall("fetchone")
+                    release.set()
+                    self.assertTrue(
+                        inner_finished.wait(3),
+                        "inner operation did not finish late",
+                    )
+                    thread.join(3)
+                    self.assertFalse(thread.is_alive())
+                    after = outer_conn.execute(text("select sum(x) from nested_rows")).scalar_one()
+                    outer_values.append(("after", after))
+                    sentinel = _SyntheticFailure("genuine-inner-error")
+                    genuine_caught = []
+
+                    def genuine_inner():
+                        try:
+                            outer_conn.execute(text("select 1")).scalar_one()
+                        finally:
+                            raise sentinel
+
+                    try:
+                        self.store.run_bounded(genuine_inner, timeout=2)
+                    except BaseException as error:
+                        genuine_caught.append(error)
+                    self.assertEqual(len(genuine_caught), 1)
+                    self.assertIs(
+                        genuine_caught[0], sentinel,
+                        "genuine inner error identity was not preserved",
+                    )
+                    self.assertEqual(
+                        outer_conn.execute(text("select sum(x) from nested_rows")).scalar_one(),
+                        before,
+                    )
+                    return before
+                finally:
+                    self.control.unstall("fetchone")
+                    release.set()
+                    if thread is not None:
+                        thread.join(3)
+
+        self.assertEqual(self.store.run_bounded(outer_work, timeout=5), 6)
+        self.assertEqual(
+            inner_outcome,
+            [("ERROR", "DatabaseOperationTimeout", "DATABASE_NETWORK_TIMEOUT")],
+        )
+        self.assertEqual(len(inner_errors), 1)
+        self.assertIsInstance(inner_errors[0], DatabaseOperationTimeout)
+        self.assertEqual(inner_errors[0].code, "DATABASE_NETWORK_TIMEOUT")
+        self.assertEqual(
+            outer_values,
+            [("before", 6), ("recorded_while_inner_pending", 6), ("after", 6)],
+        )
+        self.assertEqual(len(self.store.database_bounds._abandoned), 0)
+        self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
+        self.assertEqual(
+            self.control.close_count, close_count_before,
+            "inner timeout cleanup closed the outer-owned connection",
+        )
+        self.assertEqual(self.store.engine.pool.checkedout(), 0)
+
     def test_scope_timeout_does_not_condemn_connection_owned_by_another_caller(self):
         self.store.migrate()
         with self.store.engine.begin() as connection:
