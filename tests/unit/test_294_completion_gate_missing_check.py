@@ -460,11 +460,6 @@ def _valid_packaged_full_report(monkeypatch):
 
     revision = "a" * 40
     digest = "b" * 64
-    functional = new_report("current", revision, digest)
-    for row in functional["checks"].values():
-        row.update(status="PASS", reason="synthetic")
-    functional["cleanup"] = {"status": "PASS", "reason": "synthetic"}
-    functional["finished_at"] = datetime.now(timezone.utc).isoformat()
     runtime = {"ready": True,
                "checks": {"Application worker": "PASS", "Deployment identity": "PASS"},
                "scope": "observed API runtime readiness", "api_origin": "http://127.0.0.1:18801",
@@ -475,11 +470,21 @@ def _valid_packaged_full_report(monkeypatch):
         observation["observed_at"] = datetime.now(timezone.utc).isoformat()
         return observation
 
+    def execute(**_kwargs):
+        # Timestamp the functional report when run_full actually executes it so
+        # the before/functional/after evidence sequence is chronologically
+        # ordered on high-resolution clocks as well as coarse Windows clocks.
+        functional = new_report("current", revision, digest)
+        for row in functional["checks"].values():
+            row.update(status="PASS", reason="synthetic")
+        functional["cleanup"] = {"status": "PASS", "reason": "synthetic"}
+        functional["finished_at"] = datetime.now(timezone.utc).isoformat()
+        return functional
+
     monkeypatch.setattr(cli, "collect_readiness", observe)
     monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
     monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (revision, digest))
-    monkeypatch.setattr("cli.verification_checks.run_connected",
-                        lambda **kwargs: deepcopy(functional))
+    monkeypatch.setattr("cli.verification_checks.run_connected", execute)
     valid = cli.run_full("http://127.0.0.1:18801", fixture=True)
     assert valid["status"] == "PASS" and valid["exit_code"] == 0
     assert contract.validate_execution_report(valid) == valid
