@@ -1,53 +1,6 @@
 name: Scoring acceptance - synthetic
 
 on:
-  pull_request:
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
-    branches: [main]
-    paths:
-      - '.github/workflows/scoring-acceptance.yml'
-      - '.github/test-requirements.txt'
-      - '.github/docs-requirements.txt'
-      - 'requirements.lock'
-      - 'requirements.txt'
-      - 'pyproject.toml'
-      - 'apps/api/main.py'
-      - 'apps/api/scoring_profiles.py'
-      - 'apps/api/matching_explanations.py'
-      - 'apps/api/recently_viewed.py'
-      - 'services/matching/**'
-      - 'services/discovery/matching.py'
-      - 'services/discovery/manual_capture.py'
-      - 'services/discovery/search_profiles.py'
-      - 'services/discovery/search_semantics.py'
-      - 'services/discovery/skill_taxonomy.py'
-      - 'services/discovery/requirement_parsers.py'
-      - 'services/discovery/negative_filters.py'
-      - 'services/discovery/lifecycle.py'
-      - 'services/tracking/recently_viewed.py'
-      - 'packages/persistence/**'
-      - 'packages/domain/automation.py'
-      - 'apps/web/index.html'
-      - 'apps/web/package.json'
-      - 'apps/web/package-lock.json'
-      - 'apps/web/vite.config.ts'
-      - 'apps/web/tsconfig.json'
-      - 'apps/web/src/main.tsx'
-      - 'apps/web/src/api.ts'
-      - 'apps/web/src/role-scoring-*'
-      - 'apps/web/src/matching-explanation*'
-      - 'apps/web/src/recently-viewed-*'
-      - 'apps/web/src/selectable-card.tsx'
-      - 'fixtures/browser_ports.py'
-      - 'tests/browser/visit_oracle.py'
-      - 'tests/browser/test_role_scoring_profile_editor.py'
-      - 'tests/browser/test_preference_weighting.py'
-      - 'tests/browser/test_manual_requirement_section_strength.py'
-      - 'tests/browser/test_role_scoring_profile_reload_match.py'
-      - 'tests/browser/test_role_scoring_selected_search_explanation_flow.py'
-      - 'tests/integration/test_preference_weighting.py'
-      - 'tests/integration/test_spine.py'
-      - 'tests/unit/test_preference_scoring.py'
   merge_group:
   workflow_dispatch:
 
@@ -55,12 +8,11 @@ permissions:
   contents: read
 
 concurrency:
-  group: scoring-acceptance-${{ github.event.pull_request.number || github.ref }}-${{ github.event_name != 'pull_request' && github.run_id || 'pr' }}
-  cancel-in-progress: ${{ github.event_name == 'pull_request' }}
+  group: scoring-acceptance-${{ github.ref }}-${{ github.run_id }}
+  cancel-in-progress: false
 
 jobs:
   scoring-browser:
-    if: github.event_name != 'pull_request' || contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha))
     name: Scoring / browser acceptance
     runs-on: ubuntu-24.04
     timeout-minutes: 20

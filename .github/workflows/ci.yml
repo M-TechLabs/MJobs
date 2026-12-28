@@ -2,7 +2,7 @@ name: CI - fast
 on:
   pull_request:
     branches: [main]
-    types: [opened, synchronize, reopened, ready_for_review, labeled, unlabeled]
+    types: [opened, synchronize, reopened, ready_for_review]
   merge_group:
   push:
     branches: [main]
@@ -199,12 +199,7 @@ jobs:
   integration:
     name: Integration worker
     needs: changes
-    if: >-
-      (github.event_name == 'merge_group') ||
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.draft == false &&
-       contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) &&
-       needs.changes.outputs.heavy == 'true')
+    if: github.event_name == 'merge_group'
     uses: ./.github/workflows/integration.yml
     permissions:
       actions: read
@@ -213,12 +208,7 @@ jobs:
   connected_acceptance:
     name: Connected acceptance worker
     needs: changes
-    if: >-
-      (github.event_name == 'merge_group') ||
-      (github.event_name == 'pull_request' &&
-       github.event.pull_request.draft == false &&
-       contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) &&
-       needs.changes.outputs.heavy == 'true')
+    if: github.event_name == 'merge_group'
     uses: ./.github/workflows/connected-acceptance.yml
     permissions:
       contents: read
@@ -227,9 +217,7 @@ jobs:
     if: >-
       (github.event_name == 'merge_group') ||
       (github.event_name == 'pull_request' &&
-       github.event.pull_request.draft == false &&
-       github.event.action != 'labeled' &&
-       github.event.action != 'unlabeled')
+       github.event.pull_request.draft == false)
     uses: ./.github/workflows/dependency-review.yml
     permissions:
       contents: read
@@ -238,34 +226,30 @@ jobs:
     if: >-
       (github.event_name == 'merge_group') ||
       (github.event_name == 'pull_request' &&
-       github.event.pull_request.draft == false &&
-       github.event.action != 'labeled' &&
-       github.event.action != 'unlabeled')
+       github.event.pull_request.draft == false)
     uses: ./.github/workflows/secret-scan.yml
     permissions:
       contents: read
   required:
-    # The single check to require in the ruleset. It waits for its needed jobs through
-    # the Actions dependency graph (holding no runner while they execute) and passes
-    # only when every fast gate and sibling reusable-workflow result succeeded or had
-    # an explicit PR-only skip exception. Merge groups never accept heavy deferral.
+    # The single check to require in the ruleset. Pull requests run the light fast and
+    # sibling gates only; every merge_group also runs the full heavy integration and
+    # connected-acceptance workers. It waits for its needed jobs through the Actions
+    # dependency graph (holding no runner while they execute) and passes only when
+    # every scheduled gate succeeded or had an explicit PR-only skip exception.
+    # Merge groups never accept skipped heavy validation.
     name: CI / required
     needs: [changes, python, web, repository, integration, connected_acceptance, dependency_review, secret_scan]
     if: always()
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     permissions:
-      checks: read
       contents: read
     env:
       RESULTS: ${{ toJSON(needs) }}
       EVENT_NAME: ${{ github.event_name }}
-      ACTION: ${{ github.event.action }}
       IS_DRAFT: ${{ github.event.pull_request.draft }}
       HEAVY: ${{ github.event_name == 'merge_group' && 'true' || needs.changes.outputs.heavy }}
-      DEFER_HEAVY: ${{ github.event_name == 'pull_request' && !contains(github.event.pull_request.labels.*.name, format('audit-go:{0}', github.event.pull_request.head.sha)) }}
-      GATE_SHA: ${{ github.event.pull_request.head.sha || github.sha }}
-      GH_TOKEN: ${{ github.token }}
+      DEFER_HEAVY: ${{ github.event_name == 'pull_request' }}
     steps:
       - uses: actions/checkout@d23441a48e516b6c34aea4fa41551a30e30af803
         with:
