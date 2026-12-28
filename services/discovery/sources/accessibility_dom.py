@@ -14,6 +14,7 @@ DOM/accessibility text is empty; all other cases fail closed.
 """
 from __future__ import annotations
 
+import hashlib
 import re
 from urllib.parse import urlsplit
 
@@ -283,6 +284,9 @@ def _accessibility_dom_postings(content: str, page_url: str, origin: str,
             if not description:
                 raise SourceError("SOURCE_PAYLOAD_INVALID")
             ocr_provenance = (ocr_provenance_by_card or {}).get(card_index)
+            if type(ocr_provenance) is not dict:
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            ocr_provenance = _validated_ocr_provenance(ocr_provenance)
         if not description or len(description) > 50_000:
             raise SourceError("SOURCE_PAYLOAD_INVALID")
 
@@ -326,7 +330,7 @@ def _accessibility_dom_postings(content: str, page_url: str, origin: str,
             "description": description, "identifier": identifier,
             "url": job_url, "jobLocation": location, "datePosted": "",
         }
-        if isinstance(ocr_provenance, dict):
+        if ocr_provenance is not None:
             posting["_ocr_provenance"] = ocr_provenance
         postings.append(posting)
     return postings
@@ -371,7 +375,9 @@ class AccessibilityDomCollection(BrowserCollection):
             if page_call(image, "evaluate", verify_image, content) is not True:
                 raise SourceError("SOURCE_PAYLOAD_INVALID")
             self.check()
-            from services.applications.form_ocr import recognize_source_image
+            from services.applications.form_ocr import (
+                recognize_source_image, validate_form_ocr_result,
+            )
             result = recognize_source_image(
                 screenshot,
                 source_id=self.tenant,
@@ -379,26 +385,34 @@ class AccessibilityDomCollection(BrowserCollection):
                 card_index=fallback.card_index,
                 check=self.check,
             )
-            if (result.get("reason") != "OCR_TEXT_REVIEW_REQUIRED"
-                    or result.get("confidence_min") is None
-                    or result.get("confidence_min") < 70
-                    or result.get("truncated") or result.get("redacted")
-                    or not result.get("invoked")):
+            try:
+                result = validate_form_ocr_result(result)
+            except ValueError:
+                raise SourceError("SOURCE_PAYLOAD_INVALID") from None
+            if (result["reason"] != "OCR_TEXT_REVIEW_REQUIRED"
+                    or result["confidence_min"] is None
+                    or result["confidence_min"] < 70
+                    or result["truncated"] or result["redacted"]
+                    or not result["invoked"]):
                 raise SourceError("SOURCE_PAYLOAD_INVALID")
-            lines = result.get("lines")
-            if not isinstance(lines, list) or not lines:
+            if (type(screenshot) is not bytes or not screenshot
+                    or result["input_sha256"] != hashlib.sha256(
+                        screenshot,
+                    ).hexdigest()):
+                raise SourceError("SOURCE_PAYLOAD_INVALID")
+            lines = result["lines"]
+            if not lines:
                 raise SourceError("SOURCE_PAYLOAD_INVALID")
             recognized = "\n".join(
-                line["text"] for line in lines
-                if isinstance(line, dict) and isinstance(line.get("text"), str))
+                line["text"] for line in lines)
             if not recognized.strip():
                 raise SourceError("SOURCE_PAYLOAD_INVALID")
             provenance = {
-                "engine": result.get("engine"),
-                "input_sha256": result.get("input_sha256"),
-                "confidence_min": result.get("confidence_min"),
-                "confidence_mean": result.get("confidence_mean"),
-                "line_count": result.get("line_count"),
+                "engine": result["engine"],
+                "input_sha256": result["input_sha256"],
+                "confidence_min": result["confidence_min"],
+                "confidence_mean": result["confidence_mean"],
+                "line_count": result["line_count"],
             }
             provenance = _validated_ocr_provenance(provenance)
             try:

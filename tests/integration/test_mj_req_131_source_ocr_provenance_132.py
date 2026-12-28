@@ -10,6 +10,7 @@ from __future__ import annotations
 from contextlib import contextmanager
 from types import SimpleNamespace
 from unittest.mock import patch
+import hashlib
 import json
 
 import pytest
@@ -21,7 +22,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store
 from services.agents.acceptance import CollectionContract
 from services.discovery.sources.accessibility_dom import (
-    AccessibilityDomCollection,
+    AccessibilityDomCollection, _accessibility_dom_postings,
 )
 from services.discovery.sources.browser_bounds import BrowserBudget
 from services.discovery.sources.browser_runtime import (
@@ -37,6 +38,8 @@ from tests.unit.test_browser_semantic_fallback import (
 
 ORIGIN = "https://employer.example"
 TENANT = "fixture"
+DEFAULT_SCREENSHOT = b"synthetic-description-png"
+REFRESHED_SCREENSHOT = b"refreshed-description-png"
 IMAGE_HTML = (
     "<article><h2>Synthetic OCR Role</h2><dl>"
     "<dt>Employer</dt><dd>Example Co</dd>"
@@ -53,7 +56,9 @@ ACCESSIBLE_HTML = (
     "<dt>Identifier</dt><dd>alt-17</dd>"
     "</dl><a href='/jobs/alt-17'>View role</a></article>"
 )
-OCR_DIGEST = "a" * 64
+DEFAULT_DIGEST = hashlib.sha256(DEFAULT_SCREENSHOT).hexdigest()
+REFRESHED_DIGEST = hashlib.sha256(REFRESHED_SCREENSHOT).hexdigest()
+OCR_DIGEST = DEFAULT_DIGEST
 OCR_RESULT = {
     "status": "REVIEW_REQUIRED",
     "reason": "OCR_TEXT_REVIEW_REQUIRED",
@@ -127,12 +132,13 @@ class _ImageLocator:
 
     def screenshot(self, **_kwargs):
         self.page.screenshots.append("description-image")
-        return b"synthetic-description-png"
+        return self.page.screenshot_bytes
 
 
 class _OcrPage:
-    def __init__(self, content):
+    def __init__(self, content, screenshot_bytes=DEFAULT_SCREENSHOT):
         self.content_text = content
+        self.screenshot_bytes = screenshot_bytes
         self.url = None
         self.context = None
         self.screenshots = []
@@ -171,8 +177,8 @@ class _OcrPage:
 
 
 @contextmanager
-def _fake_browser(html):
-    page = _OcrPage(html)
+def _fake_browser(html, screenshot_bytes=DEFAULT_SCREENSHOT):
+    page = _OcrPage(html, screenshot_bytes=screenshot_bytes)
     context = _Context(page)
     browser = _Browser(context)
     playwright = _Playwright(browser)
@@ -294,6 +300,22 @@ def test_ordinary_collection_persists_valid_ocr_provenance_through_readback(
             assert response.json()["attributes"]["ocr_provenance"] == (
                 EXPECTED_PROVENANCE
             )
+            api_posting = response.json()["postings"][0]
+            assert api_posting["raw"]["ocr_provenance"] == EXPECTED_PROVENANCE
+            assert api_posting["raw_structured_payload"]["ocr_provenance"] == (
+                EXPECTED_PROVENANCE
+            )
+            assert api_posting["source_metadata"]["status"] == "COMPLETE"
+            assert api_posting["source_metadata"]["extensions"][
+                "ocr_provenance"
+            ] == EXPECTED_PROVENANCE
+            assert len(api_posting["snapshots"]) == 1
+            assert api_posting["snapshots"][0]["sha256"] == (
+                hashlib.sha256(json.dumps(
+                    posting["raw"], sort_keys=True, ensure_ascii=False,
+                    separators=(",", ":"),
+                ).encode()).hexdigest()
+            )
         finally:
             client.close()
     finally:
@@ -369,6 +391,61 @@ def test_failed_or_uncertain_ocr_fails_closed_without_job_or_provenance(
         store.engine.dispose()
 
 
+@pytest.mark.parametrize("name,overrides", [
+    ("line-count", {"line_count": 2}),
+    ("precedence", {"source_precedence": "SOURCE_DATA_AVAILABLE"}),
+    ("word-count", {"word_count": 0}),
+    ("status", {"status": "ANALYZED"}),
+    ("digest", {"input_sha256": REFRESHED_DIGEST}),
+    ("line-shape", {"lines": [
+        {"text": "Synthetic recognized role", "confidence": 92, "extra": 1},
+    ]}),
+    ("dimensions", {"image_width": None, "image_height": None}),
+    ("confidence-mean", {"confidence_min": 92, "confidence_mean": 91}),
+    ("engine", {"engine": "remote"}),
+    ("private-unredacted", {
+        "redacted": False,
+        "lines": [{
+            "text": "Contact applicant@example.invalid", "confidence": 92,
+        }],
+    }),
+])
+def test_invalid_ocr_result_contradictions_fail_closed_without_job_or_provenance(
+        tmp_path, monkeypatch, name, overrides):
+    monkeypatch.setenv(
+        "MJOBS_BROWSER_COLLECTION_ORIGINS",
+        json.dumps({TENANT: ORIGIN}),
+    )
+    store = _store(tmp_path, f"ocr-invalid-{name}.db")
+    try:
+        source_id = configure_source(store, TENANT, provider="accessibility")
+        result = {**OCR_RESULT, **overrides}
+        with _fake_browser(IMAGE_HTML) as (runtime, _page, _context, _browser), \
+             patch(
+                 "services.discovery.sources.browser_runtime.bounded_playwright",
+                 return_value=runtime,
+             ), \
+             patch.object(
+                 AccessibilityDomCollection, "_fetch_document",
+                 return_value=(IMAGE_HTML.encode("utf-8"), "text/html"),
+             ), \
+             patch(
+                 "services.applications.form_ocr.recognize_source_image",
+                 return_value=result,
+             ) as recognize:
+            with pytest.raises(SourceError) as raised:
+                collect_source(
+                    store, source_id, None, check=_Check(),
+                    collection_contract=_contract("ocr-17"),
+                )
+        recognize.assert_called_once()
+        assert raised.value.code == "SOURCE_PAYLOAD_INVALID"
+        assert store.count("canonical_jobs") == 0
+        assert store.count("job_postings") == 0
+    finally:
+        store.engine.dispose()
+
+
 @pytest.mark.parametrize("provenance", [
     {**EXPECTED_PROVENANCE, "engine": "remote"},
     {**EXPECTED_PROVENANCE, "input_sha256": "A" * 64},
@@ -417,7 +494,45 @@ def test_normalize_copies_valid_provenance_and_leaves_other_jobs_clean():
     assert "ocr_provenance" not in clean["attributes"]
 
 
-def _collect_again(store, source_id, html, tail, ocr, monkeypatch):
+def test_ocr_description_requires_validated_provenance_before_posting():
+    source = AccessibilityDomCollection(
+        TENANT, check=_Check(), trusted_origin=ORIGIN,
+    )
+    with pytest.raises(SourceError) as raised:
+        _accessibility_dom_postings(
+            IMAGE_HTML, ORIGIN + "/", ORIGIN,
+            ocr_text_by_card={0: "Synthetic recognized role"},
+            ocr_provenance_by_card={},
+        )
+    assert raised.value.code == "SOURCE_PAYLOAD_INVALID"
+    for malformed in (
+        {**EXPECTED_PROVENANCE, "engine": "remote"},
+        {"engine": "tesseract"},
+    ):
+        with pytest.raises(SourceError) as raised:
+            _accessibility_dom_postings(
+                IMAGE_HTML, ORIGIN + "/", ORIGIN,
+                ocr_text_by_card={0: "Synthetic recognized role"},
+                ocr_provenance_by_card={0: malformed},
+            )
+        assert raised.value.code == "SOURCE_PAYLOAD_INVALID"
+    postings = _accessibility_dom_postings(
+        IMAGE_HTML, ORIGIN + "/", ORIGIN,
+        ocr_text_by_card={0: "Synthetic recognized role"},
+        ocr_provenance_by_card={0: dict(EXPECTED_PROVENANCE)},
+    )
+    assert postings[0]["description"] == "Synthetic recognized role"
+    assert postings[0]["_ocr_provenance"] == EXPECTED_PROVENANCE
+    assert source.normalize({
+        "id": "ocr-17", "position": "Synthetic OCR Role",
+        "company": "Example Co", "description": "Synthetic recognized role",
+        "location": "Remote", "url": ORIGIN + "/jobs/ocr-17",
+        "ocr_provenance": postings[0]["_ocr_provenance"],
+    })["attributes"]["ocr_provenance"] == EXPECTED_PROVENANCE
+
+
+def _collect_again(store, source_id, html, tail, ocr, monkeypatch, *,
+                   screenshot_bytes=DEFAULT_SCREENSHOT):
     monkeypatch.setenv(
         "MJOBS_BROWSER_COLLECTION_ORIGINS",
         json.dumps({TENANT: ORIGIN}),
@@ -427,7 +542,9 @@ def _collect_again(store, source_id, html, tail, ocr, monkeypatch):
             m.job_sources.c.id == source_id,
         ).values(last_attempt=None, backoff_until=None))
     check = _Check()
-    with _fake_browser(html) as (runtime, page, context, browser), \
+    with _fake_browser(
+        html, screenshot_bytes=screenshot_bytes,
+    ) as (runtime, page, context, browser), \
          patch(
              "services.discovery.sources.browser_runtime.bounded_playwright",
              return_value=runtime,
@@ -534,6 +651,10 @@ def test_reopened_collection_replaces_retained_provenance_when_artifact_ocr_diff
         job, readback, source_id = _ocr_job_and_readback(store, tmp_path)
         assert job["attributes"]["ocr_provenance"] == EXPECTED_PROVENANCE
         assert readback["attributes"]["ocr_provenance"] == EXPECTED_PROVENANCE
+        with store.engine.connect() as connection:
+            old_snapshot = dict(connection.execute(
+                select(m.posting_snapshots),
+            ).mappings().one())
     finally:
         store.engine.dispose()
 
@@ -541,7 +662,7 @@ def test_reopened_collection_replaces_retained_provenance_when_artifact_ocr_diff
     try:
         newer_result = {
             **OCR_RESULT,
-            "input_sha256": "c" * 64,
+            "input_sha256": REFRESHED_DIGEST,
             "confidence_min": 95,
             "confidence_mean": 95,
             "lines": [{"text": "Updated recognized role", "confidence": 95}],
@@ -549,21 +670,31 @@ def test_reopened_collection_replaces_retained_provenance_when_artifact_ocr_diff
         second, check, page, context, browser, recognize = _collect_again(
             reopened, source_id, IMAGE_HTML, "ocr-17",
             {"return_value": newer_result}, monkeypatch,
+            screenshot_bytes=REFRESHED_SCREENSHOT,
         )
         assert (second["jobs_seen"], second["rejected"]) == (1, 0)
         recognize.assert_called_once()
+        assert recognize.call_args.args == (REFRESHED_SCREENSHOT,)
         assert page.screenshots == ["description-image"]
         assert (context.close_count, browser.close_count) == (1, 1)
         job, readback, _ = _ocr_job_and_readback(reopened, tmp_path)
         expected = {
             "engine": "tesseract",
-            "input_sha256": "c" * 64,
+            "input_sha256": REFRESHED_DIGEST,
             "confidence_min": 95,
             "confidence_mean": 95,
             "line_count": 1,
         }
         assert job["attributes"]["ocr_provenance"] == expected
         assert readback["attributes"]["ocr_provenance"] == expected
+        api_posting = readback["postings"][0]
+        assert api_posting["raw"]["ocr_provenance"] == expected
+        assert api_posting["raw_structured_payload"]["ocr_provenance"] == expected
+        assert api_posting["source_metadata"]["status"] == "COMPLETE"
+        assert api_posting["source_metadata"]["extensions"][
+            "ocr_provenance"
+        ] == expected
+        assert len(api_posting["snapshots"]) == 2
         assert job["description"] == "Updated recognized role"
         assert readback["description"] == "Updated recognized role"
         serialized = json.dumps(readback)
@@ -576,5 +707,195 @@ def test_reopened_collection_replaces_retained_provenance_when_artifact_ocr_diff
         })
         revisions = [row["description"] for row in readback["description_revisions"]]
         assert "Synthetic recognized role" in revisions
+        with reopened.engine.connect() as connection:
+            retained = dict(connection.execute(
+                select(m.posting_snapshots).where(
+                    m.posting_snapshots.c.id == old_snapshot["id"],
+                ),
+            ).mappings().one())
+            snapshots = list(connection.execute(
+                select(m.posting_snapshots),
+            ).mappings())
+        assert retained == old_snapshot
+        assert retained["raw"]["ocr_provenance"] == EXPECTED_PROVENANCE
+        assert len(snapshots) == 2
     finally:
         reopened.engine.dispose()
+
+
+def test_reopened_retry_refuses_stale_ocr_evidence_for_refreshed_source_image_snapshot(
+        tmp_path, monkeypatch):
+    store, result, *_ = _collect(
+        tmp_path, monkeypatch, name="ocr-reopen-stale-digest.db",
+        html=IMAGE_HTML, tail="ocr-17", ocr={"return_value": dict(OCR_RESULT)},
+    )
+    try:
+        assert (result["jobs_seen"], result["rejected"]) == (1, 0)
+        job, readback, source_id = _ocr_job_and_readback(store, tmp_path)
+        assert job["attributes"]["ocr_provenance"] == EXPECTED_PROVENANCE
+        assert readback["attributes"]["ocr_provenance"] == EXPECTED_PROVENANCE
+        with store.engine.connect() as connection:
+            old_snapshot = dict(connection.execute(
+                select(m.posting_snapshots),
+            ).mappings().one())
+    finally:
+        store.engine.dispose()
+
+    reopened = _reopen_ocr_store(tmp_path, "ocr-reopen-stale-digest.db")
+    try:
+        with pytest.raises(SourceError) as raised:
+            _collect_again(
+                reopened, source_id, IMAGE_HTML, "ocr-17",
+                {"return_value": dict(OCR_RESULT)}, monkeypatch,
+                screenshot_bytes=REFRESHED_SCREENSHOT,
+            )
+        assert raised.value.code == "SOURCE_PAYLOAD_INVALID"
+        job, readback, _ = _ocr_job_and_readback(reopened, tmp_path)
+        assert job["attributes"]["ocr_provenance"] == EXPECTED_PROVENANCE
+        assert readback["attributes"]["ocr_provenance"] == EXPECTED_PROVENANCE
+        api_posting = readback["postings"][0]
+        assert api_posting["raw"]["ocr_provenance"] == EXPECTED_PROVENANCE
+        assert api_posting["source_metadata"]["extensions"][
+            "ocr_provenance"
+        ] == EXPECTED_PROVENANCE
+        assert len(api_posting["snapshots"]) == 1
+        assert job["description"] == "Synthetic recognized role"
+        assert REFRESHED_DIGEST not in json.dumps(readback)
+        with reopened.engine.connect() as connection:
+            source_row = connection.execute(select(m.job_sources).where(
+                m.job_sources.c.id == source_id,
+            )).mappings().one()
+            snapshots = list(connection.execute(
+                select(m.posting_snapshots),
+            ).mappings())
+        assert source_row["health_status"] == "FAILED"
+        assert source_row["last_error"] == "SOURCE_PAYLOAD_INVALID"
+        assert len(snapshots) == 1
+        assert dict(snapshots[0]) == old_snapshot
+
+        newer_result = {
+            **OCR_RESULT,
+            "input_sha256": REFRESHED_DIGEST,
+            "confidence_min": 95,
+            "confidence_mean": 95,
+            "lines": [{"text": "Refreshed recognized role", "confidence": 95}],
+        }
+        second, *_ = _collect_again(
+            reopened, source_id, IMAGE_HTML, "ocr-17",
+            {"return_value": newer_result}, monkeypatch,
+            screenshot_bytes=REFRESHED_SCREENSHOT,
+        )
+        assert (second["jobs_seen"], second["rejected"]) == (1, 0)
+        job, readback, _ = _ocr_job_and_readback(reopened, tmp_path)
+        expected = {
+            "engine": "tesseract",
+            "input_sha256": REFRESHED_DIGEST,
+            "confidence_min": 95,
+            "confidence_mean": 95,
+            "line_count": 1,
+        }
+        assert job["attributes"]["ocr_provenance"] == expected
+        assert readback["attributes"]["ocr_provenance"] == expected
+        api_posting = readback["postings"][0]
+        assert api_posting["raw"]["ocr_provenance"] == expected
+        assert api_posting["source_metadata"]["extensions"][
+            "ocr_provenance"
+        ] == expected
+        assert len(api_posting["snapshots"]) == 2
+        assert job["description"] == "Refreshed recognized role"
+        assert OCR_DIGEST not in json.dumps(readback)
+        with reopened.engine.connect() as connection:
+            source_row = connection.execute(select(m.job_sources).where(
+                m.job_sources.c.id == source_id,
+            )).mappings().one()
+        assert source_row["health_status"] == "HEALTHY"
+        assert source_row["last_error"] is None
+    finally:
+        reopened.engine.dispose()
+
+
+def test_reopened_retry_with_unavailable_ocr_keeps_truthful_readback(
+        tmp_path, monkeypatch):
+    store, result, *_ = _collect(
+        tmp_path, monkeypatch, name="ocr-reopen-unavailable.db",
+        html=IMAGE_HTML, tail="ocr-17", ocr={"return_value": dict(OCR_RESULT)},
+    )
+    try:
+        assert (result["jobs_seen"], result["rejected"]) == (1, 0)
+        job, readback, source_id = _ocr_job_and_readback(store, tmp_path)
+        assert job["attributes"]["ocr_provenance"] == EXPECTED_PROVENANCE
+        assert readback["attributes"]["ocr_provenance"] == EXPECTED_PROVENANCE
+        with store.engine.connect() as connection:
+            old_snapshot = dict(connection.execute(
+                select(m.posting_snapshots),
+            ).mappings().one())
+    finally:
+        store.engine.dispose()
+
+    reopened = _reopen_ocr_store(tmp_path, "ocr-reopen-unavailable.db")
+    try:
+        unavailable = {
+            **OCR_RESULT,
+            "reason": "OCR_BACKEND_UNAVAILABLE",
+            "invoked": False,
+            "engine": None,
+            "language": None,
+            "page_segmentation": None,
+            "input_sha256": REFRESHED_DIGEST,
+            "image_width": None,
+            "image_height": None,
+            "line_count": 0,
+            "word_count": 0,
+            "confidence_min": None,
+            "confidence_mean": None,
+            "truncated": False,
+            "redacted": False,
+            "lines": [],
+        }
+        with pytest.raises(SourceError) as raised:
+            _collect_again(
+                reopened, source_id, IMAGE_HTML, "ocr-17",
+                {"return_value": unavailable}, monkeypatch,
+                screenshot_bytes=REFRESHED_SCREENSHOT,
+            )
+        assert raised.value.code == "SOURCE_PAYLOAD_INVALID"
+        job, readback, _ = _ocr_job_and_readback(reopened, tmp_path)
+        assert job["attributes"]["ocr_provenance"] == EXPECTED_PROVENANCE
+        assert readback["attributes"]["ocr_provenance"] == EXPECTED_PROVENANCE
+        api_posting = readback["postings"][0]
+        assert api_posting["raw"]["ocr_provenance"] == EXPECTED_PROVENANCE
+        assert api_posting["source_metadata"]["status"] == "COMPLETE"
+        assert api_posting["source_metadata"]["extensions"][
+            "ocr_provenance"
+        ] == EXPECTED_PROVENANCE
+        assert len(api_posting["snapshots"]) == 1
+        assert job["description"] == "Synthetic recognized role"
+        assert REFRESHED_DIGEST not in json.dumps(readback)
+        with reopened.engine.connect() as connection:
+            source_row = connection.execute(select(m.job_sources).where(
+                m.job_sources.c.id == source_id,
+            )).mappings().one()
+            snapshots = list(connection.execute(
+                select(m.posting_snapshots),
+            ).mappings())
+        assert source_row["health_status"] == "FAILED"
+        assert source_row["last_error"] == "SOURCE_PAYLOAD_INVALID"
+        assert len(snapshots) == 1
+        assert dict(snapshots[0]) == old_snapshot
+    finally:
+        reopened.engine.dispose()
+
+    reopen_again = _reopen_ocr_store(tmp_path, "ocr-reopen-unavailable.db")
+    try:
+        job, readback, _ = _ocr_job_and_readback(reopen_again, tmp_path)
+        assert job["attributes"]["ocr_provenance"] == EXPECTED_PROVENANCE
+        assert readback["attributes"]["ocr_provenance"] == EXPECTED_PROVENANCE
+        api_posting = readback["postings"][0]
+        assert api_posting["raw"]["ocr_provenance"] == EXPECTED_PROVENANCE
+        assert api_posting["source_metadata"]["extensions"][
+            "ocr_provenance"
+        ] == EXPECTED_PROVENANCE
+        assert len(api_posting["snapshots"]) == 1
+        assert REFRESHED_DIGEST not in json.dumps(readback)
+    finally:
+        reopen_again.engine.dispose()
