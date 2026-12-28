@@ -1,11 +1,11 @@
 # MJ-REQ-231 / issue #232: bounded profile analytics reads and adversarial cardinality (PARTIAL)
 
-Refs #232. Tested executable source: `3b7c9bf890f6bf64ec3623a38a01976236e2e832`
+Refs #232. Tested executable source: `1e2ccced533787ff37f846e31ee9b14d5d19cfae`
 (protected base `c12568c809948de3e22c791e58b0e5cd004dda6f`; earlier executable
-heads `f06368877`, `66f587662`, `a3961be00`, `4640047c3`, `23a998836`,
-`1eae00449`, `4f26f0978`). This record is documentation only; its commit does
-not alter executable or verification inputs. The requirement remains
-**PARTIAL** and issue #232 stays open.
+heads `82b8f82d1`, `3b7c9bf89`, `f06368877`, `66f587662`, `a3961be00`,
+`4640047c3`, `23a998836`, `1eae00449`, `4f26f0978`). This record is
+documentation only; its commit does not alter executable or verification
+inputs. The requirement remains **PARTIAL** and issue #232 stays open.
 
 ## Resumed candidate and slices
 
@@ -103,6 +103,27 @@ Commit `3b7c9bf890f6bf64ec3623a38a01976236e2e832` extends the disposable
 PostgreSQL stated-scale witness to request the real source-attribution endpoint
 and assert these bounds.
 
+Commit `82b8f82d15d45b5074b35c83e4257b09b75cc641` refreshes
+`docs/OWNERSHIP_INDEX.json` after the analytics `AREA.md` contract update in
+`f06368877`; only the `services/analytics/AREA.md` sha256 entry changed. This
+fixes the hosted `Repository / policy and docs` failure on `e58b8e266`
+(`Ownership index stale: docs/OWNERSHIP_INDEX.json`) without weakening the
+validator.
+
+Commit `1e2ccced533787ff37f846e31ee9b14d5d19cfae` advances the next bounded
+deep-read path in `services/analytics/dashboard_metrics.py`:
+
+- Replaces the full profile-application row hydration and full tracking-history
+  list with exact SQL state counts (`GROUP BY state`) and 500-application
+  keyset batches ordered by application id (`id > last_id LIMIT 500`).
+- Validates active user-confirmation reports per bounded application batch,
+  ranks latest tracking status per hashed tracking entity in SQL by
+  `(sequence DESC, timestamp DESC, id DESC)` with attribution filtering, finds
+  external application report evidence through a bounded distinct entity query,
+  and sums submitted applications across disjoint batches.
+- Response keys and exact metrics semantics stay unchanged (confirmations remain
+  exact over every profile application rather than sampled).
+
 ## Failing regressions before fixes
 
 Application row-processing regression from the prior slice:
@@ -161,6 +182,20 @@ Bounded posting-attribution regressions in
   sources to `job-tied` (27 tied labels) and asserts 20 sorted labels,
   `sources_total_count` `27` and `sources_truncated` true.
 
+Bounded dashboard deep-read regression in
+`tests/integration/test_dashboard_metrics_api.py`:
+`test_dashboard_metrics_batch_deep_application_history_reads` seeds 600 extra
+profile applications plus tracking statuses (interviews, offers, applied), an
+external report and a user confirmation. Against baseline `e58b8e266` it failed
+with `AssertionError: False is not true : select applications.id,
+applications.state, applications.submitted_at, applications.confirmation from
+applications where applications.profile_id = ?` because dashboard metrics
+hydrated every application and tracking row. After `1e2ccced5` it passes with
+exact metrics (`applications_prepared` 603, `applications_submitted` 4,
+`confirmations_reported_by_you` 1, `manual_reviews` 11, `interviews` 6,
+`offers` 4) and every captured application/audit SELECT bounded by
+limit/group/count/row_number.
+
 Companion regressions:
 `test_report_preserves_legacy_tracking_statuses_without_ownership_context`
 (proves context-less legacy hash-addressed statuses remain counted) and
@@ -177,23 +212,34 @@ remain green: `test_report_bounds_salary_distribution_rows_for_adversarial_metad
 
 Workspace interpreter was prepared with the protected
 `H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1` for the verified
-starting head `66a8db3c9...`: Python 3.12.10 isolated venv, `pip check` clean.
+starting head `e58b8e266...`: Python 3.12.10 isolated venv, `pip check` clean.
 
-- `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_source_attribution_analytics.py`
-  -> `5 passed in 9.63s`.
-- `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_analytics_report.py tests/integration/test_discovery_analytics_156.py tests/integration/test_user_confirmation_api_144.py tests/integration/test_company_source_view_scale_232.py tests/unit/test_mj_req_231_volume_harness.py`
-  -> `52 passed, 64 subtests passed in 41.42s`.
+- Policy validator reproduction on `e58b8e266`: `tools.ownership_index --check`
+  failed `Ownership index stale: docs/OWNERSHIP_INDEX.json` and
+  `tools.ci.check_repository` failed `Public repository policy: FAIL (1 errors)`.
+  After regenerating with `tools.ownership_index --write` on `82b8f82d1`:
+  `tools.ownership_index --check` -> PASS and `tools.ci.check_repository` ->
+  `Public repository policy: PASS (0 errors)`.
+- `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_dashboard_metrics_api.py tests/integration/test_user_confirmation_api_144.py`
+  -> `14 passed, 9 subtests passed in 16.99s` after the dashboard batching
+  rewrite.
+- `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/unit/test_analytics_report.py tests/integration/test_dashboard_metrics_api.py tests/integration/test_discovery_analytics_156.py tests/integration/test_user_confirmation_api_144.py tests/integration/test_company_source_view_scale_232.py tests/unit/test_mj_req_231_volume_harness.py`
+  -> `56 passed, 64 subtests passed in 43.48s`.
 - `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_scheduled_router_pipeline_156.py tests/integration/test_scheduled_continuous_pipeline_156.py tests/integration/test_scheduled_two_run_history_pending_156.py tests/integration/test_source_attribution_analytics.py tests/integration/test_mj_req_155_connected_pipeline.py tests/integration/test_pipeline_review_bridge_156.py`
-  -> `13 passed in 57.16s`.
-- `.venv/Scripts/python.exe -m py_compile services/analytics/report.py services/analytics/source_attribution.py tests/unit/test_analytics_report.py tests/integration/test_source_attribution_analytics.py tests/integration/test_company_source_view_scale_232_postgres.py`,
-  `git diff --check HEAD^ HEAD`, and the verification validators
+  -> `13 passed in 50.15s`.
+- `.venv/Scripts/python.exe -m py_compile services/analytics/dashboard_metrics.py tests/integration/test_dashboard_metrics_api.py`
+  and earlier `py_compile` of `report.py`, `source_attribution.py` and analytics
+  tests; `git diff --check HEAD^ HEAD`; and verification validators
   (`catalogue`, `progress validate`, `progress_dashboard --check`,
-  `commit_provenance`) -> all PASS for `f06368877`, `3b7c9bf89` and the final
-  docs-only evidence commit.
-- The exact-head executable `3b7c9bf890f6bf64ec3623a38a01976236e2e832` passed
-  the guarded disposable PostgreSQL scale witness described below; the fixture
-  replay helper was bounded instead of repeating the unbounded wrapper that hit
-  the 512MiB OOM.
+  `commit_provenance`, `tools.ownership_index --check`,
+  `tools.ci.check_repository`) -> all PASS on commits `82b8f82d1` and
+  `1e2ccced5` and the final docs-only evidence commit.
+- The guarded disposable PostgreSQL stated-scale witness passed on exact
+  executable head `3b7c9bf890f6bf64ec3623a38a01976236e2e832` (see below). The
+  later `82b8f82d1`/`1e2ccced5` commits leave `services/analytics/report.py`,
+  `services/analytics/source_attribution.py` and the modified PostgreSQL fixture
+  byte-identical, so that measured result applies to those analytics SQL/test
+  inputs; the new dashboard code is not part of that fixture.
 
 ## Guarded synthetic PostgreSQL scale witnesses
 
@@ -218,7 +264,9 @@ On `f06368877` and then the exact test head `3b7c9bf89`, the modified
 stated-scale fixture passed under a fresh named `slot-1` lease (`task_812a18d91cee`,
 dispatch `ctx_a38d73566fd6`, CPU samples 59/68/46, 15.8 GiB free, 70% committed,
 started 2026-12-28T15:01:07Z, released 2026-12-28T15:01:32Z, test exit 0). The
-exact-head run completed in 21.52s and reported:
+exact-head run completed in 21.52s and reported the following results, which
+remain applicable at `1e2ccced5` because report/source-attribution code and the
+PG fixture are unchanged since `3b7c9bf89`:
 
 - Counts: 100 companies, 10,000 jobs, 100,000 postings, 2,000 applications, 100
   sources, 100,007 candidates; seed 8.9089s.
@@ -248,12 +296,14 @@ Raw exact-head log: `issue232-analytics-posting-pg-20261228.log` SHA-256
   confirmation aggregation remains intentionally not attempted because stored
   payload validation is required by its contract. Salary distribution and profile
   report source attribution tables are capped at 100 rows with disclosure.
-  `/analytics/source-attribution` is now bounded to 5,000 stable-ordered jobs,
+  `/analytics/source-attribution` is bounded to 5,000 stable-ordered jobs,
   50,000 source-ordered posting candidates, 100 sorted discovery-speed sources
-  and 20 tied source labels per job with truthful totals/truncation. Other
-  application modes, deep pagination, sustained browser/total process memory,
-  sustained or concurrent latency, and other posting-consuming views remain
-  unproven.
+  and 20 tied source labels per job with truthful totals/truncation. Dashboard
+  metrics now read application history in 500-row keyset batches with exact SQL
+  state/tracking aggregates while keeping exact confirmation counts and the
+  existing response shape. Other application modes, deep pagination, sustained
+  browser/total process memory, sustained or concurrent latency, and other
+  posting-consuming views remain unproven.
 - Timings are local disposable-container or SQLite observations, not an SLA or
   benchmark; hosted CI, pinned Docker Gitleaks via PR CI, automated DeepSeek
   first-pass review, independent non-author exact-head GO, unresolved-thread,
