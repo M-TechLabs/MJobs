@@ -33,7 +33,7 @@
       "git diff --check -> PASS",
       "npm --prefix apps/web ci --prefer-offline --no-audit --no-fund -> 238 packages added in 3s",
       "npm --prefix apps/web run build -> typecheck and vite production build PASS in 371ms; dist/index.html and hashed CSS/JS assets emitted",
-      "H:/DEV/MJobs-campaign/handoffs/req459-browser-slot.ps1 -> npm --prefix apps/web test -- src/campaign-configuration-editor.test.tsx src/saved-search-collection-intents.test.ts src/saved-search-collection.test.ts -> 3 files, 52 tests passed in 907ms",
+      "npm --prefix apps/web test -- src/campaign-configuration-editor.test.tsx src/saved-search-collection-intents.test.ts src/saved-search-collection.test.ts -> 3 files, 52 tests passed in 907ms",
       "H:/DEV/MJobs-campaign/handoffs/req459-browser-slot.ps1 -> python -m pytest -q -p no:cacheprovider tests/browser/test_campaign_configuration_connected.py tests/browser/test_campaign_configuration_replay_459.py -> 3 passed in 21.12s; headless Chromium, temporary SQLite and ephemeral loopback only; slot-1 released test_exit=0"
     ],
     "result": "Exact tested head: SQLite 109 passed, 5 skipped, 95 subtests passed; guarded PostgreSQL 7 passed, 10 subtests passed; mounted headless Chromium 3 passed; web unit 52 passed; build, ruff, commit provenance and diff check PASS",
@@ -166,5 +166,87 @@
     "hosted_ci": "NOT_RUN",
     "publication": "NOT_AUTHORIZED_PENDING_COORDINATOR_GATES",
     "real_external_submission": "OFF"
+  },
+  "independent_finish_verification": {
+    "recorded_at_utc": "2026-12-28T10:49:32Z",
+    "worker": {
+      "task_id": "task_e17543655d41",
+      "dispatch_id": "ctx_89a135c4d62d",
+      "session": "orca_session_id:bc639732-cb9e-4d26-bd25-fbc040efd6c8",
+      "model": "deepseek-account/deepseek-flash",
+      "workspace": "H:/DEV/Orca/workspaces/MJobs/dsh-0430-2360-finish",
+      "branch": "MulattoTech/dsh-0430-2360-candidate"
+    },
+    "independence": "This worker took no part in authorship of the candidate under review, worktree head c60d5b8f9db08afda23a724fed5a10e5fbd0d16a. All 13 candidate commits were authored in prior dispatches. This verification record is added in a docs-only successor commit; because that alters candidate bytes, another reviewer is required for the successor head.",
+    "tested_worktree_head": "c60d5b8f9db08afda23a724fed5a10e5fbd0d16a",
+    "tested_worktree_tree": "17d9fc34adfc28556e1f347f025315b3227f069e",
+    "protected_main_observed": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+    "merge_base_with_main": "4960db5af3a96e05ad9aab973146ac9ed4994458",
+    "merge_projection_tree_with_main": "d479e4177c85b12b3b93ff64d540f2f7d34e43a6",
+    "lineage_checks": {
+      "tested_source_commit": "eca6fb2b01790a818cec0d9e23301637650e35b5",
+      "browser_tested_worktree_head": "cada52544f8891ee19be6a721c71b83c62081610",
+      "remote_draft_head": "da437e9726547f7ef758523bbfd19b88f15e02e2",
+      "errors_found": [],
+      "old_remote_head_is_ancestor": true,
+      "tested_source_is_ancestor": true,
+      "browser_head_is_ancestor": true,
+      "source_test_diff_between_tested_and_candidate": "none; only docs/evidence/2026-12-28-mj-ref-048-edit-resume-global-policy.json differs",
+      "tested_files_sha256_match_candidate": true,
+      "candidate_diff_with_main_overlap": [],
+      "candidate_merge_with_main_conflicts": []
+    },
+    "local_runs": [
+      {
+        "command": "H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:\\DEV\\Orca\\workspaces\\MJobs\\dsh-0430-2360-finish -ExpectedHead c60d5b8f9db08afda23a724fed5a10e5fbd0d16a",
+        "result": "PASS; isolated Python 3.12.10 environment installed from requirements.lock and .github/test-requirements.txt; pip check reported no broken requirements; -CheckOnly rerun exit 0"
+      },
+      {
+        "command": "python -m pytest -q -p no:cacheprovider tests/unit/test_campaign_configuration.py tests/unit/test_campaign_policy.py tests/integration/test_campaign_auto_submit_inheritance_150.py tests/integration/test_campaign_configuration_snapshot.py tests/integration/test_campaign_daily_limit_scheduler.py tests/integration/test_campaign_daily_limit_scheduler_postgres.py tests/integration/test_campaign_discovery_lineage.py tests/integration/test_campaign_edit_reopen_global_459.py tests/integration/test_campaign_manual_replay_postgres_459.py tests/integration/test_campaign_policy_consumers.py tests/integration/test_campaign_prerequisite_fresh_profile_124.py tests/integration/test_campaign_profile_pause_isolation_459.py tests/integration/test_campaign_resume_reopen_459.py tests/integration/test_api_queue.py tests/integration/test_discovery_pause_race_154.py",
+        "result": "109 passed, 5 skipped, 95 subtests passed in 101.42s",
+        "skips": "5 PostgreSQL-gated tests; passed separately under the guarded disposable PostgreSQL run below"
+      },
+      {
+        "command": "python -m tools.dev_fixture_guard run --profile postgres --max-fixtures 1 --ttl-minutes 15 -- python -m pytest -q -p no:cacheprovider tests/integration/test_campaign_manual_replay_postgres_459.py tests/integration/test_campaign_daily_limit_scheduler_postgres.py",
+        "result": "7 passed, 10 subtests passed in 9.44s",
+        "fixture": "container eef9970ed69b29f23c09053b95f4d3e8e82a0ef9bb8c50459d5e205b55a442dc project mjobs-fixture-57a6bf516d8e disposed by guard",
+        "lane": "slot-2 claimed and released test_exit=0",
+        "receipt": "H:/DEV/MJobs-campaign/handoffs/req459-finish-20261228-pg-receipt.txt"
+      },
+      {
+        "command": "npm --prefix apps/web ci --prefer-offline --no-audit --no-fund && npm --prefix apps/web run build",
+        "result": "PASS; 238 packages; typecheck and Vite production build passed; emitted asset sha256 values match browser_witness.built_assets_sha256"
+      },
+      {
+        "command": "npm --prefix apps/web test -- src/campaign-configuration-editor.test.tsx src/saved-search-collection-intents.test.ts src/saved-search-collection.test.ts",
+        "result": "3 files, 52 tests passed in 1.06s"
+      },
+      {
+        "command": "python -m pytest -q -p no:cacheprovider tests/browser/test_campaign_configuration_connected.py tests/browser/test_campaign_configuration_replay_459.py",
+        "result": "3 passed in 28.32s; headless Chromium, temporary SQLite and ephemeral loopback only; external requests blocked by test routes",
+        "lane": "slot-1 claimed and released test_exit=0",
+        "receipt": "H:/DEV/MJobs-campaign/handoffs/req459-finish-20261228-browser-receipt.txt"
+      },
+      {
+        "command": "python -m ruff check tests/integration/test_campaign_edit_reopen_global_459.py tests/integration/test_campaign_manual_replay_postgres_459.py tests/integration/test_campaign_auto_submit_inheritance_150.py tests/integration/test_campaign_prerequisite_fresh_profile_124.py",
+        "result": "All checks passed; workers/dispatch.py reports the same two pre-existing findings that are present on protected main c90cb6d0a (import order and SIM117), unchanged by this candidate"
+      },
+      {
+        "command": "python -m tools.verification.commit_provenance --commit <each of the 13 candidate commits>",
+        "result": "PASS for all 13 commits (source commits complete; docs-only commits no source changes)"
+      },
+      {
+        "command": "python -m tools.verification.catalogue; python -m tools.verification.progress validate; python -m tools.verification.progress_dashboard --check; git diff --check",
+        "result": "Catalogue PASS; progress journal PASS; dashboard CURRENT; diff check PASS"
+      }
+    ],
+    "skipped_or_not_run": [
+      "Hosted CI / required on the successor head: NOT_RUN (no push or GitHub job triggered; item 176 audit admission in flight)",
+      "Fresh independent non-author review of the successor head: NOT_RUN; candidate c60d5b8 was independently verified by this non-author worker, but the docs-only successor altered candidate bytes and requires another reviewer",
+      "One-use exact-head secret scan: NOT_RUN; no scan grant or clearance was provided",
+      "Live publication preflight/capacity reservation, push, PR body/metadata update, ready mark, merge, queue: NOT_RUN (no separate authority)",
+      "Full multi-service PostgreSQL/Redis fixture E2E, live provider traffic and real application submission: NOT_RUN/OFF",
+      "Issue #459 and prerequisite #156 remain OPEN/PARTIAL; canonical acceptance matrices unchanged; #2343 and #2344 paths untouched"
+    ]
   }
 }
