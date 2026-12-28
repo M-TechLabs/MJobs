@@ -1,0 +1,141 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-294",
+  "issue": 295,
+  "recorded_at_utc": "2026-12-28T11:06:22Z",
+  "result": "PARTIAL",
+  "scope": "Follow-up strict-readback repair for the #295 backup and recovery metadata parser slice on protected main c90cb6d0a. The recovered mock receipt readback in compose_recovery now forwards the raw receipt response from the api container to the host strict duplicate-key decoder instead of parsing and re-encoding it with default JSON handling inside the container, which previously collapsed duplicate keys before validation. The preceding receipt docs/evidence/2026-12-28-mj-req-294-backup-metadata-acceptance.json remains the historical exact-source record for tested revision 08119271. Canonical acceptance, real backups, Docker/PostgreSQL restore, browser harness, hosted checks, secret scan, independent review and publication remain untouched.",
+  "base_revision": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+  "tested_revision": "bcbc9b690a4cbe249488475fa329748dea27cc35",
+  "predecessor_acceptance_receipt": {
+    "path": "docs/evidence/2026-12-28-mj-req-294-backup-metadata-acceptance.json",
+    "tested_revision": "081192718f2fea3c65ec4275fa035dc258f6a0d1",
+    "sha256": "1788810ce1a25218ec3bbe32f14fb90fcfaa39df7041eddbd135003c9a9fbe15"
+  },
+  "changed_files": [
+    {
+      "path": "cli/compose_recovery.py",
+      "change": "modified",
+      "sha256": "363ac0f146de89d65116b13f0c382a0fbcf08cc579f0652e5c40f6957efc0d75",
+      "change_summary": "Forward the recovered mock receipt response bytes to the host strict duplicate-key decoder instead of container-side json.load/json.dumps re-encoding that could collapse duplicate keys before refusal."
+    },
+    {
+      "path": "tests/unit/test_backup_runtime_metadata_295.py",
+      "change": "modified",
+      "sha256": "9d250fedd918ec7c3d9836e5a7b22ad4b2442fd33032721582110436890454cc",
+      "change_summary": "Add a synthetic regression executing the recovered receipt container program with a duplicate-key response, proving raw forwarding and host strict refusal."
+    }
+  ],
+  "criteria": [
+    {
+      "id": "recovered-receipt-duplicate-keys-preserved",
+      "criterion": "The recovered mock receipt readback preserves the raw JSON response for host-side duplicate-key rejection instead of collapsing duplicate keys inside the api container.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_runtime_metadata_295.py::test_recovered_receipt_program_preserves_duplicate_keys_for_strict_decode",
+        "tests/unit/test_backup_runtime_metadata_295.py::test_recovered_receipt_metadata_readback_is_unambiguous"
+      ]
+    },
+    {
+      "id": "existing-backup-and-acceptance-regressions",
+      "criterion": "The focused #295 duplicate-key suites and existing synthetic backup, recovery, persistence and acceptance suites still pass on the exact tested head with lock-matched dependencies.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_backup_runtime_metadata_295.py",
+        "tests/unit/test_backup_manifest_duplicate_keys_295.py",
+        "tests/unit/test_backup_receipt_duplicate_keys_295.py",
+        "tests/unit/test_backup_config_snapshot.py",
+        "tests/unit/test_backup_fixture_receipts.py",
+        "tests/unit/test_backup_restore_snapshot.py",
+        "tests/unit/test_local_backup.py",
+        "tests/unit/test_backup_acceptance.py",
+        "tests/unit/test_backup_credential_restore.py",
+        "tests/unit/test_private_retention_backup.py",
+        "tests/unit/test_restored_upload_privacy.py",
+        "tests/unit/test_mj_req_127_backup_and_logging_guards.py",
+        "tests/unit/test_protected_config_backup.py",
+        "tests/unit/test_windows_micro_backup_diagnostics.py",
+        "tests/unit/test_acceptance_journey.py",
+        "tests/unit/test_acceptance_monitoring.py",
+        "tests/integration/test_acceptance_monitoring_read_consistency.py",
+        "tests/unit/test_compose_recovery_target.py",
+        "tests/unit/test_local_persistence_acceptance.py",
+        "tests/unit/test_verification_deliverables_295.py",
+        "tests/unit/test_compose_recovery.py",
+        "tests/unit/test_compose_recovery_waits.py",
+        "tests/unit/test_dev_fixture_guard.py",
+        "tests/unit/test_dev_fixture_postgres_profile.py",
+        "tests/integration/test_compose_recovery_guardrails.py",
+        "tests/integration/test_compose_recovery_target.py",
+        "tests/integration/test_local_persistence_acceptance.py"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "phase": "red-before-fix",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_backup_runtime_metadata_295.py::test_recovered_receipt_program_preserves_duplicate_keys_for_strict_decode",
+      "exit_code": 1,
+      "summary": "1 failed in 2.38s",
+      "observation": "The new regression failed before the source change because the raw-forwarding receipt program was absent; the same test passes on the exact tested head."
+    },
+    {
+      "phase": "focused-295-metadata-tests-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_backup_runtime_metadata_295.py tests/unit/test_backup_manifest_duplicate_keys_295.py tests/unit/test_backup_receipt_duplicate_keys_295.py",
+      "exit_code": 0,
+      "summary": "38 passed in 4.29s"
+    },
+    {
+      "phase": "focused-backup-suite-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_backup_runtime_metadata_295.py tests/unit/test_backup_manifest_duplicate_keys_295.py tests/unit/test_backup_receipt_duplicate_keys_295.py tests/unit/test_backup_config_snapshot.py tests/unit/test_backup_fixture_receipts.py tests/unit/test_backup_restore_snapshot.py tests/unit/test_local_backup.py tests/unit/test_backup_acceptance.py tests/unit/test_backup_credential_restore.py tests/unit/test_private_retention_backup.py tests/unit/test_restored_upload_privacy.py tests/unit/test_mj_req_127_backup_and_logging_guards.py tests/unit/test_protected_config_backup.py tests/unit/test_windows_micro_backup_diagnostics.py",
+      "exit_code": 0,
+      "summary": "181 passed, 12 skipped, 247 subtests passed in 380.58s"
+    },
+    {
+      "phase": "affected-acceptance-tests-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_acceptance_journey.py tests/unit/test_acceptance_monitoring.py tests/integration/test_acceptance_monitoring_read_consistency.py",
+      "exit_code": 0,
+      "summary": "556 passed, 48 subtests passed in 29.33s"
+    },
+    {
+      "phase": "affected-wider-unit-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_compose_recovery_target.py tests/unit/test_local_persistence_acceptance.py tests/unit/test_verification_deliverables_295.py",
+      "exit_code": 0,
+      "summary": "78 passed, 43 subtests passed in 3.45s"
+    },
+    {
+      "phase": "affected-guard-unit-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_compose_recovery.py tests/unit/test_compose_recovery_waits.py tests/unit/test_dev_fixture_guard.py tests/unit/test_dev_fixture_postgres_profile.py tests/unit/test_local_persistence_acceptance.py",
+      "exit_code": 0,
+      "summary": "181 passed, 52 subtests passed in 8.90s"
+    },
+    {
+      "phase": "affected-sqlite-loopback-integration-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/integration/test_compose_recovery_guardrails.py tests/integration/test_compose_recovery_target.py tests/integration/test_local_persistence_acceptance.py",
+      "exit_code": 0,
+      "summary": "17 passed, 28 subtests passed in 15.78s"
+    },
+    {
+      "phase": "repository-and-diff-checks-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m tools.verification.catalogue; .venv\\Scripts\\python.exe -m tools.verification.progress validate; .venv\\Scripts\\python.exe -m tools.verification.progress_dashboard --check; .venv\\Scripts\\python.exe -m tools.ci.check_repository; git diff --check; .venv\\Scripts\\python.exe -m tools.verification.commit_provenance --commit HEAD",
+      "exit_code": 0,
+      "summary": "Catalogue PASS; Progress journal PASS; Progress dashboard CURRENT; Public repository policy PASS (0 errors); git diff --check PASS; provenance PASS for 2 source files"
+    }
+  ],
+  "source_hash_verification": {
+    "method": "sha256 of git blob bytes at tested_revision for all changed_files in predecessor_acceptance_receipt and this receipt",
+    "result": "PASS; all 11 predecessor changed-file hashes matched 08119271 blob bytes, both this receipt's changed-file hashes matched tested_revision blob bytes, and the two preserved 2026-12-27 draft receipt sha256 values matched their source commits and the tested tree."
+  },
+  "skipped_or_not_run": [
+    "12 focused backup tests were skipped on Windows (platform-specific POSIX guard/archive/permission cases); a skip is not counted as a pass.",
+    "Full local synthetic backup/restore fixture with a fresh second Compose target, Docker/Compose/PostgreSQL/Redis execution, PostgreSQL credential-recoverability integration and real backups remain NOT_RUN; no actual backup or restore was invoked.",
+    "Browser/Playwright UI harness checks (including ui_e2e.py response parsing) remain NOT_RUN; the browser request parser was not changed in this slice.",
+    "Hosted CI, fresh independent non-author exact-head review, secret scan, publication approval and fresh runner conditions remain pending and are handed to Lead.",
+    "Canonical capability/requirement matrices, MJ-REQ-294 deliverable manifest and issue #295 acceptance were not changed; issue #295 stays OPEN and PARTIAL."
+  ],
+  "limitations": [
+    "This follow-up proves the recovered mock receipt response is forwarded to the host strict duplicate-key decoder and synthetic regressions pass; it does not prove container behavior or a real PostgreSQL restore, document-volume restoration, fixture receipt replay in Compose or credential decryption on a restored database.",
+    "HTTP readback and CLI process checks use synthetic loopback/transport and monkeypatched runtime boundaries; real product API and browser responses were not exercised.",
+    "The preceding 2026-12-28 acceptance receipt remains the historical exact-source record for tested revision 08119271; this file supersedes it only for the follow-up recovered-receipt strict-readback change and the re-run suites on tested revision bcbc9b690."
+  ]
+}
