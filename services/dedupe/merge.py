@@ -414,9 +414,11 @@ def restore_merge_route_review(connection, payload):
     Later source updates can withdraw or reclassify a preserved route. Replay
     restores the exact historical review instruction only while that route is
     still the same target and an application remains pinned to it. A route
-    that was retargeted, or a newer route-review instruction, is legitimate
-    newer authority and is left untouched. Application targets and outcomes
-    are never changed here.
+    that was retargeted, a newer route-review instruction, or a newer explicit
+    user route preference for another surviving route is legitimate newer
+    authority and is left untouched; a previously restored historical
+    instruction is cleared when such a newer preference supersedes it.
+    Application targets and outcomes are never changed here.
     """
     merge_result = payload.get("merge") if isinstance(payload, dict) else None
     instruction = (
@@ -459,6 +461,7 @@ def restore_merge_route_review(connection, payload):
     # review instruction over it.
     review = payload.get("review")
     merged_at = review.get("updated_at") if isinstance(review, dict) else None
+    superseded = False
     if isinstance(merged_at, str) and merged_at:
         preferred = {
             identity
@@ -478,8 +481,7 @@ def restore_merge_route_review(connection, payload):
                 )).mappings()
                 if (row["provider"], row["tenant"]) != preserved_identity
             }
-            if preferred & competing:
-                return False
+            superseded = bool(preferred & competing)
     attributes = connection.execute(select(m.jobs.c.attributes).where(
         m.jobs.c.id == kept).with_for_update()).scalar_one_or_none()
     if not isinstance(attributes, dict):
@@ -487,6 +489,22 @@ def restore_merge_route_review(connection, payload):
     resolution = attributes.get("source_resolution")
     if not isinstance(resolution, dict):
         resolution = {}
+    if superseded:
+        if (resolution.get("route_review_required") is True
+                and resolution.get("preserved_route_id") == route_id
+                and resolution.get("preserved_route_url") == preserved_url):
+            # Clear only the historical instruction this replay had restored;
+            # preserve any other current resolution fields or newer review.
+            connection.execute(update(m.jobs).where(m.jobs.c.id == kept).values(
+                attributes={**attributes, "source_resolution": {
+                    **resolution,
+                    "route_review_required": False,
+                    "preserved_route_id": None,
+                    "preserved_route_url": None,
+                }},
+            ))
+            return True
+        return False
     if resolution.get("route_review_required") is True:
         # Current resolution already carries a route-review instruction from
         # later source authority. Preserve it, whether it matches the
