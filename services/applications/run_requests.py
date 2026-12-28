@@ -283,8 +283,9 @@ def _profile_fact_rows(connection, profile_id, version):
     if not connection.dialect.has_table(connection, m.facts.name):
         return []
     return list(connection.execute(select(
-        m.facts.c.id, m.facts.c.fact_id, m.facts.c.kind, m.facts.c.text, m.facts.c.source,
-        m.facts.c.verified, m.facts.c.user_approved, m.facts.c.confidence,
+        m.facts.c.id, m.facts.c.fact_id, m.facts.c.version, m.facts.c.kind,
+        m.facts.c.text, m.facts.c.source, m.facts.c.verified,
+        m.facts.c.user_approved, m.facts.c.confidence,
     ).where(
         m.facts.c.profile_id == profile_id,
         m.facts.c.version == version,
@@ -301,11 +302,16 @@ def _profile_fact_identity_rows(connection, profile_id):
     )).mappings())
 
 
-def _linked_fact_row_ids(rows, pinned_row):
+def _linked_fact_rows(rows, pinned_row):
     """Resolve pinned fact identity through legacy restore and reidentification."""
     by_row_id = {row["id"]: row for row in rows}
+    by_row_id.setdefault(pinned_row["id"], {
+        "id": pinned_row["id"],
+        "fact_id": pinned_row["fact_id"],
+        "version": pinned_row.get("version"),
+    })
     by_fact_id = {}
-    for row in rows:
+    for row in by_row_id.values():
         by_fact_id.setdefault(row["fact_id"], []).append(row)
     visited = {pinned_row["id"]}
     pending = [pinned_row["id"]]
@@ -324,7 +330,7 @@ def _linked_fact_row_ids(rows, pinned_row):
             if other["id"] not in visited:
                 visited.add(other["id"])
                 pending.append(other["id"])
-    return visited
+    return [row for row_id, row in by_row_id.items() if row_id in visited]
 
 
 def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
@@ -374,23 +380,31 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
         return False
     identity_rows = None
     for pinned_row in pinned_approved:
-        logical = [
-            row for row in current if row["fact_id"] == pinned_row["fact_id"]
+        if identity_rows is None:
+            identity_rows = _profile_fact_identity_rows(
+                connection, profile_id,
+            )
+        linked = _linked_fact_rows(identity_rows, pinned_row)
+        linked_by_version = {}
+        for row in linked:
+            linked_by_version.setdefault(
+                row["version"], [],
+            ).append(row)
+        fork_size = max(
+            (len(rows) for rows in linked_by_version.values()), default=0,
+        )
+        linked_ids = {row["id"] for row in linked}
+        candidates = [
+            row for row in current if row["id"] in linked_ids
         ]
-        if logical:
-            candidates = logical
-        else:
-            if identity_rows is None:
-                identity_rows = _profile_fact_identity_rows(
-                    connection, profile_id,
-                )
-            linked = _linked_fact_row_ids(identity_rows, pinned_row)
-            candidates = [
-                row for row in current if row["id"] in linked
-            ]
-        if len(candidates) != 1:
+        if not candidates or len(candidates) < fork_size:
             return True
-        if approved(candidates[0]) != pinned_row["text"]:
+        candidate_fact_ids = [row["fact_id"] for row in candidates]
+        if len(set(candidate_fact_ids)) != len(candidate_fact_ids):
+            return True
+        if any(
+            approved(row) != pinned_row["text"] for row in candidates
+        ):
             return True
     return False
 
