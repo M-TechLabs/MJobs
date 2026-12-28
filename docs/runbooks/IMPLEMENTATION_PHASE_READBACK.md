@@ -56,6 +56,13 @@ reordered or invented criteria fail closed.
   must resolve to an existing non-empty file or non-empty directory. Traversal,
   absolute paths, backslashes, symlink escapes, empty files and empty
   directories are rejected.
+- `evidence_bindings` is required and must contain exactly one
+  `{path, sha256}` entry for every evidence path cited by a criterion, with no
+  orphan or duplicate binding. A file binding is the exact SHA-256 of its bytes;
+  a directory binding is the SHA-256 of the sorted relative-path NUL per-file
+  SHA-256 newline manifest, excluding transient hidden and cache entries. The
+  local evidence consumer rejects stale, unbound, orphan, duplicate or malformed
+  evidence before deriving any disposition.
 - Optional `protected_receipts` entries bind a receipt by exact SHA-256,
   evidence ID and path; the validator also requires the receipt JSON to declare
   docs-only scope, no canonical acceptance change, issue #291 staying OPEN and
@@ -66,7 +73,7 @@ reordered or invented criteria fail closed.
   any criterion is partial, else `NOT_RUN` if any criterion was not run, else
   `PASS`.
 
-## Current readback (2026-12-28, source `a44ab5900514ccad77196e82bd3a6e1f18da3ab9`)
+## Current readback (2026-12-28, source `ee6fd76687c5b58dd9d7fa43997b03cb347e7d23`)
 
 The ledger records 23 phases and 144 criteria: 20 PASS (baseline inspection,
 architecture documentation and bounded audit items executed in the readback),
@@ -76,12 +83,17 @@ Named open dependencies are #172 (persistent browser profiles), #110 (AI and
 document/answer consumer wiring and inference), #156 (continuous pipeline and
 mock end-to-end flow) and #173 (remote authentication/authorization, edge TLS
 and session-cookie evidence). The readback source merges protected main
-`7a3cfb810dfa60e2c7328bed4dca2db243757e76` through merge
-`3825bc29516c61b5e464e14c824119de1064f843` onto the preserved prior local
-history (including protected main `02354ee0c7a438a42127c30d3ac776f9a3cb4ff8`
-through merge `650d44ed64b2c9659655ea170ca4cf41d3a0e5cc` and exact
-`dd62407c809f4a5686095e4af8c1376df56a76b9`, which merged protected main
-`8a1abcbd7c0914d3c549312a1f6c89209b14e648`). Phase T and V
+`c90cb6d0a014fa2e704ddd369671bdc349fe8265` at `6355195ac640311e945254902104a6116a2fc180`
+and the preserved readback branch `6ac64e792efe79848913384fd3997393f76d3250` at
+`f099ef3842777c4cdef491849e289b0e9bb39bd8`, preserving candidate
+`37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e` and the prior local history
+(including protected main `7a3cfb810dfa60e2c7328bed4dca2db243757e76` through
+merge `3825bc29516c61b5e464e14c824119de1064f843` and exact
+`dd62407c809f4a5686095e4af8c1376df56a76b9`). The local evidence consumer now
+binds all 198 cited evidence files/directories by exact SHA-256 and rejects stale
+or unbound evidence; the 14 normal-caller readback unit tests cover valid
+fixtures, protected receipt binding, stale/unbound/orphan/duplicate/malformed
+evidence refusal and checked-in ledger/document equality. Phase T and V
 criteria cite and byte-bind the #2304 protected merge-group receipt for exact run
 51942623519/job 160596524556 on `03f41d965`/tree `4ecdc90d`; Phase T remains
 BLOCKED by #156 and Phase V remains PARTIAL because local exact-readback-source

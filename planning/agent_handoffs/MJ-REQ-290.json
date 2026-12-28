@@ -1,14 +1,14 @@
 {
   "schema_version": 1,
   "task_id": "MJ-REQ-290",
-  "objective": "Advance issue #291 locally reconciled phase/runtime acceptance with a failure/restart witness (Refs #291, stays open)",
-  "owner": "DeepSeek Harness (task_5843ebc1bfc3)",
-  "branch": "MulattoTech/recovery-1053-291-phase",
-  "head_sha": "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
-  "base_sha": "7a3cfb810dfa60e2c7328bed4dca2db243757e76",
-  "head_sha_note": "head_sha is the tested code commit; this handoff and evidence are in its docs-only descendant chain (fb5bbe23c957cb8443d015f2df0eb617f52ab0e0 evidence/handoff record plus this recovery ownership update). Normal merge 3825bc29516c61b5e464e14c824119de1064f843 brought in protected main 7a3cfb810dfa60e2c7328bed4dca2db243757e76 while preserving exact dd62407c809f4a5686095e4af8c1376df56a76b9 and remote draft #2304 unchanged.",
+  "objective": "Advance issue #291 protected phase acceptance by making the local phase evidence consumer reject stale or unbound evidence while preserving PR #2304 candidate 37b3c3a9 (Refs #291, stays open)",
+  "owner": "DeepSeek Harness (task_45718ffd1a37)",
+  "branch": "MulattoTech/dsh-0505-2304-finish",
+  "head_sha": "ee6fd76687c5b58dd9d7fa43997b03cb347e7d23",
+  "base_sha": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+  "head_sha_note": "head_sha is the tested code commit with tree 232dd325e4f9f78031bffdf33d8f2dab6af08dd9; the ledger, evidence, runbook, generated readback and this handoff are in its docs child. Normal merges 6355195ac640311e945254902104a6116a2fc180 (protected main c90cb6d0 into candidate 37b3c3a9) and f099ef3842777c4cdef491849e289b0e9bb39bd8 (preserved readback branch 6ac64e792) keep candidate 37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e and remote draft #2304 unchanged.",
   "routing_state": "PARTIALLY_BLOCKED",
-  "next_action": "Independent exact-head non-author review, publication gating decision, approved fresh-clone one-use pinned Docker Gitleaks scan or CI secret-scan, and hosted CI / required; #291 stays BLOCKED by #172/#110/#156/#173 and is not closable. Remote draft #2304 and its protected receipt stay unchanged.",
+  "next_action": "After baseline recovery gate opens, publish the docs child by ordinary non-force update of existing PR #2304 (or lead-selected canonical PR) with exact-head evidence, PR CI secret scan, fresh hosted CI / required and a new non-author review of the edited candidate bytes; #291 stays BLOCKED by #172/#110/#156/#173 and is not closable. While the gate is open, no push, PR/body mutation, ready mark, queue, audit or hosted trigger is performed.",
   "created_at": "2026-12-28T00:37:56.446971+00:00",
   "requirements": [
     "MJ-REQ-290"
@@ -39,6 +39,14 @@
       "result": "PASS"
     },
     {
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m unittest tests.unit.test_implementation_phase_readback on evidence-binding candidate (code commit ee6fd76687c5b58dd9d7fa43997b03cb347e7d23 with docs child): 14 tests OK (stale/unbound/orphan/duplicate/malformed binding refusal, protected receipt binding, checked-in ledger/document match)",
+      "result": "PASS"
+    },
+    {
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m tools.verification.implementation_phase_readback --check: PASS (23 phases, 144 criteria; 20 PASS/94 PARTIAL/3 NOT_RUN/27 BLOCKED); 198 exact SHA-256 file/directory evidence bindings validated with no stale or unbound evidence; --require-complete exit 2; protected receipt byte-bound",
+      "result": "PASS"
+    },
+    {
       "command": "Full unit/integration/browser suite, Docker/Compose deployment validation, live public-source sweep, Gitleaks scan, hosted CI / required and independent non-author review",
       "result": "NOT_RUN"
     },
@@ -49,7 +57,7 @@
   ],
   "blockers": [
     "Issue #291 remains OPEN/PARTIAL: 94 criteria PARTIAL, 3 NOT_RUN, 27 BLOCKED; named open dependencies #172, #110, #156 and #173. Phase C Redis/task system, Phase R history/audit/confirmation and Phase V worker checks cite the local failure/restart witness as LOCAL_EXECUTED while remaining PARTIAL; Phase T stays BLOCKED by #156 with recorded evidence.",
-    "Publication separately gated: branch unpublished; requires independent exact-head non-author review GO (DeepSeek Flash High comment-only), approved fresh-clone one-use Gitleaks scan or CI secret-scan on exact head, hosted CI / required and live capacity; remote draft #2304 is preserved unchanged."
+    "Publication separately gated by Runner Stuff baseline recovery (ORCA_WSL_HOSTS_GATE_STATE open): branch unpublished; depends on a non-force update of existing PR #2304, fresh exact-head independent non-author review GO (DeepSeek Flash High comment-only), PR CI secret-scan or approved fresh-clone one-use pinned Gitleaks scan, hosted CI / required and live capacity; remote draft #2304 at 37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e is preserved unchanged while the gate is open."
   ],
   "transfer_history": [
     {
@@ -63,6 +71,12 @@
       "to_owner": "DeepSeek Harness (task_5843ebc1bfc3)",
       "reason": "Recovery ownership continuation task_5843ebc1bfc3 verifying the committed failure/restart witness, lock-matched readback tests, local commits and handoff at exact tested source a44ab5900514ccad77196e82bd3a6e1f18da3ab9 / docs child fb5bbe23c957cb8443d015f2df0eb617f52ab0e0 while preserving dd62407c and remote draft #2304; no code or evidence changes.",
       "transferred_at": "2026-12-28T00:56:10+00:00"
+    },
+    {
+      "from_owner": "DeepSeek Harness (task_5843ebc1bfc3)",
+      "to_owner": "DeepSeek Harness (task_45718ffd1a37)",
+      "reason": "Finishline ownership task_45718ffd1a37 implementing exact file/directory evidence bindings with falsifiable stale/unbound refusal in the local phase readback consumer, preserving candidate 37b3c3a9, protected receipt bytes, canonical matrices and remote PR #2304 while the baseline recovery gate remains open.",
+      "transferred_at": "2026-12-28T11:32:00+00:00"
     }
   ]
 }
