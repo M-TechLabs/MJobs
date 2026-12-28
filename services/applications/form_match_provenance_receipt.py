@@ -153,6 +153,8 @@ def build_selection_provenance(
         provider, analysis, control_required)
     if specs is None:
         return None
+    expected = {field["name"]: f"control-{index}"
+                for index, field in enumerate(analysis["fields"])}
     if decisions is not None:
         if (type(decisions) is not tuple or len(decisions) != len(FIELD_KEYS)
                 or any(type(row) is not tuple or len(row) != 5 for row in decisions)):
@@ -163,8 +165,6 @@ def build_selection_provenance(
                    ("field_id", "status", "tier", "control_id"))
                or row["reason"] is not None for row in rows):
             return None
-        expected = {field["name"]: f"control-{index}"
-                    for index, field in enumerate(analysis["fields"])}
         if any(not isinstance(row["field_id"], str)
                or row["control_id"] != expected.get(row["field_id"]) for row in rows):
             return None
@@ -182,6 +182,10 @@ def build_selection_provenance(
         rows = result.get("fields") if isinstance(result, dict) else None
         if (not isinstance(result, dict) or result.get("status") != "PASS"
                 or not isinstance(rows, list) or len(rows) != len(FIELD_KEYS)):
+            return None
+        if any(not isinstance(row, dict)
+               or row.get("control_id") != expected.get(row.get("field_id"))
+               for row in rows):
             return None
     projected = []
     for row in rows:
