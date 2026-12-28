@@ -5,7 +5,7 @@ import tempfile
 import unittest
 
 from fastapi.testclient import TestClient
-from sqlalchemy import select, update
+from sqlalchemy import delete, select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -51,6 +51,11 @@ class LearnedProductOutcomeReadbackTests(unittest.TestCase):
             self.client.close()
         self.store.engine.dispose()
         self.directory.cleanup()
+
+    def _audit_rows(self):
+        with self.store.engine.connect() as connection:
+            return [dict(row) for row in connection.execute(
+                select(m.audit).order_by(m.audit.c.id)).mappings()]
 
     def test_feedback_and_reviewed_preference_survive_reopen_in_activity_history(self):
         feedback = self.client.post(
@@ -425,6 +430,176 @@ class LearnedProductOutcomeReadbackTests(unittest.TestCase):
             event for event in reopened_history.json()["events"]
             if event["type"] in {"MATCH_FEEDBACK", "MATCH_PREFERENCE_APPLIED"}]
         self.assertEqual(reopened_learned, learned)
+
+    def test_disabled_target_and_cross_profile_retry_ids_preserve_learned_history(self):
+        recalculate(self.store, "other")
+        self.store.save_profile({
+            **deepcopy(PROFILE), "id": "uninvolved",
+            "name": "Uninvolved Synthetic Applicant",
+            "email": "uninvolved@example.invalid",
+        })
+        earlier_feedback = record_feedback(
+            self.store, "fixture", self.job["id"], "GOOD_MATCH",
+            "retry-feedback-before-disable")
+        earlier_preference = apply_feedback_preference(
+            self.store, "fixture", earlier_feedback["feedback"]["id"],
+            "overall", "increase", "retry-preference-before-disable")
+        newer_feedback = record_feedback(
+            self.store, "fixture", self.job["id"], "BAD_MATCH",
+            "newer-feedback-before-disable")
+        newer_preference = apply_feedback_preference(
+            self.store, "fixture", newer_feedback["feedback"]["id"],
+            "overall", "decrease", "newer-preference-before-disable")
+        other_feedback = record_feedback(
+            self.store, "other", self.job["id"], "BAD_SALARY",
+            "other-profile-feedback")
+        apply_feedback_preference(
+            self.store, "other", other_feedback["feedback"]["id"],
+            "salary", "decrease", "other-profile-preference")
+        fixture_history_before = self.client.get(
+            "/profiles/fixture/audit-history").json()
+        other_history_before = self.client.get(
+            "/profiles/other/audit-history").json()
+
+        # Disable the learned target by removing the canonical job row after its
+        # dependent postings, matches and route rows; audit events stay durable.
+        job_id = self.job["id"]
+        with self.store.engine.begin() as connection:
+            posting_ids = [row[0] for row in connection.execute(
+                select(m.postings.c.id).where(m.postings.c.job_id == job_id))]
+            if posting_ids:
+                connection.execute(delete(m.posting_snapshots).where(
+                    m.posting_snapshots.c.posting_id.in_(posting_ids)))
+                connection.execute(delete(m.posting_value_candidates).where(
+                    m.posting_value_candidates.c.posting_id.in_(posting_ids)))
+            for table in (
+                m.matches, m.source_candidate_observations,
+                m.job_description_revisions, m.job_lifecycle_observations,
+                m.postings, m.routes,
+            ):
+                connection.execute(delete(table).where(table.c.job_id == job_id))
+            connection.execute(delete(m.jobs).where(m.jobs.c.id == job_id))
+
+        self.client.close()
+        self.client = None
+        self.store.engine.dispose()
+        self.store = Store(f"sqlite:///{self.database.as_posix()}")
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE"))
+        with self.store.engine.connect() as connection:
+            self.assertIsNone(connection.execute(select(m.jobs.c.id).where(
+                m.jobs.c.id == job_id)).scalar_one_or_none())
+
+        # Another profile cannot reuse the stored request ID, feedback id or
+        # read another profile's learned history once the target is disabled.
+        audit_before = self._audit_rows()
+        cross_feedback = self.client.post(
+            f"/profiles/other/jobs/{job_id}/match-feedback",
+            json={"category": "GOOD_MATCH",
+                  "request_id": "retry-feedback-before-disable"})
+        self.assertEqual(cross_feedback.status_code, 404, cross_feedback.text)
+        self.assertEqual(cross_feedback.json()["detail"]["code"],
+                         "MATCH_FEEDBACK_SCOPE_NOT_FOUND")
+        cross_preference = self.client.post(
+            "/profiles/other/match-preferences", json={
+                "feedback_id": earlier_feedback["feedback"]["id"],
+                "dimension": "overall", "direction": "increase",
+                "request_id": "cross-profile-retry-preference",
+            })
+        self.assertEqual(cross_preference.status_code, 404, cross_preference.text)
+        self.assertEqual(cross_preference.json()["detail"]["code"],
+                         "MATCH_FEEDBACK_SCOPE_NOT_FOUND")
+        self.assertEqual(self._audit_rows(), audit_before)
+        other_history = self.client.get(
+            f"/profiles/other/jobs/{job_id}/match-feedback")
+        self.assertEqual(other_history.status_code, 200, other_history.text)
+        self.assertEqual(
+            [item["id"] for item in other_history.json()["items"]],
+            [other_feedback["feedback"]["id"]])
+        uninvolved = self.client.get(
+            f"/profiles/uninvolved/jobs/{job_id}/match-feedback")
+        self.assertEqual(uninvolved.status_code, 404, uninvolved.text)
+
+        # Historic retries under the owning profile stay exact and do not
+        # replace the newer authoritative preference or duplicate history.
+        retried_feedback = self.client.post(
+            f"/profiles/fixture/jobs/{job_id}/match-feedback",
+            json={"category": "GOOD_MATCH",
+                  "request_id": "retry-feedback-before-disable"})
+        self.assertEqual(retried_feedback.status_code, 200, retried_feedback.text)
+        self.assertTrue(retried_feedback.json()["replayed"])
+        self.assertEqual(retried_feedback.json()["feedback"]["id"],
+                         earlier_feedback["feedback"]["id"])
+        retried_preference = self.client.post(
+            "/profiles/fixture/match-preferences", json={
+                "feedback_id": earlier_feedback["feedback"]["id"],
+                "dimension": "overall", "direction": "increase",
+                "request_id": "retry-preference-before-disable",
+            })
+        self.assertEqual(retried_preference.status_code, 200, retried_preference.text)
+        self.assertTrue(retried_preference.json()["replayed"])
+        self.assertEqual(retried_preference.json()["preference"],
+                         earlier_preference["preference"])
+        self.assertEqual(retried_preference.json()["preference"]["id"],
+                         earlier_preference["preference"]["id"])
+        self.assertEqual(self._audit_rows(), audit_before)
+
+        # Durable learned history remains readable without the disabled target.
+        history = self.client.get(
+            f"/profiles/fixture/jobs/{job_id}/match-feedback")
+        self.assertEqual(history.status_code, 200, history.text)
+        items = history.json()["items"]
+        self.assertEqual(
+            [item["id"] for item in items],
+            [earlier_feedback["feedback"]["id"],
+             newer_feedback["feedback"]["id"]])
+        self.assertEqual(history.json()["latest"]["id"],
+                         newer_feedback["feedback"]["id"])
+        self.assertEqual(list_feedback(self.store, "fixture", job_id)["items"], items)
+        preferences = self.client.get("/profiles/fixture/match-preferences")
+        self.assertEqual(preferences.status_code, 200, preferences.text)
+        self.assertEqual(
+            [item["id"] for item in preferences.json()["items"]],
+            [earlier_preference["preference"]["id"],
+             newer_preference["preference"]["id"]])
+        latest = preferences.json()["by_dimension"]["overall"]
+        self.assertEqual(latest["id"], newer_preference["preference"]["id"])
+        self.assertEqual(latest["direction"], "DECREASE")
+        self.assertEqual(latest["category"], "BAD_MATCH")
+
+        self.assertEqual(
+            self.client.get("/profiles/fixture/audit-history").json(),
+            fixture_history_before)
+        self.assertEqual(
+            self.client.get("/profiles/other/audit-history").json(),
+            other_history_before)
+        fixture_learned = [
+            event for event in fixture_history_before["events"]
+            if event["type"] in {"MATCH_FEEDBACK", "MATCH_PREFERENCE_APPLIED"}]
+        self.assertEqual(len(fixture_learned), 4)
+        self.assertEqual({event["subject"] for event in fixture_learned},
+                         {"Backend Engineer"})
+        self.assertEqual({event["company"] for event in fixture_learned},
+                         {"Example One"})
+
+        # A second reopen keeps the preserved latest preference and history.
+        self.client.close()
+        self.client = None
+        self.store.engine.dispose()
+        self.store = Store(f"sqlite:///{self.database.as_posix()}")
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", self.root, operation_mode="FIXTURE"))
+        reopened_history = self.client.get(
+            f"/profiles/fixture/jobs/{job_id}/match-feedback")
+        self.assertEqual(reopened_history.status_code, 200, reopened_history.text)
+        self.assertEqual(reopened_history.json(), history.json())
+        reopened_preferences = self.client.get(
+            "/profiles/fixture/match-preferences")
+        self.assertEqual(reopened_preferences.status_code, 200,
+                         reopened_preferences.text)
+        self.assertEqual(
+            reopened_preferences.json()["by_dimension"]["overall"]["id"],
+            newer_preference["preference"]["id"])
 
 
 if __name__ == "__main__":

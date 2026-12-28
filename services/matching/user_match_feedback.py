@@ -181,16 +181,20 @@ def record_feedback(store, profile_id, job_id, category, request_id) -> dict:
 
 
 def list_feedback(store, profile_id: str, job_id: str) -> dict:
-    """Return append-only feedback history for an existing profile/job pair."""
+    """Return durable feedback history for a profile/job pair.
+
+    Stored learning events stay readable after the target job is disabled or
+    removed, while an unknown profile/job pair still raises :class:`LookupError`.
+    """
     profile_id = _required_identifier(profile_id, "profile_id")
     job_id = _required_identifier(job_id, "job_id")
     with store.engine.connect() as connection:
         profile_exists = connection.execute(select(m.profiles.c.id).where(
             m.profiles.c.id == profile_id)).scalar_one_or_none()
-        job_exists = connection.execute(select(m.jobs.c.id).where(
-            m.jobs.c.id == job_id)).scalar_one_or_none()
-        if profile_exists is None or job_exists is None:
+        if profile_exists is None:
             raise LookupError("Feedback profile or job not found")
+        job_exists = connection.execute(select(m.jobs.c.id).where(
+            m.jobs.c.id == job_id)).scalar_one_or_none() is not None
         rows = connection.execute(select(
             m.audit.c.id, m.audit.c.payload, m.audit.c.timestamp,
         ).where(
@@ -206,6 +210,8 @@ def list_feedback(store, profile_id: str, job_id: str) -> dict:
         if category not in FEEDBACK_CATEGORIES:
             continue
         items.append({"id": row["id"], "category": category, "created_at": row["timestamp"]})
+    if not job_exists and not items:
+        raise LookupError("Feedback profile or job not found")
     return {"profile_id": profile_id, "job_id": job_id, "items": items,
             "latest": items[-1] if items else None}
 
