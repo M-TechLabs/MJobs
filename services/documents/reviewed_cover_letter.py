@@ -33,7 +33,10 @@ from services.documents.language import (
     set_pdf_document_language,
 )
 from services.documents.render import render_pdf
-from services.documents.validation import validate_assertions
+from services.documents.validation import (
+    expected_source_fact_fingerprints,
+    validate_assertions,
+)
 from services.documents.private_storage import (
     PrivateStorageError,
     create_private_directory,
@@ -509,6 +512,11 @@ def materialize_reviewed_preview(
     if ("\n\n".join(generated_paragraphs) != preview["preview_text"]
             or generated_context["fact_ids"] != preview["fact_ids"]):
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PREVIEW_MISMATCH")
+    source_fact_fingerprints = expected_source_fact_fingerprints(
+        profile, generated_context["fact_ids"],
+    )
+    if preview.get("source_fact_fingerprints") != source_fact_fingerprints:
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_PREVIEW_MISMATCH")
     paragraphs = generated_paragraphs if reviewed_text is None else text.splitlines()
     context = {
         **generated_context,
@@ -523,7 +531,7 @@ def materialize_reviewed_preview(
         "job_fingerprint": preview["job_fingerprint"],
         "style": preview["style"],
         "length": preview["length"],
-        "source_fact_fingerprints": preview["source_fact_fingerprints"],
+        "source_fact_fingerprints": source_fact_fingerprints,
         "company_claims": preview.get("company_claims", []),
     }
     if preferred_fact_ids is not None:
@@ -753,6 +761,14 @@ def resolve_reviewed_cover_letter(
                     "approved_company_context"),
             )
             or context.get("reviewed_preview_sha256") != preview_sha256):
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_SELECTION_STALE")
+    try:
+        expected_fingerprints = expected_source_fact_fingerprints(
+            profile, row.get("fact_ids"),
+        )
+    except ValueError:
+        raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_SELECTION_STALE") from None
+    if context.get("source_fact_fingerprints") != expected_fingerprints:
         raise ReviewedCoverLetterError("COVER_LETTER_REVIEW_SELECTION_STALE")
     _validate_saved_artifacts(output_dir, application["id"], row)
     return row

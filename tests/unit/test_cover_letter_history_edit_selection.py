@@ -238,6 +238,55 @@ class CoverLetterHistoryEditSelectionTests(unittest.TestCase):
         self.assertIsNotNone(inconsistent["preview_error"])
         self.assertEqual(inconsistent["fact_ids"], ["python", "sql"])
 
+    def test_tampered_retained_provenance_fails_history_readback(self):
+        body = self._preview_body(length="very short")
+        preview_response = self.client.post(
+            f"/profiles/fixture/jobs/{self.job['id']}/cover-letter-preview",
+            json=body,
+        )
+        self.assertEqual(
+            preview_response.status_code, 200, preview_response.text,
+        )
+        edited_text = preview_response.json()["preview_text"] + "\n\nPython"
+        approval = self._review(
+            edited_text=edited_text, body=body,
+            request_id="history-edit-retained-provenance",
+        )
+        self.assertEqual(approval.status_code, 201, approval.text)
+        with self.store.engine.connect() as connection:
+            saved = dict(connection.execute(select(m.documents).where(
+                m.documents.c.id == approval.json()["document_id"],
+            )).mappings().one())
+        original_context = deepcopy(saved["generation_context"])
+        for field in ("source_fact_fingerprints", "company_claims"):
+            with self.subTest(field=field):
+                context = deepcopy(original_context)
+                if field == "source_fact_fingerprints":
+                    context[field] = {
+                        key: "0" * 64 for key in context[field]
+                    }
+                else:
+                    context[field] = [{
+                        "field": "summary",
+                        "text": "forged employer claim",
+                        "sources": [{
+                            "sentence": "forged employer claim",
+                            "preceding": [],
+                            "origin": "PAGE",
+                            "cut_off": False,
+                        }],
+                    }]
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.documents).where(
+                        m.documents.c.id == saved["id"],
+                    ).values(generation_context=context))
+                documents = application_documents(
+                    self.store, self.application_id, self.output,
+                )
+                edited = self._letter(documents, 2)
+                self.assertIsNone(edited["preview_text"])
+                self.assertIsNotNone(edited["preview_error"])
+
 
 if __name__ == "__main__":
     unittest.main()

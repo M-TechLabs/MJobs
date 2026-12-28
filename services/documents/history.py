@@ -17,7 +17,8 @@ from services.documents.private_storage import (
     read_private_file_bytes,
 )
 from services.documents.validation import (
-    cover_letter_has_job_identity, validate_assertions, validate_formats,
+    cover_letter_has_job_identity, expected_source_fact_fingerprints,
+    validate_assertions, validate_formats,
 )
 
 
@@ -118,6 +119,21 @@ def validated_letter_preview(store, document, output_dir):
                 "Cover-letter AI fact selection does not match its persisted revision",
             )
         preferred_fact_ids = list(selected)
+    if "source_fact_fingerprints" in context:
+        try:
+            expected_fingerprints = expected_source_fact_fingerprints(
+                profile, document.get("fact_ids"),
+            )
+        except PreparationError as error:
+            raise PreparationError(
+                "DOCUMENT_CONTENT_MISMATCH",
+                "Cover-letter fact provenance is invalid",
+            ) from error
+        if context.get("source_fact_fingerprints") != expected_fingerprints:
+            raise PreparationError(
+                "DOCUMENT_CONTENT_MISMATCH",
+                "Cover-letter fact provenance differs from its profile snapshot",
+            )
     story_refs = context.get("story_refs", [])
     selected_stories = []
     if story_refs:
@@ -133,6 +149,13 @@ def validated_letter_preview(store, document, output_dir):
         except StorySelectionError as error:
             raise PreparationError(error.code, str(error)) from error
     if context.get("user_edited") is True:
+        expected_claims = saved_letter_claim_sources(document)
+        if (expected_claims is None
+                or context.get("company_claims") != expected_claims):
+            raise PreparationError(
+                "DOCUMENT_CONTENT_MISMATCH",
+                "Edited cover-letter company claims differ from its retained source snapshot",
+            )
         if (not isinstance(context.get("edited_text_sha256"), str)
                 or not text.endswith("\n")
                 or hashlib.sha256(text[:-1].encode("utf-8")).hexdigest()
@@ -167,7 +190,7 @@ def validated_letter_preview(store, document, output_dir):
         paragraphs = text[:-1].splitlines()
         from services.documents.validation import validate_reviewed_cover_letter_edit
         validate_reviewed_cover_letter_edit(
-            paragraphs, profile, document["fact_ids"], context.get("company_claims"),
+            paragraphs, profile, document["fact_ids"], expected_claims,
             baseline_text=baseline_text,
         )
     elif document["template"] == COVER_LETTER_TEMPLATE:
