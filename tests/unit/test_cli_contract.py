@@ -344,6 +344,33 @@ def test_execution_report_invariants_reject_non_json_evidence(extra):
         contract.validate_execution_report(report)
 
 
+@pytest.mark.parametrize("runtime", [
+    {"pid": "bad"}, {"pid": True}, {"pid": -1}, {"pid": 0},
+    {"parent_pid": "bad"}, {"python": 3}, {"platform": ""},
+    {"database": []}, {"execution": {}}, {"dependencies": []},
+    {"dependencies": {"pkg": 1}}, {"dependencies": {"": "1"}},
+    {"extra": "bad"},
+])
+def test_execution_report_rejects_malformed_runtime_report(runtime):
+    report = _completed_report()
+    report["runtime"] = runtime
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
+@pytest.mark.parametrize("runtime", [
+    {}, {"pid": 123}, {"parent_pid": 1}, {"python": "3.12.10"},
+    {"platform": "win32"}, {"database": "owned temporary SQLite"},
+    {"execution": "API + inline durable operation executor"},
+    {"dependencies": {"pytest": "9.0.3"}},
+    {"pid": 123, "python": "3.12.10", "dependencies": {"pytest": "9.0.3"}},
+])
+def test_execution_report_accepts_partial_runtime_report(runtime):
+    report = _completed_report()
+    report["runtime"] = runtime
+    assert contract.validate_execution_report(report) == report
+
+
 @pytest.mark.parametrize("mode", ["CONNECTED", "DRY_RUN"])
 def test_execution_report_invariants_reject_truncated_cleanup_artifact(mode):
     report = _completed_report(mode=mode)

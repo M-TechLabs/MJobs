@@ -11,6 +11,7 @@ from types import SimpleNamespace
 import httpx
 import pytest
 
+from cli import contract
 from cli import verify_readiness as cli
 from cli.verification_checks import CHECKS, DRY_RUN_CHECKS, new_report, validate_report
 from services.ai.providers import transport
@@ -538,6 +539,49 @@ def test_standalone_partial_readback_distinguishes_coherent_from_inconsistent_cl
         assert "[FAIL]" in results[0][1].out
     else:
         assert "[FAIL]" not in results[0][1].out
+
+
+@pytest.mark.parametrize(("mode_args", "report_mode"), [
+    (["--connected", "--fixture"], "CONNECTED"),
+    (["--dry-run", "--fixture"], "DRY_RUN"),
+])
+@pytest.mark.parametrize(("runtime", "expected"), [
+    (None, 2),
+    ({}, 2),
+    ({"pid": 123}, 2),
+    ({"python": "3.12.10", "dependencies": {"pytest": "9.0.3"}}, 2),
+    ({"pid": "bad"}, 1),
+    ({"pid": True}, 1),
+    ({"dependencies": []}, 1),
+    ({"extra": "malformed"}, 1),
+])
+def test_standalone_partial_runtime_report_readback(
+        monkeypatch, capsys, mode_args, report_mode, runtime, expected):
+    report = new_report("invocation", REVISION, DIGEST, mode=report_mode)
+    for row in report["checks"].values():
+        row.update(status="PASS", reason="synthetic")
+    next(iter(report["checks"].values()))["status"] = "NOT_RUN"
+    report["cleanup"] = {"status": "PASS", "reason": "synthetic"}
+    report["finished_at"] = datetime.now(timezone.utc).isoformat()
+    if runtime is not None:
+        report["runtime"] = runtime
+    monkeypatch.setattr("cli.verification_checks.run_connected",
+                        lambda **kwargs: deepcopy(report))
+    results = []
+    for extra in ([], ["--json"]):
+        status = cli.main([*mode_args, *extra])
+        results.append((status, capsys.readouterr()))
+    assert results[0][0] == results[1][0] == expected
+    combined = (results[0][1].out + results[0][1].err
+                + results[1][1].out + results[1][1].err)
+    assert "Traceback" not in combined
+    document = json.loads(results[1][1].out)
+    if expected == 2:
+        assert contract.validate_execution_report(document) == document
+    else:
+        assert "[FAIL]" in results[0][1].out
+        with pytest.raises(ValueError):
+            contract.validate_execution_report(document)
 
 
 def test_live_collection_only_retains_valid_identity_and_structural_checks(monkeypatch):

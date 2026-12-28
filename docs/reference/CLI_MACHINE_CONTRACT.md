@@ -261,6 +261,10 @@ pins the invariants an agent may rely on:
   after restart) remains readable with exit `2` in text and `--json`, while
   corrupt, inconsistent, or extra malformed data returns a clear failure with
   exit `1` in both modes.
+* a partial runtime report may omit optional runtime fields, but any present
+  `pid`/`parent_pid` is a positive exact integer, `python`/`platform`/
+  `database`/`execution` are non-empty strings, `dependencies` is a string map,
+  and unexpected runtime fields are refused as malformed evidence.
 * execution reports and their completion evidence are representable as strict
   JSON (no non-JSON values or `NaN`/`Infinity`); corrupt completion evidence is
   refused with exit `1` in both text and `--json` modes without an unhandled

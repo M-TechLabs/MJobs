@@ -561,6 +561,9 @@ _EXECUTION_BODY_FIELDS = frozenset({
     "source_sha256", "started_at", "finished_at", "external_submission_enabled",
     "checks", "observations", "runtime", "workspace", "cleanup",
 })
+_RUNTIME_REPORT_FIELDS = frozenset({
+    "pid", "parent_pid", "python", "platform", "database", "execution", "dependencies",
+})
 
 
 def _canonical_digest(value):
@@ -684,6 +687,27 @@ def _validate_revision_identity(value):
     return value
 
 
+def _validate_runtime_report(value):
+    if not isinstance(value, dict):
+        raise ValueError("execution report has unstable runtime")
+    if set(value) - _RUNTIME_REPORT_FIELDS:
+        raise ValueError("execution report has unexpected runtime fields")
+    for key in ("pid", "parent_pid"):
+        if key in value and (type(value[key]) is not int or value[key] <= 0):
+            raise ValueError(f"execution report has unstable runtime {key}")
+    for key in ("python", "platform", "database", "execution"):
+        if key in value and (not isinstance(value[key], str) or not value[key]):
+            raise ValueError(f"execution report has unstable runtime {key}")
+    if "dependencies" in value:
+        dependencies = value["dependencies"]
+        if not isinstance(dependencies, dict):
+            raise ValueError("execution report has unstable runtime dependencies")
+        for name, version in dependencies.items():
+            if (not isinstance(name, str) or not name
+                    or not isinstance(version, str) or not version):
+                raise ValueError("execution report has unstable runtime dependencies")
+
+
 def validate_execution_report(report):
     """Validate the stable invariants of the existing execution reports.
 
@@ -800,8 +824,8 @@ def _validate_execution_body(report):
         _evidence_instant(report["finished_at"], "finished_at")
     if "observations" in report and not isinstance(report["observations"], dict):
         raise ValueError("execution report has unstable observations")
-    if "runtime" in report and not isinstance(report["runtime"], dict):
-        raise ValueError("execution report has unstable runtime")
+    if "runtime" in report:
+        _validate_runtime_report(report["runtime"])
     if "workspace" in report and (
             not isinstance(report["workspace"], str) or not report["workspace"]):
         raise ValueError("execution report has unstable workspace")
