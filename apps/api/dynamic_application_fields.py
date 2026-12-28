@@ -539,18 +539,13 @@ def _validated_dynamic_snapshot(report: Mapping) -> tuple[dict | None, bool]:
     return dict(snapshot), True
 
 
-def _mapping_row_valid(row) -> bool:
-    if (not isinstance(row, Mapping)
-            or not isinstance(row.get("question_id"), str)
-            or not _IDENTIFIER.fullmatch(row["question_id"])
-            or not isinstance(row.get("question"), str)
-            or not row["question"].strip()
-            or len(row["question"]) > _MAX_TEXT):
-        return False
+def _valid_mapping_targets(row: Mapping) -> bool:
     for key in _MAPPING_TARGET_KEYS:
         values = row.get(key)
+        if not isinstance(values, list):
+            return False
         pattern, allowed = _MAPPING_TARGET_PATTERN[key]
-        if (not isinstance(values, list) or len(values) > _MAX_MAPPING_TARGETS
+        if (len(values) > _MAX_MAPPING_TARGETS
                 or any(not isinstance(value, str) or not value
                        or len(value) > _MAX_TEXT for value in values)
                 or len(set(values)) != len(values)):
@@ -562,7 +557,57 @@ def _mapping_row_valid(row) -> bool:
     return True
 
 
-def _profile_path_available(profile: Mapping, path: str) -> bool:
+def _mapping_row_valid(row) -> bool:
+    return (
+        isinstance(row, Mapping)
+        and isinstance(row.get("question_id"), str)
+        and bool(_IDENTIFIER.fullmatch(row["question_id"]))
+        and isinstance(row.get("question"), str)
+        and bool(row["question"].strip())
+        and len(row["question"]) <= _MAX_TEXT
+        and _valid_mapping_targets(row)
+    )
+
+
+def _legacy_mapping_row(row):
+    """Return (identifier, normalized question, targets, has_target_evidence)."""
+    if not isinstance(row, Mapping):
+        return None
+    field_id = row.get("field_id")
+    question_id = row.get("question_id")
+    for value in (field_id, question_id):
+        if value is not None and (not isinstance(value, str)
+                                  or not _IDENTIFIER.fullmatch(value)):
+            return None
+    identifier = field_id if field_id is not None else question_id
+    if identifier is None:
+        return None
+    question = row.get("question", row.get("label"))
+    if (not isinstance(question, str) or not question.strip()
+            or len(question) > _MAX_TEXT):
+        return None
+    has_targets = False
+    targets = {}
+    for key in _MAPPING_TARGET_KEYS:
+        if key not in row:
+            targets[key] = []
+            continue
+        has_targets = True
+        values = row[key]
+        pattern, allowed = _MAPPING_TARGET_PATTERN[key]
+        if (not isinstance(values, list) or len(values) > _MAX_MAPPING_TARGETS
+                or any(not isinstance(value, str) or not value
+                       or len(value) > _MAX_TEXT for value in values)
+                or len(set(values)) != len(values)
+                or any(not pattern.fullmatch(value)
+                       or (allowed is not None and value not in allowed)
+                       for value in values)):
+            return None
+        targets[key] = sorted(values)
+    return identifier, " ".join(question.split()), targets, has_targets
+
+
+def _profile_path_value(profile: Mapping, path: str):
     if path in {"name", "email"}:
         value = profile.get(path)
     elif path.startswith("preferences."):
@@ -570,12 +615,12 @@ def _profile_path_available(profile: Mapping, path: str) -> bool:
         value = (preferences.get(path.split(".", 1)[1])
                  if isinstance(preferences, Mapping) else None)
     else:
-        return False
-    return isinstance(value, str) and bool(value.strip())
+        return None
+    return value if isinstance(value, str) and value.strip() else None
 
 
-def _approved_ids(rows) -> set[str]:
-    approved = set()
+def _approved_records(rows) -> dict[str, dict]:
+    approved = {}
     if not isinstance(rows, list):
         return approved
     for row in rows:
@@ -590,17 +635,151 @@ def _approved_ids(rows) -> set[str]:
                 and confidence >= 80
                 and isinstance(row.get("source"), str) and row["source"].strip()
                 and isinstance(row.get("text"), str) and row["text"].strip()):
-            approved.add(identifier)
+            record = {
+                "text": row["text"],
+                "source": row["source"],
+                "verified": True,
+                "user_approved": True,
+                "confidence": confidence,
+            }
+            if isinstance(row.get("kind"), str):
+                record["kind"] = row["kind"]
+            if isinstance(row.get("question"), str):
+                record["question"] = row["question"]
+            approved[identifier] = record
     return approved
+
+
+def _current_document_records(store, application: Mapping) -> dict[str, list[dict]]:
+    by_kind: dict[str, list[dict]] = {}
+    with store.engine.connect() as connection:
+        rows = connection.execute(select(
+            m.documents.c.id,
+            m.documents.c.kind,
+            m.documents.c.version,
+            m.documents.c.profile_version,
+            m.documents.c.sha256,
+            m.documents.c.fact_ids,
+        ).where(
+            m.documents.c.application_id == application.get("id"),
+            m.documents.c.version == application.get("document_version"),
+        )).mappings()
+        for row in rows:
+            kind = row["kind"]
+            if not isinstance(kind, str):
+                continue
+            sha256 = row["sha256"] if isinstance(row["sha256"], Mapping) else {}
+            fact_ids = row["fact_ids"] if isinstance(row["fact_ids"], list) else []
+            by_kind.setdefault(kind, []).append({
+                "id": row["id"],
+                "kind": kind,
+                "version": row["version"],
+                "profile_version": row["profile_version"],
+                "sha256": {
+                    str(key): value for key, value in sorted(sha256.items())
+                    if isinstance(key, str) and isinstance(value, str)
+                },
+                "fact_ids": sorted(
+                    value for value in fact_ids if isinstance(value, str)
+                ),
+            })
+    for records in by_kind.values():
+        records.sort(key=lambda item: item.get("id") or "")
+    return by_kind
+
+
+def _resolve_required_targets(store, targets: Mapping, profile: Mapping,
+                              application: Mapping, cache: dict):
+    """Resolve required mapping targets to bounded current values, or fail closed."""
+    resolved = {}
+    if targets["fact_ids"]:
+        if cache.get("facts") is None:
+            cache["facts"] = _approved_records(profile.get("facts"))
+        if not set(targets["fact_ids"]).issubset(cache["facts"]):
+            return None
+        resolved["fact_ids"] = {
+            key: cache["facts"][key] for key in targets["fact_ids"]
+        }
+    if targets["answer_ids"]:
+        if cache.get("answers") is None:
+            cache["answers"] = _approved_records(profile.get("answers"))
+        if not set(targets["answer_ids"]).issubset(cache["answers"]):
+            return None
+        resolved["answer_ids"] = {
+            key: cache["answers"][key] for key in targets["answer_ids"]
+        }
+    if targets["profile_paths"]:
+        values = {}
+        for path in targets["profile_paths"]:
+            value = _profile_path_value(profile, path)
+            if value is None:
+                return None
+            values[path] = value
+        resolved["profile_paths"] = values
+    if targets["document_kinds"]:
+        if cache.get("documents") is None:
+            cache["documents"] = _current_document_records(store, application)
+        if not set(targets["document_kinds"]).issubset(cache["documents"]):
+            return None
+        resolved["document_kinds"] = {
+            key: cache["documents"][key] for key in targets["document_kinds"]
+        }
+    if targets["application_context"]:
+        app_id = application.get("id")
+        if not isinstance(app_id, str) or not app_id.strip():
+            return None
+        resolved["application_context"] = {
+            key: app_id for key in targets["application_context"]
+        }
+    return resolved
 
 
 def _validated_required_mappings(store, application: Mapping, profile: Mapping,
                                  report: Mapping,
                                  snapshot_metadata: Mapping) -> tuple[list[dict] | None, bool]:
     """Validate stored form mappings against the selected form snapshot and current inputs."""
-    if snapshot_metadata is None:
-        return None, True
     mappings = report.get("mappings")
+    pass_result = report.get("result") == "PASS"
+    cache = {"facts": None, "answers": None, "documents": None}
+    if snapshot_metadata is None:
+        if mappings is None:
+            return None, True
+        if not isinstance(mappings, list) or len(mappings) > _MAX_FIELDS:
+            return None, False
+        parsed = {}
+        for row in mappings:
+            item = _legacy_mapping_row(row)
+            if item is None:
+                return None, False
+            identifier, question, targets, has_targets = item
+            if identifier in parsed:
+                return None, False
+            parsed[identifier] = {
+                "question": question,
+                "targets": targets,
+                "has_targets": has_targets,
+                "required": row.get("required") is True,
+            }
+        canonical = []
+        for identifier in sorted(parsed):
+            item = parsed[identifier]
+            entry = {
+                "question_id": identifier,
+                "question": item["question"],
+                "targets": item["targets"],
+            }
+            if pass_result and item["required"] and item["has_targets"]:
+                if not any(item["targets"].values()):
+                    return None, False
+                resolved = _resolve_required_targets(
+                    store, item["targets"], profile, application, cache,
+                )
+                if resolved is None:
+                    return None, False
+                entry["resolved"] = resolved
+            canonical.append(entry)
+        return canonical, True
+
     fields = snapshot_metadata.get("fields")
     if (not isinstance(mappings, list) or len(mappings) > _MAX_FIELDS
             or not isinstance(fields, list) or not fields):
@@ -626,10 +805,6 @@ def _validated_required_mappings(store, application: Mapping, profile: Mapping,
     if set(by_question) != set(fields_by_question):
         return None, False
 
-    available_document_kinds = None
-    approved_fact_ids = None
-    approved_answer_ids = None
-    pass_result = report.get("result") == "PASS"
     canonical = []
     for question_id in sorted(by_question):
         row = by_question[question_id]
@@ -637,44 +812,23 @@ def _validated_required_mappings(store, application: Mapping, profile: Mapping,
         if "field_id" in row and row["field_id"] != field.get("field_id"):
             return None, False
         targets = {key: sorted(row[key]) for key in _MAPPING_TARGET_KEYS}
+        resolved = None
         if pass_result and field.get("required") is True:
             if not any(targets.values()):
                 return None, False
-            if targets["fact_ids"]:
-                if approved_fact_ids is None:
-                    approved_fact_ids = _approved_ids(profile.get("facts"))
-                if not set(targets["fact_ids"]).issubset(approved_fact_ids):
-                    return None, False
-            if targets["answer_ids"]:
-                if approved_answer_ids is None:
-                    approved_answer_ids = _approved_ids(profile.get("answers"))
-                if not set(targets["answer_ids"]).issubset(approved_answer_ids):
-                    return None, False
-            if any(not _profile_path_available(profile, path)
-                   for path in targets["profile_paths"]):
+            resolved = _resolve_required_targets(
+                store, targets, profile, application, cache,
+            )
+            if resolved is None:
                 return None, False
-            if targets["document_kinds"]:
-                if available_document_kinds is None:
-                    with store.engine.connect() as connection:
-                        available_document_kinds = {
-                            item["kind"] for item in connection.execute(select(
-                                m.documents.c.kind,
-                            ).where(
-                                m.documents.c.application_id == application.get("id"),
-                                m.documents.c.version == application.get("document_version"),
-                            )).mappings()
-                        }
-                if not set(targets["document_kinds"]).issubset(available_document_kinds):
-                    return None, False
-            if targets["application_context"] and not (
-                    isinstance(application.get("id"), str)
-                    and bool(application["id"].strip())):
-                return None, False
-        canonical.append({
+        entry = {
             "question_id": question_id,
             "question": " ".join(row["question"].split()),
             "targets": targets,
-        })
+        }
+        if resolved is not None:
+            entry["resolved"] = resolved
+        canonical.append(entry)
     return canonical, True
 
 

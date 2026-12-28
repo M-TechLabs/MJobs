@@ -31,6 +31,7 @@ from services.applications.preflight import (
 from services.discovery.pipeline import discover
 from services.documents.generate import prepare
 from services.documents.history import application_documents
+from tests.answer_review_fixtures import build_preflight_reviews
 from tests.integration.test_spine import PROFILE
 from tests.integration.verified_company_fixture import verify_discovered_jobs
 
@@ -180,6 +181,57 @@ class DynamicFieldsSupportingSelection136Tests(unittest.TestCase):
             else:
                 row.update(change)
         persist_preflight(self.store, self.application_id, superseded)
+        return latest_preflight(self.store, self.application_id)
+
+    def _legacy_report(self, *, targets=None):
+        application = self.store.application(self.application_id)
+        overrides = targets or {}
+
+        def row(field_id, question, kind, required, extra=None):
+            row = {
+                "field_id": field_id,
+                "question": question,
+                "type": kind,
+                "required": required,
+                "visible": True,
+                "depends_on": None,
+                "options": ["United States", "Canada"] if kind == "select" else [],
+                "repeatable": False,
+                "type_explicit": True,
+                "sensitivity": "STANDARD",
+                "ambiguous": False,
+                "supported": True,
+                "manual_review_required": False,
+            }
+            if field_id in overrides:
+                row.update(overrides[field_id])
+            elif extra:
+                row.update(extra)
+            return row
+
+        return {
+            "result": "PASS",
+            "reason": None,
+            "observed_at": "2026-10-09T00:00:00Z",
+            "profile_version": application["profile_version"],
+            "document_version": application["document_version"],
+            "route_id": application["route_id"],
+            "metadata_fingerprint": "a" * 64,
+            "mappings": [
+                row("name", "Name", "text", True,
+                    {"profile_paths": ["name"]}),
+                row("country", "Country", "select", True,
+                    {"answer_ids": ["country"]}),
+                row("note", "Note", "text", False, {}),
+            ],
+        }
+
+    def _persist_legacy_report(self, report):
+        with self.store.engine.begin() as connection:
+            self.store._audit(
+                connection, self.application_id,
+                "APPLICATION_QUESTION_PREFLIGHT", report,
+            )
         return latest_preflight(self.store, self.application_id)
 
     def _progress(self):
@@ -584,6 +636,301 @@ class DynamicFieldsSupportingSelection136Tests(unittest.TestCase):
         self._reopen()
         self.assertEqual(self.client.get(self.fields_url).json(), empty)
         self.assertEqual(self._progress(), after)
+
+    def test_reopened_legacy_required_target_value_change_refuses_old_fingerprint(self):
+        support = self._upload_support("legacy-target")
+        self.assertEqual(self._select_support(
+            [support["revision_id"]], "support-legacy-target",
+        ).status_code, 200)
+        first_preflight = self._persist_legacy_report(self._legacy_report())
+        before = self._progress()
+        ready = self.client.get(self.fields_url)
+        self.assertEqual(ready.status_code, 200, ready.text)
+        first_json = ready.json()
+        self.assertNotEqual(first_json.get("status"), "REVIEW_REQUIRED")
+        first_fingerprint = first_json["fingerprint"]
+
+        self._reopen()
+        # An allowed edit that does not change the profile version or any
+        # required target value preserves the current fingerprint.
+        profile = self.store.profile("fixture")
+        switches = deepcopy(profile["preferences"].get("automation_switches") or {})
+        switches["discovery_enabled"] = not switches.get("discovery_enabled", True)
+        facts = [{
+            "id": row.get("fact_id", row["id"]),
+            "kind": row.get("kind", "skill"),
+            "text": row["text"],
+            "source": row["source"],
+            "verified": row["verified"],
+            "user_approved": row["user_approved"],
+            "confidence": row["confidence"],
+        } for row in profile.get("facts", [])]
+        profile_version = self.store.save_profile({
+            **profile,
+            "facts": facts,
+            "preferences": {
+                **profile["preferences"],
+                "automation_switches": switches,
+            },
+        })
+        self.assertEqual(profile_version, before["application"]["profile_version"])
+        same = self.client.get(
+            self.fields_url,
+            params={"expected_fingerprint": first_fingerprint},
+        )
+        self.assertEqual(same.status_code, 200, same.text)
+        self.assertEqual(same.json()["fingerprint"], first_fingerprint)
+
+        # Supersede the stored required mapping target values while question ids
+        # and the supporting selection stay the same.
+        second_preflight = self._persist_legacy_report(self._legacy_report(targets={
+            "name": {"profile_paths": ["email"]},
+            "country": {"answer_ids": ["remote"]},
+        }))
+        self.assertNotEqual(
+            second_preflight["event_id"], first_preflight["event_id"],
+        )
+        refused = self.client.get(
+            self.fields_url,
+            params={"expected_fingerprint": first_fingerprint},
+        )
+        self.assertEqual(refused.status_code, 409, refused.text)
+        self.assertEqual(
+            refused.json()["detail"]["code"], "DYNAMIC_FIELDS_STALE",
+        )
+        self.assertNotIn("fields", refused.json()["detail"])
+        refreshed = self.client.get(self.fields_url)
+        self.assertEqual(refreshed.status_code, 200, refreshed.text)
+        refreshed_json = refreshed.json()
+        self.assertNotEqual(refreshed_json.get("status"), "REVIEW_REQUIRED")
+        self.assertNotEqual(
+            refreshed_json["fingerprint"], first_fingerprint,
+        )
+
+        after = self._progress()
+        self.assertEqual(after["application"], before["application"])
+        self.assertEqual(after["documents"], before["documents"])
+        self.assertEqual(after["attempts"], 0)
+        self.assertEqual(after["operations"], 0)
+        self.assertEqual(
+            [row["id"] for row in after["preflights"]],
+            [row["id"] for row in before["preflights"]] + [
+                second_preflight["event_id"],
+            ],
+        )
+        self.assertEqual(
+            after["preflights"][0]["payload"],
+            before["preflights"][0]["payload"],
+        )
+        self.assertEqual(
+            self.client.get(self.support_url).json()["selected_revision_ids"],
+            [support["revision_id"]],
+        )
+
+        self._reopen()
+        reopened_old = self.client.get(
+            self.fields_url,
+            params={"expected_fingerprint": first_fingerprint},
+        )
+        self.assertEqual(reopened_old.status_code, 409, reopened_old.text)
+        reopened = self.client.get(self.fields_url)
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        self.assertEqual(
+            reopened.json()["fingerprint"],
+            refreshed_json["fingerprint"],
+        )
+        self.assertEqual(self._progress(), after)
+
+    def test_reopened_legacy_required_target_unavailable_or_empty_fails_closed(self):
+        support = self._upload_support("legacy-unavailable")
+        self.assertEqual(self._select_support(
+            [support["revision_id"]], "support-legacy-unavailable",
+        ).status_code, 200)
+        self._persist_legacy_report(self._legacy_report())
+        before = self._progress()
+        ready = self.client.get(self.fields_url)
+        self.assertEqual(ready.status_code, 200, ready.text)
+        self.assertNotEqual(ready.json().get("status"), "REVIEW_REQUIRED")
+        first_fingerprint = ready.json()["fingerprint"]
+        self._reopen()
+
+        empty = {
+            "profile_id": "fixture",
+            "application_id": self.application_id,
+            "fingerprint": None,
+            "status": "REVIEW_REQUIRED",
+            "fields": [],
+        }
+        cases = {
+            "unavailable_profile_value": {
+                "name": {"profile_paths": ["preferences.salary_expectations"]},
+            },
+            "unavailable_answer_id": {
+                "country": {"answer_ids": ["withdrawn-answer"]},
+            },
+            "empty_required_target": {
+                "name": {"profile_paths": []},
+            },
+        }
+        for case, updates in cases.items():
+            with self.subTest(case=case):
+                self._persist_legacy_report(self._legacy_report(targets=updates))
+                for params in ({}, {"expected_fingerprint": first_fingerprint}):
+                    refused = self.client.get(self.fields_url, params=params)
+                    self.assertEqual(refused.status_code, 200, refused.text)
+                    self.assertEqual(refused.json(), empty)
+                    self.assertNotIn("Name", refused.text)
+                    self.assertNotIn("Country", refused.text)
+        after = self._progress()
+        self.assertEqual(after["application"], before["application"])
+        self.assertEqual(after["documents"], before["documents"])
+        self.assertEqual(after["attempts"], 0)
+        self.assertEqual(after["operations"], 0)
+        self.assertEqual(
+            after["preflights"][0]["payload"],
+            before["preflights"][0]["payload"],
+        )
+        self.assertEqual(
+            self.client.get(self.support_url).json()["selected_revision_ids"],
+            [support["revision_id"]],
+        )
+        self._reopen()
+        self.assertEqual(self.client.get(self.fields_url).json(), empty)
+        self.assertEqual(self._progress(), after)
+
+    def test_reopened_current_form_tracks_required_value_and_typed_answer_edits(self):
+        support = self._upload_support("current-values")
+        self.assertEqual(self._select_support(
+            [support["revision_id"]], "support-current-values",
+        ).status_code, 200)
+        first_preflight = self._persist_legacy_report(self._legacy_report())
+        ready = self.client.get(self.fields_url)
+        self.assertEqual(ready.status_code, 200, ready.text)
+        first_fingerprint = ready.json()["fingerprint"]
+        self._reopen()
+
+        current = self.store.profile("fixture")
+        answers = [dict(row) for row in current["answers"]]
+        for row in answers:
+            if row["id"] == "country":
+                row["text"] = "Canada"
+        new_profile_version = self.store.save_profile({
+            **current,
+            "name": "Alex Revised",
+            "answers": answers,
+        })
+        stale = self.client.get(
+            self.fields_url,
+            params={"expected_fingerprint": first_fingerprint},
+        )
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(
+            stale.json()["detail"]["code"], "DYNAMIC_FIELDS_STALE",
+        )
+
+        current = self.store.profile("fixture")
+        answers = [dict(row) for row in current["answers"]]
+        for row in answers:
+            if row["id"] == "country":
+                row["verified"] = True
+                row["user_approved"] = True
+        new_profile_version = self.store.save_profile({
+            **current,
+            "answers": answers,
+        })
+
+        revised_application_id = prepare(
+            self.store, self.store.application(self.application_id)["job_id"],
+            "fixture", self.root,
+        )
+        self.assertEqual(revised_application_id, self.application_id)
+        application = self.store.application(self.application_id)
+        self.assertEqual(application["profile_version"], new_profile_version)
+        self.assertEqual(application["document_version"], 2)
+        stale_after_reprepare = self.client.get(self.fields_url)
+        self.assertEqual(stale_after_reprepare.status_code, 409)
+        self.assertEqual(
+            stale_after_reprepare.json()["detail"]["code"],
+            "DYNAMIC_FIELDS_STALE",
+        )
+
+        with self.store.engine.connect() as connection:
+            route = dict(connection.execute(select(m.routes).where(
+                m.routes.c.id == application["route_id"],
+            )).mappings().one())
+            document_kinds = {
+                row["kind"] for row in connection.execute(select(m.documents).where(
+                    m.documents.c.application_id == self.application_id,
+                    m.documents.c.version == application["document_version"],
+                )).mappings()
+            }
+        questionnaire = {
+            "provider": "mock-ats",
+            "tenant": "example",
+            "requisition": route["requisition"],
+            "revision": 1,
+            "questions": [
+                {"id": "name", "label": "Name", "tag": "input",
+                 "input_type": "text", "required": True,
+                 "requirements": {"profile_paths": ["name"]}},
+                {"id": "country", "label": "Country", "tag": "select",
+                 "required": True, "options": ["United States", "Canada"],
+                 "requirements": {"answer_ids": ["country"]}},
+                {"id": "note", "label": "Note", "tag": "input",
+                 "input_type": "text", "required": False},
+            ],
+        }
+        current_profile = self.store.profile(
+            application["profile_id"], application["profile_version"],
+        )
+        result = build_preflight_result(
+            current_profile, route, questionnaire, document_kinds,
+            application_id=self.application_id,
+            review_profile_answers=current_profile["answers"],
+            reviewed_answers=build_preflight_reviews(
+                current_profile, self.application_id, route, questionnaire,
+                question_ids={"country"},
+            ),
+        )
+        self.assertEqual(result["result"], "PASS", result)
+        result["document_version"] = application["document_version"]
+        _include_question_shape(
+            result, questionnaire, analyze_questionnaire(questionnaire),
+        )
+        persist_preflight(self.store, self.application_id, result)
+        second_preflight = latest_preflight(self.store, self.application_id)
+        self.assertNotEqual(
+            second_preflight["event_id"], first_preflight["event_id"],
+        )
+        refreshed_stale = self.client.get(
+            self.fields_url,
+            params={"expected_fingerprint": first_fingerprint},
+        )
+        self.assertEqual(refreshed_stale.status_code, 409, refreshed_stale.text)
+        refreshed = self.client.get(self.fields_url)
+        self.assertEqual(refreshed.status_code, 200, refreshed.text)
+        refreshed_json = refreshed.json()
+        self.assertNotEqual(refreshed_json.get("status"), "REVIEW_REQUIRED")
+        self.assertNotEqual(
+            refreshed_json["fingerprint"], first_fingerprint,
+        )
+        self.assertEqual(
+            self.client.get(self.support_url).json()["selected_revision_ids"],
+            [support["revision_id"]],
+        )
+        self.assertEqual(self._progress()["attempts"], 0)
+        self.assertEqual(self._progress()["operations"], 0)
+
+        self._reopen()
+        reopened = self.client.get(self.fields_url)
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        self.assertEqual(
+            reopened.json()["fingerprint"],
+            refreshed_json["fingerprint"],
+        )
+        self.assertEqual(
+            reopened.json()["fields"][0]["id"], "name",
+        )
 
 
 if __name__ == "__main__":
