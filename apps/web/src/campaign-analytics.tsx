@@ -85,7 +85,9 @@ export type CampaignAnalyticsGroup = {
   outcomes: {offers: number; rejections: number; withdrawals: number; unknown: number};
   local_only?: CampaignLocalOnlyCounts;
   configurations: CampaignConfiguration[];
-  time_series: {date: string; search_runs: number; runs_with_new_job_counts: number; known_new_jobs: number; discovered_jobs: number | null}[];
+  time_series: {date: string; search_runs: number; runs_with_new_job_counts: number; known_new_jobs: number; discovered_jobs: number | null;
+    qualified_matches?: number; applications?: number; responses?: number; interviews?: number;
+    offers?: number; rejections?: number; withdrawals?: number}[];
   attribution_coverage: 'DISCOVERY_ONLY' | 'DISCOVERY_AND_FUNNEL' | 'UNATTRIBUTED';
   drilldown: CampaignDrilldown;
 };
@@ -815,12 +817,16 @@ function CampaignGroupCard({campaign, profileId, flowRequest}: {
       </div>
     </section>
     {campaign.configurations.length > 0 && <section aria-label="Historical campaign configuration"><h4>Captured campaign configuration</h4><ul>{campaign.configurations.map(config => <li key={campaignConfigurationKey(config)}><strong>{config.name}</strong> · version captured <time>{config.updated_at}</time><pre>{JSON.stringify(config, null, 2)}</pre></li>)}</ul></section>}
-    <section aria-label="Daily campaign event totals"><h4>Daily discovery counts</h4>{campaign.time_series.length ? <ul className="campaign-daily-list">{campaign.time_series.map(day => {
+    <section aria-label="Daily campaign event totals"><h4>Daily campaign activity (UTC)</h4>
+      <p>Counts reflect deduplicated records on each event date; unrecorded outcomes are not assigned a date.</p>
+      {campaign.time_series.length ? <ul className="campaign-daily-list">{campaign.time_series.map(day => {
       const width = day.known_new_jobs > 0
         ? Math.max(4, Math.round((day.known_new_jobs / maxDayJobs) * 100))
         : 0;
       return <li key={day.date} className="campaign-daily-row">
-        <span>{day.date}: {day.search_runs} runs; {day.runs_with_new_job_counts} counted; {day.discovered_jobs === null ? `${day.known_new_jobs} known jobs, total unknown` : `${day.discovered_jobs} jobs`}</span>
+        <span>{day.date}: {day.search_runs} runs; {day.runs_with_new_job_counts} counted; {day.discovered_jobs === null ? `${day.known_new_jobs} known jobs, total unknown` : `${day.discovered_jobs} jobs`}<br/>
+          Qualified matches: {campaign.qualified_matches === null ? 'unknown' : day.qualified_matches ?? 'unavailable'}; applications: {day.applications ?? 'unavailable'}; responses: {day.responses ?? 'unavailable'}; interviews: {day.interviews ?? 'unavailable'}; offers: {day.offers ?? 'unavailable'}; rejections: {day.rejections ?? 'unavailable'}; withdrawals: {day.withdrawals ?? 'unavailable'}.
+        </span>
         <span className="campaign-funnel-track" aria-hidden="true">
           <span className={`campaign-funnel-fill${day.discovered_jobs === null ? ' is-partial' : ''}`} style={{width: `${width}%`}}/>
         </span>
