@@ -678,19 +678,6 @@ def _current_document_records(store, application: Mapping) -> dict[str, list[dic
             document_id for document_id, event in latest_by_id.items()
             if event["action"] == "DOCUMENT_ARCHIVED"
         }
-        archived_same_version: dict[str, dict[str, Mapping]] = {}
-        for document_id, event in latest_by_id.items():
-            if event["action"] != "DOCUMENT_ARCHIVED":
-                continue
-            payload = event.get("payload")
-            if (not isinstance(payload, Mapping)
-                    or payload.get("revision_type") != "GENERATED"
-                    or payload.get("kind") not in _DOCUMENT_KINDS
-                    or payload.get("version") != document_version):
-                continue
-            archived_same_version.setdefault(
-                payload["kind"], {},
-            )[document_id] = payload
         rows = connection.execute(select(
             m.documents.c.id,
             m.documents.c.kind,
@@ -735,7 +722,6 @@ def _current_document_records(store, application: Mapping) -> dict[str, list[dic
                 or row["profile_version"] != profile_version):
             continue
         archive_event = latest_by_id.get(document_id)
-        restored_exact = False
         if archive_event is not None:
             if archive_event["action"] != "DOCUMENT_ARCHIVE_RESTORED":
                 continue
@@ -747,13 +733,6 @@ def _current_document_records(store, application: Mapping) -> dict[str, list[dic
                     or archived_payload.get("profile_version") != profile_version
                     or archived_payload.get("sha256") != row["sha256"]):
                 continue
-            restored_exact = True
-        if archived_same_version.get(kind) and not restored_exact:
-            # This version's original required document was withdrawn and a
-            # different active document row took its place.  Only an exact
-            # restored document or a new document version (reviewed repair) is
-            # allowed.
-            continue
         sha256 = row["sha256"]
         files = row["files"]
         fact_ids = row["fact_ids"]

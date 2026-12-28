@@ -19,7 +19,7 @@ from sqlalchemy import func, select, update
 from apps.api.main import create_app
 from fixtures.mock_server import fixture_server
 from packages.persistence import models as m
-from packages.persistence.store import Store
+from packages.persistence.store import Store, identity
 from services.applications.form_analysis import analyze_questionnaire
 from services.applications.mock_adapter import _include_question_shape
 from services.applications.preflight import (
@@ -266,6 +266,8 @@ class DynamicFieldsSupportingSelection136Tests(unittest.TestCase):
             "mappings": [
                 row("name", "Name", {"profile_paths": [name_target]}),
                 row("resume", "Resume", {"document_kinds": ["resume"]}),
+                row("cover-letter", "Cover letter",
+                    {"document_kinds": ["cover-letter"]}),
                 row("application-id", "Application ID",
                     {"application_context": ["application_id"]}),
             ],
@@ -1339,6 +1341,196 @@ class DynamicFieldsSupportingSelection136Tests(unittest.TestCase):
         )
         self.assertEqual(repaired.status_code, 200, repaired.text)
         self.assertEqual(repaired.json()["fingerprint"], refreshed_fingerprint)
+
+    def test_reviewed_same_version_predecessor_superseded_by_new_validated_revision(self):
+        support = self._upload_support("reviewed-predecessor")
+        self.assertEqual(self._select_support(
+            [support["revision_id"]], "support-reviewed-predecessor",
+        ).status_code, 200)
+        # An older form confirmation/preflight remains open in the audit trail.
+        old_preflight = self._persist_legacy_report(
+            self._legacy_document_context_report(name_target="name"),
+        )
+        old_ready = self.client.get(self.fields_url)
+        self.assertEqual(old_ready.status_code, 200, old_ready.text)
+        old_fingerprint = old_ready.json()["fingerprint"]
+
+        application = self.store.application(self.application_id)
+        profile = self.store.profile("fixture")
+        job_response = self.client.get(
+            f"/jobs/{application['job_id']}", params={"profile_id": "fixture"},
+        )
+        self.assertEqual(job_response.status_code, 200, job_response.text)
+        job_fingerprint = job_response.json()["cover_letter_preview_fingerprint"]
+        preview = self.client.post(
+            f"/profiles/fixture/jobs/{application['job_id']}/cover-letter-preview",
+            json={
+                "expected_profile_version": profile["version"],
+                "expected_job_fingerprint": job_fingerprint,
+                "style": "warm",
+                "length": "concise",
+            },
+        )
+        self.assertEqual(preview.status_code, 200, preview.text)
+        preview_text = preview.json()["preview_text"]
+        approved = self.client.post(
+            f"/profiles/fixture/applications/{self.application_id}/cover-letter-reviews",
+            json={
+                "expected_profile_version": profile["version"],
+                "expected_job_fingerprint": job_fingerprint,
+                "expected_base_document_version": application["document_version"],
+                "style": "warm",
+                "length": "concise",
+                "preview_sha256": hashlib.sha256(
+                    preview_text.encode("utf-8"),
+                ).hexdigest(),
+                "request_id": "issue-136-reviewed-predecessor",
+            },
+        )
+        self.assertEqual(approved.status_code, 201, approved.text)
+        reviewed = approved.json()
+        self.assertEqual(reviewed["version"], application["document_version"] + 1)
+        archived_predecessor = self.client.post(
+            f"/profiles/fixture/document-library/{reviewed['document_id']}/archive",
+            headers={"Idempotency-Key": "archive-reviewed-predecessor"},
+        )
+        self.assertEqual(
+            archived_predecessor.status_code, 200, archived_predecessor.text,
+        )
+
+        current_profile = deepcopy(profile)
+        current_profile["facts"] = [{
+            "id": row.get("fact_id", row["id"]),
+            "kind": row.get("kind", "skill"),
+            "text": row["text"],
+            "source": row["source"],
+            "verified": row["verified"],
+            "user_approved": row["user_approved"],
+            "confidence": row["confidence"],
+        } for row in profile.get("facts", [])] + [{
+            "id": "reviewed-supersession-fact",
+            "kind": "skill",
+            "text": "Rust",
+            "source": "issue 136 synthetic fixture",
+            "verified": True,
+            "user_approved": True,
+            "confidence": 95,
+        }]
+        new_profile_version = self.store.save_profile(current_profile)
+        self.assertNotEqual(new_profile_version, profile["version"])
+        self._reopen()
+        base = self.store.application(self.application_id)
+        reprepared = self.client.post(
+            f"/profiles/fixture/applications/{self.application_id}/reprepare",
+            json={
+                "expected_document_version": base["document_version"],
+                "expected_application_profile_version": base["profile_version"],
+                "expected_profile_version": new_profile_version,
+                "expected_state": base["state"],
+            },
+        )
+        self.assertEqual(reprepared.status_code, 200, reprepared.text)
+        repaired = self.store.application(self.application_id)
+        self.assertEqual(repaired["profile_version"], new_profile_version)
+        self.assertEqual(
+            repaired["document_version"], application["document_version"] + 1,
+        )
+        with self.store.engine.connect() as connection:
+            cover_rows = [dict(row) for row in connection.execute(select(m.documents).where(
+                m.documents.c.application_id == self.application_id,
+                m.documents.c.kind == "cover-letter",
+                m.documents.c.version == repaired["document_version"],
+            )).mappings()]
+        expected_cover_id = identity(
+            self.application_id, "cover-letter", repaired["document_version"],
+        )
+        replacement_cover = next(
+            row for row in cover_rows if row["id"] == expected_cover_id
+        )
+        self.assertEqual(len(cover_rows), 2)
+        self.assertEqual(
+            {row["id"] for row in cover_rows},
+            {expected_cover_id, reviewed["document_id"]},
+        )
+        self.assertEqual(
+            replacement_cover["id"],
+            expected_cover_id,
+        )
+        self.assertEqual(
+            replacement_cover["profile_version"], new_profile_version,
+        )
+        predecessor = self.client.get(
+            "/profiles/fixture/document-library",
+            params={"include_archived": True},
+        )
+        self.assertEqual(predecessor.status_code, 200, predecessor.text)
+        archived_row = next(
+            row for row in predecessor.json()["generated"]
+            if row["id"] == reviewed["document_id"]
+        )
+        self.assertTrue(archived_row["archived"])
+
+        refreshed_preflight = self._persist_legacy_report(
+            self._legacy_document_context_report(name_target="email"),
+        )
+        self.assertNotEqual(
+            refreshed_preflight["event_id"], old_preflight["event_id"],
+        )
+        before_views = self._progress()
+        stale = self.client.get(
+            self.fields_url,
+            params={"expected_fingerprint": old_fingerprint},
+        )
+        self.assertEqual(stale.status_code, 409, stale.text)
+        self.assertEqual(
+            stale.json()["detail"]["code"], "DYNAMIC_FIELDS_STALE",
+        )
+        refreshed = self.client.get(self.fields_url)
+        self.assertEqual(refreshed.status_code, 200, refreshed.text)
+        refreshed_json = refreshed.json()
+        self.assertNotEqual(
+            refreshed_json.get("status"), "REVIEW_REQUIRED",
+        )
+        refreshed_fingerprint = refreshed_json["fingerprint"]
+        self.assertNotEqual(refreshed_fingerprint, old_fingerprint)
+        self.assertEqual(
+            self.client.get(
+                self.fields_url,
+                params={"expected_fingerprint": refreshed_fingerprint},
+            ).json(),
+            refreshed_json,
+        )
+        self.assertEqual(self._progress(), before_views)
+
+        self._reopen()
+        self.assertEqual(
+            self.client.get(
+                self.fields_url,
+                params={"expected_fingerprint": old_fingerprint},
+            ).status_code,
+            409,
+        )
+        reopened = self.client.get(
+            self.fields_url,
+            params={"expected_fingerprint": refreshed_fingerprint},
+        )
+        self.assertEqual(reopened.status_code, 200, reopened.text)
+        self.assertEqual(reopened.json(), refreshed_json)
+        self.assertEqual(self._progress(), before_views)
+        self.assertEqual(
+            self.client.get(self.support_url).json()["selected_revision_ids"],
+            [support["revision_id"]],
+        )
+        self.assertEqual(
+            [row["id"] for row in before_views["preflights"]],
+            [old_preflight["event_id"], refreshed_preflight["event_id"]],
+        )
+        stored_old = before_views["preflights"][0]["payload"]
+        for key in ("result", "profile_version", "document_version",
+                    "route_id", "metadata_fingerprint", "mappings"):
+            self.assertEqual(stored_old.get(key), old_preflight.get(key))
+        self.assertEqual(before_views["attempts"], 0)
+        self.assertEqual(before_views["operations"], 0)
 
 
 if __name__ == "__main__":
