@@ -421,6 +421,67 @@ def _recover_saved_strategy_decision(
             ).where(m.company_sources.c.id == source_id)).mappings().one_or_none()
             return dict(row) if row is not None else None
 
+        def terminal_route_supported(source):
+            provider = source.get("provider")
+            provider = (
+                provider.strip().casefold()
+                if isinstance(provider, str) else None
+            )
+            strategy = source.get("collection_strategy")
+            strategy = strategy.strip().upper() if isinstance(strategy, str) else None
+            if strategy in {"API", "PUBLIC_API"}:
+                contract = public_ats_provider_contract(provider)
+                if contract is None:
+                    return False
+                collector_id = source.get("collector_source_id")
+                if collector_id:
+                    collector = connection.execute(select(
+                        m.job_sources.c.enabled,
+                        m.job_sources.c.provider,
+                        m.job_sources.c.tenant,
+                        m.job_sources.c.strategy,
+                    ).where(
+                        m.job_sources.c.id == collector_id,
+                    )).mappings().one_or_none()
+                    if (collector is None or not collector["enabled"]
+                            or collector["provider"] != provider
+                            or collector["tenant"] != source.get("tenant")
+                            or collector["strategy"] != "API"):
+                        return False
+                try:
+                    from services.discovery.sources.registry import (
+                        DEFAULT_SOURCE_ADAPTER_REGISTRY,
+                    )
+                    endpoint = contract.build_endpoint(
+                        source.get("tenant"), DEFAULT_SOURCE_ADAPTER_REGISTRY,
+                    )
+                except (ValueError, TypeError, KeyError):
+                    return False
+                return source.get("endpoint") == endpoint
+            if strategy == "BROWSER":
+                return provider == "browser"
+            if strategy == "ACCESSIBILITY":
+                return provider == "accessibility"
+            if strategy in {
+                "FEED", "RSS", "PUBLIC_JSON", "STRUCTURED_JSON",
+                "PUBLIC_HTML", "HTML", "SEARCH_PAGE",
+            }:
+                if source.get("collector_source_id"):
+                    return False
+                if source.get("tenant") != source.get("company_id"):
+                    return False
+                if provider == "rss" and strategy in {"RSS", "FEED"}:
+                    return True
+                if provider == "json_feed" and strategy in {
+                    "PUBLIC_JSON", "STRUCTURED_JSON", "FEED",
+                }:
+                    return True
+                if provider == "structured_html" and strategy in {
+                    "PUBLIC_HTML", "HTML", "SEARCH_PAGE",
+                }:
+                    return source.get("endpoint") == source.get("career_url")
+            return False
+
         def approval_rows(source_id):
             return connection.execute(select(m.audit.c.payload).where(
                 m.audit.c.entity_id == source_id,
@@ -513,9 +574,14 @@ def _recover_saved_strategy_decision(
                 return None, "invalid"
             ranked = []
             for terminal in terminals:
-                decision = saved_decision_from_source_metadata(
-                    terminal, confirmed_source=terminal,
-                )
+                if not terminal_route_supported(terminal):
+                    continue
+                try:
+                    decision = saved_decision_from_source_metadata(
+                        terminal, confirmed_source=terminal,
+                    )
+                except ValueError:
+                    continue
                 if decision is None:
                     continue
                 selected = decision.get("selected") or {}
