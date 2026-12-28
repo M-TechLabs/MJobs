@@ -462,7 +462,12 @@ def consume_receipt(root, run_id, nonce, expected, *, clock=None):
         except OSError:
             if claimed and not replaced:
                 cleaned=False
-                if marker_identity is not None:
+                ready_preserved=False
+                try:
+                    ready_preserved=ready.exists() and ready.is_file() and not _link(ready)
+                except OSError:
+                    ready_preserved=False
+                if ready_preserved and marker_identity is not None:
                     try:
                         info=consumed.lstat()
                         if (stat.S_ISREG(info.st_mode) and info.st_size==0
@@ -477,7 +482,7 @@ def consume_receipt(root, run_id, nonce, expected, *, clock=None):
                             cleaned=True
                     except OSError:
                         cleaned=False
-                if cleaned and ready.exists():
+                if cleaned:
                     raise _ReceiptInterruptedRefusal(
                         'Migration authorization consumption interrupted before ready replacement; retry is safe') from None
                 raise _ReceiptFailClosedRefusal(

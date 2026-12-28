@@ -494,6 +494,67 @@ class MigrationPolicyTests(unittest.TestCase):
                 self.assertTrue((child/'receipt.consumed').is_file())
                 self.assertFalse((child/'receipt.consumed').stat().st_size)
 
+    def test_interrupted_consumption_cleanup_keeps_marker_when_ready_metadata_unavailable(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root,run_id,nonce,expected,child=self._receipt_fixture(directory)
+            archive=root/'prior-valid-archive'; archive.write_bytes(b'preserved prior archive bytes')
+            real_exists=Path.exists; ready_checks=[0]
+            def exists(path,*args,**kwargs):
+                if path.name=='receipt.ready':
+                    ready_checks[0]+=1
+                    if ready_checks[0]==1:
+                        raise OSError('synthetic ready metadata unavailable')
+                return real_exists(path,*args,**kwargs)
+            with patch.object(guard,'require_private_run'), \
+                    patch.object(guard.os,'replace',
+                        side_effect=OSError('synthetic replace failure after marker')), \
+                    patch.object(Path,'exists',exists):
+                with self.assertRaises(guard.MigrationRefused) as caught:
+                    guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+                self.assertEqual(str(caught.exception),
+                    'Migration authorization consumption interrupted; marker cleanup or ownership '
+                    'check failed; preserve the archive and inspect the migration run')
+                self.assertTrue((child/'receipt.consumed').is_file())
+                self.assertEqual((child/'receipt.consumed').stat().st_size,0)
+                self.assertTrue((child/'receipt.ready').is_file())
+                self.assertEqual(archive.read_bytes(),b'preserved prior archive bytes')
+                with self.assertRaisesRegex(guard.MigrationRefused,
+                        'interrupted marker remains with ready receipt preserved'):
+                    guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+            with patch.object(guard,'require_private_run'):
+                with self.assertRaisesRegex(guard.MigrationRefused,
+                        'interrupted marker remains with ready receipt preserved'):
+                    guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+            self.assertTrue((child/'receipt.ready').is_file())
+            self.assertTrue((child/'receipt.consumed').is_file())
+            self.assertEqual((child/'receipt.consumed').stat().st_size,0)
+            self.assertEqual(archive.read_bytes(),b'preserved prior archive bytes')
+
+    def test_interrupted_consumption_cleanup_keeps_marker_when_ready_is_missing(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root,run_id,nonce,expected,child=self._receipt_fixture(directory)
+            archive=root/'prior-valid-archive'; archive.write_bytes(b'preserved prior archive bytes')
+            def replace(source,destination):
+                Path(source).unlink()
+                raise OSError('synthetic replace failure after ready vanished')
+            with patch.object(guard,'require_private_run'), \
+                    patch.object(guard.os,'replace',side_effect=replace):
+                with self.assertRaises(guard.MigrationRefused) as caught:
+                    guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+                self.assertEqual(str(caught.exception),
+                    'Migration authorization consumption interrupted; marker cleanup or ownership '
+                    'check failed; preserve the archive and inspect the migration run')
+                self.assertTrue((child/'receipt.consumed').is_file())
+                self.assertEqual((child/'receipt.consumed').stat().st_size,0)
+                self.assertFalse((child/'receipt.ready').exists())
+                self.assertEqual(archive.read_bytes(),b'preserved prior archive bytes')
+                with self.assertRaisesRegex(guard.MigrationRefused,
+                        'interrupted marker remains without ready receipt'):
+                    guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+                self.assertTrue((child/'receipt.consumed').is_file())
+                self.assertEqual((child/'receipt.consumed').stat().st_size,0)
+            self.assertEqual(archive.read_bytes(),b'preserved prior archive bytes')
+
     def test_interrupted_consumption_replaced_marker_is_not_deleted(self):
         for replacement in ('nonempty','empty_new_identity'):
             with self.subTest(replacement=replacement), \
@@ -731,6 +792,7 @@ class OfflineSequenceTests(unittest.TestCase):
         markers={'pending':False,'ready':False,'consumed':False}
         withdraw_calls=[0]
         inspect_calls=[0]
+        metadata_calls=[0]
         nodes={}
         def set_node(name,*,mode=None,uid=10001,links=1):
             nodes[name]={'mode':stat.S_IFREG|0o600 if mode is None else mode,
@@ -783,7 +845,8 @@ class OfflineSequenceTests(unittest.TestCase):
                                'publish_conflict_race_ready_consumed',
                                'ready_changes_type_before_withdraw',
                                'ready_changes_ownership_before_withdraw','metadata_delayed',
-                               'withdraw_fails_then_marker_unsafe'):
+                               'withdraw_fails_then_marker_unsafe',
+                               'metadata_unavailable_once_after_failed_withdrawal'):
                     raise host.backup.BackupError('synthetic lost publish response')
                 if failure=='publish_interrupted':
                     raise KeyboardInterrupt('synthetic interruption during publication')
@@ -792,7 +855,8 @@ class OfflineSequenceTests(unittest.TestCase):
                 if failure=='withdraw_fails_then_marker_unsafe':
                     set_node('receipt.ready',mode=stat.S_IFDIR|0o700,links=2)
                     raise host.backup.BackupError('synthetic withdrawal failure')
-                if failure in ('withdraw_failed','withdraw_failed_indeterminate'):
+                if failure in ('withdraw_failed','withdraw_failed_indeterminate',
+                               'metadata_unavailable_once_after_failed_withdrawal'):
                     raise host.backup.BackupError('synthetic withdrawal failure')
                 if not markers['ready']:
                     raise host.backup.BackupError('synthetic withdrawal has no ready marker')
@@ -837,6 +901,10 @@ class OfflineSequenceTests(unittest.TestCase):
             if action=='Inspect unpublished migration authorization metadata':
                 if failure=='metadata_delayed':
                     raise host.backup.BackupError('synthetic marker metadata delayed')
+                if failure=='metadata_unavailable_once_after_failed_withdrawal':
+                    metadata_calls[0]+=1
+                    if metadata_calls[0]==2:
+                        raise host.backup.BackupError('synthetic marker metadata briefly unavailable')
                 name=args[-1].rsplit('/',1)[-1]
                 if name not in nodes:
                     raise host.backup.BackupError('synthetic marker metadata unavailable')
@@ -1429,6 +1497,44 @@ class OfflineSequenceTests(unittest.TestCase):
             self.assertEqual(events.count('Inspect unpublished migration authorization'),2)
             self.assertEqual(events.count(
                 'Inspect unpublished migration authorization metadata'),1)
+            self.assertEqual(markers,{'pending':False,'ready':True,'consumed':False})
+            run_dirs=[path for path in (root/'volume').iterdir() if path.is_dir()]
+            self.assertEqual(len(run_dirs),1)
+            run=run_dirs[0]
+            ready_bytes=(run/'receipt.ready').read_bytes()
+            before={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                    for path in archive.rglob('*') if path.is_file()}
+            retry_events,retry_archive,_,retry_markers=self.exercise(
+                root,archive_name='retry-archive',capture_error=True,capture_state=True)
+            after={path.relative_to(archive).as_posix():hashlib.sha256(path.read_bytes()).hexdigest()
+                   for path in archive.rglob('*') if path.is_file()}
+            self.assertEqual(before,after)
+            self.assertEqual(retry_events.count('launch'),1)
+            self.assertEqual(retry_markers,{'pending':False,'ready':True,'consumed':False})
+            self.assertTrue(retry_archive.is_dir())
+            self.assertEqual((run/'receipt.ready').read_bytes(),ready_bytes)
+            self.assertFalse((run/'receipt.pending').exists())
+            self.assertEqual(list(root.glob('.migration-snapshot-*')),[])
+
+    def test_brief_metadata_unavailability_after_failed_withdrawal_blocks_retry_mutation(self):
+        from cli import guarded_migration as host
+        with tempfile.TemporaryDirectory() as directory:
+            root=Path(directory)
+            events,archive,error,markers=self.exercise(
+                root,failure='metadata_unavailable_once_after_failed_withdrawal',
+                capture_error=True,capture_state=True)
+            self.assertIsInstance(error,host.guard.MigrationRefused)
+            self.assertEqual(str(error),
+                'Migration authorization handoff was interrupted before launch; marker metadata '
+                'could not be verified; preserve the archive and inspect the migration run')
+            self.assertNotIn(str(root),str(error))
+            self.assertNotIn('synthetic',str(error))
+            self.assertNotIn('launch',events)
+            self.assertIn('Publish one-use migration authorization',events)
+            self.assertEqual(events.count('Withdraw unpublished migration authorization'),1)
+            self.assertEqual(events.count('Inspect unpublished migration authorization'),4)
+            self.assertEqual(events.count(
+                'Inspect unpublished migration authorization metadata'),2)
             self.assertEqual(markers,{'pending':False,'ready':True,'consumed':False})
             run_dirs=[path for path in (root/'volume').iterdir() if path.is_dir()]
             self.assertEqual(len(run_dirs),1)
