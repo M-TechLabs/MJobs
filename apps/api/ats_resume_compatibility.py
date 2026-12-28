@@ -35,6 +35,7 @@ def create_ats_resume_compatibility_router(store, output_dir: str | Path) -> API
         ats_provider: str | None = Query(default=None, max_length=64),
         ats_profile_id: str | None = Query(default=None, max_length=128),
         as_of: str | None = Query(default=None),
+        application_id: str | None = Query(default=None, max_length=128),
     ):
         try:
             return evaluate_document_compatibility(
@@ -46,6 +47,7 @@ def create_ats_resume_compatibility_router(store, output_dir: str | Path) -> API
                 ats_provider=ats_provider,
                 ats_profile_id=ats_profile_id,
                 as_of=as_of,
+                application_id=application_id,
             )
         except AtsCompatibilityRegistryError as error:
             raise _http_error(error) from None
