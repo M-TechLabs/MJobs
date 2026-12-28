@@ -321,8 +321,8 @@ def _current_application_attention_times(store, profile_id: str, profile_version
     Use the canonical review-queue blocker contract: persisted application state,
     the latest current question preflight, and current document validation. Rank
     state transitions and preflights first so stale or superseded records never
-    resurrect an older attention item. The current application row supplies the
-    authoritative profile/job scope.
+    resurrect an older attention item. The current profile-version application
+    row supplies the authoritative profile/job scope.
     """
     if not job_ids:
         return {}
@@ -340,6 +340,7 @@ def _current_application_attention_times(store, profile_id: str, profile_version
             applications.c.document_version,
         ).where(
             applications.c.profile_id == profile_id,
+            applications.c.profile_version == profile_version,
             applications.c.job_id.in_(job_ids),
         )).mappings().all()
         active = [row for row in application_rows if row["state"] not in TERMINAL_STATES]

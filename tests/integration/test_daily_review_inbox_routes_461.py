@@ -2648,6 +2648,185 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(self._read_state(), before_read)
         self._assert_no_application_or_operation_side_effect()
 
+    def test_removed_job_replay_is_isolated_from_other_profile_request_identity(self):
+        version_a = self.store.profile("profile-a")["version"]
+        reviewed_a = self._decision(
+            "profile-a", status="REVIEWED", request_id="shared-request-identity",
+            profile_version=version_a, job_id="job-1",
+        )
+        self.assertEqual(reviewed_a.status_code, 200, reviewed_a.text)
+        self._add_match_event_job(
+            "job-2", "Profile B Only Role", matched_at="2026-12-14T15:30:00+00:00",
+        )
+        version_b = self.store.profile("profile-b")["version"]
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.delete().where(
+                m.matches.c.job_id == "job-2", m.matches.c.profile_id == "profile-a",
+            ))
+            connection.execute(m.matches.insert(), {
+                "id": "match-profile-b-job-2", "job_id": "job-2",
+                "profile_id": "profile-b", "profile_version": version_b,
+                "score": 85, "missing": ["salary not provided"],
+                "components": {"matched": ["Python matches approved evidence"]},
+            })
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-b",
+                                "job-2", version_b),
+                "entity_id": "profile-b", "action": "MATCH_SCORED",
+                "payload": {"job_id": "job-2", "profile_version": version_b},
+                "timestamp": "2026-12-14T15:30:00+00:00",
+            })
+
+        current_time = [datetime(2026, 12, 15, 12, 0, tzinfo=timezone.utc)]
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(self.database_url)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.delete().where(m.matches.c.job_id == "job-1"))
+            connection.execute(m.postings.delete().where(m.postings.c.job_id == "job-1"))
+            connection.execute(m.routes.delete().where(m.routes.c.job_id == "job-1"))
+            connection.execute(m.jobs.delete().where(m.jobs.c.id == "job-1"))
+        app = FastAPI()
+        app.include_router(create_daily_review_inbox_router(
+            self.store, clock=lambda: current_time[0],
+        ))
+        self.client = TestClient(app)
+
+        cutoff_a = self._get("profile-a")
+        self.assertEqual(cutoff_a.status_code, 200, cutoff_a.text)
+        self.assertEqual(cutoff_a.json()["cutoff_end"], "2026-12-15T06:00:00+00:00")
+        self.assertEqual(cutoff_a.json()["items"], [])
+        replay_a = self._decision(
+            "profile-a", status="REVIEWED", request_id="shared-request-identity",
+            profile_version=version_a, job_id="job-1",
+        )
+        self.assertEqual(replay_a.status_code, 200, replay_a.text)
+        self.assertEqual(replay_a.json(), reviewed_a.json())
+        profile_b_day1 = self.client.get("/profiles/profile-b/daily-review-inbox", params={
+            "day": DAY, "timezone": ZONE, "limit": 25,
+        })
+        self.assertEqual(profile_b_day1.status_code, 200, profile_b_day1.text)
+        self.assertEqual(
+            [item["job_id"] for item in profile_b_day1.json()["items"]], ["job-2"],
+        )
+        reviewed_b = self._decision(
+            "profile-b", status="REVIEWED", request_id="shared-request-identity",
+            profile_version=version_b, job_id="job-2",
+        )
+        self.assertEqual(reviewed_b.status_code, 200, reviewed_b.text)
+        self.assertEqual(reviewed_b.json()["status"], "REVIEWED")
+        conflict_b = self._decision(
+            "profile-b", status="SNOOZED", request_id="shared-request-identity",
+            profile_version=version_b, job_id="job-2",
+            snooze_until="2026-12-15T06:00:00Z",
+        )
+        self.assertEqual(conflict_b.status_code, 409, conflict_b.text)
+        self.assertEqual(
+            conflict_b.json()["detail"]["code"], "DAILY_REVIEW_REQUEST_CONFLICT",
+        )
+        new_b = self._decision(
+            "profile-b", status="REVIEWED", request_id="profile-b-new-request",
+            profile_version=version_b, job_id="job-2",
+        )
+        self.assertEqual(new_b.status_code, 404, new_b.text)
+        self.assertEqual(
+            new_b.json()["detail"]["code"], "DAILY_REVIEW_JOB_NOT_SELECTED",
+        )
+        replay_b = self._decision(
+            "profile-b", status="REVIEWED", request_id="shared-request-identity",
+            profile_version=version_b, job_id="job-2",
+        )
+        self.assertEqual(replay_b.status_code, 200, replay_b.text)
+        self.assertEqual(replay_b.json(), reviewed_b.json())
+        replay_a_again = self._decision(
+            "profile-a", status="REVIEWED", request_id="shared-request-identity",
+            profile_version=version_a, job_id="job-1",
+        )
+        self.assertEqual(replay_a_again.status_code, 200, replay_a_again.text)
+        self.assertEqual(replay_a_again.json(), reviewed_a.json())
+        events = self._decision_event_state()
+        self.assertEqual(len(events), 2)
+        self.assertEqual(
+            {row[1] for row in events},
+            {
+                identity("daily-review-inbox", "profile-a", "job-1"),
+                identity("daily-review-inbox", "profile-b", "job-2"),
+            },
+        )
+        profile_b_day1_after = self.client.get(
+            "/profiles/profile-b/daily-review-inbox", params={
+                "day": DAY, "timezone": ZONE, "limit": 25,
+            },
+        )
+        self.assertEqual(profile_b_day1_after.json()["items"], [])
+        self._assert_no_application_or_operation_side_effect()
+
+    def test_old_profile_version_application_state_does_not_resurrect_attention(self):
+        old_version = self.store.profile("profile-a")["version"]
+        self._add_match_event_job(
+            "job-old-version", "Old Version Role",
+            matched_at="2026-12-14T15:10:00+00:00",
+        )
+        self._create_application(
+            "profile-a", "job-old-version", "application-old-version",
+        )
+        self._transition_to(
+            "application-old-version", "AUTH_REQUIRED", "AUTH_REQUIRED",
+            datetime(2026, 12, 14, 18, 30, tzinfo=timezone.utc),
+        )
+        changed = dict(self.store.profile("profile-a"))
+        changed["name"] = "Fixture A changed"
+        changed["facts"] = list(changed.get("facts") or []) + [{
+            "id": "extra-rust", "text": "Rust", "kind": "skill", "source": "user",
+            "verified": True, "user_approved": True, "confidence": 100,
+        }]
+        self.store.save_profile(changed)
+        current_version = self.store.profile("profile-a")["version"]
+        self.assertNotEqual(old_version, current_version)
+
+        self._add_match_event_job(
+            "job-current-version", "Current Version Role",
+            matched_at="2026-12-14T15:20:00+00:00",
+        )
+        self._create_application(
+            "profile-a", "job-current-version", "application-current-version",
+        )
+        self._transition_to(
+            "application-current-version", "AUTH_REQUIRED", "AUTH_REQUIRED",
+            datetime(2026, 12, 14, 18, 40, tzinfo=timezone.utc),
+        )
+        with self.store.engine.begin() as connection:
+            connection.execute(m.matches.insert(), {
+                "id": "match-profile-a-job-old-version-current",
+                "job_id": "job-old-version", "profile_id": "profile-a",
+                "profile_version": current_version, "score": 75, "missing": [],
+                "components": {"matched": ["Python"]},
+            })
+            connection.execute(m.audit.insert(), {
+                "id": identity(
+                    "profile-audit", "MATCH_SCORED", "profile-a",
+                    "job-old-version", current_version,
+                ),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {
+                    "job_id": "job-old-version",
+                    "profile_version": current_version,
+                },
+                "timestamp": "2026-12-14T15:30:00+00:00",
+            })
+
+        before_read = self._read_state()
+        response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        items = {item["job_id"]: item for item in response.json()["items"]}
+        self.assertEqual(set(items), {"job-old-version", "job-current-version"})
+        self.assertEqual(items["job-old-version"]["kind"], "NEW_MATCH")
+        self.assertEqual(
+            items["job-old-version"]["event_at"], "2026-12-14T15:30:00+00:00",
+        )
+        self.assertEqual(items["job-current-version"]["kind"], "ATTENTION")
+        self.assertEqual(self._read_state(), before_read)
+
 
 if __name__ == "__main__":
     unittest.main()
