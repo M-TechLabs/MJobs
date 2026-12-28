@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from services.applications import controlled_dry_run as fixture_flow
@@ -188,15 +188,26 @@ class SupportingDocumentUploadContractTests(unittest.TestCase):
     def test_selected_supporting_revision_does_not_leak_to_another_job(self):
         first_bytes = b"Synthetic supporting evidence for the first job only."
         first = self._upload(first_bytes).json()
-        selection_url = (
-            f"/profiles/fixture/applications/{self.application_id}/supporting-documents"
-        )
+        selection_url = self.path() + "/supporting-documents"
         selected = self.client.put(selection_url, json={
             "revision_ids": [first["revision_id"]],
             "request_id": "synthetic-mj134-first-job-selection",
         })
         self.assertEqual(selected.status_code, 200, selected.text)
         self.assertEqual(selected.json()["selected_revision_ids"], [first["revision_id"]])
+
+        source_preview = fixture_flow.preview(self.store, "fixture", self.application_id)
+        self.assertEqual(
+            [item["revision_id"] for item in source_preview["supporting_documents"]],
+            [first["revision_id"]],
+        )
+        _, source_supporting = fixture_flow._snapshots(
+            self.store, self.root, source_preview,
+        )
+        self.assertEqual(
+            [(item.document_id, item.content) for item in source_supporting],
+            [(first["revision_id"], first_bytes)],
+        )
 
         other_job = next(job for job in self.store.jobs("fixture")
                          if job["id"] != self.job_id)
@@ -212,7 +223,8 @@ class SupportingDocumentUploadContractTests(unittest.TestCase):
                 url="https://boards.greenhouse.io/example/jobs/67890",
             ))
         other_url = (
-            f"/profiles/fixture/applications/{other_application}/supporting-documents"
+            f"/profiles/fixture/applications/{other_application}"
+            "/controlled-dry-run/supporting-documents"
         )
         other_selection = self.client.get(other_url)
         self.assertEqual(other_selection.status_code, 200, other_selection.text)
@@ -223,8 +235,23 @@ class SupportingDocumentUploadContractTests(unittest.TestCase):
         )
 
         other_preview = fixture_flow.preview(self.store, "fixture", other_application)
+        self.assertEqual(other_preview["supporting_documents"], [])
         _, other_supporting = fixture_flow._snapshots(self.store, self.root, other_preview)
         self.assertEqual(other_supporting, [])
+
+        with self.store.engine.connect() as connection:
+            events = connection.execute(select(
+                m.audit.c.entity_id, m.audit.c.payload,
+            ).where(
+                m.audit.c.action == "APPLICATION_FIXTURE_SUPPORTING_DOCUMENTS_SELECTED",
+                m.audit.c.entity_id.in_([self.application_id, other_application]),
+            )).mappings().all()
+        self.assertEqual(
+            [(event["entity_id"], event["payload"]["job_id"],
+              [item["revision_id"] for item in event["payload"]["items"]])
+             for event in events],
+            [(self.application_id, self.job_id, [first["revision_id"]])],
+        )
 
     def test_archived_selected_revision_blocks_controlled_run_before_queue(self):
         route_id = self.store.application(self.application_id)["route_id"]
