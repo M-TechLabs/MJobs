@@ -508,25 +508,41 @@ def _committed_match_result(connection, handoff, entry, observed_operation):
     if not _validate_started_lineage(
             connection, handoff, entry, observed_operation):
         return False
-    latest_started = connection.execute(select(m.audit.c.payload).where(
+    other_started = connection.execute(select(
+        m.audit.c.payload, m.audit.c.timestamp,
+    ).where(
         m.audit.c.action == MATCH_HANDOFF_STARTED_ACTION,
         m.audit.c.payload["profile_id"].as_string() == handoff["profile_id"],
         m.audit.c.payload["profile_version"].as_string()
         == handoff["profile_version"],
     ).order_by(
-        m.audit.c.timestamp.desc(), m.audit.c.id.desc(),
-    ).limit(1)).scalar_one_or_none()
-    if (not isinstance(latest_started, dict)
-            or latest_started.get("handoff_id") != handoff["handoff_id"]
-            or latest_started.get("sequence") != payload["sequence"]):
-        return False
-    audit = connection.execute(select(m.audit.c.id).where(
+        m.audit.c.timestamp.asc(), m.audit.c.id.asc(),
+    )).mappings()
+    next_other_started = None
+    for row in other_started:
+        other_payload = row["payload"]
+        timestamp = row["timestamp"]
+        if (not isinstance(other_payload, dict)
+                or not isinstance(timestamp, str) or not timestamp):
+            return False
+        if other_payload.get("handoff_id") == handoff["handoff_id"]:
+            continue
+        if timestamp > entry["timestamp"] and (
+                next_other_started is None
+                or timestamp < next_other_started):
+            next_other_started = timestamp
+    audit_query = select(m.audit.c.id).where(
         m.audit.c.entity_id == handoff["profile_id"],
         m.audit.c.action == "MATCHES_RECALCULATED",
         m.audit.c.payload["profile_version"].as_string()
         == handoff["profile_version"],
         m.audit.c.timestamp >= entry["timestamp"],
-    ).limit(1)).first()
+    )
+    if next_other_started is not None:
+        audit_query = audit_query.where(
+            m.audit.c.timestamp < next_other_started,
+        )
+    audit = connection.execute(audit_query.limit(1)).first()
     if audit is None:
         return False
     existing_job_ids, matched_job_ids, digest = _candidate_match_state(
