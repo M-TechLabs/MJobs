@@ -1293,6 +1293,14 @@ class ReviewedKnownSourceBrokenRecovery57Tests(unittest.TestCase):
             receipts = [row for row in self._audits("COMPANY_SOURCE_DISCOVERED")
                         if row["payload"].get("discovery_operation_id") == operation["id"]]
             self.assertEqual(len(receipts), 1)
+            recovered_receipt = receipts[0]["payload"]
+            self.assertEqual(
+                recovered_receipt["discovery_method"], "USER_CONFIRMED_ATS_BOARD",
+            )
+            self.assertFalse(recovered_receipt["independent_verification"])
+            self.assertEqual(
+                recovered_receipt["discovery_authorization"], "KNOWN_SOURCE_BROKEN",
+            )
 
         forbidden = []
 

@@ -770,11 +770,20 @@ def _validate_authorization(connection, store, operation, *, lock=False):
                 or type(source_authorization["revision"]) is not int
                 or source_authorization["revision"] < 1):
             raise ValueError("DISCOVERY_AUTHORIZATION_CHANGED")
+    # The recovered source keeps the live reviewed identity basis: a
+    # user-confirmed domain was not independently verified by discovery, so
+    # its enrollment receipt must carry the reviewed-enrollment method and
+    # verification flag rather than an official-board verification claim.
+    reviewed_identity = source_authorization is not None
     receipt = {
         "company_source_id": bound["id"], "provider": bound["provider"],
         "tenant": bound["tenant"], "careers_url": bound["career_url"],
         "endpoint": bound["endpoint"], "collection_strategy": bound["collection_strategy"],
-        "discovery_method": "VERIFIED_OFFICIAL_ATS_BOARD", "independent_verification": True,
+        "discovery_method": (
+            "USER_CONFIRMED_ATS_BOARD" if reviewed_identity
+            else "VERIFIED_OFFICIAL_ATS_BOARD"
+        ),
+        "independent_verification": not reviewed_identity,
         "discovery_authorization": "KNOWN_SOURCE_BROKEN",
         "discovery_operation_id": operation_id,
         "source_broken_id": bound["id"], "source_broken_collector_id": collector["id"],
