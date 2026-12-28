@@ -301,6 +301,41 @@ class CompanyDiscoveryOrdinaryRecovery57Tests(unittest.TestCase):
                 with self.assertRaisesRegex(PublicFetchError, 'DISCOVERY_AUTHORIZATION_CHANGED'):
                     authorize_discovery_request(self.case.store, operation)
 
+    def test_recovered_foreign_profile_operation_is_blocked_before_discovery(self):
+        discovery, queued = self._approve_blocked_redirect()
+        request_id, operation_id = discovery['id'], queued['operation_id']
+        request_before = self._request(request_id)
+        crashed = self._run_child(_CLAIM_THEN_EXIT_CHILD, operation_id, str(self.observation_path))
+        self.assertEqual(crashed.returncode, 73, crashed.stderr)
+        running = self._operation(operation_id)
+        params = {**running['params'], 'profile_id': self.case.foreign_profile['id'],
+                  'profile_version': self.case.foreign_profile['version']}
+        with self.case.store.engine.begin() as connection:
+            before_sources = [dict(row) for row in connection.execute(
+                select(m.company_sources).order_by(m.company_sources.c.id)).mappings()]
+            before_jobs = [dict(row) for row in connection.execute(
+                select(m.jobs).order_by(m.jobs.c.id)).mappings()]
+            connection.execute(update(m.operations).where(m.operations.c.id == operation_id).values(
+                params=params, lease_expires_at=(datetime.now(timezone.utc) - timedelta(seconds=1)).isoformat()))
+        self.assertEqual(recover_expired(self.case.store), 1)
+        resumed = self._run_child(_RESUME_CHILD, operation_id, str(self.observation_path))
+        self.assertEqual(resumed.returncode, 0, resumed.stderr)
+        observation = self._observation('ordinary_resume')
+        self.assertEqual(observation['first']['status'], 'BLOCKED')
+        self.assertEqual(observation['replay']['status'], 'ALREADY_CLAIMED_OR_CAPACITY')
+        self.assertEqual(observation['requests'], [])
+        self.assertEqual(self._request(request_id), request_before)
+        blocked = self._operation(operation_id)
+        self.assertEqual(blocked['state'], 'BLOCKED')
+        self.assertEqual(blocked['error'], 'DISCOVERY_AUTHORIZATION_CHANGED')
+        with self.case.store.engine.connect() as connection:
+            self.assertEqual([dict(row) for row in connection.execute(
+                select(m.company_sources).order_by(m.company_sources.c.id)).mappings()], before_sources)
+            self.assertEqual([dict(row) for row in connection.execute(
+                select(m.jobs).order_by(m.jobs.c.id)).mappings()], before_jobs)
+            self.assertEqual(connection.execute(select(func.count()).select_from(m.audit).where(
+                m.audit.c.action == 'COMPANY_SOURCE_DISCOVERED')).scalar_one(), 0)
+
     def test_approved_request_recovers_expired_worker_lease_and_completes_once(self):
         discovery, queued = self._approve_blocked_redirect()
         request_id = discovery["id"]
