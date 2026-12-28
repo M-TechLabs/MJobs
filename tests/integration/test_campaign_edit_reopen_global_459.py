@@ -132,5 +132,28 @@ def test_edited_campaign_resumes_once_from_snapshot_under_stricter_global_limit(
         assert operation["params"]["campaign_snapshot"]["criteria"][
             "campaign_configuration"]["configuration_version"] == edited_config["configuration_version"]
         assert store.count("applications") == 0
+
+        # An edit after admission must not rewrite the durable run's lineage.
+        app = create_app(store, "http://127.0.0.1:1", tmp_path,
+                         "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
+        with TestClient(app) as client:
+            changed = client.put("/search-profiles", json={
+                "id": "a-edited-campaign", "profile_id": "fixture",
+                "name": "Later campaign", "include_titles": ["Different role"],
+            })
+            assert changed.status_code == 200, changed.text
+            current = client.get("/search-profiles/a-edited-campaign").json()
+            assert current["criteria"]["campaign_configuration"]["configuration_version"] != edited_config["configuration_version"]
+        store.engine.dispose()
+        store = Store(url)
+        app = create_app(store, "http://127.0.0.1:1", tmp_path,
+                         "redis://127.0.0.1:1/0", operation_mode="FIXTURE")
+        with TestClient(app) as client:
+            readback = client.get(f"/operations/{operation['id']}")
+            assert readback.status_code == 200, readback.text
+            params = readback.json()["params"]
+            assert params["profile_version"] == profile_version
+            assert params["campaign_snapshot"] == operation["params"]["campaign_snapshot"]
+            assert params["campaign_snapshot"]["criteria"]["campaign_configuration"]["configuration_version"] == edited_config["configuration_version"]
     finally:
         store.engine.dispose()
