@@ -24,11 +24,11 @@
   overlap with any changed path on this branch. No force-push or history
   rewrite was used.
 - Candidate code head tested:
-  `135d305e725728fb4b01f8643ba3875c6f031689` (tree
-  `5e857b0039a9e4199bf5fff41ac2a3cc9e528505`), followed only by this
+  `e74772dbf265cbf2c624bafbc4ac7c27fa95ea43` (tree
+  `6e3c1e5937c70440dec41a063d8d3007264b4bfa`), followed only by this
   docs-only evidence record. Earlier candidate heads `9763a2a0f...`,
-  `77614746c...`, and `9aa6e5f6b...` remain preserved in history. The final
-  published head is recorded in the PR description.
+  `77614746c...`, `9aa6e5f6b...`, and `135d305e7...` remain preserved in
+  history. The final published head is recorded in the PR description.
 - Preserved prior work: the old `finishline-173-preview-followthrough`
   worktree (whose base-child commit `47fa8c361` is adopted unchanged),
   `dsh-harden-evidence-link-173`, `paced-0728-retry-173-source`,
@@ -211,6 +211,42 @@ free and 90% committed boundaries preserved).
   the runs; no full suite, Docker/WSL, live probe, exploit, browser GUI, real
   data, or nested worker was used.
 
+## Continuation visibility override and style declaration correctness (exact code head `e74772db`)
+
+- `e74772db` — `fix(discovery): preserve visible text from hidden ancestors
+  (Refs #173)`: `structured_text` previously removed an entire subtree for
+  `visibility:hidden` and matched hidden declarations with one regex, so a
+  descendant with `visibility:visible` under a `visibility:hidden` ancestor
+  was dropped even though browsers render it, last-winning/`!important`
+  declarations were not honored, and comment-like text inside quoted CSS
+  values could hide or leak content. Inline declarations now use a
+  quote/paren/comment-aware parser with CSS last-winning and `!important`
+  resolution; visibility is inherited through hidden ancestors and visible
+  overrides/siblings are retained while unreachable hidden text is removed.
+  Added inert synthetic structured-text regressions for hidden ancestors with
+  visible siblings, overridden/important declarations, and quoted/commented
+  style values, plus TestedRecruits listing regressions proving a hidden
+  ancestor cell is skipped and visible sibling content under a hidden ancestor
+  survives raw listing and normalized posting text.
+- Three new visibility/declaration regressions failed before the fix (visible
+  sibling under a hidden ancestor dropped; overridden hidden declarations
+  wrongly removed visible text; TestedRecruits hidden ancestor produced an
+  empty description) and passed after it. Exact-head focused and affected
+  group on `e74772dbf265cbf2c624bafbc4ac7c27fa95ea43`: `747 passed, 337
+  subtests passed in 22.82s`. Lock-matched focused web Vitest: `7 files passed
+  (7)`, `79 tests passed (79)` including the mounted inert posting-quote
+  fixture. Inert headless mounted browser readback
+  `tests/browser/test_third_party_job_description_rendering_173.py`:
+  `1 passed in 10.04s` with locked packages and built assets under 18.22 GiB
+  free physical and 73% committed memory. Protected
+  `prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0505-173-finish
+  -ExpectedHead e74772dbf265cbf2c624bafbc4ac7c27fa95ea43` exited 0
+  (`No broken requirements found.`); `commit_provenance --commit
+  e74772dbf265cbf2c624bafbc4ac7c27fa95ea43` PASS; `git diff --check` clean.
+  No full suite, Docker/WSL, live probe, exploit, browser GUI, real data, or
+  nested worker was used. `_HIDDEN_STYLE` remains exported unchanged for its
+  existing company-context importer.
+
 ## Remaining blocked / owner-controlled evidence (NOT_RUN)
 
 - Deployed-host authentication and authorization: complete Cloudflare Access
@@ -225,10 +261,10 @@ free and 90% committed boundaries preserved).
   deployed-host browser confirmation.
 - Hosted `CI / required`, PR CI secret scan, and independent non-author review
   on the final published head (the docs-only commit following code head
-  `135d305e725728fb4b01f8643ba3875c6f031689`) must be confirmed on that exact
+  `e74772dbf265cbf2c624bafbc4ac7c27fa95ea43`) must be confirmed on that exact
   head; the branch is updated with an ordinary non-force push only. Hosted
-  `CI / required` and the scoped fast jobs passed on the earlier head
-  `2fb45cd17ffaa6f4e669f1091f623ede6c08b576`; because code changed after that
+  `CI / required` and all scoped fast jobs passed on the earlier head
+  `16a32da4af96196f8080a2e6ace4b1069563ad72`; because code changed after that
   head, a separate non-author exact GO is required on the new final head. Full
   suites, PostgreSQL/Redis/Docker/Compose fixtures, and any separately
   requested pinned-Docker gitleaks diagnostic scan are NOT_RUN.
