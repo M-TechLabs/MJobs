@@ -282,6 +282,10 @@ pins the invariants an agent may rely on:
   `1` in both text and `--json` modes when they would be coerced; text reports
   the canonical failure reason and `--json` refuses to emit a coerced document
   with a bounded error instead of an unhandled serialization error.
+* `--json` completion rendering falls back to compact strict JSON when
+  pretty-printing deeply nested valid evidence exceeds the indentation
+  recursion budget, so one strict JSON document is still emitted and text and
+  `--json` exit codes agree for coherent partial, failed, and passed reports.
 * the ordinary execution command validates its completion report against these
   invariants and refuses inconsistent or truncated encodings with exit `1`
   while preserving exit `2` for a valid partial (`NOT_RUN`) report. Missing

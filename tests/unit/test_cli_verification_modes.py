@@ -39,6 +39,13 @@ def runtime_report():
             "deployment": {"commit": REVISION, "version": "1.0.0", "operation_mode": "PERSONAL"}}
 
 
+def deep_observation_value(depth=1200):
+    value = 0
+    for _ in range(depth):
+        value = [value]
+    return value
+
+
 def ready_payload():
     return {"status": "ready", "db_backend": "postgresql", "checks": {
         "configuration": True, "schema": True, "database": True, "queue": True,
@@ -762,6 +769,106 @@ def test_render_completion_json_refuses_coerced_optional_observations():
     report = functional_report()
     report["observations"] = {1: "coerced"}
     assert cli._render_completion_json(report) is None
+
+
+def test_render_completion_json_handles_deep_strict_json_observations():
+    report = functional_report()
+    next(iter(report["checks"].values()))["status"] = "NOT_RUN"
+    report["runtime"] = {"pid": 123, "python": "3.12.10",
+                         "dependencies": {"playwright": "unavailable"}}
+    report["observations"] = {"nested": deep_observation_value()}
+    assert contract.valid_json_evidence(report)
+    rendered = cli._render_completion_json(report)
+    assert isinstance(rendered, str)
+    document = json.loads(rendered)
+    assert document["runtime"]["dependencies"] == {"playwright": "unavailable"}
+    assert "nested" in document["observations"]
+
+
+def test_standalone_deep_partial_unavailable_observation_text_json_exit_agree(
+        monkeypatch, capsys):
+    def build():
+        report = new_report("invocation", REVISION, DIGEST)
+        for row in report["checks"].values():
+            row.update(status="PASS", reason="synthetic")
+        next(iter(report["checks"].values())).update(
+            status="NOT_RUN", reason="required local Python dependency unavailable")
+        report["cleanup"] = {"status": "PASS", "reason": "synthetic"}
+        report["finished_at"] = datetime.now(timezone.utc).isoformat()
+        report["runtime"] = {"pid": 123, "python": "3.12.10",
+                             "dependencies": {"playwright": "unavailable", "pytest": "9.0.3"}}
+        report["observations"] = {"dry_run_submission_count": 0,
+                                  "nested": deep_observation_value()}
+        return report
+
+    monkeypatch.setattr("cli.verification_checks.run_connected",
+                        lambda **kwargs: build())
+    text_status = cli.main(["--connected", "--fixture"])
+    text_output = capsys.readouterr()
+    json_status = cli.main(["--connected", "--fixture", "--json"])
+    json_output = capsys.readouterr()
+    assert text_status == json_status == 2
+    assert "Traceback" not in text_output.out + text_output.err
+    assert json_output.err == ""
+    document = json.loads(json_output.out)
+    contract.validate_execution_report(document)
+    assert document["runtime"]["dependencies"]["playwright"] == "unavailable"
+    assert "nested" in document["observations"]
+
+
+@pytest.mark.parametrize("failure", ["dirty_source", "changed_deployment", "missing_identity"])
+def test_full_failure_with_unavailable_partial_observation_preserves_text_json_readback(
+        monkeypatch, capsys, failure):
+    observations = []
+
+    def observe(*_args, **_kwargs):
+        index = len(observations)
+        observation = runtime_report()
+        if failure == "changed_deployment" and index == 1:
+            observation["deployment"]["commit"] = OTHER_REVISION
+        if failure == "missing_identity":
+            observation.update(
+                ready=False, deployment=None,
+                checks={"Application worker": "PASS", "Deployment identity": "NOT_RUN"})
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        observations.append(index + 1)
+        return observation
+
+    def execute(**_kwargs):
+        report = new_report("invocation", REVISION, DIGEST)
+        for row in report["checks"].values():
+            row.update(status="PASS", reason="synthetic")
+        next(iter(report["checks"].values())).update(
+            status="NOT_RUN", reason="required local Python dependency unavailable")
+        report["cleanup"] = {"status": "PASS", "reason": "synthetic"}
+        report["finished_at"] = datetime.now(timezone.utc).isoformat()
+        report["runtime"] = {"pid": 123, "python": "3.12.10",
+                             "dependencies": {"playwright": "unavailable", "pytest": "9.0.3"}}
+        report["observations"] = {"dry_run_submission_count": 0,
+                                  "nested": deep_observation_value()}
+        return report
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
+    monkeypatch.setattr(cli, "working_tree_clean", lambda: failure != "dirty_source")
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
+    monkeypatch.setattr("cli.verification_checks.run_connected", execute)
+    observations.clear()
+    text_status = cli.main(["--full", "--fixture"])
+    text_output = capsys.readouterr()
+    observations.clear()
+    json_status = cli.main(["--full", "--fixture", "--json"])
+    json_output = capsys.readouterr()
+    combined = text_output.out + text_output.err + json_output.out + json_output.err
+    assert "Traceback" not in combined
+    assert text_status == json_status == 1
+    assert "[FAIL] Revision identity:" in text_output.out
+    assert "[FAIL] Complete verification" in text_output.out
+    assert json_output.err == ""
+    document = json.loads(json_output.out)
+    assert document["status"] == "FAIL" and document["exit_code"] == 1
+    contract.validate_execution_report(document)
+    assert document["functional"]["runtime"]["dependencies"]["playwright"] == "unavailable"
+    assert "nested" in document["functional"]["observations"]
 
 
 def test_live_collection_only_retains_valid_identity_and_structural_checks(monkeypatch):

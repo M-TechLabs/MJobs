@@ -315,7 +315,12 @@ def _render_completion_json(result):
         return None
     try:
         return json.dumps(result, indent=2, allow_nan=False)
-    except (TypeError, ValueError, RecursionError):
+    except RecursionError:
+        try:
+            return json.dumps(result, allow_nan=False)
+        except (TypeError, ValueError, RecursionError):
+            return None
+    except (TypeError, ValueError):
         return None
 
 
