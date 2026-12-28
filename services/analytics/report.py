@@ -6,7 +6,7 @@ from collections.abc import Iterable
 from datetime import date, datetime, time, timedelta, timezone
 import math
 
-from sqlalchemy import and_, case, func, literal, select
+from sqlalchemy import DateTime, and_, case, cast, func, literal, select
 
 from packages.persistence import models as m
 from services.applications.user_confirmation import active_report_ids
@@ -22,6 +22,7 @@ _SUBMISSION_OUTCOME_STATES = {"CONFIRMED", "SUBMISSION_UNCONFIRMED"}
 _MANUAL_STATES = {"AUTH_REQUIRED", "REVIEW_REQUIRED", "USER_INTERVENTION_REQUIRED"}
 _MAX_SOURCE_ROWS = 100
 _MAX_SALARY_ROWS = 100
+_MAX_APPLICATION_ROWS = 10_000
 
 
 def _timestamp(value: object) -> datetime | None:
@@ -84,6 +85,16 @@ def _daily_counts(values: list[datetime], first_day: date, days: int) -> list[di
     ]
 
 
+def _daily_counts_from_map(counts: dict[str, int], first_day: date, days: int) -> list[dict]:
+    return [
+        {
+            "date": (first_day + timedelta(days=offset)).isoformat(),
+            "count": int(counts.get((first_day + timedelta(days=offset)).isoformat(), 0)),
+        }
+        for offset in range(days)
+    ]
+
+
 def _salary_distribution(jobs: Iterable[dict]) -> tuple[list[dict], int]:
     grouped: dict[tuple[str, str], list[float]] = defaultdict(list)
     for row in jobs:
@@ -125,6 +136,39 @@ def _global_source_expression(connection):
         source_text = func.json_extract(normalized, "$.attributes.source_id")
         is_string = func.json_type(normalized, "$.attributes.source_id") == "text"
     return source_text, and_(is_string, source_text.is_not(None), source_text != "")
+
+
+def _application_utc_expression(connection):
+    created_at = m.applications.c.created_at
+    if connection.dialect.name == "postgresql":
+        return cast(created_at, DateTime(timezone=True))
+    return func.unixepoch(created_at, "subsec")
+
+
+def _application_utc_date_expression(connection):
+    created_at = m.applications.c.created_at
+    if connection.dialect.name == "postgresql":
+        return func.to_char(
+            func.timezone("UTC", cast(created_at, DateTime(timezone=True))),
+            "YYYY-MM-DD",
+        )
+    return func.strftime("%Y-%m-%d", created_at)
+
+
+def _application_window_condition(connection, profile_id: str, start: datetime,
+                                  end: datetime, query_start: str, query_end: str):
+    utc_expression = _application_utc_expression(connection)
+    if connection.dialect.name == "postgresql":
+        lower, upper = start, end
+    else:
+        lower, upper = start.timestamp(), end.timestamp()
+    return and_(
+        m.applications.c.profile_id == profile_id,
+        m.applications.c.created_at >= query_start,
+        m.applications.c.created_at <= query_end,
+        utc_expression >= lower,
+        utc_expression <= upper,
+    )
 
 
 def _source_label_join(agg, source_kind: str):
@@ -274,20 +318,72 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
         job_ids = set(job_discoveries)
         job_times = list(job_discoveries.values())
 
-        app_rows = [dict(row) for row in connection.execute(select(
-            m.applications.c.id, m.applications.c.job_id, m.applications.c.state,
-            m.applications.c.created_at, m.applications.c.target,
-        ).where(m.applications.c.profile_id == profile_id,
-                m.applications.c.created_at >= query_start,
-                m.applications.c.created_at <= query_end)).mappings()]
-        applications = []
-        application_times: list[datetime] = []
-        for row in app_rows:
-            occurred = _timestamp(row["created_at"])
-            if occurred and start <= occurred <= end:
-                row["created_at_parsed"] = occurred
-                applications.append(row)
-                application_times.append(occurred)
+        application_window = _application_window_condition(
+            connection, profile_id, start, end, query_start, query_end,
+        )
+        application_utc_expression = _application_utc_expression(connection)
+        application_day_expression = _application_utc_date_expression(connection)
+        application_day_rows = connection.execute(
+            select(
+                application_day_expression.label("day"),
+                func.count().label("count"),
+            )
+            .where(application_window)
+            .group_by(application_day_expression)
+        ).mappings()
+        application_day_counts = {
+            row["day"]: int(row["count"])
+            for row in application_day_rows
+            if row["day"] is not None
+        }
+        applications_total = sum(application_day_counts.values())
+        application_timeline = _daily_counts_from_map(
+            application_day_counts, first_day, days,
+        )
+        application_state_rows = connection.execute(
+            select(
+                m.applications.c.state,
+                func.count().label("count"),
+            )
+            .where(application_window)
+            .group_by(m.applications.c.state)
+        ).mappings()
+        application_state_counts = {
+            row["state"]: int(row["count"])
+            for row in application_state_rows
+        }
+        submission_outcomes_count = sum(
+            application_state_counts.get(state, 0)
+            for state in _SUBMISSION_OUTCOME_STATES
+        )
+        confirmed_count = application_state_counts.get("CONFIRMED", 0)
+        manual_row = connection.execute(
+            select(
+                func.count(func.distinct(m.applications.c.id)).label("denominator"),
+                func.count(func.distinct(case(
+                    (m.applications.c.state.in_(_MANUAL_STATES), m.applications.c.id),
+                    else_=None,
+                ))).label("manual"),
+            )
+            .select_from(m.applications.join(
+                m.attempts, m.attempts.c.application_id == m.applications.c.id,
+            ))
+            .where(application_window)
+        ).mappings().one()
+        manual_denominator = int(manual_row["denominator"] or 0)
+        manual_count = int(manual_row["manual"] or 0)
+        applications = [dict(row) for row in connection.execute(
+            select(
+                m.applications.c.id,
+                m.applications.c.job_id,
+                m.applications.c.state,
+                m.applications.c.created_at,
+                m.applications.c.target,
+            )
+            .where(application_window)
+            .order_by(application_utc_expression.desc(), m.applications.c.id.desc())
+            .limit(_MAX_APPLICATION_ROWS)
+        ).mappings()]
         application_ids = [row["id"] for row in applications]
         reported = active_report_ids(connection, profile_id, application_ids)
         application_job_ids = {row["job_id"] for row in applications}
@@ -331,24 +427,16 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
                 application_job_ids=application_job_ids,
             )
         )
-        attempt_application_ids = set(connection.execute(select(
-            m.attempts.c.application_id,
-        ).where(m.attempts.c.application_id.in_(application_ids))).scalars()) if application_ids else set()
-
     tracking = list_application_tracking(store, profile_id, application_ids) if application_ids else {}
     statuses = {application_id: row.get("status") for application_id, row in tracking.items()}
     outcome_applications = [row for row in applications if statuses.get(row["id"]) in _OUTCOME_STATUSES]
     interview_count = sum(statuses.get(row["id"]) in _INTERVIEW_STATUSES for row in outcome_applications)
     rejected_count = sum(statuses.get(row["id"]) == "REJECTED" for row in outcome_applications)
-    submission_outcomes = [row for row in applications if row["state"] in _SUBMISSION_OUTCOME_STATES]
-    confirmed_count = sum(row["state"] == "CONFIRMED" for row in submission_outcomes)
-    manual_denominator = len(attempt_application_ids)
-    manual_count = sum(row["id"] in attempt_application_ids and row["state"] in _MANUAL_STATES
-                       for row in applications)
     score_values = _measured_match_scores(match_rows)
     source_truncated = source_total > _MAX_SOURCE_ROWS
     company_source_truncated = company_source_total > _MAX_SOURCE_ROWS
     salary_truncated = salary_total > _MAX_SALARY_ROWS
+    applications_truncated = applications_total > len(applications)
     attribution_note = (
         "A job may appear under multiple observed sources; those associations are not causal. "
         "Interview and rejection rates use applications with a user-reported pipeline outcome. "
@@ -370,6 +458,12 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
             f" Salary distribution is limited to the first {_MAX_SALARY_ROWS} of "
             f"{salary_total:,} salary currency/period groups in sorted order."
         )
+    if applications_truncated:
+        attribution_note += (
+            f" Application total, timeline and state/attempt-based rates are exact; "
+            f"tracking-status rates, confirmation count and attribution use the newest "
+            f"{len(applications):,} of {applications_total:,} applications in this window."
+        )
 
     return {
         "profile_id": profile_id,
@@ -377,7 +471,9 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
         "window_start": start.isoformat(),
         "window_end": end.isoformat(),
         "jobs": {"total": len(job_ids), "timeline": _daily_counts(job_times, first_day, days)},
-        "applications": {"total": len(applications), "timeline": _daily_counts(application_times, first_day, days)},
+        "applications": {"total": applications_total, "timeline": application_timeline},
+        "applications_sample_size": len(applications),
+        "applications_truncated": applications_truncated,
         "confirmations_reported_by_you": len(reported),
         "source_effectiveness": source_effectiveness,
         "source_effectiveness_total_count": source_total,
@@ -407,8 +503,8 @@ def build_analytics_report(store, profile_id: str, *, days: int = 90,
         "salary_distribution_total_count": salary_total,
         "salary_distribution_truncated": salary_truncated,
         "ats_success_rate": {
-            "value": _rate(confirmed_count, len(submission_outcomes)),
-            "numerator": confirmed_count, "denominator": len(submission_outcomes),
+            "value": _rate(confirmed_count, submission_outcomes_count),
+            "numerator": confirmed_count, "denominator": submission_outcomes_count,
         },
         "manual_intervention_rate": {
             "value": _rate(manual_count, manual_denominator),

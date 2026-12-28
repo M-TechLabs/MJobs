@@ -161,6 +161,8 @@ class AnalyticsReportTests(unittest.TestCase):
         report = response.json()
         self.assertEqual(report["jobs"]["total"], 4)
         self.assertEqual(report["applications"]["total"], 3)
+        self.assertEqual(report["applications_sample_size"], 3)
+        self.assertFalse(report["applications_truncated"])
         self.assertEqual(sum(point["count"] for point in report["jobs"]["timeline"]), 4)
         self.assertEqual(report["average_match"]["value"], 50.0)
         self.assertEqual(report["interview_rate"], {"value": 33.3, "numerator": 1, "denominator": 3})
@@ -522,6 +524,74 @@ class AnalyticsReportTests(unittest.TestCase):
             report["attribution_note"],
         )
 
+    def test_report_bounds_application_row_processing_with_truthful_totals(self):
+        timestamp = (self.now - timedelta(days=1)).isoformat()
+        profile = self.store.profile("profile-a")
+        routes, applications = [], []
+        for index in range(10_001):
+            route_id = f"bulk-route-{index:05d}"
+            routes.append({
+                "id": route_id, "job_id": "job-1", "company_id": "company-a",
+                "provider": "fixture", "tenant": "synthetic-scale",
+                "requisition": f"bulk-req-{index:05d}",
+                "url": f"http://127.0.0.1:1/apply/{index:05d}",
+            })
+            applications.append({
+                "id": f"bulk-application-{index:05d}", "job_id": "job-1",
+                "route_id": route_id, "profile_id": "profile-a",
+                "profile_version": profile["version"], "state": "CONFIRMED",
+                "target": "MOCK", "fact_ids": [], "trace": [],
+                "document_version": 1, "confirmation": None,
+                "created_at": timestamp, "submitted_at": timestamp,
+            })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.routes.insert(), routes)
+            connection.execute(m.applications.insert(), applications)
+
+        statements = []
+
+        def capture_statement(_connection, _cursor, statement, parameters, _context, _many):
+            if "SELECT" in statement.upper():
+                statements.append(statement.lower())
+
+        event.listen(self.store.engine, "before_cursor_execute", capture_statement)
+        self.addCleanup(event.remove, self.store.engine, "before_cursor_execute", capture_statement)
+        response = self.client.get("/profiles/profile-a/analytics", params={"days": 30})
+
+        self.assertEqual(response.status_code, 200, response.text)
+        report = response.json()
+        self.assertEqual(report["applications"]["total"], 10_004)
+        self.assertEqual(
+            sum(point["count"] for point in report["applications"]["timeline"]),
+            10_004,
+        )
+        self.assertEqual(report.get("applications_sample_size"), 10_000)
+        self.assertTrue(report.get("applications_truncated"))
+        self.assertEqual(report["ats_success_rate"], {
+            "value": 100.0, "numerator": 10_002, "denominator": 10_003,
+        })
+        self.assertEqual(report["manual_intervention_rate"], {
+            "value": 33.3, "numerator": 1, "denominator": 3,
+        })
+        self.assertEqual(report["interview_rate"], {
+            "value": None, "numerator": 0, "denominator": 0,
+        })
+        self.assertEqual(report["rejection_rate"], {
+            "value": None, "numerator": 0, "denominator": 0,
+        })
+        self.assertIn(
+            "newest 10,000 of 10,004 applications",
+            report["attribution_note"],
+        )
+        application_selects = [
+            sql for sql in statements if "from applications" in sql
+        ]
+        self.assertTrue(application_selects)
+        for sql in application_selects:
+            self.assertTrue(
+                "limit" in sql or "group by" in sql or "count(" in sql, sql,
+            )
+
     def test_empty_profile_reports_unknown_rates_and_never_exposes_another_profile(self):
         response = self.client.get("/profiles/profile-b/analytics", params={"days": 30})
 
@@ -529,6 +599,8 @@ class AnalyticsReportTests(unittest.TestCase):
         report = response.json()
         self.assertEqual(report["jobs"]["total"], 0)
         self.assertEqual(report["applications"]["total"], 0)
+        self.assertEqual(report["applications_sample_size"], 0)
+        self.assertFalse(report["applications_truncated"])
         self.assertIsNone(report["average_match"]["value"])
         self.assertEqual(report["interview_rate"], {"value": None, "numerator": 0, "denominator": 0})
         self.assertEqual(report["ats_success_rate"], {"value": None, "numerator": 0, "denominator": 0})
