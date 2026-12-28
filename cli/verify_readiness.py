@@ -308,6 +308,42 @@ def _render_completion_json(result):
         return None
 
 
+def _print_full_completion(result):
+    print("Job Platform Verification")
+    for label in ("runtime_before", "runtime_after"):
+        runtime = result.get(label)
+        if not isinstance(runtime, dict):
+            print(f"Observed runtime ({label}): [FAIL] missing or malformed runtime snapshot")
+            continue
+        observed_at = runtime.get("observed_at")
+        observed_text = observed_at if isinstance(observed_at, str) else "unavailable"
+        print(f"Observed runtime ({label}, {observed_text}):")
+        checks = runtime.get("checks")
+        if not isinstance(checks, dict):
+            print(f"[FAIL] {label} checks: malformed runtime check evidence")
+        else:
+            for name, status in checks.items():
+                if isinstance(name, str) and isinstance(status, str):
+                    print(f"[{status}] {name}")
+                else:
+                    print(f"[FAIL] {name}: malformed runtime check evidence")
+        try:
+            deployment_text = json.dumps(runtime.get("deployment"), allow_nan=False)
+        except (TypeError, ValueError, RecursionError):
+            deployment_text = "unavailable"
+        print("Deployment:", deployment_text)
+    print("Executed functional checks — owned synthetic FIXTURE:")
+    print_functional(result.get("functional"))
+    identity = result.get("revision_identity")
+    if (isinstance(identity, dict) and isinstance(identity.get("status"), str)
+            and isinstance(identity.get("reason"), str)):
+        print(f"[{identity['status']}] Revision identity: {identity['reason']}")
+    else:
+        print("[FAIL] Revision identity: missing or malformed revision identity evidence")
+    status = result.get("status") if isinstance(result.get("status"), str) else "FAIL"
+    print(f"[{status}] Complete verification")
+
+
 class _ArgumentParser(argparse.ArgumentParser):
     """Refuse with a stable code instead of exiting inside argparse itself."""
 
@@ -412,18 +448,7 @@ def main(argv=None):
                 return 1
             print(rendered)
         else:
-            print("Job Platform Verification")
-            for label in ("runtime_before", "runtime_after"):
-                runtime = result[label]
-                print(f"Observed runtime ({label}, {runtime['observed_at']}):")
-                for name, status in runtime["checks"].items():
-                    print(f"[{status}] {name}")
-                print("Deployment:", json.dumps(runtime["deployment"]))
-            print("Executed functional checks — owned synthetic FIXTURE:")
-            print_functional(result["functional"])
-            identity = result["revision_identity"]
-            print(f"[{identity['status']}] Revision identity: {identity['reason']}")
-            print(f"[{result['status']}] Complete verification")
+            _print_full_completion(result)
         return result["exit_code"]
     if args.connected or args.dry_run:
         result = run_connected(fixture=True, timeout=args.connected_timeout,

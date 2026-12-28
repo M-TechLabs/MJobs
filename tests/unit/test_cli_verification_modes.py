@@ -299,6 +299,70 @@ def test_full_partial_exit_is_preserved_for_matching_ordered_evidence(
     assert report["status"] == "FAIL" and report["exit_code"] == 2
 
 
+@pytest.mark.parametrize("base_kind", ["pass", "partial"])
+@pytest.mark.parametrize("loss", [
+    "cleanup", "revision_identity", "source_before", "source_after",
+    "runtime_before", "runtime_after", "deployment_before", "deployment_after",
+    "functional", "runtime_checks_before", "runtime_observed_after",
+    "revision_identity_shape",
+])
+def test_full_cli_missing_evidence_fails_closed_without_crashing(
+        monkeypatch, capsys, base_kind, loss):
+    def observe(*_args, **_kwargs):
+        observation = runtime_report()
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        return observation
+
+    def execute(**kwargs):
+        report = functional_report()
+        if base_kind == "partial":
+            next(iter(report["checks"].values()))["status"] = "NOT_RUN"
+        return report
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
+    monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
+    monkeypatch.setattr("cli.verification_checks.run_connected", execute)
+    valid = cli.run_full("http://127.0.0.1:18801", fixture=True)
+    assert valid["exit_code"] == (0 if base_kind == "pass" else 2)
+    damaged = deepcopy(valid)
+    if loss == "cleanup":
+        damaged["functional"].pop("cleanup", None)
+    elif loss == "revision_identity":
+        damaged.pop("revision_identity", None)
+    elif loss == "source_before":
+        damaged["revision_identity"].pop("source_before", None)
+    elif loss == "source_after":
+        damaged["revision_identity"].pop("source_after", None)
+    elif loss == "runtime_before":
+        damaged.pop("runtime_before", None)
+    elif loss == "runtime_after":
+        damaged.pop("runtime_after", None)
+    elif loss == "deployment_before":
+        damaged["runtime_before"].pop("deployment", None)
+    elif loss == "deployment_after":
+        damaged["runtime_after"].pop("deployment", None)
+    elif loss == "functional":
+        damaged.pop("functional", None)
+    elif loss == "runtime_checks_before":
+        damaged["runtime_before"].pop("checks", None)
+    elif loss == "runtime_observed_after":
+        damaged["runtime_after"].pop("observed_at", None)
+    else:
+        assert loss == "revision_identity_shape"
+        damaged["revision_identity"] = []
+    monkeypatch.setattr(cli, "run_full", lambda *args, **kwargs: deepcopy(damaged))
+    text_status = cli.main(["--full", "--fixture"])
+    text_output = capsys.readouterr()
+    json_status = cli.main(["--full", "--fixture", "--json"])
+    json_output = capsys.readouterr()
+    assert text_status == json_status == 1
+    combined = text_output.out + text_output.err + json_output.out + json_output.err
+    assert "Traceback" not in combined
+    document = json.loads(json_output.out)
+    assert document["status"] == "FAIL" and document["exit_code"] == 1
+
+
 def test_live_collection_only_retains_valid_identity_and_structural_checks(monkeypatch):
     client = httpx.Client
     requests = []

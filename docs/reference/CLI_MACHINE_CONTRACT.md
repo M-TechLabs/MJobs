@@ -253,7 +253,10 @@ pins the invariants an agent may rely on:
   serialization error.
 * the ordinary execution command validates its completion report against these
   invariants and refuses inconsistent or truncated encodings with exit `1`
-  while preserving exit `2` for a valid partial (`NOT_RUN`) report.
+  while preserving exit `2` for a valid partial (`NOT_RUN`) report. Missing
+  runtime, source, or revision-identity evidence in FULL text readback renders
+  as failure lines with exit `1` rather than crashing, keeping lost evidence
+  distinct from an intentional valid partial report.
 
 ## Resumption
 
