@@ -7,6 +7,8 @@ import tempfile
 import unittest
 import re
 import sqlite3
+import threading
+from concurrent.futures import ThreadPoolExecutor
 from unittest.mock import patch, MagicMock
 from contextlib import ExitStack
 from cli import migration_precondition as guard
@@ -134,6 +136,69 @@ class MigrationPolicyTests(unittest.TestCase):
                 self.assertTrue((child/'receipt.consumed').is_file())
                 with self.assertRaises(guard.MigrationRefused):
                     guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+
+    def _receipt_fixture(self, directory):
+        root=Path(directory); run_id='a'*32; nonce='b'*64
+        child=root/run_id; child.mkdir(); data=b'fixed synthetic dump'
+        (child/'database.dump').write_bytes(data)
+        expected={'source_identity':{'system_identifier':'123','database':'mjobs_test','database_oid':42},
+                  'source_heads':['old'],'target_head':'new','code_hash':'c'*64,
+                  'schema_hash':'d'*64,'anchor':None}
+        receipt=dict(expected,version=1,run_id=run_id,nonce_hash=hashlib.sha256(nonce.encode()).hexdigest(),
+                     issued_at=1000,expires_at=1900,dump_sha256=hashlib.sha256(data).hexdigest(),
+                     dump_size=len(data),archive_sha256='e'*64,project='synthetic',
+                     postgres_container='f'*64,database_volume='synthetic_database')
+        (child/'receipt.ready').write_text(json.dumps(receipt))
+        return root,run_id,nonce,expected,child
+
+    def test_withdrawn_pending_receipt_state_blocks_consumption(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root,run_id,nonce,expected,child=self._receipt_fixture(directory)
+            (child/'receipt.pending').write_text(json.dumps({'synthetic':'withdrawn'}))
+            with patch.object(guard,'require_private_run'):
+                with self.assertRaises(guard.MigrationRefused):
+                    guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+            self.assertTrue((child/'receipt.ready').is_file())
+            self.assertTrue((child/'receipt.pending').is_file())
+            self.assertFalse((child/'receipt.consumed').exists())
+
+    def test_two_ordinary_retries_with_existing_pending_state_never_consume_ready(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root,run_id,nonce,expected,child=self._receipt_fixture(directory)
+            (child/'receipt.pending').write_text(json.dumps({'synthetic':'withdrawn'}))
+            barrier=threading.Barrier(2)
+            def attempt():
+                barrier.wait(timeout=5)
+                try:
+                    guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+                    return 'consumed'
+                except guard.MigrationRefused:
+                    return 'refused'
+            with patch.object(guard,'require_private_run'), \
+                    ThreadPoolExecutor(max_workers=2) as executor:
+                results=list(executor.map(lambda _: attempt(),range(2)))
+            self.assertEqual(results,['refused','refused'])
+            self.assertTrue((child/'receipt.ready').is_file())
+            self.assertTrue((child/'receipt.pending').is_file())
+            self.assertFalse((child/'receipt.consumed').exists())
+
+    def test_two_ordinary_retries_racing_on_valid_receipt_consume_once(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root,run_id,nonce,expected,child=self._receipt_fixture(directory)
+            barrier=threading.Barrier(2)
+            def attempt():
+                barrier.wait(timeout=5)
+                try:
+                    guard.consume_receipt(root,run_id,nonce,expected,clock=1001)
+                    return 'consumed'
+                except guard.MigrationRefused:
+                    return 'refused'
+            with patch.object(guard,'require_private_run'), \
+                    ThreadPoolExecutor(max_workers=2) as executor:
+                results=list(executor.map(lambda _: attempt(),range(2)))
+            self.assertEqual(sorted(results),['consumed','refused'])
+            self.assertFalse((child/'receipt.ready').exists())
+            self.assertTrue((child/'receipt.consumed').is_file())
 
     def test_parent_permission_check_never_mutates_acl(self):
         with tempfile.TemporaryDirectory() as directory:

@@ -366,6 +366,8 @@ def require_private_run(directory):
             raise MigrationRefused('Unsafe migration receipt ownership')
         if (node==directory and not stat.S_ISDIR(info.st_mode)) or (node!=directory and not stat.S_ISREG(info.st_mode)):
             raise MigrationRefused('Unsafe migration receipt node')
+    if (directory/'receipt.pending').exists() or (directory/'receipt.pending').is_symlink():
+        raise MigrationRefused('Withdrawn migration receipt is not consumable')
     if any(_link(p) for p in directory.parents): raise MigrationRefused('Unsafe migration root')
 
 
@@ -376,7 +378,9 @@ def consume_receipt(root, run_id, nonce, expected, *, clock=None):
     try:
         require_private_run(directory)
         ready=directory/'receipt.ready'; consumed=directory/'receipt.consumed'
-        if consumed.exists() or ready.stat().st_size>16384: raise ValueError()
+        pending=directory/'receipt.pending'
+        if (pending.exists() or pending.is_symlink() or consumed.exists()
+                or ready.stat().st_size>16384): raise ValueError()
         receipt=strict_json(ready.read_text(encoding='utf8'))
         keys=set(expected)|{'version','run_id','nonce_hash','issued_at','expires_at','dump_sha256','dump_size',
                             'archive_sha256','project','postgres_container','database_volume'}
@@ -395,7 +399,11 @@ def consume_receipt(root, run_id, nonce, expected, *, clock=None):
         from cli.local_backup import checksum
         dump=directory/'database.dump'
         if dump.stat().st_size!=receipt['dump_size'] or checksum(dump)!=receipt['dump_sha256']: raise ValueError()
-        os.rename(ready,consumed)  # second consumer finds no ready file; never rearm on failure
+        # Claim the one-use receipt exclusively before removing ready; concurrent
+        # Windows renames can otherwise both succeed. Never rearm on failure.
+        descriptor=os.open(consumed,os.O_WRONLY | os.O_CREAT | os.O_EXCL | getattr(os,'O_BINARY',0),0o600)
+        os.close(descriptor)
+        os.replace(ready,consumed)
         if os.name=='posix':
             descriptor=os.open(directory,os.O_RDONLY | os.O_DIRECTORY)
             try: os.fsync(descriptor)

@@ -42,6 +42,8 @@ class GuardedEntryPointTests(unittest.TestCase):
         if failure=='wrong_target': receipt['source_identity']=dict(identity,database_oid=99)
         if failure=='corrupt': (run/'database.dump').write_bytes(b'corrupted')
         (run/'receipt.ready').write_text(json.dumps(receipt))
+        if failure=='withdrawn':
+            (run/'receipt.pending').write_text(json.dumps({'synthetic':'withdrawn'}))
         observed=copy.deepcopy(required)
         if failure=='schema': observed['tables']['resume_workspace_revisions']['pk']=[]
         after_anchor=None if failure=='workspace' else anchor
@@ -80,11 +82,14 @@ class GuardedEntryPointTests(unittest.TestCase):
         return status,events,run
 
     def test_wrong_target_or_corrupt_backup_blocks_upgrade_and_preserves_credentials(self):
-        for failure in ('wrong_target','corrupt'):
+        for failure in ('wrong_target','corrupt','withdrawn'):
             with self.subTest(failure=failure),tempfile.TemporaryDirectory() as directory:
                 status,events,run=self.exercise(directory,failure=failure)
                 self.assertEqual(status,1); self.assertEqual(events,[])
                 self.assertTrue((run/'receipt.ready').exists())
+                if failure=='withdrawn':
+                    self.assertTrue((run/'receipt.pending').exists())
+                    self.assertFalse((run/'receipt.consumed').exists())
 
     def test_schema_workspace_or_restored_identity_validation_failure_never_provisions(self):
         for failure in ('schema','workspace','restored_identity'):
