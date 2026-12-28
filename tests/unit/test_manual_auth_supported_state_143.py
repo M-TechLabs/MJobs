@@ -241,6 +241,52 @@ def test_supported_intervention_refusals_require_current_challenge_attempt(
 
 
 @pytest.mark.parametrize(
+    ("state", "body"),
+    [
+        ("AUTH_REQUIRED", None),
+        ("AUTH_REQUIRED", {}),
+        ("USER_INTERVENTION_REQUIRED", None),
+        ("USER_INTERVENTION_REQUIRED", {}),
+    ],
+)
+def test_supported_manual_auth_requires_stopped_attempt_binding_before_progress_changes(
+    tmp_path, state, body
+):
+    store, url = _seed_store(tmp_path, state=state, attempt_state=state)
+    try:
+        before_application = store.application(APP_ID)
+        before_attempts = _rows(store, m.attempts)
+        before_counts = _counts(store)
+        with (
+            patch("apps.api.manual_auth.open_mock_authentication") as opener,
+            patch("apps.api.manual_auth.admit_inline") as admit,
+        ):
+            with _client_for(store, tmp_path) as client:
+                response = (
+                    client.post(MANUAL_AUTH_URL) if body is None
+                    else client.post(MANUAL_AUTH_URL, json=body)
+                )
+            assert response.status_code == 422
+            assert response.json() == {
+                "detail": {"code": "MANUAL_AUTH_REQUEST_INVALID"},
+            }
+            opener.assert_not_called()
+            admit.assert_not_called()
+
+        store.engine.dispose()
+        reopened = Store(url)
+        try:
+            assert reopened.application(APP_ID) == before_application
+            assert _rows(reopened, m.attempts) == before_attempts
+            assert _counts(reopened) == before_counts
+            assert reopened.application(APP_ID)["confirmation"] is None
+        finally:
+            reopened.engine.dispose()
+    finally:
+        store.engine.dispose()
+
+
+@pytest.mark.parametrize(
     ("state", "expected_status", "challenge"),
     [
         ("AUTH_REQUIRED", "MANUAL_AUTH_WINDOW_CLOSED", False),

@@ -70,10 +70,8 @@ class ManualAuthSessionApiTests(unittest.TestCase):
         before_attempts = self.store.count("application_attempts")
         before_operations = self.store.count(m.operations.name)
         with patch("apps.api.manual_auth.open_mock_authentication") as open_window:
-            absent = self.client.post(self.url)
             missing = self.client.post(self.url, json={})
             mismatched = self.client.post(self.url, json={"expected_attempt_id": "0" * 32})
-        self.assertEqual(absent.status_code, 422, absent.text)
         self.assertEqual(missing.status_code, 422, missing.text)
         self.assertEqual(mismatched.status_code, 409, mismatched.text)
         open_window.assert_not_called()
