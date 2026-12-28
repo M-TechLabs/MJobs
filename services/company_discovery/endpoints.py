@@ -411,8 +411,16 @@ def parse_public_job_feed(body, strategy):
     if not isinstance(body, str) or len(body.encode("utf-8")) > _MAX_FEED_BYTES:
         raise ValueError("COMPANY_JOB_FEED_SIZE_INVALID")
     if strategy == "PUBLIC_JSON":
+        def unique_object(pairs):
+            result = {}
+            for key, value in pairs:
+                if key in result:
+                    raise ValueError("Duplicate JSON object key")
+                result[key] = value
+            return result
+
         try:
-            payload = json.loads(body)
+            payload = json.loads(body, object_pairs_hook=unique_object)
         except (TypeError, ValueError) as error:
             raise ValueError("COMPANY_JOB_FEED_INVALID") from error
         if (not isinstance(payload, dict)
