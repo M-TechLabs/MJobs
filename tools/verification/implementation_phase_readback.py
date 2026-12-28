@@ -7,8 +7,9 @@ or Markdown. It executes no product tests, changes no canonical planning record,
 and never authorizes issue closure. A PASS criterion requires a check executed
 locally on the readback source; recorded or source-only evidence can only yield
 PARTIAL, NOT_RUN or BLOCKED. The local evidence consumer also requires every
-cited evidence path to have an exact SHA-256 binding and rejects stale or
-unbound evidence before deriving any criterion disposition.
+cited evidence path to have an exact SHA-256 binding of checkout-independent
+canonical bytes and rejects stale or unbound evidence before deriving any
+criterion disposition.
 """
 from __future__ import annotations
 
@@ -164,12 +165,25 @@ def _evidence_error(root: Path, entry: Any) -> str | None:
     return None
 
 
+def _canonical_evidence_bytes(data: bytes) -> bytes:
+    """Return evidence bytes that are stable across Git line-ending checkouts.
+
+    Git may check out text files with CRLF on Windows while the repository blob
+    and Linux CI checkouts use LF. Text evidence (no NUL byte) is normalized to
+    LF; binary evidence is hashed byte-for-byte.
+    """
+    if b"\x00" in data:
+        return data
+    return data.replace(b"\r\n", b"\n")
+
+
 def _evidence_digest(root: Path, entry: str) -> tuple[str | None, str | None]:
-    """Hash one evidence file or a deterministic directory manifest."""
+    """Hash one evidence file or a deterministic canonical directory manifest."""
     target = root.joinpath(*PurePosixPath(entry).parts).resolve()
     try:
         if target.is_file():
-            return hashlib.sha256(target.read_bytes()).hexdigest(), None
+            canonical = _canonical_evidence_bytes(target.read_bytes())
+            return hashlib.sha256(canonical).hexdigest(), None
         entries: list[str] = []
         for current, dirnames, filenames in os.walk(target, topdown=True, followlinks=False):
             dirnames[:] = sorted(
@@ -183,9 +197,10 @@ def _evidence_digest(root: Path, entry: str) -> tuple[str | None, str | None]:
                 if path.is_symlink() or not path.is_file():
                     return None, f"evidence directory contains an unsupported entry: {entry}"
                 try:
-                    digest = hashlib.sha256(path.read_bytes()).hexdigest()
+                    raw = path.read_bytes()
                 except OSError:
                     return None, f"evidence directory entry is unreadable: {entry}"
+                digest = hashlib.sha256(_canonical_evidence_bytes(raw)).hexdigest()
                 relative = path.relative_to(target).as_posix()
                 entries.append(f"{relative}\0{digest}\n")
         return hashlib.sha256("".join(entries).encode("utf-8")).hexdigest(), None

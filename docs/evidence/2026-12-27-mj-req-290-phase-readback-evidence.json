@@ -131,8 +131,8 @@
     "evidence_binding_rejection": {
       "consumer": "tools/verification/implementation_phase_readback.py",
       "schema": "ledger.evidence_bindings is a required list of {path, sha256}; every cited phase evidence path must have exactly one binding and no binding may be uncited",
-      "file_binding": "exact SHA-256 of the evidence file bytes",
-      "directory_binding": "SHA-256 over the sorted relative path NUL per-file SHA-256 newline manifest, ignoring transient hidden/cache entries",
+      "file_binding": "exact SHA-256 of canonical evidence bytes; text files (no NUL byte) have CRLF normalized to LF so Windows autocrlf and Linux CI checkouts match, while binary files are hashed raw",
+      "directory_binding": "SHA-256 over the sorted relative path NUL per-file canonical SHA-256 newline manifest, ignoring transient hidden/cache entries",
       "rejections": [
         "unbound cited evidence path",
         "stale file bytes",
@@ -173,7 +173,8 @@
     "This evidence record and the generated readback document are read-only planning artifacts, not canonical acceptance or closure authorization.",
     "The readback records open dependencies #172, #110, #156 and #173 from issue #291 reopen readback and leaves issue #291 open.",
     "A third distinct mounted-API normal caller failure/restart witness (tests/integration/test_phase_t_failure_restart_291.py) forces a confirmation-receipt outage after explicit mock submission, reads back durable DEAD_LETTERED/SUBMISSION_UNCONFIRMED with blocked blind retry, restarts the mounted API/store and reconciles CONFIRMED once through the public confirmation-check route without relaunching headless Chromium or submitting twice; no real submission occurred.",
-    "The local phase evidence consumer now requires exact SHA-256 bindings for every cited evidence file or directory and rejects stale, unbound, orphan, duplicate or malformed evidence bindings; this is a read-only local proof on code source ee82d909dd401461d08ee5173650bce8aa9a0123 merged with protected main c556cfebc14ad62e61aab27ef839063f17a1f5f4 and preserves candidate 37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e and issue #291 open."
+    "The local phase evidence consumer now requires exact SHA-256 bindings for every cited evidence file or directory and rejects stale, unbound, orphan, duplicate or malformed evidence bindings; this is a read-only local proof on code source ee82d909dd401461d08ee5173650bce8aa9a0123 merged with protected main c556cfebc14ad62e61aab27ef839063f17a1f5f4 and preserves candidate 37b3c3a92334bfc45ff974b26c0e7cecbcf4a86e and issue #291 open.",
+    "Evidence bindings hash checkout-independent canonical bytes (text CRLF normalized to LF; NUL-containing binary raw) so Windows autocrlf checkouts and Linux CI validate the same ledger; all 198 bindings were refreshed on current live main 8cdb6f40857610f7ea06def7b647aec585210f02 merged at 7696fe3e863ea19541dda18ca6e1c750605051a5, preserving prior #2304 candidate bytes except the named canonical-binding, ledger and documentation fixes."
   ],
   "readback_runbook": "docs/runbooks/IMPLEMENTATION_PHASE_READBACK.md",
   "protected_receipt_reconciliation": {
@@ -204,7 +205,9 @@
     "normal_merge_commits": [
       "6355195ac640311e945254902104a6116a2fc180",
       "f099ef3842777c4cdef491849e289b0e9bb39bd8",
-      "ee82d909dd401461d08ee5173650bce8aa9a0123"
-    ]
+      "ee82d909dd401461d08ee5173650bce8aa9a0123",
+      "7696fe3e863ea19541dda18ca6e1c750605051a5"
+    ],
+    "current_live_main_merged": "8cdb6f40857610f7ea06def7b647aec585210f02"
   }
 }

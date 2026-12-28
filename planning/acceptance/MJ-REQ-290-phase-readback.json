@@ -151,103 +151,103 @@
     },
     {
       "path": "apps/web/src",
-      "sha256": "ac20b540ee37a76372155150c779fa11a438ad3f277fc49af2795c64d7fb2470"
+      "sha256": "8bbbb7a3b77d13b1556914167a8a0c82a9a69212f002699a91733f1e71e3fe29"
     },
     {
       "path": "apps/web/src/activity-ledger.tsx",
-      "sha256": "e5d9ecd5ea3c2521e66571f8c93046fb59289111a3c30a036d7939a8bd04ff61"
+      "sha256": "2841a6ef7163fb404470e7bf255d10307477bfb06a782c8e2e6a711585186a21"
     },
     {
       "path": "apps/web/src/analytics.tsx",
-      "sha256": "9b6a0b404e3bfe68c394d181ab82e107f97f250b5b776b5979fe87e77c922118"
+      "sha256": "1a21a7a0da8e5ad0b2a8e04c321150cecdda49ddfc3c896f60e130581ab6fd76"
     },
     {
       "path": "apps/web/src/answer-matching.ts",
-      "sha256": "e0abbc8445434cd8d5288dbae8c380d27513e2096cd6b98b350df634d6c63276"
+      "sha256": "4926b6373a01677d4838080ec328704837b35013d6d702796c93cf2063b27daf"
     },
     {
       "path": "apps/web/src/application-confirmation-recovery.tsx",
-      "sha256": "3ad671647d79cc6f3301f933fb2571d4789c074b167a27c29cc4010a69de0ad3"
+      "sha256": "4c31770a321acbd42db74b92dd1b52181946576ebf8e5071aa5ec8fd8a04270f"
     },
     {
       "path": "apps/web/src/application-history.tsx",
-      "sha256": "b2b84a6f470eda94227cb13c269c1a8877ccd9b947aa09f5c7dc9dccf37aa4d9"
+      "sha256": "fdb3b54392ff907afcdc69e976977d805c9f86917b5a34f031d8fbdd49639609"
     },
     {
       "path": "apps/web/src/application-review-answers.tsx",
-      "sha256": "0ecf7d7ee4d663c6d4b426fba277efced9484f90160ab9457c1fa0f240772e0d"
+      "sha256": "297c6c11d801126542a0995b54ea4d21072879be46b2a442082b1693c7106696"
     },
     {
       "path": "apps/web/src/application-review-queue.tsx",
-      "sha256": "b46aa498bcb707b15eabb65d3531f2e6731dfb7077694afa84303c52cfca1575"
+      "sha256": "1f7464c5b4fa91385f58afae7be65d0509350cfe6afe3ee10ed2cf25e73ba98d"
     },
     {
       "path": "apps/web/src/applications-ledger.tsx",
-      "sha256": "657b57d14077ece614f1f8bc02b17e6de1b9e9ab88e05c1b4e2618d660d624bd"
+      "sha256": "15856730a8459699d296af73c480ce4e868d6efe84db55f8c435e531fac4129f"
     },
     {
       "path": "apps/web/src/automation-global-switches.tsx",
-      "sha256": "f5114edbb4eb5215eb41524f28c9056c5a67e63a57412980986134a31a76dfa5"
+      "sha256": "a51e801c8a03e9a0ba5614e9b99211168a752582000c7387122c633917736fa1"
     },
     {
       "path": "apps/web/src/automation-screen.tsx",
-      "sha256": "eb188b1f454809a001d4a3a5bc76c07c1d70ef3992807310d5a08a797d7d0706"
+      "sha256": "84736f4365907a788f185f38856ac7b623da52ed00d0e8e7c99060b6d6615ad3"
     },
     {
       "path": "apps/web/src/company-discovery-activity.tsx",
-      "sha256": "fe03e37ea7a327091379e9fad2fd6cd2fbd35e21fb29b22bc1e0ce7c0564bffc"
+      "sha256": "dedd1aa243305e44f2efc23f16b058c38befe7f22b2cc21cd59da09f358a20fd"
     },
     {
       "path": "apps/web/src/company-discovery-queue.tsx",
-      "sha256": "30171cf763228c9c4fd08b27177f6388b5136e44f9eb5705d351cf79738b5c7f"
+      "sha256": "d51a099fa9599936df0553eecd7ad1d265627440b474d32fa6778352b2356688"
     },
     {
       "path": "apps/web/src/company-discovery.tsx",
-      "sha256": "568b7914e01c009b7ee872fdd9b778b9cebfa2ae276d4c4448068f3577259522"
+      "sha256": "67c58866d4055afeb82742b91078795acdef52bb033afc77f93bc479b7b80ac7"
     },
     {
       "path": "apps/web/src/company-intelligence-workspace.tsx",
-      "sha256": "0aaff410a34680806bbd8767325ebc44962d072963120562e44953877d59cf00"
+      "sha256": "a1b85111539397a288e4b405e52c11812f87435fe045d6e0a7bf32681a511c76"
     },
     {
       "path": "apps/web/src/company-source-monitoring.tsx",
-      "sha256": "4049b2ad6b0e3f2899e8388bc3fcf3b6c8161eb209388b975fee43e275d79f3e"
+      "sha256": "ae948a9e523d8f490542b9caea4f9c3ee10c8123397b180420624a3cede4d237"
     },
     {
       "path": "apps/web/src/company-sources.tsx",
-      "sha256": "08a25c6152d8a3478b55c1aa4213abf92f4dc7e6920d6ded6c639734addf1557"
+      "sha256": "575ee0ec4917d90949cc1e19e53b16f73ee203ad23f9978b4d558f73d7b0e871"
     },
     {
       "path": "apps/web/src/dashboard-metrics.tsx",
-      "sha256": "f5eca2ca351d8bc88fcda1caa67df46ad0f17913511546799f97ab5e1434e32f"
+      "sha256": "ac71a7b877cc53be99309e3654b73bda2fa5deab0e55390a56104e9ac537a2f4"
     },
     {
       "path": "apps/web/src/dashboard-overview.tsx",
-      "sha256": "da3f91822f327bcb3b6cc0d4c5d743764d6dff65e702b7f93951e9ff241adff7"
+      "sha256": "ee7aa5af4c50f24e5cdd24f5b87999879f2c6eb422200e8353e208dc783cdd2c"
     },
     {
       "path": "apps/web/src/job-card.tsx",
-      "sha256": "af0d9c841d7f081df42f9c2fb35ffb23caea885d1f29d176111365b099c4c55a"
+      "sha256": "f8de44ee8db006c7913dac5864dc575d50a864442285a49e18be7a3dcc396fcf"
     },
     {
       "path": "apps/web/src/job-decision-brief.tsx",
-      "sha256": "1dd33013056f32c1566ef84c8ca21b8b147eb85b2d53eb1847695d669f344634"
+      "sha256": "0938a021bc54efde8624e38dfb67b5d008d29c51f14ab396a01ac6a7c54664f5"
     },
     {
       "path": "apps/web/src/job-detail-facts.tsx",
-      "sha256": "e3a50ed768374d0a7d8da02cb769db3e3c27606847d2e3c0a7c947a2d575f2d0"
+      "sha256": "cca09fe5697a2692cf1fc4adfd9949546f6c79d37bc35b6284ebbc8dce866eed"
     },
     {
       "path": "apps/web/src/job-source-filter.tsx",
-      "sha256": "7bf0b2da512bd751e52fee06dab998ef190db56ec5c67ff059f947da2560574c"
+      "sha256": "d9d9bdfb392db3eef3584390acc721db4b370401e2df5cfff52c45aa4a7b7090"
     },
     {
       "path": "apps/web/src/jobs-filters.tsx",
-      "sha256": "d074f3db437e24ef35e408fabc208dbca7301f5ed371dfb08e5887a1bb2b218d"
+      "sha256": "04b111950bb10b594157987dec30376d0e348557a6f7a536d7404ff74c0b6e65"
     },
     {
       "path": "apps/web/src/saved-searches-panel.tsx",
-      "sha256": "9150429e8e92d2be6e6c3aea8c909bbebc303d16171db2c88cdace4281e3fde2"
+      "sha256": "0df0d85e7d8c3438f8a67472ca95421024b44a5216842e96e85226f2badc36b6"
     },
     {
       "path": "cli/mock_e2e.py",
@@ -279,7 +279,7 @@
     },
     {
       "path": "docs/evidence/2026-12-27-mj-req-290-phase-readback-evidence.json",
-      "sha256": "ac329970152e794d6b400648bdbc6d9483b34b3907c2b0a8472a48b5aab3b6ef"
+      "sha256": "cb81f092489831787c7c9ee24f75b6b1275d2a078b75681b8801acf4851ec4e6"
     },
     {
       "path": "docs/security/web_request_boundary.md",
@@ -295,7 +295,7 @@
     },
     {
       "path": "migrations",
-      "sha256": "ddc83bf711211fdb53d58a8da113082dfff4c32fbbed163c2344a4486199a42e"
+      "sha256": "9b7ca89a593861e47c76de0f75244c145e510c52bb078a124aff07936793efff"
     },
     {
       "path": "packages/persistence/models.py",
@@ -307,7 +307,7 @@
     },
     {
       "path": "requirements.txt",
-      "sha256": "3df833062c4892da735d7f2df024f3ee0e9a1254ac45ce9559d9c3a6eae8b971"
+      "sha256": "60336966f0abb93348343cfaa648ad7da0f8cefd87e20d9db4066c2399ff0138"
     },
     {
       "path": "services/ai/consumer.py",
@@ -399,7 +399,7 @@
     },
     {
       "path": "services/applications/attempt_history.py",
-      "sha256": "65aa4ecfc762d30923749b2496a08ad191ef6deb4aa89a9a620d1a5ff74f9723"
+      "sha256": "3254b9f7d121c36c4ff760d7c43331accfc93d49768706438a51558086e2c119"
     },
     {
       "path": "services/applications/auto_submit_facts.py",
@@ -719,7 +719,7 @@
     },
     {
       "path": "services/documents",
-      "sha256": "c13d97b64800a1d1f880e94d214445ffa31d20e9d7e6abd875c6b69cfc963b8d"
+      "sha256": "e3b2d3fbe4b5624ce95427ab10ae2b8e29366e33ff7dc7459b321fc9151eddd5"
     },
     {
       "path": "services/documents/ai_cover_letter.py",
@@ -855,11 +855,11 @@
     },
     {
       "path": "tests/browser",
-      "sha256": "5e69b8f37d908e69edfd91d396e2e02f73c3ff2e92d3d75f71e83675c48271b6"
+      "sha256": "fa7b755f1dfc5d1b8e421628ef79f18a72ae79432fd8a8ae8265fdfe949c1a71"
     },
     {
       "path": "tests/integration",
-      "sha256": "5fe247dd8a9525f6a10843897b572a8c1a7670f1535533cb00d9ee29c69d48c6"
+      "sha256": "e6b6ddc2aae6b52c97f26bc2e22343c4c170ec58465944eb2f0d6da15b0a1fb9"
     },
     {
       "path": "tests/integration/test_phase_t_failure_restart_291.py",
@@ -875,7 +875,7 @@
     },
     {
       "path": "tests/unit",
-      "sha256": "279d6c5e063665c8def29df6da92a1e539e434f79ed8b812b05fe38f141ede03"
+      "sha256": "6883c1dbba706446769d860f4789bc04748b1d57a219142da70bd0594b23854b"
     },
     {
       "path": "tests/unit/test_application_adapter_contract.py",
@@ -899,7 +899,7 @@
     },
     {
       "path": "workers/operations.py",
-      "sha256": "ad752e90ba8eaef6b128f460e0fb1cb789fc77973d12a50358277c094c26ee99"
+      "sha256": "bf85edb0d985c3d35c03dc988bbef5f15b29733553d3ce34675fe4653dc4da55"
     },
     {
       "path": "workers/tasks.py",

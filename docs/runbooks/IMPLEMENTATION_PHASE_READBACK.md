@@ -58,10 +58,13 @@ reordered or invented criteria fail closed.
   directories are rejected.
 - `evidence_bindings` is required and must contain exactly one
   `{path, sha256}` entry for every evidence path cited by a criterion, with no
-  orphan or duplicate binding. A file binding is the exact SHA-256 of its bytes;
-  a directory binding is the SHA-256 of the sorted relative-path NUL per-file
-  SHA-256 newline manifest, excluding transient hidden and cache entries. The
-  local evidence consumer rejects stale, unbound, orphan, duplicate or malformed
+  orphan or duplicate binding. A file binding is the exact SHA-256 of its
+  canonical bytes: text files have CRLF normalized to LF so a Windows
+  `core.autocrlf` checkout and a Linux CI checkout validate the same ledger,
+  while files containing NUL bytes are hashed byte-for-byte. A directory binding
+  is the SHA-256 of the sorted relative-path NUL per-file canonical SHA-256
+  newline manifest, excluding transient hidden and cache entries. The local
+  evidence consumer rejects stale, unbound, orphan, duplicate or malformed
   evidence before deriving any disposition.
 - Optional `protected_receipts` entries bind a receipt by exact SHA-256,
   evidence ID and path; the validator also requires the receipt JSON to declare
@@ -131,3 +134,9 @@ Issue #291 stays open. Do not promote canonical matrix result, close the issue o
 claim `Closes #291` from this readback. Update the ledger and regenerate the
 Markdown only when the underlying evidence changes, then re-run the normal-caller
 tests and the repository read-only validators.
+
+The 198 evidence bindings use checkout-independent canonical bytes and were
+refreshed on current live main `8cdb6f40857610f7ea06def7b647aec585210f02`
+merged at `7696fe3e863ea19541dda18ca6e1c750605051a5`; all prior #2304 candidate
+bytes are preserved except the named canonical-binding, ledger and documentation
+fixes.

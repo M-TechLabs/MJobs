@@ -801,6 +801,45 @@ class PhaseReadbackCliTests(unittest.TestCase):
         self.assertEqual(stale_directory.returncode, 1, stale_directory.stdout + stale_directory.stderr)
         self.assertIn("evidence is stale: dir", stale_directory.stdout)
 
+    def test_evidence_bindings_are_checkout_eol_independent(self) -> None:
+        # A Windows autocrlf checkout has CRLF text while the repository blob
+        # and Linux CI checkout have LF. Text evidence must bind canonical LF
+        # bytes on both checkouts; binary evidence stays byte-exact; a real
+        # content edit must still be rejected as stale.
+        (self.root / "src" / "ok.py").write_bytes(b"x = 1\r\n")
+        (self.root / "dir" / "child.txt").write_bytes(b"child\r\n")
+        self.write_ledger(base_ledger())
+        checkout = self.run_cli("--check", root=self.root)
+        self.assertEqual(checkout.returncode, 0, checkout.stdout + checkout.stderr)
+        self.assertIn("Phase readback validation: PASS", checkout.stdout)
+
+        directory_digest = hashlib.sha256(
+            b"child.txt\0" + hashlib.sha256(b"child\n").hexdigest().encode() + b"\n"
+        ).hexdigest()
+        binary_bytes = b"\x00binary\r\npayload\r\n"
+        (self.root / "src" / "binary.dat").write_bytes(binary_bytes)
+        ledger = base_ledger()
+        ledger["phases"][0]["items"][0]["evidence"].append("src/binary.dat")
+        ledger["phases"][0]["items"][1]["evidence"] = ["dir"]
+        ledger["evidence_bindings"] = [
+            row for row in ledger["evidence_bindings"] if row["path"] != "dir/child.txt"
+        ]
+        ledger["evidence_bindings"].append({"path": "dir", "sha256": directory_digest})
+        ledger["evidence_bindings"].append({
+            "path": "src/binary.dat",
+            "sha256": hashlib.sha256(binary_bytes).hexdigest(),
+        })
+        self.write_ledger(ledger)
+        binary_checkout = self.run_cli("--check", root=self.root)
+        self.assertEqual(
+            binary_checkout.returncode, 0, binary_checkout.stdout + binary_checkout.stderr
+        )
+
+        (self.root / "src" / "ok.py").write_bytes(b"x = 2\r\n")
+        stale = self.run_cli("--check", root=self.root)
+        self.assertEqual(stale.returncode, 1, stale.stdout + stale.stderr)
+        self.assertIn("evidence is stale: src/ok.py", stale.stdout)
+
 
 if __name__ == "__main__":
     unittest.main()
