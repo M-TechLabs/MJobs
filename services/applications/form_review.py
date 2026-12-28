@@ -38,6 +38,8 @@ class _FormMetadataParser(HTMLParser):
         self._active_form = False
         self._labels = []
         self._label_text = {}
+        self.id_occurrences = {}
+        self.ambiguous_indices = set()
         self._option = None
         self._select = None
         self._context = StaticFormContext()
@@ -54,6 +56,14 @@ class _FormMetadataParser(HTMLParser):
             return None
         return {str(name).casefold(): str(value or "") for name, value in attrs}
 
+    def _record_id(self, values, kind, index=None):
+        element_id = values.get("id")
+        if isinstance(element_id, str) and element_id:
+            self.id_occurrences.setdefault(element_id, []).append({
+                "kind": kind,
+                "index": index,
+            })
+
     def handle_starttag(self, tag, attrs):
         tag = tag.casefold()
         values = self._attrs(attrs)
@@ -62,34 +72,71 @@ class _FormMetadataParser(HTMLParser):
             return
         self._challenge(" ".join((*values.keys(), *values.values())))
         if tag == "form":
+            self._record_id(values, "other")
             self.form_count += 1
             self._active_form = self.form_count == 1
             if self._active_form:
                 self._context.start_form()
             return
         if tag == "label":
+            self._record_id(values, "other")
             self._labels.append({
                 "for": values.get("for"),
                 "has_for": "for" in values,
                 "first_control": None,
+                "unmodeled_target": False,
                 "parts": [],
             })
             if self._active_form:
                 self._context.start_tag(tag, values)
             return
         if not self._active_form:
+            if tag in {"input", "select", "textarea"}:
+                self._record_id(values, "excluded_control")
+                if tag == "input":
+                    input_type = values.get("type", "text").casefold()
+                    labelable = input_type != "hidden"
+                else:
+                    labelable = True
+                if labelable:
+                    for label in self._labels:
+                        if (not label["has_for"]
+                                and label["first_control"] is None
+                                and not label["unmodeled_target"]):
+                            label["unmodeled_target"] = True
+            else:
+                self._record_id(values, "other")
+                if tag in {"button", "meter", "output", "progress"}:
+                    for label in self._labels:
+                        if (not label["has_for"]
+                                and label["first_control"] is None
+                                and not label["unmodeled_target"]):
+                            label["unmodeled_target"] = True
             return
         control = None
         if tag in {"input", "select", "textarea"}:
             input_type = values.get("type", "text").casefold() if tag == "input" else tag
             if tag == "input" and input_type in {"hidden", "submit", "button", "reset", "image"}:
+                self._record_id(values, "excluded_control")
+                if input_type != "hidden":
+                    for label in self._labels:
+                        if (not label["has_for"]
+                                and label["first_control"] is None
+                                and not label["unmodeled_target"]):
+                            label["unmodeled_target"] = True
                 return
             if len(self.controls) >= MAX_CONTROLS + 1:
                 self.invalid = True
                 return
+            index = len(self.controls)
+            self._record_id(values, "control", index)
             for label in self._labels:
-                if not label["has_for"] and label["first_control"] is None:
-                    label["first_control"] = len(self.controls)
+                if label["has_for"]:
+                    continue
+                if label["unmodeled_target"]:
+                    self.ambiguous_indices.add(index)
+                elif label["first_control"] is None:
+                    label["first_control"] = index
             control = {
                 "tag": tag,
                 "labels": [],
@@ -103,6 +150,14 @@ class _FormMetadataParser(HTMLParser):
             self.controls.append(control)
             if tag == "select":
                 self._select = control
+        else:
+            self._record_id(values, "other")
+            if tag in {"button", "meter", "output", "progress"}:
+                for label in self._labels:
+                    if (not label["has_for"]
+                            and label["first_control"] is None
+                            and not label["unmodeled_target"]):
+                        label["unmodeled_target"] = True
         if tag == "option" and self._select is not None:
             self._option = {"parts": []}
         self._context.start_tag(tag, values, control=control)
@@ -137,7 +192,8 @@ class _FormMetadataParser(HTMLParser):
                 if label["has_for"]:
                     if label["for"]:
                         self._label_text.setdefault(label["for"], []).append(text)
-                elif (isinstance(label["first_control"], int)
+                elif (not label["unmodeled_target"]
+                      and isinstance(label["first_control"], int)
                       and 0 <= label["first_control"] < len(self.controls)):
                     self.controls[label["first_control"]]["labels"].append(text)
         if tag == "option" and self._option is not None:
@@ -169,11 +225,23 @@ class _FormMetadataParser(HTMLParser):
         ready, _reason = self._context.finish()
         if not ready:
             return {"status": "UNKNOWN", "reason": "INVALID_FORM_METADATA", "fields": []}
+        for label_id, texts in self._label_text.items():
+            occurrences = self.id_occurrences.get(label_id)
+            if occurrences and occurrences[0]["kind"] == "control":
+                index = occurrences[0]["index"]
+                if (isinstance(index, int)
+                        and 0 <= index < len(self.controls)):
+                    self.controls[index]["labels"].extend(texts)
         for control in self.controls:
-            field_id = control.get("id")
-            if field_id:
-                control["labels"].extend(self._label_text.get(field_id, []))
             control.update(self._context.metadata_for(control))
+        duplicate_ids = {
+            element_id for element_id, occurrences in self.id_occurrences.items()
+            if len(occurrences) > 1
+            and any(item["kind"] == "control" for item in occurrences)
+        }
+        for index, control in enumerate(self.controls):
+            if control.get("id") in duplicate_ids:
+                self.ambiguous_indices.add(index)
         required = [control.get("required") is True for control in self.controls]
         controls = [{key: value for key, value in control.items() if key != "required"}
                     for control in self.controls]
@@ -182,6 +250,17 @@ class _FormMetadataParser(HTMLParser):
             index = field.get("index")
             if isinstance(index, int) and 0 <= index < len(required):
                 field["required"] = required[index]
+        if self.ambiguous_indices:
+            for field in analysis.get("fields", []):
+                if field.get("index") in self.ambiguous_indices:
+                    field["ambiguous"] = True
+                    field["offline_eligible"] = False
+            if analysis.get("status") == "PASS":
+                analysis = {
+                    **analysis,
+                    "status": "UNKNOWN",
+                    "reason": "AMBIGUOUS_CONTROL_IDENTITY",
+                }
         return analysis
 
 

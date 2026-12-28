@@ -112,13 +112,24 @@ class GenericHTMLApplicationAdapter:
         retained.  A generic form has no trusted question semantics, so its
         caller must keep every recognized field in human review.
         """
-        controls, required, failure = _extract_control_metadata(html)
+        controls, required, failure, ambiguous_indices = _extract_control_metadata(html)
         if failure is not None:
             return {"status": "UNKNOWN", "reason": failure, "fields": []}
         recognized = self.recognize_controls(controls)
         recognized_fields = recognized.get("fields")
         if not isinstance(recognized_fields, list):
             return {"status": "UNKNOWN", "reason": "CONTROL_METADATA_INVALID", "fields": []}
+        for index in ambiguous_indices:
+            if (isinstance(index, int) and 0 <= index < len(recognized_fields)
+                    and isinstance(recognized_fields[index], Mapping)):
+                recognized_fields[index]["ambiguous"] = True
+                recognized_fields[index]["offline_eligible"] = False
+        if ambiguous_indices and recognized.get("status") == "PASS":
+            recognized = {
+                **recognized,
+                "status": "UNKNOWN",
+                "reason": "AMBIGUOUS_CONTROL_IDENTITY",
+            }
         fields = []
         for field in recognized_fields:
             if not isinstance(field, Mapping):
@@ -186,11 +197,14 @@ class _GenericControlParser(HTMLParser):
         self.controls = []
         self.required = []
         self.labels_by_for = {}
+        self.id_occurrences = {}
+        self.ambiguous_indices = set()
         self._label_for = None
         self._label_has_for = False
         self._label_parts = None
         self._implicit_label_control = None
         self._implicit_label_parts = None
+        self._label_unmodeled_target = False
         # Raw-text content is a control value or ignored document text, never
         # form markup. HTML ignores an XML-style self-closing slash on these
         # non-void elements, so they stay raw until their real end tag.
@@ -207,6 +221,14 @@ class _GenericControlParser(HTMLParser):
             result[normalized] = value
         return result
 
+    def _record_id(self, values, kind, index=None):
+        element_id = values.get("id")
+        if isinstance(element_id, str) and element_id:
+            self.id_occurrences.setdefault(element_id, []).append({
+                "kind": kind,
+                "index": index,
+            })
+
     def handle_starttag(self, tag, attrs):
         tag = tag.casefold()
         if self.raw_text_tag is not None:
@@ -220,6 +242,7 @@ class _GenericControlParser(HTMLParser):
         if tag in _RAW_TEXT_ELEMENTS:
             self.raw_text_tag = tag
         if tag == "form":
+            self._record_id(values, "other")
             self.form_count += 1
             if self.form_open or self.form_count > 1:
                 self.malformed = True
@@ -229,6 +252,7 @@ class _GenericControlParser(HTMLParser):
                 self._context.start_form()
             return
         if tag == "label":
+            self._record_id(values, "other")
             if self._label_parts is not None:
                 self.malformed = True
                 return
@@ -237,29 +261,48 @@ class _GenericControlParser(HTMLParser):
             self._label_parts = []
             self._implicit_label_control = None
             self._implicit_label_parts = []
+            self._label_unmodeled_target = False
             if self.form_open:
                 self._context.start_tag(tag, values)
             return
         if not self.form_open or tag not in {"input", "select", "textarea"}:
-            if (tag in {"input", "select", "textarea"}
-                    and self._label_parts is not None
-                    and not self._label_has_for
-                    and self._implicit_label_control is None):
+            if tag in {"input", "select", "textarea"}:
+                self._record_id(values, "excluded_control")
                 raw_type = values.get("type") if tag == "input" else tag
                 outside_type = raw_type.casefold() if isinstance(raw_type, str) else "text"
-                if not (tag == "input" and outside_type in {
-                        "hidden", "submit", "reset", "button", "image"}):
-                    self._implicit_label_control = -1
+                labelable = not (tag == "input" and outside_type == "hidden")
+                if (labelable and self._label_parts is not None
+                        and not self._label_has_for
+                        and self._implicit_label_control is None
+                        and not self._label_unmodeled_target):
+                    self._label_unmodeled_target = True
+            else:
+                self._record_id(values, "other")
+                if (tag in {"button", "meter", "output", "progress"}
+                        and self._label_parts is not None
+                        and not self._label_has_for
+                        and self._implicit_label_control is None
+                        and not self._label_unmodeled_target):
+                    self._label_unmodeled_target = True
             if self.form_open:
                 self._context.start_tag(tag, values)
             return
         raw_type = values.get("type") if tag == "input" else tag
         input_type = raw_type.casefold() if isinstance(raw_type, str) else "text"
         if input_type in {"hidden", "submit", "reset", "button", "image"}:
+            self._record_id(values, "excluded_control")
+            if (input_type != "hidden"
+                    and self._label_parts is not None
+                    and not self._label_has_for
+                    and self._implicit_label_control is None
+                    and not self._label_unmodeled_target):
+                self._label_unmodeled_target = True
             return
         if len(self.controls) >= _MAX_CONTROLS:
             self.malformed = True
             return
+        index = len(self.controls)
+        self._record_id(values, "control", index)
         control = {
             "tag": tag,
             "name": values.get("name"),
@@ -271,7 +314,10 @@ class _GenericControlParser(HTMLParser):
         }
         if (self._label_parts is not None and not self._label_has_for
                 and self._implicit_label_control is None):
-            self._implicit_label_control = len(self.controls)
+            if self._label_unmodeled_target:
+                self.ambiguous_indices.add(index)
+            else:
+                self._implicit_label_control = index
         self.controls.append(control)
         self.required.append("required" in values)
         self._context.start_tag(tag, values, control=control)
@@ -311,14 +357,16 @@ class _GenericControlParser(HTMLParser):
                 if self._label_has_for:
                     if isinstance(self._label_for, str) and self._label_for:
                         self.labels_by_for.setdefault(self._label_for, []).append(text)
-                elif (type(self._implicit_label_control) is int
-                        and 0 <= self._implicit_label_control < len(self.controls)):
+                elif (not self._label_unmodeled_target
+                      and type(self._implicit_label_control) is int
+                      and 0 <= self._implicit_label_control < len(self.controls)):
                     self.controls[self._implicit_label_control]["labels"].append(text)
             self._label_for = None
             self._label_has_for = False
             self._label_parts = None
             self._implicit_label_control = None
             self._implicit_label_parts = None
+            self._label_unmodeled_target = False
             if self.form_open:
                 self._context.end_tag(tag)
             return
@@ -338,39 +386,51 @@ class _GenericControlParser(HTMLParser):
 def _extract_control_metadata(html):
     if isinstance(html, bytes):
         if len(html) > _MAX_HTML_BYTES:
-            return [], [], "HTML_TOO_LARGE"
+            return [], [], "HTML_TOO_LARGE", set()
         try:
             source = html.decode("utf-8", errors="strict")
         except UnicodeDecodeError:
-            return [], [], "HTML_ENCODING_INVALID"
+            return [], [], "HTML_ENCODING_INVALID", set()
     elif isinstance(html, str):
         try:
             if len(html.encode("utf-8", errors="strict")) > _MAX_HTML_BYTES:
-                return [], [], "HTML_TOO_LARGE"
+                return [], [], "HTML_TOO_LARGE", set()
         except UnicodeEncodeError:
-            return [], [], "HTML_ENCODING_INVALID"
+            return [], [], "HTML_ENCODING_INVALID", set()
         source = html
     else:
-        return [], [], "HTML_INPUT_INVALID"
+        return [], [], "HTML_INPUT_INVALID", set()
 
     parser = _GenericControlParser()
     try:
         parser.feed(source)
         parser.close()
     except Exception:
-        return [], [], "HTML_PARSE_FAILED"
+        return [], [], "HTML_PARSE_FAILED", set()
     if (parser.malformed or parser.form_count != 1 or parser.form_open
             or not parser.form_closed or parser._label_parts is not None
             or parser.raw_text_tag is not None):
-        return [], [], "FORM_STRUCTURE_UNSUPPORTED"
+        return [], [], "FORM_STRUCTURE_UNSUPPORTED", set()
     ready, _reason = parser._context.finish()
     if not ready:
-        return [], [], "FORM_STRUCTURE_UNSUPPORTED"
+        return [], [], "FORM_STRUCTURE_UNSUPPORTED", set()
+    for label_id, texts in parser.labels_by_for.items():
+        occurrences = parser.id_occurrences.get(label_id)
+        if occurrences and occurrences[0]["kind"] == "control":
+            index = occurrences[0]["index"]
+            if (isinstance(index, int)
+                    and 0 <= index < len(parser.controls)):
+                parser.controls[index]["labels"].extend(texts)
     for control in parser.controls:
-        control_id = control.get("id")
-        if isinstance(control_id, str):
-            control["labels"].extend(parser.labels_by_for.get(control_id, ()))
         control.update(parser._context.metadata_for(control))
+    duplicate_ids = {
+        element_id for element_id, occurrences in parser.id_occurrences.items()
+        if len(occurrences) > 1
+        and any(item["kind"] == "control" for item in occurrences)
+    }
+    for index, control in enumerate(parser.controls):
+        if control.get("id") in duplicate_ids:
+            parser.ambiguous_indices.add(index)
     if not parser.controls:
-        return [], [], "NO_FORM_CONTROLS"
-    return parser.controls, parser.required, None
+        return [], [], "NO_FORM_CONTROLS", set()
+    return parser.controls, parser.required, None, parser.ambiguous_indices

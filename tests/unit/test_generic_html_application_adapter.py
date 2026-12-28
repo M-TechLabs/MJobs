@@ -236,6 +236,82 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
                     self.assertEqual(by_id[field_id]["review_reason"], reason)
                 self.assertNotIn("Social Security number", json.dumps(report))
 
+    def test_duplicate_and_excluded_descendant_labels_preserve_scope_and_ambiguity(self):
+        duplicate_for = (
+            '<form><label for="dup">Social Security number</label>'
+            '<input id="dup" name="first" type="text">'
+            '<input id="dup" name="second" type="text"></form>'
+        )
+        report = self.adapter.analyze_form(duplicate_for)
+        self.assertEqual(report["status"], "UNKNOWN")
+        self.assertEqual(report["reason"], "AMBIGUOUS_CONTROL_IDENTITY")
+        fields = {field["name"]: field for field in report["fields"]}
+        self.assertEqual(fields["first"]["review_reason"], "SENSITIVE_FIELD")
+        self.assertEqual(fields["second"]["review_reason"], "AMBIGUOUS_FIELD")
+        self.assertNotIn("Social Security number", json.dumps(report))
+
+        shadowed_cases = (
+            ("hidden_first",
+             '<form><label for="dup">Contact details</label>'
+             '<input id="dup" type="hidden" name="hidden_control">'
+             '<input id="dup" name="q1" type="text"></form>'),
+            ("non_labelable_first",
+             '<form><span id="dup"></span>'
+             '<label for="dup">Contact details</label>'
+             '<input id="dup" name="q1" type="text"></form>'),
+        )
+        for case_name, markup in shadowed_cases:
+            with self.subTest(case=case_name):
+                report = self.adapter.analyze_form(markup)
+                self.assertEqual(report["status"], "UNKNOWN")
+                self.assertEqual(report["reason"], "AMBIGUOUS_CONTROL_IDENTITY")
+                self.assertEqual(report["fields"][0]["review_reason"],
+                                 "AMBIGUOUS_FIELD")
+                self.assertNotIn("Contact details", json.dumps(report))
+
+        excluded_non_labelable = (
+            '<form><label>Social Security number'
+            '<span></span><input type="hidden" name="hidden">'
+            '<fieldset><legend></legend>'
+            '<input id="q1" name="q1" type="text"></fieldset></label></form>'
+        )
+        report = self.adapter.analyze_form(excluded_non_labelable)
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(report["fields"][0]["review_reason"], "SENSITIVE_FIELD")
+        self.assertNotIn("Social Security number", json.dumps(report))
+
+        ambiguous_excluded = (
+            ("submit_input",
+             '<form><label>Social Security number'
+             '<input type="submit" value="Go">'
+             '<input id="q1" name="q1" type="text"></label></form>'),
+            ("button_element",
+             '<form><label>Social Security number'
+             '<button type="button">Go</button>'
+             '<input id="q1" name="q1" type="text"></label></form>'),
+        )
+        for case_name, markup in ambiguous_excluded:
+            with self.subTest(case=case_name):
+                report = self.adapter.analyze_form(markup)
+                self.assertEqual(report["status"], "UNKNOWN")
+                self.assertEqual(report["reason"], "AMBIGUOUS_CONTROL_IDENTITY")
+                self.assertEqual(report["fields"][0]["review_reason"],
+                                 "AMBIGUOUS_FIELD")
+                self.assertNotIn("Social Security number", json.dumps(report))
+
+        explicit_for_excluded = (
+            '<form><label for="q1">Social Security number'
+            '<input type="submit" value="Go"><input type="hidden" name="h"></label>'
+            '<fieldset><legend></legend>'
+            '<input id="q1" name="q1" type="text"></fieldset></form>'
+        )
+        report = self.adapter.analyze_form(explicit_for_excluded)
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(report["fields"][0]["review_reason"], "SENSITIVE_FIELD")
+        self.assertNotIn("Social Security number", json.dumps(report))
+
 
 if __name__ == "__main__":
     unittest.main()
