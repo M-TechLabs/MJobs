@@ -18,6 +18,9 @@ _POSIX_SIGNAL_MASK = all(
     hasattr(signal, name)
     for name in ("pthread_sigmask", "SIGALRM", "setitimer", "ITIMER_REAL")
 )
+_POSIX_EXACT_MASK_PROBE = _POSIX_SIGNAL_MASK and all(
+    hasattr(signal, name) for name in ("SIGUSR1", "SIGUSR2", "valid_signals")
+)
 
 
 class ForkedBoundedWorkerTests(unittest.TestCase):
@@ -63,6 +66,7 @@ class ForkedBoundedWorkerTests(unittest.TestCase):
                 raise Fired()
 
             signal.signal(signal.SIGALRM, handler)
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM})
             pool = BoundedCallPool("fork-signal-test", max_workers=1)
             assert pool.run(lambda: "parent", 2) == "parent"
             pid = os.fork()
@@ -70,7 +74,16 @@ class ForkedBoundedWorkerTests(unittest.TestCase):
                 try:
                     # A forked horse starts its pool empty; its first database
                     # call creates a persistent worker thread in the child.
-                    assert pool.run(lambda: "child", 2) == "child"
+                    inherited = set(signal.pthread_sigmask(signal.SIG_BLOCK, set()))
+
+                    def child_job():
+                        observed = set(signal.pthread_sigmask(signal.SIG_BLOCK, set()))
+                        assert observed == inherited | {signal.SIGALRM}, (
+                            sorted(int(s) for s in observed),
+                            sorted(int(s) for s in inherited))
+                        return "child"
+
+                    assert pool.run(child_job, 2) == "child"
                     assert any(t.name.startswith("fork-signal-test-")
                                for t in threading.enumerate())
                     signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGALRM})
@@ -93,6 +106,40 @@ class ForkedBoundedWorkerTests(unittest.TestCase):
                     os._exit(3)
             _, status = os.waitpid(pid, 0)
             assert os.WIFEXITED(status) and os.WEXITSTATUS(status) == 0, status
+        """)
+        subprocess.run([sys.executable, "-c", program], check=True, timeout=15)
+
+    @unittest.skipUnless(_POSIX_EXACT_MASK_PROBE,
+                         "Requires POSIX SIGALRM/SIGUSR1/SIGUSR2 signal masks")
+    def test_pool_worker_blocks_only_sigalrm_and_preserves_exact_mask(self):
+        program = textwrap.dedent("""
+            import signal
+            from packages.domain.sync_bounds import BoundedCallPool
+
+            signal.pthread_sigmask(signal.SIG_UNBLOCK, {signal.SIGALRM, signal.SIGUSR2})
+            signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGUSR1})
+            creator_mask = set(signal.pthread_sigmask(signal.SIG_BLOCK, set()))
+
+            def observed_mask():
+                return set(signal.pthread_sigmask(signal.SIG_BLOCK, set()))
+
+            pool = BoundedCallPool("exact-mask-test", max_workers=1)
+            worker_mask = pool.run(observed_mask, 2)
+            expected = creator_mask | {signal.SIGALRM}
+            assert worker_mask == expected, (
+                sorted(int(s) for s in worker_mask),
+                sorted(int(s) for s in expected))
+            assert signal.SIGALRM in worker_mask
+            assert signal.SIGUSR1 in worker_mask
+            assert signal.SIGUSR2 not in worker_mask
+            for number in signal.valid_signals():
+                if number in {signal.SIGKILL, signal.SIGSTOP}:
+                    continue
+                if number == signal.SIGALRM:
+                    assert number in worker_mask
+                else:
+                    assert (number in worker_mask) == (number in creator_mask), number
+            assert pool.run(observed_mask, 2) == expected
         """)
         subprocess.run([sys.executable, "-c", program], check=True, timeout=15)
 
