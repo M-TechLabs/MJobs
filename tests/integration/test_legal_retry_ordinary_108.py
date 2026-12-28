@@ -527,6 +527,277 @@ class OrdinaryLegalRetryTests(unittest.TestCase):
             finally:
                 reopened.engine.dispose()
 
+    def test_legacy_row_id_replacement_cannot_mask_unapproved_logical_source(self):
+        directory = tempfile.TemporaryDirectory(
+            prefix="mjobs-legal-retry-legacy-row-id-mask-",
+        )
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        store, origin, application_id, operation_id = self.seed(root)
+        before_profile = store.profile(PROFILE_ID)
+        before_answers = semantic_rows(before_profile["answers"], ANSWER_KEYS)
+        pinned_python_row_id = next(
+            row["id"] for row in before_profile["facts"]
+            if row["fact_id"] == "python"
+        )
+        with TestClient(create_app(
+            store, origin, root, operation_mode="FIXTURE",
+        )) as client:
+            current = client.get(f"/profiles/{PROFILE_ID}").json()
+            payload = profile_payload(current)
+            payload["facts"] = [
+                {**row, "user_approved": False}
+                if row["id"] == "python" else row
+                for row in payload["facts"]
+            ] + [{
+                "id": pinned_python_row_id,
+                "kind": "skill",
+                "text": "Python",
+                "source": "SYNTHETIC_LEGACY_ROW_ID_REPLACEMENT",
+                "confidence": 100,
+                "verified": True,
+                "user_approved": True,
+            }]
+            put = client.put("/profiles", json=payload)
+            self.assertEqual(put.status_code, 200, put.text)
+            store_url = store.url
+        store.engine.dispose()
+        for replay in (False, True):
+            reopened = Store(store_url)
+            try:
+                with TestClient(create_app(
+                    reopened, origin, root, operation_mode="FIXTURE",
+                )) as client:
+                    listed = client.get(
+                        "/operations/dead-letter-queue",
+                        params={"profile_id": PROFILE_ID},
+                    )
+                    self.assertEqual(listed.status_code, 200, listed.text)
+                    item = next(
+                        row for row in listed.json()["operations"]
+                        if row["id"] == operation_id
+                    )
+                    self.assertFalse(item["retryable"], item)
+                    self.assertEqual(
+                        item["retry_blocked_reason"],
+                        "APPLICATION_RUN_INPUT_CHANGED",
+                    )
+                    with patch(
+                        "workers.tasks.apply_mock",
+                        side_effect=AssertionError("adapter must not start"),
+                    ) as adapter, patch(
+                        "services.applications.mock_adapter.sync_playwright",
+                        side_effect=AssertionError("browser must not start"),
+                    ) as browser:
+                        retried = client.post(
+                            f"/operations/{operation_id}/retry",
+                        )
+                    adapter.assert_not_called()
+                    browser.assert_not_called()
+                    self.assertEqual(retried.status_code, 409, retried.text)
+                    self.assertEqual(
+                        retried.json()["detail"]["code"],
+                        "APPLICATION_RUN_INPUT_CHANGED",
+                    )
+                    operation = operation_row(reopened, operation_id)
+                    self.assertEqual(operation["state"], "DEAD_LETTERED")
+                    self.assertEqual(reopened.count("application_attempts"), 0)
+                    profile = reopened.profile(PROFILE_ID)
+                    self.assertEqual(
+                        semantic_rows(profile["answers"], ANSWER_KEYS),
+                        before_answers,
+                    )
+                    facts = {row["fact_id"]: row for row in profile["facts"]}
+                    self.assertIs(facts["python"]["user_approved"], False)
+                    self.assertIs(
+                        facts[pinned_python_row_id]["user_approved"], True,
+                    )
+                    self.assertEqual(
+                        reopened.application(application_id)["fact_ids"],
+                        ["python", "sql"],
+                    )
+            finally:
+                reopened.engine.dispose()
+
+    def test_legacy_row_id_same_source_replay_is_stable_across_reopen(self):
+        directory = tempfile.TemporaryDirectory(
+            prefix="mjobs-legal-retry-legacy-row-id-replay-",
+        )
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        store, origin, application_id, operation_id = self.seed(root)
+        before_profile = store.profile(PROFILE_ID)
+        before_answers = semantic_rows(before_profile["answers"], ANSWER_KEYS)
+        current = store.profile(PROFILE_ID)
+        current["name"] = "Synthetic legacy row-id roundtrip"
+        store.save_profile(current)
+        legacy_profile = store.profile(PROFILE_ID)
+        legacy_fact_ids = sorted(
+            row["fact_id"] for row in legacy_profile["facts"]
+        )
+        pinned_row_ids = sorted(
+            row["id"] for row in before_profile["facts"]
+        )
+        self.assertEqual(legacy_fact_ids, pinned_row_ids)
+        store_url = store.url
+        store.engine.dispose()
+        for replay in (False, True):
+            reopened = Store(store_url)
+            try:
+                with TestClient(create_app(
+                    reopened, origin, root, operation_mode="FIXTURE",
+                )) as client:
+                    if not replay:
+                        item = self.dead_letter_item(client, operation_id)
+                        self.assertTrue(item["retryable"], item)
+                        self.assertNotIn("retry_blocked_reason", item)
+                        retried = client.post(
+                            f"/operations/{operation_id}/retry",
+                        )
+                        self.assertEqual(retried.status_code, 202, retried.text)
+                        self.assertEqual(retried.json()["state"], "QUEUED")
+                    else:
+                        queued = client.get(f"/operations/{operation_id}")
+                        self.assertEqual(queued.status_code, 200, queued.text)
+                        self.assertEqual(queued.json()["state"], "QUEUED")
+                    replayed = client.post(
+                        f"/profiles/{PROFILE_ID}/applications/"
+                        f"{application_id}/mock-run",
+                        json={"submit": False, "request_id": REQUEST_ID},
+                    )
+                    self.assertEqual(replayed.status_code, 202, replayed.text)
+                    self.assertEqual(
+                        replayed.json()["operation_id"], operation_id,
+                    )
+                    self.assertEqual(replayed.json()["state"], "QUEUED")
+                    if replay:
+                        self.assertTrue(replayed.json()["replayed"])
+                    self.assertEqual(reopened.count("worker_operations"), 1)
+                    profile = reopened.profile(PROFILE_ID)
+                    self.assertEqual(
+                        sorted(row["fact_id"] for row in profile["facts"]),
+                        pinned_row_ids,
+                    )
+                    self.assertEqual(
+                        semantic_rows(profile["answers"], ANSWER_KEYS),
+                        before_answers,
+                    )
+                    operation = operation_row(reopened, operation_id)
+                    self.assertEqual(operation["state"], "QUEUED")
+                    self.assertEqual(operation["retry_count"], 1)
+            finally:
+                reopened.engine.dispose()
+
+    def test_retry_admission_then_legacy_row_id_replacement_withholds_unsafe_write(self):
+        directory = tempfile.TemporaryDirectory(
+            prefix="mjobs-legal-retry-legacy-row-id-write-",
+        )
+        self.addCleanup(directory.cleanup)
+        root = Path(directory.name)
+        store, origin, application_id, operation_id = self.seed(
+            root, record_reviews=True,
+        )
+        before_profile = store.profile(PROFILE_ID)
+        before_facts = semantic_rows(before_profile["facts"], FACT_KEYS)
+        before_answers = semantic_rows(before_profile["answers"], ANSWER_KEYS)
+        pinned_python_row_id = next(
+            row["id"] for row in before_profile["facts"]
+            if row["fact_id"] == "python"
+        )
+        with TestClient(create_app(
+            store, origin, root, operation_mode="FIXTURE",
+        )) as client:
+            retried = client.post(f"/operations/{operation_id}/retry")
+            self.assertEqual(retried.status_code, 202, retried.text)
+            self.assertEqual(retried.json()["state"], "QUEUED")
+            current = client.get(f"/profiles/{PROFILE_ID}").json()
+            payload = profile_payload(current)
+            payload["facts"] = [
+                {**row, "user_approved": False}
+                if row["id"] == "python" else row
+                for row in payload["facts"]
+            ] + [{
+                "id": pinned_python_row_id,
+                "kind": "skill",
+                "text": "Python",
+                "source": "SYNTHETIC_LEGACY_ROW_ID_REPLACEMENT",
+                "confidence": 100,
+                "verified": True,
+                "user_approved": True,
+            }]
+            put = client.put("/profiles", json=payload)
+            self.assertEqual(put.status_code, 200, put.text)
+            before_operation = operation_row(store, operation_id)
+            before_application = store.application(application_id)
+            before_operations = store.count("worker_operations")
+            before_attempts = store.count("application_attempts")
+            store_url = store.url
+        store.engine.dispose()
+        reopened = Store(store_url)
+        try:
+            with patch.dict(os.environ, {
+                "MJOBS_OPERATION_MODE": "FIXTURE",
+                "MJOBS_DATABASE_URL": reopened.url,
+                "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+                "MJOBS_MOCK_ORIGIN": origin,
+                "MJOBS_OUTPUT_DIR": str(root),
+            }), patch(
+                "workers.tasks.apply_mock",
+                side_effect=AssertionError("adapter must not start"),
+            ) as adapter, patch(
+                "services.applications.mock_adapter.sync_playwright",
+                side_effect=AssertionError("browser must not start"),
+            ) as browser:
+                result = execute_operation(operation_id)
+            adapter.assert_not_called()
+            browser.assert_not_called()
+            self.assertEqual(result["status"], "BLOCKED", result)
+            self.assertEqual(
+                result["failure"]["code"], "APPLICATION_RUN_INPUT_CHANGED",
+            )
+            after_operation = operation_row(reopened, operation_id)
+            self.assertEqual(after_operation["state"], "BLOCKED")
+            self.assertEqual(
+                after_operation["error"], "APPLICATION_RUN_INPUT_CHANGED",
+            )
+            self.assertEqual(
+                after_operation["params"], before_operation["params"],
+            )
+            self.assertEqual(
+                after_operation["retry_count"], before_operation["retry_count"],
+            )
+            self.assertEqual(
+                reopened.application(application_id), before_application,
+            )
+            self.assertEqual(
+                reopened.count("worker_operations"), before_operations,
+            )
+            self.assertEqual(
+                reopened.count("application_attempts"), before_attempts,
+            )
+            current_profile = reopened.profile(PROFILE_ID)
+            facts = {
+                row["fact_id"]: row for row in current_profile["facts"]
+            }
+            self.assertIs(facts["python"]["user_approved"], False)
+            self.assertIs(
+                facts[pinned_python_row_id]["user_approved"], True,
+            )
+            self.assertEqual(
+                semantic_rows(current_profile["answers"], ANSWER_KEYS),
+                before_answers,
+            )
+            pinned = reopened.profile(
+                PROFILE_ID, before_application["profile_version"],
+            )
+            self.assertEqual(
+                semantic_rows(pinned["facts"], FACT_KEYS), before_facts,
+            )
+            self.assertNotIn("override", json.dumps(result).lower())
+            self.assertNotIn("manager", json.dumps(result).lower())
+        finally:
+            reopened.engine.dispose()
+
     def test_retry_admission_then_revoked_approved_fact_withholds_unsafe_write(self):
         directory = tempfile.TemporaryDirectory(
             prefix="mjobs-legal-retry-approved-fact-",
