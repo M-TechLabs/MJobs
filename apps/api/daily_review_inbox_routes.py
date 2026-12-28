@@ -24,6 +24,9 @@ from services.discovery.search_semantics import parse_timestamp
 _ATTENTION_STATES = frozenset({
     "AUTH_REQUIRED", "USER_INTERVENTION_REQUIRED", "SUBMISSION_UNCONFIRMED",
 })
+_CANDIDATE_SCAN_LIMIT = 500
+_TRUNCATION_LOOKAHEAD_ROWS = 500
+_SCAN_QUERY_LIMIT = _CANDIDATE_SCAN_LIMIT + _TRUNCATION_LOOKAHEAD_ROWS + 2
 
 
 class DailyReviewDecisionInput(BaseModel):
@@ -451,8 +454,10 @@ def _candidate_rows(store, profile_id: str, *, day: date, timezone_name: str,
                     as_of: datetime) -> tuple[dict, list[dict], bool]:
     """Use a bounded current profile-scoped canonical-job scan."""
     profile = store.profile(profile_id)
-    scan_rows = store.jobs(profile_id=profile_id, sort="score", limit=501)
-    rows = scan_rows[:500]
+    scan_rows = store.jobs(
+        profile_id=profile_id, sort="score", limit=_SCAN_QUERY_LIMIT,
+    )
+    rows = scan_rows[:_CANDIDATE_SCAN_LIMIT]
     selected = []
     seen = set()
     candidate_rows = []
@@ -463,29 +468,38 @@ def _candidate_rows(store, profile_id: str, *, day: date, timezone_name: str,
             continue
         seen.add(job_id)
         candidate_rows.append(row)
-    probe_row = scan_rows[500] if len(scan_rows) > 500 else None
+    probe_rows = scan_rows[_CANDIDATE_SCAN_LIMIT:]
     group_ids = [row["id"] for row in candidate_rows]
-    if probe_row is not None:
+    seen_group_ids = set(group_ids)
+    for probe_row in probe_rows:
         probe_id = probe_row.get("id")
-        if isinstance(probe_id, str) and probe_id and probe_id not in seen:
+        if isinstance(probe_id, str) and probe_id and probe_id not in seen_group_ids:
+            seen_group_ids.add(probe_id)
             group_ids.append(probe_id)
     match_groups = _current_match_groups(
         store, profile_id, profile["version"], group_ids,
     )
     # Store.jobs sorts scored rows ahead of null scores. One extra scored row
-    # or an unscored probe row with a usable current-profile match group proves
-    # the scan was truncated; an empty unscored tail does not. Never treat the
-    # probe row as a candidate or as proof that an eligible item exists.
+    # or an unscored lookahead row with a usable current-profile match group
+    # proves the scan was truncated; an exhausted empty unscored tail does not.
+    # Never treat lookahead rows as candidates or as proof an item exists.
     candidate_scan_truncated = False
-    if probe_row is not None:
-        probe_id = probe_row.get("id")
-        probe_group = (
-            match_groups.get(probe_id, []) if isinstance(probe_id, str) else []
-        )
-        candidate_scan_truncated = (
-            probe_row.get("match_score") is not None
-            or _match_group_context(probe_group) is not None
-        )
+    if probe_rows:
+        for probe_row in probe_rows:
+            probe_id = probe_row.get("id")
+            probe_group = (
+                match_groups.get(probe_id, []) if isinstance(probe_id, str) else []
+            )
+            if (
+                probe_row.get("match_score") is not None
+                or _match_group_context(probe_group) is not None
+            ):
+                candidate_scan_truncated = True
+                break
+        if not candidate_scan_truncated and len(scan_rows) >= _SCAN_QUERY_LIMIT:
+            # The bounded lookahead window was full; unseen rows may contain
+            # another eligible group even if all inspected lookahead rows did not.
+            candidate_scan_truncated = True
     for row in candidate_rows:
         job_id = row["id"]
         context = _match_group_context(match_groups.get(job_id, []))

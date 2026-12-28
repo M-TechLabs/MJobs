@@ -2495,5 +2495,103 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(self._decision_event_state(), [])
 
 
+    def test_bounded_scan_detects_eligible_unscored_group_beyond_stale_page(self):
+        profile_a = self.store.profile("profile-a")
+        job_rows = []
+        route_rows = []
+        match_rows = []
+        audit_rows = []
+        for index in range(500):
+            stale = index >= 250
+            job_id = f"{'stale' if stale else 'withheld'}-{index:03d}"
+            title = f"A {'stale' if stale else 'withheld'} group {index:03d}"
+            job_rows.append({
+                "id": job_id, "company_id": "company-1", "requisition": job_id,
+                "title": title, "description": "Synthetic bounded group",
+                "skills": [], "location": "Remote", "remote_type": "REMOTE",
+                "attributes": {},
+            })
+            route_rows.append({
+                "id": f"route-{job_id}", "job_id": job_id, "company_id": "company-1",
+                "provider": "fixture", "tenant": "fixture", "requisition": job_id,
+                "url": f"https://jobs.example.invalid/{job_id}",
+            })
+            match_rows.append({
+                "id": f"match-profile-a-{job_id}", "job_id": job_id,
+                "profile_id": "profile-a",
+                "profile_version": "0" * 64 if stale else profile_a["version"],
+                "score": 95 if stale else None, "missing": [],
+                "components": {
+                    "matched": ["Stale profile rationale"] if stale else [],
+                },
+            })
+            if not stale:
+                # A current-version withheld group with no rationale is not eligible.
+                pass
+        eligible_id = "z-eligible-unscored"
+        matched_at = "2026-12-14T15:30:00+00:00"
+        job_rows.append({
+            "id": eligible_id, "company_id": "company-1", "requisition": eligible_id,
+            "title": "Z eligible unscored group",
+            "description": "Synthetic eligible unscored group", "skills": [],
+            "location": "Remote", "remote_type": "REMOTE", "attributes": {},
+        })
+        route_rows.append({
+            "id": f"route-{eligible_id}", "job_id": eligible_id,
+            "company_id": "company-1", "provider": "fixture",
+            "tenant": "fixture", "requisition": eligible_id,
+            "url": f"https://jobs.example.invalid/{eligible_id}",
+        })
+        match_rows.append({
+            "id": f"match-profile-a-{eligible_id}", "job_id": eligible_id,
+            "profile_id": "profile-a", "profile_version": profile_a["version"],
+            "score": None, "missing": ["probe missing"],
+            "components": {"matched": ["Python matches approved evidence"]},
+        })
+        audit_rows.append({
+            "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                            eligible_id, profile_a["version"]),
+            "entity_id": "profile-a", "action": "MATCH_SCORED",
+            "payload": {
+                "job_id": eligible_id, "profile_version": profile_a["version"],
+            },
+            "timestamp": matched_at,
+        })
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.insert(), job_rows)
+            connection.execute(m.routes.insert(), route_rows)
+            connection.execute(m.matches.insert(), match_rows)
+            connection.execute(m.audit.insert(), audit_rows)
+
+        reviewed = self._decision(
+            "profile-a", status="REVIEWED", request_id="bounded-page-review",
+            job_id="job-1",
+        )
+        self.assertEqual(reviewed.status_code, 200, reviewed.text)
+        events = self._decision_event_state()
+        self.assertEqual(len(events), 1)
+        with patch("apps.api.daily_review_inbox_routes._source_evidence", return_value=[]):
+            response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        payload = response.json()
+        self.assertTrue(payload["candidate_scan_truncated"])
+        self.assertEqual(payload["items"], [])
+        self.assertFalse(payload["has_more"])
+        replay = self._decision(
+            "profile-a", status="REVIEWED", request_id="bounded-page-review",
+            job_id="job-1",
+        )
+        self.assertEqual(replay.status_code, 200, replay.text)
+        self.assertEqual(replay.json(), reviewed.json())
+        self.assertEqual(self._decision_event_state(), events)
+        profile_b = self._get("profile-b")
+        self.assertEqual(profile_b.status_code, 200, profile_b.text)
+        self.assertEqual(
+            [item["job_id"] for item in profile_b.json()["items"]], ["job-1"],
+        )
+        self.assertFalse(profile_b.json()["candidate_scan_truncated"])
+        self._assert_no_application_or_operation_side_effect()
+
+
 if __name__ == "__main__":
     unittest.main()
