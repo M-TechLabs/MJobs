@@ -1,5 +1,7 @@
 """Synthetic mounted native execution must bind provenance to the live match."""
-from unittest.mock import patch
+from contextlib import contextmanager
+from copy import deepcopy
+import sys
 
 from sqlalchemy import select
 
@@ -10,16 +12,27 @@ from services.applications.form_match_provenance_receipt import ACTION, read_sel
 from tests.integration.test_owned_ats_execution import native_application, run_native
 
 
-def test_mounted_receipt_matches_live_decisions(native_application):
+@contextmanager
+def _observe_matches(*, disagree=False):
+    """Inspect the real return values without replacing revision-tracked code."""
     seen = []
-    original = execution.review_native_form_matches
+    prior = sys.getprofile()
 
-    def capture(*args, **kwargs):
-        result = original(*args, **kwargs)
-        seen.append(result)
-        return result
+    def observe(frame, event, result):
+        if event == "return" and frame.f_code is execution.review_native_form_matches.__code__:
+            if disagree and result["fields"]:
+                result["fields"][0]["tier"] = "LABELS"
+            seen.append(deepcopy(result))
 
-    with patch.object(execution, "review_native_form_matches", side_effect=capture):
+    sys.setprofile(observe)
+    try:
+        yield seen
+    finally:
+        sys.setprofile(prior)
+
+
+def test_mounted_receipt_matches_live_decisions(native_application):
+    with _observe_matches() as seen:
         application, operation = run_native(native_application, "match-binding", submit=False)
     assert application["state"] == "DRY_RUN_COMPLETE"
     attempt = attempt_id_for_request(native_application["app_id"], operation)
@@ -34,15 +47,9 @@ def test_mounted_receipt_matches_live_decisions(native_application):
 
 
 def test_mounted_tier_disagreement_refuses_receipt_and_interaction(native_application):
-    original = execution.review_native_form_matches
-
-    def disagree(*args, **kwargs):
-        result = original(*args, **kwargs)
-        result["fields"][0]["tier"] = "LABELS"
-        return result
-
-    with patch.object(execution, "review_native_form_matches", side_effect=disagree):
+    with _observe_matches(disagree=True) as seen:
         application, _ = run_native(native_application, "match-disagreement", submit=False)
+    assert seen
     assert application["state"] != "DRY_RUN_COMPLETE"
     with native_application["store"].engine.connect() as connection:
         receipts = list(connection.execute(select(m.audit.c.id).where(
