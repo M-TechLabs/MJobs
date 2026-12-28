@@ -170,9 +170,14 @@ class _FormMetadataParser(HTMLParser):
             return
         if is_control and self._disabled_tracker.is_disabled(values):
             self._record_id(values, "disabled_control")
-            for label in self._labels:
-                if not label["has_for"] and label["first_control"] is None:
-                    label["first_control"] = -1
+            labelable = True
+            if tag == "input":
+                disabled_type = values.get("type", "text").casefold()
+                labelable = disabled_type != "hidden"
+            if labelable:
+                for label in self._labels:
+                    if not label["has_for"] and label["first_control"] is None:
+                        label["first_control"] = -1
             return
         control = None
         if is_control:

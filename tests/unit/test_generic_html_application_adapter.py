@@ -692,6 +692,52 @@ class GenericHTMLApplicationAdapterTests(unittest.TestCase):
             }],
         })
 
+    def test_disabled_hidden_input_does_not_consume_wrapping_label(self):
+        inside_first_legend = (
+            '<form id="application"></form>'
+            '<fieldset disabled><legend>'
+            '<label>Social Security number '
+            '<input id="hidden_decoy" name="hidden_decoy" type="hidden" disabled '
+            'form="application">'
+            '<input id="external_owned" name="external_owned" type="text" '
+            'form="application"></label>'
+            '</legend><label>Group label '
+            '<input id="fieldset_disabled" name="fieldset_disabled" type="text">'
+            '</label></fieldset>'
+        )
+        self.assertEqual(self.adapter.analyze_form(inside_first_legend), {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [{
+                "id": "external_owned", "name": "external_owned",
+                "type": "text", "required": False,
+                "review_reason": "SENSITIVE_FIELD",
+            }],
+        })
+
+        in_form = (
+            '<form id="application"><label>Social Security number '
+            '<input id="hidden_decoy" name="hidden_decoy" type="hidden" disabled>'
+            '<input id="answer" name="answer" type="text"></label>'
+            '<input id="active" name="active" type="text">'
+            '<input id="active" name="disabled_alias" type="hidden" disabled>'
+            '</form>'
+        )
+        self.assertEqual(self.adapter.analyze_form(in_form), {
+            "status": "REVIEW_REQUIRED",
+            "reason": "FORM_REQUIRES_HUMAN_REVIEW",
+            "fields": [
+                {
+                    "id": "answer", "name": "answer", "type": "text",
+                    "required": False, "review_reason": "SENSITIVE_FIELD",
+                },
+                {
+                    "id": "active", "name": "active", "type": "text",
+                    "required": False, "review_reason": "UNKNOWN_QUESTION",
+                },
+            ],
+        })
+
 
 if __name__ == "__main__":
     unittest.main()

@@ -342,7 +342,12 @@ class _GenericControlParser(HTMLParser):
             return
         if self._disabled_tracker.is_disabled(values):
             self._record_id(values, "disabled_control")
-            if (self._label_parts is not None and not self._label_has_for
+            disabled_raw_type = values.get("type") if tag == "input" else tag
+            disabled_type = (disabled_raw_type.casefold()
+                             if isinstance(disabled_raw_type, str) else "text")
+            disabled_labelable = not (tag == "input" and disabled_type == "hidden")
+            if (disabled_labelable and self._label_parts is not None
+                    and not self._label_has_for
                     and self._implicit_label_control is None):
                 self._implicit_label_control = -1
             return
