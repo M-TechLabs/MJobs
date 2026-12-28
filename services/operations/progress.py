@@ -17,6 +17,12 @@ _STEP_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _ERROR_CODE = re.compile(r"^[A-Z][A-Z0-9_]{0,63}$")
 _RECOVERY_KEYS = {"action", "reason_code", "next_step", "retry_after_seconds", "retryable", "error_category"}
 _RECOVERY_ACTIONS = {"RETRY", "RESUME", "RECONCILE", "MANUAL_REVIEW", "NONE"}
+_PUBLIC_RECOVERY_REASONS = frozenset({
+    "OPERATION_TIMEOUT", "QUEUE_TIMEOUT", "NETWORK_ERROR", "HTTP_STATUS_ERROR",
+    "DNS_TIMEOUT", "DNS_BUSY", "DNS_FAILED", "FETCH_DEADLINE", "TRANSPORT_TRANSIENT",
+    "SOURCE_RATE_LIMITED", "SOURCE_TIMEOUT", "SOURCE_NETWORK_ERROR", "SOURCE_TIME_LIMIT",
+    "SOURCE_SERVER_ERROR", "AI_PROVIDER_NOT_SENT_RETRYABLE",
+})
 _PUBLIC_OPERATION_PARAM_KEYS = frozenset({
     "active_intent_key", "admission_digest", "admitted_at", "ai_evaluation_run_id",
     "aggregator_bootstrap_pending_sha256", "aggregator_bootstrap_version",
@@ -80,6 +86,15 @@ _PUBLIC_JOB_FILTER_KEYS = frozenset({
     "include_dismissed", "include_blacklisted", "arrangement_basis",
 })
 _PUBLIC_CONTAINMENT_REQUEST_ID = re.compile(r"^[A-Za-z0-9][A-Za-z0-9._:-]{0,127}$")
+_PUBLIC_PREPARATION_PRIORITY_KEYS = frozenset({
+    "policy", "tier", "queue_priority", "match_score", "freshness_band",
+    "enqueued_at", "timestamp_source", "timestamp_kind", "timestamp_state",
+})
+_PUBLIC_COLLECTION_CONTRACT_KEYS = frozenset({
+    "expected_count", "tail_key", "expected_tail", "required_item_fields",
+})
+_PUBLIC_HEX64 = re.compile(r"^[0-9a-f]{64}$")
+_PUBLIC_ERROR_TOKEN = re.compile(r"^[A-Za-z][A-Za-z0-9_.:-]{0,127}$")
 _TERMINAL_STATES = {"COMPLETED", "FAILED", "BLOCKED", "CANCELLED", "DEAD_LETTERED", "DISCARDED"}
 _TRANSITIONS = {
     "QUEUED": {"QUEUED", "RUNNING", "CANCELLED", "BLOCKED"},
@@ -152,7 +167,7 @@ def _public_containment_param(key, value):
         if type(value) is int and 1 <= value <= (1 << 63) - 1:
             return value
         return _DROP
-    return value
+    return _public_criteria_value(value)
 
 
 def _public_params_digest(value):
@@ -282,6 +297,83 @@ def _public_campaign_snapshot(value):
     return cleaned
 
 
+def _public_preparation_priority(value):
+    from services.matching.preparation_priority import POLICY, public_priority_scalar
+
+    cleaned = _public_mapping(value, _PUBLIC_PREPARATION_PRIORITY_KEYS)
+    if cleaned is _DROP:
+        return _DROP
+    tier = cleaned.get("tier")
+    if "tier" in cleaned and (type(tier) is not int or not 0 <= tier <= 5):
+        del cleaned["tier"]
+    for key in ("queue_priority", "enqueued_at"):
+        if key in cleaned:
+            item = public_priority_scalar(key, cleaned[key])
+            if item is None:
+                del cleaned[key]
+            else:
+                cleaned[key] = item
+    enums = {
+        "policy": {POLICY},
+        "freshness_band": {"FRESH", "RECENT", "AGING", "STALE", "UNKNOWN"},
+        "timestamp_source": {"attributes.reported_posted_at",
+                             "attributes.reported_posted_at_raw", "job.posted_at",
+                             "attributes.first_seen_at", "job.created_at", "UNKNOWN"},
+        "timestamp_kind": {"POSTED", "FIRST_SEEN", "CREATED", "UNKNOWN"},
+        "timestamp_state": {"KNOWN", "INVALID", "FUTURE", "UNKNOWN"},
+    }
+    for key, allowed in enums.items():
+        if key in cleaned and (type(cleaned[key]) is not str or cleaned[key] not in allowed):
+            del cleaned[key]
+    if "match_score" in cleaned:
+        score = cleaned["match_score"]
+        if score is not None and (type(score) not in (int, float) or not 0 <= score <= 100):
+            del cleaned["match_score"]
+    return cleaned
+
+
+def _public_collection_contract(value):
+    return _public_mapping(value, _PUBLIC_COLLECTION_CONTRACT_KEYS)
+
+
+def _public_browser_admission_binding(value):
+    if not isinstance(value, dict):
+        return _DROP
+    version = value.get("version")
+    digest = value.get("digest")
+    db_digest = value.get("db_scope_digest")
+    if (type(version) is not int
+            or type(digest) is not str or _PUBLIC_HEX64.fullmatch(digest) is None
+            or type(db_digest) is not str or _PUBLIC_HEX64.fullmatch(db_digest) is None):
+        return _DROP
+    return {"version": version, "digest": digest, "db_scope_digest": db_digest}
+
+
+def _public_recovery_metadata(value):
+    """Project only validated recovery metadata fields; drop private or invalid values."""
+    if not isinstance(value, dict):
+        return {}
+    cleaned = {}
+    action = value.get("action")
+    if type(action) is str and action in _RECOVERY_ACTIONS:
+        cleaned["action"] = action
+    reason = value.get("reason_code")
+    if type(reason) is str and (reason in _PUBLIC_RECOVERY_REASONS
+                               or reason in OPERATION_ERROR_CATEGORIES
+                               or re.fullmatch(r"SOURCE_HTTP_5[0-9]{2}", reason)):
+        cleaned["reason_code"] = reason
+    category = value.get("error_category")
+    if type(category) is str and category in OPERATION_ERROR_CATEGORIES:
+        cleaned["error_category"] = category
+    delay = value.get("retry_after_seconds")
+    if type(delay) is int and 0 <= delay <= 86400:
+        cleaned["retry_after_seconds"] = delay
+    retryable = value.get("retryable")
+    if type(retryable) is bool:
+        cleaned["retryable"] = retryable
+    return cleaned
+
+
 def operation_public_record(row):
     """Preserve the legacy record shape using only verified safe fields."""
     result = dict(row)
@@ -293,6 +385,12 @@ def operation_public_record(row):
                 continue
             if key == "campaign_snapshot":
                 item = _public_campaign_snapshot(value)
+            elif key == "preparation_priority":
+                item = _public_preparation_priority(value)
+            elif key == "collection_contract":
+                item = _public_collection_contract(value)
+            elif key == "browser_admission_binding":
+                item = _public_browser_admission_binding(value)
             else:
                 item = _public_containment_param(key, value)
             if item is not _DROP:
@@ -302,12 +400,17 @@ def operation_public_record(row):
     # bindings remain internal and are never exposed on ordinary readbacks.
     result["public_params_sha256"] = (
         _public_params_digest(public_params) if isinstance(params, dict) else None)
-    metadata = result.get("recovery_metadata")
-    result["recovery_metadata"] = ({
-        key: value for key, value in metadata.items()
-        if key in _RECOVERY_KEYS
-    } if isinstance(metadata, dict) else {})
-    category = metadata.get("error_category") if isinstance(metadata, dict) else None
+    metadata = _public_recovery_metadata(result.get("recovery_metadata"))
+    result["recovery_metadata"] = metadata
+    error = result.get("error")
+    if error is not None and not (type(error) is str and _PUBLIC_ERROR_TOKEN.fullmatch(error)):
+        result["error"] = None
+    current_step = result.get("current_step")
+    if current_step is not None and (
+        type(current_step) is not str or not _STEP_CODE.fullmatch(current_step)
+    ):
+        result["current_step"] = None
+    category = metadata.get("error_category")
     result["error_category"] = (category if type(category) is str and category in OPERATION_ERROR_CATEGORIES
                                 else operation_error_category(result.get("error")))
     if result.get("state") in {"COMPLETED", "CANCELLED"}:
@@ -445,8 +548,8 @@ def record_operation_progress(store, operation_id, *, current_step, progress, st
             "current_step": next_step,
             "progress": progress,
             "retry_count": next_retry_count,
-            "recovery_summary": _recovery_summary(clean_metadata if clean_metadata is not None
-                                                   else row["recovery_metadata"]),
+            # Older persisted metadata has not passed this update's validation.
+            "recovery_summary": _recovery_summary(_public_recovery_metadata(clean_metadata)),
         })
     return _read_model(updated)
 
