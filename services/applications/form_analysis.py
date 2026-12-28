@@ -238,7 +238,6 @@ _DOM_METADATA_SCRIPT = r"""form => {
   return controls.map(element => {
     const tag = element.tagName.toLowerCase();
     const labelNodes = Array.from(element.labels || []);
-    const fieldset = element.closest('fieldset');
     let section = element.parentElement;
     let unsafeHeading = false;
     while (section && section !== form.parentElement) {
@@ -251,8 +250,19 @@ _DOM_METADATA_SCRIPT = r"""form => {
       }
       section = section.parentElement;
     }
-    const legend = fieldset && fieldset.querySelector('legend');
-    const unsafeText = labelNodes.some(hasRenderedText) || unsafeHeading || hasRenderedText(legend);
+    let unsafeLegend = false;
+    let fieldset = element.closest('fieldset');
+    while (fieldset) {
+      const legends = Array.from(fieldset.querySelectorAll('legend'))
+        .filter(legend => legend.closest('fieldset') === fieldset);
+      if (legends.length > 1 || legends.some(hasRenderedText)) {
+        unsafeLegend = true;
+        break;
+      }
+      const parent = fieldset.parentElement;
+      fieldset = parent ? parent.closest('fieldset') : null;
+    }
+    const unsafeText = labelNodes.some(hasRenderedText) || unsafeHeading || unsafeLegend;
     return {
       tag,
       labels: [],

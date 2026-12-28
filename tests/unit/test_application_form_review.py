@@ -293,6 +293,54 @@ class ApplicationFormReviewTests(unittest.TestCase):
                 for marker in ("Contact details", "Social Security number"):
                     self.assertNotIn(marker, serialized)
 
+    def test_nested_fieldset_legends_and_headings_keep_context_and_fail_closed(self):
+        scoped = (
+            ("nested_fieldset_outer_sensitive",
+             '<form><section><h2>Contact details</h2>'
+             '<fieldset><legend>Social Security number</legend>'
+             '<input id="outer_q" name="outer_q" type="text">'
+             '<fieldset><legend>Applicant details</legend>'
+             '<input id="inner_q" name="inner_q" type="text"></fieldset>'
+             '</fieldset><input id="sibling_q" name="sibling_q" type="text">'
+             '</section></form>',
+             {"outer_q": "SENSITIVE_FIELD", "inner_q": "SENSITIVE_FIELD",
+              "sibling_q": None}),
+            ("nested_fieldset_missing_inner_legend",
+             '<form><fieldset><legend>Social Security number</legend>'
+             '<fieldset><input id="inner_q" name="inner_q" type="text"></fieldset>'
+             '</fieldset></form>',
+             {"inner_q": "SENSITIVE_FIELD"}),
+            ("nested_section_outer_sensitive",
+             '<form><section><h2>Social Security number</h2>'
+             '<section><h2>Contact details</h2>'
+             '<input id="inner_q" name="inner_q" type="text"></section></section></form>',
+             {"inner_q": "SENSITIVE_FIELD"}),
+        )
+        for case_name, html, expected in scoped:
+            with self.subTest(case=case_name):
+                report = analyze_form_html("greenhouse", html, route_url=self.route_url)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                by_id = {field["id"]: field for field in report["fields"]}
+                for field_id, reason in expected.items():
+                    self.assertEqual(by_id[field_id]["review_reason"], reason)
+                serialized = json.dumps(report)
+                for marker in ("Contact details", "Social Security number",
+                               "Applicant details"):
+                    self.assertNotIn(marker, serialized)
+
+        ambiguous = (
+            '<form><fieldset><legend>Contact details</legend>'
+            '<legend>Social Security number</legend>'
+            '<input id="q1" name="q1" type="text"></fieldset></form>'
+        )
+        report = analyze_form_html("greenhouse", ambiguous, route_url=self.route_url)
+        self.assertEqual(report, {
+            "status": "REVIEW_REQUIRED", "reason": "INVALID_FORM_METADATA", "fields": [],
+        })
+        for marker in ("Contact details", "Social Security number"):
+            self.assertNotIn(marker, json.dumps(report))
+
     def test_nearby_text_does_not_cross_into_another_fields_wrapper(self):
         wrapped = (
             '<form>'

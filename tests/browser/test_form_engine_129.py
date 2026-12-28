@@ -167,6 +167,19 @@ class FormEngine129BrowserTests(unittest.TestCase):
                    <input id="field" name="field" type="text" value="PRIVATE_VAL"></section></form>""",
                 ("SUPPRESSED_LATER_HEADING", "PRIVATE_VAL"),
             ),
+            (
+                "nested_fieldset_outer_legend",
+                """<form><fieldset><legend>SUPPRESSED_OUTER_LEGEND</legend>
+                   <fieldset><legend></legend>
+                   <input id="field" name="field" type="text" value="PRIVATE_VAL"></fieldset></fieldset></form>""",
+                ("SUPPRESSED_OUTER_LEGEND", "PRIVATE_VAL"),
+            ),
+            (
+                "ambiguous_legends",
+                """<form><fieldset><legend></legend><legend>SUPPRESSED_SECOND_LEGEND</legend>
+                   <input id="field" name="field" type="text" value="PRIVATE_VAL"></fieldset></form>""",
+                ("SUPPRESSED_SECOND_LEGEND", "PRIVATE_VAL"),
+            ),
         )
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)

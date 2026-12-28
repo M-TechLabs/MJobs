@@ -61,6 +61,7 @@ class StaticFormContext:
             "skip_nearby": False,
             "heading": None,
             "legend": None,
+            "legend_count": 0,
         }
         self._frames = [self._root]
         self._active = True
@@ -79,6 +80,7 @@ class StaticFormContext:
             "skip_nearby": skip_nearby,
             "heading": None,
             "legend": None,
+            "legend_count": 0,
         }
         return frame
 
@@ -171,12 +173,11 @@ class StaticFormContext:
             try:
                 for entry in frame["children"]:
                     if entry["kind"] == "control":
-                        heading = None
-                        for active in reversed(scopes):
-                            if active["heading"] is not None:
-                                heading = active["heading"]
-                                break
-                        entry["section_heading"] = heading
+                        headings = [active["heading"] for active in scopes
+                                    if active["heading"] is not None]
+                        entry["section_heading"] = (
+                            " ".join(headings) if headings else None
+                        )
                         continue
                     if entry["kind"] != "node":
                         continue
@@ -187,12 +188,14 @@ class StaticFormContext:
                             scopes[-1]["heading"] = text
                     elif child["tag"] == "legend":
                         text = self._frame_text(child, skip_nearby_children=False)
-                        if text:
-                            target = frame
-                            while target is not None and target["tag"] != "fieldset":
-                                target = target["parent"]
-                            if target is not None and target["legend"] is None:
-                                target["legend"] = text
+                        target = frame
+                        while target is not None and target["tag"] != "fieldset":
+                            target = target["parent"]
+                        if target is not None:
+                            target["legend_count"] += 1
+                            if target["legend_count"] > 1:
+                                raise ValueError("AMBIGUOUS_CONTEXT_METADATA")
+                            target["legend"] = text or None
                     walk(child)
             finally:
                 if scope is not None:
@@ -287,13 +290,17 @@ class StaticFormContext:
             metadata = {}
             for control, parent, entry in self._controls:
                 heading = entry.get("section_heading")
-                legend = None
+                if heading is not None and len(heading) > MAX_CONTEXT_LENGTH:
+                    raise ValueError("CONTEXT_METADATA_TOO_LONG")
+                legends = []
                 frame = parent
                 while frame is not None:
-                    if frame["tag"] == "fieldset":
-                        legend = frame["legend"]
-                        break
+                    if frame["tag"] == "fieldset" and frame["legend"] is not None:
+                        legends.append(frame["legend"])
                     frame = frame["parent"]
+                legend = " ".join(reversed(legends)) if legends else None
+                if legend is not None and len(legend) > MAX_CONTEXT_LENGTH:
+                    raise ValueError("CONTEXT_METADATA_TOO_LONG")
                 before = self._sibling_text(parent, entry, -1)
                 after = self._sibling_text(parent, entry, 1)
                 nearby = _normalize_segments([before, after])
