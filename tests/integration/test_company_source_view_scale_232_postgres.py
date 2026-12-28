@@ -151,7 +151,7 @@ class CompanySourceViewScalePostgreSQLTests(unittest.TestCase):
             ):
                 connection.exec_driver_sql("ANALYZE " + table.name)
 
-    def _measure(self, call):
+    def _measure(self, call, *, replay_limit=None):
         statements = []
 
         def capture(_conn, _cursor, statement, parameters, _context, _executemany):
@@ -166,11 +166,25 @@ class CompanySourceViewScalePostgreSQLTests(unittest.TestCase):
         finally:
             event.remove(self.store.engine, "before_cursor_execute", capture)
         measured = []
-        with self.store.engine.connect() as connection:
+        with self.store.engine.begin() as connection:
+            # Bound replay work inside the small disposable container: keep
+            # captured-statement checks out of parallel workers, lower work_mem,
+            # and optionally fetch only a bounded number of replay rows instead
+            # of wrapping every statement in an unbounded COUNT(*).
+            connection.exec_driver_sql("SET LOCAL work_mem = '4MB'")
+            connection.exec_driver_sql("SET LOCAL max_parallel_workers_per_gather = 0")
+            connection.exec_driver_sql("SET LOCAL jit = off")
             for statement, parameters in statements:
                 params = parameters if isinstance(parameters, Mapping) else tuple(parameters)
-                returned = connection.exec_driver_sql(
-                    f"SELECT COUNT(*) FROM ({statement}) AS measured", params).scalar_one()
+                if replay_limit is None:
+                    returned = connection.exec_driver_sql(
+                        f"SELECT COUNT(*) FROM ({statement}) AS measured", params).scalar_one()
+                else:
+                    rows = connection.exec_driver_sql(
+                        f"SELECT 1 FROM ({statement}) AS measured LIMIT {int(replay_limit)}",
+                        params,
+                    ).fetchall()
+                    returned = len(rows)
                 measured.append((statement, parameters, returned))
         return result, measured, elapsed
 
@@ -568,7 +582,8 @@ class CompanySourceViewScalePostgreSQLTests(unittest.TestCase):
         analytics_response, analytics_measured, analytics_elapsed = self._measure(
             lambda: self.client.get(
                 "/profiles/fixture/analytics", params={"days": 90}
-            )
+            ),
+            replay_limit=SCALE_SOURCES + 1,
         )
         analytics_status = analytics_response.status_code
         attribution_queries = [
