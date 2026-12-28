@@ -188,7 +188,9 @@ def test_listing_description_uses_visible_cell_when_first_cell_is_hidden_or_acti
         'Remote Office Assistant</a></td>'
         '<td class="job-description">'
         '<span style="display:none">hidden first cell sentinel</span>'
-        '<iframe src="https://fixture.invalid/">iframe first cell sentinel</iframe></td>'
+        '<iframe src="https://fixture.invalid/">iframe first cell sentinel</iframe>'
+        '<div style="visibility:hidden"><span>visibility hidden first cell sentinel</span></div>'
+        '</td>'
         '<td class="job-description"><p>Visible second cell duties.</p></td>'
         '<td class="job-apply-btn"><a href="https://app.testedrecruits.com/posting/101">'
         'Apply</a></td></tr></table></body></html>'
@@ -203,6 +205,34 @@ def test_listing_description_uses_visible_cell_when_first_cell_is_hidden_or_acti
         assert value == 'Visible second cell duties.'
         assert 'hidden first cell sentinel' not in value
         assert 'iframe first cell sentinel' not in value
+        assert 'visibility hidden first cell sentinel' not in value
+
+
+def test_listing_description_preserves_visible_content_under_hidden_ancestor():
+    description = (
+        '<div style="visibility:hidden">'
+        '<span>inherited hidden sibling sentinel</span>'
+        '<span style="visibility:visible">Visible sibling role duty.</span>'
+        '</div>'
+        '<div style="visibility:hidden"><p>fully hidden ancestor sentinel</p></div>'
+        '<p style="visibility:hidden; visibility:visible">Visible declared duty.</p>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == 'Visible sibling role duty. Visible declared duty.'
+        for sentinel in (
+            'inherited hidden sibling sentinel',
+            'fully hidden ancestor sentinel',
+        ):
+            assert sentinel not in value
 
 
 def test_listing_description_skips_closed_container_cell_for_later_visible_cell():

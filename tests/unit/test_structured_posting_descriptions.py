@@ -106,6 +106,60 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
         self.assertNotIn("Head title sentinel", result)
         self.assertNotIn("Content visibility sentinel", result)
 
+    def test_structured_text_preserves_visible_sibling_under_visibility_hidden_ancestor(self):
+        result = structured_text(
+            "<p>Visible lead</p>"
+            "<div style='visibility:hidden'>"
+            "<span>Inherited hidden sibling sentinel</span>"
+            "<span style='visibility:visible'>Visible sibling duty</span>"
+            "<div><span style='visibility:visible'>Nested visible duty</span></div>"
+            "</div>"
+            "<div style='visibility:hidden'><p>Fully hidden sentinel</p></div>"
+            "<p>Visible tail</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible lead\nVisible sibling duty\nNested visible duty\nVisible tail",
+        )
+        for sentinel in ("Inherited hidden sibling sentinel", "Fully hidden sentinel"):
+            self.assertNotIn(sentinel, result)
+
+    def test_structured_text_uses_last_winning_style_declaration(self):
+        result = structured_text(
+            "<p>Visible lead</p>"
+            "<div style='display:none; display:block'>Visible display override</div>"
+            "<div style='visibility:hidden; visibility:visible'>"
+            "Visible visibility override</div>"
+            "<div style='display:block !important; display:none'>"
+            "Visible important display</div>"
+            "<div style='visibility:hidden !important; visibility:visible'>"
+            "Hidden important sentinel</div>"
+            "<p>Visible tail</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible lead\nVisible display override\nVisible visibility override\n"
+            "Visible important display\nVisible tail",
+        )
+        self.assertNotIn("Hidden important sentinel", result)
+
+    def test_structured_text_handles_comments_and_quoted_style_values(self):
+        result = structured_text(
+            "<p>Visible lead</p>"
+            "<div style=\"font-family:'/*'; display:none\">"
+            "Quoted comment hidden sentinel</div>"
+            "<div style=\"content:'display:none;'\">Visible quoted value</div>"
+            "<p>Visible tail</p>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible lead\nVisible quoted value\nVisible tail",
+        )
+        self.assertNotIn("Quoted comment hidden sentinel", result)
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"
