@@ -1000,6 +1000,137 @@ store.engine.dispose()
         replay_fetch.assert_not_called()
         self.assertEqual(parser.call_count, 1)
 
+    def test_retained_receipt_readback_and_duplicate_delivery_after_interruption(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.applications).where(
+                m.applications.c.id == self.application_id,
+            ).values(target="REAL"))
+        path = f"/profiles/fixture/applications/{self.application_id}/form-reviews"
+        request_id = "cancel-008-readback-duplicate"
+        with TestClient(create_app(
+            self.store, self.origin, self.root, operation_mode="FIXTURE",
+        )) as client:
+            queued = client.post(path, json={"request_id": request_id})
+            self.assertEqual(queued.status_code, 202, queued.text)
+            operation_id = queued.json()["operation_id"]
+            initial = client.get(f"{path}/{request_id}")
+            self.assertEqual(initial.status_code, 200, initial.text)
+            self.assertEqual(initial.json()["state"], "QUEUED")
+            self.assertIsNone(initial.json()["analysis"])
+
+        claimed = claim(self.store, operation_id)
+        self.assertIsNotNone(claimed)
+        self.assertEqual(claimed["attempt_count"], 1)
+        parser = Mock(return_value=deepcopy(SAFE_ANALYSIS))
+        with patch("workers.application_form_review.analyze_application_form",
+                   parser):
+            committed = handle_form_review(
+                self.store, claimed,
+                fetch_html=lambda _url: (
+                    "<form><input type='email' name='email'></form>"
+                ),
+                check=lambda: None,
+            )
+        self.assertEqual(committed["status"], "REVIEW_REQUIRED")
+        self.assertEqual(parser.call_count, 1)
+
+        self._expire_lease(operation_id)
+        reopened = self._reopen_store()
+        self.assertEqual(recover_expired(reopened), 1)
+        with reopened.engine.connect() as connection:
+            saved = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+        self.assertEqual(saved["state"], "COMPLETED")
+        self.assertIsNone(saved["error"])
+        self.assertFalse(saved["cancel_requested"])
+        self.assertEqual(saved["progress"], 100)
+        self.assertEqual(saved["current_step"], "COMPLETED")
+        self.assertEqual(saved["recovery_metadata"], {"action": "NONE"})
+        self.assertEqual(saved["attempt_count"], 1)
+        self.assertIsNone(saved["lease_expires_at"])
+        self.assertIsNotNone(saved["completed_at"])
+        self.assertEqual(self._operation_audit_events(reopened, operation_id), [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+            ("LEASE_RECOVERY", {
+                "state": "COMPLETED", "error": None, "attempt_count": 1,
+            }),
+        ])
+        params = saved["params"]
+        events = self._audit_events(reopened, operation_id)
+        self.assertEqual(len(events), 1)
+        self.assertEqual(events[0]["payload"], {
+            "operation_id": operation_id,
+            "request_id": params["request_id"],
+            "input_fingerprint": params["input_fingerprint"],
+            "profile_id": "fixture",
+            "route_id": self.route_id,
+            "provider": "greenhouse",
+            "analysis": deepcopy(SAFE_ANALYSIS),
+            "source_precedence": SOURCE_DATA_AVAILABLE,
+            "ocr": None,
+        })
+
+        environment = {
+            "MJOBS_OPERATION_MODE": "FIXTURE",
+            "MJOBS_DATABASE_URL": self.database_url,
+            "MJOBS_REDIS_URL": "redis://127.0.0.1:1/0",
+            "MJOBS_MOCK_ORIGIN": "http://127.0.0.1:1",
+            "MJOBS_OUTPUT_DIR": str(self.root / "documents"),
+        }
+        replay_parser = Mock(
+            side_effect=AssertionError("duplicate delivery must not analyze"),
+        )
+        replay_client = Mock(
+            side_effect=AssertionError("duplicate delivery must not fetch"),
+        )
+        with TestClient(create_app(
+            reopened, self.origin, self.root, operation_mode="FIXTURE",
+        )) as client:
+            readback = client.get(f"{path}/{request_id}")
+            self.assertEqual(readback.status_code, 200, readback.text)
+            body = readback.json()
+            self.assertEqual(body["request_id"], request_id)
+            self.assertEqual(body["state"], "COMPLETED")
+            self.assertIsNone(body["error_code"])
+            self.assertEqual(body["analysis"], deepcopy(SAFE_ANALYSIS))
+            self.assertEqual(body["source_precedence"], SOURCE_DATA_AVAILABLE)
+            self.assertIsNone(body["ocr"])
+            latest = client.get(f"{path}/latest")
+            self.assertEqual(latest.status_code, 200, latest.text)
+            self.assertEqual(latest.json(), body)
+
+            duplicate = client.post(path, json={"request_id": request_id})
+            self.assertEqual(duplicate.status_code, 202, duplicate.text)
+            self.assertEqual(duplicate.json(), {
+                "request_id": request_id,
+                "operation_id": operation_id,
+                "state": "COMPLETED",
+            })
+            with patch.dict("os.environ", environment), \
+                    patch("workers.application_form_review.analyze_application_form",
+                          replay_parser), \
+                    patch("workers.tasks.PublicCompanyClient", replay_client):
+                duplicated = execute_operation(operation_id)
+            self.assertEqual(
+                duplicated, {"status": "ALREADY_CLAIMED_OR_CAPACITY"},
+            )
+            replay_parser.assert_not_called()
+            replay_client.assert_not_called()
+            after = client.get(f"{path}/{request_id}")
+            self.assertEqual(after.status_code, 200, after.text)
+            self.assertEqual(after.json(), body)
+
+        self.assertEqual(
+            self._audit_events(reopened, operation_id), events,
+        )
+        self.assertEqual(self._operation_audit_events(reopened, operation_id), [
+            ("OPERATION_ATTEMPT_STARTED", {"attempt_count": 1}),
+            ("LEASE_RECOVERY", {
+                "state": "COMPLETED", "error": None, "attempt_count": 1,
+            }),
+        ])
+
 
 if __name__ == "__main__":
     unittest.main()
