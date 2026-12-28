@@ -685,7 +685,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
     else:
         detected = _detect_career_page_ats(careers)
         with store.engine.begin() as connection:
-            detection_payload = {
+            store._audit(connection, resolved["company_id"], "COMPANY_ATS_DETECTION_REVIEW", {
                 "status": detected.status,
                 "provider": detected.provider,
                 "confidence": detected.confidence,
@@ -698,11 +698,7 @@ def discover_company_source(store, candidate, client, check=None, search_provide
                 "application_supported": detected.application_supported,
                 **_search_provenance(candidate, search_provider, search_context,
                                      rejected_search_candidates, attempted=search_attempted),
-            }
-            if isinstance(preserve_source_id, str) and preserve_source_id:
-                detection_payload["company_source_id"] = preserve_source_id
-            store._audit(connection, resolved["company_id"],
-                         "COMPANY_ATS_DETECTION_REVIEW", detection_payload)
+            })
         typed_route_authorization = (initial_authorization if initial_authorization
             and initial_authorization.get("authorization") == "VERIFIED_ROUTE_TENANT" else None)
         if typed_route_authorization:

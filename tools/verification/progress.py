@@ -290,7 +290,10 @@ def validate_journal(root: Path, journal_path: Path | None = None, *,
     if not target_state.is_file():
         return [f"Implementation state file missing: {target_state}"]
     with _journal_lock(target_state):
-        state = json.loads(target_state.read_text(encoding="utf-8"))
+        try:
+            state = _read_journal_json(target_state, "Canonical implementation journal")
+        except JournalFormatError as error:
+            return [str(error)]
         return _validate_journal_state(root, state, check_outputs=check_outputs)
 
 
@@ -504,7 +507,7 @@ def _append_milestone_locked(state_path: Path, entry: dict, *,
     errors = _entry_errors(root, entry)
     if errors:
         raise ValueError("; ".join(errors))
-    state = json.loads(state_path.read_text(encoding="utf-8"))
+    state = _read_journal_json(state_path, "Canonical implementation journal")
     entries = state.setdefault("milestone_journal", [])
     if not isinstance(entries, list):
         raise ValueError("Implementation milestone journal is not a list")
@@ -524,6 +527,19 @@ def _append_milestone_locked(state_path: Path, entry: dict, *,
     write_atomic_json(state_path, state)
     machine_state = extract_machine_readable_state(entry, state)
     write_atomic_json(out_target, machine_state)
+
+
+def _read_milestone_entry(path: Path) -> dict:
+    """Read one milestone entry without exposing malformed private contents."""
+    try:
+        value = json.loads(path.read_text(encoding="utf-8"))
+    except (json.JSONDecodeError, UnicodeDecodeError):
+        raise JournalFormatError("Milestone entry is not valid UTF-8 JSON") from None
+    except OSError:
+        raise JournalFormatError("Milestone entry file cannot be read") from None
+    if not isinstance(value, dict):
+        raise JournalFormatError("Milestone entry must be a JSON object")
+    return value
 
 
 def append_milestone(state_path: Path, entry: dict, *, output_state_path: Path | None = None) -> None:
@@ -551,13 +567,17 @@ def main() -> int:
 
     args = parser.parse_args()
     if args.command == "record":
-        entry = json.loads(args.entry.read_text(encoding="utf-8"))
-        _output_journal_target(STATE_PATH, args.output_path)
-        with _journal_lock(STATE_PATH):
-            _append_milestone_locked(STATE_PATH, entry, output_state_path=args.output_path)
-            # Validate this publication before another writer can begin its two-file update.
-            state = json.loads(STATE_PATH.read_text(encoding="utf-8"))
-            errors = _validate_journal_state(ROOT, state)
+        try:
+            entry = _read_milestone_entry(args.entry)
+            _output_journal_target(STATE_PATH, args.output_path)
+            with _journal_lock(STATE_PATH):
+                _append_milestone_locked(STATE_PATH, entry, output_state_path=args.output_path)
+                # Validate this publication before another writer can begin its two-file update.
+                state = _read_journal_json(STATE_PATH, "Canonical implementation journal")
+                errors = _validate_journal_state(ROOT, state)
+        except (JournalFormatError, JournalSemanticError, ValueError) as error:
+            print(f"Progress journal cannot record: {error}", file=sys.stderr)
+            return 2
     elif args.command == "sync":
         try:
             synced = sync_implementation_state(ROOT, output_path=args.output)
