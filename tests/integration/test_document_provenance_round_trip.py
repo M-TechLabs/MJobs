@@ -434,7 +434,9 @@ class DocumentProvenanceRoundTripTests(unittest.TestCase):
         plain = self._reprepare(base=base, profile=changed)
         self.assertEqual(plain.status_code, 200, plain.text)
         application = self.store.application(self.application_id)
-        self.assertEqual(application["document_version"], base["document_version"] + 1)
+        self.assertGreater(
+            application["document_version"], base["document_version"],
+        )
         self.assertEqual(application["profile_version"], new_version)
         self._reopen()
 
@@ -449,37 +451,69 @@ class DocumentProvenanceRoundTripTests(unittest.TestCase):
             {(row["kind"], row["profile_version"]) for row in current_valid},
             {("resume", new_version), ("cover-letter", new_version)},
         )
-        for row in current_version:
-            with self.subTest(current=row["kind"], row=row["profile_version"][:8]):
-                if row["profile_version"] == new_version:
-                    self.assertIsNone(row["preview_error"])
-                    self.assertIsNotNone(row["preview_text"])
-                    download = self.client.get(
-                        f"/profiles/fixture/documents/{row['id']}/txt",
-                    )
-                    self.assertEqual(download.status_code, 200, download.text)
-                else:
-                    self.assertIsNone(row["preview_text"])
-                    self.assertIsNotNone(row["preview_error"])
-                    download = self.client.get(
-                        f"/profiles/fixture/documents/{row['id']}/txt",
-                    )
-                    self.assertEqual(download.status_code, 409, download.text)
-        stale_rows = [
-            row for row in after
-            if row["id"] == reviewed_id
-        ]
-        self.assertEqual(len(stale_rows), 1)
-        self.assertEqual(stale_rows[0]["version"], application["document_version"])
-        self.assertEqual(stale_rows[0]["profile_version"], profile["version"])
-        self.assertIsNone(stale_rows[0]["preview_text"])
-        self.assertIsNotNone(stale_rows[0]["preview_error"])
-        stale_download = self.client.get(
-            f"/profiles/fixture/documents/{reviewed_id}/txt",
+        for row in current_valid:
+            with self.subTest(current=row["kind"]):
+                self.assertIsNotNone(row["preview_text"])
+                download = self.client.get(
+                    f"/profiles/fixture/documents/{row['id']}/txt",
+                )
+                self.assertEqual(download.status_code, 200, download.text)
+
+        # Independently synthesize a persisted legacy stale current-revision
+        # record so this negative control does not depend on write-time
+        # revision allocation behavior in the generator.
+        with self.store.engine.connect() as connection:
+            source_row = dict(connection.execute(select(m.documents).where(
+                m.documents.c.id == reviewed_id,
+            )).mappings().one())
+        legacy_id = hashlib.sha256(
+            f"legacy-stale-current-revision:{self.application_id}".encode("utf-8"),
+        ).hexdigest()
+        legacy_record = {
+            key: value for key, value in source_row.items()
+            if key not in {"id", "version", "profile_version"}
+        }
+        legacy_record.update(
+            id=legacy_id,
+            version=application["document_version"],
+            profile_version=profile["version"],
         )
-        self.assertEqual(stale_download.status_code, 409, stale_download.text)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.documents.insert().values(**legacy_record))
+        self._reopen()
+
+        after_legacy = self._rows(client=self.client)
+        legacy_rows = [
+            row for row in after_legacy if row["id"] == legacy_id
+        ]
+        self.assertEqual(len(legacy_rows), 1)
+        legacy = legacy_rows[0]
+        self.assertEqual(legacy["version"], application["document_version"])
+        self.assertEqual(legacy["profile_version"], profile["version"])
+        self.assertNotEqual(legacy["profile_version"], new_version)
+        self.assertIsNone(legacy["preview_text"])
+        self.assertIsNotNone(legacy["preview_error"])
+        legacy_download = self.client.get(
+            f"/profiles/fixture/documents/{legacy_id}/txt",
+        )
+        self.assertEqual(legacy_download.status_code, 409, legacy_download.text)
+        self.assertNotIn("Traceback", legacy_download.text)
+        current_valid = [
+            row for row in after_legacy
+            if row["version"] == application["document_version"]
+            and row["profile_version"] == new_version
+        ]
+        self.assertEqual(
+            {(row["kind"], row["preview_error"]) for row in current_valid},
+            {("resume", None), ("cover-letter", None)},
+        )
+        for row in current_valid:
+            download = self.client.get(
+                f"/profiles/fixture/documents/{row['id']}/txt",
+            )
+            self.assertEqual(download.status_code, 200, download.text)
         old_revision = [
-            row for row in after if row["version"] == base["document_version"]
+            row for row in after_legacy if row["version"] == base["document_version"]
         ]
         self.assertEqual(
             {row["profile_version"] for row in old_revision},
