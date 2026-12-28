@@ -102,7 +102,10 @@ describe('ApplicationKitReview mounted safeguards and controls', () => {
     ['send_authorized=true', { send_authorized: true as unknown as false }],
     ['mode=LIVE', { mode: 'LIVE' }],
   ])('ignores an unsafe GET /latest manifest (%s) and keeps Prepare enabled', async (_label, patch) => {
-    mockedApi.mockResolvedValueOnce(makeManifest('app-1', 1, patch));
+    mockedApi.mockImplementation(async path => {
+      if (String(path).endsWith('/application-kit-manifests/latest')) return makeManifest('app-1', 1, patch) as never;
+      return { id: 'app-1', job_id: JOB_ID, profile_version: PROFILE_VERSION } as never;
+    });
     await act(async () => {
       root.render(<ApplicationKitReview profileId={PROFILE_ID} applicationId="app-1" />);
     });
@@ -248,9 +251,10 @@ describe('ApplicationKitReview mounted safeguards and controls', () => {
 
   it('suppresses a late download blob when a newer manifest version replaces the kit', async () => {
     const pendingDownload = deferred<Blob>();
-    mockedApi.mockImplementation(async (_path, init) => {
+    mockedApi.mockImplementation(async (path, init) => {
       if (init?.method === 'POST') return makeManifest('app-1', 2);
-      return makeManifest('app-1', 1);
+      if (String(path).endsWith('/application-kit-manifests/latest')) return makeManifest('app-1', 1);
+      return { id: 'app-1', job_id: JOB_ID, profile_version: PROFILE_VERSION } as never;
     });
     const fetchArtifact = vi.fn(() => pendingDownload.promise);
     const saveArtifact = vi.fn();
@@ -273,7 +277,11 @@ describe('ApplicationKitReview mounted safeguards and controls', () => {
     expect(fetchArtifact).toHaveBeenCalledTimes(1);
 
     // Replace manifest with version 2 directly via another profile/app switch.
-    mockedApi.mockResolvedValueOnce(makeManifest('app-2', 2));
+    mockedApi.mockImplementation(async (path, init) => {
+      if (init?.method === 'POST') return makeManifest('app-2', 2);
+      if (String(path).endsWith('/application-kit-manifests/latest')) return makeManifest('app-2', 2);
+      return { id: 'app-2', job_id: JOB_ID, profile_version: PROFILE_VERSION } as never;
+    });
     await act(async () => {
       root.render(
         <ApplicationKitReview

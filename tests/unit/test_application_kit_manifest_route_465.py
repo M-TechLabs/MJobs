@@ -1,6 +1,8 @@
 """Mounted, read-only Application Kit manifest endpoint for MJ-REF-054 / #465."""
 from __future__ import annotations
 
+import hashlib
+import json
 import unittest
 import uuid
 import threading
@@ -53,13 +55,14 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
         self.database.unlink(missing_ok=True)
 
     def _document(self, kind, *, fact_ids=("python",), profile_version=None, context=None,
-                  document_id=None, version=1):
+                  document_id=None, version=1, sha256=None):
         with self.store.engine.begin() as c:
             c.execute(m.documents.insert().values(
                 id=document_id or (f"doc-{kind}" if version == 1 else f"doc-{kind}-{version}"),
                 application_id="app", kind=kind, version=version,
                 profile_version=profile_version or self.version, files={},
-                fact_ids=list(fact_ids), sha256={}, template="t",
+                fact_ids=list(fact_ids), sha256={} if sha256 is None else sha256,
+                template="t",
                 created_at="2026-12-18T00:00:00Z", generation_context=context))
 
     def _get(self, profile="fixture", application="app"):
@@ -262,6 +265,56 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
             404,
         )
 
+    def test_reopened_api_reads_and_replays_the_same_kit_without_submission(self):
+        from services.tracking.applications import set_application_pipeline_status
+
+        set_application_pipeline_status(
+            self.store, "fixture", "app", "APPLIED", "kit-status-request")
+        prepared = self._post()
+        self.assertEqual(prepared.status_code, 200)
+        manifest = prepared.json()
+        self.assertEqual(manifest["manifest_version"], 1)
+        self.assertEqual(manifest["mode"], "PREPARATION_ONLY")
+        self.assertIs(manifest["submission_authorized"], False)
+        self.assertIs(manifest["send_authorized"], False)
+        follow_up = manifest["artifacts"]["follow_up"]
+        self.assertIn("pending_fact", follow_up["states"])
+
+        # Reopen the persisted workspace with no in-memory state from the POST.
+        self.client.close()
+        self.store.engine.dispose()
+        self.store = Store(f"sqlite:///{self.database.as_posix()}")
+        self.client = TestClient(create_app(
+            self.store, "http://127.0.0.1:1", Path.cwd(), "redis://127.0.0.1:1/0",
+            operation_mode="FIXTURE"))
+
+        collection = COLLECTION_URL.format("fixture", "app")
+        for response in (self.client.get(collection + "/latest"),
+                         self.client.get(collection + "/1")):
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), manifest)
+        download = self.client.get(collection + "/1/follow-up")
+        self.assertEqual(download.status_code, 200)
+        self.assertEqual(hashlib.sha256(download.content).hexdigest(), follow_up["sha256"]["txt"])
+        replay = self._post()
+        self.assertEqual(replay.status_code, 200)
+        self.assertEqual(replay.json(), manifest)
+        self.assertEqual(len(self._kit_rows()), 1)
+        with self.store.engine.connect() as connection:
+            audit_payload = connection.execute(select(m.audit.c.payload).where(
+                m.audit.c.entity_id == "app",
+                m.audit.c.action == "APPLICATION_KIT_PREPARED",
+            )).scalar_one()
+            self.assertEqual(audit_payload["manifest_id"], manifest["manifest_id"])
+            self.assertEqual(audit_payload["manifest_version"], 1)
+            self.assertIs(audit_payload["submission_authorized"], False)
+            self.assertIs(audit_payload["send_authorized"], False)
+            application = connection.execute(select(
+                m.applications.c.state, m.applications.c.submitted_at, m.applications.c.confirmation,
+            ).where(m.applications.c.id == "app")).one()
+            self.assertEqual(application, ("PREPARED", None, None))
+            self.assertEqual(connection.execute(select(m.operations)).all(), [])
+
     def test_prepare_persists_review_required_missing_unsupported_and_sensitive_states(self):
         self._document("resume", context=None)
         self._answer_export(1, [
@@ -336,6 +389,150 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
             self.client.get(COLLECTION_URL.format("fixture", "app") + "/latest").json(),
             third,
         )
+
+    def test_selected_document_revision_mismatch_is_not_bound_to_old_artifacts(self):
+        fingerprint = self._get().json()["job"]["fingerprint"]
+        self._document("resume", fact_ids=("python",),
+                       context={"job_fingerprint": fingerprint})
+        self._document("cover-letter", fact_ids=("python", "sql"),
+                       context={"job_fingerprint": fingerprint})
+        first = self._post().json()
+        self.assertEqual(first["manifest_version"], 1)
+        for name, expected_id in (
+            ("tailored_resume", "doc-resume"),
+            ("cover_letter", "doc-cover-letter"),
+        ):
+            self.assertEqual(first["artifacts"][name]["artifact_id"], expected_id)
+            self.assertEqual(first["artifacts"][name]["version"], 1)
+            self.assertEqual(first["artifacts"][name]["state"], "ready")
+        first_row = self._kit_rows()[0]
+
+        self._document("resume", document_id="doc-resume-v2", version=2,
+                       fact_ids=("python",), context={"job_fingerprint": fingerprint})
+        self._document("cover-letter", document_id="doc-cover-letter-v2", version=2,
+                       fact_ids=("python", "sql"), context={"job_fingerprint": fingerprint})
+        with self.store.engine.begin() as connection:
+            connection.execute(m.applications.update().where(
+                m.applications.c.id == "app").values(document_version=2))
+        second = self._post().json()
+        self.assertEqual(second["manifest_version"], 2)
+        for name, expected_id in (
+            ("tailored_resume", "doc-resume-v2"),
+            ("cover_letter", "doc-cover-letter-v2"),
+        ):
+            self.assertEqual(second["artifacts"][name]["artifact_id"], expected_id)
+            self.assertEqual(second["artifacts"][name]["version"], 2)
+            self.assertEqual(second["artifacts"][name]["state"], "ready")
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.applications.update().where(
+                m.applications.c.id == "app").values(document_version=3))
+        third = self._post().json()
+        self.assertEqual(third["manifest_version"], 3)
+        self.assertIs(third["review_required"], True)
+        for name in ("tailored_resume", "cover_letter"):
+            artifact = third["artifacts"][name]
+            self.assertEqual(artifact["state"], "missing")
+            self.assertNotIn("artifact_id", artifact)
+            self.assertNotIn("version", artifact)
+            self.assertNotIn("sha256", artifact)
+        rows = sorted(self._kit_rows(), key=lambda row: row["manifest_version"])
+        self.assertEqual([row["manifest_version"] for row in rows], [1, 2, 3])
+        self.assertEqual(rows[0], first_row)
+        self.assertEqual(rows[1]["manifest"], {
+            key: value for key, value in second.items()
+            if key not in {"application_id", "manifest_version", "created_at"}
+        })
+        collection = COLLECTION_URL.format("fixture", "app")
+        self.assertEqual(self.client.get(collection + "/1").json(), first)
+        self.assertEqual(self.client.get(collection + "/2").json(), second)
+        self.assertEqual(self.client.get(collection + "/latest").json(), third)
+
+    def test_persisted_manifest_identity_and_artifact_version_mismatch_are_refused(self):
+        fingerprint = self._get().json()["job"]["fingerprint"]
+        self._document("resume", fact_ids=("python",),
+                       context={"job_fingerprint": fingerprint})
+        manifest = self._post().json()
+        collection = COLLECTION_URL.format("fixture", "app")
+        self.assertEqual(collection, "/profiles/fixture/applications/app/application-kit-manifests")
+        self.assertEqual(self.client.get(collection + "/1").json(), manifest)
+
+        with self.store.engine.begin() as connection:
+            row = connection.execute(select(m.application_kit_manifests).where(
+                m.application_kit_manifests.c.application_id == "app",
+            )).mappings().one()
+            original = dict(row["manifest"])
+            mutated = json.loads(json.dumps(original))
+            mutated["artifacts"]["tailored_resume"]["version"] = 2
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row["id"],
+            ).values(manifest=mutated))
+        for suffix in ("/1", "/latest"):
+            response = self.client.get(collection + suffix)
+            self.assertEqual(response.status_code, 409)
+            self.assertEqual(response.json()["detail"]["code"],
+                             "APPLICATION_KIT_MANIFEST_CHANGED")
+        self.assertEqual(self._post().status_code, 409)
+
+        with self.store.engine.begin() as connection:
+            rehashed = json.loads(json.dumps(original))
+            rehashed["artifacts"]["tailored_resume"]["version"] = 2
+            identity = {
+                key: rehashed.get(key)
+                for key in ("schema", "profile", "job", "artifacts",
+                            "context_states", "mode")
+            }
+            digest = hashlib.sha256(json.dumps(
+                identity, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+            ).encode()).hexdigest()
+            rehashed["manifest_id"] = rehashed["identity_sha256"] = digest
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row["id"],
+            ).values(manifest=rehashed, manifest_id=digest))
+        response = self.client.get(collection + "/1")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"]["code"],
+                         "APPLICATION_KIT_MANIFEST_CHANGED")
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row["id"],
+            ).values(
+                manifest=original, manifest_id=original["manifest_id"],
+            ))
+            connection.execute(m.documents.update().where(
+                m.documents.c.id == "doc-resume",
+            ).values(version=2))
+        response = self.client.get(collection + "/1")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"]["code"],
+                         "APPLICATION_KIT_MANIFEST_CHANGED")
+
+    def test_follow_up_download_refuses_mismatched_artifact_version(self):
+        from services.applications import kit_manifest as kit_service
+        from services.tracking.applications import set_application_pipeline_status
+
+        set_application_pipeline_status(
+            self.store, "fixture", "app", "APPLIED", "kit-status")
+        manifest = self._post().json()
+        self.assertEqual(manifest["artifacts"]["follow_up"]["state"], "review_required")
+        collection = COLLECTION_URL.format("fixture", "app")
+        exact = self.client.get(collection + "/1/follow-up")
+        self.assertEqual(exact.status_code, 200)
+        original = kit_service._follow_up_draft
+
+        def mismatched_version(store, profile_id, application, job):
+            draft = original(store, profile_id, application, job)
+            if draft is None:
+                return None
+            return (draft[0], draft[1] + 1, draft[2], draft[3])
+
+        with patch("services.applications.kit_manifest._follow_up_draft",
+                   side_effect=mismatched_version):
+            response = self.client.get(collection + "/1/follow-up")
+        self.assertEqual(response.status_code, 409)
+        self.assertEqual(response.json()["detail"]["code"],
+                         "APPLICATION_KIT_FOLLOW_UP_CHANGED")
 
     def test_profile_change_records_new_profile_and_lineage_without_rewriting_old_version(self):
         fingerprint = self._get().json()["job"]["fingerprint"]
@@ -455,6 +652,234 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
             self.client.get(COLLECTION_URL.format("other-profile", "app") + "/latest").status_code,
             404,
         )
+
+    @staticmethod
+    def _signed_manifest(manifest):
+        rehashed = json.loads(json.dumps(manifest))
+        identity = {
+            key: rehashed.get(key)
+            for key in ("schema", "profile", "job", "artifacts",
+                        "context_states", "mode")
+        }
+        digest = hashlib.sha256(json.dumps(
+            identity, ensure_ascii=False, sort_keys=True, separators=(",", ":"),
+        ).encode()).hexdigest()
+        rehashed["manifest_id"] = rehashed["identity_sha256"] = digest
+        return rehashed, digest
+
+    def test_legacy_missing_and_present_digest_shapes_read_back(self):
+        fingerprint = self._get().json()["job"]["fingerprint"]
+        self._document("resume", context={"job_fingerprint": fingerprint})
+        self._answer_export(1, [
+            {"question": "Favorite language?", "answer_id": None,
+             "answer_mode": "USER_ENTERED", "source": "Entered"},
+        ], fingerprint=fingerprint)
+        manifest = self._post().json()
+        self.assertNotIn("sha256", manifest["artifacts"]["tailored_resume"])
+        self.assertEqual(manifest["artifacts"]["draft_answers"]["sha256"],
+                         {"txt": "0" * 64})
+        self.assertIs(manifest["submission_authorized"], False)
+        self.assertIs(manifest["send_authorized"], False)
+        collection = COLLECTION_URL.format("fixture", "app")
+        self.assertEqual(self.client.get(collection + "/1").json(), manifest)
+        self.assertEqual(self.client.get(collection + "/latest").json(), manifest)
+        self.assertEqual(self._post().json(), manifest)
+        self.assertEqual(len(self._kit_rows()), 1)
+        with self.store.engine.connect() as connection:
+            application = connection.execute(select(
+                m.applications.c.state, m.applications.c.submitted_at,
+                m.applications.c.confirmation,
+            ).where(m.applications.c.id == "app")).one()
+            self.assertEqual(application, ("PREPARED", None, None))
+            self.assertEqual(connection.execute(select(m.operations)).all(), [])
+            self.assertEqual(connection.execute(select(m.attempts)).all(), [])
+
+    def test_corrupt_digest_maps_are_refused_without_normalizing(self):
+        good = "a" * 64
+        fingerprint = self._get().json()["job"]["fingerprint"]
+        self._document("resume", context={"job_fingerprint": fingerprint},
+                       sha256={"txt": good})
+        manifest = self._post().json()
+        collection = COLLECTION_URL.format("fixture", "app")
+        self.assertEqual(self.client.get(collection + "/1").json(), manifest)
+        with self.store.engine.connect() as connection:
+            row = connection.execute(select(m.application_kit_manifests).where(
+                m.application_kit_manifests.c.application_id == "app",
+            )).mappings().one()
+            row_id = row["id"]
+            original_manifest = dict(row["manifest"])
+        self.assertEqual(original_manifest["artifacts"]["tailored_resume"]["sha256"],
+                         {"txt": good})
+
+        def restore():
+            with self.store.engine.begin() as connection:
+                connection.execute(m.documents.update().where(
+                    m.documents.c.id == "doc-resume").values(sha256={"txt": good}))
+                connection.execute(m.application_kit_manifests.update().where(
+                    m.application_kit_manifests.c.id == row_id,
+                ).values(
+                    manifest=original_manifest,
+                    manifest_id=original_manifest["manifest_id"],
+                ))
+
+        def assert_refused():
+            for suffix in ("/1", "/latest"):
+                response = self.client.get(collection + suffix)
+                self.assertEqual(response.status_code, 409, suffix)
+                self.assertEqual(response.json()["detail"]["code"],
+                                 "APPLICATION_KIT_MANIFEST_CHANGED")
+            self.assertEqual(self._post().status_code, 409)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.documents.update().where(
+                m.documents.c.id == "doc-resume",
+            ).values(sha256={"txt": good, "jpeg": "b" * 64}))
+        assert_refused()
+        restore()
+
+        corrupted = json.loads(json.dumps(original_manifest))
+        corrupted["artifacts"]["tailored_resume"]["sha256"] = {"txt": "not-a-digest"}
+        corrupted, digest = self._signed_manifest(corrupted)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.documents.update().where(
+                m.documents.c.id == "doc-resume",
+            ).values(sha256={"txt": "not-a-digest"}))
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row_id,
+            ).values(manifest=corrupted, manifest_id=digest))
+        assert_refused()
+        restore()
+
+        corrupted = json.loads(json.dumps(original_manifest))
+        corrupted["artifacts"]["tailored_resume"]["sha256"] = {
+            "txt": good, "jpeg": "b" * 64,
+        }
+        corrupted, digest = self._signed_manifest(corrupted)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row_id,
+            ).values(manifest=corrupted, manifest_id=digest))
+        assert_refused()
+        restore()
+
+        corrupted = json.loads(json.dumps(original_manifest))
+        corrupted["artifacts"]["tailored_resume"]["sha256"] = {"txt": None}
+        corrupted, digest = self._signed_manifest(corrupted)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row_id,
+            ).values(manifest=corrupted, manifest_id=digest))
+        assert_refused()
+        restore()
+
+        corrupted = json.loads(json.dumps(original_manifest))
+        del corrupted["artifacts"]["tailored_resume"]["sha256"]
+        corrupted, digest = self._signed_manifest(corrupted)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row_id,
+            ).values(manifest=corrupted, manifest_id=digest))
+        assert_refused()
+        restore()
+        self.assertEqual(self.client.get(collection + "/1").json(), manifest)
+
+    def test_corrupt_latest_digest_map_blocks_append_and_preserves_older_revision(self):
+        good = "a" * 64
+        fingerprint = self._get().json()["job"]["fingerprint"]
+        self._document("resume", context={"job_fingerprint": fingerprint},
+                       sha256={"txt": good})
+        first = self._post().json()
+        self.assertEqual(first["manifest_version"], 1)
+        collection = COLLECTION_URL.format("fixture", "app")
+        self.assertEqual(self.client.get(collection + "/1").json(), first)
+
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(
+                m.jobs.c.id == "job").values(title="Senior Engineer"))
+        second = self._post().json()
+        self.assertEqual(second["manifest_version"], 2)
+        self.assertIn("stale", second["artifacts"]["tailored_resume"]["states"])
+        self.assertEqual(second["artifacts"]["tailored_resume"]["sha256"],
+                         {"txt": good})
+        self.assertEqual(self.client.get(collection + "/1").json(), first)
+        self.assertEqual(self.client.get(collection + "/2").json(), second)
+
+        with self.store.engine.connect() as connection:
+            row = connection.execute(select(m.application_kit_manifests).where(
+                m.application_kit_manifests.c.application_id == "app",
+                m.application_kit_manifests.c.manifest_version == 2,
+            )).mappings().one()
+            row_id = row["id"]
+            original_second = dict(row["manifest"])
+        corrupted = json.loads(json.dumps(original_second))
+        corrupted["artifacts"]["tailored_resume"]["sha256"] = {
+            "txt": good, "jpeg": "b" * 64,
+        }
+        corrupted, digest = self._signed_manifest(corrupted)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row_id,
+            ).values(manifest=corrupted, manifest_id=digest))
+
+        self.assertEqual(self.client.get(collection + "/1").json(), first)
+        for suffix in ("/2", "/latest"):
+            response = self.client.get(collection + suffix)
+            self.assertEqual(response.status_code, 409, suffix)
+            self.assertEqual(response.json()["detail"]["code"],
+                             "APPLICATION_KIT_MANIFEST_CHANGED")
+        self.assertEqual(self._post().status_code, 409)
+        rows = self._kit_rows()
+        self.assertEqual([row["manifest_version"] for row in rows], [1, 2])
+        self.assertEqual(rows[0]["manifest"], {
+            key: value for key, value in first.items()
+            if key not in {"application_id", "manifest_version", "created_at"}
+        })
+        self.assertEqual(rows[1]["manifest_id"], digest)
+        self.assertIs(first["submission_authorized"], False)
+        self.assertIs(first["send_authorized"], False)
+        with self.store.engine.connect() as connection:
+            application = connection.execute(select(
+                m.applications.c.state, m.applications.c.submitted_at,
+                m.applications.c.confirmation,
+            ).where(m.applications.c.id == "app")).one()
+            self.assertEqual(application, ("PREPARED", None, None))
+            self.assertEqual(connection.execute(select(m.operations)).all(), [])
+            self.assertEqual(connection.execute(select(m.attempts)).all(), [])
+
+    def test_corrupt_follow_up_digest_map_is_refused_on_read_and_download(self):
+        from services.tracking.applications import set_application_pipeline_status
+
+        set_application_pipeline_status(
+            self.store, "fixture", "app", "APPLIED", "kit-status")
+        manifest = self._post().json()
+        follow_up = manifest["artifacts"]["follow_up"]
+        self.assertEqual(set(follow_up["sha256"]), {"txt"})
+        collection = COLLECTION_URL.format("fixture", "app")
+        self.assertEqual(self.client.get(collection + "/1/follow-up").status_code, 200)
+        with self.store.engine.connect() as connection:
+            row = connection.execute(select(m.application_kit_manifests).where(
+                m.application_kit_manifests.c.application_id == "app",
+            )).mappings().one()
+            row_id = row["id"]
+            original = dict(row["manifest"])
+        corrupted = json.loads(json.dumps(original))
+        corrupted["artifacts"]["follow_up"]["sha256"] = {
+            "txt": follow_up["sha256"]["txt"], "jpeg": "b" * 64,
+        }
+        corrupted, digest = self._signed_manifest(corrupted)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row_id,
+            ).values(manifest=corrupted, manifest_id=digest))
+        for path in (collection + "/1", collection + "/latest", collection + "/1/follow-up"):
+            response = self.client.get(path)
+            self.assertEqual(response.status_code, 409, path)
+            self.assertEqual(response.json()["detail"]["code"],
+                             "APPLICATION_KIT_MANIFEST_CHANGED")
+        self.assertEqual(self._post().status_code, 409)
+        rows = self._kit_rows()
+        self.assertEqual(len(rows), 1)
+        self.assertEqual(rows[0]["manifest_id"], digest)
 
 
 if __name__ == "__main__":

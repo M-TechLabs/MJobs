@@ -12,8 +12,15 @@ afterEach(() => { vi.unstubAllGlobals(); mockedApi.mockReset(); });
 
 it('reports a saved-kit readback failure and lets the user retry without exposing server detail', async () => {
   vi.stubGlobal('IS_REACT_ACT_ENVIRONMENT', true);
-  mockedApi.mockRejectedValueOnce(Object.assign(new Error('PRIVATE DETAIL'), { status: 503 }));
-  mockedApi.mockRejectedValueOnce(Object.assign(new Error('missing'), { status: 404, code: 'APPLICATION_KIT_MANIFEST_NOT_FOUND' }));
+  let manifestCalls = 0;
+  mockedApi.mockImplementation(async path => {
+    if (String(path).endsWith('/application-kit-manifests/latest')) {
+      manifestCalls += 1;
+      if (manifestCalls === 1) throw Object.assign(new Error('PRIVATE DETAIL'), { status: 503 });
+      throw Object.assign(new Error('missing'), { status: 404, code: 'APPLICATION_KIT_MANIFEST_NOT_FOUND' });
+    }
+    return { id: 'app', job_id: 'job', profile_version: 'v1' } as never;
+  });
   const container = document.createElement('div');
   document.body.append(container);
   const root = createRoot(container);
@@ -22,7 +29,7 @@ it('reports a saved-kit readback failure and lets the user retry without exposin
     await waitFor(() => expect(getByRole(container, 'alert').textContent).toBe('The saved application kit could not be loaded. Try again.'));
     expect(container.textContent).not.toContain('PRIVATE DETAIL');
     await act(async () => { fireEvent.click(getByRole(container, 'button', { name: 'Retry loading saved kit' })); });
-    await waitFor(() => expect(mockedApi).toHaveBeenCalledTimes(2));
+    await waitFor(() => expect(manifestCalls).toBe(2));
     expect(queryByRole(container, 'alert')).toBeNull();
     expect(getByRole(container, 'button', { name: 'Prepare kit for review' })).toBeTruthy();
   } finally { await act(async () => root.unmount()); container.remove(); }

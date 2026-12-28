@@ -318,7 +318,8 @@ def _present_persisted(row) -> dict:
 
 
 def prepare_application_kit_manifest_for_application(store, profile_id: str, application_id: str,
-                                                    *, generation_failures=None) -> dict:
+                                                    *, generation_failures=None,
+                                                    validate_generation=None) -> dict:
     """Persist an immutable manifest version, reusing an identical latest version.
 
     SQLite uses an immediate write transaction and PostgreSQL locks the profile
@@ -344,6 +345,8 @@ def prepare_application_kit_manifest_for_application(store, profile_id: str, app
         manifest = _build_manifest_on_connection(
             store, connection, profile_id, application_id, application=application,
             generation_failures=generation_failures)
+        if validate_generation is not None:
+            validate_generation(application, manifest)
         if (manifest.get("mode") != "PREPARATION_ONLY"
                 or manifest.get("submission_authorized") is not False
                 or manifest.get("send_authorized") is not False):
@@ -534,7 +537,7 @@ def read_kit_follow_up(store, profile_id, application_id, manifest_version):
 
 
 def generate_application_kit(store, profile_id, application_id, output_dir, *,
-                             answers, application_registry=None):
+                             answers, expected_profile_version=None, application_registry=None):
     """Generate missing material through the existing local preparation services."""
     from services.automation.global_switches import require_global_switch
     from services.documents.answers import export_answers
@@ -544,6 +547,12 @@ def generate_application_kit(store, profile_id, application_id, output_dir, *,
     with store.engine.connect() as connection:
         application = dict(_load_application(connection, profile_id, application_id))
         profile = store.profile(profile_id, connection=connection)
+        if answers or expected_profile_version is not None:
+            if expected_profile_version is None:
+                expected_profile_version = profile["version"]
+            if (expected_profile_version != profile["version"]
+                    or expected_profile_version != application["profile_version"]):
+                raise PreparationError("APPLICATION_KIT_INPUTS_CHANGED", "Reload the application kit")
         job = _load_job(connection, application_id, application["job_id"])
         fingerprint = _job_fingerprint(store, connection, job, profile_id)
         existing = set(connection.execute(select(m.documents.c.kind).where(
@@ -562,6 +571,8 @@ def generate_application_kit(store, profile_id, application_id, output_dir, *,
         require_global_switch(current_profile, "document_generation_enabled")
         if (profile["version"] != current_profile["version"]
                 or current_application["profile_id"] != profile_id
+                or current_application["profile_version"] != expected_profile_version
+                or current_application["job_id"] != application["job_id"]
                 or current_application["route_id"] != application["route_id"]
                 or _job_fingerprint(store, connection, current_job, profile_id) != fingerprint):
             raise PreparationError("APPLICATION_KIT_INPUTS_CHANGED", "Reload the application kit")
@@ -594,11 +605,28 @@ def generate_application_kit(store, profile_id, application_id, output_dir, *,
         except (PreparationError, OSError) as error:
             code = error.code if isinstance(error, PreparationError) else "DOCUMENT_GENERATION_FAILED"
             failures.update({_DOCUMENT_KINDS[kind]: code for kind in missing})
+    exported_id = None
     if answers:
         try:
-            export_answers(store, application_id, output_dir, answers,
-                           kit_input_snapshot=validate_inputs)
+            exported = export_answers(store, application_id, output_dir, answers,
+                                      kit_input_snapshot=validate_inputs)
+            exported_id = exported["id"]
+        except PreparationError:
+            raise
         except (ValueError, OSError):
             failures["draft_answers"] = "ANSWER_EXPORT_FAILED"
+
+    def validate_generation(current_application, manifest):
+        # Export and manifest persistence use separate transactions. Check the
+        # locked readback before reusing or inserting a version, including retries.
+        if (manifest["profile"]["version"] != expected_profile_version
+                or current_application["profile_version"] != expected_profile_version
+                or current_application["route_id"] != application["route_id"]
+                or manifest["job"]["id"] != application["job_id"]
+                or manifest["job"]["fingerprint"] != fingerprint
+                or manifest["artifacts"]["draft_answers"].get("artifact_id") != exported_id):
+            raise PreparationError("APPLICATION_KIT_INPUTS_CHANGED", "Reload the application kit")
+
     return prepare_application_kit_manifest_for_application(
-        store, profile_id, application_id, generation_failures=failures)
+        store, profile_id, application_id, generation_failures=failures,
+        validate_generation=validate_generation if answers else None)
