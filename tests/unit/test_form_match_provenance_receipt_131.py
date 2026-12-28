@@ -772,6 +772,7 @@ def test_record_adapter_evidence_uses_explicit_live_decisions_over_reconstructio
 
 @pytest.mark.parametrize(("seed_count", "duplicate_attempt"), [
     (1, True),
+    (100, False),
     (101, False),
 ])
 def test_selection_provenance_duplicate_or_limit_refuses_observation_receipt(

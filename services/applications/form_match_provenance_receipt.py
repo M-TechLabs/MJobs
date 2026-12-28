@@ -239,7 +239,7 @@ def record_selection_provenance(
         m.audit.c.entity_id == application_id,
         m.audit.c.action == ACTION,
     ).limit(101)).scalars())
-    if (len(existing) > 100
+    if (len(existing) >= 100
             or any(isinstance(row, dict) and row.get("attempt_id") == attempt_id
                    for row in existing)):
         return None
