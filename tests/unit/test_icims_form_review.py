@@ -67,7 +67,7 @@ class ICIMSFormReviewTests(unittest.TestCase):
             "status": "REVIEW_REQUIRED", "reason": "FORM_REQUIRES_HUMAN_REVIEW",
             "fields": [
                 {"id": "auth", "name": "authorization", "type": "select",
-                 "required": True, "review_reason": "UNKNOWN_QUESTION"},
+                 "required": True, "review_reason": "SENSITIVE_FIELD"},
                 {"id": "why", "name": "motivation", "type": "textarea",
                  "required": True, "review_reason": "UNKNOWN_QUESTION"},
             ],
