@@ -1022,6 +1022,99 @@ class ApplicationKitManifestRouteTests(unittest.TestCase):
         self.assertEqual(new_changed.json()["detail"]["code"],
                          "APPLICATION_KIT_FOLLOW_UP_CHANGED")
 
+    def test_partial_repair_of_multiple_invalid_artifacts_preserves_valid_items_and_history(self):
+        from services.tracking.applications import set_application_pipeline_status
+
+        set_application_pipeline_status(
+            self.store, "fixture", "app", "APPLIED", "partial-repair-status")
+        fingerprint = self._get().json()["job"]["fingerprint"]
+        self._document("resume", context={"job_fingerprint": fingerprint},
+                       sha256={"txt": "a" * 64})
+        self._document("cover-letter", context={"job_fingerprint": fingerprint},
+                       sha256={"txt": "b" * 64})
+        self._answer_export(1, [
+            {"question": "Favorite language?", "answer_id": None,
+             "answer_mode": "USER_ENTERED", "source": "Entered"},
+        ], fingerprint=fingerprint)
+        first = self._post().json()
+        self.assertEqual(first["manifest_version"], 1)
+        collection = COLLECTION_URL.format("fixture", "app")
+        follow_up_bytes = self.client.get(collection + "/1/follow-up").content
+        with self.store.engine.begin() as connection:
+            row = connection.execute(select(m.application_kit_manifests).where(
+                m.application_kit_manifests.c.application_id == "app",
+            )).mappings().one()
+            row_id = row["id"]
+            corrupted = json.loads(json.dumps(row["manifest"]))
+            draft = corrupted["artifacts"]["draft_answers"]
+            draft["states"] = ["generation_failed", "unsupported"]
+            draft["generation_error"] = "ANSWER_EXPORT_FAILED"
+            draft["review_required"] = True
+            corrupted, digest = self._signed_manifest(corrupted)
+            connection.execute(m.documents.update().where(
+                m.documents.c.id == "doc-resume",
+            ).values(sha256={"txt": "not-a-digest"}))
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row_id,
+            ).values(manifest=corrupted, manifest_id=digest))
+        partial = self.client.get(collection + "/latest")
+        self.assertEqual(partial.status_code, 200, partial.text)
+        partial_body = partial.json()
+        self.assertEqual(partial_body["manifest_id"], digest)
+        self.assertEqual(partial_body["invalid_artifacts"],
+                         ["tailored_resume", "draft_answers"])
+        self.assertEqual(partial_body["artifacts"]["cover_letter"],
+                         first["artifacts"]["cover_letter"])
+        self.assertEqual(partial_body["artifacts"]["follow_up"],
+                         first["artifacts"]["follow_up"])
+        self.assertEqual(partial_body["artifacts"]["draft_answers"],
+                         corrupted["artifacts"]["draft_answers"])
+        self.assertEqual(self.client.get(collection + "/1").json(), partial_body)
+
+        repaired_response = self._post()
+        self.assertEqual(repaired_response.status_code, 200,
+                         repaired_response.text)
+        second = repaired_response.json()
+        self.assertEqual(second["manifest_version"], 2)
+        self.assertNotIn("invalid_artifacts", second)
+        self.assertEqual(second["profile"], first["profile"])
+        self.assertEqual(second["job"], first["job"])
+        resume = second["artifacts"]["tailored_resume"]
+        self.assertEqual(resume["state"], "missing")
+        self.assertTrue(resume["review_required"])
+        self.assertEqual(resume["states"], ["generation_failed"])
+        self.assertEqual(resume["generation_error"], "DOCUMENT_DIGEST_INVALID")
+        self.assertFalse(any(key in resume for key in (
+            "artifact_id", "version", "sha256")))
+        for name in ("cover_letter", "draft_answers", "follow_up"):
+            self.assertEqual(second["artifacts"][name],
+                             first["artifacts"][name], name)
+        self.assertEqual(self.client.get(collection + "/latest").json(), second)
+        self.assertEqual(self.client.get(collection + "/1").json(), partial_body)
+        self.assertEqual(self.client.get(collection + "/1/follow-up").content,
+                         follow_up_bytes)
+        self.assertEqual(self.client.get(collection + "/2/follow-up").content,
+                         follow_up_bytes)
+        rows = self._kit_rows()
+        self.assertEqual([row["manifest_version"] for row in rows], [1, 2])
+        self.assertEqual(rows[0]["manifest_id"], digest)
+        self.assertEqual(rows[1]["manifest_id"], second["manifest_id"])
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(
+                m.jobs.c.id == "job",
+            ).values(title="Senior Engineer After Partial Repair"))
+        for version in (1, 2):
+            changed = self.client.get(f"{collection}/{version}/follow-up")
+            self.assertEqual(changed.status_code, 409)
+            self.assertEqual(changed.json()["detail"]["code"],
+                             "APPLICATION_KIT_FOLLOW_UP_CHANGED")
+        with self.store.engine.connect() as connection:
+            application = connection.execute(select(
+                m.applications.c.state, m.applications.c.submitted_at,
+            ).where(m.applications.c.id == "app")).one()
+            self.assertEqual(tuple(application), ("PREPARED", None))
+            self.assertEqual(connection.execute(select(m.operations)).all(), [])
+
 
 if __name__ == "__main__":
     unittest.main()

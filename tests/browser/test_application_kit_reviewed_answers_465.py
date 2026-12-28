@@ -549,6 +549,16 @@ class ApplicationKitReviewedAnswer465BrowserTests(unittest.TestCase):
                     expect(question_field).to_have_value(operator_question)
                     expect(answer_field).to_have_value(operator_answer)
                     expect(kit).not_to_contain_text("1 reviewed answer")
+                    expect(kit.get_by_role("status")).to_contain_text(
+                        "Saved kit version 2")
+                    expect(kit).not_to_contain_text(
+                        "Selected artifact failed integrity check")
+                    self.assertEqual(
+                        self._download_draft(
+                            page, kit, concurrent, concurrent_answer,
+                            concurrent_question),
+                        concurrent_bytes,
+                    )
                     self.assertEqual(kit.get_by_role(
                         "button",
                         name=re.compile("submit|send|apply", re.IGNORECASE),
@@ -1061,6 +1071,322 @@ class ApplicationKitReviewedAnswer465BrowserTests(unittest.TestCase):
             self.assertEqual([row[0] for row in rows], [1, 2])
             self.assertEqual(rows[0][1], failed_id)
             self.assertEqual(rows[1][1], second["manifest_id"])
+
+    def test_reopened_partial_repair_conflict_shows_winning_version_and_retains_operator_text(self):
+        base = f"/profiles/{PROFILE_ID}/applications/{APPLICATION_ID}"
+        manifest_path = base + "/application-kit-manifest"
+        versions_path = base + "/application-kit-manifests"
+        operator_question = SECOND_QUESTION
+        operator_answer = SECOND_ANSWER
+        winner_question = "Winner repair question?"
+        winner_answer = "Winner repair answer"
+        winner_bytes = self._expected_bytes(winner_answer, winner_question)
+
+        server, thread, sock, origin = self._start_server()
+        try:
+            with sync_playwright() as playwright:
+                browser, context, page = self._context_page(
+                    playwright, origin, collect={})
+                try:
+                    self._open_application(page, origin)
+                    kit, first = self._prepare_through_editor(
+                        page, origin, QUESTION, FIRST_ANSWER)
+                    self.assertEqual(first["manifest_version"], 1)
+                    for name in ("tailored_resume", "cover_letter",
+                                 "draft_answers", "follow_up"):
+                        self.assertIn(
+                            first["artifacts"][name]["state"],
+                            {"ready", "review_required"},
+                        )
+                    response = page.request.get(
+                        f"{origin}{versions_path}/1/follow-up")
+                    self.assertEqual(response.status, 200)
+                    follow_up_bytes = response.body()
+                    self.assertEqual(
+                        hashlib.sha256(follow_up_bytes).hexdigest(),
+                        first["artifacts"]["follow_up"]["sha256"]["txt"],
+                    )
+                finally:
+                    context.close()
+                    browser.close()
+        finally:
+            self._stop_server(server, thread, sock)
+        self.store.engine.dispose()
+
+        self.store = Store(
+            f"sqlite:///{(self.root / 'kit.sqlite').as_posix()}")
+        with self.store.engine.begin() as connection:
+            cover_id = connection.execute(select(m.documents.c.id).where(
+                m.documents.c.application_id == APPLICATION_ID,
+                m.documents.c.kind == "cover-letter",
+            )).scalar_one()
+            connection.execute(update(m.documents).where(
+                m.documents.c.id == cover_id,
+            ).values(sha256={"txt": "not-a-digest"}))
+            row = connection.execute(select(m.application_kit_manifests).where(
+                m.application_kit_manifests.c.application_id == APPLICATION_ID,
+                m.application_kit_manifests.c.manifest_version == 1,
+            )).mappings().one()
+            row_id = row["id"]
+            failed = deepcopy(dict(row["manifest"]))
+        failed_draft = failed["artifacts"]["draft_answers"]
+        failed_draft["states"] = ["generation_failed", "unsupported"]
+        failed_draft["generation_error"] = "ANSWER_EXPORT_FAILED"
+        failed_draft["review_required"] = True
+        failed_id = _resign_manifest(failed)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.application_kit_manifests.update().where(
+                m.application_kit_manifests.c.id == row_id,
+            ).values(manifest=failed, manifest_id=failed_id))
+
+        server, thread, sock, origin = self._start_server()
+        try:
+            collected = {}
+            with sync_playwright() as playwright:
+                browser, context, page = self._context_page(
+                    playwright, origin, collect=collected)
+                page_errors = []
+                page.on("pageerror",
+                        lambda error: page_errors.append(str(error)))
+                try:
+                    kit = self._open_application(page, origin)
+                    expect(kit.get_by_role("status")).to_contain_text(
+                        "Saved kit version 1")
+                    expect(kit).to_contain_text(
+                        "Cover letter: Selected artifact failed integrity check")
+                    expect(kit).to_contain_text(
+                        "Draft answers: Selected artifact failed integrity check")
+                    expect(kit.get_by_role(
+                        "button", name="Download Tailored resume TXT",
+                        exact=True)).to_be_visible()
+                    expect(kit.get_by_role(
+                        "button", name="Download Follow-up draft TXT",
+                        exact=True)).to_be_visible()
+                    self.assertEqual(kit.get_by_role(
+                        "button",
+                        name=re.compile("Download Cover letter", re.IGNORECASE),
+                    ).count(), 0)
+                    self.assertEqual(kit.get_by_role(
+                        "button",
+                        name=re.compile("Download Draft answers", re.IGNORECASE),
+                    ).count(), 0)
+                    partial = page.request.get(
+                        f"{origin}{versions_path}/latest").json()
+                    self.assertEqual(partial["manifest_id"], failed_id)
+                    self.assertEqual(
+                        partial["invalid_artifacts"],
+                        ["cover_letter", "draft_answers"],
+                    )
+                    self.assertEqual(
+                        partial["artifacts"]["tailored_resume"],
+                        first["artifacts"]["tailored_resume"],
+                    )
+                    self.assertEqual(
+                        partial["artifacts"]["follow_up"],
+                        first["artifacts"]["follow_up"],
+                    )
+                    answers = page.get_by_role(
+                        "region", name="Kit reviewed answers", exact=True)
+                    expect(answers.get_by_role(
+                        "button", name="Add kit answer",
+                        exact=True)).to_be_enabled()
+                    answers.get_by_role(
+                        "button", name="Add kit answer",
+                        exact=True).click()
+                    editor = answers.get_by_role(
+                        "group", name="Kit answer 1", exact=True)
+                    question_field = editor.get_by_role(
+                        "textbox", name="Kit question", exact=True)
+                    answer_field = editor.get_by_role(
+                        "textbox", name="Kit answer", exact=True)
+                    question_field.fill(operator_question)
+                    answer_field.fill(operator_answer)
+                    reviewed = editor.get_by_role(
+                        "checkbox",
+                        name="I reviewed this exact answer for this kit",
+                        exact=True)
+                    reviewed.check()
+                    expect(kit).to_contain_text("1 reviewed answer")
+
+                    winner_request = Request(
+                        origin + manifest_path,
+                        data=json.dumps({
+                            "generate": True,
+                            "expected_profile_version": self.version,
+                            "expected_manifest_version": 1,
+                            "answers": [{
+                                "question": winner_question,
+                                "text": winner_answer,
+                                "reviewed": True,
+                            }],
+                        }).encode("utf-8"),
+                        headers={"Content-Type": "application/json"},
+                        method="POST",
+                    )
+                    with urlopen(winner_request, timeout=10) as response:
+                        self.assertEqual(response.status, 200)
+                        winner = json.loads(response.read())
+                    self.assertEqual(winner["manifest_version"], 2)
+                    self.assertNotIn("invalid_artifacts", winner)
+                    self.assertEqual(
+                        winner["artifacts"]["cover_letter"]["state"], "missing")
+                    self.assertEqual(
+                        winner["artifacts"]["cover_letter"]["generation_error"],
+                        "DOCUMENT_DIGEST_INVALID",
+                    )
+                    self.assertEqual(
+                        winner["artifacts"]["tailored_resume"],
+                        first["artifacts"]["tailored_resume"],
+                    )
+                    self.assertEqual(
+                        winner["artifacts"]["follow_up"],
+                        first["artifacts"]["follow_up"],
+                    )
+                    self.assertEqual(
+                        winner["artifacts"]["draft_answers"]["version"], 2)
+                    self.assertEqual(
+                        winner["artifacts"]["draft_answers"]["sha256"]["txt"],
+                        hashlib.sha256(winner_bytes).hexdigest(),
+                    )
+
+                    with page.expect_response(
+                        lambda response: response.url == origin + manifest_path
+                        and response.request.method == "POST"
+                    ) as response_info:
+                        kit.get_by_role(
+                            "button", name="Prepare kit for review",
+                            exact=True).click()
+                    refused_response = response_info.value
+                    self.assertEqual(refused_response.status, 409)
+                    self.assertEqual(
+                        refused_response.json()["detail"]["code"],
+                        "APPLICATION_KIT_MANIFEST_CHANGED",
+                    )
+                    self.assertEqual(
+                        refused_response.request.post_data_json,
+                        {
+                            "generate": True,
+                            "expected_profile_version": self.version,
+                            "expected_manifest_version": 1,
+                            "answers": [{
+                                "question": operator_question,
+                                "text": operator_answer,
+                                "reviewed": True,
+                            }],
+                        },
+                    )
+                    expect(kit.get_by_role("alert")).to_contain_text(
+                        "review your answers again")
+                    expect(kit.get_by_role("status")).to_contain_text(
+                        "Saved kit version 2")
+                    expect(kit).not_to_contain_text(
+                        "Selected artifact failed integrity check")
+                    expect(kit).to_contain_text(
+                        "Cover letter: Not prepared yet (missing)")
+                    expect(kit).to_contain_text(
+                        "Generation failed. Check your inputs and try again.")
+                    expect(reviewed).not_to_be_checked()
+                    expect(question_field).to_have_value(operator_question)
+                    expect(answer_field).to_have_value(operator_answer)
+                    expect(kit).not_to_contain_text("1 reviewed answer")
+                    self.assertEqual(kit.get_by_role(
+                        "button",
+                        name=re.compile("Download Cover letter", re.IGNORECASE),
+                    ).count(), 0)
+                    expect(kit.get_by_role(
+                        "button", name="Download Tailored resume TXT",
+                        exact=True)).to_be_visible()
+                    expect(kit.get_by_role(
+                        "button", name="Download Follow-up draft TXT",
+                        exact=True)).to_be_visible()
+                    self.assertEqual(
+                        self._download_draft(
+                            page, kit, winner, winner_answer, winner_question),
+                        winner_bytes,
+                    )
+                    with page.expect_download() as resume_download:
+                        kit.get_by_role(
+                            "button", name="Download Tailored resume TXT",
+                            exact=True).click()
+                    resume_observed = resume_download.value
+                    self.assertIsNone(resume_observed.failure())
+                    self.assertEqual(
+                        hashlib.sha256(
+                            Path(resume_observed.path()).read_bytes()).hexdigest(),
+                        first["artifacts"]["tailored_resume"]["sha256"]["txt"],
+                    )
+                    self.assertEqual(
+                        page.request.get(f"{origin}{versions_path}/1").json(),
+                        partial,
+                    )
+                    self.assertEqual(
+                        page.request.get(f"{origin}{versions_path}/2").json(),
+                        winner,
+                    )
+                    self.assertEqual(
+                        page.request.get(
+                            f"{origin}{versions_path}/latest").json(),
+                        winner,
+                    )
+                    self.assertEqual(
+                        page.request.get(f"{origin}{versions_path}/3").status,
+                        404,
+                    )
+                    for version in (1, 2):
+                        follow_up = page.request.get(
+                            f"{origin}{versions_path}/{version}/follow-up")
+                        self.assertEqual(follow_up.status, 200)
+                        self.assertEqual(follow_up.body(), follow_up_bytes)
+                    self.assertEqual(kit.get_by_role(
+                        "button",
+                        name=re.compile("submit|send|apply", re.IGNORECASE),
+                    ).count(), 0)
+                    writes = [
+                        (method, urlsplit(url).path)
+                        for method, url, _ in collected["local"]
+                        if method not in {"GET", "HEAD"}
+                    ]
+                    self.assertEqual(writes, [("POST", manifest_path)])
+                    self.assertEqual(collected["external"], [])
+                    with self.store.engine.begin() as connection:
+                        connection.execute(update(m.jobs).where(
+                            m.jobs.c.id == JOB_ID,
+                        ).values(
+                            title="Synthetic Kit Changed After Partial Repair"))
+                    for version in (1, 2):
+                        changed = page.request.get(
+                            f"{origin}{versions_path}/{version}/follow-up")
+                        self.assertEqual(changed.status, 409)
+                        self.assertEqual(
+                            changed.json()["detail"]["code"],
+                            "APPLICATION_KIT_FOLLOW_UP_CHANGED",
+                        )
+                    self.assertEqual(page_errors, [])
+                finally:
+                    context.close()
+                    browser.close()
+        finally:
+            self._stop_server(server, thread, sock)
+
+        with self.store.engine.connect() as connection:
+            application = connection.execute(select(m.applications).where(
+                m.applications.c.id == APPLICATION_ID)).mappings().one()
+            self.assertEqual(application["state"], "PREPARED")
+            self.assertIsNone(application["submitted_at"])
+            self.assertIsNone(application["confirmation"])
+            self.assertEqual(connection.execute(select(m.operations)).all(), [])
+            self.assertEqual(connection.execute(select(m.attempts)).all(), [])
+            rows = connection.execute(select(
+                m.application_kit_manifests.c.manifest_version,
+                m.application_kit_manifests.c.manifest_id,
+            ).where(
+                m.application_kit_manifests.c.application_id == APPLICATION_ID,
+            ).order_by(
+                m.application_kit_manifests.c.manifest_version,
+            )).all()
+            self.assertEqual([row[0] for row in rows], [1, 2])
+            self.assertEqual(rows[0][1], failed_id)
+            self.assertEqual(rows[1][1], winner["manifest_id"])
 
     def test_one_click_prepare_download_and_edit_from_kit_reviewed_answers(self):
         sock = bound_browser_socket()

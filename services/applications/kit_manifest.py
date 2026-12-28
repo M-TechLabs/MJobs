@@ -188,20 +188,27 @@ def _validate_persisted_manifest(connection, row) -> dict:
 
 
 def _validate_regenerated_manifest(connection, row, latest_invalid) -> dict:
-    """A new version must bind-resolve every artifact invalid in the latest one.
+    """Allow a repaired version when strict-valid and at least one invalid artifact resolves.
 
-    Reopened kits may have an artifact that was formerly selected and later
-    failed verification. Regeneration may append a repaired immutable version
-    only when the candidate manifest is itself strict-valid and each formerly
-    invalid artifact is now a real bound artifact rather than missing.
+    Reopened kits may have several artifacts that were formerly selected and
+    later failed verification. A reviewed-answer or generation repair may
+    resolve only some of them. Regeneration may append a repaired immutable
+    version only when the candidate manifest is itself strict-valid and binds
+    at least one formerly invalid artifact as a real non-missing artifact; any
+    other formerly invalid artifacts remain explicit missing entries in the
+    new version for review instead of retaining stale invalid bindings.
+    Historical invalid versions stay immutable.
     """
     manifest, candidate_invalid = _persisted_manifest_state(connection, row)
     if candidate_invalid:
         raise ApplicationKitManifestMismatch(row["application_id"])
+    resolved = []
     for name in latest_invalid:
         artifact = manifest["artifacts"].get(name)
-        if not isinstance(artifact, dict) or artifact.get("state") == "missing":
-            raise ApplicationKitManifestMismatch(row["application_id"])
+        if isinstance(artifact, dict) and artifact.get("state") != "missing":
+            resolved.append(name)
+    if latest_invalid and not resolved:
+        raise ApplicationKitManifestMismatch(row["application_id"])
     return manifest
 
 

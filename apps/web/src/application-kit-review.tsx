@@ -7,6 +7,7 @@ export type KitArtifact = {
   artifact_id?:string|null;
   version?:string|number|null;
   states?:string[];
+  generation_error?:string;
   review_required:boolean;
   source_facts?:{fact_id:string;fingerprint:string}[];
   answers?:{answer_id:string;version?:string|number;review_required:boolean}[];
@@ -644,8 +645,19 @@ export function ApplicationKitReview({
         ? problem.code : null;
       const changed = code === 'APPLICATION_KIT_INPUTS_CHANGED'
         || code === 'APPLICATION_KIT_MANIFEST_CHANGED';
-      if (code === 'APPLICATION_KIT_MANIFEST_CHANGED' && previousManifest) {
-        setManifest(previousManifest);
+      if (code === 'APPLICATION_KIT_MANIFEST_CHANGED') {
+        let refreshed = previousManifest;
+        try {
+          const latest = await api<ApplicationKitManifest>(
+            applicationKitLatestManifestPath(profileId, applicationId));
+          if (!isCurrent()) return;
+          if (latest.mode === 'PREPARATION_ONLY'
+              && latest.submission_authorized === false
+              && latest.send_authorized === false) {
+            refreshed = latest;
+          }
+        } catch { /* Keep the last verified readback when refresh fails. */ }
+        if (refreshed) setManifest(refreshed);
       }
       if (changed && !useExternalAnswers) {
         setLocalDrafts(rows => rows.map(row => ({...row, reviewed:false, reviewedFor:undefined})));

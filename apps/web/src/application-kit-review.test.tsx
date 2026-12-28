@@ -846,17 +846,26 @@ describe('ApplicationKitReview connected', () => {
       .toBe('English fixture');
   });
 
-  it('refuses a stale reviewed-answer edit after a concurrent prepare and retains operator text', async () => {
-    const saved = {
+  it('refreshes the winning repaired manifest and retains operator text after a stale reviewed-answer edit', async () => {
+    const partial = {
       ...completeDownloadManifest(),
       manifest_id: '1'.repeat(64),
       identity_sha256: '1'.repeat(64),
       manifest_version: 1,
+      invalid_artifacts: ['draft_answers'],
     };
+    const winning = {
+      ...completeDownloadManifest(),
+      manifest_id: '2'.repeat(64),
+      identity_sha256: '2'.repeat(64),
+      manifest_version: 2,
+    };
+    let latestReads = 0;
     mockedApi.mockImplementation((path, init) => {
       const value = String(path);
       if (value.endsWith('/application-kit-manifests/latest')) {
-        return Promise.resolve(saved) as never;
+        latestReads += 1;
+        return Promise.resolve(latestReads === 1 ? partial : winning) as never;
       }
       if (value === `/profiles/${encodeURIComponent(PROFILE_ID)}/applications/${encodeURIComponent(APPLICATION_ID)}`) {
         return Promise.resolve({
@@ -868,7 +877,7 @@ describe('ApplicationKitReview connected', () => {
           status: 409, code: 'APPLICATION_KIT_MANIFEST_CHANGED',
         })) as never;
       }
-      return Promise.resolve(saved) as never;
+      return Promise.resolve(partial) as never;
     });
     await act(async () => {
       root.render(<ApplicationKitReview profileId={PROFILE_ID} applicationId={APPLICATION_ID} />);
@@ -876,6 +885,11 @@ describe('ApplicationKitReview connected', () => {
     await waitFor(() => {
       expect(container.textContent).toContain('Saved kit version 1');
     });
+    expect(container.textContent).toContain(
+      'Draft answers: Selected artifact failed integrity check');
+    expect(() => getByRole(container, 'button', {
+      name: 'Download Draft answers TXT',
+    })).toThrow();
     await act(async () => {
       fireEvent.click(getByRole(container, 'button', { name: 'Add kit answer' }));
     });
@@ -898,11 +912,9 @@ describe('ApplicationKitReview connected', () => {
       fireEvent.click(getByRole(container, 'button', { name: 'Prepare kit for review' }));
     });
     await waitFor(() => {
-      expect(getByRole(container, 'alert').textContent).toContain(
-        'review your answers again',
-      );
+      expect(container.textContent).toContain('Saved kit version 2');
     });
-    expect(mockedApi).toHaveBeenLastCalledWith(
+    expect(mockedApi).toHaveBeenCalledWith(
       '/profiles/p%201/applications/a%2F2/application-kit-manifest',
       {
         method: 'POST',
@@ -916,6 +928,17 @@ describe('ApplicationKitReview connected', () => {
         }),
       },
     );
+    expect(mockedApi.mock.calls.filter(([path]) => (
+      String(path).endsWith('/application-kit-manifests/latest')
+    )).length).toBe(2);
+    expect(getByRole(container, 'alert').textContent).toContain(
+      'review your answers again',
+    );
+    expect(container.textContent).not.toContain(
+      'Selected artifact failed integrity check');
+    expect(getByRole(container, 'button', {
+      name: 'Download Draft answers TXT',
+    })).toBeTruthy();
     expect(container.textContent).not.toContain('1 reviewed answer');
     expect((getByRole(container, 'checkbox', {
       name: 'I reviewed this exact answer for this kit',
@@ -990,7 +1013,7 @@ describe('ApplicationKitReview connected', () => {
         'review your answers again',
       );
     });
-    expect(mockedApi).toHaveBeenLastCalledWith(
+    expect(mockedApi).toHaveBeenCalledWith(
       '/profiles/p%201/applications/a%2F2/application-kit-manifest',
       {
         method: 'POST',
@@ -1004,6 +1027,9 @@ describe('ApplicationKitReview connected', () => {
         }),
       },
     );
+    expect(mockedApi.mock.calls.filter(([path]) => (
+      String(path).endsWith('/application-kit-manifests/latest')
+    )).length).toBe(2);
     expect(container.textContent).toContain('Saved kit version 2');
     expect(container.textContent).toContain(
       'Tailored resume: Selected artifact failed integrity check');
@@ -1118,5 +1144,33 @@ describe('ApplicationKitReview connected', () => {
       name: 'I reviewed this exact answer for this kit',
     }) as HTMLInputElement).checked).toBe(true);
     expect(container.textContent).toContain('1 reviewed answer');
+  });
+
+  it('presents a partially repaired version with unresolved missing artifact and preserved downloads', () => {
+    const repaired = completeDownloadManifest();
+    repaired.manifest_version = 2;
+    repaired.artifacts.cover_letter = {
+      artifact_type: 'cover_letter',
+      state: 'missing',
+      review_required: true,
+      states: ['generation_failed'],
+      generation_error: 'DOCUMENT_DIGEST_INVALID',
+    };
+    const html = renderToStaticMarkup(<ApplicationKitReviewView manifest={repaired}
+      error={null} loading={false} onPrepare={() => {}}
+      profileId={PROFILE_ID} applicationId={APPLICATION_ID} />);
+    expect(html).toContain('Saved kit version 2');
+    expect(html).toContain(
+      '<strong>Cover letter</strong>: Not prepared yet (missing)');
+    expect(html).toContain('Generation failed. Check your inputs and try again.');
+    expect(html).not.toContain('Selected artifact failed integrity check');
+    const downloads = applicationKitArtifactDownloads(
+      repaired, PROFILE_ID, APPLICATION_ID);
+    expect(downloads.some(download => download.artifact_name === 'cover_letter'))
+      .toBe(false);
+    expect(downloads.some(download => download.artifact_name === 'draft_answers'))
+      .toBe(true);
+    expect(downloads.some(download => download.artifact_name === 'tailored_resume'))
+      .toBe(true);
   });
 });

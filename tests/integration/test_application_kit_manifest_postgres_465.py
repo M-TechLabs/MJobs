@@ -507,6 +507,119 @@ class ApplicationKitManifestPostgres465Tests(unittest.TestCase):
         finally:
             reopened.engine.dispose()
 
+    def test_reopened_multiple_invalid_artifacts_partial_repair_preserves_history(self):
+        with self._client() as client:
+            fingerprint = self._fingerprint(client)
+            documents = self._insert_documents(fingerprint)
+            first_response = client.post(self.prepare_url)
+            self.assertEqual(first_response.status_code, 200, first_response.text)
+            first = first_response.json()
+            self.assertEqual(first["manifest_version"], 1)
+            self.assertEqual(first["artifacts"]["follow_up"]["state"], "missing")
+        self.store.engine.dispose()
+
+        reopened = Store(self.database_url)
+        try:
+            with reopened.engine.begin() as connection:
+                connection.execute(update(m.documents).where(
+                    m.documents.c.id == documents["cover-letter"][0],
+                ).values(sha256={"txt": "e" * 64}))
+                connection.execute(update(m.documents).where(
+                    m.documents.c.id == documents["resume"][0],
+                ).values(sha256={"txt": "not-a-digest"}))
+            failed = deepcopy(first)
+            failed_draft = failed["artifacts"]["draft_answers"]
+            failed_draft["states"] = ["generation_failed", "unsupported"]
+            failed_draft["generation_error"] = "ANSWER_EXPORT_FAILED"
+            failed_draft["review_required"] = True
+            failed["artifacts"]["follow_up"].update({
+                "artifact_id": "unbound-follow-up",
+                "version": 1,
+                "sha256": {"txt": "b" * 64},
+            })
+            digest = self._replace_manifest(reopened, 1, failed)
+            with self._client(reopened) as client:
+                for suffix in ("/latest", "/1"):
+                    response = client.get(self.versions_url + suffix)
+                    self.assertEqual(response.status_code, 200, response.text)
+                    partial = response.json()
+                    self.assertEqual(partial["manifest_id"], digest)
+                    self.assertEqual(
+                        partial["invalid_artifacts"],
+                        ["tailored_resume", "cover_letter", "draft_answers",
+                         "follow_up"],
+                    )
+                    self.assertEqual(partial["artifacts"]["tailored_resume"],
+                                     first["artifacts"]["tailored_resume"])
+                    self.assertEqual(partial["artifacts"]["cover_letter"],
+                                     first["artifacts"]["cover_letter"])
+                    self.assertEqual(partial["artifacts"]["draft_answers"],
+                                     failed["artifacts"]["draft_answers"])
+                    self.assertEqual(partial["artifacts"]["follow_up"],
+                                     failed["artifacts"]["follow_up"])
+                first_partial = client.get(self.versions_url + "/1").json()
+                old_follow_up = client.get(self.versions_url + "/1/follow-up")
+                self.assertEqual(old_follow_up.status_code, 409)
+                self.assertEqual(old_follow_up.json()["detail"]["code"],
+                                 "APPLICATION_KIT_MANIFEST_CHANGED")
+
+                repaired_response = client.post(self.prepare_url)
+                self.assertEqual(repaired_response.status_code, 200,
+                                 repaired_response.text)
+                second = repaired_response.json()
+                self.assertEqual(second["manifest_version"], 2)
+                self.assertNotIn("invalid_artifacts", second)
+                self.assertEqual(second["profile"], first["profile"])
+                self.assertEqual(second["job"], first["job"])
+                self.assertEqual(second["artifacts"]["tailored_resume"]["state"],
+                                 "missing")
+                self.assertEqual(
+                    second["artifacts"]["tailored_resume"]["generation_error"],
+                    "DOCUMENT_DIGEST_INVALID",
+                )
+                self.assertEqual(second["artifacts"]["cover_letter"]["state"],
+                                 "ready")
+                self.assertEqual(
+                    second["artifacts"]["cover_letter"]["sha256"], {"txt": "e" * 64})
+                self.assertEqual(second["artifacts"]["draft_answers"],
+                                 first["artifacts"]["draft_answers"])
+                follow_up = second["artifacts"]["follow_up"]
+                self.assertEqual(follow_up["state"], "missing")
+                self.assertFalse(any(key in follow_up for key in (
+                    "artifact_id", "version", "sha256")))
+                self.assertEqual(
+                    client.get(self.versions_url + "/latest").json(), second)
+                self.assertEqual(
+                    client.get(self.versions_url + "/1").json(), first_partial)
+                new_follow_up = client.get(self.versions_url + "/2/follow-up")
+                self.assertEqual(new_follow_up.status_code, 404)
+                self.assertEqual(new_follow_up.json()["detail"]["code"],
+                                 "APPLICATION_KIT_FOLLOW_UP_NOT_FOUND")
+                preview = client.get(self.prepare_url)
+                self.assertEqual(preview.status_code, 200, preview.text)
+                self.assertEqual(
+                    preview.json()["artifacts"]["tailored_resume"]["generation_error"],
+                    "DOCUMENT_DIGEST_INVALID",
+                )
+            with reopened.engine.connect() as connection:
+                rows = self._kit_rows(reopened)
+                self.assertEqual(
+                    [row["manifest_version"] for row in rows], [1, 2])
+                self.assertEqual(rows[0]["manifest_id"], digest)
+                self.assertEqual(rows[1]["manifest_id"], second["manifest_id"])
+                application = connection.execute(select(
+                    m.applications.c.state, m.applications.c.submitted_at,
+                ).where(
+                    m.applications.c.id == self.application_id,
+                )).one()
+                self.assertEqual(tuple(application), ("PREPARED", None))
+                self.assertIsNone(connection.execute(
+                    select(m.operations.c.id).where(
+                        m.operations.c.entity_id == self.application_id,
+                    )).first())
+        finally:
+            reopened.engine.dispose()
+
 
 if __name__ == "__main__":
     unittest.main()
