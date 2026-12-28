@@ -293,9 +293,13 @@ def test_full_partial_exit_is_preserved_for_matching_ordered_evidence(
     monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
     monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
     monkeypatch.setattr("cli.verification_checks.run_connected", execute)
-    status = cli.main(["--full", "--fixture", "--json"])
-    report = json.loads(capsys.readouterr().out)
-    assert status == 2
+    results = []
+    for extra in ([], ["--json"]):
+        status = cli.main(["--full", "--fixture", *extra])
+        results.append((status, capsys.readouterr().out))
+    assert results[0][0] == results[1][0] == 2
+    assert "Traceback" not in results[0][1] + results[1][1]
+    report = json.loads(results[1][1])
     assert report["status"] == "FAIL" and report["exit_code"] == 2
 
 
@@ -361,6 +365,50 @@ def test_full_cli_missing_evidence_fails_closed_without_crashing(
     assert "Traceback" not in combined
     document = json.loads(json_output.out)
     assert document["status"] == "FAIL" and document["exit_code"] == 1
+
+
+@pytest.mark.parametrize(("base_kind", "component"), [
+    ("pass", "revision_identity"),
+    ("partial", "functional_observations"),
+    ("pass", "runtime_before_checks"),
+])
+def test_full_cli_refuses_substituted_older_component(
+        monkeypatch, capsys, base_kind, component):
+    def observe(*_args, **_kwargs):
+        observation = runtime_report()
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        return observation
+
+    def execute(**kwargs):
+        report = functional_report()
+        if base_kind == "partial":
+            next(iter(report["checks"].values()))["status"] = "NOT_RUN"
+        return report
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
+    monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
+    monkeypatch.setattr("cli.verification_checks.run_connected", execute)
+    valid = cli.run_full("http://127.0.0.1:18801", fixture=True)
+    assert valid["exit_code"] == (0 if base_kind == "pass" else 2)
+    substituted = deepcopy(valid)
+    if component == "revision_identity":
+        substituted["revision_identity"]["reason"] = "older individually valid identity reason"
+    elif component == "functional_observations":
+        substituted["functional"]["observations"] = {"older_valid_component": True}
+    else:
+        assert component == "runtime_before_checks"
+        substituted["runtime_before"]["checks"] = {
+            "Application worker": "PASS", "older component": "PASS"}
+    monkeypatch.setattr(cli, "run_full", lambda *args, **kwargs: deepcopy(substituted))
+    for extra in ([], ["--json"]):
+        status = cli.main(["--full", "--fixture", *extra])
+        output = capsys.readouterr()
+        assert status == 1, output.out + output.err
+        assert "Traceback" not in output.out + output.err
+        if extra:
+            document = json.loads(output.out)
+            assert document["status"] == "FAIL" and document["exit_code"] == 1
 
 
 def test_live_collection_only_retains_valid_identity_and_structural_checks(monkeypatch):

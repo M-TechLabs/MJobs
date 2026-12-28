@@ -35,6 +35,7 @@ operation commands, not to this probe.
 from __future__ import annotations
 
 from datetime import datetime
+import hashlib
 import json
 import re
 
@@ -541,6 +542,53 @@ def validate_document(document):
 _HEX_REVISION = re.compile(r"[0-9a-f]{40}")
 _HEX_DIGEST = re.compile(r"[0-9a-f]{64}")
 _VERSION = re.compile(r"[A-Za-z0-9][A-Za-z0-9._+-]{0,63}")
+_FULL_MANIFEST_COMPONENTS = (
+    "runtime_before", "runtime_after", "functional", "revision_identity",
+)
+
+
+def _canonical_digest(value):
+    payload = json.dumps(value, sort_keys=True, separators=(",", ":"),
+                         ensure_ascii=True, allow_nan=False).encode("utf-8")
+    return hashlib.sha256(payload).hexdigest()
+
+
+def full_report_manifest(report):
+    """Build the digest manifest binding one FULL report's components."""
+    outer = {name: report.get(name) for name in (
+        "schema_version", "mode", "started_at", "finished_at", "status", "exit_code")}
+    return {
+        "schema_version": 1,
+        "algorithm": "sha256",
+        "outer": _canonical_digest(outer),
+        "components": {name: _canonical_digest(report.get(name))
+                       for name in _FULL_MANIFEST_COMPONENTS},
+    }
+
+
+def _validate_full_manifest(report):
+    if "manifest" not in report:
+        return
+    manifest = report["manifest"]
+    if (not isinstance(manifest, dict)
+            or set(manifest) != {"schema_version", "algorithm", "outer", "components"}):
+        raise ValueError("full execution report has an unstable manifest")
+    if type(manifest["schema_version"]) is not int or manifest["schema_version"] != 1:
+        raise ValueError("full execution report has an unstable manifest version")
+    if manifest["algorithm"] != "sha256":
+        raise ValueError("full execution report has an unstable manifest algorithm")
+    if (not isinstance(manifest["outer"], str)
+            or not _HEX_DIGEST.fullmatch(manifest["outer"])):
+        raise ValueError("full execution report has an unstable manifest digest")
+    components = manifest["components"]
+    if (not isinstance(components, dict)
+            or set(components) != set(_FULL_MANIFEST_COMPONENTS)):
+        raise ValueError("full execution report has an unstable manifest components")
+    for digest in components.values():
+        if not isinstance(digest, str) or not _HEX_DIGEST.fullmatch(digest):
+            raise ValueError("full execution report has an unstable manifest digest")
+    if manifest != full_report_manifest(report):
+        raise ValueError("full execution report manifest does not match its evidence")
 
 
 def _evidence_instant(value, label):
@@ -669,6 +717,9 @@ def validate_execution_report(report):
                     or not isinstance(before_deployment, dict)
                     or before_deployment != after_deployment
                     or before_deployment.get("commit") != body["revision"]
+                    or before.get("checks") != after.get("checks")
+                    or before.get("scope") != after.get("scope")
+                    or before.get("api_origin") != after.get("api_origin")
                     or identity["status"] != "PASS"
                     or identity["working_tree_clean"] is not True
                     or identity["functional_inputs_match"] is not True
@@ -688,6 +739,7 @@ def validate_execution_report(report):
             cleanup = body.get("cleanup")
             if not isinstance(cleanup, dict) or cleanup.get("status") != "PASS":
                 raise ValueError("full execution report PASS requires proven cleanup")
+        _validate_full_manifest(report)
         return report
     if version != EXECUTION_REPORT_SCHEMA_VERSION:
         raise ValueError("unsupported execution report version")

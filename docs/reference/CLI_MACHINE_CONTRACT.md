@@ -247,6 +247,11 @@ pins the invariants an agent may rely on:
   evidence requires both snapshots ready with identical deployment identity
   matching the `CONNECTED` functional revision and matching source/clean
   identity; mismatched inner/outer run evidence fails with exit `1`.
+* emitted `FULL` reports carry a `manifest` SHA-256 digest binding the outer
+  schema/mode/timing/status/exit fields and the `runtime_before`,
+  `runtime_after`, `functional`, and `revision_identity` components; readback
+  rejects a substituted older-but-individually-valid component whose digest no
+  longer matches the enclosing report.
 * execution reports and their completion evidence are representable as strict
   JSON (no non-JSON values or `NaN`/`Infinity`); corrupt completion evidence is
   refused with exit `1` in both text and `--json` modes without an unhandled

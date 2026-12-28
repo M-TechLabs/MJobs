@@ -263,6 +263,10 @@ def run_full(base_url, *, fixture=False, timeout=5.0, connected_timeout=120):
         report["exit_code"] = 1
         report["revision_identity"]["status"] = "FAIL"
         report["revision_identity"]["reason"] = "completion evidence does not satisfy the execution report contract"
+    try:
+        report["manifest"] = contract.full_report_manifest(report)
+    except (TypeError, ValueError, RecursionError):
+        pass
     return report
 
 

@@ -1,6 +1,7 @@
 """The agent-facing CLI document contract must stay stable and fail closed (MJ-REF-040)."""
 from __future__ import annotations
 
+from copy import deepcopy
 import json
 from pathlib import Path
 import re
@@ -420,6 +421,55 @@ def test_full_execution_report_invariants_reject_stale_or_out_of_order_sequence(
     mutate(report)
     with pytest.raises(ValueError):
         contract.validate_execution_report(report)
+
+
+def _sealed_full_report(**overrides):
+    report = _full_report(**overrides)
+    report["manifest"] = contract.full_report_manifest(report)
+    return report
+
+
+def test_full_report_manifest_round_trips_and_rejects_substituted_components():
+    report = _sealed_full_report()
+    assert contract.validate_execution_report(report) == report
+    round_trip = json.loads(json.dumps(report))
+    assert contract.validate_execution_report(round_trip) == round_trip
+    older = _sealed_full_report()
+    older["functional"]["observations"] = {"older_component": True}
+    older["functional"]["invocation_id"] = "older-invocation"
+    for mutate in (
+        lambda r: r["functional"].update(older["functional"]),
+        lambda r: r["revision_identity"].update(reason="older but individually valid reason"),
+        lambda r: r["runtime_before"]["checks"].update({"older": "PASS"}),
+        lambda r: r["functional"]["cleanup"].update(reason="older valid cleanup reason"),
+        lambda r: r["functional"].update(observations={"older": True}),
+    ):
+        mutated = deepcopy(report)
+        mutate(mutated)
+        with pytest.raises(ValueError):
+            contract.validate_execution_report(mutated)
+    older["manifest"] = contract.full_report_manifest(older)
+    assert contract.validate_execution_report(older) == older
+
+
+def test_full_report_manifest_rejects_malformed_shapes():
+    valid = contract.full_report_manifest(_full_report())
+    malformed = [
+        "sha256", [], {},
+        {**valid, "schema_version": 2},
+        {**valid, "schema_version": True},
+        {**valid, "algorithm": "md5"},
+        {**valid, "outer": "short"},
+        {**valid, "outer": "0" * 64},
+        {**valid, "components": {**valid["components"], "extra": "0" * 64}},
+        {**valid, "components": {**valid["components"], "functional": "short"}},
+        {**valid, "components": {**valid["components"], "functional": "0" * 64}},
+    ]
+    for manifest in malformed:
+        report = _full_report()
+        report["manifest"] = manifest
+        with pytest.raises(ValueError):
+            contract.validate_execution_report(report)
 
 
 @pytest.mark.parametrize("mutate", [
