@@ -1,13 +1,13 @@
 {
   "schema_version": 1,
   "evidence_id": "MJ-REF-021-COMPANY-WORKSPACE-REVIEW-FINISH-20261228",
-  "recorded_at_utc": "2026-12-28T11:03:26Z",
+  "recorded_at_utc": "2026-12-28T11:08:22Z",
   "requirement_id": "MJ-REF-021",
   "github_issue": 391,
   "issue_title": "[MJ-REF-021] Company intelligence and advisor workspace with revision history",
   "issue_state": "OPEN",
   "result": "PARTIAL",
-  "scope": "Non-author admission verification and local gap closure for issue #391 from the exact preserved candidate 17751a5c7b9b2e79f4b812035565e62261096303 on protected main c90cb6d0a014fa2e704ddd369671bdc349fe8265. The preserved candidate (source commit c6af35b1b9874418248810cace7dc12ea43d1607 plus evidence commit 17751a5c7) was verified in its original worktree and replayed unchanged into the assigned worktree H:/DEV/Orca/workspaces/MJobs/dsh-0445-391-finish on branch MulattoTech/dsh-0445-391-finish. Re-running focused and affected checks confirmed the candidate behavior, and one actionable local gap was found and fixed in source commit 0bcfb4b1b1a00a2c2f41a8fd00d02f5d29d381b1: an approval-time COMPANY_CONTEXT_SUMMARY_INVALID response after a company rename between readback and approval showed the generic refresh-oriented typed-summary message instead of the verified-name explanation already used for restore. All executed local checks pass on the exact new source commit; overall MJ-REF-021 remains PARTIAL because independent non-author review of the new head, gitleaks scan, Lead ownership/publication authorization, hosted CI / required, PostgreSQL/Redis connected acceptance, live-deployment acceptance and owner admission remain NOT_RUN.",
+  "scope": "Non-author admission verification and local gap closure for issue #391 from the exact preserved candidate 17751a5c7b9b2e79f4b812035565e62261096303 on protected main c90cb6d0a014fa2e704ddd369671bdc349fe8265. The preserved candidate (source commit c6af35b1b9874418248810cace7dc12ea43d1607 plus evidence commit 17751a5c7) was verified in its original worktree and replayed unchanged into the assigned worktree H:/DEV/Orca/workspaces/MJobs/dsh-0445-391-finish on branch MulattoTech/dsh-0445-391-finish. Re-running focused and affected checks confirmed the candidate behavior, and one actionable local gap was found and fixed in source commit 0bcfb4b1b1a00a2c2f41a8fd00d02f5d29d381b1: an approval-time COMPANY_CONTEXT_SUMMARY_INVALID response after a company rename between readback and approval showed the generic refresh-oriented typed-summary message instead of the verified-name explanation already used for restore. All five supported company-workspace acceptance criteria are re-proven PASS_LOCAL_SYNTHETIC on exact source commit 0bcfb4b1b with executed focused/affected checks and synthetic sources only. Prior draft ownership and the non-displacement of named holds are recorded below, including that no separate partial draft was published. Overall MJ-REF-021 remains PARTIAL because independent non-author review of the new head, hosted CI secret scan / required, Lead-authorized remote publication, PostgreSQL/Redis connected acceptance, live-deployment acceptance and owner admission remain NOT_RUN.",
   "reconciled_live_state": {
     "protected_main": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
     "live_origin_main": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
@@ -43,7 +43,36 @@
         "commit": "548ffae3589b8d2de8fcfc0dc804c8a29a2dab55",
         "status": "Left unchanged."
       }
-    ]
+    ],
+    "prior_draft_ownership_and_hold_basis": {
+      "single_owner_worktree": "H:/DEV/Orca/workspaces/MJobs/dsh-0445-391-finish on branch MulattoTech/dsh-0445-391-finish; its ancestry preserves both the exact earlier candidate 17751a5c7b9b2e79f4b812035565e62261096303 and new source commit 0bcfb4b1b1a00a2c2f41a8fd00d02f5d29d381b1 with this evidence-only commit on top. No second partial draft branch or worktree was created or published.",
+      "prior_draft_owner_basis": "The exact preserved candidate 17751a5c7 was authored by prior dispatch ctx_a2b4c6fd640d / task_d41dca214bc3 per planning/agent_handoffs/task_d41dca214bc3.json and prior issue claim records, and was adopted unchanged by the current single #391 owner dispatch ctx_65208d76be8b / task_4685e10b0e41. The prior dispatch is succeeded/exited/released; its branch MulattoTech/dsh-0425-391-finish and clean worktree dsh-0425-391-finish remain unchanged as recovery copy.",
+      "held_branches_verified_present_and_unchanged": [
+        {"branch": "MulattoTech/dsh-0425-391-finish", "commit": "17751a5c7b9b2e79f4b812035565e62261096303"},
+        {"branch": "MulattoTech/sweep-1300-391", "commit": "2c7ae4ad7f46482978d125a997fa089c637bcdbc"},
+        {"branch": "MulattoTech/sweep-1237-391", "commit": "548ffae3589b8d2de8fcfc0dc804c8a29a2dab55"},
+        {"branch": "MulattoTech/sweep-1221-391", "commit": "82215187c7d5faf0cd0eeedf92587dbdf5718e50"},
+        {"branch": "MulattoTech/dsh-391-advisor-revision-history", "commit": "4283ab579d541ebc765a79e5c244748989161abc"},
+        {"branch": "MulattoTech/mjobs-1226b-391-revision-readback", "commit": "0dfbf4b717c67eaec378f6be3368d90a2fb6adc9"},
+        {"branch": "MulattoTech/paced-0309-391-revision", "commit": "28853de195a6afe52c7a303e41ac92d688e35cc4"},
+        {"branch": "MulattoTech/paced-0325-391-context-acceptance", "commit": "48f300af1a2fde9aab8a620db9ec7bcde05a48f4"},
+        {"branch": "MulattoTech/paced-0905-391-retry", "commit": "099f7174fd2b204e55e90fa24670fd21b0eaa4aa"},
+        {"branch": "MulattoTech/paced-0925-391-ui", "commit": "dd9923ae145c47d3087e6997d890cb336cc6ae0d", "note": "Older remote branch associated with closed PR #2335; left unchanged."},
+        {"branch": "MulattoTech/refill2-391", "commit": "2c56d2a8e5c33614eda283a3256704d53e3ea1e0"}
+      ],
+      "named_holds_not_displaced": [
+        "Issue #391 owner decision 2026-12-24: remaining step needs owner access/credentials, moves to after 1.0; issue stays open and does not block the 1.0 release.",
+        "#2257 audit is running; no overlapping write, metadata change, workflow trigger or remote action was performed.",
+        "Approved idle runner restart: Lead direction waits on remote actions during the restart window.",
+        "Lead direction message msg_45ec2331d6d8: do not publish a separate partial draft; CI secret scan is the path; preserve d59d2a05 and the earlier candidate in the one #391 owner worktree.",
+        "Prior candidate narrow authority gates for independent review dispatch, secret scan, push/PR publication, workflow/queue, owner admission, PostgreSQL/Redis fixture and live deployment remain in force."
+      ]
+    },
+    "lead_direction": {
+      "message_id": "msg_45ec2331d6d8",
+      "recorded_at_utc": "2026-12-28T11:08:22Z",
+      "answer": "Preserve d59d2a05 and the earlier candidate in the one #391 owner worktree. CI secret scan is the path. First prove the full supported company workspace criteria and record the prior draft ownership/hold basis, including that no named hold is displaced. Do not publish a separate partial draft. Wait on remote actions during the approved idle runner restart; finish local gaps and evidence now."
+    }
   },
   "exact_object_verification": {
     "ancestry": "c90cb6d0a014fa2e704ddd369671bdc349fe8265 is an ancestor of 17751a5c7b9b2e79f4b812035565e62261096303 and of new source commit 0bcfb4b1b1a00a2c2f41a8fd00d02f5d29d381b1.",
@@ -93,6 +122,43 @@
       "Advisor company report keeps per-profile milestone scoping and deduplicates repeated status churn after profile revision and store reopen."
     ]
   },
+  "criteria_coverage": [
+    {
+      "id": 1,
+      "criterion": "Company page combines verified domains/sources, relevant jobs, applications, notes, source health, and discovery evidence.",
+      "result": "PASS_LOCAL_SYNTHETIC",
+      "evidence": "Executed on exact source commit 0bcfb4b1b1a00a2c2f41a8fd00d02f5d29d381b1: tests/integration/test_company_workspace.py passed within the 72-test Python run; apps/web/src/company-intelligence-workspace.test.tsx passed within the 61-test Vitest run; tests/browser/test_company_intelligence_workspace_connected_391.py passed in the 3-headless-Chromium-witness run. The merged workspace/panel source is unchanged by this candidate and composes verified/candidate domains, sources, source health, relevant jobs with fit provenance, applications/milestones, notes and discovery evidence using synthetic data.",
+      "checks": ["tests/integration/test_company_workspace.py", "apps/web/src/company-intelligence-workspace.test.tsx", "tests/browser/test_company_intelligence_workspace_connected_391.py"]
+    },
+    {
+      "id": 2,
+      "criterion": "Optional generated company profile is grounded only in fetched first-party evidence plus approved career facts.",
+      "result": "PASS_LOCAL_SYNTHETIC",
+      "evidence": "Executed on exact source commit 0bcfb4b1b: tests/integration/test_company_context_refresh.py and tests/integration/test_company_context_refresh_mount.py passed in the 72-test run; additional affected tests tests/integration/test_company_context_documents.py, tests/integration/test_cover_letter_preview_api.py, tests/integration/test_reviewed_cover_letter_prepare_binding.py, tests/unit/test_company_claim_sources.py, tests/unit/test_company_summary_support_101.py and tests/unit/test_company_context_refresh_origin.py passed (101 passed, 1 POSIX-only skip, 985 subtests); apps/web/src/company-generated-context.test.tsx passed (44 tests); the generated-context headless Chromium witness passed; tests/browser/test_cover_letter_claim_sources.py passed (3 tests). All provider and source behavior used synthetic in-process fakes; no real provider calls.",
+      "checks": ["tests/integration/test_company_context_refresh.py", "tests/integration/test_company_context_refresh_mount.py", "tests/integration/test_company_context_documents.py", "tests/integration/test_cover_letter_preview_api.py", "tests/integration/test_reviewed_cover_letter_prepare_binding.py", "tests/unit/test_company_claim_sources.py", "tests/unit/test_company_summary_support_101.py", "tests/unit/test_company_context_refresh_origin.py", "apps/web/src/company-generated-context.test.tsx", "tests/browser/test_company_generated_context_connected_391.py", "tests/browser/test_cover_letter_claim_sources.py"]
+    },
+    {
+      "id": 3,
+      "criterion": "Store source snapshot/hash and profile version; failed refresh cannot overwrite a good prior profile.",
+      "result": "PASS_LOCAL_SYNTHETIC",
+      "evidence": "Executed on exact source commit 0bcfb4b1b: failed-fetch, invalid-summary, stale-revision/profile, failed-statement-extraction and mounted failed-refresh preservation tests in tests/integration/test_company_context_refresh.py and tests/integration/test_company_context_refresh_mount.py passed in the 72-test run; the generated-context headless Chromium witness passed and verifies HTTP 409 COMPANY_CONTEXT_FETCH_FAILED preserves approved revision rows; the new fail-closed readback tests ensure missing or contradictory integrity/profile/support/company-binding readback cannot expose approval or restore controls.",
+      "checks": ["tests/integration/test_company_context_refresh.py", "tests/integration/test_company_context_refresh_mount.py", "tests/browser/test_company_generated_context_connected_391.py", "apps/web/src/company-generated-context.test.tsx"]
+    },
+    {
+      "id": 4,
+      "criterion": "Provide undo/history and 'why this fits' provenance.",
+      "result": "PASS_LOCAL_SYNTHETIC",
+      "evidence": "Executed on exact source commit 0bcfb4b1b: restore/replay/refusal/archived-evidence tests in tests/integration/test_company_context_refresh.py and tests/integration/test_company_context_refresh_mount.py, tests/integration/test_company_context.py, apps/web/src/company-generated-context.test.tsx (44), apps/web/src/company-context-history.test.tsx and apps/web/src/company-intelligence-workspace.test.tsx (61 total), and the generated-context/workspace headless Chromium witnesses passed. Restored revisions preserve content_sha256 and source_snapshot_sha256, stay PENDING and require review again; workspace fit provenance remains covered.",
+      "checks": ["tests/integration/test_company_context_refresh.py", "tests/integration/test_company_context_refresh_mount.py", "tests/integration/test_company_context.py", "apps/web/src/company-generated-context.test.tsx", "apps/web/src/company-intelligence-workspace.test.tsx", "apps/web/src/company-context-history.test.tsx", "tests/browser/test_company_generated_context_connected_391.py", "tests/browser/test_company_intelligence_workspace_connected_391.py"]
+    },
+    {
+      "id": 5,
+      "criterion": "Advisor report summarizes real application milestones by company/time window without double-counting status churn.",
+      "result": "PASS_LOCAL_SYNTHETIC",
+      "evidence": "Executed on exact source commit 0bcfb4b1b: tests/integration/test_advisor_company_report.py passed in the 72-test Python run, apps/web/src/company-advisor-report.test.tsx passed in the 61-test Vitest run, and tests/browser/test_company_advisor_report_connected_391.py passed in the 3-witness browser run; repeated INTERVIEW milestones count once, out-of-window statuses are excluded and profiles remain isolated after profile revision and store reopen.",
+      "checks": ["tests/integration/test_advisor_company_report.py", "apps/web/src/company-advisor-report.test.tsx", "tests/browser/test_company_advisor_report_connected_391.py"]
+    }
+  ],
   "tested_revision": {
     "base_commit": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
     "preserved_candidate_commit": "17751a5c7b9b2e79f4b812035565e62261096303",
@@ -180,6 +246,18 @@
         "command": "tools.verification.catalogue; tools.verification.progress validate; tools.verification.progress_dashboard --check; git diff --check c90cb6d0a...HEAD; commit_provenance --commit HEAD",
         "result": "PASS",
         "details": "Catalogue PASS; progress journal PASS; dashboard CURRENT; no whitespace errors; provenance complete for 4 source files."
+      },
+      {
+        "command": "additional affected unit/integration tests: tests/unit/test_company_context_refresh_origin.py tests/unit/test_company_claim_sources.py tests/unit/test_company_summary_support_101.py tests/integration/test_company_context_documents.py tests/integration/test_cover_letter_preview_api.py tests/integration/test_reviewed_cover_letter_prepare_binding.py",
+        "result": "PASS",
+        "details": "101 passed, 1 skipped (tests/integration/test_reviewed_cover_letter_prepare_binding.py: Native POSIX descriptor-relative open support required), 985 subtests passed in 111.23s; 0 failed. Executed while HEAD was the evidence commit on exact source commit 0bcfb4b1b; source files identical.",
+        "gate": {"free_physical_gb": 24.65, "committed_percent": 58.78}
+      },
+      {
+        "command": "tests/browser/test_cover_letter_claim_sources.py",
+        "result": "PASS",
+        "details": "3 passed in 21.91s on exact source commit 0bcfb4b1b with rebuilt dist; headless loopback synthetic browser test.",
+        "gate": {"free_physical_gb": 25.68, "committed_percent": 56.52}
       }
     ],
     "not_run": [
@@ -199,14 +277,14 @@
         "details": "The previous candidate 17751a5c7 was reviewed/verified here, but because this non-author changed candidate bytes in 0bcfb4b1b, the new head requires another independent reviewer."
       },
       {
-        "command": "Gitleaks secret scan",
+        "command": "Secret scan (CI secret scan path per Lead)",
         "result": "NOT_RUN",
-        "details": "No separate scan grant; no gitleaks binary or container was run. Any future scan must use only the pinned Docker image ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f v8.30.1 on a fresh temporary clone or a separately authorized CI secret-scan job."
+        "details": "Lead direction msg_45ec2331d6d8 states CI secret scan is the path; no local gitleaks binary, container or other scan was run. Hosted CI secret scan requires authorized publication first and remains NOT_RUN."
       },
       {
         "command": "Publication, hosted CI / required, ready mark, merge queue and owner admission",
         "result": "NOT_RUN",
-        "details": "No push, remote metadata change, PR create/update, workflow trigger, label, ready mark, merge or queue action was authorized; no exact current clearance or Lead ownership/publication verification was present."
+        "details": "Lead direction msg_45ec2331d6d8: preserve head and earlier candidate in the one #391 owner worktree, do not publish a separate partial draft, and wait on remote actions during the approved idle runner restart. No push, remote metadata change, PR create/update, workflow trigger, label, ready mark, merge or queue action was performed."
       },
       {
         "command": "Full test suite",
@@ -216,10 +294,10 @@
     ]
   },
   "remaining_gates": {
-    "independent_review_of_new_head": "NOT_RUN - new source head 0bcfb4b1b1a00a2c2f41a8fd00d02f5d29d381b1 requires another independent non-author reviewer because the prior non-author changed candidate bytes.",
-    "lead_ownership_and_publication_authorization": "NOT_RUN - remote draft head is none; publishing the held draft branch requires Lead verification of ownership and authorization plus exact current clearance. No push was performed.",
-    "secret_scan": "NOT_RUN - requires separate grant and the pinned Docker gitleaks v8.30.1 image on a fresh temporary clone or an authorized CI secret-scan job.",
-    "hosted_ci_required": "NOT_RUN - requires authorized publication and exact-head review/CI per policy.",
+    "independent_review_of_new_head": "NOT_RUN - new source head 0bcfb4b1b1a00a2c2f41a8fd00d02f5d29d381b1 plus this evidence-only commit on top requires another independent non-author reviewer because the prior non-author changed candidate bytes.",
+    "lead_ownership_and_publication_authorization": "NOT_RUN - Lead direction msg_45ec2331d6d8 preserves the one #391 owner worktree/candidate, forbids publishing a separate partial draft, defers remote actions during the approved idle runner restart, and requires finishing local gaps/evidence now. Remote draft head is none; no push was performed.",
+    "secret_scan": "NOT_RUN - Lead direction msg_45ec2331d6d8 states CI secret scan is the path; hosted CI secret scan requires authorized publication first, so no local or remote scan was run.",
+    "hosted_ci_required": "NOT_RUN - requires Lead-authorized publication during the remote-action window and exact-head review/CI per policy.",
     "owner_admission": "NOT_RUN - owner decision 2026-12-24 keeps #391 open after 1.0 pending owner access/credentials; canonical matrix remains PARTIAL and issue stays OPEN.",
     "postgres_redis_connected_acceptance": "NOT_RUN - requires separately authorized guarded fixture lane and distinct databases/ports.",
     "live_deployment_acceptance": "NOT_RUN - requires authorized deployment of exact reviewed commit with deployment identity, healthy readiness and synthetic company-workspace journey.",
@@ -229,6 +307,6 @@
     "matrix_and_feature_completeness": "Canonical planning matrices, plans, dashboard and feature-completeness report were not modified; issue #391 remains PARTIAL and prior evidence files remain unchanged.",
     "truthfulness_and_privacy": "All data used was fictional synthetic fixture data; no real provider calls, employer accounts, credentials, resumes, applications or applicant data were used; external submission remains OFF.",
     "browser_and_desktop_boundary": "Only headless Chromium in loopback tests; no GUI window or dialog was opened on Dylan's desktop.",
-    "safety_boundaries": "No push, remote metadata edit, scan, workflow/CI trigger, ready mark, merge, queue, settings, secrets, credentials, paid feature, Docker container, old evidence folder access or held branch modification occurred."
+    "safety_boundaries": "No push, remote metadata edit, scan, workflow/CI trigger, ready mark, merge, queue, settings, secrets, credentials, paid feature, Docker container, old evidence folder access or held branch modification occurred. No named hold was displaced and the earlier candidate plus new head remain preserved in the one #391 owner worktree."
   }
 }

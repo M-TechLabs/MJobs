@@ -7,32 +7,36 @@
   "base_sha": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
   "candidate_sha": "17751a5c7b9b2e79f4b812035565e62261096303",
   "source_head_sha": "0bcfb4b1b1a00a2c2f41a8fd00d02f5d29d381b1",
-  "routing_state": "BLOCKED_ON_REVIEW_SCAN_AND_REMOTE_AUTHORIZATION",
-  "next_action": "Another independent non-author review of new source head 0bcfb4b1b1a00a2c2f41a8fd00d02f5d29d381b1 plus this evidence-only commit on top, then separate exact clearance for publication with Lead verification of ownership and authorization, gitleaks scan using the pinned Docker image on a fresh temporary clone or authorized CI secret-scan job, hosted CI / required, PostgreSQL/Redis connected acceptance, live-deployment acceptance and owner admission. Issue #391 remains OPEN/PARTIAL.",
-  "created_at": "2026-12-28T11:03:26Z",
+  "lead_direction_message_id": "msg_45ec2331d6d8",
+  "routing_state": "LOCAL_EVIDENCE_COMPLETE_AWAITING_REMOTE_WINDOW_REVIEW_AND_OWNER",
+  "next_action": "Preserve source head 0bcfb4b1b1a00a2c2f41a8fd00d02f5d29d381b1 and earlier candidate 17751a5c7b9b2e79f4b812035565e62261096303 in this one #391 owner worktree; do not publish a separate partial draft; wait on remote actions during the approved idle runner restart. When remote actions are authorized: another independent non-author review of the new head plus evidence-only commit, Lead-verified publication, hosted CI / required including the CI secret-scan path, PostgreSQL/Redis connected acceptance, live-deployment acceptance and owner admission. Issue #391 remains OPEN/PARTIAL.",
+  "created_at": "2026-12-28T11:08:22Z",
   "requirements": ["MJ-REF-021"],
+  "criteria_coverage": "All five supported MJ-REF-021 company-workspace criteria are re-proven PASS_LOCAL_SYNTHETIC on exact source commit 0bcfb4b1b with synthetic sources only; details in docs/evidence/2026-12-28-mj-ref-021-company-workspace-review-finish.json.",
   "evidence": [
     "docs/evidence/2026-12-28-mj-ref-021-company-workspace-review-finish.json",
     "docs/evidence/2026-12-28-mj-ref-021-company-workspace-finish.json"
   ],
+  "hold_basis": "No named hold displaced: #391 owner decision 2026-12-24 keeps issue open after 1.0; #2257 audit running; approved idle runner restart defers remote actions; Lead msg_45ec2331d6d8 preserves one owner worktree, uses CI secret scan path and forbids a separate partial draft. All held 391 branches remain unchanged and present.",
   "tests": [
     {
       "command": "Exact preserved candidate 17751a5c7: affected Python 5 files 70 passed/19 subtests; Vitest 4 files 60 passed; build/lint PASS; 3 headless Chromium witnesses passed; catalogue/progress/dashboard/diff/provenance PASS.",
       "result": "PASS"
     },
     {
-      "command": "New source commit 0bcfb4b1b: affected Python 5 files 72 passed/19 subtests; Vitest 4 files 61 passed; build/lint PASS; 3 headless Chromium witnesses passed; catalogue/progress/dashboard/diff/provenance PASS.",
+      "command": "New source commit 0bcfb4b1b: affected Python 5 files 72 passed/19 subtests; additional affected unit/integration 101 passed, 1 POSIX-only skipped, 985 subtests passed; Vitest 4 files 61 passed; build/lint PASS; 3 headless Chromium witnesses plus cover-letter claim sources browser test 3 passed; catalogue/progress/dashboard/diff/provenance PASS.",
       "result": "PASS"
     },
     {
-      "command": "Independent non-author review of new head, gitleaks scan, publication/hosted CI, owner admission, PostgreSQL/Redis connected runtime, live-deployment acceptance and full suite.",
+      "command": "Independent non-author review of new head plus evidence commit, hosted CI secret scan/required, authorized publication, owner admission, PostgreSQL/Redis connected runtime, live-deployment acceptance and full suite.",
       "result": "NOT_RUN"
     }
   ],
   "blockers": [
-    "No exact current clearance for remote publication of the held draft branch and no Lead ownership/authorization verification; remote draft head is none.",
-    "No separate gitleaks scan grant; pinned Docker image on a fresh temporary clone or authorized CI secret-scan job is required.",
-    "New head 0bcfb4b1b requires another independent non-author reviewer because candidate bytes changed during review.",
-    "Owner decision 2026-12-24 keeps issue #391 open after 1.0 pending owner access/credentials; canonical matrix remains PARTIAL."
+    "Lead direction msg_45ec2331d6d8: do not publish a separate partial draft; wait on remote actions during the approved idle runner restart. Remote draft head is none; no push was performed.",
+    "CI secret scan is the path per Lead; hosted CI secret scan requires authorized publication first and remains NOT_RUN.",
+    "New source head 0bcfb4b1b plus the evidence-only commit on top requires another independent non-author reviewer because candidate bytes changed during review.",
+    "Owner decision 2026-12-24 keeps issue #391 open after 1.0 pending owner access/credentials; canonical matrix remains PARTIAL.",
+    "PostgreSQL/Redis connected acceptance and live-deployment acceptance remain NOT_RUN without authorized fixture lane or deployment window."
   ]
 }
