@@ -1,0 +1,253 @@
+{
+  "schema_version": 1,
+  "evidence_id": "MJ-REQ-135-PRE-SUBMIT-VALIDATION-CRITERIA-20261228",
+  "recorded_at_utc": "2026-12-28T08:01:30Z",
+  "requirement_id": "MJ-REQ-135",
+  "github_issue": 136,
+  "issue_title": "[MJ-REQ-135] Application Validation",
+  "repository": "MulattoTech/MJobs",
+  "status": "PARTIAL",
+  "local_criteria_result": "PASS",
+  "scope": "Per-criterion mapping and exact local rerun of the ten MJ-REQ-135 pre-submit validation checks on protected main c90cb6d0a014fa2e704ddd369671bdc349fe8265, using isolated temporary SQLite, synthetic fictional fixtures, loopback fixture servers and headless Chromium only. Real external application submission is OFF. No product source or test change was required; this evidence-only record is the change.",
+  "coverage_assessment": "All ten live criteria already map to committed ordinary browser and application-preflight test nodes on the verified protected main. The previously passing twelve-file mounted browser and integration sequence passed 100 tests and 40 subtests, and the accompanying validation-specific unit/integration files passed 34 tests and 45 subtests. No uncovered product requirement or missing test node was found within the mocked/preflight validation scope. Universal live-ATS scope remains an owner/acceptance decision, and canonical planning matrices remain for the integration owner.",
+  "source": {
+    "branch": "MulattoTech/dsh-0155-136",
+    "verified_protected_main": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+    "tested_commit": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+    "tested_tree": "da66ffa0efb3c26c3a32211a0c5a051d7ff1f412",
+    "evidence_only_on_top": true,
+    "source_change_paths": [],
+    "evidence_change_paths": [
+      "docs/evidence/2026-12-28-mj-req-135-pre-submit-validation-criteria.json"
+    ],
+    "source_sha256": {
+      "services/applications/mock_adapter.py": "a967eb00c314d987fdc051431abeef6e5e897de211266fc652d1e2e260f36a66",
+      "services/applications/preflight.py": "a99116389dc9f329ce21667f2a15765855da9a148334fa4096dfde3d2df76bf4",
+      "services/applications/form_analysis.py": "fcad5f7a271248247c9ced1c81603760cedbba8756f4102fcbeda5b8a76ed19d",
+      "services/applications/form_classification_receipts.py": "3de2204de39bd05d16f41182d9c8e4e87028e1f4e81fafe2e5a608c0b9ab149d",
+      "services/applications/submission_admission.py": "9283a8064a09ad88c4b5efae5a376a97a2b47292c1db533a418c47318261c8b0",
+      "services/applications/auto_submit_facts.py": "89e9c7230a5572079495649dab6f7308663ede36327e884e82884abdf535ede3",
+      "tests/browser/test_mock_application_validation_135.py": "e249cd8704d228cb703498d79d8347cbc2914a3a18ded004ceac01670f9f0fcd",
+      "tests/browser/test_mock_application.py": "31487d3bbc2b472a727e628e868c60246ef388d95cb1156089e07fbf4eed52ec",
+      "tests/browser/test_mock_answer_bindings.py": "fb6d8e9bf5598bc0bbdf2721b8a71cfe9a45c9eb86eba5b2af8c7983cd8f6c31",
+      "tests/integration/test_application_preflight.py": "b062324b5387414c6432fa1006bb07fb125c27e8fdaa56405a6c1c190b20d2bf",
+      "tests/integration/test_application_validation_135.py": "7c181d33ec10be07a5624122253e2a19423e8d07c56eceb6266e2fdb25a1704a",
+      "tests/unit/test_application_preflight_dynamic_metadata.py": "88e719314ed32c3bac58bbc1dabed7eeed83bd921a88b8a0a705477f288b0954",
+      "tests/unit/test_application_live_readonly_probe_136.py": "33c381c0d71a0a2671e06d82814dbb8a1abe73ec83bcd6e21ff82ccf9ab728cb",
+      "tests/integration/test_legal_question_preflight.py": "6b2945c8bbe276f5e32f76e37702e6060a6c895d153eacca3eaf016cab6e14db"
+    }
+  },
+  "test_environment": {
+    "os": "Windows local",
+    "python": "workspace .venv Python 3.12.10 prepared from requirements.lock and .github/test-requirements.txt by handoffs/prepare-worker-python.ps1",
+    "database": "isolated temporary SQLite per test",
+    "ats": "local synthetic loopback mock-ats fixture; synthetic fictional profile only",
+    "browser": "headless Playwright Chromium owned profile; no visible window",
+    "containers": "none",
+    "shared_services": "no shared PostgreSQL or Redis; distinct ephemeral loopback fixture ports only"
+  },
+  "criterion_mapping": [
+    {
+      "id": "required_fields_complete",
+      "category": "mandatory",
+      "requirement_text": "required fields complete",
+      "result": "PASS",
+      "browser_test_nodes": [
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_end_to_end_covers_all_ten_pre_submit_checks",
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_independent_required_identity_contact_error_and_profile_gates",
+        "tests/browser/test_mock_application.py::MockApplicationTests::test_missing_required_answer_stops_before_browser_and_shows_question"
+      ],
+      "preflight_test_nodes": [
+        "tests/integration/test_application_preflight.py::ApplicationPreflightTests::test_missing_required_answer_reports_exact_question_and_mapping_without_values",
+        "tests/integration/test_application_preflight.py::ApplicationPreflightTests::test_missing_required_fact_is_reported_by_identifier",
+        "tests/integration/test_application_preflight.py::ApplicationPreflightTests::test_unmapped_required_question_is_unknown_and_stale_fingerprint_is_detected"
+      ],
+      "observed": "Preflight returns PASS with missing=[] and all required fixture mappings present; the guarded review multipart and confirmation form carry all required fields; a missing required answer/fact or unmapped required question fails closed; an injected empty required form field raises ApplicationValidationError with review=0 and submit=0."
+    },
+    {
+      "id": "correct_identity",
+      "category": "identity_contact",
+      "requirement_text": "correct identity",
+      "result": "PASS",
+      "browser_test_nodes": [
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_end_to_end_covers_all_ten_pre_submit_checks",
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_independent_required_identity_contact_error_and_profile_gates"
+      ],
+      "preflight_test_nodes": [],
+      "observed": "The submitted multipart Name equals the prepared profile snapshot name, pre-click readback through matched controls is exact, and both post-autofill and submit-click identity mutations are blocked before any review POST reaches the server."
+    },
+    {
+      "id": "correct_contact_information",
+      "category": "identity_contact",
+      "requirement_text": "correct contact information",
+      "result": "PASS",
+      "browser_test_nodes": [
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_end_to_end_covers_all_ten_pre_submit_checks",
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_independent_required_identity_contact_error_and_profile_gates"
+      ],
+      "preflight_test_nodes": [],
+      "observed": "The submitted multipart Email equals the prepared profile snapshot email, pre-click readback through matched controls is exact, and both post-autofill and submit-click contact mutations are blocked before any review POST reaches the server."
+    },
+    {
+      "id": "correct_resume",
+      "category": "materials",
+      "requirement_text": "correct resume",
+      "result": "PASS",
+      "browser_test_nodes": [
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_end_to_end_covers_all_ten_pre_submit_checks",
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_blocks_payload_tampering_and_policy_denial"
+      ],
+      "preflight_test_nodes": [],
+      "observed": "The RESUME_VALIDATED_BEFORE_USE audit matches the persisted resume document id and sha256; the guarded review payload resume PDF bytes hash matches the persisted resume PDF and start with %PDF-; click-time tampering of the selected resume upload is blocked before server delivery with review=0 and submit=0."
+    },
+    {
+      "id": "correct_cover_letter",
+      "category": "materials",
+      "requirement_text": "correct cover letter",
+      "result": "PASS",
+      "browser_test_nodes": [
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_end_to_end_covers_all_ten_pre_submit_checks",
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_blocks_payload_tampering_and_policy_denial"
+      ],
+      "preflight_test_nodes": [
+        "tests/integration/test_application_validation_135.py::ApplicationValidationCoverLetterTests::test_prepared_cover_letter_passes_stored_validation",
+        "tests/integration/test_application_validation_135.py::ApplicationValidationCoverLetterTests::test_hash_valid_unsupported_cover_letter_never_reaches_browser",
+        "tests/integration/test_application_validation_135.py::ApplicationValidationCoverLetterTests::test_cover_letter_without_job_evidence_never_reaches_browser",
+        "tests/integration/test_application_validation_135.py::ApplicationValidationCoverLetterTests::test_unverified_resume_only_application_blocks_for_review_without_dead_letter"
+      ],
+      "observed": "The COVER_LETTER_VALIDATED_BEFORE_USE audit matches the persisted cover-letter document id and sha256; the guarded review payload cover-letter PDF bytes hash matches the persisted PDF and start with %PDF-; prepared stored validation passes, unsupported/invented or job-evidence-free letters and unverified resume-only applications stop before browser launch, and click-time cover-letter tampering is blocked before server delivery."
+    },
+    {
+      "id": "known_questions_resolved",
+      "category": "sensitive_question",
+      "requirement_text": "known questions resolved",
+      "result": "PASS",
+      "browser_test_nodes": [
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_end_to_end_covers_all_ten_pre_submit_checks",
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_blocks_payload_tampering_and_policy_denial",
+        "tests/browser/test_mock_answer_bindings.py::MockAnswerBindingFlowTests::test_dry_run_binds_random_ids_by_exact_known_question_without_submission",
+        "tests/browser/test_mock_answer_bindings.py::MockAnswerBindingFlowTests::test_unapproved_exact_question_binding_stops_before_browser",
+        "tests/browser/test_mock_answer_bindings.py::MockAnswerBindingFlowTests::test_wrong_question_on_legacy_slot_id_does_not_fall_back_to_id",
+        "tests/browser/test_mock_answer_bindings.py::MockAnswerBindingFlowTests::test_edit_invalidated_question_answer_does_not_bind",
+        "tests/browser/test_mock_answer_bindings.py::MockAnswerBindingFlowTests::test_ambiguous_duplicate_question_binding_stops_before_browser"
+      ],
+      "preflight_test_nodes": [
+        "tests/integration/test_application_preflight.py::ApplicationPreflightTests::test_missing_optional_answer_does_not_fail_required_question_preflight",
+        "tests/integration/test_application_preflight.py::ApplicationPreflightTests::test_unmapped_required_question_is_unknown_and_stale_fingerprint_is_detected"
+      ],
+      "observed": "Preflight mappings resolve country, remote, fixture_question and application-id from approved structured metadata; guarded payload values equal the approved synthetic answers and application id; unknown, unapproved, wrong-question, edited and ambiguous saved-answer bindings fail closed before browser launch; optional ordinary unanswered questions remain nonblocking."
+    },
+    {
+      "id": "no_mandatory_field_errors",
+      "category": "mandatory",
+      "requirement_text": "no mandatory field errors",
+      "result": "PASS",
+      "browser_test_nodes": [
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_end_to_end_covers_all_ten_pre_submit_checks",
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_independent_required_identity_contact_error_and_profile_gates",
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_blocks_payload_tampering_and_policy_denial"
+      ],
+      "preflight_test_nodes": [],
+      "observed": "Pre-review and confirmation native form validity checks pass; APPLICATION_FORM_CLASSIFICATION_RECEIPT result is PASS; review and submit responses are HTTP 200 with counts review=1 and submit=1; injected required-empty or custom validity errors and click-time tampered required field values fail closed with ApplicationValidationError and no submit."
+    },
+    {
+      "id": "no_unexpected_sensitive_question",
+      "category": "sensitive_question",
+      "requirement_text": "no unexpected sensitive question",
+      "result": "PASS",
+      "browser_test_nodes": [
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_end_to_end_covers_all_ten_pre_submit_checks",
+        "tests/browser/test_mock_application.py::MockApplicationTests::test_sensitive_required_question_persists_review_and_stops_before_browser",
+        "tests/browser/test_mock_answer_bindings.py::MockAnswerBindingFlowTests::test_optional_sensitive_question_never_binds_even_when_saved_answer_exists"
+      ],
+      "preflight_test_nodes": [
+        "tests/integration/test_application_preflight.py::ApplicationPreflightTests::test_required_sensitive_question_is_unknown_even_with_valid_mapping_and_no_answer_values",
+        "tests/integration/test_application_preflight.py::ApplicationPreflightTests::test_sensitive_identity_questions_are_classified_without_answer_evaluation",
+        "tests/integration/test_application_preflight.py::ApplicationPreflightTests::test_legal_work_and_background_screening_paraphrases_fail_closed",
+        "tests/integration/test_legal_question_preflight.py::LegalQuestionPreflightTests::test_combined_legal_question_stops_before_browser",
+        "tests/integration/test_legal_question_preflight.py::LegalQuestionPreflightTests::test_authorization_plus_unrelated_legal_clause_stops_before_browser",
+        "tests/integration/test_legal_question_preflight.py::LegalQuestionPreflightTests::test_unrelated_or_mismapped_legal_attestations_remain_unknown"
+      ],
+      "observed": "Baseline preflight has no unexpected-sensitive-question stop. An injected required sensitive question (and SSN/date-of-birth/legal-work/background-screening paraphrases) yields UNKNOWN with reason UNEXPECTED_SENSITIVE_REQUIRED_QUESTION before Playwright launch, persists REVIEW_REQUIRED without answer values, browser_opened=false, attempts=[], review=0, submit=0 and no receipt; optional sensitive questions never bind even when a saved answer exists."
+    },
+    {
+      "id": "no_captcha",
+      "category": "captcha",
+      "requirement_text": "no CAPTCHA",
+      "result": "PASS",
+      "browser_test_nodes": [
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_end_to_end_covers_all_ten_pre_submit_checks",
+        "tests/browser/test_mock_application.py::MockApplicationTests::test_captcha_requires_intervention",
+        "tests/browser/test_mock_application.py::MockApplicationTests::test_expired_mock_login_is_auth_required_not_a_challenge_and_never_submits"
+      ],
+      "preflight_test_nodes": [],
+      "observed": "Happy path has no intervention. Initial challenge, late review-stage CAPTCHA marker, confirmation-stage CAPTCHA marker, CAPTCHA-only page and a blocked confirmation checkbox each stop as USER_INTERVENTION_REQUIRED/CAPTCHA_REQUIRED with zero submit clicks, no SUBMITTING audit and no receipt; the initial challenge page keeps the session and requires an explicit user click with no challenge-solving automation; expired login is classified as AUTH_REQUIRED and never submits."
+    },
+    {
+      "id": "automation_policy_permits_submission",
+      "category": "policy",
+      "requirement_text": "automation policy permits submission",
+      "result": "PASS",
+      "browser_test_nodes": [
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_end_to_end_covers_all_ten_pre_submit_checks",
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_independent_required_identity_contact_error_and_profile_gates",
+        "tests/browser/test_mock_application_validation_135.py::MockApplicationValidation135Tests::test_mock_ats_blocks_payload_tampering_and_policy_denial"
+      ],
+      "preflight_test_nodes": [],
+      "observed": "On the baseline authorized path the captured authorize_submission decision is allowed with external_submissions_enabled=false, APPLICATION_RULES_EVALUATED records source PROFILE and decision ALLOWED, one SUBMITTING audit is bound to the attempt, and confirmation succeeds. A profile rule denial or injected policy denial stops cleanly at POLICY_GATE/REVIEW_REQUIRED with no SUBMITTING or APPLICATION_SUBMITTED audit and submit=0."
+    }
+  ],
+  "executed_checks": [
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/browser/test_mock_application_validation_135.py tests/browser/test_mock_form_matching_131.py tests/browser/test_mock_application.py tests/browser/test_mock_answer_bindings.py tests/integration/test_ambiguous_submission_145.py tests/integration/test_mock_adapter_profile_metadata_order.py tests/integration/test_mock_browser_profile_refusal_172.py tests/integration/test_application_preflight.py tests/integration/test_application_validation_135.py tests/integration/test_application_supporting_documents.py tests/integration/test_mock_dynamic_review.py tests/integration/test_named_browser_profile.py -p no:cacheprovider",
+      "result": "PASS",
+      "tests": 100,
+      "subtests": 40,
+      "duration_seconds": 299.26,
+      "details": "Previously passing twelve-file mounted browser and integration sequence re-executed by the dispatched worker on tested commit c90cb6d0a014fa2e704ddd369671bdc349fe8265 (tree da66ffa0efb3c26c3a32211a0c5a051d7ff1f412) with lock-matched workspace .venv. Headless Chromium used only against local synthetic loopback fixtures; external submission OFF."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m pytest -q tests/unit/test_application_preflight_dynamic_metadata.py tests/unit/test_application_live_readonly_probe_136.py tests/integration/test_legal_question_preflight.py -p no:cacheprovider",
+      "result": "PASS",
+      "tests": 34,
+      "subtests": 45,
+      "duration_seconds": 7.65,
+      "details": "Validation-specific preflight metadata, public read-only probe guard and sensitive legal-question preflight files on the same tested commit/tree and lock-matched workspace .venv."
+    },
+    {
+      "command": ".venv\\Scripts\\python.exe -m tools.verification.catalogue ; .venv\\Scripts\\python.exe -m tools.verification.progress validate ; .venv\\Scripts\\python.exe -m tools.verification.progress_dashboard --check ; .venv\\Scripts\\python.exe -m tools.ci.check_repository ; git diff --check",
+      "result": "PASS",
+      "details": "Evidence JSON valid with 10 criteria and all source_sha256 entries matching current files; catalogue PASS; progress journal PASS; progress dashboard CURRENT; public repository policy PASS (0 errors); git diff --check clean."
+    }
+  ],
+  "not_run_or_limited": {
+    "hosted_ci_required": "NOT_RUN",
+    "independent_non_author_review": "NOT_RUN",
+    "one_use_secret_scan_gitleaks": "NOT_RUN",
+    "postgresql": "NOT_RUN",
+    "redis": "NOT_RUN",
+    "live_native_ats_or_external_network": "NOT_RUN",
+    "external_application_submission": "OFF",
+    "full_repository_suites": "NOT_RUN",
+    "mounted_web_ui_build": "NOT_RUN; the mapped browser validation nodes use local mock-ATS pages and no apps/web/dist build or web UI mount was required",
+    "canonical_acceptance_matrix_update": "NOT_RUN; canonical planning files are single-writer and left for the integration owner",
+    "ready_or_merge_queue": "NOT_RUN; publication/ready/queue gates were not granted"
+  },
+  "acceptance_gates_handed_to_lead": [
+    "Owner/integration decision on whether the verified local synthetic mock-ATS and application-preflight coverage satisfies MJ-REQ-135 for acceptance, or whether universal live-ATS scope is required; prior records called universal live-ATS a candidate batched scope question.",
+    "Canonical CAPABILITY_MATRIX/REQUIREMENT_INDEX/IMPLEMENTATION_STATE/PR_QUEUE updates and issue closure remain with the authorized integration owner; this worker made no planning-file change.",
+    "Independent non-author review GO on the exact evidence-only head.",
+    "One-use Gitleaks scan only under a separate exact grant using pinned Docker image ghcr.io/gitleaks/gitleaks@sha256:c00b6bd0aeb3071cbcb79009cb16a60dd9e0a7c60e2be9ab65d25e6bc8abbb7f (v8.30.1) on a fresh temporary clone, or the separately authorized CI secret-scan job.",
+    "Branch push, draft/ready PR publication, hosted CI / required and merge-queue admission require separate grants; no remote write was performed."
+  ],
+  "prior_evidence_note": "The existing CAPABILITY_MATRIX evidence pointer docs/evidence/2026-10-08-sensitive-question-preflight.json has three source_inputs_sha256 paths drifted from current main (preflight.py, test_application_preflight.py, test_mock_application.py), and docs/evidence/2026-12-24-mj-req-135-pre-submit-validation-e2e.json has drifted hashes for mock_adapter.py, preflight.py and test_mock_application_validation_135.py after later main commits 51abbea4a and 9f3441558. This record refreshes per-criterion exact evidence on current protected main and does not modify prior records or canonical matrices.",
+  "safety": {
+    "external_application_submission": "OFF",
+    "live_providers_or_external_network": "NONE; loopback synthetic fixture only",
+    "personal_data": "NOT_USED; explicit fictional fixture profile only",
+    "gui_or_desktop_window": "NONE; headless Chromium only",
+    "old_evidence_folders": "NOT_ACCESSED; C:\\Tools\\Diagnostics and other old evidence folders were not opened or executed",
+    "secret_or_settings_changes": "NONE",
+    "shared_heavy_lane": "slot-1 reserved for dispatch ctx_cb839c5d5234 at 2026-12-28T07:53:04Z (free RAM 21.51 GiB, committed 57.24%, CPU samples 65/59/23), exercised with distinct ephemeral loopback fixture ports and per-test temp SQLite, and released at 2026-12-28T07:59:42Z with test_exit=0; no containers or shared PostgreSQL/Redis used"
+  }
+}
