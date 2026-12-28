@@ -403,7 +403,6 @@ def consume_receipt(root, run_id, nonce, expected, *, clock=None):
         pending=directory/'receipt.pending'
         pending_present=pending.exists() or pending.is_symlink()
         consumed_present=consumed.exists() or consumed.is_symlink()
-        ready_present=ready.exists() or ready.is_symlink()
         if pending_present and consumed_present:
             raise MigrationRefused(
                 'Migration authorization receipt markers are ambiguous; operator inspection required')
@@ -425,7 +424,7 @@ def consume_receipt(root, run_id, nonce, expected, *, clock=None):
                         'Migration authorization interrupted marker remains with ready receipt preserved; operator inspection required')
                 raise MigrationRefused(
                     'Migration authorization interrupted marker remains without ready receipt; operator inspection required')
-            if ready_present:
+            if pending.exists() or pending.is_symlink() or ready.exists() or ready.is_symlink():
                 raise MigrationRefused(
                     'Migration authorization receipt markers are ambiguous; operator inspection required')
             raise MigrationRefused(

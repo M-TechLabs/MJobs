@@ -255,7 +255,18 @@ def run(project, archive):
                 markers={name for name in (names or set())
                          if name in (b'receipt.pending',b'receipt.ready',b'receipt.consumed')}
                 attempts=0
-                while attempts<2 and ((names is None and attempts==0) or markers=={b'receipt.ready'}):
+                while attempts<2:
+                    if names is None or markers!={b'receipt.ready'}:
+                        break
+                    confirmed=_marker_names(execute,destination)
+                    if confirmed is None:
+                        names=None
+                        break
+                    confirmed_markers={name for name in confirmed
+                                       if name in (b'receipt.pending',b'receipt.ready',b'receipt.consumed')}
+                    if confirmed_markers!={b'receipt.ready'}:
+                        names=confirmed
+                        break
                     try:
                         execute('mv','-T','--',destination+'/receipt.ready',destination+'/receipt.pending',
                               action='Withdraw unpublished migration authorization')
