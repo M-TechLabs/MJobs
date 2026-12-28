@@ -60,6 +60,15 @@ def _application_url(item, strategy, endpoint):
     return None
 
 
+def _external_key(item, url):
+    """Use a non-blank string identifier only; otherwise use the resolved URL."""
+    for key in ('id', 'guid'):
+        value = item.get(key)
+        if isinstance(value, str) and value.strip():
+            return value.strip()
+    return url
+
+
 @dataclass(frozen=True)
 class FeedItem:
     title: str
@@ -75,6 +84,6 @@ def describe_feed_item(item, strategy, endpoint):
     url = _application_url(item, strategy, endpoint)
     if not title or url is None:
         return None
-    key = str(item.get('id') or item.get('guid') or url).strip() or url
+    key = _external_key(item, url)
     raw = json.dumps(item, sort_keys=True, ensure_ascii=False, separators=(',', ':'), allow_nan=False)
     return FeedItem(title, url, key, hashlib.sha256(raw.encode()).hexdigest())

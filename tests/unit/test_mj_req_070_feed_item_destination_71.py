@@ -111,3 +111,68 @@ def test_json_feed_prefers_valid_primary_destination_and_skips_when_both_fail():
         "PUBLIC_JSON",
         ENDPOINT,
     ) is None
+
+
+@pytest.mark.parametrize(
+    "identifier",
+    [
+        {"b": 2, "a": 1},
+        {"a": 1, "b": 2},
+        123,
+        True,
+        ["fixture-id"],
+        "   ",
+    ],
+    ids=[
+        "object-order-b-a",
+        "object-order-a-b",
+        "number",
+        "boolean",
+        "array",
+        "blank-string",
+    ],
+)
+def test_non_string_or_blank_feed_identifiers_fall_back_to_resolved_destination(
+    identifier,
+):
+    item = describe_feed_item(
+        {
+            "id": identifier,
+            "title": "Engineer",
+            "url": "http://[::1",
+            "external_url": "https://employer.example/jobs/retry-1",
+        },
+        "PUBLIC_JSON",
+        ENDPOINT,
+    )
+    assert item is not None
+    assert item.external_key == "https://employer.example/jobs/retry-1"
+    assert item.application_url == "https://employer.example/jobs/retry-1"
+
+
+def test_string_identifier_precedence_and_guid_fallback_remain_supported():
+    primary = describe_feed_item(
+        {
+            "id": " fixture-id ",
+            "guid": "fixture-guid",
+            "title": "Engineer",
+            "url": "https://employer.example/jobs/primary",
+        },
+        "PUBLIC_JSON",
+        ENDPOINT,
+    )
+    assert primary is not None
+    assert primary.external_key == "fixture-id"
+
+    guid = describe_feed_item(
+        {
+            "id": {"malformed": True},
+            "guid": "fixture-guid",
+            "title": "Engineer",
+            "url": "https://employer.example/jobs/primary",
+        },
+        "PUBLIC_JSON",
+        ENDPOINT,
+    )
+    assert guid is not None
+    assert guid.external_key == "fixture-guid"
