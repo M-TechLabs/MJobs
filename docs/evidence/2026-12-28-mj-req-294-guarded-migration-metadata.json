@@ -1,0 +1,117 @@
+{
+  "schema_version": 1,
+  "requirement_id": "MJ-REQ-294",
+  "issue": 295,
+  "recorded_at_utc": "2026-12-28T12:32:04Z",
+  "result": "PARTIAL",
+  "scope": "Follow-up strict-metadata repair for the #295 supported backup metadata slice. Guarded offline backup/migration now decodes Docker service labels, mounts, volume ownership and database identity/anchor JSON with duplicate-key rejection, and the Windows private-backup ACL inspection JSON is decoded strictly, so ambiguous metadata fails closed before migration authorization or backup boundaries. Canonical matrices, shared deliverables, #294 readiness gates, real backups, Docker/PostgreSQL restore, browser harness, hosted checks, secret scan, independent review and publication remain untouched.",
+  "base_revision": "a1516b5cd0e80270daaaaee6908d18ced21d366f",
+  "tested_revision": "c1a62bafde67bbaf2f0c82af70ac0e0246eb3107",
+  "changed_files": [
+    {
+      "path": "cli/guarded_migration.py",
+      "change": "modified",
+      "sha256": "d7db103476a9c2ca1e7c6f579ad679b87808edf4fbab036a5c2a9f10376f4d89",
+      "change_summary": "Strictly decode Docker inspect labels, mounts, volume labels and source database identity/anchor JSON metadata with duplicate-key rejection and fixed value-free MigrationRefused errors."
+    },
+    {
+      "path": "cli/migration_precondition.py",
+      "change": "modified",
+      "sha256": "80e7439ced8f6617fd5cb21203a9420bd8eaa5a57143f8303196fda81b2f2c95",
+      "change_summary": "Decode the Windows private-backup PowerShell ACL inspection JSON through strict_json so duplicate owner/allow keys fail closed before any backup privacy decision."
+    },
+    {
+      "path": "tests/unit/test_fleet_t11_guarded_migration.py",
+      "change": "modified",
+      "sha256": "3cbf31c7cb635988d4bcb9d59facbcd51f3efe806054def8cdfcdcd1dd5e8509",
+      "change_summary": "Add synthetic duplicate-key regressions for guarded migration service labels, mounts, volume ownership, database identity/anchor metadata and Windows ACL metadata."
+    }
+  ],
+  "criteria": [
+    {
+      "id": "guarded-migration-docker-metadata-duplicate-keys",
+      "criterion": "Duplicate JSON keys in guarded migration Docker service labels, mounts or volume ownership inspection metadata are refused with a fixed MigrationRefused before the target metadata is trusted.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_fleet_t11_guarded_migration.py::GuardedMigrationMetadataIntegrityTests::test_duplicate_docker_inspection_keys_are_refused"
+      ],
+      "subtests": ["service_label", "mount_destination", "volume_owner"]
+    },
+    {
+      "id": "guarded-migration-database-metadata-duplicate-keys",
+      "criterion": "Duplicate JSON keys in guarded migration source database identity or workspace anchor JSON are refused before migration authorization.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_fleet_t11_guarded_migration.py::GuardedMigrationMetadataIntegrityTests::test_duplicate_database_identity_and_anchor_keys_are_refused"
+      ],
+      "subtests": ["identity", "anchor"]
+    },
+    {
+      "id": "windows-backup-acl-metadata-duplicate-keys",
+      "criterion": "Duplicate JSON keys in the Windows private-backup ACL inspection metadata are refused rather than using last-key-wins owner or allow values.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_fleet_t11_guarded_migration.py::GuardedMigrationMetadataIntegrityTests::test_duplicate_windows_acl_metadata_keys_are_refused"
+      ],
+      "subtests": ["owner", "allow"]
+    },
+    {
+      "id": "existing-backup-metadata-and-sqlite-loopback-regressions",
+      "criterion": "The focused #295 metadata suite, guarded migration unit suite, and synthetic SQLite loopback recovery/persistence readback tests pass on the exact tested head with lock-matched dependencies.",
+      "result": "PASS",
+      "evidence": [
+        "tests/unit/test_fleet_t11_guarded_migration.py",
+        "tests/unit/test_backup_runtime_metadata_295.py",
+        "tests/unit/test_backup_manifest_duplicate_keys_295.py",
+        "tests/unit/test_backup_receipt_duplicate_keys_295.py",
+        "tests/integration/test_compose_recovery_guardrails.py",
+        "tests/integration/test_compose_recovery_target.py",
+        "tests/integration/test_local_persistence_acceptance.py"
+      ]
+    }
+  ],
+  "commands": [
+    {
+      "phase": "red-before-fix-docker-and-database",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_fleet_t11_guarded_migration.py -k MetadataIntegrity",
+      "exit_code": 1,
+      "summary": "5 failed, 2 passed, 23 deselected in 2.42s",
+      "observation": "The new service-label, mount-destination, volume-owner, database-identity and workspace-anchor duplicate-key subtests failed against the unfixed tree because duplicate metadata was accepted with last-key-wins values."
+    },
+    {
+      "phase": "red-before-fix-windows-acl",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_fleet_t11_guarded_migration.py -k \"duplicate_windows_acl\"",
+      "exit_code": 1,
+      "summary": "2 failed, 1 passed, 25 deselected in 1.32s",
+      "observation": "The new duplicate owner and duplicate allow Windows ACL subtests failed against the unfixed tree because last-key-wins metadata passed the private-parent check."
+    },
+    {
+      "phase": "green-focused-guarded-migration-and-metadata-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/unit/test_fleet_t11_guarded_migration.py tests/unit/test_backup_runtime_metadata_295.py tests/unit/test_backup_manifest_duplicate_keys_295.py tests/unit/test_backup_receipt_duplicate_keys_295.py",
+      "exit_code": 0,
+      "summary": "64 passed, 37 subtests passed in 8.90s"
+    },
+    {
+      "phase": "green-affected-sqlite-loopback-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m pytest -q -p no:cacheprovider tests/integration/test_compose_recovery_guardrails.py tests/integration/test_compose_recovery_target.py tests/integration/test_local_persistence_acceptance.py",
+      "exit_code": 0,
+      "summary": "17 passed, 28 subtests passed in 17.57s"
+    },
+    {
+      "phase": "repository-and-diff-checks-exact-head",
+      "command": ".venv\\Scripts\\python.exe -m tools.verification.catalogue; .venv\\Scripts\\python.exe -m tools.verification.progress validate; .venv\\Scripts\\python.exe -m tools.verification.progress_dashboard --check; .venv\\Scripts\\python.exe -m tools.ci.check_repository; git diff --check; .venv\\Scripts\\python.exe -m tools.verification.commit_provenance --commit HEAD",
+      "exit_code": 0,
+      "summary": "Catalogue PASS; Progress journal PASS; Progress dashboard CURRENT; Public repository policy PASS (0 errors); git diff --check PASS; provenance PASS for 3 source files"
+    }
+  ],
+  "environment": "H:/DEV/MJobs-campaign/handoffs/prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0445-2351-finish -ExpectedHead c1a62bafde67bbaf2f0c82af70ac0e0246eb3107 PASS; isolated Python 3.12.10; pip check clean.",
+  "skipped_or_not_run": [
+    "Full local suites, Docker/Compose/PostgreSQL/Redis restore fixtures, real backups, credential-recoverability integration and browser/Playwright checks remain NOT_RUN; only synthetic unit and SQLite loopback integration tests were executed.",
+    "Hosted CI checks, PR CI secret scan, fresh independent non-author exact-head GO and queue/audit admission remain pending and are handed to Lead; no audit label, queue or manual rerun was performed.",
+    "Canonical capability/requirement matrices, MJ-REQ-294 deliverable manifest and issue #295 acceptance were not changed; issue #295 stays OPEN and PARTIAL with Refs #295, never Closes."
+  ],
+  "limitations": [
+    "This follow-up proves synthetic refusal of ambiguous guarded migration and Windows ACL metadata only; it does not prove real Docker/PostgreSQL behavior, a real guarded migration or a native Windows ACL invocation.",
+    "The prior #2351 backup/recovery metadata evidence receipts remain historical exact-source records; this receipt supersedes them only for the guarded migration and ACL metadata parser changes and re-run suites on tested revision c1a62baf."
+  ]
+}
