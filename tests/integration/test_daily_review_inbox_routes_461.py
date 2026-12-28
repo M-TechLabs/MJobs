@@ -2827,6 +2827,157 @@ class DailyReviewInboxRouteTests(unittest.TestCase):
         self.assertEqual(items["job-current-version"]["kind"], "ATTENTION")
         self.assertEqual(self._read_state(), before_read)
 
+    def test_profile_revision_stale_attention_does_not_resurrect_after_reopen_and_alias(self):
+        old_version = self.store.profile("profile-a")["version"]
+        for job_id, title in (
+            ("job-reopen", "Reopen Role"),
+            ("job-alias", "Alias Role"),
+        ):
+            self._add_match_event_job(
+                job_id, title, matched_at="2026-12-14T15:00:00+00:00",
+            )
+        self._create_application("profile-a", "job-reopen", "application-reopen")
+        self._persist_preflight(
+            "application-reopen", observed_at="2026-12-14T17:05:00+00:00",
+        )
+        self._persist_document(
+            "application-reopen", created_at="2026-12-14T17:10:00+00:00",
+        )
+        self._create_application("profile-a", "job-alias", "application-alias")
+        self._transition_to(
+            "application-alias", "AUTH_REQUIRED", "AUTH_REQUIRED",
+            datetime(2026, 12, 14, 17, 15, tzinfo=timezone.utc),
+        )
+        changed = dict(self.store.profile("profile-a"))
+        changed["name"] = "Fixture A changed"
+        changed["facts"] = list(changed.get("facts") or []) + [{
+            "id": "extra-rust", "text": "Rust", "kind": "skill", "source": "user",
+            "verified": True, "user_approved": True, "confidence": 100,
+        }]
+        self.store.save_profile(changed)
+        current_version = self.store.profile("profile-a")["version"]
+        self.assertNotEqual(old_version, current_version)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.applications.update().where(
+                m.applications.c.id == "application-reopen",
+            ).values(
+                profile_version=current_version, state="PREPARED",
+                document_version=2,
+            ))
+            upsert(connection, m.documents, {
+                "id": "document-application-reopen-2",
+                "application_id": "application-reopen", "kind": "resume",
+                "version": 2, "profile_version": current_version,
+                "files": {}, "fact_ids": [], "sha256": {},
+                "template": "verified-facts-v1",
+                "created_at": "2026-12-14T18:20:00+00:00",
+                "generation_model": None,
+                "generation_context": {"claim_validation": {
+                    "strategy": "DETERMINISTIC_EXACT_FACT_PRESERVATION",
+                    "claims": [{"fact_id": "python", "decision": "PRESERVED_EXACT"}],
+                }},
+            })
+            for job_id in ("job-reopen", "job-alias"):
+                connection.execute(m.matches.insert(), {
+                    "id": f"match-current-{job_id}", "job_id": job_id,
+                    "profile_id": "profile-a", "profile_version": current_version,
+                    "score": 75, "missing": [], "components": {"matched": ["Python"]},
+                })
+                connection.execute(m.audit.insert(), {
+                    "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                                   job_id, current_version),
+                    "entity_id": "profile-a", "action": "MATCH_SCORED",
+                    "payload": {
+                        "job_id": job_id, "profile_version": current_version,
+                    },
+                    "timestamp": "2026-12-14T15:30:00+00:00",
+                })
+        self._persist_preflight(
+            "application-reopen", observed_at="2026-12-14T18:40:00+00:00",
+        )
+        from services.audit_history import record_job_merged
+        with self.store.engine.begin() as connection:
+            connection.execute(m.postings.insert(), {
+                "id": "reopen-alias-posting", "job_id": "job-reopen",
+                "source": "Fixture Board Alias",
+                "source_job_id": "reopen-source-alias",
+                "source_url": "https://jobs.example.invalid/reopen-alias",
+                "application_url": "https://jobs.example.invalid/reopen-alias",
+                "raw": {"posted_at": "2026-12-14"},
+                "fetched_at": "2026-12-14T16:00:00+00:00",
+            })
+            record_job_merged(
+                connection, "profile-a", "job-reopen", "reopen-alias-posting",
+            )
+
+        before_read = self._read_state()
+        response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        items = {item["job_id"]: item for item in response.json()["items"]}
+        self.assertEqual(set(items), {"job-reopen", "job-alias"})
+        self.assertEqual(items["job-reopen"]["kind"], "ATTENTION")
+        self.assertEqual(
+            items["job-reopen"]["event_at"], "2026-12-14T18:40:00+00:00",
+        )
+        self.assertIn(
+            "Fixture Board Alias",
+            [item["source"] for item in items["job-reopen"]["source_evidence"]],
+        )
+        self.assertEqual(items["job-alias"]["kind"], "NEW_MATCH")
+        self.assertEqual(self._read_state(), before_read)
+
+    def test_reopened_profile_version_ignores_stale_profile_document_signal(self):
+        old_version = self.store.profile("profile-a")["version"]
+        self._add_match_event_job(
+            "job-stale-doc", "Stale Document Role",
+            matched_at="2026-12-14T15:00:00+00:00",
+        )
+        self._create_application("profile-a", "job-stale-doc", "application-stale-doc")
+        self._persist_preflight(
+            "application-stale-doc", observed_at="2026-12-14T17:05:00+00:00",
+        )
+        self._persist_document(
+            "application-stale-doc", created_at="2026-12-14T17:10:00+00:00",
+        )
+        changed = dict(self.store.profile("profile-a"))
+        changed["name"] = "Fixture A changed"
+        changed["facts"] = list(changed.get("facts") or []) + [{
+            "id": "extra-rust", "text": "Rust", "kind": "skill", "source": "user",
+            "verified": True, "user_approved": True, "confidence": 100,
+        }]
+        self.store.save_profile(changed)
+        current_version = self.store.profile("profile-a")["version"]
+        self.assertNotEqual(old_version, current_version)
+        with self.store.engine.begin() as connection:
+            connection.execute(m.applications.update().where(
+                m.applications.c.id == "application-stale-doc",
+            ).values(profile_version=current_version, state="PREPARED"))
+            connection.execute(m.matches.insert(), {
+                "id": "match-current-job-stale-doc", "job_id": "job-stale-doc",
+                "profile_id": "profile-a", "profile_version": current_version,
+                "score": 75, "missing": [], "components": {"matched": ["Python"]},
+            })
+            connection.execute(m.audit.insert(), {
+                "id": identity("profile-audit", "MATCH_SCORED", "profile-a",
+                               "job-stale-doc", current_version),
+                "entity_id": "profile-a", "action": "MATCH_SCORED",
+                "payload": {
+                    "job_id": "job-stale-doc", "profile_version": current_version,
+                },
+                "timestamp": "2026-12-14T15:30:00+00:00",
+            })
+
+        before_read = self._read_state()
+        response = self._get("profile-a")
+        self.assertEqual(response.status_code, 200, response.text)
+        items = {item["job_id"]: item for item in response.json()["items"]}
+        self.assertIn("job-stale-doc", items)
+        self.assertEqual(items["job-stale-doc"]["kind"], "NEW_MATCH")
+        self.assertEqual(
+            items["job-stale-doc"]["event_at"], "2026-12-14T15:30:00+00:00",
+        )
+        self.assertEqual(self._read_state(), before_read)
+
 
 if __name__ == "__main__":
     unittest.main()

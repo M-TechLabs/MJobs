@@ -399,7 +399,9 @@ def _current_application_attention_times(store, profile_id: str, profile_version
         )).where(
             applications.c.id.in_(application_ids),
             m.documents.c.version == applications.c.document_version,
+            m.documents.c.profile_version == profile_version,
         )).mappings().all()
+    current_document_applications = {row["application_id"] for row in document_rows}
     document_times: dict[str, datetime] = {}
     for document in document_rows:
         occurred = _event_time(document["created_at"])
@@ -424,7 +426,12 @@ def _current_application_attention_times(store, profile_id: str, profile_version
             }
         else:
             application["question_preflight"] = None
-        blockers = derive_review_blockers(store, application, None)
+        blocker_application = application
+        if application["id"] not in current_document_applications:
+            # Documents generated for an older profile revision are stale even
+            # when the application row was reopened under the current revision.
+            blocker_application = {**application, "document_version": 0}
+        blockers = derive_review_blockers(store, blocker_application, None)
         if not blockers:
             continue
         sources = {blocker["source"] for blocker in blockers}
