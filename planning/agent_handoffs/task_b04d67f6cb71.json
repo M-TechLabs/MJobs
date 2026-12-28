@@ -1,0 +1,77 @@
+{
+  "schema_version": 1,
+  "task_id": "task_b04d67f6cb71",
+  "objective": "Finish issue #391 through existing canonical PR #2367: every acceptance item that can be acted on locally is implemented, tested, committed, and remaining gates are recorded with the exact head and handed to Lead.",
+  "owner": "DeepSeek Harness worker (Orca session 8b94ad44-7676-4c75-b292-79360b27b3b3, dispatch ctx_8b03ef8b024a)",
+  "branch": "MulattoTech/dsh-0505-2367-finish",
+  "pr_number": 2367,
+  "pr_branch": "MulattoTech/dsh-0445-391-finish",
+  "workspace": "H:/DEV/Orca/workspaces/MJobs/dsh-0505-2367-finish",
+  "starting_head_sha": "bf103c4b515d581c616d5e28f6b9b3592ad9281a",
+  "base_sha": "8cdb6f40857610f7ea06def7b647aec585210f02",
+  "live_main_at_checks": "fd49c00a234553d2323cedbd53c5517cadf2f7a0",
+  "merge_base_sha": "c90cb6d0a014fa2e704ddd369671bdc349fe8265",
+  "source_head_sha": "d760f89ace27d2f7407b8af28e6983519a50c579",
+  "source_note": "d760f89ace27d2f7407b8af28e6983519a50c579 is a test-only commit adding tests/integration/test_company_context_refresh_postgres.py; services/company_discovery/company_context_refresh.py implementation bytes are unchanged from 23ebcc326c89b5bc194d66a782d6738741397010 and web bytes are unchanged since cfa2a5bbbd1c673749ad950c634a696ceb62fb79.",
+  "evidence_commit": "evidence-only docs/handoff commit on top of d760f89ace27d2f7407b8af28e6983519a50c579; see PR #2367 head and docs/evidence/2026-12-28-mj-ref-021-company-workspace-postgres-readback.json",
+  "routing_state": "LOCAL_COMPLETE_AND_PUBLICATION_READY_AWAITING_FRESH_REVIEW_AND_REMOTE_GATES",
+  "next_action": "Non-force push owner branch MulattoTech/dsh-0505-2367-finish HEAD to PR branch MulattoTech/dsh-0445-391-finish, keep PR #2367 ready with Refs #391 only, update PR body with final exact head and PostgreSQL readback evidence, request another independent non-author review GO on the exact published head because test bytes changed after bf103c4b, and leave hosted CI / required, normal PR CI secret scan, full PostgreSQL/Redis/workers connected workspace acceptance, live-deployment acceptance, and owner admission to Lead.",
+  "created_at": "2026-12-28T13:13:20Z",
+  "requirements": ["MJ-REF-021"],
+  "criteria_coverage": "All five supported MJ-REF-021 company-workspace criteria remain PASS_LOCAL_SYNTHETIC on exact tested head d760f89ace27d2f7407b8af28e6983519a50c579 with synthetic sources only; issue #391 remains OPEN/PARTIAL and canonical matrices remain unchanged.",
+  "work_completed": [
+    "Reconfirmed protected base object 8cdb6f40857610f7ea06def7b647aec585210f02 remains present and is an ancestor of live origin/main fd49c00a234553d2323cedbd53c5517cadf2f7a0; verified clean merge projection and exclusive ownership of the existing worktree at bf103c4b515d581c616d5e28f6b9b3592ad9281a.",
+    "Verified the previously added in-transaction company name/alias binding and cross-profile-version restore replay assertions on SQLite focused coverage and added exact disposable PostgreSQL 17 integration coverage for them plus reopened-store persisted company-context readback.",
+    "Ran exact-head focused, PostgreSQL guarded fixture, affected Python, additional affected Python, locked Vitest, web build/lint, workspace Python preparation, and repository validators after committing evidence."
+  ],
+  "actionable_gaps": "No new source-code gap was found in the existing company-context refresh/review/restore revision fences or persisted readback; the previously fixed in-transaction binding and idempotent restore version assertions now also have executable PostgreSQL coverage.",
+  "regressions_added": [
+    "tests/integration/test_company_context_refresh_postgres.py::CompanyContextRefreshPostgreSQLTests::test_persisted_revision_review_restore_and_readback_after_reopen",
+    "tests/integration/test_company_context_refresh_postgres.py::CompanyContextRefreshPostgreSQLTests::test_rename_during_generation_rejects_without_writing",
+    "tests/integration/test_company_context_refresh_postgres.py::CompanyContextRefreshPostgreSQLTests::test_shared_verified_alias_during_generation_rejects_without_writing",
+    "tests/integration/test_company_context_refresh_postgres.py::CompanyContextRefreshPostgreSQLTests::test_restore_replay_rejects_a_different_profile_version",
+    "tests/integration/test_company_context_refresh_postgres.py::CompanyContextRefreshPostgresFixtureSafetyTests::test_rejects_non_disposable_targets_before_connecting"
+  ],
+  "evidence": [
+    "docs/evidence/2026-12-28-mj-ref-021-company-workspace-postgres-readback.json",
+    "docs/evidence/2026-12-28-mj-ref-021-company-workspace-fence-finish.json",
+    "docs/evidence/2026-12-28-mj-ref-021-company-workspace-review-finish.json",
+    "docs/evidence/2026-12-28-mj-ref-021-company-workspace-finish.json",
+    "H:/DEV/MJobs-campaign/handoffs/pr2367-d760f89a-postgres.txt"
+  ],
+  "hold_basis": "No named hold displaced. Issue #391 owner decision 2026-12-24 keeps the issue OPEN after 1.0; held shared UI and #465 Application Kit paths (including PR #2350) were left unchanged; prior held 391 branches and worktrees were left unchanged; no audit label, queue action, manual rerun, or local gitleaks binary was used.",
+  "tests": [
+    {
+      "command": "prepare-worker-python.ps1 -Worktree H:/DEV/Orca/workspaces/MJobs/dsh-0505-2367-finish -ExpectedHead d760f89ace27d2f7407b8af28e6983519a50c579",
+      "result": "PASS",
+      "details": "Lock-matched isolated Python 3.12.10 workspace venv and pip check passed; no package differences."
+    },
+    {
+      "command": "Focused exact-head SQLite fence regressions + PG fixture safety; PostgreSQL guarded fixture run for tests/integration/test_company_context_refresh_postgres.py",
+      "result": "PASS",
+      "details": "Focused 4 passed, 3 PG-skipped, 23 deselected, 5 subtests in 6.78s. Guarded PostgreSQL 17 via slot-2 lease (dispatch ctx_8b03ef8b024a, task task_b04d67f6cb71, head d760f89ac, CPU 68/67/67, freeGiB 19.45, committed 75) ran 5 passed, 5 subtests in 6.04s; container fabd130e... from pinned digest disposed and slot released test_exit 0."
+    },
+    {
+      "command": "Exact-head affected Python integration 5 files and additional affected unit/integration 8 files",
+      "result": "PASS",
+      "details": "5 files: 76 passed, 19 subtests in 116.14s. 8 files: 121 passed, 1 POSIX-only skipped, 1008 subtests in 173.01s; 0 failed."
+    },
+    {
+      "command": "Exact-head locked Vitest 4 company-workspace files; npm run build; npm run lint",
+      "result": "PASS",
+      "details": "61 Vitest tests passed (44 generated context, 5 advisor report, 10 workspace, 2 history); tsc + locked Vite 8.4.4 build 253 modules; frontend lint PASS (515 files); no install run."
+    },
+    {
+      "command": "Validators on final evidence commit: tools.verification.catalogue, progress validate, progress_dashboard --check, git diff --check, commit_provenance --commit HEAD",
+      "result": "PASS",
+      "details": "Run after committing evidence/handoff on top of tested head d760f89ace27d2f7407b8af28e6983519a50c579."
+    }
+  ],
+  "blockers": [
+    "Fresh independent non-author review GO is required on the exact published head because test-only commit d760f89ace27d2f7407b8af28e6983519a50c579 changed candidate bytes after prior GO bf103c4b515d581c616d5e28f6b9b3592ad9281a.",
+    "Hosted CI / required and the normal PR CI secret-scan path must be observed on the final non-force-pushed exact head; no audit label, merge queue action, or manual rerun is authorized.",
+    "Full multi-service PostgreSQL/Redis/workers connected workspace acceptance remains NOT_RUN; only guarded PostgreSQL 17 persisted company-context readback passed and the synchronous company-context path uses no Redis.",
+    "Live-deployment acceptance remains NOT_RUN without an authorized deployment window.",
+    "Owner admission remains with owner decision 2026-12-24; issue #391 and MJ-REF-021 remain OPEN/PARTIAL."
+  ]
+}
