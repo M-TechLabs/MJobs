@@ -152,7 +152,7 @@ class MatchHandoffTests(unittest.TestCase):
             self.assertEqual(kwargs["candidate_job_ids"], ["job-a", "job-b"])
             self.assertEqual(kwargs["scoring_criteria"], self.criteria)
             self.assertIs(kwargs["allow_source_less_discovery"], False)
-            self.assertIsNone(kwargs["profile_version"])
+            self.assertEqual(kwargs["profile_version"], self.version)
 
             matches = self._matches()
             self.assertEqual(set(matches), {"job-a", "job-b"})
@@ -179,6 +179,37 @@ class MatchHandoffTests(unittest.TestCase):
             )
         finally:
             reopened.engine.dispose()
+
+    def test_consumption_pins_staged_profile_version_across_profile_edit(self):
+        staged = self._stage(operation_id="op-profile-version")
+        self.assertEqual(staged["profile_version"], self.version)
+        changed = deepcopy(PROFILE)
+        changed["name"] = "Changed Handoff Profile"
+        self.store.save_profile(changed)
+        current_version = self.store.profile("fixture")["version"]
+        self.assertNotEqual(current_version, self.version)
+
+        with patch.object(
+                matching, "recalculate", wraps=matching.recalculate) as recalc:
+            consumed = consume_match_handoff(self.store, staged["handoff_id"])
+        self.assertEqual(consumed["profile_version"], self.version)
+        self.assertEqual(consumed["state"], "CONSUMED")
+        kwargs = recalc.call_args.kwargs
+        self.assertEqual(kwargs["profile_version"], self.version)
+        matches = self._matches()
+        self.assertEqual(set(matches), {"job-a", "job-b"})
+        for job_id, row in matches.items():
+            self.assertEqual(row["profile_version"], self.version)
+            self.assertEqual(row["id"], identity(job_id, "fixture", self.version))
+
+        with patch.object(matching, "recalculate") as ignored, \
+                self.assertRaises(ValueError) as conflict:
+            consume_match_handoff(
+                self.store, staged["handoff_id"],
+                profile_version="0" * 64,
+            )
+        self.assertEqual(str(conflict.exception), "MATCH_HANDOFF_CONFLICT")
+        ignored.assert_not_called()
 
     def test_validation_and_unknown_handoffs_fail_closed_without_echo(self):
         with self.assertRaises(ValueError) as bad_jobs:

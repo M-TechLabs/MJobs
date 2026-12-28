@@ -580,6 +580,7 @@ def test_paused_handoff_resumes_in_fresh_process_without_recollection(
         assert handoff is not None
         assert handoff["state"] == "PENDING"
         assert handoff["job_ids"] == expected_job_ids
+        staged_profile_version = handoff["profile_version"]
         assert new_matches == []
         assert preexisting["score"] == 73.0
         assert preexisting["components"] == {"origin": "prior-match"}
@@ -589,6 +590,18 @@ def test_paused_handoff_resumes_in_fresh_process_without_recollection(
 
     store = Store(url)
     try:
+        changed_profile = deepcopy(PROFILE)
+        changed_profile["name"] = "Edited After Pause"
+        changed_profile.setdefault("preferences", {})["automation_switches"] = {
+            "discovery_enabled": True,
+            "company_discovery_enabled": True,
+            "ai_processing_enabled": False,
+            "document_generation_enabled": False,
+            "application_prep_enabled": False,
+            "auto_submit_enabled": False,
+        }
+        store.save_profile(changed_profile)
+        assert store.profile("fixture")["version"] != staged_profile_version
         with store.engine.begin() as connection:
             connection.execute(update(m.search_profiles).where(
                 m.search_profiles.c.id == "handoff-search",
@@ -637,6 +650,12 @@ def test_paused_handoff_resumes_in_fresh_process_without_recollection(
         assert completed["params"] == queued["params"]
         assert set(expected_job_ids) <= set(matches)
         assert sales_job_id not in matches
+        assert consumed["profile_version"] == staged_profile_version
+        for job_id in expected_job_ids:
+            assert matches[job_id]["profile_version"] == staged_profile_version
+            assert matches[job_id]["id"] == identity(
+                job_id, "fixture", staged_profile_version,
+            )
         assert matches["preexisting-job"]["score"] == 73.0
         assert matches["preexisting-job"]["components"] == {
             "origin": "prior-match",

@@ -372,6 +372,12 @@ def consume_match_handoff(store, handoff_id, *, check=None,
     handoff = read_match_handoff(store, handoff_id)
     if handoff is None:
         raise ValueError("MATCH_HANDOFF_NOT_FOUND")
+    # Consumption always scores the profile snapshot admitted when the handoff
+    # was staged. A caller-supplied version may confirm that snapshot but may
+    # never substitute a later profile edit after pause or process restart.
+    if (profile_version is not None
+            and profile_version != handoff["profile_version"]):
+        raise ValueError("MATCH_HANDOFF_CONFLICT")
     if handoff["state"] == MATCH_HANDOFF_CONSUMED:
         return _consumed_result(handoff, replayed=True)
     if handoff["state"] != MATCH_HANDOFF_PENDING:
@@ -380,7 +386,8 @@ def consume_match_handoff(store, handoff_id, *, check=None,
         from services.discovery.matching import recalculate as recalculate_fn
 
     recalculate_fn(
-        store, handoff["profile_id"], profile_version=profile_version,
+        store, handoff["profile_id"],
+        profile_version=handoff["profile_version"],
         check=check, candidate_job_ids=list(handoff["job_ids"]),
         scoring_criteria=handoff["scoring_criteria"],
         allow_source_less_discovery=allow_source_less_discovery,
