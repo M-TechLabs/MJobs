@@ -3,14 +3,14 @@
   "requirement_id": "MJ-REQ-290",
   "issue": 291,
   "claim_scope": "IMPLEMENTATION_PHASE_READBACK_NOT_CANONICAL_ACCEPTANCE",
-  "recorded_at_utc": "2026-12-27T23:21:34Z",
-  "tested_source_commit": "7574da4cc7b6a0133ac1696bd80f8c1907b8cef3",
-  "tested_source_tree": "55ea7d8c90f6ded9072de7bec92813b5e2ba8b43",
+  "recorded_at_utc": "2026-12-28T00:21:02Z",
+  "tested_source_commit": "aa2648bb0010b0bcedb47dfa2cfc3d6a60916046",
+  "tested_source_tree": "15e9e31b363774a84e325fadc4739007870cd60b",
   "specification": "docs/spec/areas/delivery_control.md",
   "environment": {
-    "checked_at_utc": "2026-12-27T23:21:34Z",
-    "free_physical_gib": 14.32,
-    "committed_percent": 66.46,
+    "checked_at_utc": "2026-12-28T00:21:02Z",
+    "free_physical_gib": 20.88,
+    "committed_percent": 65.46,
     "os": "Microsoft Windows NT 10.0.26300.0"
   },
   "open_dependencies": [
@@ -53,7 +53,7 @@
   "executed_checks": [
     {
       "command": "git status --porcelain=v1 --untracked-files=all",
-      "result": "clean at merged readback baseline before receipt reconciliation edits"
+      "result": "clean at merged readback baseline before public-API proof edits"
     },
     {
       "command": "python -m tools.verification.catalogue",
@@ -80,8 +80,12 @@
       "result": "13 tests passed; normal-caller CLI fixtures, protected receipt binding and checked-in ledger/document match"
     },
     {
+      "command": "python -m pytest -q tests/integration/test_phase_t_public_api_readback_291.py",
+      "result": "1 passed; mounted public HTTP API normal caller proof for Phase T mock discovery/company/ATS/enumeration/dedupe/scoring/document preparation"
+    },
+    {
       "command": "python -m pytest -q tests/integration/test_e2e_acceptance_workflow_slice.py",
-      "result": "4 passed on readback source; local fixture discovery/company/ATS/enumeration/dedupe/scoring/document slice"
+      "result": "4 passed; direct-service fixture slice retained as supporting evidence"
     },
     {
       "command": "bounded final-audit scan over 1045 tracked source files",
@@ -1592,9 +1596,10 @@
             "cli/mock_e2e.py",
             "fixtures/mock_server.py",
             "services/discovery/pipeline.py",
-            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json"
+            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
+            "tests/integration/test_phase_t_public_api_readback_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); not rerun on exact readback source.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; a separate local mounted-API normal-caller proof passed on this source for mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), without browser or application submission.",
           "blocked_by": [
             156
           ]
@@ -1609,9 +1614,10 @@
             "cli/mock_e2e.py",
             "services/company_discovery/flywheel.py",
             "services/company_discovery/search.py",
-            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json"
+            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
+            "tests/integration/test_phase_t_public_api_readback_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); not rerun on exact readback source.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; a separate local mounted-API normal-caller proof passed on this source for mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), without browser or application submission.",
           "blocked_by": [
             156
           ]
@@ -1626,9 +1632,10 @@
             "cli/mock_e2e.py",
             "services/ats_detection/detector.py",
             "services/company_discovery/career_pages.py",
-            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json"
+            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
+            "tests/integration/test_phase_t_public_api_readback_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); not rerun on exact readback source.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; a separate local mounted-API normal-caller proof passed on this source for mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), without browser or application submission.",
           "blocked_by": [
             156
           ]
@@ -1643,9 +1650,10 @@
             "cli/mock_e2e.py",
             "services/company_discovery/sources.py",
             "services/company_discovery/ats_enrollment.py",
-            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json"
+            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
+            "tests/integration/test_phase_t_public_api_readback_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); not rerun on exact readback source.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; a separate local mounted-API normal-caller proof passed on this source for mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), without browser or application submission.",
           "blocked_by": [
             156
           ]
@@ -1660,9 +1668,10 @@
             "cli/mock_e2e.py",
             "services/dedupe/ingestion_identity.py",
             "services/dedupe/routes.py",
-            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json"
+            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
+            "tests/integration/test_phase_t_public_api_readback_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); not rerun on exact readback source.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; a separate local mounted-API normal-caller proof passed on this source for mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), without browser or application submission.",
           "blocked_by": [
             156
           ]
@@ -1676,9 +1685,10 @@
             "tools/dev/compose_smoke.py",
             "cli/mock_e2e.py",
             "services/matching/engine.py",
-            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json"
+            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
+            "tests/integration/test_phase_t_public_api_readback_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); not rerun on exact readback source.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; a separate local mounted-API normal-caller proof passed on this source for mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), without browser or application submission.",
           "blocked_by": [
             156
           ]
@@ -1692,9 +1702,10 @@
             "tools/dev/compose_smoke.py",
             "cli/mock_e2e.py",
             "services/documents/generate.py",
-            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json"
+            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
+            "tests/integration/test_phase_t_public_api_readback_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); not rerun on exact readback source.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; a separate local mounted-API normal-caller proof passed on this source for mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), without browser or application submission.",
           "blocked_by": [
             156
           ]
@@ -1708,9 +1719,10 @@
             "tools/dev/compose_smoke.py",
             "cli/mock_e2e.py",
             "services/applications/mock_adapter.py",
-            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json"
+            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
+            "tests/integration/test_phase_t_public_api_readback_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); not rerun on exact readback source.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; a separate local mounted-API normal-caller proof passed on this source for mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), without browser or application submission.",
           "blocked_by": [
             156
           ]
@@ -1725,9 +1737,10 @@
             "cli/mock_e2e.py",
             "services/applications/confirmation_detection.py",
             "services/applications/mock_adapter.py",
-            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json"
+            "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
+            "tests/integration/test_phase_t_public_api_readback_291.py"
           ],
-          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); not rerun on exact readback source.",
+          "gap": "Guarded disposable Compose mock E2E PASS and artifacts are recorded for exact protected merge-group run 51942623519 job 160596524556 on 03f41d965/tree 4ecdc90d (protected receipt); continuous-pipeline form fill, validation, confirmation and tracking in one flow plus sustained/live operation remain unproven (#156); Compose was not rerun on this readback source; a separate local mounted-API normal-caller proof passed on this source for mock discovery, company/ATS discovery, employer enumeration, dedupe, scoring and document preparation (tests/integration/test_phase_t_public_api_readback_291.py), without browser or application submission.",
           "blocked_by": [
             156
           ]

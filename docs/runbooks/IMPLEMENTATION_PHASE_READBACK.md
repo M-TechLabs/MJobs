@@ -66,7 +66,7 @@ reordered or invented criteria fail closed.
   any criterion is partial, else `NOT_RUN` if any criterion was not run, else
   `PASS`.
 
-## Current readback (2026-12-27, source `7574da4cc7b6a0133ac1696bd80f8c1907b8cef3`)
+## Current readback (2026-12-28, source `aa2648bb0010b0bcedb47dfa2cfc3d6a60916046`)
 
 The ledger records 23 phases and 144 criteria: 20 PASS (baseline inspection,
 architecture documentation and bounded audit items executed in the readback),
@@ -76,16 +76,23 @@ Named open dependencies are #172 (persistent browser profiles), #110 (AI and
 document/answer consumer wiring and inference), #156 (continuous pipeline and
 mock end-to-end flow) and #173 (remote authentication/authorization, edge TLS
 and session-cookie evidence). The readback source merges protected main
-`8a1abcbd7c0914d3c549312a1f6c89209b14e648` into the prior local branch
-`6051b476b1866f5ce6cb3728e59358c7d6dfe7d3`. Phase T and V criteria now cite
-and byte-bind the #2304 protected merge-group receipt for exact run
+`71a63bdf714d489783e10effd1dcc970a80c4e6a` through merge
+`978474ac7b08018ba70c5491fd12f88c3b9290ca` onto the preserved prior local
+history (including exact `dd62407c809f4a5686095e4af8c1376df56a76b9`, which
+merged protected main `8a1abcbd7c0914d3c549312a1f6c89209b14e648`). Phase T and V
+criteria cite and byte-bind the #2304 protected merge-group receipt for exact run
 51942623519/job 160596524556 on `03f41d965`/tree `4ecdc90d`; Phase T remains
 BLOCKED by #156 and Phase V remains PARTIAL because local exact-readback-source
 deployment gates and installed/production/live observations are still unproven.
 A focused local fixture slice (`tests/integration/test_e2e_acceptance_workflow_slice.py`,
 4 passed) exercised discovery, company/ATS discovery, enumeration, dedupe,
-scoring and document preparation on this source; it does not complete Phase T or
-replace the Compose/production gates. The Phase W manual mock-data/dead-code
+scoring and document preparation on this source. A separate mounted-API normal
+caller (`tests/integration/test_phase_t_public_api_readback_291.py`, 1 passed)
+exercised mock discovery, company/ATS discovery and enrollment, employer
+enumeration, dedupe, scoring, document preparation and readback through public
+JSON routes plus the real worker entrypoint, with no browser, Docker, provider
+or application submission. Neither local proof completes Phase T or replaces
+the Compose/production/live gates. The Phase W manual mock-data/dead-code
 reviews remain NOT_RUN and historical passes stay attributed to their recorded
 revisions, not this readback source.
 

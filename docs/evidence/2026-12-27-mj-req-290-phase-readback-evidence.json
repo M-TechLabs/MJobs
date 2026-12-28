@@ -3,15 +3,15 @@
   "evidence_id": "MJ-REQ-290-PHASE-READBACK-20261227",
   "requirement": "MJ-REQ-290",
   "issue": 291,
-  "recorded_at_utc": "2026-12-27T23:21:34Z",
+  "recorded_at_utc": "2026-12-28T00:21:02Z",
   "branch": "MulattoTech/recovery-1053-291-phase",
-  "base_commit": "7574da4cc7b6a0133ac1696bd80f8c1907b8cef3",
-  "base_tree": "55ea7d8c90f6ded9072de7bec92813b5e2ba8b43",
+  "base_commit": "aa2648bb0010b0bcedb47dfa2cfc3d6a60916046",
+  "base_tree": "15e9e31b363774a84e325fadc4739007870cd60b",
   "environment": {
-    "checked_at_utc": "2026-12-27T23:21:34Z",
+    "checked_at_utc": "2026-12-28T00:21:02Z",
     "os": "Microsoft Windows NT 10.0.26300.0",
-    "free_physical_gib": 14.32,
-    "committed_percent": 66.46,
+    "free_physical_gib": 20.88,
+    "committed_percent": 65.46,
     "python": "Python 3.12.10",
     "git_status_clean_at_baseline": true
   },
@@ -54,11 +54,20 @@
     "status": "PASS",
     "valid": true,
     "complete": false,
-    "validated_base_commit": "7574da4cc7b6a0133ac1696bd80f8c1907b8cef3",
+    "validated_base_commit": "aa2648bb0010b0bcedb47dfa2cfc3d6a60916046",
     "receipt_binding": {
       "path": "docs/evidence/2026-12-26-mj-req-290-protected-merge-group-receipt.json",
       "sha256": "e97c60e10171101780cfc44db39318cea5038ac9a6874eb7c5c5029070f1402f",
       "evidence_id": "MJ-REQ-290-PROTECTED-MERGE-GROUP-RECEIPT-20261226"
+    },
+    "local_phase_t_public_api_proof": {
+      "test": "tests/integration/test_phase_t_public_api_readback_291.py",
+      "normal_caller": "mounted FastAPI TestClient public JSON routes plus real workers.tasks.execute_operation worker entrypoint",
+      "command": "python -m pytest -q tests/integration/test_phase_t_public_api_readback_291.py",
+      "result": "1 passed",
+      "tested_source_commit": "aa2648bb0010b0bcedb47dfa2cfc3d6a60916046",
+      "scope": "Phase T mock discovery, company and ATS discovery/enrollment, employer enumeration, deduplication, scoring, document preparation and docx-txt readback with external_submission_enabled false",
+      "limits": "No browser form fill/submit/confirmation, no Compose/Docker, no live provider or external submission, no sustained continuous operation; Phase T remains BLOCKED by #156."
     },
     "commands": [
       {
@@ -68,6 +77,10 @@
       {
         "command": "python -m unittest tests.unit.test_implementation_phase_readback",
         "result": "13 tests passed; normal-caller CLI fixtures, protected receipt binding and checked-in ledger/document match"
+      },
+      {
+        "command": "python -m pytest -q tests/integration/test_phase_t_public_api_readback_291.py",
+        "result": "1 passed"
       },
       {
         "command": "python -m pytest -q tests/integration/test_e2e_acceptance_workflow_slice.py",
@@ -110,6 +123,11 @@
     "receipt_sha256": "e97c60e10171101780cfc44db39318cea5038ac9a6874eb7c5c5029070f1402f",
     "receipt_blob_sha1": "6da0e348bc1cebb0bf2749a46c8e5d087f11bbf0",
     "receipt_bytes": 19410,
-    "note": "Exact #2304 receipt bytes reconciled onto the prior local readback branch without editing the receipt, canonical matrices or other workers' planning entries; readback ledger now byte-binds the receipt and corrects Phase T/V evidence gaps."
+    "note": "Exact #2304 receipt bytes reconciled onto the prior local readback branch without editing the receipt, canonical matrices or other workers' planning entries; readback ledger now byte-binds the receipt and corrects Phase T/V evidence gaps.",
+    "previous_reconciled_commit": "dd62407c809f4a5686095e4af8c1376df56a76b9",
+    "current_protected_main_merged": "71a63bdf714d489783e10effd1dcc970a80c4e6a",
+    "merge_commit": "978474ac7b08018ba70c5491fd12f88c3b9290ca",
+    "public_api_proof_commit": "aa2648bb0010b0bcedb47dfa2cfc3d6a60916046",
+    "public_api_proof_test": "tests/integration/test_phase_t_public_api_readback_291.py"
   }
 }
