@@ -1,0 +1,68 @@
+{
+  "schema_version": 1,
+  "task_id": "MJ-REQ-290",
+  "objective": "Advance issue #291 locally reconciled phase/runtime acceptance with a failure/restart witness (Refs #291, stays open)",
+  "owner": "DeepSeek Harness (task_5843ebc1bfc3)",
+  "branch": "MulattoTech/recovery-1053-291-phase",
+  "head_sha": "a44ab5900514ccad77196e82bd3a6e1f18da3ab9",
+  "base_sha": "7a3cfb810dfa60e2c7328bed4dca2db243757e76",
+  "head_sha_note": "head_sha is the tested code commit; this handoff and evidence are in its docs-only descendant chain (fb5bbe23c957cb8443d015f2df0eb617f52ab0e0 evidence/handoff record plus this recovery ownership update). Normal merge 3825bc29516c61b5e464e14c824119de1064f843 brought in protected main 7a3cfb810dfa60e2c7328bed4dca2db243757e76 while preserving exact dd62407c809f4a5686095e4af8c1376df56a76b9 and remote draft #2304 unchanged.",
+  "routing_state": "PARTIALLY_BLOCKED",
+  "next_action": "Independent exact-head non-author review, publication gating decision, approved fresh-clone one-use pinned Docker Gitleaks scan or CI secret-scan, and hosted CI / required; #291 stays BLOCKED by #172/#110/#156/#173 and is not closable. Remote draft #2304 and its protected receipt stay unchanged.",
+  "created_at": "2026-12-28T00:37:56.446971+00:00",
+  "requirements": [
+    "MJ-REQ-290"
+  ],
+  "tests": [
+    {
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_failure_restart_291.py on code commit a44ab5900514ccad77196e82bd3a6e1f18da3ab9: 1 passed in 9.26s (loopback fixture/receipt-outage proxy, fresh temporary SQLite and headless local Chromium through mounted public API and real workers.tasks.execute_operation)",
+      "result": "PASS"
+    },
+    {
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_public_api_readback_291.py tests/integration/test_phase_t_mock_application_confirmation_291.py tests/integration/test_phase_t_failure_restart_291.py tests/integration/test_e2e_acceptance_workflow_slice.py on code commit a44ab5900514ccad77196e82bd3a6e1f18da3ab9: 7 passed in 27.07s",
+      "result": "PASS"
+    },
+    {
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m unittest tests.unit.test_implementation_phase_readback on docs tree: 13 tests OK (lock-matched commit/tree, witness citations, LOCAL_EXECUTED partial criteria and document match)",
+      "result": "PASS"
+    },
+    {
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m tools.verification.implementation_phase_readback --check: PASS (23 phases, 144 criteria; 20 PASS/94 PARTIAL/3 NOT_RUN/27 BLOCKED); --require-complete exit 2; protected receipt byte-bound",
+      "result": "PASS"
+    },
+    {
+      "command": "lock-matched catalogue/progress validate/dashboard --check/check_repository/commit_provenance/git diff --check: PASS",
+      "result": "PASS"
+    },
+    {
+      "command": "H:/DEV/MJobs/.venv/Scripts/python.exe -B -m pytest -q -p no:cacheprovider tests/integration/test_phase_t_failure_restart_291.py on recovery-verified docs child fb5bbe23c957cb8443d015f2df0eb617f52ab0e0 (code tree identical to tested source a44ab5900514ccad77196e82bd3a6e1f18da3ab9): 1 passed in 12.50s; lock-matched readback unit tests 13 OK; readback --check PASS 23/144 (20 PASS/94 PARTIAL/3 NOT_RUN/27 BLOCKED)",
+      "result": "PASS"
+    },
+    {
+      "command": "Full unit/integration/browser suite, Docker/Compose deployment validation, live public-source sweep, Gitleaks scan, hosted CI / required and independent non-author review",
+      "result": "NOT_RUN"
+    },
+    {
+      "command": "Live-only Phase U/installed/production observations and real provider/credential checks",
+      "result": "NOT_RUN"
+    }
+  ],
+  "blockers": [
+    "Issue #291 remains OPEN/PARTIAL: 94 criteria PARTIAL, 3 NOT_RUN, 27 BLOCKED; named open dependencies #172, #110, #156 and #173. Phase C Redis/task system, Phase R history/audit/confirmation and Phase V worker checks cite the local failure/restart witness as LOCAL_EXECUTED while remaining PARTIAL; Phase T stays BLOCKED by #156 with recorded evidence.",
+    "Publication separately gated: branch unpublished; requires independent exact-head non-author review GO (DeepSeek Flash High comment-only), approved fresh-clone one-use Gitleaks scan or CI secret-scan on exact head, hosted CI / required and live capacity; remote draft #2304 is preserved unchanged."
+  ],
+  "transfer_history": [
+    {
+      "from_owner": "DeepSeek Harness (task_cfe33f5ec8df)",
+      "to_owner": "DeepSeek Harness (task_a24066eb0fd6)",
+      "reason": "Recovery continuation task_a24066eb0fd6 adding the remaining phase failure/restart witness while preserving reconciled dd62407c and remote draft #2304.",
+      "transferred_at": "2026-12-28T00:41:24+00:00"
+    },
+    {
+      "from_owner": "DeepSeek Harness (task_a24066eb0fd6)",
+      "to_owner": "DeepSeek Harness (task_5843ebc1bfc3)",
+      "reason": "Recovery ownership continuation task_5843ebc1bfc3 verifying the committed failure/restart witness, lock-matched readback tests, local commits and handoff at exact tested source a44ab5900514ccad77196e82bd3a6e1f18da3ab9 / docs child fb5bbe23c957cb8443d015f2df0eb617f52ab0e0 while preserving dd62407c and remote draft #2304; no code or evidence changes.",
+      "transferred_at": "2026-12-28T00:56:10+00:00"
+    }
+  ]
+}
