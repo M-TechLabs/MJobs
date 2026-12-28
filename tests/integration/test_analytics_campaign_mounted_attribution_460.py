@@ -896,6 +896,125 @@ class CampaignMountedAttribution460Tests(unittest.TestCase):
         )["time_series"][0]["known_new_jobs"] = 0
         assert_response_invalid(mismatched_time_series)
 
+    def test_mounted_response_guard_rejects_semantic_attribution_conflicts(self):
+        from copy import deepcopy
+        from unittest.mock import patch
+
+        params = {"start_at": WINDOW_START}
+        base = self._report(params=params)
+
+        def group_of(report_body, campaign_id, source):
+            return next(
+                group for group in report_body["campaigns"]
+                if (group["campaign_id"], group["source"])
+                == (campaign_id, source)
+            )
+
+        mutations = []
+
+        def add(label, mutate):
+            mutated = deepcopy(base)
+            mutate(mutated)
+            mutations.append((label, mutated))
+
+        def incomplete_totals_marked_complete(body):
+            group = group_of(body, "campaign-a", "feed-a")
+            group["sample_sizes"]["runs_with_new_job_counts"] -= 1
+            group["sample_sizes"]["runs_missing_new_job_counts"] += 1
+            group["time_series"][0]["runs_with_new_job_counts"] -= 1
+            group["time_series"][0]["discovered_jobs"] = None
+
+        add(
+            "attributed application lineage mismatch",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["applications"][0].update(
+                lineage_status="MISSING",
+            ),
+        )
+        add(
+            "unattributed application marked attributed",
+            lambda body: group_of(
+                body, None, "feed-a",
+            )["drilldown"]["applications"][0].update(
+                lineage_status="ATTRIBUTED",
+            ),
+        )
+        add(
+            "unknown outcome overlaps a known outcome",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["outcomes"]["unknown"][0].update(
+                application_id="m460-app-1",
+            ),
+        )
+        add(
+            "response stage carries an offer kind",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["responses"][0].update(kind="OFFER"),
+        )
+        add(
+            "event carries an unknown attribution",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["responses"][0].update(
+                attribution="MODEL_INFERRED",
+            ),
+        )
+        add(
+            "malformed application configuration version",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["drilldown"]["applications"][0].update(
+                campaign_configuration_version="not-a-sha256",
+            ),
+        )
+        add(
+            "day discovered total disagrees with known jobs",
+            lambda body: group_of(
+                body, "campaign-a", "feed-a",
+            )["time_series"][0].update(discovered_jobs=3),
+        )
+        add(
+            "incomplete discovered total marked complete",
+            incomplete_totals_marked_complete,
+        )
+        add(
+            "duplicate campaign source group",
+            lambda body: body["campaigns"].append(
+                deepcopy(group_of(body, "campaign-a", "feed-a")),
+            ),
+        )
+        add(
+            "missing observational limitations",
+            lambda body: body.update(limitations=[]),
+        )
+        add(
+            "limitations omit non-causal disclosure",
+            lambda body: body.update(limitations=["Observational summaries only."]),
+        )
+
+        for label, mutated in mutations:
+            with self.subTest(label=label):
+                with patch(
+                    "services.discovery.campaign_analytics.campaign_analytics",
+                    return_value=mutated,
+                ):
+                    response = self.client.get(
+                        "/profiles/fixture/campaign-analytics",
+                        params=params,
+                    )
+                self.assertEqual(
+                    response.status_code, 500,
+                    f"{label}: {response.text}",
+                )
+                self.assertEqual(
+                    response.json()["detail"],
+                    {"code": "CAMPAIGN_ANALYTICS_RESPONSE_INVALID"},
+                )
+                self.assertNotIn("campaigns", response.json())
+
     def test_ordinary_mounted_analytics_routes_remain_read_only(self):
         # The ordinary routes defined in main.py and apps/api/analytics.py are
         # exercised read-only against the same isolated synthetic store.
