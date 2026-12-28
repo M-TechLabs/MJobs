@@ -667,7 +667,22 @@ def _prune_debug_captures_impl(capture_root, *, now, checkpoint, deadline):
     tick()
     if root.is_symlink() or (root.exists() and not root.is_dir()):
         return []
-    root.mkdir(parents=True, exist_ok=True)
+    if not root.exists():
+        _ensure_capture_root(root, checkpoint=tick)
+    elif os.name == "nt":
+        try:
+            require_private_directory(root)
+        except (OSError, ValueError):
+            _ensure_capture_root(root, checkpoint=tick)
+    else:
+        try:
+            info = os.lstat(root)
+            private_root = (stat.S_ISDIR(info.st_mode)
+                            and stat.S_IMODE(info.st_mode) == 0o700)
+        except OSError:
+            private_root = False
+        if not private_root:
+            _ensure_capture_root(root, checkpoint=tick)
     try:
         resolved_root = root.resolve(strict=True)
     except OSError:
