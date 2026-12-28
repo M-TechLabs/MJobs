@@ -239,15 +239,17 @@ class DatabaseBounds:
         # A connection returned to the pool is no longer owned by the scope
         # that checked it out.  Later abandonment must never condemn or close
         # a connection now held by another caller.
-        scope = self._active_scope()
-        if scope is None or dbapi_connection is None:
-            return
         raw = _raw_connection(dbapi_connection)
-        with scope.lock:
-            if scope.abandoned or self._is_abandoned(raw):
-                return
-            scope.raws = [item for item in scope.raws if item is not raw]
-            self._release_scope_owner(raw, scope)
+        if raw is None:
+            return
+        scope = self._active_scope()
+        if scope is not None:
+            with scope.lock:
+                if not scope.abandoned and not self._is_abandoned(raw):
+                    scope.raws = [item for item in scope.raws if item is not raw]
+        owner = self._scope_owner(raw)
+        if owner is not None:
+            self._release_scope_owner(raw, owner)
 
     def run_bounded(self, fn, *, timeout=None):
         """Run store-owned database work through one bounded worker dispatch.
@@ -299,11 +301,13 @@ class DatabaseBounds:
                 if worker_thread is not caller_thread:
                     worker_thread.name = previous_name
                 with scope.lock:
-                    tracked = [] if scope.abandoned else list(scope.raws)
                     if not scope.abandoned:
+                        # A checked-out connection remains owned by this scope
+                        # until its checkin event, even after the scope work
+                        # itself has returned.  Late inner cleanup must not
+                        # reclaim or invalidate a connection the outer caller
+                        # still holds.
                         scope.raws = []
-                for item in tracked:
-                    self._release_scope_owner(item, scope)
             if scope.abandoned or time.monotonic() >= scope.deadline:
                 raise DatabaseOperationTimeout(scope.active_code or "DATABASE_NETWORK_TIMEOUT")
             return result
@@ -385,9 +389,12 @@ class DatabaseBounds:
     def _handle_bounded_error(self, context):
         # SQLAlchemy treats TimeoutError (and asyncio.TimeoutError, which is
         # the built-in in Python 3.11+) as an exit exception and invalidates
-        # the connection. A borrowed connection owned by another active scope
-        # must survive an inner timeout; the owning scope releases it.
-        if not isinstance(context.original_exception, DatabaseOperationTimeout):
+        # the connection. A borrowed connection owned by another scope must
+        # survive an inner timeout; its owner releases it. The owner map stays
+        # attached to a checked-out raw until checkin, so a late inner
+        # callback still recognizes the outer owner after the outer scope
+        # work has returned.
+        if not isinstance(context.original_exception, TimeoutError):
             return
         connection = getattr(context, "connection", None)
         if connection is None:
