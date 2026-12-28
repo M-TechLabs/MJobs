@@ -50,7 +50,7 @@ class ResumeWorkspaceSpanishBrowserTests(language_suite.ResumeWorkspaceLanguageF
                 "DOCUMENT_UNSUPPORTED_GLYPH", "font cannot render text"
             )), sync_playwright() as playwright:
                 browser = playwright.chromium.launch(headless=True)
-                context = browser.new_context(accept_downloads=True)
+                context = browser.new_context(locale="es-MX", accept_downloads=True)
                 external = []
                 def local_only(route):
                     if not route.request.url.startswith(origin + "/"):
@@ -61,16 +61,25 @@ class ResumeWorkspaceSpanishBrowserTests(language_suite.ResumeWorkspaceLanguageF
                 context.route("**/*", local_only)
                 page = context.new_page()
                 page.goto(origin)
-                page.get_by_label("Active profile", exact=True).select_option("fixture")
-                page.get_by_role("navigation").get_by_role("button", name="Jobs", exact=False).click()
+                expect(page.locator("html")).to_have_attribute("lang", "es")
+                page.get_by_label("Perfil activo", exact=True).select_option("fixture")
+                page.get_by_role("navigation").get_by_role("button", name="Empleos", exact=False).click()
                 page.locator(".job-card").filter(has_text=self.job["title"]).first.click()
                 workspace = page.get_by_role("region", name="Resume workspace", exact=True)
-                expect(workspace.get_by_text("Version 1", exact=False)).to_be_visible()
+                expect(workspace.get_by_text("Versión 1", exact=False)).to_be_visible()
+                expect(workspace.get_by_text("Versiones guardadas", exact=True)).to_be_visible()
+                expect(workspace.get_by_text("Idioma del documento", exact=False)).to_be_visible()
+                expect(workspace.get_by_text("Idioma de origen", exact=False)).to_be_visible()
+                expect(workspace.get_by_text(
+                    "Se conserva el texto original de origen.", exact=False,
+                )).to_be_visible()
+                expect(workspace.locator(".documents-language-readback")).to_contain_text("es-mx")
+                expect(workspace).not_to_contain_text("Saved versions")
                 with page.expect_download() as download:
-                    workspace.get_by_role("link", name="Download TXT", exact=True).click()
+                    workspace.get_by_role("link", name="Descargar TXT", exact=True).click()
                 self.assertEqual(Path(download.value.path()).read_text(encoding="utf-8"), expected)
                 with page.expect_download() as download:
-                    workspace.get_by_role("link", name="Download DOCX", exact=True).click()
+                    workspace.get_by_role("link", name="Descargar DOCX", exact=True).click()
                 document = Document(io.BytesIO(Path(download.value.path()).read_bytes()))
                 self.assertEqual([paragraph.text for paragraph in document.paragraphs], expected.splitlines())
                 pdf = page.request.get(origin + f"{self.path}/versions/{version}/pdf")
