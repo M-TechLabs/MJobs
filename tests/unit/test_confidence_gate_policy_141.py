@@ -663,6 +663,206 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
         self._assert_no_submission_claim(decision)
         self.assertIn("SENSITIVE_REVIEW_REQUIRED", decision.reasons)
 
+    def test_changed_individual_mapping_rows_refuse_admission(self):
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        original = copy.deepcopy(row["payload"])
+
+        def mapping(payload, question_id):
+            return next(
+                item for item in payload["mappings"]
+                if item.get("question_id") == question_id
+            )
+
+        def add_complete_metadata(payload):
+            for item in payload["mappings"]:
+                item.update({
+                    "metadata_provider": payload.get("provider"),
+                    "metadata_tenant": payload.get("tenant"),
+                    "metadata_requisition": payload.get("requisition"),
+                    "metadata_revision": 1,
+                })
+
+        def remove_row(payload, question_id):
+            payload["mappings"] = [
+                item for item in payload["mappings"]
+                if item.get("question_id") != question_id
+            ]
+
+        cases = (
+            ("email-target", lambda payload: mapping(
+                payload, "email").update(profile_paths=["name"])),
+            ("optional-note-target", lambda payload: mapping(
+                payload, "optional_note").update(answer_ids=["remote"])),
+            ("application-context-removed", lambda payload: mapping(
+                payload, "application-id").update(application_context=[])),
+            ("email-relabelled", lambda payload: mapping(
+                payload, "email").update(question="Email address")),
+            ("optional-row-removed", lambda payload: remove_row(
+                payload, "optional_note")),
+            ("mapping-order-reversed", lambda payload: payload.update({
+                "mappings": list(reversed(payload["mappings"])),
+            })),
+            ("email-requirement-key-removed", lambda payload: mapping(
+                payload, "email").pop("profile_paths")),
+            ("email-unknown-key", lambda payload: mapping(
+                payload, "email").update({"unexpected": True})),
+            ("email-field-id-mismatch", lambda payload: mapping(
+                payload, "email").update({"field_id": "other-email"})),
+            ("mapping-identity-renamed", lambda payload: mapping(
+                payload, "email").update({"question_id": "email-old"})),
+            ("metadata-revision-changed", lambda payload: (
+                add_complete_metadata(payload),
+                mapping(payload, "email").update({"metadata_revision": 2}),
+            )),
+            ("metadata-partial", lambda payload: (
+                add_complete_metadata(payload),
+                mapping(payload, "email").pop("metadata_tenant"),
+            )),
+        )
+        for label, mutate in cases:
+            with self.subTest(label=label):
+                payload = copy.deepcopy(original)
+                mutate(payload)
+                self._rewrite_audit(row, payload)
+                decision = self._admit()
+                self._assert_no_submission_claim(decision)
+                self.assertEqual(
+                    decision.reasons,
+                    ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",),
+                )
+        self._rewrite_audit(row, original)
+
+    def test_superseded_extra_mapping_row_refuses_admission(self):
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        original = copy.deepcopy(row["payload"])
+
+        def with_extra(**overrides):
+            payload = copy.deepcopy(original)
+            for item in payload["mappings"]:
+                item.update({
+                    "metadata_provider": payload.get("provider"),
+                    "metadata_tenant": payload.get("tenant"),
+                    "metadata_requisition": payload.get("requisition"),
+                    "metadata_revision": 1,
+                })
+            extra = {
+                "question_id": "optional-details",
+                "question": "Optional details",
+                "fact_ids": [],
+                "answer_ids": [],
+                "profile_paths": [],
+                "document_kinds": [],
+                "application_context": [],
+                "metadata_provider": payload.get("provider"),
+                "metadata_tenant": payload.get("tenant"),
+                "metadata_requisition": payload.get("requisition"),
+                "metadata_revision": 1,
+            }
+            extra.update(overrides)
+            payload["mappings"].append(extra)
+            return payload
+
+        cases = (
+            ("unknown-key", with_extra(unexpected=True)),
+            ("malformed-answer-ids", with_extra(answer_ids="fixture_question")),
+            ("metadata-revision", with_extra(metadata_revision=2)),
+            ("partial-metadata", {k: v for k, v in with_extra().items()}),
+            ("field-id-mismatch", with_extra(field_id="other-detail")),
+            ("canonical-label-wrong-target", with_extra(
+                question="Email", profile_paths=["name"],
+            )),
+            ("canonical-label-without-metadata", {
+                **copy.deepcopy(original),
+                "mappings": [
+                    *copy.deepcopy(original["mappings"]),
+                    {
+                        "question_id": "duplicate-name",
+                        "question": "Name",
+                        "fact_ids": [],
+                        "answer_ids": [],
+                        "profile_paths": [],
+                        "document_kinds": [],
+                        "application_context": [],
+                    },
+                ],
+            }),
+            ("duplicate-canonical-id", {
+                **copy.deepcopy(original),
+                "mappings": [
+                    *copy.deepcopy(original["mappings"]),
+                    {
+                        **copy.deepcopy(original["mappings"][2]),
+                        "question": "Duplicate attachment",
+                    },
+                ],
+            }),
+            ("extra-document-requirement", with_extra(
+                document_kinds=["resume"],
+            )),
+            ("malformed-profile-path", with_extra(profile_paths=["bad path!"])),
+            ("malformed-application-context", with_extra(
+                application_context=["other"],
+            )),
+        )
+        partial = with_extra()
+        partial["mappings"][-1].pop("metadata_tenant")
+        cases = tuple(
+            (label, partial if label == "partial-metadata" else payload)
+            for label, payload in cases
+        )
+        for label, payload in cases:
+            with self.subTest(label=label):
+                self._rewrite_audit(row, payload)
+                decision = self._admit()
+                self._assert_no_submission_claim(decision)
+                self.assertEqual(
+                    decision.reasons,
+                    ("APPLICATION_FORM_CLASSIFICATION_REQUIRED",),
+                )
+        self._rewrite_audit(row, original)
+
+    def test_eligible_extra_mapping_rows_remain_admitted(self):
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        payload = copy.deepcopy(row["payload"])
+        for item in payload["mappings"]:
+            item.update({
+                "metadata_provider": payload.get("provider"),
+                "metadata_tenant": payload.get("tenant"),
+                "metadata_requisition": payload.get("requisition"),
+                "metadata_revision": 1,
+            })
+        payload["mappings"].extend([{
+            "question_id": "optional-details",
+            "question": "Optional details",
+            "fact_ids": [],
+            "answer_ids": [],
+            "profile_paths": ["name"],
+            "document_kinds": [],
+            "application_context": [],
+            "metadata_provider": payload.get("provider"),
+            "metadata_tenant": payload.get("tenant"),
+            "metadata_requisition": payload.get("requisition"),
+            "metadata_revision": 1,
+        }, {
+            "question_id": "supporting-documents",
+            "question": "Supporting documents",
+            "fact_ids": [],
+            "answer_ids": [],
+            "profile_paths": [],
+            "document_kinds": [],
+            "application_context": [],
+            "metadata_provider": payload.get("provider"),
+            "metadata_tenant": payload.get("tenant"),
+            "metadata_requisition": payload.get("requisition"),
+            "metadata_revision": 1,
+        }])
+        self._rewrite_audit(row, payload)
+        decision = self._admit()
+        self.assertTrue(decision.allowed, decision.reasons)
+        self.assertEqual(
+            self.store.application(self.application_id)["state"], "SUBMITTING",
+        )
+
     def test_malformed_document_generation_context_refuses_admission(self):
         for context in ("not-a-dict", ["x"], []):
             with self.subTest(context=context):
@@ -952,6 +1152,71 @@ class ConfidenceGatePolicyTests(unittest.TestCase):
                 self.assertFalse(preflight_questions_resolved({
                     **legacy, "mappings": rows,
                 }))
+
+    def test_preflight_dynamic_rows_bind_current_metadata_without_rejecting_extras(self):
+        row = self._latest_audit("APPLICATION_QUESTION_PREFLIGHT")
+        payload = copy.deepcopy(row["payload"])
+        for item in payload["mappings"]:
+            item.update({
+                "metadata_provider": payload.get("provider"),
+                "metadata_tenant": payload.get("tenant"),
+                "metadata_requisition": payload.get("requisition"),
+                "metadata_revision": 1,
+            })
+        payload["mappings"].append({
+            "question_id": "optional-details",
+            "question": "Optional details",
+            "fact_ids": [],
+            "answer_ids": [],
+            "profile_paths": [],
+            "document_kinds": [],
+            "application_context": [],
+            "metadata_provider": payload.get("provider"),
+            "metadata_tenant": payload.get("tenant"),
+            "metadata_requisition": payload.get("requisition"),
+            "metadata_revision": 1,
+        })
+        self.assertTrue(preflight_questions_resolved(payload))
+        dynamic_fields = [{
+            "field_id": item["question_id"],
+            "question_id": item["question_id"],
+            "label": item["question"],
+        } for item in payload["mappings"]]
+        payload["dynamic_fields"] = copy.deepcopy(dynamic_fields)
+        payload["dynamic_form_metadata"] = {
+            "schema_version": 1,
+            "fingerprint": payload.get("metadata_fingerprint"),
+            "scope": {
+                "provider": payload.get("provider"),
+                "tenant": payload.get("tenant"),
+                "requisition": payload.get("requisition"),
+                "revision": 1,
+            },
+            "fields": copy.deepcopy(dynamic_fields),
+        }
+        self.assertTrue(preflight_questions_resolved(payload))
+        malformed = (
+            lambda candidate: candidate["mappings"][-1].update(
+                {"question": "Changed dynamic label"}),
+            lambda candidate: candidate["mappings"].pop(),
+            lambda candidate: candidate["dynamic_fields"][-1].update(
+                {"label": "Changed dynamic label"}),
+            lambda candidate: candidate["dynamic_fields"].pop(),
+            lambda candidate: candidate["dynamic_form_metadata"]["scope"].update(
+                {"tenant": "other"}),
+            lambda candidate: candidate["dynamic_form_metadata"].update({
+                "fields": candidate["dynamic_form_metadata"]["fields"][:-1],
+            }),
+            lambda candidate: candidate["mappings"][-1].update(
+                {"metadata_revision": 2}),
+            lambda candidate: candidate["mappings"][-1].pop("question_id") or
+            candidate["mappings"][-1].update({"field_id": "other-detail"}),
+        )
+        for mutate in malformed:
+            candidate = copy.deepcopy(payload)
+            mutate(candidate)
+            with self.subTest(candidate=candidate["mappings"][-1]):
+                self.assertFalse(preflight_questions_resolved(candidate))
 
     def test_field_classification_confidence_policy_is_fail_closed_and_consistent(self):
         self.assertEqual(

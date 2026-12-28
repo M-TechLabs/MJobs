@@ -26,6 +26,9 @@ PASS = "PASS"
 DEFAULT_MIN_FIELD_CLASSIFICATION_CONFIDENCE = 80.0
 _REVIEW_IDENTIFIER = re.compile(r"^[A-Za-z0-9_-]{1,80}$")
 _FINGERPRINT = re.compile(r"^[0-9a-f]{64}$")
+_PROFILE_PATH = re.compile(
+    r"^[A-Za-z0-9_-]{1,80}(?:\.[A-Za-z0-9_-]{1,80})?$",
+)
 _MAX_PREFLIGHT_ROWS = 200
 _MAX_QUESTION_LABEL = 300
 _MAPPING_REQUIREMENT_KEYS = (
@@ -75,6 +78,7 @@ _DOCUMENT_EVIDENCE_ALLOWED_KEYS = _DOCUMENT_EVIDENCE_REQUIRED_KEYS | frozenset({
 _DOCUMENT_KINDS = frozenset({"resume", "cover-letter"})
 _DOCUMENT_FILE_FORMATS = frozenset({"docx", "pdf", "txt"})
 _FIXTURE_DOCUMENT_TEMPLATE = "fixture"
+_APPLICATION_CONTEXT_VALUES = frozenset({"application_id"})
 UNRESOLVED_QUESTION_REASONS = frozenset({
     "UNMAPPED_REQUIRED_QUESTION",
     "UNEXPECTED_SENSITIVE_REQUIRED_QUESTION",
@@ -269,6 +273,188 @@ def _preflight_document_selection_valid(preflight: Mapping) -> bool:
     return seen_document_questions == document_questions
 
 
+def _preflight_requirement_values_valid(key: str, values: object) -> bool:
+    if (not isinstance(values, list)
+            or len(values) > 50
+            or any(not isinstance(value, str) for value in values)
+            or len(set(values)) != len(values)):
+        return False
+    if key in {"fact_ids", "answer_ids"}:
+        return all(_REVIEW_IDENTIFIER.fullmatch(value) for value in values)
+    if key == "profile_paths":
+        return all(_PROFILE_PATH.fullmatch(value) for value in values)
+    if key == "document_kinds":
+        return all(value in _DOCUMENT_KINDS for value in values)
+    if key == "application_context":
+        return all(value in _APPLICATION_CONTEXT_VALUES for value in values)
+    return False
+
+
+def _preflight_mapping_rows_valid(preflight: Mapping) -> bool:
+    """Validate present mapping rows without rejecting eligible extras.
+
+    Missing or empty mappings and a minimal document-only mapping list keep
+    legacy compatibility. Otherwise every row must use the bounded mapping
+    shape, canonical rows must match the ordinary-mock contract, complete
+    metadata must agree with the preflight scope, and reviewed dynamic or
+    attachment extras may add only valid non-contradictory requirement data.
+    """
+    mappings = preflight.get("mappings")
+    if not isinstance(mappings, list) or not mappings:
+        return True
+    expected_questions, _, expected_requirements = (
+        _ordinary_mock_confidence_contract()
+    )
+    expected_revision = 1
+    dynamic_metadata = preflight.get("dynamic_form_metadata")
+    if isinstance(dynamic_metadata, Mapping):
+        scope = dynamic_metadata.get("scope")
+        if isinstance(scope, Mapping):
+            revision = scope.get("revision")
+            if type(revision) is int and revision >= 1:
+                expected_revision = revision
+    identifiers = []
+    present_canonical = []
+    canonical_labels = {}
+    for question_id in expected_questions:
+        for label in _ORDINARY_MOCK_QUESTION_LABELS.get(question_id, ()):
+            canonical_labels.setdefault(label, set()).add(question_id)
+    for row in mappings:
+        if not isinstance(row, Mapping):
+            return False
+        if not set(row) <= _CONFIDENCE_MAPPING_KEYS:
+            return False
+        identifier = (
+            row.get("question_id")
+            if row.get("question_id") is not None
+            else row.get("field_id")
+        )
+        if (not isinstance(identifier, str)
+                or not _REVIEW_IDENTIFIER.fullmatch(identifier)
+                or identifier in identifiers):
+            return False
+        if ("field_id" in row and "question_id" in row
+                and row.get("field_id") != row.get("question_id")):
+            return False
+        label = row.get("question") if "question" in row else row.get("label")
+        if (not isinstance(label, str) or not label.strip()
+                or len(label) > _MAX_QUESTION_LABEL):
+            return False
+        if (identifier in expected_questions
+                and label not in _ORDINARY_MOCK_QUESTION_LABELS.get(identifier, ())):
+            return False
+        requirements = {}
+        for key in _MAPPING_REQUIREMENT_KEYS:
+            values = row.get(key, [])
+            if not _preflight_requirement_values_valid(key, values):
+                return False
+            requirements[key] = values
+        metadata_keys = set(row) & _CONFIDENCE_MAPPING_REVISION_KEYS
+        if metadata_keys:
+            if metadata_keys != _CONFIDENCE_MAPPING_REVISION_KEYS:
+                return False
+            if (row.get("metadata_provider") != preflight.get("provider")
+                    or row.get("metadata_tenant") != preflight.get("tenant")
+                    or row.get("metadata_requisition") != preflight.get("requisition")
+                    or type(row.get("metadata_revision")) is not int
+                    or row.get("metadata_revision") != expected_revision):
+                return False
+        if identifier in expected_questions:
+            if requirements != expected_requirements.get(identifier):
+                return False
+            present_canonical.append(identifier)
+        elif any(requirements.values()):
+            matching_canonical = canonical_labels.get(label, set())
+            if len(matching_canonical) == 1:
+                canonical_id = next(iter(matching_canonical))
+                if requirements != expected_requirements.get(canonical_id):
+                    return False
+        elif label in canonical_labels and "dynamic_form_metadata" not in preflight:
+            return False
+        identifiers.append(identifier)
+    non_document_canonical = [
+        identifier for identifier in present_canonical
+        if identifier not in {"resume", "cover-letter"}
+    ]
+    if non_document_canonical:
+        extras = [
+            identifier for identifier in identifiers
+            if identifier not in expected_questions
+        ]
+        missing = set(expected_questions) - set(present_canonical)
+        if missing == {"region"} and extras:
+            expected_order = tuple(
+                identifier for identifier in _ORDINARY_MOCK_QUESTION_ORDER
+                if identifier != "region"
+            )
+            if tuple(present_canonical) != expected_order:
+                return False
+        elif (set(present_canonical) != expected_questions
+              or tuple(present_canonical) != _ORDINARY_MOCK_QUESTION_ORDER):
+            return False
+    if not _preflight_dynamic_row_binding_valid(preflight, set(identifiers)):
+        return False
+    return True
+
+
+def _preflight_dynamic_row_binding_valid(
+        preflight: Mapping, mapping_ids: set[str]) -> bool:
+    """Keep reviewed dynamic rows and their stored metadata non-contradictory."""
+    has_dynamic_fields = "dynamic_fields" in preflight
+    metadata = preflight.get("dynamic_form_metadata")
+    if not has_dynamic_fields and metadata is None:
+        return True
+    field_rows = None
+    if metadata is not None:
+        if not isinstance(metadata, Mapping):
+            return False
+        scope = metadata.get("scope")
+        if (not isinstance(scope, Mapping)
+                or scope.get("provider") != preflight.get("provider")
+                or scope.get("tenant") != preflight.get("tenant")
+                or scope.get("requisition") != preflight.get("requisition")
+                or type(scope.get("revision")) is not int
+                or scope.get("revision") < 1):
+            return False
+        field_rows = metadata.get("fields")
+        if not isinstance(field_rows, list) or not field_rows:
+            return False
+    if has_dynamic_fields:
+        dynamic_fields = preflight.get("dynamic_fields")
+        if not isinstance(dynamic_fields, list) or not dynamic_fields:
+            return False
+        if field_rows is not None and field_rows != dynamic_fields:
+            return False
+        field_rows = dynamic_fields
+    field_labels = {}
+    for field in field_rows:
+        if not isinstance(field, Mapping):
+            return False
+        field_id = field.get("field_id")
+        if (not isinstance(field_id, str)
+                or not _REVIEW_IDENTIFIER.fullmatch(field_id)
+                or field_id in field_labels):
+            return False
+        if ("question_id" in field and field.get("question_id") != field_id):
+            return False
+        label = field.get("label")
+        if not isinstance(label, str) or not label.strip():
+            return False
+        field_labels[field_id] = label
+    if set(field_labels) != mapping_ids:
+        return False
+    for row in preflight.get("mappings", []):
+        identifier = (
+            row.get("question_id")
+            if row.get("question_id") is not None
+            else row.get("field_id")
+        )
+        label = row.get("question") if "question" in row else row.get("label")
+        if field_labels.get(identifier) != label:
+            return False
+    return True
+
+
 def preflight_questions_resolved(preflight: object) -> bool:
     """Return True only for a complete PASS preflight with no unresolved gate.
 
@@ -288,6 +474,8 @@ def preflight_questions_resolved(preflight: object) -> bool:
     if "mappings" in preflight and not _preflight_mappings_valid(preflight["mappings"]):
         return False
     if not _preflight_document_selection_valid(preflight):
+        return False
+    if not _preflight_mapping_rows_valid(preflight):
         return False
     if ("mappings" in preflight
             and isinstance(preflight["mappings"], list)
