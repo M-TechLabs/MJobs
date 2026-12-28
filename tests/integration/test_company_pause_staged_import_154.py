@@ -9,6 +9,7 @@ from sqlalchemy import func, select
 
 from packages.persistence import models as m
 from packages.persistence.store import Store
+from services.company_discovery.sources import set_company_source_enabled
 from services.discovery.pause import (
     COMPANY_PAUSED_CODE,
     company_pause_state,
@@ -214,6 +215,157 @@ class CompanyPauseStagedImport154Tests(unittest.TestCase):
         replay = self.worker._execute()
         self.assertEqual(replay["status"], "ALREADY_CLAIMED_OR_CAPACITY")
         _, _, replay_counts = self._snapshot(reopened)
+        self.assertEqual(replay_counts, final_counts)
+
+    def test_resumed_staged_import_refuses_paused_source_and_preserves_identity(self):
+        before_op, before_request, _ = self._snapshot()
+        identity = {
+            "operation_id": before_op["id"],
+            "params": deepcopy(before_op["params"]),
+            "request_id": before_request["id"],
+            "request_company_id": before_request["company_id"],
+            "request_operation_id": before_request["operation_id"],
+            "request_revision": before_request["revision"],
+            "pending_intent": deepcopy(before_request["domain_evidence"][0]),
+        }
+        original_board = self.worker._greenhouse_board
+        paused = {"done": False, "revision": None}
+
+        def pause_during_import(worker, suffix, params=None):
+            response = original_board(suffix, params)
+            if not paused["done"]:
+                paused["done"] = True
+                paused["revision"] = pause_company(
+                    self.store, self.company_id,
+                    reason="Pause staged company import", expected_revision=0,
+                )["revision"]
+            return response
+
+        self.worker._greenhouse_board = types.MethodType(pause_during_import, self.worker)
+        self.addCleanup(setattr, self.worker, "_greenhouse_board", original_board)
+        first = self.worker._execute()
+        self.assertTrue(paused["done"], first)
+        self.assertEqual(first["status"], "PAUSED", first)
+
+        staged_op, staged_request, staged_counts = self._snapshot()
+        self.assertEqual(staged_op["state"], "QUEUED")
+        self.assertEqual(staged_op["attempt_count"], 1)
+        self.assertEqual(staged_op["retry_count"], 0)
+        self.assertEqual(staged_request["authorization"], "AGGREGATOR_BOOTSTRAP_VERIFIED")
+        staged_evidence = deepcopy(staged_request["domain_evidence"])
+        with self.store.engine.connect() as connection:
+            staged_source = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.company_id == self.company_id,
+                m.company_sources.c.provider == "greenhouse",
+            )).mappings().one())
+        self.assertTrue(staged_source["enabled"])
+        origin_source_id = identity["pending_intent"]["binding"]["company_source_id"]
+        self.assertNotEqual(staged_source["id"], origin_source_id)
+
+        # Restart, apply an explicit source pause independent of the company pause,
+        # then resume the company. The ordinary staged-import resume must still refuse.
+        url = self.store.url
+        self.store.engine.dispose()
+        reopened = Store(url)
+        self.worker.case.store = reopened
+        self.store = reopened
+        set_company_source_enabled(reopened, staged_source["id"], enabled=False)
+        with reopened.engine.connect() as connection:
+            state = company_pause_state(connection, self.company_id)
+        resume_company(
+            reopened, self.company_id,
+            reason="Resume company with paused source", expected_revision=state["revision"],
+        )
+        # The originating source pause also refuses ordinary resume without
+        # consuming an attempt or changing request/source/retry identity.
+        set_company_source_enabled(reopened, origin_source_id, enabled=False)
+        origin_refused = self.worker._execute()
+        self.assertEqual(origin_refused["status"], "PAUSED", origin_refused)
+        self.assertEqual(origin_refused["error"], "SOURCE_PAUSED", origin_refused)
+        origin_op, origin_request, origin_counts = self._snapshot(reopened)
+        self.assertEqual(
+            (origin_op["state"], origin_op["error"], origin_op["attempt_count"],
+             origin_op["retry_count"]),
+            ("QUEUED", COMPANY_PAUSED_CODE, 1, 0),
+        )
+        self.assertEqual(origin_op["params"], identity["params"])
+        self.assertEqual(origin_request["domain_evidence"], staged_evidence)
+        self.assertEqual(origin_counts, staged_counts)
+        self.assertIsNone(claim(reopened, self.operation_id))
+        set_company_source_enabled(reopened, origin_source_id, enabled=True)
+
+        # An explicit pause on the staged enrolled source refuses the same way.
+        set_company_source_enabled(reopened, staged_source["id"], enabled=False)
+        refused = self.worker._execute()
+        self.assertEqual(refused["status"], "PAUSED", refused)
+        self.assertEqual(refused["error"], "SOURCE_PAUSED", refused)
+        refused_op, refused_request, refused_counts = self._snapshot(reopened)
+        self.assertEqual(
+            (refused_op["state"], refused_op["error"], refused_op["attempt_count"],
+             refused_op["retry_count"]),
+            ("QUEUED", COMPANY_PAUSED_CODE, 1, 0),
+        )
+        self.assertEqual(refused_op["recovery_metadata"], {"action": "RESUME"})
+        self.assertIsNone(refused_op["next_attempt_at"])
+        self.assertIsNone(refused_op["lease_expires_at"])
+        self.assertEqual(refused_op["params"], identity["params"])
+        self.assertEqual(refused_request["id"], identity["request_id"])
+        self.assertEqual(refused_request["company_id"], identity["request_company_id"])
+        self.assertEqual(refused_request["operation_id"], identity["request_operation_id"])
+        self.assertEqual(refused_request["revision"], identity["request_revision"])
+        self.assertEqual(refused_request["authorization"], "AGGREGATOR_BOOTSTRAP_VERIFIED")
+        self.assertEqual(refused_request["domain_evidence"], staged_evidence)
+        self.assertEqual(refused_counts, staged_counts)
+        with reopened.engine.connect() as connection:
+            source_after_refusal = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == staged_source["id"],
+            )).mappings().one())
+        self.assertFalse(source_after_refusal["enabled"])
+        self.assertIsNone(claim(reopened, self.operation_id))
+
+        # A second restart keeps the refused operation, request and retry identity.
+        reopened.engine.dispose()
+        restarted = Store(url)
+        self.worker.case.store = restarted
+        self.store = restarted
+        restarted_op, restarted_request, restarted_counts = self._snapshot(restarted)
+        self.assertEqual(restarted_op["params"], identity["params"])
+        self.assertEqual(restarted_op["state"], "QUEUED")
+        self.assertEqual(restarted_op["attempt_count"], 1)
+        self.assertEqual(restarted_op["retry_count"], 0)
+        self.assertEqual(restarted_request["domain_evidence"], staged_evidence)
+        self.assertEqual(restarted_counts, staged_counts)
+
+        # Source resume releases the ordinary resume with the same identity.
+        set_company_source_enabled(restarted, staged_source["id"], enabled=True)
+        completed = self.worker._execute()
+        self.assertEqual(completed["status"], "COMPLETED", completed)
+        final_op, final_request, final_counts = self._snapshot(restarted)
+        self.assertEqual(
+            (final_op["state"], final_op["error"], final_op["attempt_count"],
+             final_op["retry_count"]),
+            ("COMPLETED", None, 2, 0),
+        )
+        self.assertEqual(final_op["params"], identity["params"])
+        self.assertEqual(final_request["id"], identity["request_id"])
+        self.assertEqual(final_request["company_id"], identity["request_company_id"])
+        self.assertEqual(final_request["operation_id"], identity["request_operation_id"])
+        self.assertEqual(final_request["authorization"], "AGGREGATOR_BOOTSTRAP_VERIFIED")
+        self.assertEqual(final_request["domain_evidence"][0], identity["pending_intent"])
+        self.assertEqual(final_counts["domains"], staged_counts["domains"])
+        self.assertEqual(final_counts["sources"], staged_counts["sources"])
+        self.assertEqual(final_counts["jobs"], staged_counts["jobs"])
+        self.assertEqual(final_counts["postings"], staged_counts["postings"] + 1)
+        self.assertEqual(final_counts["observations"], staged_counts["observations"] + 1)
+        with restarted.engine.connect() as connection:
+            resumed_source = dict(connection.execute(select(m.company_sources).where(
+                m.company_sources.c.id == staged_source["id"],
+            )).mappings().one())
+        self.assertTrue(resumed_source["enabled"])
+        self.assertEqual(resumed_source["tenant"], "acme")
+        replay = self.worker._execute()
+        self.assertEqual(replay["status"], "ALREADY_CLAIMED_OR_CAPACITY")
+        _, _, replay_counts = self._snapshot(restarted)
         self.assertEqual(replay_counts, final_counts)
 
 
