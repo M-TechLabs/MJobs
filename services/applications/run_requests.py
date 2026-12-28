@@ -103,6 +103,25 @@ def current_input_snapshot(connection, application, *, submit):
     return input_snapshot(application, route, documents, submit=submit, supporting_documents=supporting)
 
 
+def current_supporting_eligibility(connection, application):
+    """Check only current supporting-selection eligibility for legacy runs."""
+    from services.applications.supporting_documents import (
+        SupportingDocumentError, selection_snapshot,
+    )
+    try:
+        selection, _items = selection_snapshot(
+            connection, application["profile_id"], application["id"],
+        )
+    except SupportingDocumentError as error:
+        if error.code == "SUPPORTING_DOCUMENT_SCOPE_MISMATCH":
+            raise AttemptConflict("APPLICATION_RUN_SUPPORTING_SCOPE_MISMATCH") from None
+        if error.code == "SUPPORTING_DOCUMENT_UNAVAILABLE":
+            raise AttemptConflict("APPLICATION_RUN_SUPPORTING_UNAVAILABLE") from None
+        raise AttemptConflict("APPLICATION_RUN_INPUT_CHANGED") from None
+    if selection["unavailable_revision_ids"]:
+        raise AttemptConflict("APPLICATION_RUN_SUPPORTING_UNAVAILABLE")
+
+
 def intervention_run_blocker(application, params):
     """Keep challenge-state run intents fresh, dry-run-only, and non-legacy."""
     if application.get("state") != "USER_INTERVENTION_REQUIRED":
@@ -219,7 +238,7 @@ def _validate_inputs(connection, operation, application):
         # Legacy requests remain readable and keep their original outbox
         # identity, but file-upload admission still fails closed if a current
         # supporting-document selection is archived, revoked or scope-drifted.
-        current_input_snapshot(connection, application, submit=params.get("submit", False))
+        current_supporting_eligibility(connection, application)
         return
     if type(params["run_contract_version"]) is not int or params["run_contract_version"] != 1:
         raise AttemptConflict("APPLICATION_RUN_CONTRACT_UNSUPPORTED")

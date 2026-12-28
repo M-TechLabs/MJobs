@@ -3905,7 +3905,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
         from services.applications.attempt_history import AttemptConflict
         from services.applications.automation_mode_gate import automation_mode_blocker
         from services.applications.run_requests import (
-            current_input_snapshot,
+            current_supporting_eligibility,
             intervention_run_blocker,
             queue_mock_run,
             reject_ashby_mock_submit,
@@ -3930,7 +3930,7 @@ def create_app(store, mock_origin, output_dir, redis_url="redis://127.0.0.1:6379
                     require_application_unpaused(
                         connection, profile_id, application_id, lock=True,
                     )
-                    current_input_snapshot(connection, application, submit=value.submit)
+                    current_supporting_eligibility(connection, application)
                     blocker = automation_mode_blocker(
                         connection, application_id, submit=value.submit)
                     if blocker:
