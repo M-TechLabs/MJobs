@@ -2259,6 +2259,261 @@ def test_paused_postgresql_handoff_resumes_in_fresh_process(
             admin.dispose()
 
 
+@pytest.mark.skipif(
+    not POSTGRES_URL,
+    reason=(
+        "Set MJOBS_TEST_POSTGRES_URL to an explicitly disposable loopback "
+        "mjobs_test database"
+    ),
+)
+def test_postgresql_overlapping_successor_scoped_replay_and_cancel_before_ack(
+        tmp_path, monkeypatch):
+    _SeededHandoffAdapter.search_calls = 0
+    base = disposable_url(POSTGRES_URL)
+    admin, schema, url = _postgres_schema_scoped_url(base)
+    stores = []
+    threads = []
+    events = []
+    try:
+        monkeypatch.setenv("MJOBS_DATABASE_URL", url)
+        monkeypatch.setenv("MJOBS_OPERATION_MODE", "FIXTURE")
+        monkeypatch.setenv("MJOBS_MOCK_ORIGIN", "http://127.0.0.1:1")
+        monkeypatch.setenv("MJOBS_OUTPUT_DIR", str(tmp_path / "outputs"))
+        registry = SourceAdapterRegistry((
+            ("fixture_handoff", _SeededHandoffAdapter),
+        ))
+        store, _source_id = _seed_workspace(url, registry)
+        stores.append(store)
+        tick = scheduler_tick(store, Mock())
+        operation_id = next(
+            row["operation_id"]
+            for row in tick["saved_searches"]["scheduled"]
+            if row["search_profile_id"] == "handoff-search"
+        )
+        original_consume = tasks_module.consume_match_handoff
+        paused_state = {"done": False}
+
+        def pause_during_matching(store_arg, handoff_id, **kwargs):
+            if not paused_state["done"]:
+                paused_state["done"] = True
+                with store_arg.engine.begin() as connection:
+                    connection.execute(update(m.search_profiles).where(
+                        m.search_profiles.c.id == "handoff-search",
+                    ).values(enabled=False))
+            return original_consume(store_arg, handoff_id, **kwargs)
+
+        with patch.object(
+                tasks_module, "consume_match_handoff",
+                side_effect=pause_during_matching):
+            first = tasks_module.execute_operation(
+                operation_id, source_registry=registry,
+            )
+        assert first["status"] == "PAUSED", first
+        handoff = find_operation_match_handoff(store, operation_id)
+        assert handoff is not None and handoff["state"] == "PENDING"
+        with store.engine.connect() as connection:
+            sales_job_id = connection.execute(select(m.jobs.c.id).where(
+                m.jobs.c.title == "Synthetic Sales Representative",
+            )).scalar_one()
+        staged_version = handoff["profile_version"]
+        overlap_job_id, unaffected_job_id = handoff["job_ids"]
+        store.engine.dispose()
+
+        main_store = Store(url)
+        stores.append(main_store)
+        with main_store.engine.begin() as connection:
+            connection.execute(update(m.search_profiles).where(
+                m.search_profiles.c.id == "handoff-search",
+            ).values(enabled=True))
+        claimed = claim(main_store, operation_id)
+        assert claimed is not None and claimed["state"] == "RUNNING"
+        assert claimed["attempt_count"] == 2
+        original_recalculate = tasks_module.recalculate
+        old_entered = threading.Event()
+        old_resume = threading.Event()
+        events.extend((old_entered, old_resume))
+
+        def old_fenced_recalculate(store_arg, profile_id, *args, **kwargs):
+            original_recalculate(
+                store_arg, profile_id, *args, **kwargs,
+            )
+            old_entered.set()
+            if not old_resume.wait(15):
+                raise TimeoutError("test did not release old PG attempt")
+            raise RuntimeError(
+                "synthetic old attempt interruption after matching commit",
+            )
+
+        old_store = Store(url)
+        stores.append(old_store)
+        old_result = {}
+
+        def run_old_attempt():
+            try:
+                old_result["value"] = consume_match_handoff(
+                    old_store, handoff["handoff_id"],
+                    operation_attempt=claimed["attempt_count"],
+                    recalculate_fn=old_fenced_recalculate,
+                )
+            except RuntimeError as failure:
+                old_result["error"] = failure
+
+        old_thread = threading.Thread(target=run_old_attempt, daemon=True)
+        threads.append(old_thread)
+        old_thread.start()
+        assert old_entered.wait(15), "old PG attempt did not commit matching"
+        a_rows = {
+            row["job_id"]: row for row in _match_rows(main_store)
+            if row["job_id"] in {overlap_job_id, unaffected_job_id}
+        }
+        assert set(a_rows) == {overlap_job_id, unaffected_job_id}
+        with main_store.engine.begin() as connection:
+            other = stage_match_handoff(
+                connection,
+                operation_id="pg-overlapping-successor-operation",
+                profile_id="fixture",
+                profile_version=staged_version,
+                source_id="pg-overlapping-source",
+                search_profile_id="pg-overlapping-search",
+                scoring_criteria={
+                    "include_titles": ["Engineer"],
+                    "remote": "ANY",
+                    "role_scoring_profile": {
+                        "id": "pg-successor-overlap-profile",
+                        "version": "synthetic-v1",
+                        "schema_version": 1,
+                        "role_family": "Systems",
+                        "weights": {"skills": 100},
+                        "thresholds": {},
+                    },
+                },
+                job_ids=[overlap_job_id],
+                collection_summary=deepcopy(handoff["collection_summary"]),
+            )
+        other_result = consume_match_handoff(main_store, other["handoff_id"])
+        assert other_result["state"] == "CONSUMED"
+        successor_row = next(
+            row for row in _match_rows(main_store)
+            if row["job_id"] == overlap_job_id
+        )
+        assert (
+            successor_row["score"] != a_rows[overlap_job_id]["score"]
+            or successor_row["components"]
+            != a_rows[overlap_job_id]["components"]
+        )
+        old_resume.set()
+        old_thread.join(15)
+        assert not old_thread.is_alive(), "old PG attempt did not finish"
+        assert isinstance(old_result.get("error"), RuntimeError), old_result
+        assert read_match_handoff(main_store, handoff["handoff_id"])["state"] == (
+            "PENDING"
+        )
+        with main_store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == operation_id,
+            ).values(lease_expires_at="2000-01-01T00:00:00+00:00"))
+        assert recover_expired(main_store) == 1
+        replacement = claim(main_store, operation_id)
+        assert replacement is not None and replacement["state"] == "RUNNING"
+        assert replacement["attempt_count"] == 3
+        scoped_entered = threading.Event()
+        scoped_resume = threading.Event()
+        events.extend((scoped_entered, scoped_resume))
+        calls = []
+
+        def replacement_fenced_recalculate(
+                store_arg, profile_id, *args, **kwargs):
+            calls.append(list(kwargs.get("candidate_job_ids") or []))
+            result = original_recalculate(
+                store_arg, profile_id, *args, **kwargs,
+            )
+            scoped_entered.set()
+            if not scoped_resume.wait(15):
+                raise TimeoutError("test did not release replacement PG attempt")
+            return result
+
+        replacement_store = Store(url)
+        stores.append(replacement_store)
+        replacement_result = {}
+
+        def run_replacement_attempt():
+            try:
+                replacement_result["value"] = consume_match_handoff(
+                    replacement_store, handoff["handoff_id"],
+                    operation_attempt=replacement["attempt_count"],
+                    recalculate_fn=replacement_fenced_recalculate,
+                )
+            except ValueError as failure:
+                replacement_result["error"] = failure
+
+        replacement_thread = threading.Thread(
+            target=run_replacement_attempt, daemon=True,
+        )
+        threads.append(replacement_thread)
+        replacement_thread.start()
+        assert scoped_entered.wait(15), (
+            "replacement PG scoped recalc did not finish"
+        )
+        cancelled = request_cancel(main_store, operation_id)
+        assert cancelled["cancel_requested"] is True
+        scoped_resume.set()
+        replacement_thread.join(15)
+        assert not replacement_thread.is_alive(), (
+            "replacement PG attempt did not finish"
+        )
+        assert isinstance(replacement_result.get("error"), ValueError), (
+            replacement_result,
+        )
+        assert str(replacement_result["error"]) == "MATCH_HANDOFF_CUTOFF"
+        assert calls == [[overlap_job_id]]
+        assert read_match_handoff(main_store, handoff["handoff_id"])["state"] == (
+            "PENDING"
+        )
+        assert _consumed_events(main_store, operation_id) == []
+        rows = {
+            row["job_id"]: row for row in _match_rows(main_store)
+            if row["job_id"] in {overlap_job_id, unaffected_job_id}
+        }
+        assert rows[overlap_job_id]["score"] == a_rows[overlap_job_id]["score"]
+        assert (
+            rows[overlap_job_id]["components"]
+            == a_rows[overlap_job_id]["components"]
+        )
+        assert rows[unaffected_job_id]["components"] == (
+            a_rows[unaffected_job_id]["components"]
+        )
+        assert any(
+            row["job_id"] == sales_job_id for row in _match_rows(main_store)
+        )
+        with main_store.engine.connect() as connection:
+            operation = dict(connection.execute(select(m.operations).where(
+                m.operations.c.id == operation_id,
+            )).mappings().one())
+        assert operation["state"] == "RUNNING"
+        assert operation["cancel_requested"] is True
+        assert operation["attempt_count"] == 3
+        with pytest.raises(ValueError) as stale_ownership:
+            consume_match_handoff(
+                main_store, handoff["handoff_id"],
+                operation_attempt=claimed["attempt_count"],
+            )
+        assert str(stale_ownership.value) == "MATCH_HANDOFF_CUTOFF"
+        assert _SeededHandoffAdapter.search_calls == 1
+    finally:
+        for event in events:
+            event.set()
+        for thread in threads:
+            if thread.is_alive():
+                thread.join(15)
+        for owned in stores:
+            owned.engine.dispose()
+        try:
+            with admin.begin() as connection:
+                connection.execute(text(f'DROP SCHEMA "{schema}" CASCADE'))
+        finally:
+            admin.dispose()
+
+
 if __name__ == "__main__":
     if len(sys.argv) != 3:
         raise SystemExit("usage: test_pipeline_match_handoff_156 MODE OPERATION_ID")
