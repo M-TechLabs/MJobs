@@ -1,10 +1,79 @@
 # Acceptance evidence: #465 / MJ-REF-054 Application Kit
 
-## 2026-12-28 partial selected-artifact readback continuation (current record)
+## 2026-12-28 regenerated invalid kit artifact continuation (current record)
 
 This section supersedes the prior candidate sections below as the current
 candidate record while preserving their tested revisions and history. Canonical
 ready PR #2350 now carries exact tested source revision
+`092a5992658b0e779a6b3a50c673c029e91b814d` (tree
+`d51020cd4a4bda7471e67b1046a5fbf1b0412996`) on `MulattoTech/sweep-1255-465`,
+following prior head `bceb7d49610a2c2b75b05e2fe69711981e149c12`. Live main
+`fd49c00a234553d2323cedbd53c5517cadf2f7a0` merged cleanly in projection tree
+`d4a35daa411cea0eb749dd5b274c46e54c7398b5`.
+
+This kit-local continuation advances reopened kit preparation after a formerly
+selected artifact becomes invalid:
+
+- Persisted-manifest preparation still strictly verifies signed identity,
+  profile/job lineage and artifact key structure, then keeps any artifact-level
+  invalid names. When the candidate manifest is itself strict-valid and
+  bound-resolves every formerly invalid artifact to a non-missing verified
+  artifact, preparation appends a new immutable manifest version. Identity
+  tampering, malformed document digests and any candidate that leaves a
+  formerly invalid artifact missing/invalid remain `409
+  APPLICATION_KIT_MANIFEST_CHANGED` with no append; an invalid latest manifest
+  is never returned as an idempotent success.
+- Old invalid versions remain immutable and partial-readback readable with
+  unchanged still-valid selected artifacts, non-normalized invalid entries and
+  strict invalid-follow-up download refusal. Regenerated versions preserve
+  still-valid selected artifacts/lineage and follow-up gating: follow-up
+  downloads for old and new versions return exact bytes before job change and
+  `409 APPLICATION_KIT_FOLLOW_UP_CHANGED` afterwards. Preparation never
+  authorizes submission or sending.
+- The kit-local UI consumes the regenerated 200 manifest response, replaces the
+  partial invalid readback with the new version, clears the integrity-check
+  marker, enables exact downloads from the regenerated version, and retains
+  unsubmitted reviewed-answer question/answer text and reviewed state.
+- Baseline reproduction failed before the fix: the new SQLite reopened
+  reviewed-answer regeneration test returned `409` instead of `200`. Existing
+  manifest route/binding/PostgreSQL safety tests were advanced to verify
+  regeneration success only with strict-valid bound resolution while keeping
+  identity tamper, malformed digest and unresolved/missing artifact refusals;
+  the mounted browser partial-refusal test now uses an unresolvable malformed
+  cover digest, and new web plus mounted browser regeneration regressions were
+  added.
+
+Exact-head commands and results on
+`092a5992658b0e779a6b3a50c673c029e91b814d`:
+
+| Command | Result |
+| --- | --- |
+| Lock-matched Python preflight (`prepare-worker-python.ps1`, exact expected head) | PASS: isolated Python 3.12.10, `pip check` clean |
+| Focused kit pytest (11 files, including new regeneration regression and advanced route/binding safety tests) | 63 passed in 67.30s |
+| Targeted web Vitest (5 kit files + `application-answer-matching-root-retry.test.tsx`) | 6 files / 67 tests passed in 31.11s |
+| `npm --prefix apps/web run build` | PASS in 420 ms; typecheck + Vite; `dist/assets/index-D6XKLzkD.js` 1,842.52 kB; existing chunk advisory only |
+| Affected state-machine/preview regression | 37 passed, 620 subtests passed in 14.09s |
+| Mounted headless Chromium under named slot lease (11 tests including reopened partial refusal and reopened reviewed-answer regeneration with retained edits/lineage/follow-up gating) | 11 passed in 100.67s; slot-1 claimed at 2026-12-28T14:20:01Z and released with exit 0; loopback-only synthetic SQLite; screenshot dir unset; no containers/Redis/live provider |
+| Guarded disposable PostgreSQL 17 (`python -m tools.dev_fixture_guard run --profile postgres --ttl-minutes 5 -- .venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_kit_manifest_postgres_465.py`) | 4 passed, 6 subtests passed in 9.64s; fixture `mjobs-fixture-e1dd338ec9bf`, container `487191ecda005bfb52c5c64d807c01051af7b5b13ebec7b9b96d063b0e6632aa`, image `sha256:d74eeac9a635390a49bc21bd49fccd973de707e2a53a76ac49b552b8712ec46f` on `127.0.0.1:35871`; disposed; guard audit exit 0 and empty |
+| Catalogue, progress validate, progress_dashboard check, `git diff --check`, `commit_provenance --commit 092a59926` | PASS / PASS / CURRENT / PASS / PASS (6 source files) |
+
+Details and receipts: `docs/evidence/2026-12-28-mj-ref-054-regenerated-artifact-lineage.json`.
+Owned only kit-local service/test paths (`services/applications/kit_manifest.py`,
+kit-local web test and 465 unit/integration/browser tests plus this evidence);
+no #148 generator, #1 readback, supporting-documents, shared endpoint,
+source-graph or unrelated inherited path changed. Named holds #2299, #2269,
+#2019 and #2205 remain untouched at their observed heads and the PR #2205
+ordering boundary was preserved. Hosted CI / PR secret scan, fresh independent
+non-author exact GO, audit-go/queue/auto-merge and issue #465 closure remain
+Lead/owner gates; external submission stays OFF and full/Redis/RQ/live-provider
+checks remain NOT_RUN. Prior 2026-12-28 partial readback, manifest-version
+concurrency, reviewed-answer ownership and 2026-12-27 chronology sections
+below remain as superseded historical candidate records.
+
+## Prior partial selected-artifact readback continuation (2026-12-28, superseded as current record)
+
+This section records the prior continuation and supersedes the earlier
+candidate sections below. Canonical ready PR #2350 carried exact tested source revision
 `7cd6be28a4a1b6d6ee1ab6f97e18b78a51e9ca15` (tree
 `3635467df78b703792dc6bf86e401b7bb5e68760`) on `MulattoTech/sweep-1255-465`,
 following prior head `5f2135ed85f4233552f4327f81a00f4574d43372`.
