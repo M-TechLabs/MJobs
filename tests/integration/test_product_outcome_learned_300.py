@@ -168,6 +168,47 @@ class LearnedProductOutcomeReadbackTests(unittest.TestCase):
              "Match feedback recorded: wrong location"],
         )
 
+    def test_feedback_snapshot_write_path_filters_private_labels_and_replay_is_stable(self):
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(
+                m.jobs.c.id == self.job["id"]).values(
+                title="Bearer private-title-token "))
+            connection.execute(m.companies.update().where(
+                m.companies.c.id == self.job["company_id"]).values(
+                name="https://private.example/company"))
+        feedback = record_feedback(
+            self.store, "fixture", self.job["id"], "BAD_COMPANY",
+            "private-label-feedback-write")
+        first = apply_feedback_preference(
+            self.store, "fixture", feedback["feedback"]["id"],
+            "company", "decrease", "private-label-preference-write")
+        with self.store.engine.begin() as connection:
+            connection.execute(m.jobs.update().where(
+                m.jobs.c.id == self.job["id"]).values(title="Renamed safely"))
+        replay_feedback = record_feedback(
+            self.store, "fixture", self.job["id"], "BAD_COMPANY",
+            "private-label-feedback-write")
+        replay_preference = apply_feedback_preference(
+            self.store, "fixture", feedback["feedback"]["id"],
+            "company", "decrease", "private-label-preference-write")
+        self.assertTrue(replay_feedback["replayed"])
+        self.assertTrue(replay_preference["replayed"])
+        self.assertEqual(replay_preference["preference"], first["preference"])
+
+        history = self.client.get("/profiles/fixture/audit-history")
+        self.assertEqual(history.status_code, 200, history.text)
+        events = [event for event in history.json()["events"]
+                  if event["type"] in {"MATCH_FEEDBACK", "MATCH_PREFERENCE_APPLIED"}]
+        self.assertEqual(len(events), 2)
+        for event in events:
+            self.assertEqual(event["subject"], "Details withheld")
+            self.assertEqual(event["company"], "")
+        for secret in (
+            "private-title-token", "private.example", "private-label-feedback-write",
+            "private-label-preference-write",
+        ):
+            self.assertNotIn(secret, history.text)
+
 
 if __name__ == "__main__":
     unittest.main()

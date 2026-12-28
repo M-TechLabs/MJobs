@@ -43,15 +43,36 @@ export type OperationProgressProps = {
 };
 
 const OPERATION_TYPES: Record<string, string> = {
+  AI_EVALUATE: 'AI evaluation',
+  AI_EVALUATE_QUEUED: 'AI evaluation',
   APPLY_MOCK: 'Mock application',
+  APPLICATION_DRY_RUN: 'Application dry run',
+  APPLICATION_FORM_REVIEW: 'Application form review',
   BACKUP: 'Backup',
+  BROWSER_COLLECTION_DIAGNOSTIC: 'Browser collection diagnostic',
   COMPANY_DISCOVER: 'Company discovery',
+  COMPANY_SOURCE_REFRESH: 'Company source refresh',
+  DEDUPE_JOB: 'Duplicate grouping',
+  DISCOVER_COMPANY: 'Company discovery',
   DISCOVER: 'Discovery',
   DOCUMENT_GENERATE: 'Document generation',
   DOCUMENT_GENERATION: 'Document generation',
+  ENUMERATE_COMPANY: 'Employer openings',
+  GENERATE_COVER_LETTER: 'Cover letter generation',
+  GENERATE_RESUME: 'Resume generation',
+  MANUAL_AUTH: 'Manual sign-in',
+  PARSE_JOB: 'Job parsing',
   PREPARE: 'Document preparation',
+  PREPARE_APPLICATION: 'Application preparation',
   RESTORE: 'Restore',
   RESUME_EXTRACT: 'Resume extraction',
+  RESUME_EXTRACT_QUEUED: 'Resume extraction',
+  SCORE_JOB: 'Job scoring',
+  SEARCH_SOURCE: 'Source search',
+  SUBMIT_APPLICATION: 'Application submission',
+  UPLOADED_RESUME_COMPARE: 'Resume comparison',
+  UPLOADED_RESUME_COMPARE_QUEUED: 'Resume comparison',
+  VALIDATE_COMPANY_SOURCE: 'Company source validation',
 };
 
 const STATES: Record<string, { label: string; tone: 'normal' | 'success' | 'attention' }> = {
@@ -59,6 +80,7 @@ const STATES: Record<string, { label: string; tone: 'normal' | 'success' | 'atte
   CANCELLED: { label: 'Cancelled', tone: 'normal' },
   COMPLETED: { label: 'Completed', tone: 'success' },
   DEAD_LETTERED: { label: 'Needs attention', tone: 'attention' },
+  DISCARDED: { label: 'Discarded', tone: 'normal' },
   FAILED: { label: 'Failed', tone: 'attention' },
   QUEUED: { label: 'Queued', tone: 'normal' },
   RECOVERED: { label: 'Recovered', tone: 'success' },
@@ -97,9 +119,17 @@ const ERROR_SUMMARIES: Record<string, string> = {
 
 const SAFE_STEPS: Record<string, string> = {
   COMPLETED: 'Completed',
+  DETECT_FORM: 'Detecting application form',
+  EVALUATING_CANDIDATES: 'Evaluating candidates',
   FETCHING_POSTINGS: 'Fetching postings',
+  FETCH_SOURCE: 'Fetching source',
+  FILL_CONTACT: 'Filling contact details',
   FINALIZING: 'Finalizing',
+  MANUAL_AUTH_NAVIGATE: 'Opening sign-in page',
+  MANUAL_AUTH_WAIT: 'Waiting for sign-in',
+  NAVIGATE: 'Opening page',
   NORMALIZING: 'Normalizing results',
+  PAUSED: 'Paused',
   PERSISTING: 'Saving results',
   PREPARING: 'Preparing',
   QUEUED: 'Queued',
@@ -108,8 +138,12 @@ const SAFE_STEPS: Record<string, string> = {
   RETRYING: 'Retrying',
   RETRY_WAIT: 'Waiting to retry',
   RUNNING: 'In progress',
+  UPLOAD_RESUME: 'Uploading resume',
+  UPLOAD_SUPPORTING_DOCUMENTS: 'Uploading supporting documents',
+  VALIDATE: 'Validating',
   VALIDATING: 'Validating',
   WAITING_FOR_CAPACITY: 'Waiting for capacity',
+  CONNECT_SOURCE: 'Connecting to source',
 };
 
 const COLLECTION_STOPS: Record<string, string> = {
@@ -282,6 +316,7 @@ function OperationCard({ operation, jobLabels, profileId, diagnosticRequest }: {
   const category = operation.error_category;
   const errorSummary = typeof category === 'string' && Object.hasOwn(ERROR_SUMMARIES, category)
     ? ERROR_SUMMARIES[category] : null;
+  const discarded = stateCode === 'DISCARDED';
 
   return <article className="activity-operation-card" aria-label={`${operationTypeLabel(operation.operation_type)} operation`}>
     <div className="activity-operation-card-head">
@@ -300,7 +335,8 @@ function OperationCard({ operation, jobLabels, profileId, diagnosticRequest }: {
     </div>
 
     {needsAttention && <p role="alert" className="error-text">This operation needs attention. Review the recovery summary before taking action.</p>}
-    {needsAttention && errorSummary && <p><strong>Reason:</strong> {errorSummary}</p>}
+    {(needsAttention || discarded) && errorSummary && <p><strong>Reason:</strong> {errorSummary}</p>}
+    {discarded && <p role="status">This operation was discarded. Its saved failure record remains available.</p>}
     {stateCode === 'RECOVERED' && <p role="status">The saved operation state was recovered.</p>}
 
     <p>Current step: <strong>{operationStepLabel(operation.current_step)}</strong></p>
@@ -324,7 +360,7 @@ function OperationCard({ operation, jobLabels, profileId, diagnosticRequest }: {
       {operation.state === 'QUEUED' && <p>{priority.effective_tier < priority.tier ? 'Promoted while waiting. ' : ''}
         Waiting work moves up one tier each hour. Running work is not interrupted.</p>}
     </div>}
-    {summary && <p><strong>Recovery:</strong> {summary}</p>}
+    {summary && !discarded && <p><strong>Recovery:</strong> {summary}</p>}
     {budget && <section className="activity-operation-budget" aria-label="Collection budget summary">
       <p><strong>{COLLECTION_STOPS[budget.stop_reason]}</strong></p>
       <p>Pages collected: {budget.pages_consumed} of {budget.max_pages}</p>
