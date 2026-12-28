@@ -250,6 +250,66 @@ def test_missing_or_malformed_browser_fallback_fails_closed():
         assert decision["browser_fallback"]["reason"] == reason
 
 
+@pytest.mark.parametrize(
+    ("fallback", "reason"),
+    [
+        ({
+            "available": True,
+            "tenant": "loopback-employer",
+            "origin": LOOPBACK,
+            "reason": "BROWSER_ORIGIN_AMBIGUOUS",
+        }, "BROWSER_ORIGIN_AMBIGUOUS"),
+        ({
+            "available": True,
+            "tenant": "loopback-employer",
+            "origin": LOOPBACK,
+            "reason": "BROWSER_ORIGIN_UNCONFIGURED",
+        }, "BROWSER_ORIGIN_UNCONFIGURED"),
+        ({
+            "available": True,
+            "tenant": "loopback-employer",
+            "origin": LOOPBACK,
+            "reason": "BROWSER_ORIGIN_INVALID",
+        }, "BROWSER_ORIGIN_INVALID"),
+        ({
+            "available": True,
+            "tenant": "loopback-employer",
+            "origin": LOOPBACK,
+            "reason": "BROWSER_CONFIGURATION_INVALID",
+        }, "BROWSER_CONFIGURATION_INVALID"),
+        ({
+            "available": True,
+            "tenant": "loopback-employer",
+            "origin": LOOPBACK,
+            "reason": "BROWSER_FALLBACK_UNAVAILABLE",
+        }, "BROWSER_FALLBACK_UNAVAILABLE"),
+        ({
+            "available": True,
+            "tenant": "loopback-employer",
+            "origin": LOOPBACK,
+        }, "BROWSER_FALLBACK_UNAVAILABLE"),
+        ({
+            "available": True,
+            "tenant": "loopback-employer",
+            "origin": LOOPBACK,
+            "reason": "private raw value",
+        }, "BROWSER_FALLBACK_UNAVAILABLE"),
+    ],
+)
+def test_contradictory_available_browser_fallback_reason_fails_closed(
+    fallback, reason,
+):
+    decision = decide_source_collection([], browser_fallback=fallback)
+    assert decision["selected"] is None
+    assert decision["strategy"] is None
+    assert decision["browser_fallback"] == {
+        "configured": False,
+        "eligible": False,
+        "selected": False,
+        "reason": reason,
+    }
+
+
 def test_explicit_browser_and_accessibility_candidates_follow_ladder_without_structured():
     browser = decide_source_collection([
         {"strategy": "ACCESSIBILITY"},
@@ -264,6 +324,35 @@ def test_explicit_browser_and_accessibility_candidates_follow_ladder_without_str
     assert accessibility["precedence_order"] == 7
     assert accessibility["browser_fallback"]["reason"] == "EXPLICIT_LOWER_TIER_CANDIDATE"
     assert accessibility["browser_fallback"]["selected"] is False
+
+
+def test_configured_browser_fallback_outranks_explicit_accessibility_candidate():
+    decision = decide_source_collection(
+        [{"strategy": "ACCESSIBILITY"}],
+        browser_fallback=available_fallback(),
+    )
+    assert decision["selected"] == {
+        "strategy": "BROWSER",
+        "precedence_tier": "BROWSER_RENDERING",
+        "precedence_order": 6,
+        "documented": False,
+    }
+    assert decision["selected_index"] is None
+    assert decision["selected_from"] == "BROWSER_FALLBACK"
+    assert decision["browser_fallback"] == {
+        "configured": True,
+        "eligible": True,
+        "selected": True,
+        "reason": "BROWSER_FALLBACK_SELECTED",
+    }
+    explicit = decide_source_collection([
+        {"strategy": "ACCESSIBILITY"},
+        {"strategy": "BROWSER"},
+    ], browser_fallback=available_fallback())
+    assert explicit["selected_index"] == 1
+    assert explicit["selected_from"] == "CANDIDATE"
+    assert explicit["strategy"] == "BROWSER"
+    assert explicit["browser_fallback"]["reason"] == "EXPLICIT_BROWSER_CANDIDATE"
 
 
 def test_feed_candidate_requires_truthful_documented_provenance():
@@ -367,6 +456,20 @@ def test_invalid_requested_origin_fails_closed():
     )
     assert result["available"] is False
     assert result["reason"] == "BROWSER_ORIGIN_INVALID"
+
+
+def test_duplicate_browser_tenant_keys_in_configuration_fail_closed():
+    configured = (
+        '{"loopback-employer": "https://other.example", '
+        '"loopback-employer": "http://127.0.0.1:8765"}'
+    )
+    result = configured_browser_fallback(
+        LOOPBACK,
+        environ={"MJOBS_BROWSER_COLLECTION_ORIGINS": configured},
+    )
+    assert result["available"] is False
+    assert result["tenant"] is None
+    assert result["reason"] == "BROWSER_CONFIGURATION_INVALID"
 
 
 @pytest.mark.parametrize("configured", [None, 42, ["https://employer.example"]])

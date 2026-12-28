@@ -163,6 +163,47 @@ def test_structured_feed_bypasses_configured_browser_fallback_on_loopback_source
         store.engine.dispose()
 
 
+@pytest.mark.parametrize(
+    "configured",
+    [
+        json.dumps({TENANT: ORIGIN, "second-tenant": ORIGIN}),
+        (
+            f'{{"{TENANT}": "https://other.example", '
+            f'"{TENANT}": "{ORIGIN}"}}'
+        ),
+    ],
+    ids=["ambiguous-two-tenants", "duplicate-tenant-key"],
+)
+def test_ambiguous_browser_origin_configuration_fails_closed_without_fallback(
+    tmp_path, monkeypatch, configured,
+):
+    _forbid_browser(monkeypatch)
+    monkeypatch.setenv("MJOBS_BROWSER_COLLECTION_ORIGINS", configured)
+    assert configured_browser_fallback(ORIGIN)["available"] is False
+    store = _fixture_store(tmp_path, "ambiguous-browser-config-loopback.db")
+    try:
+        pages = {
+            HOME: '<html><body><a href="/careers">Careers</a></body></html>',
+            CAREERS: (
+                "<html><head>"
+                '<link rel="alternate" type="application/rss+xml" title="Jobs" href="/jobs.xml">'
+                "</head><body><h1>Careers</h1></body></html>"
+            ),
+        }
+        with pytest.raises(ValueError, match="^COMPANY_ATS_REVIEW_REQUIRED$"):
+            discover_company_source(
+                store,
+                {"company_name": "Loopback Employer", "company_website": HOME},
+                _OfflineClient(pages, statuses={RSS_URL: 404}),
+                profile_id=PROFILE["id"],
+            )
+        assert store.count("job_postings") == 0
+        with store.engine.connect() as connection:
+            assert connection.execute(select(m.company_sources)).all() == []
+    finally:
+        store.engine.dispose()
+
+
 def test_documented_json_feed_outranks_rss_and_browser_fallback(
     tmp_path, monkeypatch,
 ):

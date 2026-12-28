@@ -74,6 +74,15 @@ _MAX_TENANTS = 20
 _TENANT = re.compile(r"[A-Za-z0-9][A-Za-z0-9_-]{0,79}\Z", re.ASCII)
 
 
+def _unique_json_object(pairs):
+    result = {}
+    for key, value in pairs:
+        if key in result:
+            raise ValueError("SOURCE_STRATEGY_DUPLICATE_KEY")
+        result[key] = value
+    return result
+
+
 def _invalid(candidate) -> bool:
     return not isinstance(candidate, Mapping)
 
@@ -229,7 +238,7 @@ def configured_browser_fallback(origin, *, environ=None) -> dict:
             "reason": "BROWSER_CONFIGURATION_INVALID",
         }
     try:
-        configured = json.loads(raw)
+        configured = json.loads(raw, object_pairs_hook=_unique_json_object)
     except (TypeError, ValueError):
         configured = None
     if (not isinstance(configured, dict) or not configured
@@ -299,11 +308,17 @@ def _normalize_fallback(value) -> dict:
         return {**unavailable, "reason": "BROWSER_FALLBACK_UNAVAILABLE"}
     reason = value.get("reason")
     if not isinstance(reason, str) or reason not in _FALLBACK_REASONS:
-        reason = ("BROWSER_ORIGIN_CONFIGURED" if available
-                  else "BROWSER_FALLBACK_UNAVAILABLE")
+        return {**unavailable, "reason": "BROWSER_FALLBACK_UNAVAILABLE"}
     if not available:
         if reason == "BROWSER_ORIGIN_CONFIGURED":
             reason = "BROWSER_FALLBACK_UNAVAILABLE"
+        return {
+            "available": False,
+            "tenant": None,
+            "origin": None,
+            "reason": reason,
+        }
+    if reason != "BROWSER_ORIGIN_CONFIGURED":
         return {
             "available": False,
             "tenant": None,
@@ -377,18 +392,10 @@ def decide_source_collection(candidates: Iterable = (), *, browser_fallback=None
             normalized,
             key=lambda candidate: (candidate["precedence_order"], candidate["_index"]),
         )
-        if ordered:
-            selected = ordered[0]
-            selected_from = "CANDIDATE"
-            is_browser = selected["strategy"] == CollectionStrategy.BROWSER.value
-            fallback_result = {
-                "configured": fallback["available"],
-                "eligible": is_browser,
-                "selected": is_browser,
-                "reason": ("EXPLICIT_BROWSER_CANDIDATE" if is_browser
-                           else "EXPLICIT_LOWER_TIER_CANDIDATE"),
-            }
-        elif fallback["available"]:
+        best_candidate = ordered[0] if ordered else None
+        if fallback["available"] and (
+                best_candidate is None
+                or _BROWSER_ORDER < best_candidate["precedence_order"]):
             selected = {
                 "strategy": CollectionStrategy.BROWSER.value,
                 "precedence_tier": "BROWSER_RENDERING",
@@ -402,6 +409,17 @@ def decide_source_collection(candidates: Iterable = (), *, browser_fallback=None
                 "eligible": True,
                 "selected": True,
                 "reason": "BROWSER_FALLBACK_SELECTED",
+            }
+        elif best_candidate is not None:
+            selected = best_candidate
+            selected_from = "CANDIDATE"
+            is_browser = selected["strategy"] == CollectionStrategy.BROWSER.value
+            fallback_result = {
+                "configured": fallback["available"],
+                "eligible": is_browser,
+                "selected": is_browser,
+                "reason": ("EXPLICIT_BROWSER_CANDIDATE" if is_browser
+                           else "EXPLICIT_LOWER_TIER_CANDIDATE"),
             }
         else:
             fallback_result = {
