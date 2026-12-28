@@ -6,7 +6,7 @@ import unittest
 from unittest.mock import patch
 
 from fastapi.testclient import TestClient
-from sqlalchemy import delete, select, update
+from sqlalchemy import delete, event, select, update
 
 from apps.api.main import create_app
 from packages.persistence import models as m
@@ -738,6 +738,190 @@ class LearnedProductOutcomeReadbackTests(unittest.TestCase):
         finally:
             reopened_client.close()
             reopened_store.engine.dispose()
+
+    def test_bounded_latest_activity_reads_preserve_parsed_order_ties_owner_scope_and_replay(self):
+        recalculate(self.store, "other")
+        job_id = self.job["id"]
+        snapshot = {
+            "subject": "Original Snapshot Role",
+            "company": "Original Snapshot Co",
+        }
+        with self.store.engine.begin() as connection:
+            connection.execute(delete(m.audit).where(
+                m.audit.c.entity_id.in_(["fixture", "other"])))
+            connection.execute(update(m.jobs).where(m.jobs.c.id == job_id).values(
+                title=snapshot["subject"]))
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == self.job["company_id"]).values(
+                name=snapshot["company"]))
+        earlier_timestamp = "2026-12-28T11:59:59Z"
+        with patch("services.matching.user_match_feedback.now",
+                   return_value=earlier_timestamp):
+            earlier_feedback = record_feedback(
+                self.store, "fixture", job_id, "GOOD_MATCH",
+                "bounded-earlier-feedback")
+            earlier_preference = apply_feedback_preference(
+                self.store, "fixture", earlier_feedback["feedback"]["id"],
+                "overall", "increase", "bounded-earlier-preference")
+        with self.store.engine.begin() as connection:
+            for event_id, timestamp, category in (
+                ("profile-tie-b", "2026-12-28T12:00:01.000000+00:00", "GOOD_MATCH"),
+                ("profile-tie-a", "2026-12-28T12:00:01Z", "BAD_MATCH"),
+                ("profile-valid-new", "2026-12-28T12:00:00.500000+00:00", "BAD_SALARY"),
+                ("profile-offset-new", "2026-12-28T14:00:00.500000+02:00", "WRONG_LOCATION"),
+                ("profile-valid-old", "2026-12-28T12:00:00Z", "BAD_COMPANY"),
+                ("profile-undated-missing", "", "NOT_INTERESTED"),
+                ("profile-undated-malformed", "zzz-not-a-time", "WRONG_TECHNOLOGY"),
+                ("profile-invalid-newer-a", "2026-12-28T13:00:01Z", "PRIVATE_CATEGORY"),
+                ("profile-invalid-newer-b", "2026-12-28T13:00:00Z", "PRIVATE_CATEGORY"),
+            ):
+                connection.execute(m.audit.insert().values(
+                    id=event_id, entity_id="fixture", action="MATCH_FEEDBACK",
+                    payload={
+                        "job_id": job_id, "category": category,
+                        "request_id": f"seeded-{event_id}",
+                        "subject_snapshot": snapshot,
+                    },
+                    timestamp=timestamp,
+                ))
+            connection.execute(m.audit.insert().values(
+                id="other-profile-newest", entity_id="other", action="MATCH_FEEDBACK",
+                payload={
+                    "job_id": job_id, "category": "BAD_SALARY",
+                    "request_id": "other-profile-request",
+                    "subject_snapshot": snapshot,
+                },
+                timestamp="2027-01-01T00:00:00+00:00",
+            ))
+            connection.execute(update(m.jobs).where(m.jobs.c.id == job_id).values(
+                title="Renamed Bounded Role"))
+            connection.execute(update(m.companies).where(
+                m.companies.c.id == self.job["company_id"]).values(
+                name="Renamed Bounded Co"))
+
+        earlier_pair = sorted([
+            earlier_feedback["feedback"]["id"],
+            earlier_preference["preference"]["id"],
+        ], reverse=True)
+        expected_ids = [
+            "profile-tie-b",
+            "profile-tie-a",
+            "profile-valid-new",
+            "profile-offset-new",
+            "profile-valid-old",
+            *earlier_pair,
+            "profile-undated-missing",
+            "profile-undated-malformed",
+        ]
+        expected_feedback_ascending = [
+            "profile-undated-malformed",
+            "profile-undated-missing",
+            earlier_feedback["feedback"]["id"],
+            "profile-valid-old",
+            "profile-offset-new",
+            "profile-valid-new",
+            "profile-tie-a",
+            "profile-tie-b",
+        ]
+
+        audit_statements = []
+
+        def capture_audit_sql(_connection, _cursor, statement, _parameters, _context,
+                              _executemany):
+            if "audit_events" in statement.lower():
+                audit_statements.append(statement)
+
+        event.listen(self.store.engine, "before_cursor_execute", capture_audit_sql)
+        try:
+            bounded = self.client.get(
+                "/profiles/fixture/audit-history", params={"limit": 3})
+        finally:
+            event.remove(self.store.engine, "before_cursor_execute", capture_audit_sql)
+        self.assertEqual(bounded.status_code, 200, bounded.text)
+        self.assertEqual(
+            [item["id"] for item in bounded.json()["events"]], expected_ids[:3])
+        self.assertTrue(audit_statements)
+        for statement in audit_statements:
+            self.assertIn("LIMIT", statement.upper(), statement)
+        for item in bounded.json()["events"]:
+            self.assertEqual(
+                (item["subject"], item["company"]),
+                (snapshot["subject"], snapshot["company"]))
+
+        full_activity = self.client.get(
+            "/profiles/fixture/audit-history", params={"limit": 50})
+        self.assertEqual(full_activity.status_code, 200, full_activity.text)
+        full_events = full_activity.json()["events"]
+        self.assertEqual([item["id"] for item in full_events], expected_ids)
+        self.assertNotIn("other-profile-newest",
+                         [item["id"] for item in full_events])
+        self.assertEqual(
+            {(item["subject"], item["company"]) for item in full_events},
+            {(snapshot["subject"], snapshot["company"])})
+        self.assertEqual(
+            [item["id"] for item in full_events
+             if item["type"] == "MATCH_FEEDBACK"],
+            list(reversed(expected_feedback_ascending)))
+        self.assertEqual(
+            [item["id"] for item in full_events
+             if item["type"] == "MATCH_PREFERENCE_APPLIED"],
+            [earlier_preference["preference"]["id"]])
+
+        feedback_history = self.client.get(
+            f"/profiles/fixture/jobs/{job_id}/match-feedback")
+        self.assertEqual(feedback_history.status_code, 200, feedback_history.text)
+        self.assertEqual(
+            [item["id"] for item in feedback_history.json()["items"]],
+            expected_feedback_ascending)
+        self.assertEqual(
+            feedback_history.json()["latest"]["id"], "profile-tie-b")
+        other_activity = self.client.get(
+            "/profiles/other/audit-history", params={"limit": 1})
+        self.assertEqual(other_activity.status_code, 200, other_activity.text)
+        self.assertEqual(
+            [item["id"] for item in other_activity.json()["events"]],
+            ["other-profile-newest"])
+        other_feedback = self.client.get(
+            f"/profiles/other/jobs/{job_id}/match-feedback")
+        self.assertEqual(
+            [item["id"] for item in other_feedback.json()["items"]],
+            ["other-profile-newest"])
+
+        audit_before = self._audit_rows()
+        replay_feedback = self.client.post(
+            f"/profiles/fixture/jobs/{job_id}/match-feedback",
+            json={"category": "GOOD_MATCH",
+                  "request_id": "bounded-earlier-feedback"})
+        self.assertEqual(replay_feedback.status_code, 200, replay_feedback.text)
+        self.assertTrue(replay_feedback.json()["replayed"])
+        self.assertEqual(
+            replay_feedback.json()["feedback"]["id"],
+            earlier_feedback["feedback"]["id"])
+        replay_preference = self.client.post(
+            "/profiles/fixture/match-preferences", json={
+                "feedback_id": earlier_feedback["feedback"]["id"],
+                "dimension": "overall", "direction": "increase",
+                "request_id": "bounded-earlier-preference",
+            })
+        self.assertEqual(replay_preference.status_code, 200,
+                         replay_preference.text)
+        self.assertTrue(replay_preference.json()["replayed"])
+        self.assertEqual(
+            replay_preference.json()["preference"],
+            earlier_preference["preference"])
+        self.assertEqual(self._audit_rows(), audit_before)
+        self.assertEqual(
+            self.client.get(
+                "/profiles/fixture/audit-history", params={"limit": 50}
+            ).json(),
+            full_activity.json(),
+        )
+        self.assertEqual(
+            self.client.get(
+                f"/profiles/fixture/jobs/{job_id}/match-feedback"
+            ).json(),
+            feedback_history.json(),
+        )
 
     def test_legacy_timestamp_ties_and_unknown_timestamps_stay_consistent_across_entry_points(self):
         recalculate(self.store, "other")
