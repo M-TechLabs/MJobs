@@ -518,7 +518,78 @@ def _view_event(row):
     for key in ("endpoint", "careers_url", "homepage_url"):
         if value := _view_url(payload.get(key)):
             details[key] = value
+    if "feed_declaration" in payload:
+        declaration = _view_feed_declaration(payload.get("feed_declaration"))
+        if declaration is not None:
+            details["feed_declaration"] = declaration
     return {"id": row["id"], "action": row["action"], "timestamp": row["timestamp"], "details": details}
+
+
+def _view_feed_declaration(value):
+    """Project one validated documented-feed receipt without raw payloads."""
+    if type(value) is not dict:
+        return None
+    from services.company_discovery.endpoints import (
+        _external_documentation_url_reason,
+    )
+    from services.company_discovery.monitoring import (
+        _valid_feed_declaration_receipt,
+    )
+    if not _valid_feed_declaration_receipt(value):
+        return None
+    # Legacy receipts predate independent external documentation provenance
+    # and use a different key set. Keep them in the audit ledger and omit them
+    # from this readback projection so every serialized receipt validates under
+    # the current external-documentation contract.
+    if "external_documentation_verified" not in value:
+        return None
+    verification = value.get("verification")
+    if type(verification) is not dict:
+        return None
+
+    def documentation_url(item):
+        if (not isinstance(item, str)
+                or _external_documentation_url_reason(item) is not None):
+            return None
+        return _view_url(item)
+
+    declaration = {
+        "page_url": _view_url(value.get("page_url")),
+        "media_type": value.get("media_type"),
+        "basis": value.get("basis"),
+        "endpoint_documentation_verified": value.get(
+            "endpoint_documentation_verified"),
+        "same_origin_declaration_verified": value.get(
+            "same_origin_declaration_verified",
+            value.get("endpoint_documentation_verified")),
+        "external_documentation_verified": bool(
+            value.get("external_documentation_verified", False)),
+        "external_documentation_url": documentation_url(
+            value.get("external_documentation_url")),
+        "verification": {
+            "status": verification.get("status"),
+            "basis": verification.get("basis"),
+            "precedence_tier": verification.get("precedence_tier"),
+            "precedence_order": verification.get("precedence_order"),
+            "observed_media_type": verification.get("observed_media_type"),
+            "reasons": list(verification.get("reasons") or ()),
+        },
+    }
+    if "observed_format" in verification:
+        declaration["verification"]["observed_format"] = verification.get(
+            "observed_format")
+    if declaration["external_documentation_verified"]:
+        declaration["verification"]["external_documentation_url"] = (
+            documentation_url(verification.get("external_documentation_url")))
+        declaration["verification"]["external_documentation_basis"] = (
+            verification.get("external_documentation_basis"))
+        chain = verification.get("external_documentation_redirect_chain")
+        if isinstance(chain, list):
+            declaration["verification"][
+                "external_documentation_redirect_chain"] = [
+                    documentation_url(item) for item in chain
+                ]
+    return declaration
 
 
 def _project_discovered_origins(connection, event_contexts, profile_id):

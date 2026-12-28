@@ -12,13 +12,17 @@ from uuid import uuid4
 from sqlalchemy import select
 
 from packages.persistence.resume_workspace import resume_workspace_revisions
+from services.documents.language import set_docx_run_language, set_pdf_document_language
 from services.documents.resume_templates import list_resume_templates
 from services.documents.resume_workspace import (
     ResumeWorkspaceError,
     _scope_lock,
     _scope_snapshot,
     _validated_sections,
+    explicit_workspace_language_metadata,
     list_resume_workspace_revisions,
+    with_workspace_language_metadata,
+    workspace_language_metadata,
 )
 from services.documents.resume_workspace_preview import build_resume_workspace_draft_preview
 from services.documents.tailor import target_fingerprint
@@ -36,7 +40,9 @@ def save_reviewed_resume_workspace_export(store, *, profile_id: str, job_id: str
                                           profile_version: str, job_fingerprint: str,
                                           template_id: str, sections: list[dict],
                                           preview_fingerprint: str, reviewed: bool,
-                                          request_id: str) -> dict:
+                                          request_id: str,
+                                          source_language: str | None = None,
+                                          document_language: str | None = None) -> dict:
     """Re-render and append one reviewed revision; exact retries return the same row."""
     if reviewed is not True:
         raise ResumeWorkspaceError("RESUME_WORKSPACE_REVIEW_REQUIRED",
@@ -47,6 +53,9 @@ def save_reviewed_resume_workspace_export(store, *, profile_id: str, job_id: str
     if type(preview_fingerprint) is not str or not _SHA256.fullmatch(preview_fingerprint):
         raise ResumeWorkspaceError("RESUME_WORKSPACE_PREVIEW_STALE",
                                    "Refresh and review the current workspace preview before saving.")
+    language_metadata = explicit_workspace_language_metadata(
+        source_language, document_language,
+    )
 
     catalog = {row["template_id"]: row for row in list_resume_templates()}
     template = catalog.get(template_id)
@@ -60,6 +69,8 @@ def save_reviewed_resume_workspace_export(store, *, profile_id: str, job_id: str
         "sections": sections,
         "preview_fingerprint": preview_fingerprint,
     }
+    if language_metadata:
+        payload["language"] = language_metadata
     payload_fingerprint = hashlib.sha256(json.dumps(
         payload, sort_keys=True, ensure_ascii=False, separators=(",", ":"),
     ).encode("utf-8")).hexdigest()
@@ -78,7 +89,7 @@ def save_reviewed_resume_workspace_export(store, *, profile_id: str, job_id: str
         if existing["payload_fingerprint"] != payload_fingerprint:
             _conflict("RESUME_WORKSPACE_REQUEST_CONFLICT",
                       "This request identifier was already used for a different reviewed layout.")
-        result = dict(existing)
+        result = with_workspace_language_metadata(dict(existing))
         result["replayed"] = True
         return result
 
@@ -89,6 +100,8 @@ def save_reviewed_resume_workspace_export(store, *, profile_id: str, job_id: str
         expected_profile_version=profile_version,
         expected_job_fingerprint=job_fingerprint,
         expected_template_version=template["version"],
+        source_language=source_language,
+        document_language=document_language,
     )
     if preview["preview_fingerprint"] != preview_fingerprint:
         raise ResumeWorkspaceError("RESUME_WORKSPACE_PREVIEW_STALE",
@@ -113,7 +126,7 @@ def save_reviewed_resume_workspace_export(store, *, profile_id: str, job_id: str
                 if existing["payload_fingerprint"] != payload_fingerprint:
                     _conflict("RESUME_WORKSPACE_REQUEST_CONFLICT",
                               "This request identifier was already used for a different reviewed layout.")
-                result = dict(existing)
+                result = with_workspace_language_metadata(dict(existing))
                 result["replayed"] = True
                 return result
 
@@ -150,7 +163,7 @@ def save_reviewed_resume_workspace_export(store, *, profile_id: str, job_id: str
                 select(resume_workspace_revisions)
                 .where(resume_workspace_revisions.c.id == row_id)
             ).mappings().one()
-            result = dict(saved)
+            result = with_workspace_language_metadata(dict(saved))
             result["replayed"] = False
             return result
     except ResumeWorkspaceError:
@@ -187,6 +200,11 @@ def render_reviewed_resume_workspace_export(store, profile_id: str, job_id: str,
     paragraphs = text.splitlines()
     if not paragraphs or "\n".join(paragraphs) != text:
         raise ResumeWorkspaceError("RESUME_WORKSPACE_INVALID", "The saved text snapshot cannot be rendered faithfully.")
+    rows = list_resume_workspace_revisions(store, profile_id, job_id)
+    revision = next((item for item in rows if item.get("version") == version), None)
+    document_language = workspace_language_metadata(
+        revision.get("source_refs") if revision is not None else None,
+    ).get("document_language")
 
     from docx import Document
     from docx.shared import Pt
@@ -200,9 +218,15 @@ def render_reviewed_resume_workspace_export(store, profile_id: str, job_id: str,
         document.styles["Normal"].font.name = "Arial"
         document.styles["Normal"].font.size = Pt(11)
         for line in paragraphs:
-            document.add_paragraph(line)
+            if document_language:
+                run = document.add_paragraph().add_run(line)
+                set_docx_run_language(run, document_language)
+            else:
+                document.add_paragraph(line)
         document.save(str(docx_path))
         render_pdf(pdf_path, paragraphs)
+        if document_language:
+            set_pdf_document_language(pdf_path, document_language)
         txt_path.write_text(text + "\n", encoding="utf-8", newline="\n")
         validate_formats({"docx": docx_path, "pdf": pdf_path, "txt": txt_path}, paragraphs)
         return text.encode("utf-8") if format == "txt" else {"docx": docx_path, "pdf": pdf_path}[format].read_bytes()

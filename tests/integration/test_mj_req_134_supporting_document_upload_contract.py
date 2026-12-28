@@ -2,7 +2,7 @@
 import unittest
 from unittest.mock import patch
 
-from sqlalchemy import update
+from sqlalchemy import select, update
 
 from packages.persistence import models as m
 from services.applications import controlled_dry_run as fixture_flow
@@ -184,6 +184,121 @@ class SupportingDocumentUploadContractTests(unittest.TestCase):
         self.assertEqual(len(supporting_manifest), 1)
         self.assertEqual(supporting_manifest[0]["document_id"], first["revision_id"])
         self.assertEqual(supporting_manifest[0]["sha256"], first["sha256"])
+
+    def test_selected_supporting_revision_does_not_leak_to_another_job(self):
+        first_bytes = b"Synthetic supporting evidence for the first job only."
+        first = self._upload(first_bytes).json()
+        selection_url = self.path() + "/supporting-documents"
+        selected = self.client.put(selection_url, json={
+            "revision_ids": [first["revision_id"]],
+            "request_id": "synthetic-mj134-first-job-selection",
+        })
+        self.assertEqual(selected.status_code, 200, selected.text)
+        self.assertEqual(selected.json()["selected_revision_ids"], [first["revision_id"]])
+
+        source_preview = fixture_flow.preview(self.store, "fixture", self.application_id)
+        self.assertEqual(
+            [item["revision_id"] for item in source_preview["supporting_documents"]],
+            [first["revision_id"]],
+        )
+        _, source_supporting = fixture_flow._snapshots(
+            self.store, self.root, source_preview,
+        )
+        self.assertEqual(
+            [(item.document_id, item.content) for item in source_supporting],
+            [(first["revision_id"], first_bytes)],
+        )
+
+        other_job = next(job for job in self.store.jobs("fixture")
+                         if job["id"] != self.job_id)
+        other_application = supporting_tests.prepare(
+            self.store, other_job["id"], "fixture", self.root,
+        )
+        other_route_id = self.store.application(other_application)["route_id"]
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == other_route_id,
+            ).values(
+                provider="greenhouse",
+                url="https://boards.greenhouse.io/example/jobs/67890",
+            ))
+        other_url = (
+            f"/profiles/fixture/applications/{other_application}"
+            "/controlled-dry-run/supporting-documents"
+        )
+        other_selection = self.client.get(other_url)
+        self.assertEqual(other_selection.status_code, 200, other_selection.text)
+        self.assertEqual(other_selection.json()["selected_revision_ids"], [])
+        self.assertEqual(
+            self.client.get(selection_url).json()["selected_revision_ids"],
+            [first["revision_id"]],
+        )
+
+        other_preview = fixture_flow.preview(self.store, "fixture", other_application)
+        self.assertEqual(other_preview["supporting_documents"], [])
+        _, other_supporting = fixture_flow._snapshots(self.store, self.root, other_preview)
+        self.assertEqual(other_supporting, [])
+
+        with self.store.engine.connect() as connection:
+            events = connection.execute(select(
+                m.audit.c.entity_id, m.audit.c.payload,
+            ).where(
+                m.audit.c.action == "APPLICATION_FIXTURE_SUPPORTING_DOCUMENTS_SELECTED",
+                m.audit.c.entity_id.in_([self.application_id, other_application]),
+            )).mappings().all()
+        self.assertEqual(
+            [(event["entity_id"], event["payload"]["job_id"],
+              [item["revision_id"] for item in event["payload"]["items"]])
+             for event in events],
+            [(self.application_id, self.job_id, [first["revision_id"]])],
+        )
+
+    def test_archived_selected_revision_blocks_controlled_run_before_queue(self):
+        route_id = self.store.application(self.application_id)["route_id"]
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.routes).where(
+                m.routes.c.id == route_id,
+            ).values(
+                provider="workday",
+                url="https://acme.wd5.myworkdayjobs.com/en-US/Careers/job/Engineer_R12345",
+            ))
+        revision = self._upload(
+            b"Synthetic archived supporting document must never be sent."
+        ).json()
+        selection_url = self.path() + "/supporting-documents"
+        selected = self.client.put(selection_url, json={
+            "revision_ids": [revision["revision_id"]],
+            "request_id": "synthetic-mj134-archive-gate-selection",
+        })
+        self.assertEqual(selected.status_code, 200, selected.text)
+        archived = self.client.post(
+            f"/profiles/fixture/document-library/{revision['revision_id']}/archive",
+            headers={"Idempotency-Key": "synthetic-mj134-archive-gate"},
+        )
+        self.assertEqual(archived.status_code, 200, archived.text)
+        selection_after_archive = self.client.get(selection_url)
+        self.assertEqual(selection_after_archive.status_code, 200, selection_after_archive.text)
+        self.assertEqual(
+            selection_after_archive.json()["unavailable_revision_ids"],
+            [revision["revision_id"]],
+        )
+        preview_response = self.client.get(self.path())
+        self.assertEqual(preview_response.status_code, 200, preview_response.text)
+        preview = preview_response.json()
+        self.assertFalse(preview["ready"], preview)
+        self.assertIn("SUPPORTING_DOCUMENT_UNAVAILABLE", preview["blockers"])
+        queued = self.client.post(self.path() + "/runs", json={
+            "request_id": "synthetic-mj134-archive-gate-run",
+            "fingerprint": preview["fingerprint"],
+        })
+        self.assertEqual(queued.status_code, 409, queued.text)
+        self.assertEqual(
+            queued.json()["detail"]["code"], "CONTROLLED_DRY_RUN_REVIEW_REQUIRED",
+        )
+        not_queued = self.client.get(
+            self.path() + "/runs/synthetic-mj134-archive-gate-run"
+        )
+        self.assertEqual(not_queued.status_code, 404, not_queued.text)
 
     def test_controlled_run_request_preflights_reopened_historical_bytes_without_browser(self):
         first_bytes = b"Synthetic request-preflight supporting version one."

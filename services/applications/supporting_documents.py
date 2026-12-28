@@ -45,8 +45,9 @@ def _selection_view(connection, profile_id: str, application_id: str, *, _contro
     application = _application(connection, profile_id, application_id)
     revisions, archived = _revisions(connection, profile_id)
     events = _selection_events(connection, application_id, _controlled_fixture=_controlled_fixture)
-    return _selection_state(profile_id, application_id, application, revisions, archived,
-                            _latest(events))
+    event = _latest(events)
+    _ensure_selection_scope(event, profile_id, application_id, application)
+    return _selection_state(profile_id, application_id, application, revisions, archived, event)
 
 
 def _selection_state(profile_id: str, application_id: str, application: dict,
@@ -179,13 +180,7 @@ def read_selected_files(store, output_dir, profile_id: str, application_id: str,
         state = _selection_state(profile_id, application_id, application, revisions, archived, event)
     if state["unavailable_revision_ids"]:
         raise SupportingDocumentError("SUPPORTING_DOCUMENT_UNAVAILABLE")
-    payload = (event or {}).get("payload") or {}
-    selected = _selection_items(event)
-    if (payload.get("profile_id") != profile_id
-            or payload.get("application_id") != application_id
-            or payload.get("job_id") != application["job_id"]):
-        if selected:
-            raise SupportingDocumentError("SUPPORTING_DOCUMENT_SCOPE_MISMATCH")
+    selected = _ensure_selection_scope(event, profile_id, application_id, application)
     result = []
     for snapshot in selected:
         revision_id = snapshot["revision_id"]
@@ -282,6 +277,19 @@ def _latest(events: list[dict]) -> dict | None:
         return value if type(value) is int and value >= 0 else 0
 
     return max(events, key=sequence, default=None)
+
+
+def _ensure_selection_scope(event: dict | None, profile_id: str,
+                            application_id: str, application: dict) -> list[dict]:
+    payload = (event or {}).get("payload") or {}
+    selected = _selection_items(event)
+    if selected and (
+        payload.get("profile_id") != profile_id
+        or payload.get("application_id") != application_id
+        or payload.get("job_id") != application["job_id"]
+    ):
+        raise SupportingDocumentError("SUPPORTING_DOCUMENT_SCOPE_MISMATCH")
+    return selected
 
 
 def _selection_items(event: dict | None) -> list[dict]:

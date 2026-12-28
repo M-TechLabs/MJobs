@@ -2,6 +2,7 @@
 from __future__ import annotations
 
 from collections.abc import Mapping
+import re
 
 from fastapi import APIRouter, HTTPException, Query
 from sqlalchemy.exc import NoResultFound
@@ -15,6 +16,8 @@ from services.discovery.search_history import (
 
 _DEFAULT_LIMIT = 50
 _MAX_LIMIT = 100
+_CAMPAIGN_VERSION_PATTERN = re.compile(r"sha256:[0-9a-f]{64}")
+_PROFILE_VERSION_PATTERN = re.compile(r"[0-9a-f]{64}")
 
 
 def _error(status_code: int, code: str):
@@ -27,6 +30,25 @@ def _service_lister():
     from services.discovery.search_history import list_search_history
 
     return list_search_history
+
+
+def _campaign_versions(run: Mapping, search_profile_id: str) -> dict[str, str]:
+    snapshot = run.get("campaign_snapshot")
+    if (run.get("campaign_id") != search_profile_id or not isinstance(snapshot, Mapping)
+            or snapshot.get("id") != search_profile_id):
+        return {}
+    criteria = snapshot.get("criteria")
+    configuration = criteria.get("campaign_configuration") if isinstance(criteria, Mapping) else None
+    version = configuration.get("configuration_version") if isinstance(configuration, Mapping) else None
+    if not isinstance(version, str) or not _CAMPAIGN_VERSION_PATTERN.fullmatch(version):
+        return {}
+
+    # Legacy receipts can have a campaign version without a career-profile pin.
+    versions = {"campaign_configuration_version": version}
+    profile_version = run.get("profile_version")
+    if isinstance(profile_version, str) and _PROFILE_VERSION_PATTERN.fullmatch(profile_version):
+        versions["profile_version"] = profile_version
+    return versions
 
 
 def _project_run(run, profile_id: str, *, omit_legacy_del_label: bool = False):
@@ -80,6 +102,8 @@ def _project_run(run, profile_id: str, *, omit_legacy_del_label: bool = False):
     }
     if "search_profile_id" in run and not legacy_label_unavailable:
         item["search_profile_id"] = search_profile_id
+        if search_profile_id is not None:
+            item.update(_campaign_versions(run, search_profile_id))
     if "posting_activity" in run:
         try:
             activity = normalize_posting_activity(run["posting_activity"], item["results"])

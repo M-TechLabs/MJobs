@@ -5,9 +5,10 @@ import json
 import math
 import posixpath
 import re
+import unicodedata
 import xml.etree.ElementTree as ET
 from collections.abc import Mapping
-from urllib.parse import urljoin, urlsplit
+from urllib.parse import urljoin, urlsplit, urlunsplit
 
 from bs4 import BeautifulSoup
 
@@ -46,11 +47,49 @@ _MAX_FEED_BYTES = 2_000_000
 _MAX_JOBS = 1000
 _MAX_STRUCTURED_HTML_JOBS = 100
 
+_PERCENT_ESCAPE = re.compile(r"%[0-9A-Fa-f]{2}")
+
+
+def _has_invalid_percent_escape(value):
+    """Return whether a URL component contains a malformed percent escape."""
+    index = 0
+    while index < len(value):
+        if value[index] == "%":
+            if _PERCENT_ESCAPE.match(value, index) is None:
+                return True
+            index += 3
+            continue
+        index += 1
+    return False
+
 
 class _JobFeedTreeBuilder(ET.TreeBuilder):
     def doctype(self, name, pubid, system):
         # Enforce the no-DTD contract after the parser detects its encoding.
         raise ET.ParseError("Document type declarations are not supported")
+
+
+def _canonical_hostname(hostname, *, brackets=False):
+    """Return one lowercase ASCII host identity, bracketing IPv6 literals."""
+    if not isinstance(hostname, str) or not hostname:
+        return None
+    host = hostname.casefold().rstrip(".")
+    if not host:
+        return None
+    if any(char in host for char in ("\u3002", "\uff0e", "\uff61")):
+        return None
+    if "%" in host and _has_invalid_percent_escape(host):
+        return None
+    if any(ord(char) > 127 for char in host):
+        try:
+            host = host.encode("idna").decode("ascii").casefold().rstrip(".")
+        except UnicodeError:
+            return None
+        if not host:
+            return None
+    if brackets and ":" in host:
+        host = f"[{host}]"
+    return host
 
 
 def _origin(url):
@@ -60,8 +99,11 @@ def _origin(url):
             return None
         if parsed.username is not None or parsed.password is not None:
             return None
+        host = _canonical_hostname(parsed.hostname)
+        if host is None:
+            return None
         port = parsed.port
-        return parsed.scheme.casefold(), parsed.hostname.casefold().rstrip("."), port
+        return parsed.scheme.casefold(), host, port
     except (TypeError, ValueError):
         return None
 
@@ -106,6 +148,19 @@ def _external_documentation_url_reason(value):
     origin = _origin(value)
     if origin is None or origin[0] != "https":
         return "EXTERNAL_DOCUMENTATION_HTTPS_REQUIRED"
+    if isinstance(value, str) and any(
+            char.isspace() or ord(char) < 32 or ord(char) == 127
+            for char in value):
+        # urlsplit silently strips tabs/newlines, so classify whitespace
+        # against the raw declaration instead of a normalized parse.
+        scheme_part, _, remainder = value.partition("://")
+        authority = remainder.split("/", 1)[0]
+        if (any(char.isspace() or ord(char) < 32 or ord(char) == 127
+                for char in scheme_part)
+                or any(char.isspace() or ord(char) < 32 or ord(char) == 127
+                       for char in authority)):
+            return "EXTERNAL_DOCUMENTATION_NOT_ALLOWLISTED"
+        return "EXTERNAL_DOCUMENTATION_PATH_NOT_ALLOWLISTED"
     if origin[2] not in {None, 443}:
         return "EXTERNAL_DOCUMENTATION_PORT_INVALID"
     entry = _EXTERNAL_FEED_DOCUMENTATION_HOSTS.get(origin[1])
@@ -133,10 +188,108 @@ def _external_documentation_url_reason(value):
     return None
 
 
+def _canonical_documentation_url(value):
+    """Return one bounded canonical HTTPS documentation URL, or None."""
+    if not isinstance(value, str) or len(value) > 2000:
+        return None
+    if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+        return None
+    try:
+        parsed = urlsplit(value)
+        if parsed.scheme.casefold() != "https" or not parsed.hostname:
+            return None
+        if parsed.username is not None or parsed.password is not None:
+            return None
+        if "\\" in parsed.netloc:
+            return None
+        port = parsed.port
+    except (TypeError, ValueError):
+        return None
+    host = _canonical_hostname(parsed.hostname, brackets=True)
+    if host is None:
+        return None
+    netloc = host if port in (None, 443) else f"{host}:{port}"
+    # Query and fragment components never establish reviewed documentation.
+    path = parsed.path or "/"
+    if _has_invalid_percent_escape(path):
+        return None
+    return urlunsplit(("https", netloc, path, "", ""))
+
+
+def _canonical_url_component(value):
+    """Return one URI path/query/fragment with a stable Unicode identity.
+
+    Literal non-ASCII IRI text and its UTF-8 percent-encoded spelling name the
+    same endpoint. Percent escapes keep their reserved meaning (for example
+    ``%2F`` is never decoded into a path separator) while hex digits use one
+    uppercase spelling.
+    """
+    if not value:
+        return value
+    pieces = []
+    index = 0
+    while index < len(value):
+        if value[index] == "%":
+            if _PERCENT_ESCAPE.match(value, index) is None:
+                return None
+            pieces.append(value[index:index + 3].upper())
+            index += 3
+            continue
+        char = value[index]
+        if ord(char) > 127:
+            try:
+                encoded = char.encode("utf-8")
+            except UnicodeEncodeError:
+                return None
+            pieces.extend(f"%{byte:02X}" for byte in encoded)
+        else:
+            pieces.append(char)
+        index += 1
+    return "".join(pieces)
+
+
+def _canonical_http_url(value):
+    """Return one canonical HTTP(S) URL, preserving path, query and fragment."""
+    if not isinstance(value, str) or not value:
+        return None
+    if any(char.isspace() or ord(char) < 32 or ord(char) == 127 for char in value):
+        return None
+    try:
+        parsed = urlsplit(value)
+        scheme = parsed.scheme.casefold()
+        if scheme not in {"http", "https"} or not parsed.hostname:
+            return None
+        if parsed.username is not None or parsed.password is not None:
+            return None
+        if "\\" in parsed.netloc:
+            return None
+        port = parsed.port
+    except (TypeError, ValueError):
+        return None
+    host = _canonical_hostname(parsed.hostname, brackets=True)
+    if host is None:
+        return None
+    default_port = 443 if scheme == "https" else 80
+    netloc = host if port in (None, default_port) else f"{host}:{port}"
+    path = _canonical_url_component(parsed.path or "/")
+    query = _canonical_url_component(parsed.query)
+    fragment = _canonical_url_component(parsed.fragment)
+    if path is None or query is None or fragment is None:
+        return None
+    return urlunsplit((
+        scheme,
+        netloc,
+        path,
+        query,
+        fragment,
+    ))
+
+
 def machine_readable_job_endpoints(page_url, html, *, include_provenance=False):
     """Return supported alternate feeds, same-origin only and best format first."""
+    page_url = _canonical_http_url(page_url)
     origin = _origin(page_url)
-    if origin is None:
+    if page_url is None or origin is None:
         return []
     found = {}
     soup = BeautifulSoup(str(html or "")[:2_000_000], "html.parser")
@@ -151,8 +304,11 @@ def machine_readable_job_endpoints(page_url, html, *, include_provenance=False):
         if candidate is None:
             continue
         try:
-            target = urljoin(page_url, str(link["href"]).strip())
+            target = _canonical_http_url(
+                urljoin(page_url, str(link["href"]).strip()))
         except ValueError:
+            continue
+        if target is None:
             continue
         target_origin = _origin(target)
         if target_origin is None:
@@ -178,12 +334,48 @@ def machine_readable_job_endpoints(page_url, html, *, include_provenance=False):
                 and documentation_origin != _canonical_origin(origin)):
             documentation_urls.append(documentation_url)
     documentation_urls = sorted(set(documentation_urls))
+    # An explicit JSON Feed declaration is only a documented-public-feed
+    # candidate when every external documentation link is reviewed and they
+    # canonicalize to exactly one HTTPS documentation URL that can establish
+    # that tier. Canonical-equivalent duplicate declarations are not ambiguous.
+    # Without that reviewed declaration it is admitted as
+    # PUBLIC_STRUCTURED_JSON (order 4), below RSS/Atom (order 3); do not let
+    # the media type alone outrank them.
+    reviewed_documentation_urls = [
+        url for url in documentation_urls
+        if _external_documentation_url_reason(url) is None
+    ]
+    canonical_reviewed_documentation_urls = sorted({
+        canonical
+        for url in reviewed_documentation_urls
+        if (canonical := _canonical_documentation_url(url)) is not None
+    })
+    documented_json_feed_declaration = (
+        bool(documentation_urls)
+        and len(reviewed_documentation_urls) == len(documentation_urls)
+        and len(canonical_reviewed_documentation_urls) == 1
+    )
+    declaration_documentation_url = (
+        canonical_reviewed_documentation_urls[0]
+        if documented_json_feed_declaration
+        else documentation_urls[0] if len(documentation_urls) == 1 else None
+    )
+
+    def _ordering_rank(target, candidate, media_type):
+        if media_type == "application/feed+json":
+            # An unverified explicit JSON Feed is still a stronger structured
+            # JSON declaration than generic application/json, but both stay
+            # below RSS/Atom while the documented-feed proof is absent.
+            return (0, 0) if documented_json_feed_declaration else (3, 0)
+        if media_type == "application/json":
+            return (3, 1)
+        return (candidate[1], 0)
+
     return [
         {"url": target, "strategy": candidate[0], **({"declaration": {
             "page_url": page_url, "media_type": media_type,
             "basis": candidate[2],
-            "external_documentation_url": (documentation_urls[0]
-                if len(documentation_urls) == 1 else None),
+            "external_documentation_url": declaration_documentation_url,
             # A format declaration is evidence of the advertised format, not
             # proof that the served representation agrees. Verification is
             # performed against the bounded fetch response and, when linked,
@@ -191,7 +383,10 @@ def machine_readable_job_endpoints(page_url, html, *, include_provenance=False):
             "endpoint_documentation_verified": False,
         }} if include_provenance else {})}
         for target, (candidate, media_type) in sorted(
-            found.items(), key=lambda item: (item[1][0][1], item[0])
+            found.items(),
+            key=lambda item: (
+                _ordering_rank(item[0], item[1][0], item[1][1]), item[0],
+            ),
         )
     ]
 
@@ -328,6 +523,9 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
     declaration = feed.get("declaration")
     reasons = []
     page_url = declaration.get("page_url") if isinstance(declaration, Mapping) else None
+    canonical_page_url = (
+        _canonical_http_url(page_url) if isinstance(page_url, str) else None
+    )
     media_type = declaration.get("media_type") if isinstance(declaration, Mapping) else None
     basis = declaration.get("basis") if isinstance(declaration, Mapping) else None
     page_origin = _canonical_origin(_origin(page_url))
@@ -335,7 +533,8 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
     if not isinstance(declaration, Mapping):
         reasons.append("DECLARATION_MISSING")
     else:
-        if page_origin is None:
+        if page_origin is None or (
+                isinstance(page_url, str) and canonical_page_url is None):
             reasons.append("DECLARATION_PAGE_INVALID")
         info = _FEED_TYPES.get(media_type) if isinstance(media_type, str) else None
         if info is None:
@@ -397,6 +596,23 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
         documentation_url=external_documentation_url,
         redirect_chain=external_documentation_redirect_chain,
     )
+    canonical_documentation_url = _canonical_documentation_url(
+        declared_documentation_url)
+    canonical_final_documentation_url = _canonical_documentation_url(
+        external_documentation_url)
+    redirect_chain_values = (
+        list(external_documentation_redirect_chain)
+        if isinstance(external_documentation_redirect_chain, (list, tuple))
+        else []
+    )
+    canonical_redirect_chain = [
+        _canonical_documentation_url(value) for value in redirect_chain_values
+    ]
+    if external_verified and (
+            canonical_documentation_url is None
+            or canonical_final_documentation_url is None
+            or any(value is None for value in canonical_redirect_chain)):
+        external_verified = False
     if isinstance(declaration, Mapping):
         if external_reason is not None:
             reasons.append(external_reason)
@@ -408,7 +624,12 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
     else:
         tier, order = _UNVERIFIED_PRECEDENCE[strategy]
     normalized = {
-        "page_url": page_url if isinstance(page_url, str) and len(page_url) <= 2000 else None,
+        "page_url": (
+            canonical_page_url
+            if canonical_page_url is not None
+            else page_url if isinstance(page_url, str) and len(page_url) <= 2000
+            else None
+        ),
         "media_type": media_type if isinstance(media_type, str) and media_type in _FEED_TYPES else None,
         "basis": basis if isinstance(basis, str) and len(basis) <= 64 else None,
         "endpoint_documentation_verified": fully_verified,
@@ -425,20 +646,14 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
     }
     if observed_format is not None:
         normalized["verification"]["observed_format"] = observed_format
-    declaration_documentation_url = (
-        declaration.get("external_documentation_url")
-        if isinstance(declaration, Mapping) else None)
-    normalized["external_documentation_url"] = (
-        declaration_documentation_url
-        if isinstance(declaration_documentation_url, str) else None)
+    normalized["external_documentation_url"] = canonical_documentation_url
     normalized["external_documentation_verified"] = external_verified
     if external_verified:
-        documentation_chain = [declared_documentation_url]
-        if isinstance(external_documentation_redirect_chain, (list, tuple)):
-            documentation_chain.extend(external_documentation_redirect_chain)
-        documentation_chain.append(external_documentation_url)
+        documentation_chain = [canonical_documentation_url]
+        documentation_chain.extend(canonical_redirect_chain)
+        documentation_chain.append(canonical_final_documentation_url)
         normalized["verification"].update({
-            "external_documentation_url": external_documentation_url,
+            "external_documentation_url": canonical_final_documentation_url,
             "external_documentation_basis": "EXACT_ENDPOINT_REFERENCE",
             "external_documentation_redirect_chain": documentation_chain,
         })
@@ -453,6 +668,51 @@ def verify_documented_feed(feed, *, body, response_media_type=None, final_url=No
     }
 
 
+_URL_TOKEN_CHARACTERS = frozenset(
+    "abcdefghijklmnopqrstuvwxyzABCDEFGHIJKLMNOPQRSTUVWXYZ0123456789"
+    "-._~:/?#[]@!$&*+,;=%"
+)
+_TRAILING_SENTENCE_PUNCTUATION = frozenset(".,;:!?)]}")
+
+
+def _is_url_token_character(char):
+    """Include non-ASCII letters/marks/digits in IDN and Unicode URL tokens."""
+    if char in _URL_TOKEN_CHARACTERS:
+        return True
+    if ord(char) <= 127 or char.isspace():
+        return False
+    return unicodedata.category(char)[0] not in {"C", "P", "Z"}
+
+
+def _exact_endpoint_reference(endpoint, value, *, prose_punctuation=False):
+    """Return whether value names endpoint as a complete URL token.
+
+    Documentation that mentions a longer URL beginning with the feed endpoint
+    is not proof of that exact endpoint. Trailing sentence punctuation is
+    ignored only for prose text, never for a link attribute identity.
+    """
+    if (not isinstance(endpoint, str) or not endpoint
+            or not isinstance(value, str)):
+        return False
+    start = 0
+    while True:
+        index = value.find(endpoint, start)
+        if index < 0:
+            return False
+        before = value[index - 1] if index else ""
+        after = value[index + len(endpoint):]
+        if not before or not _is_url_token_character(before):
+            if not after or not _is_url_token_character(after[0]):
+                return True
+            if prose_punctuation:
+                trimmed = after.lstrip("".join(_TRAILING_SENTENCE_PUNCTUATION))
+                if (trimmed != after
+                        and (not trimmed
+                             or not _is_url_token_character(trimmed[0]))):
+                    return True
+        start = index + 1
+
+
 def _external_feed_documentation_matches(feed, *, body, documentation_url,
                                          redirect_chain=None):
     """Require an exact allowlisted HTTPS host to name the exact feed URL."""
@@ -464,7 +724,7 @@ def _external_feed_documentation_matches(feed, *, body, documentation_url,
     page_url = declaration.get("page_url") if isinstance(declaration, Mapping) else None
     page_origin = _canonical_origin(_origin(page_url))
     docs_origin = _canonical_origin(_origin(documentation_url))
-    endpoint = feed.get("url")
+    endpoint = _canonical_http_url(feed.get("url"))
     declared_docs_url = (declaration.get("external_documentation_url")
                          if isinstance(declaration, Mapping) else None)
     urls = [declared_docs_url]
@@ -472,7 +732,7 @@ def _external_feed_documentation_matches(feed, *, body, documentation_url,
         urls.extend(redirect_chain)
     urls.append(documentation_url)
     if (page_origin is None or docs_origin is None or docs_origin == page_origin
-            or not isinstance(endpoint, str) or _origin(endpoint) is None):
+            or endpoint is None):
         return False
     if any(_external_documentation_url_reason(value) is not None for value in urls):
         return False
@@ -481,9 +741,40 @@ def _external_feed_documentation_matches(feed, *, body, documentation_url,
     endpoint_values.extend(str(value) for value in soup.stripped_strings)
     links = [node.get("href") for node in soup.find_all("a", href=True)]
     links.extend(node.get("href") for node in soup.find_all("link", href=True))
-    candidates = [value for value in (*endpoint_values, *links)
-                  if isinstance(value, str)]
-    return any(endpoint in value for value in candidates)
+    text_candidates = [value for value in endpoint_values
+                      if isinstance(value, str)]
+    link_candidates = [value for value in links if isinstance(value, str)]
+
+    def matches_endpoint_link(value):
+        if value == endpoint:
+            return True
+        candidate = _canonical_http_url(value)
+        return candidate is not None and candidate == endpoint
+
+    def matches_endpoint_text(value):
+        if _exact_endpoint_reference(endpoint, value, prose_punctuation=True):
+            return True
+        token = []
+        tokens = []
+        for char in value + " ":
+            if _is_url_token_character(char):
+                token.append(char)
+            elif token:
+                tokens.append("".join(token))
+                token = []
+        for candidate in tokens:
+            if candidate == endpoint:
+                return True
+            trimmed = candidate.rstrip("".join(_TRAILING_SENTENCE_PUNCTUATION))
+            if ("://" in trimmed
+                    and _canonical_http_url(trimmed) == endpoint):
+                return True
+        return False
+
+    return (
+        any(matches_endpoint_text(value) for value in text_candidates)
+        or any(matches_endpoint_link(value) for value in link_candidates)
+    )
 
 
 def documented_feed_admission(feed, *, body, response_media_type=None, final_url=None,
@@ -497,6 +788,9 @@ def documented_feed_admission(feed, *, body, response_media_type=None, final_url
         external_documentation_url=external_documentation_url,
         external_documentation_redirect_chain=external_documentation_redirect_chain)
     admitted = dict(feed)
+    canonical_endpoint = _canonical_http_url(feed.get("url"))
+    if canonical_endpoint is not None:
+        admitted["url"] = canonical_endpoint
     if isinstance(feed.get("declaration"), Mapping):
         admitted["declaration"] = verification["declaration"]
     return {

@@ -181,6 +181,7 @@ class LegalCategoryTests(unittest.TestCase):
             "Have you been charged with a misdemeanor?",
             "Are you of legal working age?",
             "Do you have experience with work permit processing?",
+            "What compensation range are you seeking?",
         )
         for index, label in enumerate(labels):
             with self.subTest(label=label):

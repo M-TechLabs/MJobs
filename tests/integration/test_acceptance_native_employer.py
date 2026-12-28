@@ -10,6 +10,7 @@ from packages.persistence import models as m
 from packages.persistence.store import Store, now
 from services.company_discovery.public_client import MAX_REQUESTS, PublicCompanyClient
 from services.company_discovery.sources import list_company_source_view
+from services.operations.progress import operation_public_record
 from tests.integration.test_greenhouse import RAW
 from tests.integration.test_spine import PROFILE
 from workers.tasks import execute_operation
@@ -108,10 +109,16 @@ def test_native_domain_proof_binds_one_posting_and_same_run(monkeypatch, tmp_pat
         assert waiting["state"] == "PENDING"
         binding = stripe.child_binding(store, profile["id"], profile["version"], run_id)
         with store.engine.connect() as connection:
-            params = connection.execute(select(m.operations.c.params).where(
-                m.operations.c.id == waiting["discovery_operation_id"])).scalar_one()
+            child = connection.execute(select(m.operations).where(
+                m.operations.c.id == waiting["discovery_operation_id"])).mappings().one()
+        public = operation_public_record(dict(child))
+        assert "params_sha256" not in public
         assert binding == {"state": "BOUND", "operation_id": waiting["discovery_operation_id"],
-                           "params_sha256": stripe.canonical_digest(params)}
+                           "public_params": public["params"]}
+        assert {"discovery_request_id", "discovery_request_revision",
+                "profile_id", "profile_version"} <= set(public["params"])
+        assert "native_job_link" not in public["params"]
+        assert "fixture_native_acquisition" not in public["params"]
         with store.engine.begin() as connection:
             parent_audit = stripe._exact_event(connection, "SOURCE_COLLECTION_COMPLETE", stripe.SOURCE_ID,
                                                "parent_operation_id", admission["operation_id"])

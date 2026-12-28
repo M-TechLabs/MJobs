@@ -8,7 +8,11 @@ import json
 from services.documents.alignment_preview import build_alignment_preview
 from services.documents.errors import PreparationError
 from services.documents.resume_templates import select_resume_template
-from services.documents.resume_workspace import list_resume_workspace_revisions
+from services.documents.resume_workspace import (
+    explicit_workspace_language_metadata,
+    list_resume_workspace_revisions,
+    workspace_language_metadata,
+)
 from services.documents.tailor import (
     eligible_rows,
     source_fact_fingerprint,
@@ -132,6 +136,7 @@ def build_resume_workspace_preview(store, profile_id: str, job_id: str, *,
             revision.get("job_fingerprint") != current_job_fingerprint):
         _fail("RESUME_WORKSPACE_STALE_CONTEXT",
               "The saved workspace belongs to an older profile or job snapshot.")
+    language_metadata = workspace_language_metadata(revision.get("source_refs"))
 
     try:
         template = select_resume_template(
@@ -198,6 +203,9 @@ def build_resume_workspace_preview(store, profile_id: str, job_id: str, *,
     _validate_snapshot(current_profile, current_job,
                        expected_profile_version, expected_job_fingerprint)
 
+    source_refs = {"facts": source_facts}
+    if language_metadata:
+        source_refs["language"] = language_metadata
     return {
         "profile_id": profile_id,
         "profile_version": expected_profile_version,
@@ -208,7 +216,8 @@ def build_resume_workspace_preview(store, profile_id: str, job_id: str, *,
         "sections": deepcopy(sections),
         "rendered_sections": rendered_sections,
         "preview_text": preview_text,
-        "source_refs": {"facts": source_facts},
+        "source_refs": source_refs,
+        **language_metadata,
         "keyword_alignment": {
             "matches": alignment["matches"],
             "unmatched": alignment["unmatched"],
@@ -226,7 +235,9 @@ def build_resume_workspace_draft_preview(store, profile_id: str, job_id: str, *,
                                          template_id: str, sections: list[dict],
                                          expected_profile_version: str,
                                          expected_job_fingerprint: str,
-                                         expected_template_version: str) -> dict:
+                                         expected_template_version: str,
+                                         source_language: str | None = None,
+                                         document_language: str | None = None) -> dict:
     """Render an unsaved reviewed layout without creating a revision or document."""
     if (type(profile_id) is not str or not profile_id.strip() or
             type(job_id) is not str or not job_id.strip()):
@@ -238,6 +249,9 @@ def build_resume_workspace_draft_preview(store, profile_id: str, job_id: str, *,
         _fail("RESUME_WORKSPACE_STALE_CONTEXT", "The requested profile/job workspace is unavailable.")
     job_fingerprint = _validate_snapshot(
         profile, job, expected_profile_version, expected_job_fingerprint)
+    language_metadata = explicit_workspace_language_metadata(
+        source_language, document_language,
+    )
     try:
         template = select_resume_template(template_id, expected_template_version)
     except PreparationError:
@@ -291,6 +305,8 @@ def build_resume_workspace_draft_preview(store, profile_id: str, job_id: str, *,
         "analysis_only": True,
     }
     source_refs = {"facts": source_facts}
+    if language_metadata:
+        source_refs["language"] = language_metadata
     preview_material = {
         "profile_id": profile_id,
         "profile_version": expected_profile_version,
@@ -315,6 +331,7 @@ def build_resume_workspace_draft_preview(store, profile_id: str, job_id: str, *,
                        expected_profile_version, expected_job_fingerprint)
     return {
         **preview_material,
+        **language_metadata,
         "preview_fingerprint": preview_fingerprint,
         "sections": normalized,
         "rendered_sections": rendered_sections,

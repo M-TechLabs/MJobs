@@ -40,6 +40,8 @@ class PreviewInput(BaseModel):
     expected_job_fingerprint: str = Field(min_length=1, max_length=128)
     expected_template_version: str = Field(min_length=1, max_length=64)
     expected_workspace_version: int | None = Field(default=None, ge=1)
+    source_language: str | None = None
+    document_language: str | None = None
 
     @model_validator(mode="after")
     def layout(self):
@@ -60,6 +62,8 @@ class SaveInput(BaseModel):
     preview_fingerprint: str = Field(min_length=64, max_length=64, pattern=r"^[0-9a-f]{64}$")
     reviewed: bool
     request_id: str = Field(min_length=1, max_length=128, pattern=r"^\S+$")
+    source_language: str | None = None
+    document_language: str | None = None
 
     @model_validator(mode="after")
     def layout(self):
@@ -187,6 +191,8 @@ def create_resume_workspace_editor_router(store):
                 expected_profile_version=value.expected_profile_version,
                 expected_job_fingerprint=value.expected_job_fingerprint,
                 expected_template_version=value.expected_template_version,
+                source_language=value.source_language,
+                document_language=value.document_language,
             )
             if base_revision is not None:
                 current_target_snapshot()
@@ -222,6 +228,8 @@ def create_resume_workspace_editor_router(store):
                 sections=[item.model_dump() for item in value.sections],
                 preview_fingerprint=value.preview_fingerprint,
                 reviewed=value.reviewed, request_id=value.request_id,
+                source_language=value.source_language,
+                document_language=value.document_language,
             )
         except Exception as error:
             _raise(error)
