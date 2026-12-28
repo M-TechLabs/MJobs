@@ -132,6 +132,55 @@ class BrowserDebugCaptureTests(unittest.TestCase):
             self.assertIsNone(capture)
             self.assertFalse((root / attempt_id).exists())
 
+    def test_restriction_failure_cleans_unpublished_package(self):
+        attempt_id = "9" * 32
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "debug-captures"
+            with mock.patch.object(
+                debug_capture_module,
+                "_restrict_capture_descriptor",
+                side_effect=OSError("PRIVATE_SYNTHETIC_ACL_FAILURE"),
+            ):
+                capture = capture_browser_failure(
+                    None,
+                    root,
+                    attempt_id=attempt_id,
+                    step="DETECT_FORM",
+                    configured_url="https://example.test/apply",
+                    error=RuntimeError("PRIVATE_EXCEPTION_MESSAGE"),
+                )
+
+            self.assertIsNone(capture)
+            self.assertTrue(root.is_dir())
+            self.assertEqual(list(root.iterdir()), [])
+
+    def test_hardlinked_existing_tree_file_fails_migration_without_removing_data(self):
+        with tempfile.TemporaryDirectory() as directory:
+            root = Path(directory) / "captures"
+            legacy = root / ("d" * 32)
+            legacy.mkdir(parents=True)
+            marker = legacy / "metadata.json"
+            marker.write_bytes(b'{"legacy":"preserved"}\n')
+            external = Path(directory) / "external-shared.bin"
+            external.write_bytes(b"OUTSIDE_TARGET")
+            shared = legacy / "shared.bin"
+            os.link(external, shared)
+
+            target = capture_browser_failure(
+                None,
+                root,
+                attempt_id="e" * 32,
+                step="DETECT_FORM",
+                configured_url="https://example.test/apply",
+                error=RuntimeError("SYNTHETIC_PRIVATE_FAILURE"),
+            )
+
+            self.assertIsNone(target)
+            self.assertFalse((root / ("e" * 32)).exists())
+            self.assertEqual(marker.read_bytes(), b'{"legacy":"preserved"}\n')
+            self.assertEqual(external.read_bytes(), b"OUTSIDE_TARGET")
+            self.assertTrue(shared.exists())
+
     def test_fixed_application_trace_phases_are_allowed_in_failure_metadata(self):
         phases = ("FILL_LOCATION", "ANSWER_STANDARD", "ANSWER_CUSTOM")
         with tempfile.TemporaryDirectory() as directory:

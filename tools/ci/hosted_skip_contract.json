@@ -326,7 +326,12 @@
           "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_windows_nonregular_metadata_fails_closed[changes2]",
           "tests/unit/test_mj_req_127_windows_private_files.py::test_init_env_windows_nonregular_metadata_fails_closed[changes3]",
           "tests/unit/test_mj_req_127_windows_private_files.py::test_debug_capture_directories_and_artifacts_have_private_acls",
-          "tests/unit/test_mj_req_127_windows_private_files.py::test_debug_capture_migrates_existing_broad_tree_without_removing_data"
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_debug_capture_migrates_existing_broad_tree_without_removing_data",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_debug_capture_migration_restriction_failure_preserves_existing_broad_tree",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_debug_capture_hardlinked_screenshot_is_refused_with_private_metadata",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_restrict_directory_path_refuses_regular_file_without_mutation",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_create_private_directory_create_only_refuses_existing_broad_leaf_without_repair",
+          "tests/unit/test_mj_req_127_windows_private_files.py::test_restrict_file_descriptor_rejects_invalid_descriptor_values"
         ]
       },
       {

@@ -3,6 +3,7 @@
 Every fixture is a temporary file created by this test, under pytest's
 temporary directory. No real .env, token or password file is read or changed.
 """
+import json
 import logging
 import os
 import stat
@@ -12,6 +13,7 @@ from types import SimpleNamespace
 import pytest
 
 from cli import init_env
+from services.applications import debug_capture as debug_capture_module
 from services.applications.debug_capture import capture_browser_failure
 from services.documents import private_storage
 from services.notifications import configuration as subject
@@ -239,6 +241,104 @@ def test_debug_capture_migrates_existing_broad_tree_without_removing_data(tmp_pa
     private_storage.require_private_directory(root)
     private_storage.require_private_directory(legacy)
     _assert_owner_only(marker)
+
+
+def test_debug_capture_migration_restriction_failure_preserves_existing_broad_tree(tmp_path):
+    root = tmp_path / "debug-captures"
+    private_storage.create_private_directory(root)
+    marker = root / "marker.bin"
+    marker.write_bytes(b"SYNTHETIC_PRESERVE")
+    _broaden_acl(root)
+    _broaden_acl(marker)
+    assert _acl_state(marker)[0] == "broad"
+    with pytest.MonkeyPatch.context() as monkeypatch:
+        def fail(_path):
+            raise private_storage.PrivateStorageError("DOCUMENT_STORAGE_NOT_PRIVATE")
+
+        monkeypatch.setattr(
+            debug_capture_module, "restrict_directory_path_to_current_user", fail,
+        )
+        target = capture_browser_failure(
+            None, root, attempt_id="a" * 32, step="DETECT_FORM",
+            configured_url="https://example.test/apply",
+            error=RuntimeError("SYNTHETIC_PRIVATE_FAILURE"),
+        )
+    assert target is None
+    assert marker.read_bytes() == b"SYNTHETIC_PRESERVE"
+    assert _acl_state(marker)[0] == "broad"
+    assert not (root / ("a" * 32)).exists()
+    with pytest.raises(private_storage.PrivateStorageError):
+        private_storage.require_private_directory(root)
+
+
+def test_debug_capture_hardlinked_screenshot_is_refused_with_private_metadata(tmp_path):
+    external = tmp_path / "external-screenshot.bin"
+    external.write_bytes(b"SYNTHETIC_EXTERNAL_SCREENSHOT")
+    _broaden_acl(external)
+
+    class Page:
+        url = "https://example.test/apply"
+
+        def locator(self, _selector):
+            return object()
+
+        def screenshot(self, *, path, **_kwargs):
+            os.link(external, path)
+
+    root = tmp_path / "debug-captures"
+    target = capture_browser_failure(
+        Page(), root, attempt_id="b" * 32, step="DETECT_FORM",
+        configured_url="https://example.test/apply",
+        error=RuntimeError("SYNTHETIC_PRIVATE_FAILURE"),
+    )
+
+    assert target is not None
+    metadata = json.loads((target / "metadata.json").read_text(encoding="utf-8"))
+    assert metadata["screenshot"] == {"file": None, "status": "FAILED"}
+    assert not (target / "screenshot.png").exists()
+    assert external.read_bytes() == b"SYNTHETIC_EXTERNAL_SCREENSHOT"
+    assert _acl_state(external)[0] == "broad"
+    private_storage.require_private_directory(root)
+    private_storage.require_private_directory(target)
+    for artifact in target.iterdir():
+        _assert_owner_only(artifact)
+
+
+def test_restrict_directory_path_refuses_regular_file_without_mutation(tmp_path):
+    target = tmp_path / "synthetic-file.bin"
+    target.write_bytes(b"SYNTHETIC_FILE_BYTES")
+    _broaden_acl(target)
+    assert _acl_state(target)[0] == "broad"
+    with pytest.raises(
+        private_storage.PrivateStorageError, match="^DOCUMENT_STORAGE_NOT_PRIVATE$",
+    ):
+        private_storage.restrict_directory_path_to_current_user(target)
+    assert target.read_bytes() == b"SYNTHETIC_FILE_BYTES"
+    assert _acl_state(target)[0] == "broad"
+
+
+def test_create_private_directory_create_only_refuses_existing_broad_leaf_without_repair(tmp_path):
+    target = tmp_path / "existing-broad"
+    target.mkdir()
+    marker = target / "marker.bin"
+    marker.write_bytes(b"SYNTHETIC_MARKER")
+    _broaden_acl(target)
+    with pytest.raises(
+        private_storage.PrivateStorageCreationError,
+        match="^DOCUMENT_STORAGE_NOT_PRIVATE$",
+    ):
+        private_storage.create_private_directory(target, create_only=True)
+    with pytest.raises(private_storage.PrivateStorageError):
+        private_storage.require_private_directory(target)
+    assert marker.read_bytes() == b"SYNTHETIC_MARKER"
+
+
+def test_restrict_file_descriptor_rejects_invalid_descriptor_values():
+    for descriptor in (-1, "not-a-descriptor", 1.5, None):
+        with pytest.raises(
+            private_storage.PrivateStorageError, match="^PRIVATE_FILE_ACL_FAILED$",
+        ):
+            private_storage.restrict_file_descriptor_to_current_user(descriptor)
 
 
 @pytest.mark.parametrize("kind", ["symlink", "hardlink", "directory"])
