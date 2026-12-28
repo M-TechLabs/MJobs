@@ -159,30 +159,46 @@ class StaticFormContext:
             raise ValueError("CONTEXT_METADATA_TOO_LONG")
         return text
 
-    def _assign_context(self, frame, ancestors):
+    def _assign_context(self):
         """Walk the frame tree in document order to bind headings and legends."""
-        for entry in frame["children"]:
-            if entry["kind"] != "node":
-                continue
-            child = entry["frame"]
-            path = (*ancestors, frame)
-            if child["tag"] in _HEADING_TAGS:
-                text = self._frame_text(child, skip_nearby_children=False)
-                if text:
-                    for ancestor in reversed(path):
-                        if ancestor["tag"] in _CONTAINER_TAGS:
-                            if ancestor["heading"] is None:
-                                ancestor["heading"] = text
-                            break
-            elif child["tag"] == "legend":
-                text = self._frame_text(child, skip_nearby_children=False)
-                if text:
-                    for ancestor in reversed(path):
-                        if ancestor["tag"] == "fieldset":
-                            if ancestor["legend"] is None:
-                                ancestor["legend"] = text
-                            break
-            self._assign_context(child, path)
+        scopes = []
+
+        def walk(frame):
+            scope = None
+            if frame["tag"] in _CONTAINER_TAGS:
+                scope = {"heading": None}
+                scopes.append(scope)
+            try:
+                for entry in frame["children"]:
+                    if entry["kind"] == "control":
+                        heading = None
+                        for active in reversed(scopes):
+                            if active["heading"] is not None:
+                                heading = active["heading"]
+                                break
+                        entry["section_heading"] = heading
+                        continue
+                    if entry["kind"] != "node":
+                        continue
+                    child = entry["frame"]
+                    if child["tag"] in _HEADING_TAGS:
+                        text = self._frame_text(child, skip_nearby_children=False)
+                        if text and scopes:
+                            scopes[-1]["heading"] = text
+                    elif child["tag"] == "legend":
+                        text = self._frame_text(child, skip_nearby_children=False)
+                        if text:
+                            target = frame
+                            while target is not None and target["tag"] != "fieldset":
+                                target = target["parent"]
+                            if target is not None and target["legend"] is None:
+                                target["legend"] = text
+                    walk(child)
+            finally:
+                if scope is not None:
+                    scopes.pop()
+
+        walk(self._root)
 
     def _contains_control(self, frame):
         stack = [frame]
@@ -267,17 +283,10 @@ class StaticFormContext:
         if self._root is None:
             return True, None
         try:
-            self._assign_context(self._root, ())
+            self._assign_context()
             metadata = {}
             for control, parent, entry in self._controls:
-                heading = None
-                frame = parent
-                while frame is not None:
-                    if (frame["tag"] in _CONTAINER_TAGS
-                            and frame["heading"] is not None):
-                        heading = frame["heading"]
-                        break
-                    frame = frame["parent"]
+                heading = entry.get("section_heading")
                 legend = None
                 frame = parent
                 while frame is not None:

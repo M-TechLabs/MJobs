@@ -268,6 +268,31 @@ class ApplicationFormReviewTests(unittest.TestCase):
         self.assertIsNone(by_id["outside"]["review_reason"])
         self.assertIsNone(by_id["form_level"]["review_reason"])
 
+    def test_repeated_and_wrapped_headings_are_scoped_in_document_order(self):
+        cases = (
+            ("repeated_heading",
+             '<form><section><h2>Contact details</h2>'
+             '<input id="email" name="email" type="email">'
+             '<h2>Social Security number</h2>'
+             '<input id="q1" name="q1" type="text"></section></form>'),
+            ("wrapped_headings",
+             '<form><div><h2>Contact details</h2>'
+             '<input id="email" name="email" type="email"></div>'
+             '<div><h2>Social Security number</h2>'
+             '<input id="q1" name="q1" type="text"></div></form>'),
+        )
+        for case_name, html in cases:
+            with self.subTest(case=case_name):
+                report = analyze_form_html("greenhouse", html, route_url=self.route_url)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+                by_id = {field["id"]: field for field in report["fields"]}
+                self.assertIsNone(by_id["email"]["review_reason"])
+                self.assertEqual(by_id["q1"]["review_reason"], "SENSITIVE_FIELD")
+                serialized = json.dumps(report)
+                for marker in ("Contact details", "Social Security number"):
+                    self.assertNotIn(marker, serialized)
+
     def test_nearby_text_does_not_cross_into_another_fields_wrapper(self):
         wrapped = (
             '<form>'

@@ -161,6 +161,12 @@ class FormEngine129BrowserTests(unittest.TestCase):
                    <input id="field" name="field" type="text" value="PRIVATE_VAL"></fieldset></form>""",
                 ("SUPPRESSED_LEGEND_CONTEXT", "PRIVATE_VAL"),
             ),
+            (
+                "later_section_heading",
+                """<form><section><h2></h2><h2>SUPPRESSED_LATER_HEADING</h2>
+                   <input id="field" name="field" type="text" value="PRIVATE_VAL"></section></form>""",
+                ("SUPPRESSED_LATER_HEADING", "PRIVATE_VAL"),
+            ),
         )
         with sync_playwright() as playwright:
             browser = playwright.chromium.launch(headless=True)

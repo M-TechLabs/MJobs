@@ -240,16 +240,19 @@ _DOM_METADATA_SCRIPT = r"""form => {
     const labelNodes = Array.from(element.labels || []);
     const fieldset = element.closest('fieldset');
     let section = element.parentElement;
-    let heading = null;
+    let unsafeHeading = false;
     while (section && section !== form.parentElement) {
       if (section.matches('section,article,main,form')) {
-        heading = section.querySelector('h1,h2,h3,h4,h5,h6');
-        if (heading) break;
+        const headings = Array.from(section.querySelectorAll('h1,h2,h3,h4,h5,h6'));
+        if (headings.some(hasRenderedText)) {
+          unsafeHeading = true;
+          break;
+        }
       }
       section = section.parentElement;
     }
     const legend = fieldset && fieldset.querySelector('legend');
-    const unsafeText = labelNodes.some(hasRenderedText) || hasRenderedText(heading) || hasRenderedText(legend);
+    const unsafeText = labelNodes.some(hasRenderedText) || unsafeHeading || hasRenderedText(legend);
     return {
       tag,
       labels: [],
