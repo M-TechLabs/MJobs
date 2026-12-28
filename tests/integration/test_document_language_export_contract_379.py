@@ -1187,11 +1187,17 @@ class DocumentLanguageExportContractTests(unittest.TestCase):
                 generated_payloads[-1].get("document_language"), "es",
             )
 
-            for malformed, expected_source, expected_document in (
-                ({"source_language": "es-mx", "document_language": "es_ES"}, "es-mx", None),
-                ({"source_language": "es-mx"}, "es-mx", None),
-                ({"source_language": "es-mx", "document_language": "a" * 65}, "es-mx", None),
-                ({"source_language": "English", "document_language": 7}, None, None),
+            for malformed, expected_source, expected_document, expected_header in (
+                ({"source_language": "es-mx", "document_language": "es_ES"},
+                 "es-mx", None, None),
+                ({"source_language": "es-mx"}, "es-mx", None, None),
+                ({"source_language": "es-mx", "document_language": "a" * 65},
+                 "es-mx", None, None),
+                ({"document_language": "ES"}, None, "es", "es"),
+                ({"source_language": "English", "document_language": "ES"},
+                 None, "es", "es"),
+                ({"source_language": "English", "document_language": 7},
+                 None, None, None),
             ):
                 preview_context.clear()
                 preview_context.update(malformed)
@@ -1208,7 +1214,10 @@ class DocumentLanguageExportContractTests(unittest.TestCase):
                 )
                 download = client.get(payload["preview_pdf_url"])
                 self.assertEqual(download.status_code, 200, download.text)
-                self.assertIsNone(download.headers.get("content-language"))
+                self.assertEqual(
+                    download.headers.get("content-language"),
+                    expected_header,
+                )
                 generated = client.post(
                     f"{url}/{payload['preview_id']}/generate",
                     json={"reviewed": True},
@@ -1222,6 +1231,157 @@ class DocumentLanguageExportContractTests(unittest.TestCase):
                     generated_payloads[-1].get("document_language"),
                     expected_document,
                 )
+
+    def test_page_fit_legacy_nested_language_change_survives_regenerate_reopen_download(self):
+        preview_root = self.root / ".page-fit-previews"
+        preview_root.mkdir()
+        preview_context = {
+            "source_language": "ES-mX",
+            "document_language": "ES",
+        }
+        calls = []
+
+        def preview_runner(store, profile_id, job_id, output_dir, target_pdf_pages):
+            calls.append((profile_id, job_id, target_pdf_pages))
+            preview_root.mkdir(parents=True, exist_ok=True)
+            path = preview_root / f"legacy-flow-{len(calls)}.pdf"
+            path.write_bytes(b"%PDF-1.7\nlegacy nested flow preview")
+            return {
+                "profile_version": store.profile(profile_id)["version"],
+                "job_fingerprint": "f" * 64,
+                "preview_pdf_path": str(path),
+                "generation_context": {
+                    "page_fit": {
+                        "page_target": target_pdf_pages,
+                        "page_count": target_pdf_pages,
+                        "attempts": 1,
+                        "measurement_available": True,
+                        "target_met": True,
+                        "reason": None,
+                        "omitted_facts": [],
+                    },
+                    **preview_context,
+                },
+            }
+
+        app = FastAPI()
+        app.include_router(create_resume_page_fit_router(
+            self.store, self.root, preview_runner=preview_runner,
+        ))
+        url = (
+            f"/profiles/fixture/jobs/{self.job['id']}/resume-page-fit-previews"
+        )
+        with TestClient(app) as client:
+            first_preview = client.post(url, json={"target_pdf_pages": 1})
+            self.assertEqual(first_preview.status_code, 200, first_preview.text)
+            first = first_preview.json()
+            self.assertEqual(first["generation_context"]["source_language"], "es-mx")
+            self.assertEqual(first["generation_context"]["document_language"], "es")
+            first_pdf_url = first["preview_pdf_url"]
+            first_pdf = client.get(first_pdf_url)
+            self.assertEqual(first_pdf.status_code, 200, first_pdf.text)
+            self.assertEqual(first_pdf.headers.get("content-language"), "es")
+
+            preview_context.update({
+                "source_language": "es-MX", "document_language": "EN",
+            })
+            second_preview = client.post(url, json={"target_pdf_pages": 1})
+            self.assertEqual(second_preview.status_code, 200, second_preview.text)
+            second = second_preview.json()
+            self.assertEqual(second["generation_context"]["source_language"], "es-mx")
+            self.assertEqual(second["generation_context"]["document_language"], "en")
+            second_pdf = client.get(second["preview_pdf_url"])
+            self.assertEqual(second_pdf.status_code, 200, second_pdf.text)
+            self.assertEqual(second_pdf.headers.get("content-language"), "en")
+
+            first_redownload = client.get(first_pdf_url)
+            self.assertEqual(first_redownload.status_code, 200, first_redownload.text)
+            self.assertEqual(first_redownload.headers.get("content-language"), "es")
+            self.assertEqual(first_redownload.content, first_pdf.content)
+
+            first_generate = client.post(
+                f"{url}/{first['preview_id']}/generate",
+                json={"reviewed": True},
+            )
+            self.assertEqual(first_generate.status_code, 200, first_generate.text)
+            self.assertEqual(first_generate.json()["source_language"], "es-mx")
+            self.assertEqual(first_generate.json()["document_language"], "es")
+            application_id = first_generate.json()["application_id"]
+            second_generate = client.post(
+                f"{url}/{second['preview_id']}/generate",
+                json={"reviewed": True},
+            )
+            self.assertEqual(second_generate.status_code, 200, second_generate.text)
+            self.assertEqual(second_generate.json()["source_language"], "es-mx")
+            self.assertEqual(second_generate.json()["document_language"], "en")
+
+        reopened_store = Store(self.store.url)
+        self.addCleanup(reopened_store.engine.dispose)
+        reopened_client = TestClient(create_app(
+            reopened_store, self.origin, self.root, operation_mode="FIXTURE",
+        ))
+        self.addCleanup(reopened_client.close)
+        documents = reopened_client.get(
+            f"/profiles/fixture/applications/{application_id}/documents",
+        )
+        self.assertEqual(documents.status_code, 200, documents.text)
+        rows = documents.json()["documents"]
+        by_version = {}
+        for row in rows:
+            by_version.setdefault(row["version"], {})[row["kind"]] = row
+        self.assertEqual(set(by_version), {1, 2})
+        for version, output_language in ((1, "es"), (2, "en")):
+            self.assertEqual(set(by_version[version]), {"resume", "cover-letter"})
+            for row in by_version[version].values():
+                with self.subTest(version=version, kind=row["kind"]):
+                    context = row["generation_context"]
+                    self.assertEqual(context["source_language"], "es-mx")
+                    self.assertEqual(context["document_language"], output_language)
+                    for file_format in ("txt", "docx", "pdf"):
+                        download = reopened_client.get(
+                            f"/profiles/fixture/documents/{row['id']}/{file_format}",
+                        )
+                        self.assert_export_language(download, output_language)
+                    text = reopened_client.get(
+                        f"/profiles/fixture/documents/{row['id']}/txt",
+                    ).text
+                    self.assertIn(MIXED_FACT, text)
+                    self.assertIn(MIXED_NAME, text)
+                    document = Document(io.BytesIO(reopened_client.get(
+                        f"/profiles/fixture/documents/{row['id']}/docx",
+                    ).content))
+                    self.assertIn(
+                        MIXED_FACT,
+                        "\n".join(p.text for p in document.paragraphs),
+                    )
+                    self.assertIn(
+                        MIXED_NAME,
+                        "\n".join(p.text for p in document.paragraphs),
+                    )
+                    languages = {
+                        run._element.rPr.find(qn("w:lang")).get(qn("w:val"))
+                        for paragraph in document.paragraphs
+                        for run in paragraph.runs
+                        if run._element.rPr is not None
+                        and run._element.rPr.find(qn("w:lang")) is not None
+                    }
+                    self.assertEqual(languages, {output_language})
+                    pdf = PdfReader(io.BytesIO(reopened_client.get(
+                        f"/profiles/fixture/documents/{row['id']}/pdf",
+                    ).content))
+                    self.assertEqual(
+                        str(pdf.trailer["/Root"]["/Lang"]), output_language,
+                    )
+                    pdf_tokens = " ".join(
+                        page.extract_text() or "" for page in pdf.pages
+                    ).split()
+                    normalized_pdf_tokens = [
+                        token.rstrip(";.,") for token in pdf_tokens
+                    ]
+                    for token in MIXED_NAME.split() + MIXED_FACT.split():
+                        self.assertIn(
+                            token.rstrip(";.,"), normalized_pdf_tokens,
+                        )
 
 
 if __name__ == "__main__":
