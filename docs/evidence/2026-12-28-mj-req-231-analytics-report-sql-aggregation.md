@@ -1,10 +1,10 @@
 # MJ-REQ-231 / issue #232: bounded profile analytics reads and adversarial cardinality (PARTIAL)
 
-Refs #232. Tested executable source: `1e2ccced533787ff37f846e31ee9b14d5d19cfae`
+Refs #232. Tested executable source: `094cb05ea0ccf8251df674b4d54477073c81d774`
 (protected base `c12568c809948de3e22c791e58b0e5cd004dda6f`; earlier executable
-heads `82b8f82d1`, `3b7c9bf89`, `f06368877`, `66f587662`, `a3961be00`,
-`4640047c3`, `23a998836`, `1eae00449`, `4f26f0978`). This record is
-documentation only; its commit does not alter executable or verification
+heads `1e2ccced5`, `82b8f82d1`, `3b7c9bf89`, `f06368877`, `66f587662`,
+`a3961be00`, `4640047c3`, `23a998836`, `1eae00449`, `4f26f0978`). This record
+is documentation only; its commit does not alter executable or verification
 inputs. The requirement remains **PARTIAL** and issue #232 stays open.
 
 ## Resumed candidate and slices
@@ -124,6 +124,20 @@ deep-read path in `services/analytics/dashboard_metrics.py`:
 - Response keys and exact metrics semantics stay unchanged (confirmations remain
   exact over every profile application rather than sampled).
 
+Commit `094cb05ea0ccf8251df674b4d54477073c81d774` bounds tracking attribution
+reads used by the scoped jobs and application-history page continuations:
+
+- `services/tracking/applications.py` and `services/tracking/jobs.py` now read
+  tracking events in deterministic `(timestamp, id)` keyset batches of 500 rows
+  (`timestamp > last OR (timestamp == last AND id > last)`) instead of loading
+  every status/note/external-report event for page rows in one query. Existing
+  tracking semantics, attribution metadata and response shapes are unchanged;
+  exact dashboard metrics remain exact, and per-query returned rows are bounded
+  to 500.
+- This preserves the existing application-history `(created_at DESC, id DESC)`
+  tied-sort-key scoped continuation and the jobs score/title tied continuation
+  while bounding the attribution enrichment query behind each normal page.
+
 ## Failing regressions before fixes
 
 Application row-processing regression from the prior slice:
@@ -182,6 +196,24 @@ Bounded posting-attribution regressions in
   sources to `job-tied` (27 tied labels) and asserts 20 sorted labels,
   `sources_total_count` `27` and `sources_truncated` true.
 
+Bounded tied-continuation tracking regressions:
+
+- `tests/integration/test_application_history_pagination_232.py::ApplicationHistoryPagination232Tests::test_tied_history_continuation_bounds_attribution_reads_and_keeps_dashboard_exact`
+  seeds the 205 tied-timestamp applications plus 620 notes on one application,
+  a valid external report and pipeline statuses across pages. Against baseline
+  `e19f32d53` it failed with `AssertionError: 622 not less than or equal to 500`
+  on the page tracking query. After `094cb05ea` it passes with deterministic
+  `pipeline_status`/`pipeline_attribution`/`external_reports` metadata across
+  tied pages, exact dashboard metrics (`unique_jobs` 206,
+  `applications_prepared` 205, `applications_submitted` 1, `interviews` 205,
+  `offers` 0), and every audit query returning at most 500 rows.
+- `tests/integration/test_jobs_pagination_stability.py::JobsPaginationStabilityTests::test_jobs_tied_continuation_bounds_notes_and_preserves_attribution`
+  seeds five jobs with tied score/title, dispositions and 620 notes on one job.
+  Against baseline `e19f32d53` it failed with `AssertionError: 625 not less than
+  or equal to 500`. After `094cb05ea` it passes with deterministic tied page
+  order, `tracking.disposition` `SAVED`, deterministic `posting_sources`
+  `["synthetic-pagination"]`, and every audit query returning at most 500 rows.
+
 Bounded dashboard deep-read regression in
 `tests/integration/test_dashboard_metrics_api.py`:
 `test_dashboard_metrics_batch_deep_application_history_reads` seeds 600 extra
@@ -234,12 +266,23 @@ starting head `e58b8e266...`: Python 3.12.10 isolated venv, `pip check` clean.
   `commit_provenance`, `tools.ownership_index --check`,
   `tools.ci.check_repository`) -> all PASS on commits `82b8f82d1` and
   `1e2ccced5` and the final docs-only evidence commit.
+- `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_history_pagination_232.py tests/integration/test_jobs_pagination_stability.py tests/integration/test_dashboard_metrics_api.py tests/integration/test_user_confirmation_api_144.py tests/unit/test_analytics_report.py`
+  -> `45 passed, 40 subtests passed in 69.09s`.
+- `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_application_pipeline.py tests/integration/test_application_follow_up_drafts.py tests/integration/test_restored_tracking_evidence_150.py tests/integration/test_email_status.py`
+  -> `28 passed, 33 subtests passed in 94.07s`.
+- `.venv/Scripts/python.exe -m pytest -q -p no:cacheprovider tests/integration/test_scheduled_router_pipeline_156.py tests/integration/test_scheduled_continuous_pipeline_156.py tests/integration/test_scheduled_two_run_history_pending_156.py tests/integration/test_source_attribution_analytics.py tests/integration/test_mj_req_155_connected_pipeline.py tests/integration/test_pipeline_review_bridge_156.py`
+  -> `13 passed in 60.90s`.
+- `.venv/Scripts/python.exe -m py_compile services/tracking/applications.py services/tracking/jobs.py tests/integration/test_application_history_pagination_232.py tests/integration/test_jobs_pagination_stability.py`;
+  `git diff --check HEAD^ HEAD`; and verification validators
+  (`catalogue`, `progress validate`, `progress_dashboard --check`,
+  `commit_provenance`, `tools.ownership_index --check`,
+  `tools.ci.check_repository`) -> all PASS on `094cb05ea` and the final docs-only
+  evidence commit.
 - The guarded disposable PostgreSQL stated-scale witness passed on exact
-  executable head `3b7c9bf890f6bf64ec3623a38a01976236e2e832` (see below). The
-  later `82b8f82d1`/`1e2ccced5` commits leave `services/analytics/report.py`,
-  `services/analytics/source_attribution.py` and the modified PostgreSQL fixture
-  byte-identical, so that measured result applies to those analytics SQL/test
-  inputs; the new dashboard code is not part of that fixture.
+  executable head `094cb05ea0ccf8251df674b4d54477073c81d774` (see below) and
+  previously on `3b7c9bf890f6bf64ec3623a38a01976236e2e832`; the new
+  tracking-page keyset SQL was exercised by the fixture's application-history
+  page requests at scale.
 
 ## Guarded synthetic PostgreSQL scale witnesses
 
@@ -284,6 +327,22 @@ Raw exact-head log: `issue232-analytics-posting-pg-20261228.log` SHA-256
 `f06368877` run log is `issue232-analytics-posting-pg-r1-20261228.log` SHA-256
 `41ad4cb0b9b835cb1026f251a48a9f36f7b86b1e0dfca714bc109c5d3b92d6ff`.
 
+On `094cb05ea0ccf8251df674b4d54477073c81d774` the modified bounded fixture
+passed again under a fresh named `slot-1` lease (owner `task_d0a8207f6ae5`,
+dispatch `ctx_aa69e852b742`, CPU samples 59/51/56, 17.44 GiB free, 69% committed,
+started 2026-12-28T15:38:13Z, released 2026-12-28T15:38:41Z, test exit 0) in
+23.30s. An initial admission attempt was refused by the fixture guard because
+another profile fixture was running; after a read-only audit showed none, the
+bounded fixture ran without repeating any unbounded replay or expanding memory.
+Results: counts 100 companies / 10,000 jobs / 100,000 postings / 2,000
+applications / 100 sources / 100,007 candidates (seed 9.6911s); application
+history page 1 elapsed 0.0853s with 40 rows and 2,000 total; jobs page 1 0.2892s;
+profile analytics status 200 in 4.8373s with 8 attribution queries and max 100
+rows; source attribution status 200 in 1.5558s with 5,000 jobs, candidate sample
+50,000 of 50,007 truncated and 100 sources. Raw exact-head log:
+`issue232-analytics-tracking-pg-20261228.log` SHA-256
+`fd2c0aa5c2210b7d7f4da4963ce69d2a6528c98ce2cf78b140cd6fdeb21e64a6`.
+
 ## Remaining gates and limitations
 
 - MJ-REQ-231 / issue #232 remains **PARTIAL**; this is a `Refs #232` slice and
@@ -299,9 +358,12 @@ Raw exact-head log: `issue232-analytics-posting-pg-20261228.log` SHA-256
   `/analytics/source-attribution` is bounded to 5,000 stable-ordered jobs,
   50,000 source-ordered posting candidates, 100 sorted discovery-speed sources
   and 20 tied source labels per job with truthful totals/truncation. Dashboard
-  metrics now read application history in 500-row keyset batches with exact SQL
+  metrics read application history in 500-row keyset batches with exact SQL
   state/tracking aggregates while keeping exact confirmation counts and the
-  existing response shape. Other application modes, deep pagination, sustained
+  existing response shape. Jobs and application-history page continuations read
+  tracking attribution events in deterministic `(timestamp, id)` 500-row keyset
+  batches, preserving tied sort-key continuity and exact metadata. Other
+  application modes, deep pagination beyond the exercised pages, sustained
   browser/total process memory, sustained or concurrent latency, and other
   posting-consuming views remain unproven.
 - Timings are local disposable-container or SQLite observations, not an SLA or
