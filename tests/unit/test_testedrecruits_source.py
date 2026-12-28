@@ -425,6 +425,37 @@ def test_listing_description_resolves_nested_auto_width_and_calc_unary_syntax():
         assert 'hidden valid unary' not in value
 
 
+def test_listing_description_resolves_flex_and_grid_zero_child_visibility():
+    description = (
+        '<p>Visible <span style="display:inline-flex">'
+        '<span style="flex:0 0 0px; overflow:hidden">hidden flex basis</span>'
+        '<span>flex label</span></span> label.</p>'
+        '<p>Grid <span style="display:inline-grid; '
+        'grid-template-columns:0px 1fr; width:200px">'
+        '<span style="overflow:hidden">hidden grid zero</span>'
+        '<span>grid label</span></span> label.</p>'
+        '<p>Invalid <span style="display:inline-flex">'
+        '<span style="flex:0 0 calc(0px+0px); overflow:hidden">'
+        'kept invalid flex</span> <span>calc</span></span> label.</p>'
+    )
+    adapter, _ = adapter_for(listing(
+        count=1,
+        rows=[('101', 'Remote Office Assistant', description)],
+    ))
+
+    batch = adapter.search()
+
+    raw_description = batch.items[0].raw['description']
+    normalized_description = adapter.normalize(batch.items[0].raw)['description']
+    for value in (raw_description, normalized_description):
+        assert value == (
+            'Visible flex label label. Grid grid label label. '
+            'Invalid kept invalid flex calc label.'
+        )
+        assert 'hidden flex basis' not in value
+        assert 'hidden grid zero' not in value
+
+
 def test_listing_description_skips_closed_container_cell_for_later_visible_cell():
     body = (
         '<!doctype html><html><head><title>Acme Company Jobs &amp; Careers</title></head>'

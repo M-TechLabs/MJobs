@@ -521,6 +521,69 @@ class StructuredPostingDescriptionTests(unittest.TestCase):
                          "Hidden valid unary"):
             self.assertNotIn(sentinel, result)
 
+    def test_structured_text_resolves_flex_and_grid_zero_child_visibility(self):
+        result = structured_text(
+            "<div style='display:flex'>"
+            "<span style='flex:0 0 0px; overflow:hidden'>"
+            "Hidden flex basis child</span>"
+            "<span style='flex-basis:0px; flex-grow:0; flex-shrink:0; "
+            "overflow:hidden'>Hidden flex basis long</span>"
+            "<span>Visible flex label</span></div>"
+            "<div style='display:flex; width:200px'>"
+            "<span style='width:0; flex:1 1 auto; overflow:hidden'>"
+            "Visible grown flex</span> <span>Visible grow label</span></div>"
+            "<div style='display:grid; grid-template-columns:0px 1fr; width:200px'>"
+            "<span style='overflow:hidden'>Hidden grid track zero</span>"
+            "<span>Visible grid label</span></div>"
+            "<div style='display:grid; grid-template-columns:0px 1fr; width:200px'>"
+            "<span style='overflow:hidden'><span style='width:100%; "
+            "overflow-x:hidden; height:10px'>Hidden grid nested</span></span>"
+            "<span>Visible grid nested label</span></div>"
+            "<div style='display:flex; width:calc(0px)'><div>"
+            "<div style='width:100%; overflow-x:hidden; height:20px'>"
+            "Visible flex auto label</div></div></div>"
+            "<div style='display:flex; width:calc(0px)'>"
+            "<div style='overflow:hidden'><div style='width:100%; "
+            "overflow-x:hidden; height:20px'>Hidden flex auto label</div>"
+            "</div></div>"
+            "<div style='display:grid; width:calc(0px)'><div>"
+            "<div style='width:100%; overflow-x:hidden; height:20px'>"
+            "Visible grid auto label</div></div></div>"
+            "<div style='display:grid; grid-template-columns:calc(0px+0px) 1fr; "
+            "width:200px'><span style='overflow:hidden'>"
+            "Visible invalid grid calc</span> "
+            "<span>Visible invalid grid label</span></div>"
+            "<p style='display:flex'>"
+            "<span style='flex:0 0 calc(0px + 0px); overflow:hidden'>"
+            "Hidden flex calc basis</span>"
+            "<span>Visible calc basis label</span></p>"
+            "<p style='display:flex'>"
+            "<span style='flex:0 0 calc(0px+0px); overflow:hidden'>"
+            "Visible invalid flex calc</span> <span>Visible invalid label</span></p>"
+        )
+
+        self.assertEqual(
+            result,
+            "Visible flex label\n"
+            "Visible grown flex Visible grow label\n"
+            "Visible grid label\n"
+            "Visible grid nested label\n"
+            "Visible flex auto label\n"
+            "Visible grid auto label\n"
+            "Visible invalid grid calc Visible invalid grid label\n"
+            "Visible calc basis label\n"
+            "Visible invalid flex calc Visible invalid label",
+        )
+        for sentinel in (
+            "Hidden flex basis child",
+            "Hidden flex basis long",
+            "Hidden grid track zero",
+            "Hidden grid nested",
+            "Hidden flex auto label",
+            "Hidden flex calc basis",
+        ):
+            self.assertNotIn(sentinel, result)
+
     def test_responsibility_parser_excludes_action_text_after_qualification_heading(self):
         description = (
             "Responsibilities\n- Maintain Python services.\n"

@@ -26,7 +26,9 @@ EXPECTED_PREFIX = (
     "Visible label tail\nAlias kept alias label tail\nCalc label\n"
     "Visible nested calc label\nExponent label\n"
     "Invalid calc visible invalid calc label\nVisible auto wrapper label\n"
-    "Unary visible unary label ok\nUnary ok"
+    "Unary visible unary label ok\nUnary ok\nFlex basis label\n"
+    "Flex grow visible flex grow label\nGrid track label\nGrid auto visible\n"
+    "valid invalid flex calc visible label"
 )
 
 
@@ -68,7 +70,27 @@ def collected_lever_job():
                 "<p>Unary <span style='width:calc(- 0px); overflow-x:hidden'>"
                 "visible unary label</span> ok</p>"
                 "<p>Unary <span style='width:calc(-0px); overflow-x:hidden'>"
-                "valid unary clipped sentinel</span> ok</p><p>"
+                "valid unary clipped sentinel</span> ok</p>"
+                "<div style='display:flex'><span style='flex:0 0 0px; "
+                "overflow:hidden'>flex basis clipped sentinel</span>"
+                "<span>Flex basis label</span></div>"
+                "<div style='display:flex; width:200px'>"
+                "<span style='width:0; flex:1 1 auto; overflow:hidden'>"
+                "Flex grow visible</span><span> flex grow label</span></div>"
+                "<div style='display:grid; grid-template-columns:0px 1fr; "
+                "width:200px'><span style='overflow:hidden'>"
+                "grid track clipped sentinel</span>"
+                "<span>Grid track label</span></div>"
+                "<div style='display:grid; width:calc(0px)'><div>"
+                "<div style='width:100%; overflow-x:hidden; height:20px'>"
+                "Grid auto visible</div></div></div>"
+                "<div style='display:flex; width:calc(0px)'>"
+                "<div style='overflow:hidden'><div style='width:100%; "
+                "overflow-x:hidden; height:20px'>"
+                "flex auto clipped sentinel</div></div></div>"
+                "<p style='display:flex'><span style='flex:0 0 "
+                "calc(0px+0px); overflow:hidden'>"
+                "valid invalid flex calc visible</span><span> label</span></p><p>"
                 + "Routine role note. " * 3_000
                 + "</p>"
             )
@@ -114,6 +136,9 @@ class ThirdPartyJobDescriptionRendering173Tests(unittest.TestCase):
                 "exponent clipped sentinel",
                 "auto wrapper clipped sentinel",
                 "valid unary clipped sentinel",
+                "flex basis clipped sentinel",
+                "grid track clipped sentinel",
+                "flex auto clipped sentinel",
             ):
                 self.assertNotIn(sentinel, job["description"])
 

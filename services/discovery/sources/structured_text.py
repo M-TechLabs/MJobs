@@ -48,6 +48,11 @@ _STYLE_INITIAL = {
     "height": "auto",
     "max-width": "none",
     "max-height": "none",
+    "flex-grow": "0",
+    "flex-shrink": "1",
+    "flex-basis": "auto",
+    "flex-direction": "row",
+    "grid-template-columns": "none",
 }
 _INHERITED_STYLE_PROPERTIES = {"visibility", "white-space-collapse"}
 _CLIP_RECT = re.compile(r"^rect\(\s*(.*?)\s*\)$", re.I | re.S)
@@ -203,6 +208,238 @@ def _expand_white_space(value):
     return None
 
 
+def _parse_flex_number(value):
+    if not isinstance(value, str):
+        return None
+    value = value.strip()
+    if not re.fullmatch(r"(?:\d+(?:\.\d*)?|\.\d+)", value):
+        return None
+    try:
+        return float(value)
+    except ValueError:
+        return None
+
+
+def _flex_number(value, default):
+    parsed = _parse_flex_number(value)
+    return default if parsed is None else parsed
+
+
+def _is_flex_basis(value):
+    if not isinstance(value, str):
+        return False
+    value = value.strip().casefold()
+    if not value:
+        return False
+    if value in {"auto", "content"}:
+        return True
+    match = _CSS_LENGTH.fullmatch(value)
+    if match is not None:
+        number = float(match.group(1))
+        if number < 0:
+            return False
+        return bool(match.group(2)) or number == 0.0
+    if value.startswith(("calc(", "min(", "max(", "clamp(")):
+        return _evaluate_css_math(value) is not None
+    return False
+
+
+def _split_css_whitespace(value):
+    tokens = []
+    current = []
+    depth = 0
+    quote = ""
+    escaped = False
+    for character in value:
+        if quote:
+            current.append(character)
+            if escaped:
+                escaped = False
+            elif character == "\\":
+                escaped = True
+            elif character == quote:
+                quote = ""
+            continue
+        if character in {"'", '"'}:
+            quote = character
+            current.append(character)
+        elif character == "(":
+            depth += 1
+            current.append(character)
+        elif character == ")":
+            depth = max(0, depth - 1)
+            current.append(character)
+        elif character.isspace() and depth == 0:
+            token = "".join(current).strip()
+            if token:
+                tokens.append(token)
+            current = []
+        else:
+            current.append(character)
+    if depth != 0 or quote:
+        return None
+    token = "".join(current).strip()
+    if token:
+        tokens.append(token)
+    return tokens
+
+
+def _expand_flex(value):
+    tokens = _split_css_whitespace(value)
+    if tokens is None:
+        return None
+    if not tokens:
+        return None
+    if len(tokens) == 1 and tokens[0] in {"none", "auto"}:
+        if tokens[0] == "none":
+            return "0", "0", "auto"
+        return "1", "1", "auto"
+    if len(tokens) == 1 and tokens[0] in _CSS_WIDE_KEYWORDS:
+        return tokens[0], tokens[0], tokens[0]
+    if len(tokens) == 1:
+        if _parse_flex_number(tokens[0]) is not None:
+            return tokens[0], "1", "0%"
+        if _is_flex_basis(tokens[0]):
+            return "1", "1", tokens[0]
+        return None
+    if len(tokens) == 2:
+        if _parse_flex_number(tokens[0]) is None:
+            return None
+        if _parse_flex_number(tokens[1]) is not None:
+            return tokens[0], tokens[1], "0%"
+        if _is_flex_basis(tokens[1]):
+            return tokens[0], "1", tokens[1]
+        return None
+    if len(tokens) == 3:
+        if (
+            _parse_flex_number(tokens[0]) is not None
+            and _parse_flex_number(tokens[1]) is not None
+            and _is_flex_basis(tokens[2])
+        ):
+            return tokens[0], tokens[1], tokens[2]
+    return None
+
+
+def _split_css_arguments(value):
+    args = []
+    current = []
+    depth = 0
+    for character in value:
+        if character == "(":
+            depth += 1
+        elif character == ")":
+            depth -= 1
+            if depth < 0:
+                return None
+        if character == "," and depth == 0:
+            args.append("".join(current).strip())
+            current = []
+            continue
+        current.append(character)
+    if depth != 0:
+        return None
+    args.append("".join(current).strip())
+    return args
+
+
+def _grid_column_tracks(value, depth=0):
+    if not isinstance(value, str) or depth > 3:
+        return None
+    text = value.strip()
+    if not text or text.casefold() in _CSS_WIDE_KEYWORDS or text.casefold() == "none":
+        return None
+    tokens = []
+    current = []
+    paren_depth = 0
+    bracket = False
+    for character in text:
+        if bracket:
+            if character == "]":
+                bracket = False
+                token = "".join(current).strip()
+                if token:
+                    tokens.append(token)
+                    current = []
+            continue
+        if character == "[" and paren_depth == 0:
+            token = "".join(current).strip()
+            if token:
+                tokens.append(token)
+                current = []
+            bracket = True
+            continue
+        if character == "(":
+            paren_depth += 1
+            current.append(character)
+        elif character == ")":
+            if paren_depth == 0:
+                return None
+            paren_depth -= 1
+            current.append(character)
+        elif character.isspace() and paren_depth == 0:
+            token = "".join(current).strip()
+            if token:
+                tokens.append(token)
+                current = []
+        else:
+            current.append(character)
+    if bracket or paren_depth != 0:
+        return None
+    token = "".join(current).strip()
+    if token:
+        tokens.append(token)
+    expanded = []
+    for token in tokens:
+        if token.casefold().startswith("repeat(") and token.endswith(")"):
+            args = _split_css_arguments(token[len("repeat("):-1])
+            if args is None or len(args) != 2 or not args[0].isdigit():
+                return None
+            count = int(args[0])
+            if count < 1 or count > 64:
+                return None
+            inner = _grid_column_tracks(args[1], depth + 1)
+            if inner is None:
+                return None
+            expanded.extend(inner * count)
+        else:
+            expanded.append(token)
+    return expanded or None
+
+
+def _grid_track_argument_is_zero(value):
+    if not isinstance(value, str):
+        return False
+    value = value.strip().casefold()
+    if not value or value in {"auto", "min-content", "max-content", "content"}:
+        return False
+    return _is_zero_size(value)
+
+
+def _grid_track_is_zero(token):
+    if not isinstance(token, str):
+        return False
+    value = token.strip()
+    lowered = value.casefold()
+    if not value:
+        return False
+    if lowered.startswith("minmax(") and value.endswith(")"):
+        args = _split_css_arguments(value[len("minmax("):-1])
+        if args is None or len(args) != 2:
+            return False
+        minimum, maximum = (arg.strip().casefold() for arg in args)
+        if minimum == "auto" or maximum == "auto":
+            return False
+        return (
+            _grid_track_argument_is_zero(minimum)
+            and _grid_track_argument_is_zero(maximum)
+        )
+    if lowered.startswith("fit-content(") and value.endswith(")"):
+        return _grid_track_argument_is_zero(value[len("fit-content("):-1])
+    if lowered in {"auto", "min-content", "max-content", "content"}:
+        return False
+    return _grid_track_argument_is_zero(lowered)
+
+
 def _cascade_states(style):
     states = {name: None for name in _STYLE_INITIAL}
 
@@ -250,6 +487,25 @@ def _cascade_states(style):
             "clip", "clip-path", "visibility",
             "width", "height", "max-width", "max-height",
         }:
+            assign(property_name, value, important, order)
+        elif property_name == "flex":
+            expanded = _expand_flex(value)
+            if expanded is not None:
+                assign("flex-grow", expanded[0], important, order)
+                assign("flex-shrink", expanded[1], important, order)
+                assign("flex-basis", expanded[2], important, order)
+        elif property_name in {"flex-grow", "flex-shrink"}:
+            if value in _CSS_WIDE_KEYWORDS or _parse_flex_number(value) is not None:
+                assign(property_name, value, important, order)
+        elif property_name == "flex-basis":
+            if value in _CSS_WIDE_KEYWORDS or _is_flex_basis(value):
+                assign(property_name, value, important, order)
+        elif property_name == "flex-direction":
+            if value in _CSS_WIDE_KEYWORDS or value in {
+                "row", "row-reverse", "column", "column-reverse",
+            }:
+                assign(property_name, value, important, order)
+        elif property_name == "grid-template-columns":
             assign(property_name, value, important, order)
     return {
         name: state[2] for name, state in states.items() if state is not None
@@ -308,9 +564,89 @@ def _resolved_style(declared, parent_styles, block_level=False):
                 value = raw
         resolved[name] = value
     if block_level and parent_styles and resolved.get("width") == "auto":
-        if _is_zero_size(parent_styles.get("width")):
+        parent_display = str(parent_styles.get("display", "")).strip().casefold()
+        if parent_display not in {"flex", "inline-flex", "grid", "inline-grid"} and (
+            _is_zero_size(parent_styles.get("width"))
+        ):
             resolved["width"] = "0"
     return resolved
+
+
+def _grid_item_track_is_zero(element, parent_styles):
+    if not parent_styles:
+        return False
+    display = str(parent_styles.get("display", "")).strip().casefold()
+    if display not in {"grid", "inline-grid"}:
+        return False
+    tracks = _grid_column_tracks(parent_styles.get("grid-template-columns", ""))
+    if not tracks:
+        return False
+    parent = element.parent
+    if parent is None:
+        return False
+    index = 0
+    for child in parent.children:
+        if not isinstance(child, Tag):
+            continue
+        if child is element:
+            return _grid_track_is_zero(tracks[index % len(tracks)])
+        index += 1
+    return False
+
+
+def _apply_layout_sizing(declarations, parent_styles, grid_column_zero):
+    if not parent_styles:
+        return
+    display = str(parent_styles.get("display", "")).strip().casefold()
+    if display in {"grid", "inline-grid"} and grid_column_zero:
+        width = declarations.get("width", "auto")
+        if isinstance(width, str) and (
+            width.strip().casefold() == "auto" or width.strip().endswith("%")
+        ):
+            declarations["width"] = "0"
+    if display not in {"flex", "inline-flex"}:
+        return
+    direction = str(parent_styles.get("flex-direction", "row")).strip().casefold()
+    vertical = direction in {"column", "column-reverse"}
+    main_name = "height" if vertical else "width"
+    overflow_name = "overflow-y" if vertical else "overflow-x"
+    main_size = declarations.get(main_name, "auto")
+    parent_main = parent_styles.get(main_name, "auto")
+    parent_zero = _is_zero_size(parent_main)
+    grow = _flex_number(declarations.get("flex-grow"), 0.0)
+    shrink = _flex_number(declarations.get("flex-shrink"), 1.0)
+    basis = str(declarations.get("flex-basis", "auto")).strip()
+    basis_lower = basis.casefold()
+    basis_valid = (
+        basis_lower in {"auto", "content"}
+        or basis_lower in _CSS_WIDE_KEYWORDS
+        or _is_flex_basis(basis)
+    )
+    main_zero = _is_zero_size(main_size) or (
+        isinstance(main_size, str) and main_size.strip().endswith("%")
+        and _is_zero_size(parent_main)
+    )
+    overflow_main_hidden = declarations.get(overflow_name, "visible") in {
+        "hidden", "clip",
+    }
+    if parent_zero and shrink > 0 and overflow_main_hidden:
+        declarations[main_name] = "0"
+        return
+    if basis_valid and basis_lower not in {"auto", "content"} and (
+        basis_lower not in _CSS_WIDE_KEYWORDS
+    ):
+        basis_zero = _is_zero_size(basis) or (
+            basis_lower.endswith("%") and _is_zero_size(parent_main)
+        )
+        if basis_zero:
+            declarations[main_name] = (
+                "auto" if grow > 0 and not parent_zero else "0"
+            )
+        else:
+            declarations[main_name] = basis
+        return
+    if main_zero and grow > 0 and not parent_zero:
+        declarations[main_name] = "auto"
 
 
 def _is_block_level(element, declared):
@@ -322,10 +658,11 @@ def _is_block_level(element, declared):
     return element.name in _BLOCK_FILL_TAGS
 
 
-def _style_effects(style, parent_styles=None, element=None):
+def _style_effects(style, parent_styles=None, element=None, grid_column_zero=False):
     declared = _cascade_states(style) if isinstance(style, str) else {}
     block_level = _is_block_level(element, declared) if element is not None else False
     declarations = _resolved_style(declared, parent_styles or {}, block_level)
+    _apply_layout_sizing(declarations, parent_styles or {}, grid_column_zero)
     if declarations.get("display") == "none":
         return True, None, declarations
     if declarations.get("content-visibility") == "hidden":
@@ -714,8 +1051,9 @@ def structured_text(value):
             continue
         aria_hidden = element.get("aria-hidden")
         parent_styles = computed_styles.get(id(element.parent), {})
+        grid_column_zero = _grid_item_track_is_zero(element, parent_styles)
         style_hidden, visibility, computed = _style_effects(
-            element.get("style"), parent_styles, element,
+            element.get("style"), parent_styles, element, grid_column_zero,
         )
         if element.has_attr("hidden") or (
             isinstance(aria_hidden, str) and aria_hidden.strip().casefold() == "true"
