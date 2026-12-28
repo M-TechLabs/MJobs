@@ -62,16 +62,18 @@ def _history_key_expression(connection):
             _HISTORY_SQL_FUNCTION, 1, _history_epoch_microseconds, deterministic=True)
         return getattr(func, _HISTORY_SQL_FUNCTION)(timestamp)
     if connection.dialect.name == "postgresql":
+        truncated = func.regexp_replace(
+            timestamp, r"(\.[0-9]{6})[0-9]+", r"\1")
         normalized = case(
-            (timestamp.op("~")(r"[+-][0-9]{6}$"),
+            (truncated.op("~")(r"[+-][0-9]{6}$"),
              func.regexp_replace(
-                 timestamp, r"([+-][0-9]{2})([0-9]{2})([0-9]{2})$",
+                 truncated, r"([+-][0-9]{2})([0-9]{2})([0-9]{2})$",
                  r"\1:\2:\3")),
-            (timestamp.op("~")(r"[+-][0-9]{4}$"),
+            (truncated.op("~")(r"[+-][0-9]{4}$"),
              func.regexp_replace(
-                 timestamp, r"([+-][0-9]{2})([0-9]{2})$",
+                 truncated, r"([+-][0-9]{2})([0-9]{2})$",
                  r"\1:\2")),
-            else_=timestamp,
+            else_=truncated,
         )
         valid = and_(
             timestamp.op("~")(_HISTORY_TZ_SUFFIX),
