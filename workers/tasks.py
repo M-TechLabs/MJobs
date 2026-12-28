@@ -1477,19 +1477,25 @@ def execute_operation(operation_id, *, registry_module=None,
                         "attempt_count": int(operation["attempt_count"]),
                     })
                     state, error, pause_rescheduled, retry = "QUEUED", paused_now, True, None
+            # A mid-run company pause or source pause returns company discovery
+            # work to the durable queue with its identity intact.
+            company_discovery_pause = (
+                error == COMPANY_PAUSED_CODE
+                or (operation["kind"] == "COMPANY_DISCOVER" and error == "SOURCE_PAUSED")
+            )
             if (operation["kind"] in {"COMPANY_DISCOVER", "COMPANY_SOURCE_REFRESH"}
                     and state in {"FAILED", "BLOCKED"}
-                    and not pause_rescheduled and error == COMPANY_PAUSED_CODE):
+                    and not pause_rescheduled and company_discovery_pause):
                 audit_action = (
                     "COMPANY_SOURCE_REFRESH_PAUSED"
                     if operation["kind"] == "COMPANY_SOURCE_REFRESH"
                     else "COMPANY_DISCOVER_PAUSED"
                 )
                 store._audit(connection, operation_id, audit_action, {
-                    "original_error": error, "pause_reason": COMPANY_PAUSED_CODE,
+                    "original_error": error, "pause_reason": error,
                     "attempt_count": int(operation["attempt_count"]),
                 })
-                state, error, pause_rescheduled, retry = "QUEUED", COMPANY_PAUSED_CODE, True, None
+                state, pause_rescheduled, retry = "QUEUED", True, None
             if (operation["kind"] in QUEUE_PAUSE_KINDS
                     and state in {"FAILED", "BLOCKED"}
                     and not pause_rescheduled

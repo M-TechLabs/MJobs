@@ -7,7 +7,7 @@ from datetime import datetime
 from pathlib import Path
 from unittest.mock import patch
 
-from sqlalchemy import func, select
+from sqlalchemy import func, select, update
 
 from packages.persistence import models as m
 from packages.persistence.store import Store, now
@@ -24,6 +24,7 @@ from services.discovery.pause import (
     pause_company,
     resume_company,
 )
+from services.discovery.pipeline import MockClient
 from services.discovery.sources.collect import configure_source
 from services.matching import user_match_feedback
 from tests.integration.test_company_monitoring_recovery import MonitoringFixture
@@ -170,6 +171,81 @@ class FixtureMonitoringCompanyPauseCommitFenceTests(unittest.TestCase):
         )
         self.assertEqual(monitor["status"], "HEALTHY")
         self.assertEqual(monitor["completed_operation_id"], self.operation_id)
+
+    def test_mid_run_source_pause_during_fixture_import_requeues_and_resumes_once(self):
+        before_receipts = self._refresh_receipts()
+        original_get = MockClient.get
+        paused = {"done": False}
+
+        def pause_after_fetch(client, url):
+            response = original_get(client, url)
+            if not paused["done"]:
+                paused["done"] = True
+                with self.store.engine.begin() as connection:
+                    connection.execute(update(m.company_sources).where(
+                        m.company_sources.c.id == self.source["id"],
+                    ).values(enabled=False))
+            return response
+
+        with patch.dict(os.environ, self._env()), patch.object(
+            MockClient, "get", pause_after_fetch,
+        ):
+            result = execute_operation(self.operation_id)
+
+        self.assertTrue(paused["done"], result)
+        self.assertEqual(result["status"], "PAUSED", result)
+        self.assertEqual(result["error_category"], "SOURCE_PAUSED")
+        row = self._row()
+        self.assertEqual(
+            (row["state"], row["error"], row["attempt_count"], row["retry_count"]),
+            ("QUEUED", "SOURCE_PAUSED", 1, 0),
+        )
+        self.assertIsNone(row["next_attempt_at"])
+        self.assertIsNone(row["lease_expires_at"])
+        self.assertIsNone(row["completed_at"])
+        self.assertEqual(row["recovery_metadata"], {"action": "RESUME"})
+        self.assertIsNone(claim(self.store, self.operation_id))
+        with self.store.engine.connect() as connection:
+            audit_rows = list(connection.execute(select(
+                m.audit.c.action, m.audit.c.payload,
+            ).where(
+                m.audit.c.entity_id == self.operation_id,
+            )).mappings())
+            self.assertFalse(fixture_monitor.fixture_refresh_saved(connection, row))
+        audits = {audit["action"]: audit["payload"] for audit in audit_rows}
+        self.assertIn("COMPANY_DISCOVER_PAUSED", audits)
+        self.assertEqual(audits["COMPANY_DISCOVER_PAUSED"]["original_error"], "SOURCE_PAUSED")
+        self.assertEqual(audits["COMPANY_DISCOVER_PAUSED"]["pause_reason"], "SOURCE_PAUSED")
+        self.assertNotIn("OPERATION_DEAD_LETTERED", audits)
+        self.assertEqual(self._refresh_receipts(), before_receipts)
+
+        with patch.dict(os.environ, self._env()):
+            still_paused = execute_operation(self.operation_id)
+        self.assertEqual(still_paused["status"], "PAUSED", still_paused)
+        self.assertEqual(still_paused["error"], "SOURCE_PAUSED", still_paused)
+        row = self._row()
+        self.assertEqual(
+            (row["state"], row["error"], row["attempt_count"]),
+            ("QUEUED", "SOURCE_PAUSED", 1),
+        )
+
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.company_sources).where(
+                m.company_sources.c.id == self.source["id"],
+            ).values(enabled=True))
+        with patch.dict(os.environ, self._env()):
+            completed = execute_operation(self.operation_id)
+        self.assertEqual(completed["status"], "COMPLETED", completed)
+        final = self._row()
+        self.assertEqual(
+            (final["state"], final["error"], final["attempt_count"]),
+            ("COMPLETED", None, 2),
+        )
+        self.assertEqual(final["id"], row["id"])
+        self.assertEqual(final["params"], row["params"])
+        self.assertEqual(self._refresh_receipts(), before_receipts + 1)
+        with self.store.engine.connect() as connection:
+            self.assertTrue(fixture_monitor.fixture_refresh_saved(connection, final))
 
 
 class CompanyFeedCompanyPauseCommitFenceTests(unittest.TestCase):
