@@ -397,6 +397,89 @@ def test_feed_candidate_requires_truthful_documented_provenance():
         feed_strategy_candidate(None, 4)
 
 
+@pytest.mark.parametrize(
+    ("feed", "fallback_order"),
+    [
+        ({
+            "strategy": "PUBLIC_JSON",
+            "declaration": {
+                "endpoint_documentation_verified": False,
+                "verification": {"precedence_tier": "RSS_ATOM"},
+            },
+        }, 4),
+        ({
+            "strategy": "PUBLIC_JSON",
+            "declaration": {
+                "endpoint_documentation_verified": False,
+                "verification": {"precedence_order": 3},
+            },
+        }, 4),
+        ({
+            "strategy": "PUBLIC_JSON",
+            "declaration": {
+                "endpoint_documentation_verified": False,
+                "verification": {
+                    "precedence_tier": "PUBLIC_STRUCTURED_JSON",
+                    "precedence_order": "4",
+                },
+            },
+        }, 4),
+        ({
+            "strategy": "PUBLIC_JSON",
+            "declaration": {
+                "endpoint_documentation_verified": False,
+                "verification": {
+                    "precedence_tier": "PUBLIC_STRUCTURED_JSON",
+                    "precedence_order": True,
+                },
+            },
+        }, 4),
+        ({
+            "strategy": "PUBLIC_JSON",
+            "declaration": {
+                "endpoint_documentation_verified": False,
+                "verification": "VERIFIED",
+            },
+        }, 4),
+        ({
+            "strategy": "PUBLIC_JSON",
+            "declaration": "verified",
+        }, 4),
+        ({
+            "strategy": "PUBLIC_JSON",
+            "declaration": {
+                "endpoint_documentation_verified": "true",
+                "verification": {
+                    "precedence_tier": "PUBLIC_STRUCTURED_JSON",
+                    "precedence_order": 4,
+                },
+            },
+        }, 4),
+        ({
+            "strategy": "PUBLIC_JSON",
+            "declaration": {
+                "endpoint_documentation_verified": True,
+            },
+        }, 2),
+    ],
+    ids=[
+        "missing-order",
+        "missing-tier",
+        "string-order",
+        "bool-order",
+        "non-mapping-verification",
+        "non-mapping-declaration",
+        "non-bool-verified-flag",
+        "verified-without-verification",
+    ],
+)
+def test_malformed_feed_declaration_or_verification_fails_closed(
+    feed, fallback_order,
+):
+    with pytest.raises(ValueError, match="^SOURCE_STRATEGY_CANDIDATE_INVALID$"):
+        feed_strategy_candidate(feed, fallback_order)
+
+
 def test_configured_browser_fallback_matches_exact_canonical_origin_and_loopback():
     configured = json.dumps({"loopback-employer": LOOPBACK})
     result = configured_browser_fallback(
@@ -509,6 +592,75 @@ def test_loopback_fake_sources_choose_structured_over_browser_or_browser_when_ab
     assert fallback["strategy"] == "BROWSER"
     assert fallback["selected_from"] == "BROWSER_FALLBACK"
     assert fallback["browser_fallback"]["selected"] is True
+
+
+@pytest.mark.parametrize(
+    "origin",
+    [
+        " https://employer.example",
+        "https://employer.example\n",
+        "https://employer.example\t",
+        "https://employer.example\r",
+    ],
+    ids=["leading-space", "newline", "tab", "carriage-return"],
+)
+def test_whitespace_or_control_character_origins_fail_closed(origin):
+    requested = configured_browser_fallback(
+        origin,
+        environ={"MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({
+            "fixture": EMPLOYER,
+        })},
+    )
+    assert requested == {
+        "available": False,
+        "tenant": None,
+        "origin": None,
+        "reason": "BROWSER_ORIGIN_INVALID",
+    }
+    configured = configured_browser_fallback(
+        EMPLOYER,
+        environ={"MJOBS_BROWSER_COLLECTION_ORIGINS": json.dumps({
+            "fixture": origin,
+        })},
+    )
+    assert configured == {
+        "available": False,
+        "tenant": None,
+        "origin": EMPLOYER,
+        "reason": "BROWSER_CONFIGURATION_INVALID",
+    }
+
+
+@pytest.mark.parametrize(
+    ("configured", "expected_code"),
+    [
+        (
+            '{"fixture": "https://other.example", '
+            '"fixture": "http://127.0.0.1:8765"}',
+            "BROWSER_CONFIGURATION_INVALID",
+        ),
+        ("[" * 4000 + "]" * 4000, "BROWSER_CONFIGURATION_INVALID"),
+        (
+            json.dumps({"fixture": "http://127.0.0.1:8765\n"}),
+            "BROWSER_ORIGIN_INVALID",
+        ),
+    ],
+    ids=["duplicate-tenant-key", "deeply-nested", "whitespace-origin"],
+)
+@pytest.mark.parametrize("provider", ["browser", "accessibility"])
+def test_browser_runtime_refuses_malformed_origin_configuration(
+    monkeypatch, provider, configured, expected_code,
+):
+    from services.discovery.sources.errors import SourceError
+    from services.discovery.sources.registry import DEFAULT_SOURCE_ADAPTER_REGISTRY
+
+    monkeypatch.setenv("MJOBS_BROWSER_COLLECTION_ORIGINS", configured)
+    with pytest.raises(SourceError) as raised:
+        DEFAULT_SOURCE_ADAPTER_REGISTRY.create({
+            "provider": provider,
+            "tenant": "fixture",
+        })
+    assert raised.value.code == expected_code
 
 
 def test_decision_is_json_serializable_and_does_not_echo_raw_inputs():

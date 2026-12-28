@@ -158,22 +158,30 @@ def feed_strategy_candidate(feed, fallback_order=None) -> dict:
     if not isinstance(feed, Mapping):
         raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
     alias = feed.get("strategy")
-    declaration = feed.get("declaration")
-    documented = (
-        isinstance(declaration, Mapping)
-        and declaration.get("endpoint_documentation_verified") is True
-    )
+    documented = False
+    verification = None
+    if "declaration" in feed:
+        declaration = feed["declaration"]
+        if not isinstance(declaration, Mapping):
+            raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+        verified = declaration.get("endpoint_documentation_verified", False)
+        if type(verified) is not bool:
+            raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+        documented = verified
+        if "verification" in declaration:
+            verification = declaration["verification"]
+            if not isinstance(verification, Mapping):
+                raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
     candidate = {"strategy": alias, "documented": documented}
-    verification = (
-        declaration.get("verification")
-        if isinstance(declaration, Mapping) else None
-    )
-    if isinstance(verification, Mapping):
+    if documented and verification is None:
+        raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+    if verification is not None:
         tier = verification.get("precedence_tier")
         order = verification.get("precedence_order")
-        if isinstance(tier, str) and type(order) is int:
-            candidate["precedence_tier"] = tier
-            candidate["precedence_order"] = order
+        if not isinstance(tier, str) or type(order) is not int:
+            raise ValueError("SOURCE_STRATEGY_CANDIDATE_INVALID")
+        candidate["precedence_tier"] = tier
+        candidate["precedence_order"] = order
     elif fallback_order is not None:
         if type(fallback_order) is not int or not 1 <= fallback_order <= len(
                 REQUIREMENT_COLLECTION_PRECEDENCE):
