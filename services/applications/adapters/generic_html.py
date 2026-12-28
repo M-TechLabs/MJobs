@@ -199,12 +199,16 @@ class _GenericControlParser(HTMLParser):
         self.labels_by_for = {}
         self.id_occurrences = {}
         self.ambiguous_indices = set()
+        self.unresolved_label = False
         self._label_for = None
         self._label_has_for = False
         self._label_parts = None
         self._implicit_label_control = None
         self._implicit_label_parts = None
         self._label_unmodeled_target = False
+        self._label_saw_synthetic = False
+        self._label_saw_tracked = False
+        self._label_in_form = False
         # Raw-text content is a control value or ignored document text, never
         # form markup. HTML ignores an XML-style self-closing slash on these
         # non-void elements, so they stay raw until their real end tag.
@@ -221,12 +225,13 @@ class _GenericControlParser(HTMLParser):
             result[normalized] = value
         return result
 
-    def _record_id(self, values, kind, index=None):
+    def _record_id(self, values, kind, index=None, in_form=None):
         element_id = values.get("id")
         if isinstance(element_id, str) and element_id:
             self.id_occurrences.setdefault(element_id, []).append({
                 "kind": kind,
                 "index": index,
+                "in_form": (self.form_open if in_form is None else in_form),
             })
 
     def handle_starttag(self, tag, attrs):
@@ -242,12 +247,12 @@ class _GenericControlParser(HTMLParser):
         if tag in _RAW_TEXT_ELEMENTS:
             self.raw_text_tag = tag
         if tag == "form":
-            self._record_id(values, "other")
-            self.form_count += 1
             if self.form_open or self.form_count > 1:
                 self.malformed = True
+            self.form_count += 1
             self.form_open = True
             self.form_closed = False
+            self._record_id(values, "other", in_form=True)
             if self.form_count == 1:
                 self._context.start_form()
             return
@@ -262,6 +267,9 @@ class _GenericControlParser(HTMLParser):
             self._implicit_label_control = None
             self._implicit_label_parts = []
             self._label_unmodeled_target = False
+            self._label_saw_synthetic = False
+            self._label_saw_tracked = False
+            self._label_in_form = self.form_open
             if self.form_open:
                 self._context.start_tag(tag, values)
             return
@@ -271,18 +279,19 @@ class _GenericControlParser(HTMLParser):
                 raw_type = values.get("type") if tag == "input" else tag
                 outside_type = raw_type.casefold() if isinstance(raw_type, str) else "text"
                 labelable = not (tag == "input" and outside_type == "hidden")
-                if (labelable and self._label_parts is not None
+                if (self._label_parts is not None
                         and not self._label_has_for
-                        and self._implicit_label_control is None
-                        and not self._label_unmodeled_target):
-                    self._label_unmodeled_target = True
+                        and self._implicit_label_control is None):
+                    self._label_saw_synthetic = True
+                    if labelable:
+                        self._label_unmodeled_target = True
             else:
                 self._record_id(values, "other")
                 if (tag in {"button", "meter", "output", "progress"}
                         and self._label_parts is not None
                         and not self._label_has_for
-                        and self._implicit_label_control is None
-                        and not self._label_unmodeled_target):
+                        and self._implicit_label_control is None):
+                    self._label_saw_synthetic = True
                     self._label_unmodeled_target = True
             if self.form_open:
                 self._context.start_tag(tag, values)
@@ -291,12 +300,12 @@ class _GenericControlParser(HTMLParser):
         input_type = raw_type.casefold() if isinstance(raw_type, str) else "text"
         if input_type in {"hidden", "submit", "reset", "button", "image"}:
             self._record_id(values, "excluded_control")
-            if (input_type != "hidden"
-                    and self._label_parts is not None
+            if (self._label_parts is not None
                     and not self._label_has_for
-                    and self._implicit_label_control is None
-                    and not self._label_unmodeled_target):
-                self._label_unmodeled_target = True
+                    and self._implicit_label_control is None):
+                self._label_saw_synthetic = True
+                if input_type != "hidden":
+                    self._label_unmodeled_target = True
             return
         if len(self.controls) >= _MAX_CONTROLS:
             self.malformed = True
@@ -314,6 +323,7 @@ class _GenericControlParser(HTMLParser):
         }
         if (self._label_parts is not None and not self._label_has_for
                 and self._implicit_label_control is None):
+            self._label_saw_tracked = True
             if self._label_unmodeled_target:
                 self.ambiguous_indices.add(index)
             else:
@@ -361,12 +371,22 @@ class _GenericControlParser(HTMLParser):
                       and type(self._implicit_label_control) is int
                       and 0 <= self._implicit_label_control < len(self.controls)):
                     self.controls[self._implicit_label_control]["labels"].append(text)
+            if ((self._label_in_form or self._label_saw_tracked)
+                    and not self._label_has_for
+                    and self._implicit_label_control is None
+                    and (self._label_unmodeled_target
+                         or (self._label_saw_synthetic
+                             and not self._label_saw_tracked))):
+                self.unresolved_label = True
             self._label_for = None
             self._label_has_for = False
             self._label_parts = None
             self._implicit_label_control = None
             self._implicit_label_parts = None
             self._label_unmodeled_target = False
+            self._label_saw_synthetic = False
+            self._label_saw_tracked = False
+            self._label_in_form = False
             if self.form_open:
                 self._context.end_tag(tag)
             return
@@ -421,6 +441,8 @@ def _extract_control_metadata(html):
             if (isinstance(index, int)
                     and 0 <= index < len(parser.controls)):
                 parser.controls[index]["labels"].extend(texts)
+        elif occurrences and occurrences[0].get("in_form") is True:
+            parser.unresolved_label = True
     for control in parser.controls:
         control.update(parser._context.metadata_for(control))
     duplicate_ids = {
@@ -431,6 +453,8 @@ def _extract_control_metadata(html):
     for index, control in enumerate(parser.controls):
         if control.get("id") in duplicate_ids:
             parser.ambiguous_indices.add(index)
+    if parser.unresolved_label:
+        parser.ambiguous_indices.update(range(len(parser.controls)))
     if not parser.controls:
         return [], [], "NO_FORM_CONTROLS", set()
     return parser.controls, parser.required, None, parser.ambiguous_indices

@@ -481,6 +481,62 @@ class ApplicationFormReviewTests(unittest.TestCase):
         self.assertEqual(report["fields"][0]["review_reason"], "SENSITIVE_FIELD")
         self.assertNotIn("Social Security number", json.dumps(report))
 
+    def test_unresolved_synthetic_label_targets_fail_safe(self):
+        unresolved = (
+            ("explicit_hidden_target",
+             '<form><label for="ghost">Social Security number</label>'
+             '<input id="ghost" type="hidden" name="h">'
+             '<input id="q1" name="q1" type="email">'
+             '<input id="q2" name="q2" type="tel"></form>'),
+            ("explicit_submit_target",
+             '<form><label for="ghost">Social Security number</label>'
+             '<input id="ghost" type="submit" value="Go">'
+             '<input id="q1" name="q1" type="email"></form>'),
+            ("explicit_button_target",
+             '<form><label for="ghost">Social Security number</label>'
+             '<button id="ghost" type="button">Go</button>'
+             '<input id="q1" name="q1" type="email"></form>'),
+            ("explicit_non_labelable_target",
+             '<form><label for="ghost">Social Security number</label>'
+             '<span id="ghost"></span>'
+             '<input id="q1" name="q1" type="email"></form>'),
+            ("wrapping_submit_only",
+             '<form><label>Social Security number'
+             '<input type="submit" value="Go"></label>'
+             '<input id="q1" name="q1" type="email"></form>'),
+            ("wrapping_button_only",
+             '<form><label>Social Security number'
+             '<button type="button">Go</button></label>'
+             '<input id="q1" name="q1" type="email"></form>'),
+            ("wrapping_hidden_only",
+             '<form><label>Social Security number'
+             '<input type="hidden" name="h"></label>'
+             '<input id="q1" name="q1" type="email"></form>'),
+        )
+        for case_name, html in unresolved:
+            with self.subTest(case=case_name):
+                report = analyze_form_html("greenhouse", html, route_url=self.route_url)
+                self.assertEqual(report["status"], "REVIEW_REQUIRED")
+                self.assertEqual(report["reason"], "AMBIGUOUS_CONTROL_IDENTITY")
+                self.assertTrue(report["fields"])
+                self.assertTrue(all(
+                    field["review_reason"] == "AMBIGUOUS_FIELD"
+                    for field in report["fields"]))
+                self.assertNotIn("Social Security number", json.dumps(report))
+
+        explicit_preserved = (
+            '<form><label for="q1">Social Security number'
+            '<input id="other" type="hidden" name="h"></label>'
+            '<input id="q1" name="q1" type="text"></form>'
+        )
+        report = analyze_form_html(
+            "greenhouse", explicit_preserved, route_url=self.route_url,
+        )
+        self.assertEqual(report["status"], "REVIEW_REQUIRED")
+        self.assertEqual(report["reason"], "FORM_REQUIRES_HUMAN_REVIEW")
+        self.assertEqual(report["fields"][0]["review_reason"], "SENSITIVE_FIELD")
+        self.assertNotIn("Social Security number", json.dumps(report))
+
     def test_nearby_text_does_not_cross_into_another_fields_wrapper(self):
         wrapped = (
             '<form>'
