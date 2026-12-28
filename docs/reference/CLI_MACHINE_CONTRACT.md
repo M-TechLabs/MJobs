@@ -237,6 +237,12 @@ pins the invariants an agent may rely on:
   `exit_code: 0`, `schema_version`/`exit_code` are exact integers (not booleans
   or floats), and `runtime_before`/`runtime_after`/`revision_identity` are
   objects.
+* a `FULL` report with `status: FAIL` and `exit_code: 1` must have failing
+  evidence: when both runtime snapshots are ready with identical deployment
+  identity matching the `CONNECTED` functional revision, source/clean identity
+  matches, cleanup is `PASS`, and no functional check is `FAIL`/`BLOCKED`, the
+  evidence supports `PASS`/`0` or partial `2`, so the contradictory
+  `FAIL`/`1` lifecycle status is refused with exit `1` in text and `--json`.
 * a `FULL` report binds timezone-aware ordered timestamps
   `started_at <= runtime_before.observed_at <= functional.started_at <=
   functional.finished_at <= runtime_after.observed_at <= finished_at`; stale or

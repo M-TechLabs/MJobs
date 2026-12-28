@@ -637,6 +637,29 @@ def test_full_execution_report_accepts_failed_readiness_without_deployment():
     assert contract.validate_execution_report(report) == report
 
 
+@pytest.mark.parametrize("operation_mode", ["PERSONAL", "FIXTURE"])
+@pytest.mark.parametrize("checks_state", ["all_pass", "partial_not_run"])
+def test_full_execution_report_rejects_fail_exit_one_contradicting_coherent_evidence(
+        operation_mode, checks_state):
+    report = _full_report(status="FAIL", exit_code=1)
+    for snapshot in ("runtime_before", "runtime_after"):
+        report[snapshot]["deployment"]["operation_mode"] = operation_mode
+    report["functional"]["runtime"] = {
+        "pid": 123, "python": "3.12.10", "dependencies": {"pytest": "9.0.3"}}
+    if checks_state == "partial_not_run":
+        next(iter(report["functional"]["checks"].values()))["status"] = "NOT_RUN"
+    with pytest.raises(ValueError):
+        contract.validate_execution_report(report)
+
+
+def test_full_execution_report_accepts_fail_exit_one_with_failed_check_evidence():
+    report = _full_report(status="FAIL", exit_code=1)
+    report["functional"]["runtime"] = {
+        "pid": 123, "python": "3.12.10", "dependencies": {"pytest": "9.0.3"}}
+    next(iter(report["functional"]["checks"].values()))["status"] = "FAIL"
+    assert contract.validate_execution_report(report) == report
+
+
 @pytest.mark.parametrize("mutate", [
     lambda r: r.update(unexpected={"bad": True}),
     lambda r: r["functional"].update(unexpected="bad"),

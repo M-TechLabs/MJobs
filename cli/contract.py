@@ -770,36 +770,43 @@ def validate_execution_report(report):
             raise ValueError("full execution report evidence sequence is stale or out of order")
         if body.get("execution_mode") != "CONNECTED":
             raise ValueError("full execution report requires CONNECTED functional evidence")
+        expected_source = {"revision": body["revision"], "source_sha256": body["source_sha256"]}
+        before_deployment = before.get("deployment")
+        after_deployment = after.get("deployment")
+        coherent_run = (
+            before.get("ready") is True and after.get("ready") is True
+            and isinstance(before_deployment, dict)
+            and before_deployment == after_deployment
+            and before_deployment.get("commit") == body["revision"]
+            and before.get("checks") == after.get("checks")
+            and before.get("scope") == after.get("scope")
+            and before.get("api_origin") == after.get("api_origin")
+            and identity["status"] == "PASS"
+            and identity["working_tree_clean"] is True
+            and identity["functional_inputs_match"] is True
+            and identity["source_before"] == expected_source
+            and identity["source_after"] == expected_source
+        )
+        cleanup = body.get("cleanup")
+        cleanup_passed = isinstance(cleanup, dict) and cleanup.get("status") == "PASS"
+        statuses = {row["status"] for row in body["checks"].values()}
         if report["exit_code"] in {EXIT_SUCCESS, EXIT_REFUSED}:
-            expected_source = {"revision": body["revision"], "source_sha256": body["source_sha256"]}
-            before_deployment = before.get("deployment")
-            after_deployment = after.get("deployment")
-            if (before.get("ready") is not True or after.get("ready") is not True
-                    or not isinstance(before_deployment, dict)
-                    or before_deployment != after_deployment
-                    or before_deployment.get("commit") != body["revision"]
-                    or before.get("checks") != after.get("checks")
-                    or before.get("scope") != after.get("scope")
-                    or before.get("api_origin") != after.get("api_origin")
-                    or identity["status"] != "PASS"
-                    or identity["working_tree_clean"] is not True
-                    or identity["functional_inputs_match"] is not True
-                    or identity["source_before"] != expected_source
-                    or identity["source_after"] != expected_source):
+            if not coherent_run:
                 raise ValueError("full execution report evidence identity does not match its run")
-            cleanup = body.get("cleanup")
-            if not isinstance(cleanup, dict) or cleanup.get("status") != "PASS":
+            if not cleanup_passed:
                 raise ValueError("full partial execution report requires proven cleanup")
             if report["exit_code"] == EXIT_REFUSED:
-                statuses = {row["status"] for row in body["checks"].values()}
                 if "NOT_RUN" not in statuses or statuses & {"FAIL", "BLOCKED"}:
                     raise ValueError("full partial execution report requires incomplete NOT_RUN evidence")
         if report["status"] == "PASS":
             if any(row["status"] != "PASS" for row in body["checks"].values()):
                 raise ValueError("full execution report PASS requires all functional checks PASS")
-            cleanup = body.get("cleanup")
-            if not isinstance(cleanup, dict) or cleanup.get("status") != "PASS":
+            if not cleanup_passed:
                 raise ValueError("full execution report PASS requires proven cleanup")
+        if report["exit_code"] == EXIT_FAILURE:
+            if coherent_run and cleanup_passed and not statuses & {"FAIL", "BLOCKED"}:
+                raise ValueError(
+                    "full execution report FAIL status contradicts coherent pass/partial evidence")
         _validate_full_manifest(report)
         return report
     if version != EXECUTION_REPORT_SCHEMA_VERSION:

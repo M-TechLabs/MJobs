@@ -548,6 +548,57 @@ def test_full_partial_cli_reports_precise_incoherent_readiness(
         in results[0][1].out
 
 
+@pytest.mark.parametrize("base_kind", ["pass", "partial"])
+@pytest.mark.parametrize("operation_mode", ["PERSONAL", "FIXTURE"])
+def test_full_cli_rejects_fail_exit_one_contradicting_coherent_evidence(
+        monkeypatch, capsys, base_kind, operation_mode):
+    def observe(*_args, **_kwargs):
+        observation = runtime_report()
+        observation["deployment"]["operation_mode"] = operation_mode
+        observation["observed_at"] = datetime.now(timezone.utc).isoformat()
+        return observation
+
+    def execute(**kwargs):
+        report = functional_report()
+        report["runtime"] = {"pid": 123, "python": "3.12.10",
+                             "dependencies": {"pytest": "9.0.3"}}
+        if base_kind == "partial":
+            next(iter(report["checks"].values()))["status"] = "NOT_RUN"
+        return report
+
+    monkeypatch.setattr(cli, "collect_readiness", observe)
+    monkeypatch.setattr(cli, "working_tree_clean", lambda: True)
+    monkeypatch.setattr("cli.verification_checks.source_identity", lambda: (REVISION, DIGEST))
+    monkeypatch.setattr("cli.verification_checks.run_connected", execute)
+    valid = cli.run_full("http://127.0.0.1:18801", fixture=True)
+    expected = 0 if base_kind == "pass" else 2
+    assert valid["exit_code"] == expected
+    assert contract.validate_execution_report(valid) == valid
+    coherent = []
+    for extra in ([], ["--json"]):
+        status = cli.main(["--full", "--fixture", *extra])
+        coherent.append((status, capsys.readouterr()))
+    assert coherent[0][0] == coherent[1][0] == expected
+    damaged = deepcopy(valid)
+    damaged["status"] = "FAIL"
+    damaged["exit_code"] = 1
+    damaged.pop("manifest", None)
+    damaged["manifest"] = contract.full_report_manifest(damaged)
+    monkeypatch.setattr(cli, "run_full", lambda *args, **kwargs: deepcopy(damaged))
+    text_status = cli.main(["--full", "--fixture"])
+    text_output = capsys.readouterr()
+    json_status = cli.main(["--full", "--fixture", "--json"])
+    json_output = capsys.readouterr()
+    combined = (text_output.out + text_output.err
+                + json_output.out + json_output.err)
+    assert "Traceback" not in combined
+    assert text_status == json_status == 1
+    assert ("[FAIL] Completion report: full execution report FAIL status "
+            "contradicts coherent pass/partial evidence") in text_output.out
+    document = json.loads(json_output.out)
+    assert document["status"] == "FAIL" and document["exit_code"] == 1
+
+
 @pytest.mark.parametrize(("mode_args", "report_mode"), [
     (["--connected", "--fixture"], "CONNECTED"),
     (["--dry-run", "--fixture"], "DRY_RUN"),
