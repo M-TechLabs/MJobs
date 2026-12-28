@@ -335,6 +335,19 @@ def _linked_fact_rows(rows, pinned_row):
     return [row for row_id, row in by_row_id.items() if row_id in visited]
 
 
+def _logical_fact_root_id(rows, pinned_row):
+    """Resolve the original logical fact_id before legacy row-id aliases."""
+    by_row_id = {row["id"]: row for row in rows}
+    row = by_row_id.get(pinned_row["id"], pinned_row)
+    visited = {row["id"]}
+    while True:
+        parent = by_row_id.get(row["fact_id"])
+        if parent is None or parent["id"] in visited:
+            return row["fact_id"]
+        visited.add(parent["id"])
+        row = parent
+
+
 def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
     fact_ids = application.get("fact_ids")
     if not isinstance(fact_ids, list):
@@ -395,47 +408,41 @@ def _approved_facts_revoked(connection, application, *, current_version=_UNSET):
         raw_fork_size = max(
             (len(rows) for rows in linked_by_version.values()), default=0,
         )
-        approved_fork_size = max(
-            (
-                sum(1 for row in rows if approved(row) is not None)
-                for rows in linked_by_version.values()
-            ),
-            default=0,
-        )
         linked_ids = {row["id"] for row in linked}
         candidates = [
             row for row in current if row["id"] in linked_ids
         ]
         if not candidates:
             return True
+        authoritative_fact_id = _logical_fact_root_id(
+            identity_rows, pinned_row,
+        )
         direct = [
             row for row in candidates
-            if row["fact_id"] == pinned_row["fact_id"]
+            if row["fact_id"] == authoritative_fact_id
         ]
         if direct:
             if len(direct) != 1:
                 return True
             if approved(direct[0]) != pinned_row["text"]:
                 return True
-            if approved_fork_size <= 1:
-                # A current explicit logical approval is authoritative over
-                # a same-version conflicting legacy alias after a linear chain.
-                continue
-            if len(candidates) < approved_fork_size:
+            candidate_fact_ids = [row["fact_id"] for row in candidates]
+            if len(set(candidate_fact_ids)) != len(candidate_fact_ids):
                 return True
-        else:
-            required = (
-                approved_fork_size
-                if approved_fork_size > 1 else raw_fork_size
-            )
-            if len(candidates) < required:
+            if any(
+                row["id"] != direct[0]["id"]
+                and approved(row) is not None
+                and approved(row) != pinned_row["text"]
+                for row in candidates
+            ):
                 return True
-        candidate_fact_ids = [row["fact_id"] for row in candidates]
-        if len(set(candidate_fact_ids)) != len(candidate_fact_ids):
+            # Explicit current logical approval remains authoritative over
+            # withdrawn or retired aliases while rejecting conflicting
+            # approved forks and duplicate identifiers.
+            continue
+        if raw_fork_size > 1 or len(candidates) != 1:
             return True
-        if any(
-            approved(row) != pinned_row["text"] for row in candidates
-        ):
+        if approved(candidates[0]) != pinned_row["text"]:
             return True
     return False
 
