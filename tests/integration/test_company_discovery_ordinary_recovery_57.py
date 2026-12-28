@@ -2527,6 +2527,52 @@ class ReviewedKnownSourceBrokenRecovery57Tests(unittest.TestCase):
             self.assertEqual(foreign.status_code, 404, foreign.text)
         self._terminal_replay_forbidden(first_id)
 
+    def test_competing_running_recovery_blocks_authorization_before_enrollment_or_egress(self):
+        from services.company_discovery.source_failure import (
+            SourceBrokenAuthorizationError,
+            authorize_source_broken_rediscovery,
+            validate_source_broken_dispatch,
+        )
+        from workers.operations import claim
+        _request, source = self._enroll()
+        self._fail_normal_queued_run()
+        first = self._broken_operations()[0]
+        first_id = first["id"]
+        claimed = claim(self.store, first_id)
+        self.assertEqual((claimed["state"], claimed["attempt_count"]), ("RUNNING", 1))
+        running = self._operation(first_id)
+        with self.store.engine.begin() as connection:
+            duplicate = dict(running)
+            duplicate.update({
+                "id": "competing-running-reviewed-recovery-57",
+                "state": "RUNNING",
+                "error": None,
+                "attempt_count": 1,
+                "lease_expires_at": None,
+                "completed_at": None,
+            })
+            connection.execute(m.operations.insert().values(**duplicate))
+        tables_before = self._table_counts()
+        with self.assertRaisesRegex(
+                SourceBrokenAuthorizationError, "DISCOVERY_AUTHORIZATION_CHANGED"):
+            authorize_source_broken_rediscovery(self.store, running)
+        with self.store.engine.connect() as connection:
+            with self.assertRaisesRegex(
+                    ValueError, "DISCOVERY_AUTHORIZATION_CHANGED"):
+                validate_source_broken_dispatch(connection, self.store, running)
+        self.assertEqual(self._table_counts(), tables_before)
+        with self.store.engine.begin() as connection:
+            connection.execute(update(m.operations).where(
+                m.operations.c.id == "competing-running-reviewed-recovery-57",
+            ).values(state="CANCELLED", cancel_requested=True))
+        authorization = authorize_source_broken_rediscovery(self.store, running)
+        self.assertEqual(authorization["authorization"], "USER_CONFIRMED_DOMAIN")
+        self.assertEqual(
+            authorization["source_authorization"],
+            {key: value for key, value in source["identity_authorization"].items()
+             if key != "binding_sha256"},
+        )
+
 
 if __name__ == "__main__":
     unittest.main()
