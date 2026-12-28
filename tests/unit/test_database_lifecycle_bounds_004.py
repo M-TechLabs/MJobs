@@ -125,6 +125,22 @@ def _return_result_marker():
     return _ResultMarker()
 
 
+class _SqliteResource:
+    def __init__(self, path):
+        self.connection = sqlite3.connect(path)
+        self.cursor = self.connection.execute("select 1")
+
+    def __del__(self):
+        try:
+            self.connection.close()
+        except Exception:
+            pass
+
+
+class _SyntheticFailure(RuntimeError):
+    pass
+
+
 class DatabaseLifecycleBoundsTests(unittest.TestCase):
     def setUp(self):
         self.directory = tempfile.TemporaryDirectory(prefix="mjobs-db-bounds-")
@@ -162,6 +178,15 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
     def _assert_bounded(self, started, limit=1.5):
         elapsed = time.monotonic() - started
         self.assertLess(elapsed, limit, f"operation blocked for {elapsed:.3f}s")
+
+    def _wait_for_bounded_pool_idle(self, pool):
+        deadline = time.monotonic() + 3
+        while time.monotonic() < deadline:
+            with pool._condition:
+                if pool._idle == 1:
+                    break
+            time.sleep(.01)
+        self.assertEqual(pool._idle, 1, "bounded pool worker did not become idle")
 
     def _count_bounded_dispatches(self):
         pool = self.store.database_bounds._pool_worker
@@ -284,19 +309,75 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         pool = bounds_module.BoundedCallPool("test-result-retention", max_workers=1)
         result = pool.run(_return_result_marker, 1)
         reference = weakref.ref(result)
-        deadline = time.monotonic() + 3
-        while time.monotonic() < deadline:
-            with pool._condition:
-                if pool._idle == 1:
-                    break
-            time.sleep(.01)
-        self.assertEqual(pool._idle, 1, "bounded pool worker did not become idle")
+        self._wait_for_bounded_pool_idle(pool)
         del result
         gc.collect()
         self.assertIsNone(
             reference(),
             "idle bounded worker retained the completed job result",
         )
+
+    def test_bounded_pool_exception_does_not_pin_sqlite_resources_while_idle(self):
+        pool = bounds_module.BoundedCallPool("test-exception-retention", max_workers=1)
+        path = Path(self.directory.name) / "exception-retention.db"
+        references = []
+
+        def failing():
+            resource = _SqliteResource(path)
+            references.append(weakref.ref(resource))
+            raise _SyntheticFailure("synthetic")
+
+        gc.collect()
+        enabled = gc.isenabled()
+        gc.disable()
+        try:
+            caught = False
+            try:
+                pool.run(failing, 1)
+            except _SyntheticFailure:
+                caught = True
+            self.assertTrue(caught, "job exception was not propagated to the caller")
+            self._wait_for_bounded_pool_idle(pool)
+            self.assertIsNone(
+                references[0](),
+                "exception traceback retained SQLite resources while the worker waited",
+            )
+        finally:
+            (gc.enable if enabled else gc.disable)()
+            gc.collect()
+
+    def test_bounded_pool_cancelled_exception_releases_sqlite_resources_while_idle(self):
+        pool = bounds_module.BoundedCallPool("test-cancelled-exception", max_workers=1)
+        path = Path(self.directory.name) / "cancelled-exception.db"
+        latch = _OwnedLatch()
+        self.addCleanup(latch.release.set)
+        references = []
+        entered = threading.Event()
+
+        def late_failure():
+            resource = _SqliteResource(path)
+            references.append(weakref.ref(resource))
+            entered.set()
+            latch.release.wait(5)
+            raise _SyntheticFailure("late")
+
+        gc.collect()
+        enabled = gc.isenabled()
+        gc.disable()
+        try:
+            with self.assertRaises(bounds_module.BoundedCallTimeout):
+                pool.run(late_failure, .05)
+            self.assertTrue(entered.wait(3), "cancelled job did not enter its body")
+            self.assertIsNotNone(references[0]())
+            latch.release.set()
+            self._wait_for_bounded_pool_idle(pool)
+            self.assertIsNone(
+                references[0](),
+                "cancelled exception retained SQLite resources while the worker waited",
+            )
+        finally:
+            (gc.enable if enabled else gc.disable)()
+            gc.collect()
 
     def test_scope_timeout_does_not_condemn_connection_owned_by_another_caller(self):
         self.store.migrate()

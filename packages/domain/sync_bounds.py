@@ -119,10 +119,17 @@ class BoundedCallPool:
                     on_timeout()
                 except BaseException:
                     pass
+            fn = on_late = on_timeout = job = None
             raise BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
-        if job.error is not None:
-            raise job.error
-        return job.result
+        result = job.result
+        error = job.error
+        fn = on_late = on_timeout = job = None
+        if error is not None:
+            try:
+                raise error
+            finally:
+                error = None
+        return result
 
     def _worker_loop(self):
         _block_worker_sigalrm()
@@ -145,29 +152,35 @@ class BoundedCallPool:
 
     @staticmethod
     def _execute(job):
-        with job.lock:
-            skipped = job.abandoned and not job.run_if_abandoned
-        if skipped:
-            # Never start expired work (especially a commit), but release
-            # resources already owned by the caller when it queued the job.
-            result = None
-            failure = BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
-        else:
-            try:
-                result = job.fn()
-            except BaseException as error:  # propagate control signals unchanged
-                result = None
-                failure = error
+        result = None
+        failure = None
+        try:
+            with job.lock:
+                skipped = job.abandoned and not job.run_if_abandoned
+            if skipped:
+                # Never start expired work (especially a commit), but release
+                # resources already owned by the caller when it queued the job.
+                failure = BoundedCallTimeout("BOUNDED_CALL_TIMEOUT")
             else:
-                failure = None
-        with job.lock:
-            late = job.abandoned
-            if not late:
-                job.result = result
-                job.error = failure
-                job.done.set()
-        if late and job.on_late is not None:
-            try:
-                job.on_late(result, failure)
-            except BaseException:
-                pass
+                try:
+                    result = job.fn()
+                except BaseException as error:  # propagate control signals unchanged
+                    result = None
+                    failure = error
+            with job.lock:
+                late = job.abandoned
+                if not late:
+                    job.result = result
+                    job.error = failure
+                    job.done.set()
+            if late and job.on_late is not None:
+                try:
+                    job.on_late(result, failure)
+                except BaseException:
+                    pass
+        finally:
+            # Clear frame locals retained by exception tracebacks so a failed
+            # or late job cannot pin resources while the worker waits.
+            result = None
+            failure = None
+            job = None
