@@ -1007,6 +1007,228 @@ class DatabaseLifecycleBoundsTests(unittest.TestCase):
         self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
         self.assertEqual(self.store.engine.pool.checkedout(), 0)
 
+    def test_prior_timeout_survives_three_owner_recheckouts_with_delayed_cleanup(self):
+        self.store.migrate()
+        with self.store.engine.begin() as connection:
+            connection.exec_driver_sql("create table recheckout_rows (x integer)")
+        self._timeout_patch("DATABASE_NETWORK_TIMEOUT_SECONDS", .3)
+        close_count_before = self.control.close_count
+        checked_in = threading.Event()
+        attempt1_done = threading.Event()
+        b_inserted = threading.Event()
+        b_release_commit = threading.Event()
+        c_first_done = threading.Event()
+        c_release = threading.Event()
+        attempt1_outcome = []
+        b_outcome = []
+        c_outcome = []
+        holder = {}
+        self.addCleanup(b_release_commit.set)
+        self.addCleanup(c_release.set)
+        self.addCleanup(self.control.unstall, "fetchone")
+        try:
+            conn1 = self.store.engine.connect()
+            holder["conn1"] = conn1
+            outer_raw = conn1.connection.dbapi_connection
+            holder["raw"] = outer_raw
+            self.assertEqual(
+                conn1.execute(text("select count(*) from recheckout_rows")).scalar_one(),
+                0,
+            )
+            entered, release1 = self.control.stall("fetchone")
+            holder["release1"] = release1
+
+            def attempt_one():
+                try:
+                    attempt1_outcome.append((
+                        "OK",
+                        conn1.execute(
+                            text("select sum(x) from recheckout_rows"),
+                        ).scalar_one(),
+                    ))
+                except BaseException as error:
+                    attempt1_outcome.append((
+                        "ERROR", type(error).__name__, getattr(error, "code", None),
+                    ))
+                finally:
+                    attempt1_done.set()
+
+            attempt1_thread = threading.Thread(
+                target=attempt_one, name="prior-timeout", daemon=True,
+            )
+            holder["attempt1"] = attempt1_thread
+            attempt1_thread.start()
+            if not entered.wait(3):
+                raise RuntimeError("prior ordinary call did not stall")
+
+            def closer():
+                try:
+                    conn1.close()
+                except BaseException as error:
+                    holder["close_error"] = error
+                finally:
+                    holder["closed"] = True
+                    checked_in.set()
+
+            closer_thread = threading.Thread(
+                target=closer, name="cross-thread-checkin", daemon=True,
+            )
+            holder["closer"] = closer_thread
+            closer_thread.start()
+            if not checked_in.wait(3):
+                raise RuntimeError("cross-thread checkin did not finish")
+
+            def b_work():
+                with self.store.engine.connect() as connection:
+                    holder["b_same_raw"] = (
+                        connection.connection.dbapi_connection is outer_raw
+                    )
+                    connection.execute(text("insert into recheckout_rows values (7)"))
+                    b_inserted.set()
+                    if not b_release_commit.wait(5):
+                        raise RuntimeError("B commit latch timed out")
+                    connection.commit()
+                    holder["b_abandoned_after_commit"] = (
+                        self.store.database_bounds._is_abandoned(outer_raw)
+                    )
+
+            def b_caller():
+                try:
+                    b_outcome.append(("OK", self.store.run_bounded(b_work, timeout=3)))
+                except BaseException as error:
+                    b_outcome.append((
+                        "ERROR", type(error).__name__, getattr(error, "code", None),
+                    ))
+
+            b_thread = threading.Thread(
+                target=b_caller, name="bounded-peer-b", daemon=True,
+            )
+            holder["b_thread"] = b_thread
+            b_thread.start()
+            if not b_inserted.wait(3):
+                raise RuntimeError("bounded peer B did not insert")
+            if not attempt1_done.wait(3):
+                raise RuntimeError("prior ordinary call did not time out")
+            self.assertEqual(
+                attempt1_outcome,
+                [("ERROR", "DatabaseOperationTimeout", "DATABASE_NETWORK_TIMEOUT")],
+            )
+            self.assertEqual(
+                len(self.store.database_bounds._abandoned), 0,
+                "prior timeout abandoned a raw now owned by bounded peer B",
+            )
+            self.assertIsNotNone(
+                self.store.database_bounds._scope_owner(outer_raw),
+                "bounded peer B lost current ownership of the raw",
+            )
+            b_release_commit.set()
+            b_thread.join(5)
+            self.assertFalse(b_thread.is_alive())
+            self.assertEqual(b_outcome, [("OK", None)])
+            self.assertFalse(
+                holder.get("b_abandoned_after_commit"),
+                "prior timeout state leaked into bounded peer B's commit",
+            )
+            self.assertTrue(
+                holder.get("b_same_raw"),
+                "bounded peer B did not recheck out the released raw",
+            )
+            self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
+
+            def c_peer():
+                try:
+                    with self.store.engine.connect() as connection:
+                        holder["c_same_raw"] = (
+                            connection.connection.dbapi_connection is outer_raw
+                        )
+                        first = sum(connection.execute(
+                            text("select x from recheckout_rows order by x"),
+                        ).scalars().all())
+                        holder["c_first"] = first
+                        c_first_done.set()
+                        if not c_release.wait(5):
+                            raise RuntimeError("C release latch timed out")
+                        second = sum(connection.execute(
+                            text("select x from recheckout_rows order by x"),
+                        ).scalars().all())
+                        c_outcome.append(("OK", first, second))
+                except BaseException as error:
+                    c_outcome.append((
+                        "ERROR", type(error).__name__, str(error)[:160],
+                    ))
+
+            c_thread = threading.Thread(
+                target=c_peer, name="normal-peer-c", daemon=True,
+            )
+            holder["c_thread"] = c_thread
+            c_thread.start()
+            if not c_first_done.wait(3):
+                raise RuntimeError("normal peer C did not read")
+            self.assertEqual(holder.get("c_first"), 7)
+            self.assertTrue(
+                holder.get("c_same_raw"),
+                "normal peer C did not recheck out the raw after bounded peer B",
+            )
+            self.control.unstall("fetchone")
+            release1.set()
+            pool = self.store.database_bounds._pool_worker
+            deadline = time.monotonic() + 3
+            while time.monotonic() < deadline:
+                with pool._condition:
+                    if not pool._jobs and pool._idle == pool._workers:
+                        break
+                time.sleep(.01)
+            else:
+                self.fail("bounded pool did not finish prior late cleanup")
+            self.assertEqual(
+                self.control.close_count, close_count_before,
+                "delayed prior timeout cleanup closed normal peer C's raw",
+            )
+            self.assertEqual(len(self.store.database_bounds._abandoned), 0)
+            self.assertEqual(self.store.engine.pool.checkedout(), 1)
+            c_release.set()
+            c_thread.join(5)
+            self.assertFalse(c_thread.is_alive())
+            self.assertEqual(
+                c_outcome,
+                [("OK", 7, 7)],
+                "delayed prior timeout cleanup invalidated normal peer C",
+            )
+            with self.store.engine.connect() as independent:
+                self.assertEqual(
+                    sum(independent.execute(
+                        text("select x from recheckout_rows order by x"),
+                    ).scalars().all()),
+                    7,
+                    "prior timeout discarded bounded peer B's committed write",
+                )
+            closer_thread.join(3)
+            attempt1_thread.join(3)
+        finally:
+            self.control.unstall("fetchone")
+            release1 = holder.get("release1")
+            if release1 is not None:
+                release1.set()
+            b_release_commit.set()
+            c_release.set()
+            for key in ("attempt1", "closer", "b_thread", "c_thread"):
+                thread = holder.get(key)
+                if thread is not None:
+                    thread.join(5)
+            pool = self.store.database_bounds._pool_worker
+            deadline = time.monotonic() + 2
+            while time.monotonic() < deadline:
+                with pool._condition:
+                    if not pool._jobs and pool._idle == pool._workers:
+                        break
+                time.sleep(.01)
+            connection = holder.get("conn1")
+            if connection is not None and not holder.get("closed"):
+                connection.close()
+        self.assertEqual(len(self.store.database_bounds._abandoned), 0)
+        self.assertEqual(len(self.store.database_bounds._scope_owners), 0)
+        self.assertEqual(self.store.engine.pool.checkedout(), 0)
+
     def test_scope_timeout_does_not_condemn_connection_owned_by_another_caller(self):
         self.store.migrate()
         with self.store.engine.begin() as connection:

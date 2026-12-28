@@ -60,6 +60,7 @@ class _DatabaseScope:
 
     __slots__ = (
         "lock", "deadline", "abandoned", "active_code", "active_raw", "active_owner", "raws",
+        "raw_epochs",
     )
 
     def __init__(self, deadline):
@@ -70,6 +71,7 @@ class _DatabaseScope:
         self.active_raw = None
         self.active_owner = None
         self.raws = []
+        self.raw_epochs = {}
 
     def track_locked(self, raw):
         if raw is not None and not any(item is raw for item in self.raws):
@@ -222,7 +224,13 @@ class DatabaseBounds:
         self.backend = engine.dialect.name
         self._pool_worker = _DATABASE_POOL
         self._lock = threading.Lock()
+        # Each checked-out raw gets one ownership epoch when first used;
+        # checkin removes it. Timeout abandonment and late close apply only
+        # to the epoch that owned the raw, never a later peer checkout.
         self._abandoned = {}
+        self._abandoned_epochs = {}
+        self._raw_epochs = {}
+        self._epoch_counter = 0
         self._scope_owners = {}
         self._worker_state = threading.local()
         self._install_creator()
@@ -246,6 +254,7 @@ class DatabaseBounds:
         if owner is not None:
             with owner.lock:
                 owner.raws = [item for item in owner.raws if item is not raw]
+                owner.raw_epochs.pop(id(raw), None)
                 if owner.active_raw is raw:
                     owner.active_raw = None
                     owner.active_owner = None
@@ -253,12 +262,11 @@ class DatabaseBounds:
         if scope is not None and scope is not owner:
             with scope.lock:
                 scope.raws = [item for item in scope.raws if item is not raw]
+                scope.raw_epochs.pop(id(raw), None)
                 if scope.active_raw is raw:
                     scope.active_raw = None
                     scope.active_owner = None
-        if owner is not None:
-            self._release_scope_owner(raw, owner)
-        self._release_abandoned(raw)
+        self._forget_raw_ownership(raw, owner)
 
     def run_bounded(self, fn, *, timeout=None):
         """Run store-owned database work through one bounded worker dispatch.
@@ -317,41 +325,60 @@ class DatabaseBounds:
                         # reclaim or invalidate a connection the outer caller
                         # still holds.
                         scope.raws = []
+                        scope.raw_epochs.clear()
             if scope.abandoned or time.monotonic() >= scope.deadline:
                 raise DatabaseOperationTimeout(scope.active_code or "DATABASE_NETWORK_TIMEOUT")
             return result
 
         def abort_scope():
+            detach = False
             with scope.lock:
                 scope.abandoned = True
                 raw = scope.active_raw
                 owner = scope.active_owner
                 tracked = list(scope.raws)
                 if raw is not None:
-                    self._abandon(raw)
+                    epoch = scope.raw_epochs.get(id(raw))
+                    if epoch is not None and self._abandon_owned(raw, scope, epoch):
+                        detach = owner is not None
                 for item in tracked:
-                    self._abandon(item)
-            if owner is not None and raw is not None and self._scope_owner(raw) is scope:
+                    epoch = scope.raw_epochs.get(id(item))
+                    if epoch is not None:
+                        self._abandon_owned(item, scope, epoch)
+            if detach and raw is not None and owner is not None:
                 self._detach_without_blocking_close(owner)
 
         def late_cleanup(_result, _failure):
             with scope.lock:
                 abandoned = scope.abandoned
-                tracked = list(scope.raws)
+                tracked = [
+                    (item, scope.raw_epochs.get(id(item)))
+                    for item in scope.raws
+                ]
                 scope.raws = []
-            for item in tracked:
+                scope.raw_epochs.clear()
+            for item, epoch in tracked:
                 try:
-                    abandoned_item = self._is_abandoned(item)
-                    owned = self._scope_owner(item) is scope
+                    abandoned_item = (
+                        epoch is not None and self._is_abandoned_epoch(item, epoch)
+                    )
+                    owned = (
+                        epoch is not None
+                        and self._scope_owner(item) is scope
+                        and self._raw_epoch_matches(item, epoch)
+                    )
                     if abandoned_item:
-                        self._late_close(item)
+                        self._late_close(item, epoch)
                     elif owned and not abandoned:
                         try:
                             item.close()
                         except BaseException:
                             pass
                 finally:
-                    self._release_scope_owner(item, scope)
+                    if epoch is not None:
+                        self._finish_owned_raw(item, scope, epoch)
+                    else:
+                        self._release_scope_owner(item, scope)
 
         timed_out = False
 
@@ -396,6 +423,109 @@ class DatabaseBounds:
             entry = self._scope_owners.get(id(raw))
             return None if entry is None else entry[1]
 
+    def _raw_epoch_locked(self, raw):
+        entry = self._raw_epochs.get(id(raw))
+        if entry is None or entry[0] is not raw:
+            self._epoch_counter += 1
+            entry = (raw, self._epoch_counter)
+            self._raw_epochs[id(raw)] = entry
+        return entry[1]
+
+    def _raw_epoch(self, raw):
+        if raw is None:
+            return 0
+        with self._lock:
+            return self._raw_epoch_locked(raw)
+
+    def _raw_epoch_matches(self, raw, epoch):
+        if raw is None or epoch is None:
+            return False
+        with self._lock:
+            entry = self._raw_epochs.get(id(raw))
+            return entry is not None and entry[0] is raw and entry[1] == epoch
+
+    def _claim_scope_raw_locked(self, scope, raw):
+        if raw is None:
+            return
+        scope.track_locked(raw)
+        if id(raw) not in scope.raw_epochs:
+            scope.raw_epochs[id(raw)] = self._raw_epoch(raw)
+        self._register_scope_owner(raw, scope)
+
+    def _forget_raw_ownership(self, raw, owner=None):
+        if raw is None:
+            return
+        with self._lock:
+            self._raw_epochs.pop(id(raw), None)
+            self._abandoned.pop(id(raw), None)
+            self._abandoned_epochs.pop(id(raw), None)
+            if owner is not None:
+                entry = self._scope_owners.get(id(raw))
+                if entry is not None and entry[1] is owner:
+                    self._scope_owners.pop(id(raw), None)
+
+    def _finish_owned_raw(self, raw, scope, epoch):
+        if raw is None or epoch is None:
+            return
+        with self._lock:
+            entry = self._raw_epochs.get(id(raw))
+            if entry is None or entry[0] is not raw or entry[1] != epoch:
+                return
+            self._raw_epochs.pop(id(raw), None)
+            self._abandoned_epochs.pop(id(raw), None)
+            self._abandoned.pop(id(raw), None)
+            owner_entry = self._scope_owners.get(id(raw))
+            if owner_entry is not None and owner_entry[1] is scope:
+                self._scope_owners.pop(id(raw), None)
+
+    def _forget_abandoned_epoch(self, raw, epoch):
+        if raw is None or epoch is None:
+            return
+        with self._lock:
+            entry = self._raw_epochs.get(id(raw))
+            if entry is not None and entry[0] is raw and entry[1] == epoch:
+                self._raw_epochs.pop(id(raw), None)
+            if self._abandoned_epochs.get(id(raw)) == epoch:
+                self._abandoned.pop(id(raw), None)
+                self._abandoned_epochs.pop(id(raw), None)
+
+    def _mark_abandoned_locked(self, raw, epoch):
+        self._abandoned[id(raw)] = raw
+        self._abandoned_epochs[id(raw)] = epoch
+
+    def _abandon_owned(self, raw, scope, epoch):
+        if raw is None or epoch is None:
+            return False
+        with self._lock:
+            owner_entry = self._scope_owners.get(id(raw))
+            if owner_entry is None or owner_entry[1] is not scope:
+                return False
+            epoch_entry = self._raw_epochs.get(id(raw))
+            if (
+                epoch_entry is None
+                or epoch_entry[0] is not raw
+                or epoch_entry[1] != epoch
+            ):
+                return False
+            self._mark_abandoned_locked(raw, epoch)
+            return True
+
+    def _abandon_unowned(self, raw, epoch):
+        if raw is None or epoch is None:
+            return False
+        with self._lock:
+            if id(raw) in self._scope_owners:
+                return False
+            epoch_entry = self._raw_epochs.get(id(raw))
+            if (
+                epoch_entry is None
+                or epoch_entry[0] is not raw
+                or epoch_entry[1] != epoch
+            ):
+                return False
+            self._mark_abandoned_locked(raw, epoch)
+            return True
+
     def _handle_bounded_error(self, context):
         # SQLAlchemy treats TimeoutError (and asyncio.TimeoutError, which is
         # the built-in in Python 3.11+) as an exit exception and invalidates
@@ -418,11 +548,25 @@ class DatabaseBounds:
             context.is_disconnect = False
             context.invalidate_pool_on_disconnect = False
 
-    def _abandon(self, raw):
+    def _abandon(self, raw, epoch=None):
         if raw is None:
-            return
+            return False
         with self._lock:
-            self._abandoned[id(raw)] = raw
+            epoch_entry = self._raw_epochs.get(id(raw))
+            if epoch is None:
+                epoch = (
+                    epoch_entry[1]
+                    if epoch_entry is not None and epoch_entry[0] is raw
+                    else None
+                )
+            elif (
+                epoch_entry is None
+                or epoch_entry[0] is not raw
+                or epoch_entry[1] != epoch
+            ):
+                return False
+            self._mark_abandoned_locked(raw, epoch)
+            return True
 
     def _is_abandoned(self, raw):
         if raw is None:
@@ -430,19 +574,42 @@ class DatabaseBounds:
         with self._lock:
             return id(raw) in self._abandoned
 
-    def _release_abandoned(self, raw):
+    def _is_abandoned_epoch(self, raw, epoch):
+        if raw is None or epoch is None:
+            return False
+        with self._lock:
+            return (
+                id(raw) in self._abandoned
+                and self._abandoned_epochs.get(id(raw)) == epoch
+            )
+
+    def _release_abandoned(self, raw, epoch=None):
         if raw is None:
             return
         with self._lock:
+            if epoch is not None and self._abandoned_epochs.get(id(raw)) != epoch:
+                return
             self._abandoned.pop(id(raw), None)
+            self._abandoned_epochs.pop(id(raw), None)
 
-    def _late_close(self, raw):
+    def _late_close(self, raw, epoch=None):
+        if raw is None:
+            return
+        if epoch is not None and not (
+            self._is_abandoned_epoch(raw, epoch)
+            and self._raw_epoch_matches(raw, epoch)
+        ):
+            self._release_abandoned(raw, epoch)
+            return
         try:
             raw.close()
         except BaseException:
             pass
         finally:
-            self._release_abandoned(raw)
+            if epoch is None:
+                self._release_abandoned(raw)
+            else:
+                self._forget_abandoned_epoch(raw, epoch)
 
     def _detach_without_blocking_close(self, connection):
         """Detach an acquired pool record before its blocked driver call ends."""
@@ -481,8 +648,7 @@ class DatabaseBounds:
             with scope.lock:
                 abandoned = scope.abandoned or time.monotonic() >= scope.deadline
                 if not abandoned:
-                    scope.track_locked(raw)
-                    self._register_scope_owner(raw, scope)
+                    self._claim_scope_raw_locked(scope, raw)
             if abandoned:
                 discard(record, None)
                 raise DatabaseOperationTimeout(
@@ -543,8 +709,7 @@ class DatabaseBounds:
                 with scope.lock:
                     abandoned = scope.abandoned or time.monotonic() >= scope.deadline
                     if not abandoned:
-                        scope.track_locked(raw)
-                        self._register_scope_owner(raw, scope)
+                        self._claim_scope_raw_locked(scope, raw)
                 if abandoned:
                     try:
                         connection.close()
@@ -667,8 +832,7 @@ class DatabaseBounds:
                 if not borrowed:
                     scope.active_raw = raw
                     scope.active_owner = owner
-                    scope.track_locked(raw)
-                    self._register_scope_owner(raw, scope)
+                    self._claim_scope_raw_locked(scope, raw)
             try:
                 result = invoke()
             finally:
@@ -687,7 +851,9 @@ class DatabaseBounds:
             return result
 
         detached = threading.Event()
-        borrowed = self._scope_owner(raw) is not None
+        with self._lock:
+            borrowed = raw is not None and id(raw) in self._scope_owners
+            epoch = None if (borrowed or raw is None) else self._raw_epoch_locked(raw)
         timed_out = False
 
         def mark_timeout():
@@ -701,9 +867,9 @@ class DatabaseBounds:
             if borrowed:
                 return
             if silent and failure is None:
-                self._release_abandoned(raw)  # close already completed
+                self._release_abandoned(raw, epoch)  # close already completed
             else:
-                self._late_close(raw)
+                self._late_close(raw, epoch)
 
         try:
             return self._pool_worker.run(
@@ -716,8 +882,13 @@ class DatabaseBounds:
                 detached.set()
             else:
                 try:
-                    self._abandon(raw)
-                    if owner is not None:
+                    abandoned = self._abandon_unowned(raw, epoch)
+                    if (
+                        abandoned
+                        and owner is not None
+                        and self._scope_owner(raw) is None
+                        and self._raw_epoch_matches(raw, epoch)
+                    ):
                         self._detach_without_blocking_close(owner)
                 finally:
                     detached.set()
